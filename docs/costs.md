@@ -46,7 +46,7 @@ These are channel examples from the conversation. No seller account, checkout or
 | [Apple small business example](https://developer.apple.com/app-store/small-business-program/) | 15% if eligible, separate [membership](https://developer.apple.com/programs/) | $17.00 |
 | [Monthly payment and billing](https://stripe.com/billing/pricing) | 2.9% + 30¢ + 0.7% | $18.98 |
 
-At $17.60 over five years of weekly games, the entire allowance is **6.77¢ per Sunday**. At a fully metered 60¢ per Sunday, a copy covers about 29 afternoons. With no shared allowance remaining, the most it could cover across 260 afternoons is 11.28% of those video bytes, even spending every cent on video. A single viewer receiving all four streams through a paid relay each week costs $31.20 over five years. Hosting the cards on the laptop leaves this exposure intact.
+At $17.60 over five years of weekly games, the entire allowance is **6.77¢ per Sunday**. At a fully metered 60¢ per Sunday, a copy covers about 29 afternoons. With no shared allowance remaining, the most it could cover across 260 afternoons is 11.28% of those video bytes, even spending every cent on video. A single viewer receiving all four streams through a paid relay each week costs $31.20 over five years. That is why video goes direct wherever it can, and why the relay is the part of the minimal service to keep small. The five-year horizon is Codex's framing, not a term of the sale.
 
 | 100 monthly families, all forwarding, always awake during play | Annual |
 | --- | ---: |
@@ -56,10 +56,10 @@ At $17.60 over five years of weekly games, the entire allowance is **6.77¢ per 
 | Hosted games, 12 × $17.50 | −$210 |
 | **Balance before labor and other costs** | **$20,046** |
 
-Now add 100 active desktop families at 20% relayed video. The paying group used up the shared allowance, so another 12,480 GB costs **$624 a year**. The comparable subscription balance is **$19,422**, excluding any new one-time sales. Each desktop sale has a five-year balance of **−$13.60** at that incremental video cost. These are two ways to assign one expense. Never charge it to both.
+Now add 100 active desktop families at 20% relayed video. The paying group used up the shared allowance, so another 12,480 GB costs **$624 a year**. The comparable subscription balance is **$19,422**, excluding any new one-time sales. In this stress case, where every desktop house relays a fifth of its video every Sunday for five years after the free pool is gone, that video costs $13.60 more than a $17.60 sale. These are two ways to assign one expense. Never charge it to both.
 
-### Decision before selling
+### What to measure
 
 Measure per stream with permission. Keep durations, relay direction, bytes and outcomes locally without recording hands, faces, participant identifiers or contact lists. Try one four-hour session, a full month, a five-Sunday month, mixed connections and a household that always needs assistance. Keep cohorts of older desktop purchases in the forecast. A free pool can make the first pilot look deceptively good.
 
-Include connection service, bandwidth, abuse controls, databases, backups, observability, domain renewal, certificates and signing, device testing, membership, updates, support, disputes, refunds, taxes and labor. The original Apple comparison included a $99 annual fee assumption. Measure baseline fixed and marginal costs separately. Budget for being able to honor published terms when no new copies sell. If the tail does not work, revisit the media design and terms with the owner before promising service. Never change the price or disable seats silently.
+Include connection service, bandwidth, abuse controls, databases, backups, observability, domain renewal, certificates and signing, device testing, membership, updates, support, disputes, refunds, taxes and labor. The original Apple comparison included a $99 annual fee assumption. Measure baseline fixed and marginal costs separately. Budget for being able to honor published terms when no new copies sell. If relayed video runs high, change the media design. Never change the price or disable seats silently.

@@ -1,6 +1,6 @@
 # The second Sunday
 
-**First family milestone** — five people play their own 13-point Pitch on video with the available Mac keeping the game on a residential connection. Rehearse the same deal and recovery cases on cloud Windows. A week later the usual helper is unavailable. The host opens the same house, the family finds its seats, and nobody has to reconstruct last week’s rules.
+**First family milestone** — five people play their own 13-point Pitch on video with the available Mac keeping the game on a residential connection. Rehearse the same deal and recovery cases on cloud Windows. A week later the person who usually sets up the game is running late. The house is already open on the Mac, the family finds its seats, and nobody has to reconstruct last week’s rules.
 
 The family decides whether it is good enough to use again. The test is what they choose on the following Sunday. The developer can be a player without being technical support for every hand.
 
@@ -10,10 +10,10 @@ The family decides whether it is good enough to use again. The test is what they
 | --- | --- |
 | Family Card House | The family has a place of its own. The website explains the purchase. A guest link belongs to the host. |
 | $20 once for the desktop host, or $20/month for us to host | One payer. No extra fee per person. Same games and family rights are the design goal. Explain the different work each price pays for. |
-| Windows and Mac both play and host | Windows is the priority. Test it in the cloud throughout development. The Mac and home network are available for physical trials. The first physical Windows laptop comes last, after purchase. |
+| Windows and Mac both play and host | Windows is the priority. Test it in the cloud throughout development. The Mac and home network are available for physical trials. The only physical Windows laptop will be a family member's, after they've bought it, so it comes last. Everything before it needs a lot of rigor. |
 | Web, iPhone and Android | A browser is enough to play for free. Mobile apps play and join only. People who prefer an app can choose one from the browser and return to the same seat. |
-| Pitch, Rolling Green Shuffle, Cribbage, Bridge and a crossword tile game | Start with five-handed 13-point Pitch. Preserve the other four as first-class games. The order after Pitch is open. Two of the family already play the [word game](games.md#four-other-games-that-shape-the-design) every week. |
-| Video | Conversations start as people arrive and can outlast the score. Preserve a guest’s choice to stay in another call, play without a camera or join with audio only. |
+| Pitch, Rolling Green Shuffle, Nerts, Cribbage, Bridge and Tiles | All six are first-class games in scope on the shared House engine. Start with five-handed 13-point Pitch and weekly Tiles alongside the family's real games, expanding cleanly through Rolling Green Shuffle, Nerts, Cribbage and Bridge. Two of the family already play [Tiles](games.md#five-other-games-that-shape-the-design) every week. |
+| Video | The game and the call share one window, so nobody runs two apps. Conversations start as people arrive and can outlast the score. |
 
 The desktop app tries a direct connection first, checks actual outside HTTPS reachability and falls back to a minimal service automatically. This applies to desktop purchases as well. No decision yet on how much infrastructure will be needed, which providers to use, the support term, permanent addresses, licensing, store distribution or warranty.
 
@@ -41,9 +41,9 @@ Try direct first. Exercise automatic assistance by deliberately making the direc
 
 Add voice first and video alongside play in this small room. Get five real devices together with ordinary household internet and a mix of browser and phone clients. Two people should be able to talk before everyone arrives. A late fifth player, permission denial, a lost camera, a weak connection or a player leaving should not end the conversation or corrupt the game.
 
-Exercise speakerphone, Bluetooth, echoes from two people in the same room, a phone call, a switch from Wi-Fi to cellular, camera rotation, a browser going into the background and a call already in progress. Play without using our call. Preserve a visible mic and camera state. Decide when to join audio based on what the person did.
+Exercise speakerphone, Bluetooth, echoes from two people in the same room, a phone call, a switch from Wi-Fi to cellular, camera rotation, a browser going into the background and a call already in progress. Play without using our call, with audio only, and without a camera. Preserve a visible mic and camera state. Decide when to join audio based on what the person did.
 
-**Ready to advance** when people can hear one another through a long visit, play through a failed video connection and say goodbye on their own terms. Record the distribution of effective bitrates and actual paid egress with permission. Use [the mixed-family calculator](costs.md) before selecting a transport or promising long-term assistance.
+**Ready to advance** when people can hear one another through a long visit, play through a failed video connection and say goodbye on their own terms. Record the distribution of effective bitrates and actual paid egress with permission. Use [the mixed-family calculator](costs.md) when selecting a transport.
 
 ### 3. Finish one real game and save the house
 
@@ -65,15 +65,15 @@ Give the phone browser a comfortable hand before asking anyone to install anythi
 
 ### 5. Prove the transaction, recovery and exit
 
-An owner should be able to inspect a working deal before paying. Write down the desktop purchase, activation and reinstall rights, ordinary assistance, actual support window and what continues when support stops. Restore the house on a replacement machine. Exercise the laptop with our services blocked and identify the remaining dependencies in ordinary language. Agree on a transfer to another family member before promising it.
+An owner should be able to inspect a working deal before paying. Write down the desktop purchase, activation and reinstall rights, ordinary assistance, actual support window and what continues when support stops. Restore the house on a replacement machine. Exercise the laptop with our services blocked and identify the remaining dependencies in ordinary language. Hand the house to another family member and check it keeps working.
 
 For $20/month show the same house operating while the laptop is off. Decide who can open it, how it is backed up, who can recover it and what happens on cancellation. Demonstrate moving between modes both ways. Explain our actual data access and costs. Show a family the difference concretely, so they can see what the monthly price buys.
 
-**Ready to charge** when the terms describe demonstrated behavior, the long-lived desktop cohort is affordable, and households can see exactly what they keep. Expand the other games against their own recorded examples. Each game inherits the social table, the invitation and video, while owning its own rules and controls.
+**Ready to charge** when the terms describe demonstrated behavior and households can see exactly what they keep. Expand the other games against their own recorded examples. Each game inherits the social table, the invitation and video, while owning its own rules and controls.
 
-### 6. Last, confirm the purchased Windows laptop
+### 6. Last, confirm on the family's Windows laptop
 
-The first physical Windows test happens after purchase. By then the Windows candidate should be installable, playable and recoverable on the evidence above. Keep the tested build identifier, recovery instructions and a known-good fallback handy. No developer checkout, debugging tools or special router preparation on the buyer’s computer.
+The first physical Windows test happens on a family member's laptop, after they've bought it. By then the Windows candidate should be installable, playable and recoverable on the evidence above. Keep the tested build identifier, recovery instructions and a known-good fallback handy. No developer checkout, debugging tools or special router preparation on that computer.
 
 Let the owner take the ordinary route from download to first deal. Observe the prompts the person actually sees, display scaling, camera and microphone selection, audio, lid close and resume, Wi-Fi recovery, and an outside guest returning to the correct seat. If something breaks, get the gathering going through the proven fallback and reproduce the fault elsewhere. The owner’s time is for playing cards.
 

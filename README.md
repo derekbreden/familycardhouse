@@ -14,9 +14,9 @@ Those are the planned choices. The **public preview** is a small, playable examp
 
 ## How we verify the desktop
 
-Windows is the priority throughout development. Use cloud Windows for the executable and release checks. Use the physical Mac and home network for real device and residential networking trials. The purchased Windows laptop is the last check. [What each environment can prove](docs/plan.md#where-the-evidence-comes-from).
+Windows is the priority throughout development. Use cloud Windows for the executable and release checks. Use the physical Mac and home network for real device and residential networking trials. The only physical Windows laptop will be a family member’s, after they’ve bought it, so it comes last — requiring a lot of rigor in everything else we do. [What each environment can prove](docs/plan.md#where-the-evidence-comes-from).
 
-## What we want to see the second Sunday
+## What we want to see next Sunday
 
 The relative who usually sets up five-handed 13-point Pitch is running late. Someone else opens the familiar house. The rules are still there. Four people can talk. The fifth taps the link and sits down. Nobody needs a paid account to visit.
 
@@ -24,7 +24,7 @@ The relative who usually sets up five-handed 13-point Pitch is running late. Som
 | --- | --- |
 | What did we settle, and how will we tell if it works? | [Decisions and milestones](docs/plan.md) |
 | Why a house? Why one paying host? | [Product conversation](docs/conversation.md) · [Two names in context](docs/studies/names.html) |
-| What is the family’s game? | [Pitch, Rolling Green Shuffle, Cribbage, Bridge and a crossword tile game](docs/games.md) |
+| What games are in the house? | [Pitch, Rolling Green Shuffle, Nerts, Cribbage, Bridge and Tiles](docs/games.md) |
 | Can the laptop host directly? | [Windows networking discussion and tests](docs/hosting.md) |
 | Where did 60¢ come from? | [Costs and assumptions](docs/costs.md) · [Interactive Sunday model](docs/studies/sunday.html) |
 

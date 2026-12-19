@@ -111,7 +111,7 @@
       <div class="pc-line"><span>Per desktop sale after five years of that video</span><b id="pc-margin"></b></div>
       <div class="pc-line"><span>Annual subscription receipts less fees, hosted games and all video</span><b id="pc-balance"></b></div>
     </div>
-    <p class="note">A stress test at unchanged use for five years. Each desktop nets $17.60 once. The monthly plan nets $18.98 per family per month. The last line excludes desktop sales, other operating costs, support, labor and taxes. The same video cost appears in two alternative views. Do not add those balances together.</p>
+    <p class="note">A five-year stress test at unchanged use (illustrative Store net: $17.60 once on Windows/Mac; monthly plan nets $18.98/month). No sales channel is fixed here. The last line excludes desktop sales, other operating costs, support, labor and taxes. The same video cost appears in two alternative views. Do not add those balances together.</p>
   </div>
 </section>
 <script>
@@ -180,7 +180,7 @@
       show(period,dollars(bill.hosting + bill.video))
     }
     show('perfamily',dollars(year / families) + ' per family per year')
-    show('sales',fmt(copies) + ' new $20 Windows ' + (copies === 1 ? 'sale' : 'sales') + ' to cover the year')
+    show('sales',fmt(copies) + ' new $20 desktop ' + (copies === 1 ? 'sale' : 'sales') + ' to cover the year')
   }
   function restore(saved) {
     const d = saved?.modelContent || {}
