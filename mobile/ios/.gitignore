@@ -1,0 +1,6 @@
+.DS_Store
+build/
+DerivedData/
+*.xcodeproj/
+Packages/FCHMobileCore/.build/
+Packages/FCHMobileCore/.swiftpm/

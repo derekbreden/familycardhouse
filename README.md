@@ -2,7 +2,7 @@
 
 # Family Card House
 
-**[Play two tricks at FamilyCardHouse.com](https://familycardhouse.com/)** · [The plan](docs/plan.md) · [How the idea came together](docs/conversation.md)
+**[FamilyCardHouse.com](https://familycardhouse.com/)** · [Terms & ownership](site/terms.html) · [The plan](docs/plan.md) · [How the idea came together](docs/conversation.md)
 
 “Cards at my house Sunday?” One person buys the house. Everybody they invite plays free. Text a link, sit down in a browser, and stay on video to talk after the cards are put away.
 
@@ -10,11 +10,17 @@
 | --- | --- |
 | **This app makes your laptop the server.** Windows first, Mac too. | We keep the place available when the laptop is closed. |
 
-Those are the planned choices. The **public preview** is a small, playable example with four scripted players. The **local rehearsal** is a native Rust process serving five interactive seats on one computer. Both play the same end position. There is no checkout, downloadable consumer app, remote multiplayer or video yet.
+## What works today
+
+- **Six authoritative game engines (`crates/fch-games`)** on a shared Rust House core (`crates/fch-core`) with saved house rules, durable `.fchhouse` portable backups/hand-down bundles, seat isolation, and reconnect snapshots: **Pitch** (5-handed 13-point 54-card Pitch + 10/3-pt variants), **Tiles** (crossword tile game with bundled public-domain ENABLE1 word list, zero live pre-check, free challenges with shared lookup, and optional extra Q/Z/X tiles), **Nerts** (real-time simultaneous multi-deck solitaire), **Rolling Green Shuffle** (4+ decks communal face-down wash circle), **Cribbage** (121-hole track, manual count-aloud/Muggins or verified auto-count), and **Bridge** (auction, exposed dummy with strict visibility vs. play separation, Rubber & Chicago scoring).
+- **Full House host server (`crates/fch-host`, `web/`)** with embedded WebRTC voice/video in the same window, pinch-zoom & draggable video tiles, Picture-in-Picture, audio-only/external-call modes, per-device personal setup preferences, preview-crawler-safe `/join/<code>` links, host admission/revocation, and one-click `.fchhouse` export/restore.
+- **Direct-first networking & automatic Cloudflare fallback (`crates/fch-net`, `relay/`)**: UPnP IGD, NAT-PMP/PCP, Let’s Encrypt IP-address ACME v2 (160-hour auto-renewal), anti-SSRF outside HTTPS probe, blind WebSocket Hibernation relay deployed live on Cloudflare Workers (`fch-relay.derekbreden.workers.dev`), managed cloud house Durable Object with two-way `.fchhouse` migration, Stripe checkout/webhook worker ready for live keys, and `--offline-services` mode proving local/direct operation with company services unreachable.
+- **Desktop & mobile shells**: Tauri v2 Windows/Mac desktop app (`desktop/tauri/`), free iOS companion app (`mobile/ios/`, Swift 6 + XcodeGen), free Android companion app (`mobile/android/`, Capacitor 6), and multi-platform release workflow (`.github/workflows/release.yml`).
+- **Still pending final sign-in / physical hardware**: activating live Stripe secret keys and Cloudflare Realtime TURN scope, final Store submissions (Microsoft Store, Apple App Store, Google Play), observing exact family edge-case rules for Pitch and Rolling Green Shuffle, and final confirmation on the family member’s physical Windows laptop after purchase.
 
 ## How we verify the desktop
 
-Windows is the priority throughout development. Use cloud Windows for the executable and release checks. Use the physical Mac and home network for real device and residential networking trials. The only physical Windows laptop will be a family member’s, after they’ve bought it, so it comes last — requiring a lot of rigor in everything else we do. [What each environment can prove](docs/plan.md#where-the-evidence-comes-from).
+Windows is the priority throughout development. Use cloud Windows for the executable, Edge/WebView2, and installer checks. Use the physical Mac and home network for real device and residential networking trials. The only physical Windows laptop will be a family member’s, after they’ve bought it, so it comes last — requiring a lot of rigor in everything else we do. [What each environment can prove](docs/plan.md#where-the-evidence-comes-from).
 
 ## What we want to see next Sunday
 
@@ -30,29 +36,33 @@ The relative who usually sets up five-handed 13-point Pitch is running late. Som
 
 The two HTML studies open directly in a browser from a checkout. The text is an edited public account. Personal stories, family names and original attachments stay out of the public project.
 
-## Play the local rehearsal
+## Run the full House server
 
-Use current stable Rust with Cargo. From this directory on Windows or macOS run the following.
+Use current stable Rust with Cargo on Windows or macOS:
 
 ```sh
-cargo run --locked
+cargo run --locked -- serve --house family.fchhouse --house-name "Sunday House" --host-name "Grandpa"
 ```
 
-Open the five printed links in separate tabs on **this computer**. Each is a private seat key for the current process. Grandpa leads. Play a card in the indicated tab, refresh another tab and check that it still holds the same hand. After the last trick, stop with Ctrl+C and run again for a new table. The exercise is in memory and uses a known deal. Keep it on loopback.
+Pass `--offline-services` to run strictly on your local network with zero outbound calls to company servers, or run with no arguments (`cargo run --locked`) for the five-seat loopback two-trick Pitch rehearsal.
 
-## Try changes
+## Test everything
 
 ```sh
-cargo build --locked
-cargo test --locked
+cargo build --workspace --locked
+cargo test --workspace --locked
 python3 tests/table.py
+python3 tests/full_house.py
+node --test relay/test/relay.test.mjs
+cargo test --manifest-path desktop/tauri/src-tauri/Cargo.toml
+swift test -j 1 --package-path mobile/ios/Packages/FCHMobileCore
+npm --prefix mobile/android test
 ```
 
-On Windows, use `python` or `py -3` for the last command. The Python test starts its own short-lived hosts and uses only the standard library. It covers separate hands, reconnects, stale actions, turn order, denied requests and both outcomes. Two checks run on demand.
+On Windows, use `python` or `py -3`. Three GitHub Actions workflows run on demand:
 
-* [Windows and macOS](https://github.com/derekbreden/familycardhouse/actions/workflows/rehearse.yml) builds the debug host and runs the Rust and HTTP tests on each platform.
-* [Windows release in Edge](https://github.com/derekbreden/familycardhouse/actions/workflows/windows-table.yml) copies the release executable to an empty directory with spaces and Unicode in its name. Five isolated browser sessions play the same hand. It holds a refresh open across a click, reloads a seat and takes another offline while the other four play. This is loopback on a cloud machine. Installer, native shell, physical hardware and internet joins need separate evidence.
+* [Windows and macOS workspace](https://github.com/derekbreden/familycardhouse/actions/workflows/rehearse.yml) builds the workspace and runs Rust tests, `tests/table.py`, and `tests/full_house.py` on both platforms.
+* [Windows release in Edge](https://github.com/derekbreden/familycardhouse/actions/workflows/windows-table.yml) copies the standalone release `.exe` to a Unicode directory and drives five isolated Microsoft Edge sessions across both the two-trick rehearsal (`tests/windows/table.mjs`) and the full six-game house (`tests/windows/full-house.mjs`).
+* [Multi-platform release](https://github.com/derekbreden/familycardhouse/actions/workflows/release.yml) builds and signs Windows (MSI/NSIS), macOS (DMG/App), Android (AAB), and verifies iOS.
 
-* The end position, legal actions, private views and scripted continuations live in `src/lib.rs`. Rebuild the static example with `cargo run --locked -- --preview` when the position changes. A test compares the export with the live model.
-* The development host in `src/main.rs` embeds its own page plus the shared table script and styles. Rebuild after changing them. It never serves the public solution tree or other repository files.
-* Open `site/index.html` locally to play the public version. Only `site/` on public `main` is deployed to the [website](https://familycardhouse.com/). The [hosting configuration](https://github.com/derekbreden/derekbreden.com/blob/main/door/config/door.toml) routes www to the main address and disables the page interaction recorder. [Website privacy](https://familycardhouse.com/-/privacy) describes the underlying service.
+Only `site/` on public `main` is deployed to [familycardhouse.com](https://familycardhouse.com/). Rebuild the public Pitch puzzle export with `cargo run --locked -- --preview` if `src/lib.rs` changes. [Website privacy](https://familycardhouse.com/-/privacy) describes the underlying service.

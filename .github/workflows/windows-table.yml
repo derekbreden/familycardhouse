@@ -13,8 +13,10 @@ jobs:
           persist-credentials: false
       - run: rustup update stable --no-self-update
       - run: cargo +stable build --release --locked
-      - run: cargo +stable test --release --locked
+      - run: cargo +stable test --workspace --release --locked
       - name: Install the isolated test driver
         run: npm ci --prefix tests/windows --ignore-scripts --no-audit --no-fund
       - name: Play five seats from a standalone copy of the executable
         run: node tests/windows/table.mjs target/release/family-card-house.exe
+      - name: Exercise all six games and doorway invites in five Edge sessions
+        run: node tests/windows/full-house.mjs target/release/family-card-house.exe

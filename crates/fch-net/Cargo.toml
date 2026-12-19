@@ -1,0 +1,21 @@
+[package]
+name = "fch-net"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+base64.workspace = true
+fch-core = { path = "../fch-core" }
+futures-util.workspace = true
+hex.workspace = true
+p256.workspace = true
+rand.workspace = true
+rcgen.workspace = true
+reqwest.workspace = true
+rustls.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+tokio-rustls.workspace = true
+tokio-tungstenite.workspace = true

@@ -1,0 +1,35 @@
+ENABLE1 Word List — Public Domain Dedication & Provenance
+=========================================================
+
+File: enable1.txt.gz (gzip-compressed UTF-8/ASCII, Unix LF line endings)
+Words: 172,823 lowercase ASCII English words
+Uncompressed SHA-256: 3f16130220645692ed49c7134e24a18504c2ca55b3c012f7290e3e77c63b1a89
+
+Authors & License
+-----------------
+The Enhanced North American Benchmark LExicon (ENABLE1) was compiled by
+M. Cooper and Alan Beale and released directly into the public domain.
+Original public domain notice from ENABLE:
+
+  "The ENABLE master word list, WORD.LST, is herewith formally released
+  into the Public Domain. Anyone is free to use it or distribute it in
+  any manner they see fit. No fee or registration is required for its
+  use nor are 'commercial' users asked to pay any royalty."
+
+Source
+------
+Downloaded from:
+  https://raw.githubusercontent.com/dolph/dictionary/master/enable1.txt
+
+Normalized to Unix LF line endings and compressed with gzip level 9 so
+Family Card House can embed the dictionary offline inside the application
+binary with zero runtime network dependencies.
+
+Note on Modern Short Crossword Words
+------------------------------------
+Original 1997 ENABLE1 predates a small set of standard modern two-letter
+and short crossword words (such as `qi`, `qis`, `za`, `zas`, `da`, `ew`,
+`fe`, `gi`, `ki`, `ok`, `po`, `te`, `ze`, `zen`, `zizz`). Rather than
+mutating `enable1.txt.gz`, `crates/fch-games/src/tiles.rs` loads the
+unmodified ENABLE1 list and merges that small documented supplement in
+memory alongside any per-house `allow_custom_house_words`.

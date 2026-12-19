@@ -13,6 +13,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: rustup update stable --no-self-update
-      - run: cargo +stable build --locked
-      - run: cargo +stable test --locked
+      - run: cargo +stable build --workspace --locked
+      - run: cargo +stable test --workspace --locked
       - run: python tests/table.py
+      - run: python tests/full_house.py

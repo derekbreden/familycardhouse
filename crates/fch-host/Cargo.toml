@@ -1,0 +1,14 @@
+[package]
+name = "fch-host"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+axum.workspace = true
+fch-core = { path = "../fch-core" }
+fch-games = { path = "../fch-games" }
+futures-util.workspace = true
+rand.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true

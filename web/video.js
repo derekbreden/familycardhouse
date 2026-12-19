@@ -1,0 +1,445 @@
+// Embedded WebRTC voice & video + modern friend-app table gestures:
+// - Shares one window with the game; starts early and outlasts the final score
+// - Direct P2P first, Cloudflare TURN fallback when configured
+// - Audio-only, no-camera, and non-clobbering "on another call" modes
+// - Pinch-to-zoom / wheel-zoom on any video tile, draggable floating tiles,
+//   Picture-in-Picture, background-tab audio keep-alive, output device picker,
+//   and opt-in local privacy-safe byte/relay telemetry counters.
+
+export class VideoHangout {
+  constructor({ gridEl, dockEl, telemetryEl, outputSelectEl, sendSignal, sendMediaState, sendTelemetry }) {
+    this.gridEl = gridEl;
+    this.dockEl = dockEl;
+    this.telemetryEl = telemetryEl;
+    this.outputSelectEl = outputSelectEl;
+    this.sendSignal = sendSignal;
+    this.sendMediaState = sendMediaState;
+    this.sendTelemetry = sendTelemetry;
+
+    this.joined = false;
+    this.audioEnabled = true;
+    this.videoEnabled = true;
+    this.inExternalCall = false;
+    this.lowBandwidth = false;
+    this.showTelemetry = false;
+    this.layout = 'top_strip';
+    this.mySeatId = null;
+    this.myName = 'You';
+    this.seatNames = new Map();
+    this.iceServers = [{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }];
+
+    this.localStream = null;
+    this.peers = new Map(); // seatId -> { pc, stream, tileEl, zoom, makingOffer }
+    this.statsTimer = null;
+    this.lastBytes = { direct: 0, relayed: 0, ts: 0 };
+
+    // Keep audio flowing cleanly if a phone switches to Messages/Photos briefly.
+    document.addEventListener('visibilitychange', () => {
+      if (!this.joined || !this.localStream) return;
+      for (const track of this.localStream.getAudioTracks()) {
+        if (this.audioEnabled && !this.inExternalCall) track.enabled = true;
+      }
+    });
+  }
+
+  configure({ mySeatId, myName, seats, iceServers, prefs }) {
+    this.mySeatId = mySeatId;
+    if (myName) this.myName = myName;
+    if (Array.isArray(seats)) {
+      this.seatNames.clear();
+      for (const s of seats) this.seatNames.set(s.id, s.name);
+    }
+    if (Array.isArray(iceServers) && iceServers.length > 0) {
+      this.iceServers = iceServers;
+    }
+    if (prefs) {
+      this.lowBandwidth = Boolean(prefs.prefer_low_bandwidth);
+      this.showTelemetry = Boolean(prefs.opt_in_local_telemetry);
+      this.telemetryEl.classList.toggle('hidden', !this.showTelemetry);
+      if (prefs.video_layout) this.setLayout(prefs.video_layout);
+    }
+  }
+
+  setLayout(layout) {
+    this.layout = layout;
+    this.dockEl.dataset.layout = layout;
+    const isFloating = layout === 'floating_tiles';
+    for (const tile of this.gridEl.querySelectorAll('.video-tile')) {
+      tile.classList.toggle('floating', isFloating);
+      if (!isFloating) {
+        tile.style.left = '';
+        tile.style.top = '';
+      }
+    }
+    if (layout === 'audio_only' && this.joined) {
+      this.setVideoEnabled(false);
+    } else if (layout === 'external_call') {
+      this.setExternalCall(true);
+    }
+  }
+
+  async join({ audioOnly = false } = {}) {
+    if (this.joined) return;
+    this.inExternalCall = false;
+    this.audioEnabled = true;
+    this.videoEnabled = !audioOnly;
+
+    const videoConstraints = audioOnly
+      ? false
+      : this.lowBandwidth
+        ? { width: { ideal: 320 }, height: { ideal: 240 }, frameRate: { ideal: 15 } }
+        : { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 24 } };
+
+    try {
+      this.localStream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        video: videoConstraints,
+      });
+    } catch {
+      // Camera denied or unavailable -> fall back gracefully to audio-only, then receive-only!
+      this.videoEnabled = false;
+      try {
+        this.localStream = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+          video: false,
+        });
+      } catch {
+        this.audioEnabled = false;
+        this.localStream = new MediaStream();
+      }
+    }
+
+    this.joined = true;
+    this.renderTile(this.mySeatId || 'self', `${this.myName} (You)`, this.localStream, true);
+    await this.populateAudioOutputs();
+    this.sendMediaState({
+      audio_enabled: this.audioEnabled,
+      video_enabled: this.videoEnabled,
+      in_external_call: this.inExternalCall,
+    });
+    this.startTelemetryLoop();
+  }
+
+  leave() {
+    this.joined = false;
+    if (this.statsTimer) clearInterval(this.statsTimer);
+    this.statsTimer = null;
+    for (const [, entry] of this.peers) {
+      try { entry.pc.close(); } catch {}
+    }
+    this.peers.clear();
+    if (this.localStream) {
+      for (const t of this.localStream.getTracks()) t.stop();
+      this.localStream = null;
+    }
+    this.gridEl.innerHTML =
+      '<div class="video-empty muted">Gather here anytime — talk before the cards are dealt and stay after the last hand.</div>';
+    this.sendMediaState({ audio_enabled: false, video_enabled: false, in_external_call: this.inExternalCall });
+  }
+
+  setAudioEnabled(enabled) {
+    this.audioEnabled = enabled;
+    if (this.localStream) {
+      for (const t of this.localStream.getAudioTracks()) t.enabled = enabled && !this.inExternalCall;
+    }
+    this.sendMediaState({ audio_enabled: this.audioEnabled, video_enabled: this.videoEnabled, in_external_call: this.inExternalCall });
+  }
+
+  setVideoEnabled(enabled) {
+    this.videoEnabled = enabled;
+    if (this.localStream) {
+      for (const t of this.localStream.getVideoTracks()) t.enabled = enabled && !this.inExternalCall;
+    }
+    this.sendMediaState({ audio_enabled: this.audioEnabled, video_enabled: this.videoEnabled, in_external_call: this.inExternalCall });
+  }
+
+  setExternalCall(onExternal) {
+    this.inExternalCall = onExternal;
+    if (onExternal && this.joined) {
+      // Do not clobber the user's active FaceTime/Discord/phone call.
+      this.setAudioEnabled(false);
+      this.setVideoEnabled(false);
+      for (const v of this.gridEl.querySelectorAll('video')) v.muted = true;
+    } else if (!onExternal && this.joined) {
+      for (const [id, entry] of this.peers) {
+        const v = entry.tileEl?.querySelector('video');
+        if (v && id !== this.mySeatId) v.muted = false;
+      }
+    }
+    this.sendMediaState({ audio_enabled: this.audioEnabled, video_enabled: this.videoEnabled, in_external_call: this.inExternalCall });
+  }
+
+  async togglePictureInPicture() {
+    if (document.pictureInPictureElement) {
+      await document.exitPictureInPicture().catch(() => {});
+      return;
+    }
+    const candidate = this.gridEl.querySelector('.video-tile:not([data-self="true"]) video')
+      || this.gridEl.querySelector('.video-tile video');
+    if (candidate && typeof candidate.requestPictureInPicture === 'function') {
+      await candidate.requestPictureInPicture().catch(() => {});
+    }
+  }
+
+  syncOnlinePeers(onlineSeatIds) {
+    if (!this.joined || !this.mySeatId) return;
+    const onlineSet = new Set(onlineSeatIds);
+    for (const [peerId, entry] of this.peers) {
+      if (!onlineSet.has(peerId)) {
+        try { entry.pc.close(); } catch {}
+        entry.tileEl?.remove();
+        this.peers.delete(peerId);
+      }
+    }
+    for (const peerId of onlineSeatIds) {
+      if (peerId === this.mySeatId) continue;
+      if (!this.peers.has(peerId)) {
+        const polite = this.mySeatId < peerId;
+        this.ensurePeer(peerId, polite);
+      }
+    }
+  }
+
+  ensurePeer(peerId, polite) {
+    if (this.peers.has(peerId)) return this.peers.get(peerId);
+    const pc = new RTCPeerConnection({ iceServers: this.iceServers });
+    const remoteStream = new MediaStream();
+    const entry = { pc, stream: remoteStream, tileEl: null, polite, makingOffer: false };
+    this.peers.set(peerId, entry);
+
+    if (this.localStream) {
+      for (const track of this.localStream.getTracks()) {
+        pc.addTrack(track, this.localStream);
+      }
+    }
+
+    pc.onicecandidate = (ev) => {
+      if (ev.candidate) {
+        this.sendSignal(peerId, { signal: 'ice_candidate', candidate: ev.candidate.toJSON() });
+      }
+    };
+
+    pc.ontrack = (ev) => {
+      for (const track of ev.streams[0]?.getTracks() || [ev.track]) {
+        remoteStream.addTrack(track);
+      }
+      const label = this.seatNames.get(peerId) || 'Family';
+      entry.tileEl = this.renderTile(peerId, label, remoteStream, false);
+    };
+
+    pc.onnegotiationneeded = async () => {
+      try {
+        entry.makingOffer = true;
+        await pc.setLocalDescription();
+        this.sendSignal(peerId, { signal: 'offer', sdp: pc.localDescription.sdp });
+      } catch {
+        // Ignore transient negotiation race; polite peer reconciles cleanly.
+      } finally {
+        entry.makingOffer = false;
+      }
+    };
+
+    return entry;
+  }
+
+  async handleSignal(fromSeat, payload) {
+    if (!this.joined) return;
+    const polite = (this.mySeatId || '') < fromSeat;
+    const entry = this.ensurePeer(fromSeat, polite);
+    const { pc } = entry;
+
+    if (payload.signal === 'offer') {
+      const offerCollision = entry.makingOffer || pc.signalingState !== 'stable';
+      if (!entry.polite && offerCollision) return;
+      await pc.setRemoteDescription({ type: 'offer', sdp: payload.sdp });
+      await pc.setLocalDescription();
+      this.sendSignal(fromSeat, { signal: 'answer', sdp: pc.localDescription.sdp });
+    } else if (payload.signal === 'answer') {
+      await pc.setRemoteDescription({ type: 'answer', sdp: payload.sdp }).catch(() => {});
+    } else if (payload.signal === 'ice_candidate' && payload.candidate) {
+      await pc.addIceCandidate(payload.candidate).catch(() => {});
+    }
+  }
+
+  renderTile(seatId, label, stream, isSelf) {
+    const empty = this.gridEl.querySelector('.video-empty');
+    if (empty) empty.remove();
+
+    let tile = this.gridEl.querySelector(`.video-tile[data-seat="${CSS.escape(seatId)}"]`);
+    if (!tile) {
+      tile = document.createElement('div');
+      tile.className = 'video-tile' + (this.layout === 'floating_tiles' ? ' floating' : '');
+      tile.dataset.seat = seatId;
+      tile.dataset.self = String(isSelf);
+
+      const video = document.createElement('video');
+      video.autoplay = true;
+      video.playsInline = true;
+      video.muted = isSelf || this.inExternalCall;
+
+      const badge = document.createElement('div');
+      badge.className = 'tile-label';
+      badge.innerHTML = `<span>${escapeHtml(label)}</span>`;
+
+      const resetBtn = document.createElement('button');
+      resetBtn.type = 'button';
+      resetBtn.className = 'tile-zoom-reset hidden';
+      resetBtn.textContent = '1×';
+
+      tile.append(video, badge, resetBtn);
+      this.attachVideoGestures(tile, video, resetBtn);
+      this.gridEl.append(tile);
+    }
+    const video = tile.querySelector('video');
+    if (video.srcObject !== stream) video.srcObject = stream;
+    return tile;
+  }
+
+  // Two-finger pinch zoom (and wheel/double-tap zoom) + drag in floating mode.
+  attachVideoGestures(tile, video, resetBtn) {
+    let scale = 1;
+    const pointers = new Map();
+    let pinchStartDist = 0;
+    let pinchStartScale = 1;
+    let dragOffset = null;
+
+    const applyScale = (next) => {
+      scale = Math.max(1, Math.min(3.5, next));
+      video.style.transform = `scale(${scale.toFixed(2)})`;
+      resetBtn.classList.toggle('hidden', scale <= 1.05);
+      resetBtn.textContent = `${scale.toFixed(1)}×`;
+    };
+
+    resetBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      applyScale(1);
+    });
+
+    tile.addEventListener('dblclick', () => applyScale(scale > 1.2 ? 1 : 2));
+    tile.addEventListener('wheel', (e) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      applyScale(scale - e.deltaY * 0.005);
+    }, { passive: false });
+
+    tile.addEventListener('pointerdown', (e) => {
+      if (e.target === resetBtn) return;
+      tile.setPointerCapture(e.pointerId);
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pointers.size === 2) {
+        const [a, b] = [...pointers.values()];
+        pinchStartDist = Math.hypot(a.x - b.x, a.y - b.y) || 1;
+        pinchStartScale = scale;
+        dragOffset = null;
+      } else if (pointers.size === 1 && tile.classList.contains('floating')) {
+        const rect = tile.getBoundingClientRect();
+        dragOffset = { dx: e.clientX - rect.left, dy: e.clientY - rect.top };
+      }
+    });
+
+    tile.addEventListener('pointermove', (e) => {
+      if (!pointers.has(e.pointerId)) return;
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pointers.size === 2) {
+        const [a, b] = [...pointers.values()];
+        const dist = Math.hypot(a.x - b.x, a.y - b.y);
+        applyScale(pinchStartScale * (dist / pinchStartDist));
+      } else if (dragOffset && tile.classList.contains('floating')) {
+        tile.style.left = `${Math.max(8, Math.min(window.innerWidth - 160, e.clientX - dragOffset.dx))}px`;
+        tile.style.top = `${Math.max(8, Math.min(window.innerHeight - 120, e.clientY - dragOffset.dy))}px`;
+      }
+    });
+
+    const endPtr = (e) => {
+      pointers.delete(e.pointerId);
+      if (pointers.size < 2) pinchStartDist = 0;
+      if (pointers.size === 0) dragOffset = null;
+    };
+    tile.addEventListener('pointerup', endPtr);
+    tile.addEventListener('pointercancel', endPtr);
+  }
+
+  async populateAudioOutputs() {
+    if (!navigator.mediaDevices?.enumerateDevices) return;
+    const devices = await navigator.mediaDevices.enumerateDevices().catch(() => []);
+    const outputs = devices.filter((d) => d.kind === 'audiooutput');
+    if (outputs.length <= 1 || typeof HTMLMediaElement.prototype.setSinkId !== 'function') return;
+    this.outputSelectEl.replaceChildren();
+    for (const dev of outputs) {
+      const opt = document.createElement('option');
+      opt.value = dev.deviceId;
+      opt.textContent = dev.label || 'Speaker';
+      this.outputSelectEl.append(opt);
+    }
+    this.outputSelectEl.classList.remove('hidden');
+    this.outputSelectEl.onchange = () => {
+      const id = this.outputSelectEl.value;
+      for (const v of this.gridEl.querySelectorAll('video')) {
+        if (typeof v.setSinkId === 'function') v.setSinkId(id).catch(() => {});
+      }
+    };
+  }
+
+  startTelemetryLoop() {
+    if (this.statsTimer) clearInterval(this.statsTimer);
+    this.statsTimer = setInterval(async () => {
+      if (!this.joined) return;
+      let directStreams = 0;
+      let relayedStreams = 0;
+      let directBytes = 0;
+      let relayedBytes = 0;
+
+      for (const [, entry] of this.peers) {
+        const stats = await entry.pc.getStats().catch(() => null);
+        if (!stats) continue;
+        let activePair = null;
+        const candidates = new Map();
+        stats.forEach((r) => {
+          if (r.type === 'local-candidate' || r.type === 'remote-candidate') candidates.set(r.id, r);
+          if (r.type === 'candidate-pair' && r.state === 'succeeded' && (r.nominated || r.selected)) {
+            activePair = r;
+          }
+        });
+        if (activePair) {
+          const local = candidates.get(activePair.localCandidateId);
+          const remote = candidates.get(activePair.remoteCandidateId);
+          const isRelayed = local?.candidateType === 'relay' || remote?.candidateType === 'relay';
+          const bytes = (activePair.bytesSent || 0) + (activePair.bytesReceived || 0);
+          if (isRelayed) {
+            relayedStreams += 1;
+            relayedBytes += bytes;
+          } else {
+            directStreams += 1;
+            directBytes += bytes;
+          }
+        }
+      }
+
+      const now = Date.now();
+      const dt = Math.max(1, (now - (this.lastBytes.ts || now - 3000)) / 1000);
+      const totalDelta = Math.max(0, (directBytes + relayedBytes) - (this.lastBytes.direct + this.lastBytes.relayed));
+      const kbps = (totalDelta * 8) / (dt * 1000);
+      this.lastBytes = { direct: directBytes, relayed: relayedBytes, ts: now };
+
+      if (this.showTelemetry) {
+        const mb = ((directBytes + relayedBytes) / 1e6).toFixed(1);
+        const relMb = (relayedBytes / 1e6).toFixed(1);
+        this.telemetryEl.textContent = `${directStreams} direct · ${relayedStreams} relayed · ${Math.round(kbps)} kbps · ${mb} MB (${relMb} MB relay)`;
+      }
+      if (this.showTelemetry && this.sendTelemetry) {
+        this.sendTelemetry({
+          direct_video_streams: directStreams,
+          relayed_video_streams: relayedStreams,
+          estimated_tx_kbps: kbps / 2,
+          estimated_rx_kbps: kbps / 2,
+          relayed_bytes_session: relayedBytes,
+          direct_bytes_session: directBytes,
+        });
+      }
+    }, 3000);
+  }
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}

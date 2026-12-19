@@ -1,0 +1,84 @@
+package com.familycardhouse.android;
+
+import android.app.PictureInPictureParams;
+import android.os.Build;
+import android.os.Bundle;
+import android.util.Rational;
+import android.webkit.PermissionRequest;
+import android.webkit.WebChromeClient;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import com.getcapacitor.BridgeActivity;
+
+/**
+ * Family Card House Android Capacitor entry point.
+ *
+ * Configures persistent DOM/IndexedDB storage, inline WebRTC media playback without
+ * forced user gestures, camera/microphone permission forwarding for the active house,
+ * and Picture-in-Picture when the player leaves the app during a family call.
+ */
+public class MainActivity extends BridgeActivity {
+    @Override
+    public void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        configureTableWebView();
+    }
+
+    @Override
+    public void onStart() {
+        super.onStart();
+        configureTableWebView();
+    }
+
+    @Override
+    protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try {
+                PictureInPictureParams params = new PictureInPictureParams.Builder()
+                        .setAspectRatio(new Rational(16, 9))
+                        .build();
+                enterPictureInPictureMode(params);
+            } catch (IllegalStateException ignored) {
+                // Device or policy does not allow Picture-in-Picture right now.
+            }
+        }
+    }
+
+    private void configureTableWebView() {
+        if (getBridge() == null) {
+            return;
+        }
+        WebView webView = getBridge().getWebView();
+        if (webView == null) {
+            return;
+        }
+
+        WebSettings settings = webView.getSettings();
+        settings.setDomStorageEnabled(true);
+        settings.setDatabaseEnabled(true);
+        settings.setMediaPlaybackRequiresUserGesture(false);
+        settings.setCacheMode(WebSettings.LOAD_DEFAULT);
+        settings.setAllowFileAccess(false);
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
+
+        webView.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onPermissionRequest(final PermissionRequest request) {
+                runOnUiThread(() -> {
+                    String origin = request.getOrigin() != null ? request.getOrigin().toString() : "";
+                    boolean trustedScheme = origin.startsWith("https://")
+                            || origin.startsWith("http://localhost")
+                            || origin.startsWith("http://127.0.0.1")
+                            || origin.startsWith("http://10.0.2.2")
+                            || origin.endsWith(".local");
+                    if (trustedScheme) {
+                        request.grant(request.getResources());
+                    } else {
+                        request.deny();
+                    }
+                });
+            }
+        });
+    }
+}

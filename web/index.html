@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0d493f">
+  <title>Family Card House</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <!-- Doorway for invited guests (preview-crawler safe: GET never consumes an invite) -->
+  <section id="doorway" class="doorway hidden" aria-label="Enter house">
+    <div class="door-card">
+      <img src="/icon.svg" width="56" height="56" alt="">
+      <h1 id="door-house-name">Family Card House</h1>
+      <p id="door-subtitle" class="muted">You’ve been invited over. Sit down in your browser — no account needed.</p>
+      <form id="join-form" class="join-form">
+        <label for="guest-name">Your name at the table</label>
+        <input id="guest-name" type="text" maxlength="32" autocomplete="given-name" placeholder="e.g. Sam" required>
+        <button type="submit" class="btn primary">Sit down at the table</button>
+      </form>
+      <p id="door-status" class="status-note" role="status"></p>
+      <div id="door-app-hint" class="app-hint hidden">
+        <span>Prefer an app on your phone?</span>
+        <a id="door-app-link" href="#install-app">Open or get the free app</a>
+        <span class="muted">· Your browser works right here either way.</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- Main Single-Window House + Game + Embedded Video -->
+  <div id="app-shell" class="app-shell hidden">
+    <header class="topbar">
+      <div class="brand">
+        <img src="/icon.svg" width="32" height="32" alt="">
+        <div class="brand-text">
+          <strong id="house-title">Family Card House</strong>
+          <span id="connection-badge" class="badge">Connecting…</span>
+        </div>
+      </div>
+
+      <nav class="topbar-actions" aria-label="House controls">
+        <button id="btn-invite" type="button" class="btn subtle hidden">Copy invite link</button>
+        <button id="btn-host-drawer" type="button" class="btn subtle hidden">House</button>
+        <button id="btn-prefs" type="button" class="btn subtle">My setup</button>
+        <button id="btn-video-toggle" type="button" class="btn accent">Join video</button>
+      </nav>
+    </header>
+
+    <!-- Embedded Video Hangout (always shares the window, survives between games) -->
+    <section id="video-dock" class="video-dock" data-layout="top_strip" aria-label="Family video call">
+      <div class="video-controls">
+        <button id="vc-mic" type="button" class="pill" aria-pressed="true">Mic on</button>
+        <button id="vc-cam" type="button" class="pill" aria-pressed="true">Camera on</button>
+        <button id="vc-audio-only" type="button" class="pill" aria-pressed="false">Audio only</button>
+        <button id="vc-external-call" type="button" class="pill" aria-pressed="false" title="Keep playing without interrupting a call you are already on">On another call</button>
+        <button id="vc-pip" type="button" class="pill" title="Float video while switching apps">Float video</button>
+        <button id="vc-layout" type="button" class="pill" title="Switch strip, side dock, or draggable floating tiles">Layout</button>
+        <select id="vc-output" class="pill-select hidden" aria-label="Speaker output"></select>
+        <span id="vc-telemetry" class="telemetry hidden" aria-live="polite"></span>
+      </div>
+      <div id="video-grid" class="video-grid">
+        <div class="video-empty muted">Gather here anytime — talk before the cards are dealt and stay after the last hand.</div>
+      </div>
+    </section>
+
+    <!-- Main workspace: Lobby OR Active Game Table -->
+    <main class="workspace">
+      <!-- Lobby / Game Picker -->
+      <section id="lobby-view" class="lobby">
+        <div class="lobby-header">
+          <div>
+            <h2>What are we playing?</h2>
+            <p class="muted" id="lobby-seats-line">Waiting for family to sit down…</p>
+          </div>
+          <div id="server-role-note" class="server-pill hidden">
+            This app makes your laptop the server.
+          </div>
+        </div>
+
+        <div id="game-grid" class="game-grid" aria-label="Choose a game"></div>
+
+        <div id="rules-panel" class="rules-panel hidden">
+          <div class="rules-panel-head">
+            <h3 id="rules-game-title">House rules</h3>
+            <span class="muted">Saved with your house so next time takes one tap.</span>
+          </div>
+          <div id="rules-fields" class="rules-fields"></div>
+          <div class="rules-actions">
+            <button id="btn-save-rules" type="button" class="btn subtle">Save house rules</button>
+            <button id="btn-start-game" type="button" class="btn primary">Deal / Start game</button>
+          </div>
+        </div>
+
+        <section class="seats-strip">
+          <h3>Around the table</h3>
+          <ul id="seats-list" class="seats-list"></ul>
+          <div id="admissions-box" class="admissions hidden">
+            <h4>Waiting at the door</h4>
+            <ul id="admissions-list"></ul>
+          </div>
+        </section>
+      </section>
+
+      <!-- Active Game Table -->
+      <section id="table-view" class="table-view hidden" aria-label="Game table">
+        <div class="table-bar">
+          <div>
+            <strong id="active-game-name">Pitch</strong>
+            <span id="active-game-phase" class="muted"></span>
+          </div>
+          <div class="table-bar-right">
+            <span id="active-game-summary" class="summary-pill"></span>
+            <button id="btn-back-lobby" type="button" class="btn subtle">Change game</button>
+          </div>
+        </div>
+        <div id="game-root" class="game-root"></div>
+        <p id="table-feedback" class="feedback" role="status" aria-live="polite"></p>
+      </section>
+    </main>
+
+    <!-- Subtle optional mobile app banner (never blocks web play) -->
+    <footer class="bottom-bar">
+      <span id="footer-identity">Family Card House</span>
+      <span id="app-install-bar" class="install-link hidden">
+        <a href="https://familycardhouse.com/#apps" target="_blank" rel="noopener">Get the free iPhone or Android app</a>
+        (keeps your hand layout across every house you visit)
+      </span>
+    </footer>
+  </div>
+
+  <!-- Host House Drawer (Invites, Backup/Export, Restore, Hand-Down) -->
+  <dialog id="host-dialog" class="modal">
+    <form method="dialog" class="modal-head">
+      <h2>Your House</h2>
+      <button type="submit" class="btn subtle" aria-label="Close">Close</button>
+    </form>
+    <div class="modal-body">
+      <p class="lead-note"><strong>This app makes your laptop the server.</strong> Keep your laptop awake while everyone plays, or export a backup anytime.</p>
+      <div class="modal-section">
+        <h3>Invite links</h3>
+        <div class="row">
+          <input id="host-invite-url" type="text" readonly>
+          <button id="host-copy-invite" type="button" class="btn primary">Copy</button>
+        </div>
+        <div class="row muted-row">
+          <label><input id="host-require-admit" type="checkbox"> Knock at the door before sitting down</label>
+          <button id="host-new-invite" type="button" class="btn subtle">New invite</button>
+          <button id="host-reset-invites" type="button" class="btn danger">Reset all links</button>
+        </div>
+      </div>
+
+      <div class="modal-section">
+        <h3>Backup, move, or hand down this house</h3>
+        <p class="muted">Save a portable <code>.fchhouse</code> file containing your saved rules, seats, and match history. Restore it on a new computer, move it to our hosted option, or pass it to family.</p>
+        <div class="row">
+          <button id="host-export" type="button" class="btn subtle">Download backup (.fchhouse)</button>
+          <label class="btn subtle file-label">Restore backup <input id="host-import" type="file" accept=".fchhouse,.json"></label>
+        </div>
+      </div>
+
+      <div class="modal-section">
+        <h3>Connection status</h3>
+        <p id="host-net-detail" class="muted">Checking…</p>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Personal Preferences Drawer (Guest's Own Equipment) -->
+  <dialog id="prefs-dialog" class="modal">
+    <form method="dialog" class="modal-head">
+      <h2>My Setup</h2>
+      <button type="submit" class="btn subtle" aria-label="Close">Done</button>
+    </form>
+    <div class="modal-body">
+      <p class="muted">Saved on this device only — travels with you to any house you visit without changing anyone’s house rules.</p>
+      <div class="prefs-grid">
+        <label>Handedness
+          <select id="pref-handedness">
+            <option value="right">Right-handed</option>
+            <option value="left">Left-handed</option>
+          </select>
+        </label>
+        <label>Card sorting
+          <select id="pref-sort">
+            <option value="trump_first">Trump first</option>
+            <option value="suit_then_rank">Suit then rank</option>
+            <option value="rank_then_suit">Rank then suit</option>
+            <option value="manual">Manual</option>
+          </select>
+        </label>
+        <label>Card &amp; tile size
+          <select id="pref-index-size">
+            <option value="standard">Standard</option>
+            <option value="large">Large</option>
+            <option value="extra_large">Extra large</option>
+          </select>
+        </label>
+        <label>Video layout
+          <select id="pref-video-layout">
+            <option value="top_strip">Top strip</option>
+            <option value="side_dock">Side dock</option>
+            <option value="floating_tiles">Floating draggable tiles</option>
+            <option value="audio_only">Audio only</option>
+            <option value="external_call">On another call</option>
+          </select>
+        </label>
+        <label class="check-row"><input id="pref-contrast" type="checkbox"> High contrast cards &amp; tiles</label>
+        <label class="check-row"><input id="pref-low-bw" type="checkbox"> Low-bandwidth video (great for cellular)</label>
+        <label class="check-row"><input id="pref-telemetry" type="checkbox"> Show local connection &amp; relay byte counters</label>
+      </div>
+    </div>
+  </dialog>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

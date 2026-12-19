@@ -5,19 +5,20 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#0d493f">
   <title>Family Card House · Cards at your place</title>
-  <meta name="description" content="Get the family together for cards and video. A first look at five-handed Pitch, from Family Card House.">
+  <meta name="description" content="Get the family together for Pitch, Rolling Green Shuffle, Nerts, Cribbage, Bridge, and Tiles on video. One host buys the house; everybody invited plays free.">
   <link rel="canonical" href="https://familycardhouse.com/">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="house.css">
   <script defer src="deal.js"></script>
   <script defer src="table.js"></script>
+  <script defer src="store.js"></script>
 </head>
 <body>
   <main>
     <header>
       <img src="icon.svg" width="38" height="38" alt="">
       <h1>Family Card House</h1>
-      <span class="preview">First look</span>
+      <span class="preview">Six games · One table</span>
     </header>
     <div class="welcome">
       <section class="letter">
@@ -30,30 +31,68 @@
         <noscript>Turn on JavaScript to play two tricks of Pitch.</noscript>
       </section>
     </div>
-    <section class="games">
+
+    <section class="games" id="games">
       <h2>Five-handed, 13‑point Pitch comes first.</h2>
-      <p>Next Sunday, your rules and seats should be right where you left them. Rolling Green Shuffle, Nerts, Cribbage, Bridge and Tiles are on our list, too.</p>
+      <p>Next Sunday, your rules and seats should be right where you left them. Rolling Green Shuffle, Nerts, Cribbage, Bridge and Tiles are all part of the house.</p>
+      <div class="six-games">
+        <div class="game-item">
+          <h3>Pitch</h3>
+          <p>5-handed 13-point 54-card Pitch (plus 10-point and 3-point house rules), called partner, optional cut ritual, and saved setup.</p>
+        </div>
+        <div class="game-item">
+          <h3>Tiles</h3>
+          <p>Our crossword tile game with video in one window, no live word pre-check, free challenges with shared lookup, and optional extra Q, Z &amp; X tiles.</p>
+        </div>
+        <div class="game-item">
+          <h3>Nerts</h3>
+          <p>Real-time multiplayer solitaire — every player gets their own shuffled 52-card deck racing onto shared center Ace rivers.</p>
+        </div>
+        <div class="game-item">
+          <h3>Rolling Green Shuffle</h3>
+          <p>Four or more decks face down in a green circle — push the wash around together by hand between deals.</p>
+        </div>
+        <div class="game-item">
+          <h3>Cribbage</h3>
+          <p>Cut for starter, discard to the crib, peg along a phone-readable 121-hole track, and count aloud or verify automatically.</p>
+        </div>
+        <div class="game-item">
+          <h3>Bridge</h3>
+          <p>Four-player partnerships with Rubber or Chicago scoring, full auction, and exposed dummy with clean declarer controls.</p>
+        </div>
+      </div>
     </section>
-    <section class="plans">
+
+    <section class="plans" id="plans">
       <h2>One host. Everybody invited plays free.</h2>
-      <p>Planned pricing for when the full game is ready.</p>
+      <p>Two straight choices. Same six games, same video table, portable backup you can move between modes or pass on to family.</p>
       <div class="choices">
         <article>
           <h3>At your house</h3>
           <strong>$20 once</strong>
-          <p>This app makes your laptop the server. Open it on Windows or Mac and keep it awake while you play.</p>
+          <p>This app makes your laptop the server. Open it on Windows or Mac and keep it awake while you play. Direct HTTPS first with minimal connection help included.</p>
+          <div class="plan-actions">
+            <button type="button" class="cta" data-checkout-plan="desktop_once">Buy Desktop · $20 once</button>
+            <a class="secondary-link" href="https://github.com/derekbreden/familycardhouse/releases">Windows &amp; Mac releases</a>
+          </div>
         </article>
         <article>
           <h3>We’ll host</h3>
           <strong>$20 a month</strong>
-          <p>We keep your house open. The family can start a game even when your laptop’s closed.</p>
+          <p>We keep your house open with automatic backups. The family can start a game even when your laptop’s closed — and export home anytime.</p>
+          <div class="plan-actions">
+            <button type="button" class="cta" data-checkout-plan="managed_monthly">Start Hosted House · $20/mo</button>
+            <a class="secondary-link" href="terms.html">Ownership &amp; terms</a>
+          </div>
         </article>
       </div>
-      <p class="last">No ads. A free iPhone or Android app will be there for anyone who wants one.</p>
+      <p id="checkout-status" class="checkout-status" role="status" aria-live="polite"></p>
+      <p class="last" id="apps">No ads. A free iPhone or Android app will be there for anyone who wants one — bringing their own card size, sort order, and layout to any house they visit.</p>
     </section>
   </main>
   <footer>
     <span>Family Card House · <a href="https://derekbreden.com/">Made by Derek</a></span>
+    <a href="terms.html">Terms &amp; ownership</a>
     <a href="https://github.com/derekbreden/familycardhouse">Follow the work</a>
     <a href="/-/privacy">Website privacy</a>
   </footer>

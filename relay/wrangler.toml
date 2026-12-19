@@ -1,0 +1,19 @@
+name = "fch-relay"
+main = "src/index.mjs"
+compatibility_date = "2026-01-01"
+workers_dev = true
+
+# Ready for custom-domain cutover once DNS is configured:
+# routes = [
+#   { pattern = "relay.familycardhouse.com", custom_domain = true }
+# ]
+
+[durable_objects]
+bindings = [
+  { name = "RELAY_ROOM", class_name = "RelayRoom" },
+  { name = "MANAGED_HOUSE", class_name = "ManagedHouseRoom" }
+]
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["RelayRoom", "ManagedHouseRoom"]

@@ -1,0 +1,11 @@
+[package]
+name = "fch-games"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+fch-core = { path = "../fch-core" }
+flate2.workspace = true
+rand.workspace = true
+serde.workspace = true
+serde_json.workspace = true

@@ -7,7 +7,14 @@ use axum::{
     routing::{get, post},
 };
 use family_card_house::{PLAYERS, Table};
+use fch_core::ConnectionMode;
+use fch_host::{HostConfig, HostRuntime};
+use fch_net::{
+    DEFAULT_RELAY_BASE_URL, IngressConfig, IngressManager, IngressOptions, RelayTarget,
+};
 use serde::Deserialize;
+use std::net::SocketAddr;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tokio::net::TcpListener;
 
@@ -86,7 +93,7 @@ async fn play(State(h): State<Shared>, headers: HeaderMap, Json(action): Json<Mo
     ))
 }
 
-fn app(house: Shared) -> Router {
+fn rehearsal_app(house: Shared) -> Router {
     Router::new()
         .route("/", get(async || Html(include_str!("table.html"))))
         .route(
@@ -123,16 +130,189 @@ fn app(house: Shared) -> Router {
         .with_state(house)
 }
 
-#[tokio::main(flavor = "current_thread")]
+struct ServeArgs {
+    house_path: PathBuf,
+    house_name: String,
+    host_name: String,
+    bind: String,
+    port: u16,
+    relay_url: String,
+    offline_services: bool,
+    prefer_direct: bool,
+    desktop_token: Option<String>,
+}
+
+fn parse_serve_args(args: &[String]) -> Result<ServeArgs, String> {
+    let mut out = ServeArgs {
+        house_path: PathBuf::from("family.fchhouse"),
+        house_name: "Family Card House".to_string(),
+        host_name: "Host".to_string(),
+        bind: "127.0.0.1".to_string(),
+        port: 0,
+        relay_url: DEFAULT_RELAY_BASE_URL.to_string(),
+        offline_services: false,
+        prefer_direct: true,
+        desktop_token: std::env::var("FCH_DESKTOP_TOKEN").ok().filter(|s| !s.is_empty()),
+    };
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--house" => {
+                i += 1;
+                out.house_path = PathBuf::from(args.get(i).ok_or("--house requires a path")?);
+            }
+            "--house-name" => {
+                i += 1;
+                out.house_name = args.get(i).ok_or("--house-name requires a value")?.clone();
+            }
+            "--host-name" => {
+                i += 1;
+                out.host_name = args.get(i).ok_or("--host-name requires a value")?.clone();
+            }
+            "--bind" => {
+                i += 1;
+                out.bind = args.get(i).ok_or("--bind requires an IP")? .clone();
+            }
+            "--port" => {
+                i += 1;
+                out.port = args
+                    .get(i)
+                    .ok_or("--port requires a number")?
+                    .parse()
+                    .map_err(|_| "--port must be a valid u16")?;
+            }
+            "--relay" => {
+                i += 1;
+                out.relay_url = args.get(i).ok_or("--relay requires a URL")?.clone();
+            }
+            "--offline-services" => {
+                out.offline_services = true;
+            }
+            "--no-direct" => {
+                out.prefer_direct = false;
+            }
+            "--desktop-token" => {
+                i += 1;
+                out.desktop_token = Some(args.get(i).ok_or("--desktop-token requires a value")?.clone());
+            }
+            other => return Err(format!("Unknown serve argument: {other}")),
+        }
+        i += 1;
+    }
+    Ok(out)
+}
+
+async fn run_full_house(args: &[String]) -> std::io::Result<()> {
+    let opts = match parse_serve_args(args) {
+        Ok(o) => o,
+        Err(msg) => {
+            eprintln!("{msg}");
+            std::process::exit(2);
+        }
+    };
+
+    let bind_addr = format!("{}:{}", opts.bind, opts.port);
+    let listener = TcpListener::bind(&bind_addr).await?;
+    let local_addr = listener.local_addr()?;
+
+    let runtime = HostRuntime::open(HostConfig {
+        house_path: opts.house_path.clone(),
+        house_name: opts.house_name.clone(),
+        host_name: opts.host_name.clone(),
+        desktop_token: opts.desktop_token,
+        initial_mode: if opts.offline_services {
+            ConnectionMode::OfflineLoopback
+        } else {
+            ConnectionMode::LanLocal
+        },
+        public_base_url: None,
+        network_detail: "Starting house connection…".to_string(),
+        ..HostConfig::default()
+    })
+    .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))?;
+
+    let (house_id, house_name, relay_auth, _host_token, invite_code) = runtime.house_summary();
+
+    let mut ingress_cfg = IngressConfig::new(local_addr.port(), house_id.clone(), relay_auth);
+    ingress_cfg.relay_base_url = opts.relay_url.clone();
+    ingress_cfg.offline_services = opts.offline_services;
+    ingress_cfg.prefer_direct = opts.prefer_direct;
+
+    let ingress_opts = IngressOptions {
+        relay_target: Some(RelayTarget::LocalWebSocket {
+            local_port: local_addr.port(),
+            default_path: "/ws".to_string(),
+        }),
+        ..IngressOptions::default()
+    };
+
+    let ingress = match IngressManager::start_with_options(ingress_cfg, ingress_opts).await {
+        Ok(mgr) => {
+            let st = mgr.status().clone();
+            runtime.set_network_state(
+                st.mode,
+                st.public_url.clone(),
+                st.direct_attempt_summary.clone(),
+                Some(st.ice_servers.clone()),
+            );
+            Some(mgr)
+        }
+        Err(err) => {
+            runtime.set_network_state(
+                ConnectionMode::LanLocal,
+                None,
+                format!("Local/LAN only ({err})"),
+                None,
+            );
+            None
+        }
+    };
+
+    println!("Family Card House | {house_name}");
+    println!("Local: http://127.0.0.1:{}/", local_addr.port());
+    if let Some(ref mgr) = ingress {
+        let st = mgr.status();
+        println!("LAN: {}/join/{invite_code}", st.lan_url.trim_end_matches('/'));
+        if let Some(pub_url) = &st.public_url {
+            let trimmed = pub_url.trim_end_matches('/');
+            if trimmed.contains("/join/") {
+                println!("Invite: {trimmed}?invite={invite_code}");
+            } else {
+                println!("Invite: {trimmed}/join/{invite_code}");
+            }
+        }
+        println!("Mode: {:?} ({})", st.mode, st.direct_attempt_summary);
+    }
+
+    let app = fch_host::router(runtime).into_make_service_with_connect_info::<SocketAddr>();
+    let serve_result = axum::serve(listener, app)
+        .with_graceful_shutdown(async {
+            let _ = tokio::signal::ctrl_c().await;
+        })
+        .await;
+
+    if let Some(mgr) = ingress {
+        mgr.shutdown().await;
+    }
+    serve_result
+}
+
+#[tokio::main]
 async fn main() -> std::io::Result<()> {
-    match std::env::args().nth(1).as_deref() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
         Some("--preview") => return std::fs::write("site/deal.js", family_card_house::preview()),
+        Some("serve") => return run_full_house(&args[1..]).await,
         None => {}
         _ => {
-            eprintln!("Run with no arguments to deal locally or --preview to export the example.");
+            eprintln!("Usage:");
+            eprintln!("  family-card-house           # five-seat local rehearsal");
+            eprintln!("  family-card-house serve     # full six-game Family Card House server");
+            eprintln!("  family-card-house --preview # regenerate site/deal.js");
             std::process::exit(2);
         }
     }
+
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let house = Arc::new(House {
         address: listener.local_addr()?.to_string(),
@@ -144,5 +324,5 @@ async fn main() -> std::io::Result<()> {
         println!("{name}: http://{}/#{ticket}", house.address);
     }
     println!("Open one link per tab. Keep these seat keys private. Ctrl+C closes the table.");
-    axum::serve(listener, app(house)).await
+    axum::serve(listener, rehearsal_app(house)).await
 }

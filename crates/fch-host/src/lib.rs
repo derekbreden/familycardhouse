@@ -1,0 +1,1102 @@
+//! Family Card House authoritative HTTP + WebSocket host server.
+//!
+//! Serves the embedded multi-game web UI, handles preview-crawler-safe invites,
+//! host admission/revocation, durable `.fchhouse` persistence & portable backup/
+//! hand-down export/import, real-time WebSocket game sync across all 6 games,
+//! and peer-to-peer WebRTC signaling.
+
+use axum::{
+    Json, Router,
+    extract::{
+        ConnectInfo, DefaultBodyLimit, FromRequestParts, Path, Query, State,
+        ws::{Message, WebSocket, WebSocketUpgrade},
+    },
+    http::{HeaderMap, StatusCode, header, request::Parts},
+    middleware::{self, Next},
+    response::{Html, IntoResponse, Response},
+    routing::{get, post, put},
+};
+use fch_core::{
+    AdmissionStatus, ClientMessage, ConnectionMode, ExportBundle, GameEngine, GameKind, House,
+    HouseStore, JoinOutcome, MatchRecord, SeatId, ServerMessage, TelemetrySnapshot, house,
+};
+use fch_games::{catalog, create_game, default_rules, restore_game};
+use futures_util::{SinkExt, StreamExt};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, HashMap},
+    net::SocketAddr,
+    path::PathBuf,
+    sync::{Arc, Mutex},
+};
+use tokio::sync::mpsc;
+
+pub struct HostConfig {
+    pub house_path: PathBuf,
+    pub house_name: String,
+    pub host_name: String,
+    pub desktop_token: Option<String>,
+    pub initial_mode: ConnectionMode,
+    pub public_base_url: Option<String>,
+    pub network_detail: String,
+    pub ice_servers: Vec<Value>,
+}
+
+impl Default for HostConfig {
+    fn default() -> Self {
+        Self {
+            house_path: PathBuf::from("family.fchhouse"),
+            house_name: "Family Card House".to_string(),
+            host_name: "Host".to_string(),
+            desktop_token: None,
+            initial_mode: ConnectionMode::LanLocal,
+            public_base_url: None,
+            network_detail: "Local house server running.".to_string(),
+            ice_servers: vec![json!({
+                "urls": ["stun:stun.cloudflare.com:3478", "stun:stun.l.google.com:19302"]
+            })],
+        }
+    }
+}
+
+struct PeerHandle {
+    seat_id: SeatId,
+    tx: mpsc::UnboundedSender<String>,
+}
+
+pub struct HostRuntime {
+    store: HouseStore,
+    desktop_token: Option<String>,
+    inner: Mutex<RuntimeInner>,
+}
+
+struct RuntimeInner {
+    house: House,
+    active_engine: Option<Box<dyn GameEngine>>,
+    active_started_ms: u64,
+    connection_mode: ConnectionMode,
+    public_base_url: Option<String>,
+    network_detail: String,
+    ice_servers: Vec<Value>,
+    probe_nonce: Option<String>,
+    next_conn_id: u64,
+    peers: HashMap<u64, PeerHandle>,
+    last_telemetry: HashMap<SeatId, TelemetrySnapshot>,
+}
+
+pub type SharedHost = Arc<HostRuntime>;
+
+impl HostRuntime {
+    pub fn open(config: HostConfig) -> Result<SharedHost, String> {
+        let store = HouseStore::new(&config.house_path);
+        let mut house = store
+            .load_or_create(&config.house_name, &config.host_name)
+            .map_err(|e| e.to_string())?;
+        // Ensure every game has saved defaults ready on first run.
+        let mut changed = false;
+        for kind in GameKind::ALL {
+            if !house.saved_rules.contains_key(&kind) {
+                house.saved_rules.insert(kind, default_rules(kind));
+                changed = true;
+            }
+        }
+        if changed {
+            store.save(&house).map_err(|e| e.to_string())?;
+        }
+
+        let active_engine = house.active_game.as_ref().and_then(|snap| {
+            restore_game(snap.game, snap.state.clone()).ok()
+        });
+        let active_started_ms = house
+            .active_game
+            .as_ref()
+            .map(|s| s.started_at_ms)
+            .unwrap_or(0);
+
+        Ok(Arc::new(Self {
+            store,
+            desktop_token: config.desktop_token,
+            inner: Mutex::new(RuntimeInner {
+                house,
+                active_engine,
+                active_started_ms,
+                connection_mode: config.initial_mode,
+                public_base_url: config.public_base_url,
+                network_detail: config.network_detail,
+                ice_servers: config.ice_servers,
+                probe_nonce: None,
+                next_conn_id: 1,
+                peers: HashMap::new(),
+                last_telemetry: HashMap::new(),
+            }),
+        }))
+    }
+
+    pub fn set_network_state(
+        &self,
+        mode: ConnectionMode,
+        public_base_url: Option<String>,
+        detail: String,
+        ice_servers: Option<Vec<Value>>,
+    ) {
+        let mut g = self.inner.lock().unwrap();
+        g.connection_mode = mode;
+        g.public_base_url = public_base_url;
+        g.network_detail = detail;
+        if let Some(ice) = ice_servers {
+            g.ice_servers = ice;
+        }
+    }
+
+    pub fn set_probe_nonce(&self, nonce: Option<String>) {
+        let mut g = self.inner.lock().unwrap();
+        g.probe_nonce = nonce;
+    }
+
+    pub fn house_summary(&self) -> (String, String, String, String, String) {
+        let g = self.inner.lock().unwrap();
+        let invite_code = g
+            .house
+            .invites
+            .iter()
+            .rev()
+            .find(|i| !i.revoked)
+            .map(|i| i.code.clone())
+            .unwrap_or_default();
+        let host_token = g
+            .house
+            .host_seat()
+            .map(|s| s.session_token.clone())
+            .unwrap_or_default();
+        (
+            g.house.id.clone(),
+            g.house.name.clone(),
+            g.house.relay_auth.clone(),
+            host_token,
+            invite_code,
+        )
+    }
+
+    fn persist_locked(&self, inner: &mut RuntimeInner) {
+        if let Some(engine) = &inner.active_engine {
+            let game = engine.kind();
+            let rules = inner
+                .house
+                .saved_rules
+                .get(&game)
+                .cloned()
+                .unwrap_or_else(|| default_rules(game));
+            inner.house.active_game = Some(fch_core::house::ActiveGameSnapshot {
+                game,
+                started_at_ms: inner.active_started_ms,
+                seat_ids: engine.seats().to_vec(),
+                rules,
+                state: engine.snapshot(),
+            });
+        } else {
+            inner.house.active_game = None;
+        }
+        let _ = self.store.save(&inner.house);
+    }
+
+    fn online_seats(inner: &RuntimeInner) -> Vec<SeatId> {
+        let mut ids: Vec<SeatId> = inner.peers.values().map(|p| p.seat_id.clone()).collect();
+        ids.sort();
+        ids.dedup();
+        ids
+    }
+
+    fn broadcast_game_views(inner: &RuntimeInner) {
+        let Some(engine) = &inner.active_engine else {
+            return;
+        };
+        for peer in inner.peers.values() {
+            let view = engine.view_for(Some(peer.seat_id.clone()));
+            if let Ok(text) = serde_json::to_string(&ServerMessage::GameView(view)) {
+                let _ = peer.tx.send(text);
+            }
+        }
+    }
+
+    fn broadcast_presence(inner: &RuntimeInner) {
+        let msg = ServerMessage::PeerPresence {
+            online_seat_ids: Self::online_seats(inner),
+        };
+        if let Ok(text) = serde_json::to_string(&msg) {
+            for peer in inner.peers.values() {
+                let _ = peer.tx.send(text.clone());
+            }
+        }
+    }
+
+    fn broadcast_house_state(inner: &RuntimeInner) {
+        let public_seats = inner.house.public_seats();
+        let online = Self::online_seats(inner);
+        for peer in inner.peers.values() {
+            let active_game = inner
+                .active_engine
+                .as_ref()
+                .map(|e| e.view_for(Some(peer.seat_id.clone())));
+            let msg = ServerMessage::HouseState {
+                house_id: inner.house.id.clone(),
+                house_name: inner.house.name.clone(),
+                your_seat_id: Some(peer.seat_id.clone()),
+                connection_mode: inner.connection_mode,
+                seats: public_seats.clone(),
+                online_seat_ids: online.clone(),
+                default_game: inner.house.default_game,
+                saved_rules: inner.house.saved_rules.clone(),
+                active_game,
+                ice_servers: inner.ice_servers.clone(),
+            };
+            if let Ok(text) = serde_json::to_string(&msg) {
+                let _ = peer.tx.send(text);
+            }
+        }
+    }
+
+    fn extract_bearer(headers: &HeaderMap) -> Option<String> {
+        headers
+            .get(header::AUTHORIZATION)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.strip_prefix("Bearer "))
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned)
+    }
+
+    fn resolve_seat_or_admin(
+        inner: &RuntimeInner,
+        token: &str,
+    ) -> Result<(Option<SeatId>, bool), StatusCode> {
+        if let Some(seat) = inner.house.seat_by_token(token) {
+            return Ok((Some(seat.id.clone()), seat.role.can_manage_house()));
+        }
+        if inner.house.is_admin_token(token) {
+            let host_id = inner.house.host_seat().map(|s| s.id.clone());
+            return Ok((host_id, true));
+        }
+        Err(StatusCode::UNAUTHORIZED)
+    }
+}
+
+async fn security_headers(req: axum::extract::Request, next: Next) -> Response {
+    let mut res = next.run(req).await;
+    for (k, v) in [
+        ("cache-control", "no-store"),
+        ("referrer-policy", "no-referrer"),
+        ("x-content-type-options", "nosniff"),
+        (
+            "content-security-policy",
+            "default-src 'self'; connect-src 'self' ws: wss: https:; media-src 'self' blob:; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'",
+        ),
+    ] {
+        res.headers_mut().insert(k, v.parse().unwrap());
+    }
+    res
+}
+
+pub fn router(host: SharedHost) -> Router {
+    Router::new()
+        .route("/", get(serve_index))
+        .route("/join/{code}", get(serve_index))
+        .route("/app.css", get(|| asset("text/css", include_str!("../../../web/app.css"))))
+        .route("/app.js", get(|| asset("text/javascript", include_str!("../../../web/app.js"))))
+        .route("/video.js", get(|| asset("text/javascript", include_str!("../../../web/video.js"))))
+        .route("/icon.svg", get(|| asset("image/svg+xml", include_str!("../../../site/icon.svg"))))
+        .route("/games/common.js", get(|| asset("text/javascript", include_str!("../../../web/games/common.js"))))
+        .route("/games/pitch.js", get(|| asset("text/javascript", include_str!("../../../web/games/pitch.js"))))
+        .route("/games/tiles.js", get(|| asset("text/javascript", include_str!("../../../web/games/tiles.js"))))
+        .route("/games/nerts.js", get(|| asset("text/javascript", include_str!("../../../web/games/nerts.js"))))
+        .route("/games/rolling_green.js", get(|| asset("text/javascript", include_str!("../../../web/games/rolling_green.js"))))
+        .route("/games/cribbage.js", get(|| asset("text/javascript", include_str!("../../../web/games/cribbage.js"))))
+        .route("/games/bridge.js", get(|| asset("text/javascript", include_str!("../../../web/games/bridge.js"))))
+        .route("/.well-known/fch-probe/{nonce}", get(handle_probe))
+        .route("/api/status", get(api_status))
+        .route("/api/bootstrap", get(api_bootstrap))
+        .route("/api/invite-info", get(api_invite_info))
+        .route("/api/join", post(api_join))
+        .route("/api/admission", get(api_admission))
+        .route("/api/house", get(api_house))
+        .route("/api/game/start", post(api_game_start))
+        .route("/api/game/action", post(api_game_action))
+        .route("/api/admin/rules/{game}", put(api_admin_save_rules))
+        .route("/api/admin/invite", post(api_admin_create_invite))
+        .route("/api/admin/invites/reset", post(api_admin_reset_invites))
+        .route("/api/admin/admit/{id}", post(api_admin_admit))
+        .route("/api/admin/deny/{id}", post(api_admin_deny))
+        .route("/api/admin/kick/{seat_id}", post(api_admin_kick))
+        .route("/api/admin/takeover/{seat_id}", post(api_admin_takeover))
+        .route("/api/admin/hand-down/{seat_id}", post(api_admin_hand_down))
+        .route("/api/admin/export", get(api_admin_export))
+        .route("/api/admin/import", post(api_admin_import))
+        .route("/ws", get(ws_upgrade))
+        .layer(DefaultBodyLimit::max(4 * 1024 * 1024))
+        .layer(middleware::from_fn(security_headers))
+        .with_state(host)
+}
+
+async fn serve_index() -> Html<&'static str> {
+    Html(include_str!("../../../web/index.html"))
+}
+
+async fn asset(content_type: &'static str, body: &'static str) -> impl IntoResponse {
+    ([(header::CONTENT_TYPE, content_type)], body)
+}
+
+async fn handle_probe(
+    State(host): State<SharedHost>,
+    Path(nonce): Path<String>,
+) -> Result<Json<Value>, StatusCode> {
+    let g = host.inner.lock().unwrap();
+    if g.probe_nonce
+        .as_deref()
+        .is_some_and(|expected| house::constant_time_eq(expected, &nonce))
+    {
+        Ok(Json(json!({
+            "service": "family-card-house",
+            "nonce": nonce,
+            "version": env!("CARGO_PKG_VERSION"),
+        })))
+    } else {
+        Err(StatusCode::NOT_FOUND)
+    }
+}
+
+async fn api_status(State(host): State<SharedHost>) -> Json<Value> {
+    let g = host.inner.lock().unwrap();
+    Json(json!({
+        "ok": true,
+        "service": "family-card-house",
+        "version": env!("CARGO_PKG_VERSION"),
+        "house_id": g.house.id,
+        "house_name": g.house.name,
+        "connection_mode": g.connection_mode,
+        "seats": g.house.public_seats().len(),
+    }))
+}
+
+struct OptionalPeerAddr(Option<SocketAddr>);
+
+impl<S: Send + Sync> FromRequestParts<S> for OptionalPeerAddr {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
+        Ok(Self(
+            parts
+                .extensions
+                .get::<ConnectInfo<SocketAddr>>()
+                .map(|c| c.0),
+        ))
+    }
+}
+
+async fn api_bootstrap(
+    State(host): State<SharedHost>,
+    headers: HeaderMap,
+    OptionalPeerAddr(peer): OptionalPeerAddr,
+) -> Result<Json<Value>, StatusCode> {
+    if headers.contains_key("x-forwarded-for")
+        || headers.contains_key("forwarded")
+        || headers.contains_key("cf-connecting-ip")
+    {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let peer_ok = peer.map(|a| a.ip().is_loopback()).unwrap_or(true);
+    let host_ok = headers
+        .get(header::HOST)
+        .and_then(|h| h.to_str().ok())
+        .is_some_and(|h| {
+            h.starts_with("127.0.0.1") || h.starts_with("localhost") || h.starts_with("[::1]")
+        });
+    if !peer_ok || !host_ok {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    if let Some(expected) = &host.desktop_token {
+        let supplied = headers
+            .get("x-desktop-token")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        if !house::constant_time_eq(expected, supplied) {
+            return Err(StatusCode::UNAUTHORIZED);
+        }
+    }
+    let g = host.inner.lock().unwrap();
+    let host_seat = g.house.host_seat().ok_or(StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok(Json(json!({
+        "seat_id": host_seat.id,
+        "seat_token": host_seat.session_token,
+        "admin_token": g.house.host_admin_token,
+    })))
+}
+
+#[derive(Deserialize)]
+struct CodeQuery {
+    code: Option<String>,
+}
+
+async fn api_invite_info(
+    State(host): State<SharedHost>,
+    Query(q): Query<CodeQuery>,
+) -> Json<Value> {
+    let g = host.inner.lock().unwrap();
+    let now = house::now_epoch_ms();
+    let code = q.code.unwrap_or_default();
+    let inv = g
+        .house
+        .invites
+        .iter()
+        .find(|i| house::constant_time_eq(&i.code, &code));
+    Json(json!({
+        "house_name": g.house.name,
+        "usable": inv.is_some_and(|i| i.is_usable(now)),
+        "require_host_admission": inv.is_some_and(|i| i.require_host_admission),
+    }))
+}
+
+#[derive(Deserialize)]
+struct JoinBody {
+    code: String,
+    guest_name: String,
+}
+
+async fn api_join(
+    State(host): State<SharedHost>,
+    Json(body): Json<JoinBody>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let mut g = host.inner.lock().unwrap();
+    match g.house.join_with_invite(&body.code, body.guest_name) {
+        Ok(JoinOutcome::Seated(seat)) => {
+            host.persist_locked(&mut g);
+            HostRuntime::broadcast_house_state(&g);
+            Ok(Json(json!({ "outcome": "seated", "seat": seat })))
+        }
+        Ok(JoinOutcome::Pending(req)) => {
+            host.persist_locked(&mut g);
+            Ok(Json(json!({
+                "outcome": "pending",
+                "admission_id": req.id,
+                "claim_token": req.claim_token,
+            })))
+        }
+        Err(e) => Err((StatusCode::FORBIDDEN, Json(json!({ "error": e.to_string() })))),
+    }
+}
+
+#[derive(Deserialize)]
+struct AdmissionQuery {
+    id: String,
+    claim: String,
+}
+
+async fn api_admission(
+    State(host): State<SharedHost>,
+    Query(q): Query<AdmissionQuery>,
+) -> Result<Json<Value>, StatusCode> {
+    let g = host.inner.lock().unwrap();
+    let req = g
+        .house
+        .pending_admissions
+        .iter()
+        .find(|r| r.id == q.id && house::constant_time_eq(&r.claim_token, &q.claim))
+        .ok_or(StatusCode::NOT_FOUND)?;
+    let session_token = if req.status == AdmissionStatus::Admitted {
+        req.seat_id.as_ref().and_then(|sid| {
+            g.house
+                .seats
+                .iter()
+                .find(|s| &s.id == sid)
+                .map(|s| s.session_token.clone())
+        })
+    } else {
+        None
+    };
+    Ok(Json(json!({
+        "status": req.status,
+        "session_token": session_token,
+    })))
+}
+
+async fn api_house(
+    State(host): State<SharedHost>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, StatusCode> {
+    let token = HostRuntime::extract_bearer(&headers).ok_or(StatusCode::UNAUTHORIZED)?;
+    let g = host.inner.lock().unwrap();
+    let (seat_id, is_admin) = HostRuntime::resolve_seat_or_admin(&g, &token)?;
+    let active_game = g
+        .active_engine
+        .as_ref()
+        .map(|e| e.view_for(seat_id.clone()));
+
+    let invite_url = if is_admin {
+        let code = g
+            .house
+            .invites
+            .iter()
+            .rev()
+            .find(|i| !i.revoked)
+            .map(|i| i.code.as_str())
+            .unwrap_or("");
+        let base = g
+            .public_base_url
+            .clone()
+            .or_else(|| {
+                headers
+                    .get(header::HOST)
+                    .and_then(|h| h.to_str().ok())
+                    .map(|h| format!("http://{h}"))
+            })
+            .unwrap_or_default();
+        let trimmed = base.trim_end_matches('/');
+        let formatted = if trimmed.contains("/join/") {
+            format!("{trimmed}?invite={code}")
+        } else {
+            format!("{trimmed}/join/{code}")
+        };
+        Some(formatted)
+    } else {
+        None
+    };
+
+    let pending_admissions: Vec<Value> = if is_admin {
+        g.house
+            .pending_admissions
+            .iter()
+            .filter(|r| r.status == AdmissionStatus::Pending)
+            .map(|r| json!({ "id": r.id, "guest_name": r.guest_name }))
+            .collect()
+    } else {
+        vec![]
+    };
+
+    Ok(Json(json!({
+        "house_id": g.house.id,
+        "house_name": g.house.name,
+        "your_seat_id": seat_id,
+        "is_admin": is_admin,
+        "connection_mode": g.connection_mode,
+        "network_detail": g.network_detail,
+        "invite_url": invite_url,
+        "seats": g.house.public_seats(),
+        "online_seat_ids": HostRuntime::online_seats(&g),
+        "pending_admissions": pending_admissions,
+        "default_game": g.house.default_game,
+        "saved_rules": g.house.saved_rules,
+        "catalog": catalog(),
+        "active_game": active_game,
+        "ice_servers": g.ice_servers,
+        "history": g.house.history,
+    })))
+}
+
+#[derive(Deserialize)]
+struct StartGameBody {
+    game: GameKind,
+    #[serde(default)]
+    rules: Option<Value>,
+    #[serde(default)]
+    seat_ids: Option<Vec<SeatId>>,
+}
+
+async fn api_game_start(
+    State(host): State<SharedHost>,
+    headers: HeaderMap,
+    Json(body): Json<StartGameBody>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let token = HostRuntime::extract_bearer(&headers)
+        .ok_or((StatusCode::UNAUTHORIZED, Json(json!({"error": "missing auth"}))))?;
+    let mut g = host.inner.lock().unwrap();
+    let (seat_id, _) = HostRuntime::resolve_seat_or_admin(&g, &token)
+        .map_err(|s| (s, Json(json!({"error": "unauthorized"}))))?;
+
+    let seats = body.seat_ids.unwrap_or_else(|| {
+        g.house
+            .seats
+            .iter()
+            .filter(|s| s.active && s.role.can_play())
+            .take(body.game.max_players())
+            .map(|s| s.id.clone())
+            .collect()
+    });
+    let rules = body
+        .rules
+        .or_else(|| g.house.saved_rules.get(&body.game).cloned());
+    let engine = create_game(body.game, seats, rules.clone())
+        .map_err(|e| (StatusCode::BAD_REQUEST, Json(json!({"error": e.to_string()}))))?;
+
+    if let Some(r) = rules {
+        g.house.save_rules(body.game, r);
+    }
+    g.house.default_game = body.game;
+    let view = engine.view_for(seat_id);
+    g.active_engine = Some(engine);
+    g.active_started_ms = house::now_epoch_ms();
+    host.persist_locked(&mut g);
+    HostRuntime::broadcast_game_views(&g);
+    Ok(Json(json!({ "view": view })))
+}
+
+#[derive(Deserialize)]
+struct GameActionBody {
+    #[serde(default)]
+    action_id: Option<String>,
+    #[serde(default)]
+    expected_version: Option<u64>,
+    action: Value,
+}
+
+async fn api_game_action(
+    State(host): State<SharedHost>,
+    headers: HeaderMap,
+    Json(body): Json<GameActionBody>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let token = HostRuntime::extract_bearer(&headers)
+        .ok_or((StatusCode::UNAUTHORIZED, Json(json!({"error": "missing auth"}))))?;
+    let mut g = host.inner.lock().unwrap();
+    let (Some(seat_id), _) = HostRuntime::resolve_seat_or_admin(&g, &token)
+        .map_err(|s| (s, Json(json!({"error": "unauthorized"}))))?
+    else {
+        return Err((StatusCode::FORBIDDEN, Json(json!({"error": "spectators cannot play"}))));
+    };
+
+    match apply_game_action_locked(&host, &mut g, seat_id.clone(), body.action_id, body.expected_version, body.action) {
+        Ok(view) => Ok(Json(json!({ "view": view }))),
+        Err(err) => Err((StatusCode::CONFLICT, Json(json!({ "message": err })))),
+    }
+}
+
+fn apply_game_action_locked(
+    host: &SharedHost,
+    g: &mut RuntimeInner,
+    seat_id: SeatId,
+    action_id: Option<String>,
+    expected_version: Option<u64>,
+    action: Value,
+) -> Result<fch_core::SeatView, String> {
+    if let Some(ref aid) = action_id {
+        if !g.house.record_action_id(aid) {
+            if let Some(engine) = &g.active_engine {
+                return Ok(engine.view_for(Some(seat_id)));
+            }
+        }
+    }
+    let Some(engine) = g.active_engine.as_mut() else {
+        return Err("No active game at the table.".to_string());
+    };
+    let result = engine
+        .apply_action(seat_id.clone(), expected_version, action)
+        .map_err(|e| e.to_string())?;
+    let view = engine.view_for(Some(seat_id));
+
+    if result.finished {
+        let game = engine.kind();
+        let participants: Vec<String> = engine
+            .seats()
+            .iter()
+            .map(|sid| {
+                g.house
+                    .seats
+                    .iter()
+                    .find(|s| &s.id == sid)
+                    .map(|s| s.name.clone())
+                    .unwrap_or_else(|| sid.clone())
+            })
+            .collect();
+        let scores: BTreeMap<String, i32> = result.final_scores.unwrap_or_else(|| view.scores.clone());
+        g.house.history.push(MatchRecord {
+            id: format!("match_{}", house::random_token_hex(6)),
+            game,
+            started_at_ms: g.active_started_ms,
+            finished_at_ms: house::now_epoch_ms(),
+            participants,
+            scores,
+            summary: result.event,
+        });
+    }
+
+    host.persist_locked(g);
+    HostRuntime::broadcast_game_views(g);
+    Ok(view)
+}
+
+fn require_admin(g: &RuntimeInner, headers: &HeaderMap) -> Result<(), StatusCode> {
+    let token = HostRuntime::extract_bearer(headers).ok_or(StatusCode::UNAUTHORIZED)?;
+    let (_, is_admin) = HostRuntime::resolve_seat_or_admin(g, &token)?;
+    if !is_admin {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    Ok(())
+}
+
+async fn api_admin_save_rules(
+    State(host): State<SharedHost>,
+    headers: HeaderMap,
+    Path(game): Path<GameKind>,
+    Json(rules): Json<Value>,
+) -> Result<Json<Value>, StatusCode> {
+    let mut g = host.inner.lock().unwrap();
+    require_admin(&g, &headers)?;
+    g.house.save_rules(game, rules);
+    host.persist_locked(&mut g);
+    Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+struct CreateInviteBody {
+    #[serde(default)]
+    label: Option<String>,
+    #[serde(default)]
+    require_host_admission: bool,
+    #[serde(default)]
+    expires_in_ms: Option<u64>,
+    #[serde(default)]
+    max_uses: Option<u32>,
+}
+
+async fn api_admin_create_invite(
+    State(host): State<SharedHost>,
+    headers: HeaderMap,
+    Json(body): Json<CreateInviteBody>,
+) -> Result<Json<Value>, StatusCode> {
+    let mut g = host.inner.lock().unwrap();
+    require_admin(&g, &headers)?;
+    let invite = g.house.create_invite(
+        body.label.unwrap_or_else(|| "Family invite".to_string()),
+        body.require_host_admission,
+        body.expires_in_ms,
+        body.max_uses,
+    );
+    host.persist_locked(&mut g);
+    Ok(Json(json!({ "invite": invite })))
+}
+
+async fn api_admin_reset_invites(
+    State(host): State<SharedHost>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, StatusCode> {
+    let mut g = host.inner.lock().unwrap();
+    require_admin(&g, &headers)?;
+    let invite = g.house.reset_all_invites();
+    host.persist_locked(&mut g);
+    Ok(Json(json!({ "invite": invite })))
+}
+
+async fn api_admin_admit(
+    State(host): State<SharedHost>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, StatusCode> {
+    let mut g = host.inner.lock().unwrap();
+    require_admin(&g, &headers)?;
+    let seat = g.house.admit_guest(&id).map_err(|_| StatusCode::NOT_FOUND)?;
+    host.persist_locked(&mut g);
+    HostRuntime::broadcast_house_state(&g);
+    Ok(Json(json!({ "seat_id": seat.id, "name": seat.name })))
+}
+
+async fn api_admin_deny(
+    State(host): State<SharedHost>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, StatusCode> {
+    let mut g = host.inner.lock().unwrap();
+    require_admin(&g, &headers)?;
+    g.house.deny_guest(&id);
+    host.persist_locked(&mut g);
+    Ok(Json(json!({ "ok": true })))
+}
+
+async fn api_admin_kick(
+    State(host): State<SharedHost>,
+    headers: HeaderMap,
+    Path(seat_id): Path<String>,
+) -> Result<Json<Value>, StatusCode> {
+    let mut g = host.inner.lock().unwrap();
+    require_admin(&g, &headers)?;
+    g.house.kick_seat(&seat_id).map_err(|_| StatusCode::BAD_REQUEST)?;
+    g.peers.retain(|_, p| p.seat_id != seat_id);
+    host.persist_locked(&mut g);
+    HostRuntime::broadcast_house_state(&g);
+    Ok(Json(json!({ "ok": true })))
+}
+
+async fn api_admin_takeover(
+    State(host): State<SharedHost>,
+    headers: HeaderMap,
+    Path(seat_id): Path<String>,
+) -> Result<Json<Value>, StatusCode> {
+    let mut g = host.inner.lock().unwrap();
+    require_admin(&g, &headers)?;
+    let seat = g.house.take_over_seat(&seat_id).map_err(|_| StatusCode::NOT_FOUND)?;
+    host.persist_locked(&mut g);
+    Ok(Json(json!({ "seat": seat })))
+}
+
+async fn api_admin_hand_down(
+    State(host): State<SharedHost>,
+    headers: HeaderMap,
+    Path(seat_id): Path<String>,
+) -> Result<Json<Value>, StatusCode> {
+    let mut g = host.inner.lock().unwrap();
+    require_admin(&g, &headers)?;
+    g.house
+        .hand_down_host(&seat_id)
+        .map_err(|_| StatusCode::NOT_FOUND)?;
+    host.persist_locked(&mut g);
+    HostRuntime::broadcast_house_state(&g);
+    Ok(Json(json!({ "ok": true, "new_host_seat_id": seat_id })))
+}
+
+async fn api_admin_export(
+    State(host): State<SharedHost>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse, StatusCode> {
+    let g = host.inner.lock().unwrap();
+    require_admin(&g, &headers)?;
+    let bundle = g
+        .house
+        .export_bundle(false)
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    let body = serde_json::to_string_pretty(&bundle).map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/json; charset=utf-8"),
+            (
+                header::CONTENT_DISPOSITION,
+                "attachment; filename=\"family-card-house.fchhouse\"",
+            ),
+        ],
+        body,
+    ))
+}
+
+async fn api_admin_import(
+    State(host): State<SharedHost>,
+    headers: HeaderMap,
+    Json(bundle): Json<ExportBundle>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let mut g = host.inner.lock().unwrap();
+    require_admin(&g, &headers).map_err(|s| (s, Json(json!({"error": "unauthorized"}))))?;
+    let imported = House::import_bundle(bundle)
+        .map_err(|e| (StatusCode::BAD_REQUEST, Json(json!({"error": e.to_string()}))))?;
+    let engine = imported
+        .active_game
+        .as_ref()
+        .and_then(|snap| restore_game(snap.game, snap.state.clone()).ok());
+    g.house = imported;
+    g.active_engine = engine;
+    host.persist_locked(&mut g);
+    HostRuntime::broadcast_game_views(&g);
+    Ok(Json(json!({ "ok": true, "house_name": g.house.name })))
+}
+
+#[derive(Deserialize)]
+struct WsQuery {
+    token: String,
+}
+
+async fn ws_upgrade(
+    State(host): State<SharedHost>,
+    Query(q): Query<WsQuery>,
+    ws: WebSocketUpgrade,
+) -> Result<Response, StatusCode> {
+    let seat_id = {
+        let g = host.inner.lock().unwrap();
+        let (seat, _) = HostRuntime::resolve_seat_or_admin(&g, &q.token)?;
+        seat.ok_or(StatusCode::UNAUTHORIZED)?
+    };
+    Ok(ws.on_upgrade(move |socket| handle_ws(host, seat_id, socket)))
+}
+
+async fn handle_ws(host: SharedHost, seat_id: SeatId, socket: WebSocket) {
+    let (mut sink, mut stream) = socket.split();
+    let (tx, mut rx) = mpsc::unbounded_channel::<String>();
+
+    let conn_id = {
+        let mut g = host.inner.lock().unwrap();
+        let cid = g.next_conn_id;
+        g.next_conn_id += 1;
+        g.peers.insert(
+            cid,
+            PeerHandle {
+                seat_id: seat_id.clone(),
+                tx: tx.clone(),
+            },
+        );
+        let init = ServerMessage::HouseState {
+            house_id: g.house.id.clone(),
+            house_name: g.house.name.clone(),
+            your_seat_id: Some(seat_id.clone()),
+            connection_mode: g.connection_mode,
+            seats: g.house.public_seats(),
+            online_seat_ids: HostRuntime::online_seats(&g),
+            default_game: g.house.default_game,
+            saved_rules: g.house.saved_rules.clone(),
+            active_game: g
+                .active_engine
+                .as_ref()
+                .map(|e| e.view_for(Some(seat_id.clone()))),
+            ice_servers: g.ice_servers.clone(),
+        };
+        if let Ok(text) = serde_json::to_string(&init) {
+            let _ = tx.send(text);
+        }
+        HostRuntime::broadcast_presence(&g);
+        cid
+    };
+
+    let writer = tokio::spawn(async move {
+        while let Some(msg) = rx.recv().await {
+            if sink.send(Message::Text(msg.into())).await.is_err() {
+                break;
+            }
+        }
+    });
+
+    while let Some(Ok(msg)) = stream.next().await {
+        let Message::Text(text) = msg else { continue };
+        let Ok(client_msg) = serde_json::from_str::<ClientMessage>(&text) else {
+            continue;
+        };
+        match client_msg {
+            ClientMessage::Ping { ts } => {
+                if let Ok(out) = serde_json::to_string(&ServerMessage::Pong { ts }) {
+                    let _ = tx.send(out);
+                }
+            }
+            ClientMessage::StartGame {
+                game,
+                rules,
+                seat_ids,
+            } => {
+                let mut g = host.inner.lock().unwrap();
+                let seats = seat_ids.unwrap_or_else(|| {
+                    g.house
+                        .seats
+                        .iter()
+                        .filter(|s| s.active && s.role.can_play())
+                        .take(game.max_players())
+                        .map(|s| s.id.clone())
+                        .collect()
+                });
+                let chosen_rules = rules.or_else(|| g.house.saved_rules.get(&game).cloned());
+                match create_game(game, seats, chosen_rules.clone()) {
+                    Ok(engine) => {
+                        if let Some(r) = chosen_rules {
+                            g.house.save_rules(game, r);
+                        }
+                        g.house.default_game = game;
+                        g.active_engine = Some(engine);
+                        g.active_started_ms = house::now_epoch_ms();
+                        host.persist_locked(&mut g);
+                        HostRuntime::broadcast_game_views(&g);
+                    }
+                    Err(e) => {
+                        let _ = tx.send(
+                            serde_json::to_string(&ServerMessage::ActionRejected {
+                                code: "start_failed".into(),
+                                message: e.to_string(),
+                            })
+                            .unwrap_or_default(),
+                        );
+                    }
+                }
+            }
+            ClientMessage::GameAction {
+                action_id,
+                expected_version,
+                action,
+            } => {
+                let mut g = host.inner.lock().unwrap();
+                if let Err(err) = apply_game_action_locked(
+                    &host,
+                    &mut g,
+                    seat_id.clone(),
+                    action_id,
+                    expected_version,
+                    action,
+                ) {
+                    let _ = tx.send(
+                        serde_json::to_string(&ServerMessage::ActionRejected {
+                            code: "illegal_move".into(),
+                            message: err,
+                        })
+                        .unwrap_or_default(),
+                    );
+                }
+            }
+            ClientMessage::Signal { to_seat, payload } => {
+                let g = host.inner.lock().unwrap();
+                let out = serde_json::to_string(&ServerMessage::Signal {
+                    from_seat: seat_id.clone(),
+                    payload,
+                })
+                .unwrap_or_default();
+                for peer in g.peers.values() {
+                    if peer.seat_id == to_seat {
+                        let _ = peer.tx.send(out.clone());
+                    }
+                }
+            }
+            ClientMessage::UpdateMediaState {
+                audio_enabled,
+                video_enabled,
+                in_external_call,
+            } => {
+                let g = host.inner.lock().unwrap();
+                let out = serde_json::to_string(&ServerMessage::Signal {
+                    from_seat: seat_id.clone(),
+                    payload: fch_core::SignalPayload::MediaState {
+                        audio_enabled,
+                        video_enabled,
+                        in_external_call,
+                        sharing_moment: false,
+                    },
+                })
+                .unwrap_or_default();
+                for peer in g.peers.values() {
+                    if peer.seat_id != seat_id {
+                        let _ = peer.tx.send(out.clone());
+                    }
+                }
+            }
+            ClientMessage::ChatNote { text } => {
+                let g = host.inner.lock().unwrap();
+                let from_name = g
+                    .house
+                    .seats
+                    .iter()
+                    .find(|s| s.id == seat_id)
+                    .map(|s| s.name.clone())
+                    .unwrap_or_else(|| "Family".into());
+                let trimmed: String = text.trim().chars().take(400).collect();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                let out = serde_json::to_string(&ServerMessage::ChatNote {
+                    from_seat: seat_id.clone(),
+                    from_name,
+                    text: trimmed,
+                    ts: house::now_epoch_ms(),
+                })
+                .unwrap_or_default();
+                for peer in g.peers.values() {
+                    let _ = peer.tx.send(out.clone());
+                }
+            }
+            ClientMessage::ReportTelemetry(snap) => {
+                let mut g = host.inner.lock().unwrap();
+                g.last_telemetry.insert(seat_id.clone(), snap);
+            }
+        }
+    }
+
+    writer.abort();
+    {
+        let mut g = host.inner.lock().unwrap();
+        g.peers.remove(&conn_id);
+        HostRuntime::broadcast_presence(&g);
+    }
+}

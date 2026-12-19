@@ -1,0 +1,233 @@
+/**
+ * Android WebView bridge for Family Card House (exact parity with iOS `FCHMobileCore`).
+ *
+ * Exposes `window.__FCH_NATIVE_PREFS__` and `window.fchNative`, synchronizes personal
+ * preferences across every house visited, and routes Android App Links
+ * (`https://familycardhouse.com/join/...`) and `familycardhouse://` URLs directly back
+ * to the player's seat.
+ */
+
+import {
+  type HouseBookmark,
+  type ParsedInviteLink,
+  loadSavedHouses,
+  parseInviteLink,
+  recordHouseVisit,
+  removeSavedHouse,
+} from "./invite.js";
+import {
+  type KeyValueStorageAdapter,
+  type PersonalPrefs,
+  DEFAULT_PERSONAL_PREFS,
+  loadPersonalPrefs,
+  resetPersonalPrefs,
+  savePersonalPrefs,
+} from "./prefs.js";
+
+export const BRIDGE_VERSION = 1;
+
+export interface AppUrlOpenEvent {
+  url: string;
+}
+
+export interface AppPluginLike {
+  addListener(
+    eventName: "appUrlOpen",
+    listenerFunc: (event: AppUrlOpenEvent) => void,
+  ): Promise<{ remove: () => Promise<void> }>;
+  getLaunchUrl?: () => Promise<{ url?: string } | undefined>;
+}
+
+export interface PlatformInfo {
+  platform: "android";
+  isNative: true;
+  bridgeVersion: number;
+  appVersion: string;
+  pictureInPictureSupported: boolean;
+}
+
+export interface FchNativeBridge {
+  readonly platform: "android";
+  readonly bridgeVersion: number;
+  getPlatformInfo(): Promise<PlatformInfo>;
+  getPersonalPrefs(): Promise<PersonalPrefs>;
+  savePersonalPrefs(nextPrefs: Partial<Record<string, unknown>>): Promise<PersonalPrefs>;
+  resetPersonalPrefs(): Promise<PersonalPrefs>;
+  listSavedHouses(): Promise<HouseBookmark[]>;
+  openInviteLink(rawUrl: string, name?: string): Promise<{ invite: ParsedInviteLink; bookmark: HouseBookmark }>;
+  removeSavedHouse(bookmarkId: string): Promise<HouseBookmark[]>;
+  dispose(): Promise<void>;
+}
+
+export interface BridgeWindowLike {
+  __FCH_NATIVE_PREFS__?: Readonly<PersonalPrefs>;
+  fchNative?: FchNativeBridge;
+  location?: { href: string; hash: string; assign?: (url: string) => void };
+  document?: {
+    documentElement?: {
+      setAttribute(name: string, value: string): void;
+    };
+  };
+  dispatchEvent?: (event: unknown) => boolean;
+}
+
+export interface AndroidBridgeDependencies {
+  storage: KeyValueStorageAdapter;
+  app?: AppPluginLike;
+  appVersion?: string;
+  onNavigateToHouse?: (invite: ParsedInviteLink, bookmark: HouseBookmark) => void;
+  onInvalidDeepLink?: (rawUrl: string, error: Error) => void;
+  now?: () => Date;
+}
+
+export function createMemoryStorageAdapter(): KeyValueStorageAdapter {
+  const map = new Map<string, string>();
+  return {
+    async get({ key }) {
+      return { value: map.has(key) ? (map.get(key) ?? null) : null };
+    },
+    async set({ key, value }) {
+      map.set(key, value);
+    },
+    async remove({ key }) {
+      map.delete(key);
+    },
+  };
+}
+
+function applyPrefsToWindow(targetWindow: BridgeWindowLike | undefined, prefs: PersonalPrefs): void {
+  if (!targetWindow) return;
+  const frozen = Object.freeze({ ...prefs });
+  targetWindow.__FCH_NATIVE_PREFS__ = frozen;
+  const root = targetWindow.document?.documentElement;
+  if (root) {
+    root.setAttribute("data-native-shell", "android");
+    root.setAttribute("data-handedness", prefs.handedness);
+    root.setAttribute("data-index-size", prefs.index_size);
+    root.setAttribute("data-high-contrast", prefs.high_contrast ? "true" : "false");
+  }
+  if (typeof targetWindow.dispatchEvent === "function") {
+    const event =
+      typeof CustomEvent === "function"
+        ? new CustomEvent("fch:native-prefs", { detail: frozen })
+        : { type: "fch:native-prefs", detail: frozen };
+    targetWindow.dispatchEvent(event);
+  }
+}
+
+export async function installFchAndroidBridge(
+  targetWindow: BridgeWindowLike,
+  deps: AndroidBridgeDependencies,
+): Promise<FchNativeBridge> {
+  const appVersion = deps.appVersion ?? "0.2.0";
+  const now = deps.now ?? (() => new Date());
+  let listenerHandle: { remove: () => Promise<void> } | null = null;
+
+  const initialPrefs = await loadPersonalPrefs(deps.storage);
+  applyPrefsToWindow(targetWindow, initialPrefs);
+
+  async function handleIncomingInvite(
+    rawUrl: string,
+    name?: string,
+  ): Promise<{ invite: ParsedInviteLink; bookmark: HouseBookmark }> {
+    const invite = parseInviteLink(rawUrl);
+    const bookmark = await recordHouseVisit(deps.storage, invite, {
+      name,
+      visitedAt: now(),
+    });
+    if (deps.onNavigateToHouse) {
+      deps.onNavigateToHouse(invite, bookmark);
+    } else if (targetWindow.location) {
+      if (typeof targetWindow.location.assign === "function") {
+        targetWindow.location.assign(invite.destinationURL);
+      } else {
+        targetWindow.location.href = invite.destinationURL;
+      }
+    }
+    return { invite, bookmark };
+  }
+
+  const bridge: FchNativeBridge = Object.freeze({
+    platform: "android",
+    bridgeVersion: BRIDGE_VERSION,
+
+    async getPlatformInfo(): Promise<PlatformInfo> {
+      return {
+        platform: "android",
+        isNative: true,
+        bridgeVersion: BRIDGE_VERSION,
+        appVersion,
+        pictureInPictureSupported: true,
+      };
+    },
+
+    async getPersonalPrefs(): Promise<PersonalPrefs> {
+      const prefs = await loadPersonalPrefs(deps.storage);
+      applyPrefsToWindow(targetWindow, prefs);
+      return prefs;
+    },
+
+    async savePersonalPrefs(nextPrefs: Partial<Record<string, unknown>>): Promise<PersonalPrefs> {
+      const saved = await savePersonalPrefs(deps.storage, nextPrefs);
+      applyPrefsToWindow(targetWindow, saved);
+      return saved;
+    },
+
+    async resetPersonalPrefs(): Promise<PersonalPrefs> {
+      const reset = await resetPersonalPrefs(deps.storage);
+      applyPrefsToWindow(targetWindow, reset);
+      return reset;
+    },
+
+    async listSavedHouses(): Promise<HouseBookmark[]> {
+      return loadSavedHouses(deps.storage);
+    },
+
+    async openInviteLink(
+      rawUrl: string,
+      name?: string,
+    ): Promise<{ invite: ParsedInviteLink; bookmark: HouseBookmark }> {
+      return handleIncomingInvite(rawUrl, name);
+    },
+
+    async removeSavedHouse(bookmarkId: string): Promise<HouseBookmark[]> {
+      return removeSavedHouse(deps.storage, bookmarkId);
+    },
+
+    async dispose(): Promise<void> {
+      if (listenerHandle) {
+        await listenerHandle.remove();
+        listenerHandle = null;
+      }
+    },
+  });
+
+  targetWindow.fchNative = bridge;
+  if (!targetWindow.__FCH_NATIVE_PREFS__) {
+    applyPrefsToWindow(targetWindow, { ...DEFAULT_PERSONAL_PREFS });
+  }
+
+  if (deps.app) {
+    listenerHandle = await deps.app.addListener("appUrlOpen", (event) => {
+      void handleIncomingInvite(event.url).catch((err) => {
+        deps.onInvalidDeepLink?.(event.url, err instanceof Error ? err : new Error(String(err)));
+      });
+    });
+
+    if (typeof deps.app.getLaunchUrl === "function") {
+      const launch = await deps.app.getLaunchUrl();
+      if (launch?.url) {
+        try {
+          await handleIncomingInvite(launch.url);
+        } catch (err) {
+          deps.onInvalidDeepLink?.(
+            launch.url,
+            err instanceof Error ? err : new Error(String(err)),
+          );
+        }
+      }
+    }
+  }
+
+  return bridge;
+}

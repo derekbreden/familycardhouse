@@ -1,0 +1,14 @@
+{
+  "$schema": "https://schema.tauri.app/config/2/capability",
+  "identifier": "default",
+  "description": "Minimum-privilege desktop capability for Family Card House main window (local house sidecar bridge, native backup/restore dialogs, and deep links).",
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "core:default",
+    "dialog:allow-open",
+    "dialog:allow-save",
+    "deep-link:default"
+  ]
+}

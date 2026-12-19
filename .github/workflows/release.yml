@@ -1,0 +1,915 @@
+name: Release Family Card House
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-host:
+    name: Build Host (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-x86_64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            exe_ext: '.exe'
+            archive_ext: zip
+          - platform: macos-aarch64
+            os: macos-latest
+            target: aarch64-apple-darwin
+            exe_ext: ''
+            archive_ext: tar.gz
+          - platform: linux-x86_64
+            os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            exe_ext: ''
+            archive_ext: tar.gz
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache Rust dependencies
+        uses: swatinem/rust-cache@v2
+        with:
+          key: host-${{ matrix.platform }}
+
+      - name: Build and test family-card-house
+        run: |
+          cargo build --release --locked --target ${{ matrix.target }}
+          cargo test --release --locked --target ${{ matrix.target }}
+
+      - name: Sign and notarize standalone macOS host binary (when Apple secrets are configured)
+        id: macos_host_sign
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          bin="target/${{ matrix.target }}/release/family-card-house"
+          if [ -z "${APPLE_CERTIFICATE}" ]; then
+            echo "status=unsigned" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ -z "${APPLE_CERTIFICATE_PASSWORD}" ] || [ -z "${APPLE_SIGNING_IDENTITY}" ]; then
+            echo "::error::APPLE_CERTIFICATE is set, but APPLE_CERTIFICATE_PASSWORD or APPLE_SIGNING_IDENTITY is missing."
+            exit 1
+          fi
+
+          keychain="$RUNNER_TEMP/fch-host-signing.keychain-db"
+          p12="$RUNNER_TEMP/fch-host-cert.p12"
+          kc_pass="$(openssl rand -hex 24)"
+          trap 'rm -f "$p12"; security delete-keychain "$keychain" 2>/dev/null || true' EXIT
+
+          printf '%s' "$APPLE_CERTIFICATE" | base64 --decode > "$p12"
+          security create-keychain -p "$kc_pass" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$kc_pass" "$keychain"
+          security import "$p12" -k "$keychain" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$kc_pass" "$keychain"
+          security list-keychains -d user -s "$keychain" login.keychain-db
+
+          codesign --force --options runtime --timestamp \
+            --entitlements desktop/tauri/src-tauri/entitlements.plist \
+            --sign "$APPLE_SIGNING_IDENTITY" \
+            "$bin"
+          codesign --verify --strict --verbose=2 "$bin"
+
+          if [ -z "${APPLE_ID}" ] || [ -z "${APPLE_PASSWORD}" ] || [ -z "${APPLE_TEAM_ID}" ]; then
+            echo "status=signed" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          zip="$RUNNER_TEMP/fch-host-notarize.zip"
+          ditto -c -k --keepParent "$bin" "$zip"
+          result="$(xcrun notarytool submit "$zip" \
+            --apple-id "$APPLE_ID" \
+            --password "$APPLE_PASSWORD" \
+            --team-id "$APPLE_TEAM_ID" \
+            --wait --output-format json)"
+          echo "$result"
+          status="$(printf '%s' "$result" | python3 -c 'import json, sys; print(json.load(sys.stdin).get("status", ""))')"
+          if [ "$status" != "Accepted" ]; then
+            id="$(printf '%s' "$result" | python3 -c 'import json, sys; print(json.load(sys.stdin).get("id", ""))')"
+            if [ -n "$id" ]; then
+              xcrun notarytool log "$id" --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID" || true
+            fi
+            echo "::error::Apple notarization of the macOS host binary ended with status '${status}'."
+            exit 1
+          fi
+          echo "status=signed-and-notarized" >> "$GITHUB_OUTPUT"
+
+      - name: Validate Windows Azure Artifact Signing secrets
+        id: win_host_sign
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZURE_ARTIFACT_SIGNING_ENDPOINT: ${{ secrets.AZURE_ARTIFACT_SIGNING_ENDPOINT }}
+          AZURE_ARTIFACT_SIGNING_ACCOUNT: ${{ secrets.AZURE_ARTIFACT_SIGNING_ACCOUNT }}
+          AZURE_ARTIFACT_SIGNING_PROFILE: ${{ secrets.AZURE_ARTIFACT_SIGNING_PROFILE }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $vars = @(
+            "AZURE_TENANT_ID",
+            "AZURE_CLIENT_ID",
+            "AZURE_CLIENT_SECRET",
+            "AZURE_ARTIFACT_SIGNING_ENDPOINT",
+            "AZURE_ARTIFACT_SIGNING_ACCOUNT",
+            "AZURE_ARTIFACT_SIGNING_PROFILE"
+          )
+          $missing = @($vars | Where-Object { [string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($_)) })
+          if ([string]::IsNullOrWhiteSpace($env:AZURE_CLIENT_ID)) {
+            if ($missing.Count -lt $vars.Count) {
+              Write-Error "Partial Azure Artifact Signing secrets configured; missing: $($missing -join ', ')"
+              exit 1
+            }
+            "status=unsigned" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            exit 0
+          }
+          if ($missing.Count -gt 0) {
+            Write-Error "AZURE_CLIENT_ID is set, but required Azure Artifact Signing secrets are missing: $($missing -join ', ')"
+            exit 1
+          }
+          "status=signed" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Sign standalone Windows host binary with Azure Artifact Signing
+        if: runner.os == 'Windows' && steps.win_host_sign.outputs.status == 'signed'
+        uses: azure/artifact-signing-action@v2
+        with:
+          endpoint: ${{ secrets.AZURE_ARTIFACT_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ secrets.AZURE_ARTIFACT_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ secrets.AZURE_ARTIFACT_SIGNING_PROFILE }}
+          files: ${{ github.workspace }}\target\${{ matrix.target }}\release\family-card-house.exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
+
+      - name: Verify standalone Windows host signature
+        if: runner.os == 'Windows' && steps.win_host_sign.outputs.status == 'signed'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $exe = "target\${{ matrix.target }}\release\family-card-house.exe"
+          $sig = Get-AuthenticodeSignature -FilePath $exe
+          if ($sig.Status -ne "Valid" -or -not $sig.SignerCertificate) {
+            throw "Authenticode verification failed for ${exe}: Status=$($sig.Status), Message=$($sig.StatusMessage)"
+          }
+
+      - name: Package standalone host archive
+        shell: bash
+        env:
+          MACOS_SIGN_STATUS: ${{ steps.macos_host_sign.outputs.status }}
+          WIN_SIGN_STATUS: ${{ steps.win_host_sign.outputs.status }}
+        run: |
+          set -euo pipefail
+          pkg_name="family-card-house-${{ matrix.platform }}"
+          stage="dist-stage/${pkg_name}"
+          out_dir="dist-host"
+          sign_dir="dist-signing"
+          rm -rf "$stage" "$out_dir" "$sign_dir"
+          mkdir -p "$stage" "$out_dir" "$sign_dir"
+
+          cp -f "target/${{ matrix.target }}/release/family-card-house${{ matrix.exe_ext }}" "$stage/family-card-house${{ matrix.exe_ext }}"
+          if [ -z "${{ matrix.exe_ext }}" ]; then
+            chmod +x "$stage/family-card-house"
+          fi
+          cp -f README.md "$stage/"
+
+          if [ "${{ matrix.archive_ext }}" = "tar.gz" ]; then
+            tar -C dist-stage -czf "${out_dir}/${pkg_name}.tar.gz" "${pkg_name}"
+          else
+            pwsh -NoProfile -Command "Compress-Archive -Path 'dist-stage/${pkg_name}' -DestinationPath '${out_dir}/${pkg_name}.zip' -Force"
+          fi
+
+          sign_status="n/a"
+          if [ "${{ runner.os }}" = "macOS" ]; then
+            sign_status="${MACOS_SIGN_STATUS:-unsigned}"
+          elif [ "${{ runner.os }}" = "Windows" ]; then
+            sign_status="${WIN_SIGN_STATUS:-unsigned}"
+          fi
+          echo "host-${{ matrix.platform }}=${sign_status}" > "${sign_dir}/signing-status-host-${{ matrix.platform }}.txt"
+          ls -lh "$out_dir"
+
+      - name: Upload host archive artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: fch-host-${{ matrix.platform }}
+          path: dist-host/*
+          if-no-files-found: error
+
+      - name: Upload host signing status
+        uses: actions/upload-artifact@v4
+        with:
+          name: fch-signing-host-${{ matrix.platform }}
+          path: dist-signing/*
+          if-no-files-found: error
+
+  build-desktop:
+    name: Build Desktop (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-x64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            exe_ext: '.exe'
+            bundles: msi,nsis
+          - platform: macos-aarch64
+            os: macos-latest
+            target: aarch64-apple-darwin
+            exe_ext: ''
+            bundles: dmg,app
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Set up Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache Rust dependencies
+        uses: swatinem/rust-cache@v2
+        with:
+          key: desktop-${{ matrix.platform }}
+          workspaces: |
+            . -> target
+            desktop/tauri/src-tauri -> target
+
+      - name: Build family-card-house release sidecar
+        run: cargo build --release --locked --bin family-card-house --target ${{ matrix.target }}
+
+      - name: Stage sidecar binary for Tauri
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p desktop/tauri/src-tauri/binaries
+          src="target/${{ matrix.target }}/release/family-card-house${{ matrix.exe_ext }}"
+          dst="desktop/tauri/src-tauri/binaries/family-card-house-${{ matrix.target }}${{ matrix.exe_ext }}"
+          cp -f "$src" "$dst"
+          if [ -z "${{ matrix.exe_ext }}" ]; then
+            chmod +x "$dst"
+          fi
+          ls -lh "$dst"
+
+      - name: Install Tauri desktop dependencies and run desktop unit tests
+        working-directory: desktop/tauri
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install --no-audit --no-fund
+          fi
+          npm run check:config
+          cargo test --manifest-path src-tauri/Cargo.toml
+
+      - name: Validate macOS signing and notarization secrets
+        id: macos_signing
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist-signing
+          if [ -z "${APPLE_CERTIFICATE}" ]; then
+            echo "status=unsigned" >> "$GITHUB_OUTPUT"
+            echo "desktop-macos-aarch64=unsigned" > dist-signing/signing-status-desktop-macos-aarch64.txt
+            echo "macOS code signing skipped (APPLE_CERTIFICATE secret not configured)."
+            exit 0
+          fi
+
+          if [ -z "${APPLE_CERTIFICATE_PASSWORD}" ] || [ -z "${APPLE_SIGNING_IDENTITY}" ]; then
+            echo "::error::APPLE_CERTIFICATE is set, but APPLE_CERTIFICATE_PASSWORD or APPLE_SIGNING_IDENTITY is missing."
+            exit 1
+          fi
+
+          notary_count=0
+          [ -n "${APPLE_ID}" ] && notary_count=$((notary_count + 1))
+          [ -n "${APPLE_PASSWORD}" ] && notary_count=$((notary_count + 1))
+          [ -n "${APPLE_TEAM_ID}" ] && notary_count=$((notary_count + 1))
+
+          if [ "$notary_count" -eq 3 ]; then
+            status="signed-and-notarized"
+          elif [ "$notary_count" -eq 0 ]; then
+            status="signed"
+          else
+            echo "::error::Partial Apple notarization secrets configured; set all three of APPLE_ID, APPLE_PASSWORD, and APPLE_TEAM_ID."
+            exit 1
+          fi
+
+          echo "status=${status}" >> "$GITHUB_OUTPUT"
+          echo "desktop-macos-aarch64=${status}" > dist-signing/signing-status-desktop-macos-aarch64.txt
+
+      - name: Validate Windows Azure Artifact Signing secrets
+        id: win_signing
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZURE_ARTIFACT_SIGNING_ENDPOINT: ${{ secrets.AZURE_ARTIFACT_SIGNING_ENDPOINT }}
+          AZURE_ARTIFACT_SIGNING_ACCOUNT: ${{ secrets.AZURE_ARTIFACT_SIGNING_ACCOUNT }}
+          AZURE_ARTIFACT_SIGNING_PROFILE: ${{ secrets.AZURE_ARTIFACT_SIGNING_PROFILE }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force -Path "dist-signing" | Out-Null
+
+          $vars = @(
+            "AZURE_TENANT_ID",
+            "AZURE_CLIENT_ID",
+            "AZURE_CLIENT_SECRET",
+            "AZURE_ARTIFACT_SIGNING_ENDPOINT",
+            "AZURE_ARTIFACT_SIGNING_ACCOUNT",
+            "AZURE_ARTIFACT_SIGNING_PROFILE"
+          )
+          $missing = @($vars | Where-Object { [string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($_)) })
+
+          if ([string]::IsNullOrWhiteSpace($env:AZURE_CLIENT_ID)) {
+            if ($missing.Count -lt $vars.Count) {
+              Write-Error "Partial Azure Artifact Signing secrets configured; missing: $($missing -join ', ')"
+              exit 1
+            }
+            "status=unsigned" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+            "desktop-windows-x64=unsigned" | Out-File -FilePath "dist-signing/signing-status-desktop-windows-x64.txt" -Encoding ascii
+            Write-Host "Windows code signing skipped (unsigned preview fallback; AZURE_CLIENT_ID not configured)."
+            exit 0
+          }
+
+          if ($missing.Count -gt 0) {
+            Write-Error "AZURE_CLIENT_ID is set, but required Azure Artifact Signing secrets are missing: $($missing -join ', ')"
+            exit 1
+          }
+
+          "status=signed" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "desktop-windows-x64=signed" | Out-File -FilePath "dist-signing/signing-status-desktop-windows-x64.txt" -Encoding ascii
+
+      - name: Sign staged Windows sidecar with Azure Artifact Signing
+        if: runner.os == 'Windows' && steps.win_signing.outputs.status == 'signed'
+        uses: azure/artifact-signing-action@v2
+        with:
+          endpoint: ${{ secrets.AZURE_ARTIFACT_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ secrets.AZURE_ARTIFACT_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ secrets.AZURE_ARTIFACT_SIGNING_PROFILE }}
+          files: ${{ github.workspace }}\desktop\tauri\src-tauri\binaries\family-card-house-${{ matrix.target }}.exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
+
+      - name: Configure Tauri Windows Azure Artifact Signing
+        id: win_tauri_sign_cfg
+        if: runner.os == 'Windows' && steps.win_signing.outputs.status == 'signed'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          dotnet tool update --global --prerelease sign
+          if ($LASTEXITCODE -ne 0) {
+            throw "Failed to install Microsoft sign CLI tool."
+          }
+
+          $dotnetTools = Join-Path $env:USERPROFILE ".dotnet\tools"
+          $signExe = Join-Path $dotnetTools "sign.exe"
+          if (-not (Test-Path $signExe)) {
+            $signExe = (Get-Command sign -ErrorAction Stop).Source
+          }
+          & $signExe --version
+
+          $wrapperPath = Join-Path $env:RUNNER_TEMP "sign-fch-azure.ps1"
+          $wrapperBody = @'
+          param(
+            [Parameter(Mandatory = $true)]
+            [string]$FilePath
+          )
+          $ErrorActionPreference = "Stop"
+          $fullPath = (Resolve-Path -LiteralPath $FilePath).Path
+          $baseDir = Split-Path -Parent $fullPath
+          $fileName = Split-Path -Leaf $fullPath
+          $signArgs = @(
+            "code", "artifact-signing",
+            $fileName,
+            "--base-directory", $baseDir,
+            "--artifact-signing-endpoint", $env:AZURE_ARTIFACT_SIGNING_ENDPOINT,
+            "--artifact-signing-account", $env:AZURE_ARTIFACT_SIGNING_ACCOUNT,
+            "--artifact-signing-certificate-profile", $env:AZURE_ARTIFACT_SIGNING_PROFILE,
+            "--file-digest", "sha256",
+            "--timestamp-url", "http://timestamp.acs.microsoft.com",
+            "--description", "Family Card House"
+          )
+          & $env:FCH_SIGN_EXE @signArgs
+          if ($LASTEXITCODE -ne 0) {
+            exit $LASTEXITCODE
+          }
+          '@
+          [System.IO.File]::WriteAllText($wrapperPath, $wrapperBody, [System.Text.UTF8Encoding]::new($false))
+
+          $cfgPath = Join-Path $env:RUNNER_TEMP "tauri-windows-signing.json"
+          $cfg = @{
+            bundle = @{
+              windows = @{
+                signCommand = @{
+                  cmd = "pwsh"
+                  args = @(
+                    "-NoProfile",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-File",
+                    $wrapperPath,
+                    "%1"
+                  )
+                }
+              }
+            }
+          } | ConvertTo-Json -Depth 6
+          [System.IO.File]::WriteAllText($cfgPath, $cfg, [System.Text.UTF8Encoding]::new($false))
+
+          "config_path=$cfgPath" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "wrapper_path=$wrapperPath" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          "sign_exe=$signExe" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Build Tauri installers (macOS)
+        if: runner.os == 'macOS'
+        working-directory: desktop/tauri
+        shell: bash
+        env:
+          CI: true
+          SIGNING_STATUS: ${{ steps.macos_signing.outputs.status }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          if [ "$SIGNING_STATUS" = "unsigned" ]; then
+            unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
+          elif [ "$SIGNING_STATUS" = "signed" ]; then
+            unset APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
+          fi
+          npx tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+
+          bundle_dir="src-tauri/target/${{ matrix.target }}/release/bundle"
+          if [ "$SIGNING_STATUS" != "unsigned" ]; then
+            for app in "$bundle_dir"/macos/*.app; do
+              codesign --verify --deep --strict --verbose=2 "$app"
+              if [ "$SIGNING_STATUS" = "signed-and-notarized" ]; then
+                xcrun stapler validate "$app"
+              fi
+            done
+            if [ "$SIGNING_STATUS" = "signed-and-notarized" ]; then
+              for dmg in "$bundle_dir"/dmg/*.dmg; do
+                if ! xcrun stapler validate "$dmg" >/dev/null 2>&1; then
+                  xcrun notarytool submit "$dmg" \
+                    --apple-id "$APPLE_ID" \
+                    --password "$APPLE_PASSWORD" \
+                    --team-id "$APPLE_TEAM_ID" \
+                    --wait
+                  xcrun stapler staple "$dmg"
+                fi
+                xcrun stapler validate "$dmg"
+              done
+            fi
+          fi
+
+      - name: Build Tauri installers (Windows)
+        if: runner.os == 'Windows'
+        working-directory: desktop/tauri
+        shell: pwsh
+        env:
+          CI: true
+          SIGNING_STATUS: ${{ steps.win_signing.outputs.status }}
+          SIGNING_CONFIG_PATH: ${{ steps.win_tauri_sign_cfg.outputs.config_path }}
+          FCH_SIGN_EXE: ${{ steps.win_tauri_sign_cfg.outputs.sign_exe }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZURE_ARTIFACT_SIGNING_ENDPOINT: ${{ secrets.AZURE_ARTIFACT_SIGNING_ENDPOINT }}
+          AZURE_ARTIFACT_SIGNING_ACCOUNT: ${{ secrets.AZURE_ARTIFACT_SIGNING_ACCOUNT }}
+          AZURE_ARTIFACT_SIGNING_PROFILE: ${{ secrets.AZURE_ARTIFACT_SIGNING_PROFILE }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          if ($env:SIGNING_STATUS -eq "signed") {
+            npx tauri build --bundles ${{ matrix.bundles }} --config "$env:SIGNING_CONFIG_PATH"
+          } else {
+            npx tauri build --bundles ${{ matrix.bundles }}
+          }
+          if ($LASTEXITCODE -ne 0) {
+            exit $LASTEXITCODE
+          }
+
+          if ($env:SIGNING_STATUS -eq "signed") {
+            $bundleDir = "src-tauri\target\release\bundle"
+            $toVerify = @()
+            $toVerify += Get-Item "src-tauri\binaries\family-card-house-${{ matrix.target }}.exe"
+            $toVerify += Get-ChildItem "$bundleDir\msi\*.msi"
+            $toVerify += Get-ChildItem "$bundleDir\nsis\*-setup.exe"
+            foreach ($file in $toVerify) {
+              $sig = Get-AuthenticodeSignature -FilePath $file.FullName
+              if ($sig.Status -ne "Valid" -or -not $sig.SignerCertificate) {
+                throw "Authenticode verification failed for $($file.Name): Status=$($sig.Status), Message=$($sig.StatusMessage)"
+              }
+              Write-Host "Verified $($file.Name): Status=$($sig.Status), Subject=$($sig.SignerCertificate.Subject)"
+            }
+          }
+
+      - name: Clean Windows VM standalone installer and WebView2 / Edge smoke check
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          # 1. Confirm WebView2 Runtime is available on the Windows runner
+          $wv2Keys = @(
+            "HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}",
+            "HKLM:\SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}",
+            "HKCU:\SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+          )
+          $wv2Version = $null
+          foreach ($k in $wv2Keys) {
+            if (Test-Path $k) {
+              $pv = (Get-ItemProperty -Path $k -ErrorAction SilentlyContinue).pv
+              if ($pv) { $wv2Version = $pv; break }
+            }
+          }
+          if (-not $wv2Version) {
+            throw "WebView2 Runtime was not detected on this Windows runner."
+          }
+          Write-Host "Detected WebView2 Runtime version: $wv2Version"
+
+          # 2. Install the per-user NSIS bundle silently and verify installed desktop + sidecar binaries
+          $nsisInstaller = (Get-ChildItem "desktop\tauri\src-tauri\target\release\bundle\nsis\*-setup.exe" | Select-Object -First 1).FullName
+          $installRoot = Join-Path $env:RUNNER_TEMP "fch-smoke-install"
+          if (Test-Path $installRoot) { Remove-Item -Recurse -Force $installRoot }
+
+          Start-Process -FilePath $nsisInstaller -ArgumentList @("/S", "/D=$installRoot") -Wait
+          $installedDesktop = Get-ChildItem -Path $installRoot -Filter "Family Card House.exe" -Recurse | Select-Object -First 1
+          $installedSidecar = Get-ChildItem -Path $installRoot -Filter "family-card-house.exe" -Recurse | Select-Object -First 1
+          if (-not $installedDesktop -or -not $installedSidecar) {
+            throw "Expected installed desktop shell and family-card-house.exe sidecar under $installRoot."
+          }
+          Write-Host "Installed desktop shell: $($installedDesktop.FullName)"
+          Write-Host "Installed sidecar binary: $($installedSidecar.FullName)"
+
+          # 3. Run Edge multi-seat smoke test against the installed standalone sidecar when present
+          if (Test-Path "tests\windows\table.mjs") {
+            npm ci --prefix tests/windows --ignore-scripts --no-audit --no-fund
+            node tests/windows/table.mjs "$($installedSidecar.FullName)"
+          }
+
+          # 4. Run silent uninstall cleanly
+          $uninstaller = Get-ChildItem -Path $installRoot -Filter "uninstall.exe" -Recurse | Select-Object -First 1
+          if ($uninstaller) {
+            Start-Process -FilePath $uninstaller.FullName -ArgumentList @("/S") -Wait
+          }
+
+      - name: Clean up temporary Windows signing files
+        if: always() && runner.os == 'Windows' && steps.win_tauri_sign_cfg.outputs.config_path != ''
+        shell: pwsh
+        env:
+          SIGNING_CONFIG_PATH: ${{ steps.win_tauri_sign_cfg.outputs.config_path }}
+          SIGNING_WRAPPER_PATH: ${{ steps.win_tauri_sign_cfg.outputs.wrapper_path }}
+        run: |
+          if ($env:SIGNING_CONFIG_PATH -and (Test-Path $env:SIGNING_CONFIG_PATH)) {
+            Remove-Item -Force $env:SIGNING_CONFIG_PATH -ErrorAction SilentlyContinue
+          }
+          if ($env:SIGNING_WRAPPER_PATH -and (Test-Path $env:SIGNING_WRAPPER_PATH)) {
+            Remove-Item -Force $env:SIGNING_WRAPPER_PATH -ErrorAction SilentlyContinue
+          }
+
+      - name: Collect desktop installers and write signing summary
+        shell: bash
+        env:
+          MACOS_SIGN_STATUS: ${{ steps.macos_signing.outputs.status }}
+          WIN_SIGN_STATUS: ${{ steps.win_signing.outputs.status }}
+        run: |
+          set -euo pipefail
+          out_dir="dist-release"
+          target_dir="desktop/tauri/src-tauri/target"
+          mkdir -p "$out_dir"
+
+          if [ "${{ runner.os }}" = "macOS" ]; then
+            bundle_dir="$target_dir/${{ matrix.target }}/release/bundle"
+            dmg_src="$(ls "$bundle_dir"/dmg/*.dmg | head -n 1)"
+            app_src="$(ls -d "$bundle_dir"/macos/*.app | head -n 1)"
+            cp "$dmg_src" "$out_dir/FamilyCardHouse-mac.dmg"
+            COPYFILE_DISABLE=1 tar -czf "$out_dir/FamilyCardHouse.app.tar.gz" -C "$bundle_dir/macos" "$(basename "$app_src")"
+            sign_status="${MACOS_SIGN_STATUS:-unsigned}"
+          elif [ "${{ runner.os }}" = "Windows" ]; then
+            bundle_dir="$target_dir/release/bundle"
+            nsis_src="$(ls "$bundle_dir"/nsis/*-setup.exe | head -n 1)"
+            msi_src="$(ls "$bundle_dir"/msi/*.msi | head -n 1)"
+            cp "$nsis_src" "$out_dir/FamilyCardHouse-windows-setup.exe"
+            cp "$msi_src" "$out_dir/FamilyCardHouse-windows.msi"
+            sign_status="${WIN_SIGN_STATUS:-unsigned}"
+          fi
+
+          echo "### Desktop Installers (${{ matrix.platform }})" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Signing status: **${sign_status}**" >> "$GITHUB_STEP_SUMMARY"
+          ls -lh "$out_dir"
+
+      - name: Sign desktop updater artifacts
+        shell: bash
+        working-directory: desktop/tauri
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "${TAURI_SIGNING_PRIVATE_KEY}" ]; then
+            if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+              echo "::error::TAURI_SIGNING_PRIVATE_KEY is required for tagged releases."
+              exit 1
+            fi
+            echo "Updater signing skipped for manual preview dispatch (TAURI_SIGNING_PRIVATE_KEY unset)."
+            exit 0
+          fi
+          version="$(node -p "require('./src-tauri/tauri.conf.json').version")"
+          for file in ../../dist-release/*; do
+            case "$file" in
+              *.app.tar.gz|*.msi|*.exe) npx tauri signer sign --app-version "$version" "$file" > /dev/null ;;
+            esac
+          done
+
+      - name: Upload desktop installer artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: fch-desktop-${{ matrix.platform }}
+          path: dist-release/*
+          if-no-files-found: error
+
+      - name: Upload desktop signing status
+        uses: actions/upload-artifact@v4
+        with:
+          name: fch-signing-desktop-${{ matrix.platform }}
+          path: dist-signing/*
+          if-no-files-found: error
+
+  build-android:
+    name: Build Android Companion
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Install dependencies, run TypeScript tests, and sync Capacitor
+        working-directory: mobile/android
+        run: |
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install --no-audit --no-fund
+          fi
+          npm test
+          npx cap sync android
+
+      - name: Build Android release APK and AAB
+        working-directory: mobile/android/android
+        run: |
+          gradle assembleRelease bundleRelease --no-daemon
+
+      - name: Collect Android artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist-android
+          find mobile/android/android/app/build/outputs/apk/release -name '*.apk' -exec cp {} dist-android/ \;
+          find mobile/android/android/app/build/outputs/bundle/release -name '*.aab' -exec cp {} dist-android/ \;
+          ls -lh dist-android
+
+      - name: Upload Android companion artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: fch-android
+          path: dist-android/*
+          if-no-files-found: error
+
+  verify-ios:
+    name: Verify iOS Companion
+    runs-on: macos-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Run FCHMobileCore SwiftPM unit tests
+        run: swift test -j 1 --package-path mobile/ios/Packages/FCHMobileCore
+
+      - name: Install XcodeGen if missing
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+
+      - name: Generate Xcode project and compile for iOS Simulator (unsigned)
+        run: |
+          set -euo pipefail
+          (cd mobile/ios && xcodegen generate)
+          xcodebuild -jobs 1 \
+            -project mobile/ios/FamilyCardHouse.xcodeproj \
+            -scheme FamilyCardHouse \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            build-for-testing
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-host, build-desktop, build-android, verify-ios]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download desktop installer artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: fch-desktop-*
+          merge-multiple: true
+          path: release-assets
+
+      - name: Download host archive artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: fch-host-*
+          merge-multiple: true
+          path: release-assets
+
+      - name: Download Android companion artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: fch-android
+          path: release-assets
+
+      - name: Download signing status reports
+        uses: actions/download-artifact@v4
+        with:
+          pattern: fch-signing-*
+          merge-multiple: true
+          path: signing-status
+
+      - name: Generate Tauri updater latest.json
+        shell: bash
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import base64, json, os, re
+          from pathlib import Path
+
+          tag = os.environ["TAG_NAME"]
+          repo = os.environ["REPO"]
+          if not re.fullmatch(r"v\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?", tag):
+              raise ValueError(f"Unexpected release tag: {tag}")
+          version = tag[1:]
+          assets = Path("release-assets")
+          platforms = {}
+          for target, filename in [
+              ("darwin-aarch64", "FamilyCardHouse.app.tar.gz"),
+              ("windows-x86_64-nsis", "FamilyCardHouse-windows-setup.exe"),
+              ("windows-x86_64-msi", "FamilyCardHouse-windows.msi"),
+          ]:
+              pkg = assets / filename
+              sig_file = assets / f"{filename}.sig"
+              if not pkg.is_file() or pkg.stat().st_size == 0:
+                  raise ValueError(f"Missing or empty update package: {filename}")
+              signature = sig_file.read_text(encoding="utf-8").strip()
+              decoded_lines = base64.b64decode(signature, validate=True).decode("utf-8").splitlines()
+              comment = decoded_lines[2] if len(decoded_lines) > 2 else ""
+              if not comment.startswith("trusted comment:") or f"version:{version}" not in comment.split("\t"):
+                  raise ValueError(f"{filename} was not signed for {tag}")
+              platforms[target] = {
+                  "url": f"https://github.com/{repo}/releases/download/{tag}/{filename}",
+                  "signature": signature,
+              }
+          platforms["windows-x86_64"] = platforms["windows-x86_64-nsis"]
+          manifest = {"version": version, "platforms": platforms}
+          (assets / "latest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+          PY
+
+      - name: Generate SHA256SUMS.txt and release notes
+        shell: bash
+        run: |
+          set -euo pipefail
+          (
+            cd release-assets
+            LC_ALL=C sha256sum * > ../SHA256SUMS.txt
+          )
+          mv SHA256SUMS.txt release-assets/SHA256SUMS.txt
+          ls -lh release-assets
+
+          get_status() {
+            local key="$1"
+            local val
+            val="$(grep -h "^${key}=" signing-status/*.txt 2>/dev/null | head -n 1 | cut -d= -f2 | tr -d '\r' || true)"
+            echo "${val:-unsigned}"
+          }
+
+          win_desktop="$(get_status desktop-windows-x64)"
+          mac_desktop="$(get_status desktop-macos-aarch64)"
+
+          first_open=""
+          if [ "$win_desktop" != "signed" ]; then
+            first_open="${first_open}
+          If Windows SmartScreen stops the installer, choose **More info**, then **Run anyway**."
+          fi
+          if [ "$mac_desktop" != "signed-and-notarized" ]; then
+            first_open="${first_open}
+          The first time you open Family Card House on a Mac, open **System Settings -> Privacy & Security** and choose **Open Anyway**."
+          fi
+
+          cat > release-body.md <<EOF
+          ## At your house (Desktop)
+
+          This app makes your laptop the server. Open it on Windows or Mac and keep the laptop awake while everyone plays.
+
+          - **Windows (64-bit):** \`FamilyCardHouse-windows-setup.exe\` installs for the current user. \`FamilyCardHouse-windows.msi\` installs machine-wide.
+          - **Mac (Apple silicon):** \`FamilyCardHouse-mac.dmg\`. Open it and drag Family Card House into Applications.
+          ${first_open}
+
+          ## Companion apps and standalone host archives
+
+          - **Android companion:** APK and App Bundle attached below.
+          - **Standalone host binaries:** \`family-card-house-windows-x86_64.zip\`, \`family-card-house-macos-aarch64.tar.gz\`, and \`family-card-house-linux-x86_64.tar.gz\`.
+          - **Integrity:** \`SHA256SUMS.txt\` lists the SHA-256 checksum of every file.
+          EOF
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: "Family Card House ${{ github.ref_name }}"
+          body_path: release-body.md
+          files: release-assets/*
