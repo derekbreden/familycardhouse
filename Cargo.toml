@@ -1,0 +1,13 @@
+[package]
+name = "family-card-house"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "A private five-seat card table and a two-trick Pitch exercise"
+
+[dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
+rand = "0.9"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "net", "rt"] }
