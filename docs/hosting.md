@@ -32,7 +32,7 @@ The founder accepted this explicitly.
 | Same purchase, assisted | Laptop | An introduction or an outbound path through our infrastructure when necessary | Remote game pauses |
 | $20 per month | A dedicated logical house on our service | Same invitation and seat experience | Authorized family members can still play |
 
-Assistance is part of the proposed desktop experience. Never surprise a host with an upgrade prompt because of their ISP. Whether it is cheap enough to include is a measurement to make before selling copies. A stable, friendly link can depend on a service even if the actual game bypasses it.
+Assistance comes with every desktop purchase: “a minimal cheap for us service on our infrastructure for everyone.” Never surprise a host with an upgrade prompt because of their ISP. Measure what each house uses so the service stays minimal and cheap. A stable, friendly link can depend on a service even if the actual game bypasses it.
 
 ```text
  Guest taps the host's link
@@ -82,7 +82,7 @@ The separate discussion also considered [an outbound tunnel](https://developers.
 
 The [2016 US panel in NAT Revelio](https://www.caida.org/catalog/papers/2017_tracking_big_nat_across/tracking_big_nat_across.pdf) counted 2,009 simple home NAT, 85 public, 76 carrier NAT and 307 inconclusive cases among 2,477. The 1,300 matching public addresses read through UPnP did not test opening the necessary ports. The carrier cases in that sample came from one satellite ISP. [FCC Figure 31](https://docs.fcc.gov/public/attachments/DOC-421557A1.pdf#page=30) reported 57% cable and 37% fiber among qualifying residential 100/20 Mbps or faster connections in June 2025. Access technology is no measure of working inbound HTTPS. [Spectrum](https://www.spectrum.net/support/internet/advanced-wifi-advanced-settings), [Xfinity](https://www.xfinity.com/support/articles/configure-device-discovery-for-wifi) and [T-Mobile](https://www.t-mobile.com/support/home-internet/connect) illustrate why gateway behavior varies.
 
-“Most families can avoid our infrastructure” is a **hypothesis**. Count all attempted hosts. Report separately how many can issue a trusted address without manual work, how many can play directly after introductions, how many need signaling or a game relay, and which media streams use a relay. Include failures and inconclusives. Testing with a company probe is itself contact with our infrastructure.
+The founder expects that “most can avoid our infrastructure entirely,” and the panel above backs the router half of that: ordinary home NAT dominates. Nobody has a current figure for how many routers grant the mapping HTTPS needs. Count all attempted hosts. Report separately how many can issue a trusted address without manual work, how many can play directly after introductions, how many need signaling or a game relay, and which media streams use a relay. Include failures and inconclusives. Testing with a company probe is itself contact with our infrastructure.
 
 ### Video can fail independently
 

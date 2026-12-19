@@ -12,7 +12,7 @@ The family decides whether it is good enough to use again. The test is what they
 | $20 once for the desktop host, or $20/month for us to host | One payer. No extra fee per person. Same games and family rights are the design goal. Explain the different work each price pays for. |
 | Windows and Mac both play and host | Windows is the priority. Test it in the cloud throughout development. The Mac and home network are available for physical trials. The first physical Windows laptop comes last, after purchase. |
 | Web, iPhone and Android | A browser is enough to play for free. Mobile apps play and join only. People who prefer an app can choose one from the browser and return to the same seat. |
-| Pitch, Rolling Green Shuffle, Cribbage, Bridge | Start with five-handed 13-point Pitch. Preserve the other three as first-class games. The order after Pitch is open. |
+| Pitch, Rolling Green Shuffle, Cribbage, Bridge and a crossword tile game | Start with five-handed 13-point Pitch. Preserve the other four as first-class games. The order after Pitch is open. Two of the family already play the [word game](games.md#four-other-games-that-shape-the-design) every week. |
 | Video | Conversations start as people arrive and can outlast the score. Preserve a guest’s choice to stay in another call, play without a camera or join with audio only. |
 
 The desktop app tries a direct connection first, checks actual outside HTTPS reachability and falls back to a minimal service automatically. This applies to desktop purchases as well. No decision yet on how much infrastructure will be needed, which providers to use, the support term, permanent addresses, licensing, store distribution or warranty.
@@ -67,7 +67,7 @@ Give the phone browser a comfortable hand before asking anyone to install anythi
 
 An owner should be able to inspect a working deal before paying. Write down the desktop purchase, activation and reinstall rights, ordinary assistance, actual support window and what continues when support stops. Restore the house on a replacement machine. Exercise the laptop with our services blocked and identify the remaining dependencies in ordinary language. Agree on a transfer to another family member before promising it.
 
-For $20/month show the same house operating while the laptop is off. Decide who can open it, how it is backed up, who can recover it and what happens on cancellation. Demonstrate moving between modes both ways. Explain our actual data access and costs. Test whether families value the difference at that price with a concrete demonstration. The original $5 wording exercise was never evidence that people would buy this service.
+For $20/month show the same house operating while the laptop is off. Decide who can open it, how it is backed up, who can recover it and what happens on cancellation. Demonstrate moving between modes both ways. Explain our actual data access and costs. Show a family the difference concretely, so they can see what the monthly price buys.
 
 **Ready to charge** when the terms describe demonstrated behavior, the long-lived desktop cohort is affordable, and households can see exactly what they keep. Expand the other games against their own recorded examples. Each game inherits the social table, the invitation and video, while owning its own rules and controls.
 
@@ -79,8 +79,8 @@ Let the owner take the ordinary route from download to first deal. Observe the p
 
 ## Look outside card games
 
-People form expectations in the apps they voluntarily use with friends. A guest may try to pinch a face bigger, move it away from their hand, swap devices, talk to someone else, briefly show a picture, sort cards, mute privately or pick the call back up from the lock screen. These are hypotheses. Nobody in the family has promised to want them.
+People form expectations in the apps they voluntarily use with friends. A guest may try to pinch a face bigger, move it away from their hand, swap devices, talk to someone else, briefly show a picture, sort cards, mute privately or pick the call back up from the lock screen. Nobody will think to ask for these. Some of the things they expect come from software the founder hasn't used.
 
 Watch the first attempt. Someone can quietly work around a small disappointment and forget it by the end of a lovely four-hour visit. Ask permission to observe. Keep notes about the task, the first gesture, what happened and what the player did next. Skip real names, contact details and private conversation. Compare with ordinary texting, video calls and shared activities. Investigate gaps even when the family did not explicitly ask about them.
 
-When a later observation contradicts an early assumption, revisit the original request, document what is actually known and check which decisions depend on the assumption. “Free desktop” and “please install our app” are examples of plausible guesses that would have produced the wrong product.
+When a later observation contradicts an early assumption, revisit the original request, document what is actually known and check which decisions depend on the assumption.

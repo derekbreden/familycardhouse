@@ -1,6 +1,6 @@
 # Play it the way this house plays it
 
-An invitation, a chair, a relative's voice and a place to keep the score can be common to four games. A deck, a turn and even the meaning of a partnership can be very different. Document one actual round before generalizing.
+An invitation, a chair, a relative's voice and a place to keep the score can be common to five games. A deck or a bag of tiles, a turn and even the meaning of a partnership can be very different. Document one actual round before generalizing.
 
 ## Pitch first
 
@@ -37,7 +37,7 @@ With the four first, Grandpa wins and leads the nine. The ace takes the queen. W
 
 For each observed case, keep an invented deal with the same decisions, rules version, dealer and seat order, then the actions, each seat's visible information, legal choices and final score. A rejoin should reconstruct that exact view. Test cards conserved across all zones, never authorizing a move from a spectator, no duplicate score on retry and no hidden information in the public history. Include one counterexample to every rule inferred from a single hand.
 
-## Three other games that shape the design
+## Four other games that shape the design
 
 **Rolling Green Shuffle.** The family described four or more decks face down in a rough circle, pushed around by hand between hands. Ask to watch the actual game. How much of the pile can each person reach? Can two people move cards together? Are locations meaningful? Can a card stay in place between rounds? Two identical faces must have distinct identities. Do not assume every game uses a single ordered pack or enforces one active player. Do not substitute a similarly named game.
 
@@ -45,4 +45,12 @@ For each observed case, keep an invented deal with the same decisions, rules ver
 
 **Bridge.** Record the chosen form and scoring before implementing a match. Distinguish seating, partnerships, bidding, opening lead, the point at which dummy is exposed and who can play those cards. Separate seeing cards from having permission to move them. Test a reconnect on both sides of the reveal.
 
-The first Rust example uses simple ranks because each rank appears only once there. It is disposable as a deck representation. When generalizing, use physical card identity, face, location, visibility and permission separately. Keep rule variation in the house and choices like sort order, handedness, contrast and index size with the person.
+**The word game.** Two of the family play a crossword tile game every week, on a board in person and online over a video call. At the board nothing checks a word as it goes down. They challenge every word and look each one up. A challenge costs nothing, and a wrong word only loses the turn. Online, the game marks each word valid or invalid while it is being placed and won't accept a wrong one, which changes the game. Keeping their own rule means finding the skip-turn button. The call runs in a second app.
+
+At this table a player lays tiles and submits any word. Nothing marks it right or wrong until someone challenges, and a house can treat every word as challenged. A wrong word takes its tiles back and passes the turn. A failed challenge costs nothing. Show the lookup to both players, since looking every word up is how this family plays. The board and the call share one window.
+
+This family also plays with extra high-scoring letters: extra Q, Z and X tiles go in the bag. Offer that as a house setting a host comes across when they want it, not a step everyone takes at setup.
+
+Name it, lay out its board and set its tile counts and values ourselves. It is our own crossword tile game, not a copy of another. Find out which dictionary settles a challenge, how many extra tiles go in, whether a move with several words is checked as a whole, how the game ends and how tiles left on a rack count. A word list shipped with the game needs a license that allows it. Two players every week make a second real group to test with, alongside Sunday Pitch.
+
+The first Rust example uses simple ranks because each rank appears only once there. It is disposable as a deck representation. When generalizing, use physical card or tile identity, face, location, visibility and permission separately. Keep rule variation in the house and choices like sort order, handedness, contrast and index size with the person.

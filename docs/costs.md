@@ -1,6 +1,6 @@
 # The 60¢ Sunday
 
-**The 60¢ was an example for delivered video.** It was never a measured bill, a maximum, or a cost the card game incurs automatically. This is a reconstruction of the December 2026 discussion. Recheck all rate cards, program eligibility, bundling and taxes before quoting a customer. The static preview incurs none of the sample video workload.
+**The 60¢ is video: every face at a five-person, four-hour table relayed at list price.** The cards themselves cost fractions of a cent. This is a reconstruction of the December 2026 discussion. Recheck all rate cards, program eligibility, bundling and taxes before quoting a customer. The static preview incurs none of the sample video workload.
 
 Open the [Sunday calculator](studies/sunday.html) from a local checkout. Change the number of receiving seats, delivered bitrate, awake time and number of paying families. The last section adds desktop families to the same traffic allowance.
 

@@ -24,7 +24,7 @@ The relative who usually sets up five-handed 13-point Pitch is running late. Som
 | --- | --- |
 | What did we settle, and how will we tell if it works? | [Decisions and milestones](docs/plan.md) |
 | Why a house? Why one paying host? | [Product conversation](docs/conversation.md) · [Two names in context](docs/studies/names.html) |
-| What is the family’s game? | [Pitch, Rolling Green Shuffle, Cribbage and Bridge](docs/games.md) |
+| What is the family’s game? | [Pitch, Rolling Green Shuffle, Cribbage, Bridge and a crossword tile game](docs/games.md) |
 | Can the laptop host directly? | [Windows networking discussion and tests](docs/hosting.md) |
 | Where did 60¢ come from? | [Costs and assumptions](docs/costs.md) · [Interactive Sunday model](docs/studies/sunday.html) |
 
