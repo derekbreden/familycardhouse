@@ -589,25 +589,37 @@ jobs:
           $installRoot = Join-Path $env:RUNNER_TEMP "fch-smoke-install"
           if (Test-Path $installRoot) { Remove-Item -Recurse -Force $installRoot }
 
-          Start-Process -FilePath $nsisInstaller -ArgumentList @("/S", "/D=$installRoot") -Wait
-          $installedDesktop = Get-ChildItem -Path $installRoot -Filter "Family Card House.exe" -Recurse | Select-Object -First 1
-          $installedSidecar = Get-ChildItem -Path $installRoot -Filter "family-card-house.exe" -Recurse | Select-Object -First 1
+          Start-Process -FilePath $nsisInstaller -ArgumentList "/S /D=$installRoot" -Wait
+          $searchRoots = @($installRoot, (Join-Path $env:LOCALAPPDATA "Family Card House")) | Where-Object { Test-Path $_ }
+          $installedDesktop = $searchRoots | ForEach-Object {
+            Get-ChildItem -Path $_ -Recurse -File | Where-Object { $_.Name -in @("family-card-house-desktop.exe", "Family Card House.exe") }
+          } | Select-Object -First 1
+          $installedSidecar = $searchRoots | ForEach-Object {
+            Get-ChildItem -Path $_ -Filter "family-card-house*.exe" -Recurse -File | Where-Object { $_.Name -ne "family-card-house-desktop.exe" }
+          } | Select-Object -First 1
           if (-not $installedDesktop -or -not $installedSidecar) {
-            throw "Expected installed desktop shell and family-card-house.exe sidecar under $installRoot."
+            Write-Host "Installed files found under search roots:"
+            $searchRoots | ForEach-Object { Get-ChildItem -Path $_ -Recurse | Select-Object FullName }
+            throw "Expected installed desktop shell and family-card-house.exe sidecar."
           }
           Write-Host "Installed desktop shell: $($installedDesktop.FullName)"
           Write-Host "Installed sidecar binary: $($installedSidecar.FullName)"
 
-          # 3. Run Edge multi-seat smoke test against the installed standalone sidecar when present
+          # 3. Run Edge multi-seat and 6-game smoke tests against the installed standalone sidecar
           if (Test-Path "tests\windows\table.mjs") {
             npm ci --prefix tests/windows --ignore-scripts --no-audit --no-fund
             node tests/windows/table.mjs "$($installedSidecar.FullName)"
+            if (Test-Path "tests\windows\full-house.mjs") {
+              node tests/windows/full-house.mjs "$($installedSidecar.FullName)"
+            }
           }
 
           # 4. Run silent uninstall cleanly
-          $uninstaller = Get-ChildItem -Path $installRoot -Filter "uninstall.exe" -Recurse | Select-Object -First 1
+          $uninstaller = $searchRoots | ForEach-Object {
+            Get-ChildItem -Path $_ -Filter "uninstall.exe" -Recurse -File
+          } | Select-Object -First 1
           if ($uninstaller) {
-            Start-Process -FilePath $uninstaller.FullName -ArgumentList @("/S") -Wait
+            Start-Process -FilePath $uninstaller.FullName -ArgumentList "/S" -Wait
           }
 
       - name: Clean up temporary Windows signing files
@@ -714,7 +726,18 @@ jobs:
           java-version: '17'
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | sort | tail -n 1)"
+          if [ -z "$SDKMANAGER" ]; then
+            echo "::error::sdkmanager not found under $SDK_ROOT"
+            exit 1
+          fi
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "platforms;android-34" "build-tools;34.0.0" "platform-tools"
+          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
