@@ -1,0 +1,38 @@
+:root {
+  --ink:#133e36; --felt:#0d493f; --paper:#f9f4e6; --cream:#fff5d7;
+  --red:#a2332b; --gold:#e1bd78; --edge:#cec4a8;
+  --book:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,serif;
+  font: 18px/1.52 system-ui,sans-serif; color:var(--ink); background:var(--paper);
+}
+* {box-sizing:border-box}
+body, h1,h2,h3,p {margin:0}
+header {text-align:center; color:var(--cream); background:radial-gradient(ellipse at 50% 60%,#175a4d,transparent 70%),var(--felt); padding:34px 0 42px; outline:1px solid #dbbc7cba; outline-offset:-10px;position:relative}
+header img {display:block; width:clamp(148px,17vw,207px);height:auto; margin:0 auto 6px}
+h1,h2,h3 {font-family:var(--book);line-height:1.08;letter-spacing:-.045em;text-wrap:balance}
+h1 {font-size:clamp(1.88rem,8vw,4.8rem)}
+.preview {text-transform:uppercase;font-size:.69rem;font-weight:650;color:var(--gold);letter-spacing:.18em;margin-top:15px}
+.preview::before,.preview::after {content:"✦"; margin:0 1em}
+section,footer {margin:auto;width:min(920px,90vw);text-align:center}
+section {padding:clamp(36px,5vw,68px) 0}
+h2 {font-size:clamp(1.75rem,4vw,2.5rem)}
+p {margin: .85em auto 0;max-width:59ch;text-wrap:pretty}
+.plans {border-top:1px solid var(--edge)}
+.choices {display:grid;grid-template-columns:1fr 1fr; margin-top:34px;text-align:left}
+article {padding:5px 8%}
+article+article {border-left:1px solid var(--edge)}
+h3 {font-size:1.75rem; margin-bottom:10px}
+strong {color:var(--red)}
+article p,.last {font-size:.95rem}
+.last {margin-top:36px;font-family:var(--book);font-style:italic;font-size:1.12rem}
+footer {padding:24px 0 32px;border-top:1px solid var(--edge);display:flex;gap:18px;font-size:.79rem;justify-content:center;flex-wrap:wrap}
+footer span {margin-right:auto;font-weight:650}
+a {color:inherit;text-underline-offset:.2em}
+:focus-visible {outline:3px solid #de6511;outline-offset:5px}
+@media(max-width:640px) {
+  :root {font-size:16px}
+  header {padding:22px 0 30px}
+  .choices {grid-template-columns:1fr;gap:18px}
+  article {padding:0 3%}
+  article+article {border-left:0;border-top:1px solid var(--edge); padding-top:22px}
+  footer span {width:100%}
+}

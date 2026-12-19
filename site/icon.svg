@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 60 60">
+  <defs><path id="fh-heart" d="M0 10C-2 6-11 2-11-5C-11-12-3-13 0-7C3-13 11-12 11-5C11 2 2 6 0 10Z"/></defs>
+  <rect width="60" height="60" rx="13" fill="#0d493f"/>
+  <path fill="#fff5d7" d="M13 27L30 12L47 27V47H13Z"/>
+  <path d="M8 27L30 8L52 27" fill="none" stroke="#e1bd78" stroke-width="3.5" stroke-linejoin="round"/>
+  <use href="#fh-heart" transform="translate(30 33) scale(.88)" fill="#b53734"/>
+</svg>
