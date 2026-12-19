@@ -1,0 +1,8 @@
+{
+  "name": "family-card-house-windows-rehearsal",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "playwright-core": "1.66.0"
+  }
+}

@@ -1,0 +1,20 @@
+name: Windows release table in Edge
+on: workflow_dispatch
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: rustup update stable --no-self-update
+      - run: cargo +stable build --release --locked
+      - run: cargo +stable test --release --locked
+      - name: Install the isolated test driver
+        run: npm ci --prefix tests/windows --ignore-scripts --no-audit --no-fund
+      - name: Play five seats from a standalone copy of the executable
+        run: node tests/windows/table.mjs target/release/family-card-house.exe
