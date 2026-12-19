@@ -24,7 +24,7 @@ Try this as the design test. The person who knows every option helps once. A wee
 
 The starting comparison combined published help with a brief browser visit. These are observations from that search, with gaps, rather than claims about every product or current availability.
 
-* [Trickster Pitch](https://www.trickstercards.com/help/pitch-rules/) covered the unusual combination of 13-point play, five seats, partner calling and video. The [joining guide](https://www.trickstercards.com/help/play-practice-join/) described codes, friends and email. The study counted roughly 37 settings. The [VIP offer](https://www.trickstercards.com/features/free-vs-vip/) included ad-free play and chips, with a [seating condition for guests](https://www.trickstercards.com/help/vip-join-ad-free/). One person could already cover the group. That fact alone did little to make the offer attractive.
+* [Trickster Pitch](https://www.trickstercards.com/help/pitch-rules/) covered the unusual combination of 13-point play, five seats, partner calling and video. The [joining guide](https://www.trickstercards.com/help/play-practice-join/) described codes, friends and email. The study counted roughly 37 settings. The [VIP offer](https://www.trickstercards.com/features/free-vs-vip/) included ad-free play, with a [seating condition for guests](https://www.trickstercards.com/help/vip-join-ad-free/). One person could already cover the group. That fact alone did little to make the offer attractive.
 * [CardzMania Pitch](https://www.cardzmania.com/Pitch) got a visitor to a numbered table with a link, no account required and no ad seen. A video control was visible and untested. With about 24 settings the visitor still could not find the off-three and partner-call combination. Persistence of that table was unknown. A visit can miss a setting.
 * Search results about grandparents and grandchildren tended toward selecting children's games. Our families know what they want to play. Try looking for an exact rule combination or a familiar setup problem. There is no market-size conclusion here.
 
@@ -45,7 +45,7 @@ The family would happily pay someone. Looking at another sales page might have s
 | Free, no ads, pay $5 if you like | “I'd rather have a straight transaction - tell me what I am buying.” |
 | $5 a month keeps seats and rules ready | No independent answer. The exercise stopped here. |
 
-That is one person's reaction, including willingness to pay monthly. It does **not** validate a $20 subscription. The [VIP chips](https://www.trickstercards.com/help/vip-chips/) and [complimentary chips policy](https://www.trickstercards.com/help/complimentary-chips/) led to a discussion of repeat spending. A spending threshold, even the $75 in 30 days discussed there, says very little about how players spend their time.
+That is one person's reaction, including willingness to pay monthly. It does **not** validate a $20 subscription. A spending threshold says very little about how players spend their time.
 
 The useful test was **“what does it make the seller want from your next hour?”** A four-hour Sunday spent catching up can be wonderful. Rewarding the seller for another game, another ad view or another stake is a poor fit. No ad breaks, paid status, virtual currency, stakes, streaks, guest conversion prompts or tournament economy. Guests may stop after one hand. The call can continue.
 
@@ -102,5 +102,7 @@ Use “at your house”, “we’ll host”, “who’s here?” and “send the
 > Pitch, Rolling Green Shuffle, Cribbage, Bridge<br>
 > Mobile client, Desktop client+server, Web<br>
 > Video
+
+Windows remains the priority. Development has cloud Windows plus a physical Mac and a residential network. The buyer’s physical Windows machine becomes available only at the end.
 
 The [plan](plan.md) translates this brief into things a family can actually try. The [network notes](hosting.md) preserve the separate discussion of a Windows host, direct access, a small connection service and how to keep the family independent of us.

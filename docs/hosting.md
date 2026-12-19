@@ -50,6 +50,8 @@ Assistance is part of the proposed desktop experience. Never surprise a host wit
 
 ### First connection experiment
 
+Start with the physical Mac on the available home network. The independent guest may be in the cloud. Later repeat with the Windows host in the cloud and the Mac outside it. Capture the actual direction of each path, including who received the inbound connection. A cloud guest joining the Mac tests residential ingress. The same guest successfully hosting a return match exercises a different network. Follow the [verification order](plan.md) through final hardware confirmation.
+
 1. Keep host controls local. Build a separate, minimal guest entry point with expiry, rate and body limits, private seat admission and recovery. Bind an invitation to a house, never to an administrator. A preview crawler fetching a link must not sit down, spend a one-use key or learn a hand.
 2. On an opted-in test host, identify available LAN, public IPv4 and IPv6 paths. Consider explicit, time-limited mappings using UPnP IGD, NAT-PMP or [PCP](https://www.rfc-editor.org/rfc/rfc6887.html). Show the host what access is being offered. Remove mappings on close, expire leases on crash and respect firewall policy. The guests only need outbound access for the card game.
 3. Prove the entire path with an off-network device, trusted TLS, a challenge scoped to that instance, correct app version and an actual guest join. A router reporting a public address proves much less. Record time to first usable seat. Try cellular data, a second household and a browser embedded in a text app. Check the same home network too, where router loopback may fail. Do not implement a general service for probing arbitrary URLs.

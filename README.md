@@ -12,6 +12,10 @@
 
 Those are the planned choices. The **public preview** is a small, playable example with four scripted players. The **local rehearsal** is a native Rust process serving five interactive seats on one computer. Both play the same end position. There is no checkout, downloadable consumer app, remote multiplayer or video yet.
 
+## How we verify the desktop
+
+Windows is the priority throughout development. Use cloud Windows for the executable and release checks. Use the physical Mac and home network for real device and residential networking trials. The purchased Windows laptop is the last check. [What each environment can prove](docs/plan.md#where-the-evidence-comes-from).
+
 ## What we want to see the second Sunday
 
 The relative who usually sets up five-handed 13-point Pitch is running late. Someone else opens the familiar house. The rules are still there. Four people can talk. The fifth taps the link and sits down. Nobody needs a paid account to visit.
@@ -44,7 +48,10 @@ cargo test --locked
 python3 tests/table.py
 ```
 
-On Windows, use `python` or `py -3` for the last command. The Python test starts its own short-lived hosts and uses only the standard library. It covers separate hands, reconnects, stale actions, turn order, denied requests and both outcomes. The [Windows and macOS rehearsal](https://github.com/derekbreden/familycardhouse/actions/workflows/rehearse.yml) is available on demand.
+On Windows, use `python` or `py -3` for the last command. The Python test starts its own short-lived hosts and uses only the standard library. It covers separate hands, reconnects, stale actions, turn order, denied requests and both outcomes. Two checks run on demand.
+
+* [Windows and macOS](https://github.com/derekbreden/familycardhouse/actions/workflows/rehearse.yml) builds the debug host and runs the Rust and HTTP tests on each platform.
+* [Windows release in Edge](https://github.com/derekbreden/familycardhouse/actions/workflows/windows-table.yml) copies the release executable to an empty directory with spaces and Unicode in its name. Five isolated browser sessions play the same hand. It holds a refresh open across a click, reloads a seat and takes another offline while the other four play. This is loopback on a cloud machine. Installer, native shell, physical hardware and internet joins need separate evidence.
 
 * The end position, legal actions, private views and scripted continuations live in `src/lib.rs`. Rebuild the static example with `cargo run --locked -- --preview` when the position changes. A test compares the export with the live model.
 * The development host in `src/main.rs` embeds its own page plus the shared table script and styles. Rebuild after changing them. It never serves the public solution tree or other repository files.
