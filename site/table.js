@@ -25,7 +25,7 @@
   const hint = element('p','hint');
   const recap = element('div','recap');
   table.replaceChildren(head,seats,status,hand,recap,hint);
-  let current, players, branch, busy = false;
+  let current, players, branch, refreshing, playing = false;
   const ticket = local && location.hash.slice(1);
 
   function card(r, playable = false) {
@@ -97,8 +97,6 @@
   }
 
   async function sync(action) {
-    if (busy) return;
-    busy = true;
     try {
       const headers = {Authorization:'Bearer '+ticket};
       const options = {headers,cache:'no-store'};
@@ -124,13 +122,35 @@
     } catch (error) {
       table.setAttribute('data-offline','');
       hint.textContent = error instanceof TypeError ? 'Connection lost. Reconnecting…' : error.message;
-    } finally { busy=false; }
+    }
   }
-  function move(r) {
-    if (!current || current.next!==current.seat || busy) return;
-    if (local) return sync({card:r,version:current.version});
-    branch = branch.moves[r];
-    show(branch.view,true);
+
+  async function refresh() {
+    if (playing || refreshing || current?.next === null) return;
+    refreshing = sync();
+    try {
+      await refreshing;
+    } finally {
+      refreshing = undefined;
+    }
+  }
+
+  async function move(r) {
+    if (!current || current.next !== current.seat || playing) return;
+    if (!local) {
+      branch = branch.moves[r];
+      show(branch.view,true);
+      return;
+    }
+    const version = current.version;
+    playing = true;
+    try {
+      // A refresh may finish with a newer turn. Never transfer a tap to it.
+      await refreshing;
+      if (current?.version === version) await sync({card:r,version});
+    } finally {
+      playing = false;
+    }
   }
   if (local) {
     if (!/^[a-f0-9]{32}$/.test(ticket)) {
@@ -138,8 +158,8 @@
       return;
     }
     window.addEventListener('hashchange',()=>location.reload());
-    sync();
-    setInterval(()=>{ if (!current || current.next!==null) sync(); },650);
+    refresh();
+    setInterval(refresh,650);
   } else {
     players=exercise.players;
     branch=exercise.start;
