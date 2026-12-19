@@ -1,0 +1,207 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>What does a Sunday cost? · Family Card House</title>
+<link rel="stylesheet" href="study.css">
+<body>
+<small>Family Card House &nbsp; / &nbsp; December 2026</small>
+<h1>What does a Sunday cost?</h1>
+<p>Change how many people receive their four video feeds through a relay. Compare the afternoon at list rates with a year of weekly play after pooled allowances.</p>
+<section id="pitch-costs" aria-label="Sunday pitch hosting calculator">
+  <style>
+    #pitch-costs {display:grid; gap:14px; min-width:0; font-variant-numeric:tabular-nums}
+    #pitch-costs .pc-flex {display:flex; gap:5px 12px; align-items:baseline; justify-content:space-between; flex-wrap:wrap}
+    #pitch-costs .pc-top {padding-inline-end:80px}
+    #pitch-costs .pc-people {display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:clamp(5px,1.6vw,13px); text-align:center}
+    #pitch-costs .pc-faces {display:grid; gap:3px; margin:5px auto; grid-template-columns:repeat(4,minmax(0,1fr))}
+    #pitch-costs .pc-face {border-radius:4px; background:color-mix(in srgb,var(--foreground) 8%,transparent); color:color-mix(in srgb,var(--foreground) 36%,transparent); aspect-ratio:1/1.2; overflow:hidden}
+    #pitch-costs .pc-face[data-billed="true"] {background:color-mix(in srgb,var(--viz-series-1) 18%,transparent); color:var(--viz-series-1)}
+    #pitch-costs .pc-face svg {width:100%; height:100%; display:block}
+    #pitch-costs .pc-line {display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:baseline; column-gap:12px; padding:6px 0}
+    #pitch-costs .pc-line>span:last-child {text-align:right}
+    #pitch-costs .pc-group {display:grid; gap:2px}
+    #pitch-costs .pc-amount {font-size:1.16em; font-weight:500}
+    #pitch-costs .pc-total {border-top:1px solid var(--border); margin-top:3px; padding-top:9px; font-weight:500}
+    #pitch-costs .pc-money {display:flex; align-items:baseline; gap:5px 20px; justify-content:space-between; flex-wrap:wrap}
+    #pitch-costs .pc-divider {border-top:1px solid var(--border); padding-top:14px}
+    @media(max-width:490px){#pitch-costs .pc-faces {grid-template-columns:repeat(2,minmax(0,1fr));max-width:60px}}
+  </style>
+  <div class="pc-top">
+    <h2>Five-handed pitch</h2>
+    <span class="text-small text-muted">One four-hour Sunday · Illustrative Cloudflare rates from the discussion</span>
+  </div>
+  <div class="viz-row" role="group" aria-label="Who receives video from Cloudflare?">
+    <button class="btn" type="button" data-seats="0" aria-pressed="false">All direct</button>
+    <button class="btn" type="button" data-seats="1" aria-pressed="false">One via TURN</button>
+    <button class="btn" type="button" data-seats="5" aria-pressed="true">All via server</button>
+  </div>
+  <div id="pc-seats" class="pc-people text-small" role="img" aria-label="Five players, each receiving four views"></div>
+  <div class="pc-group" aria-live="polite">
+    <div class="pc-line">
+      <span>Video delivery <span class="text-muted text-small" id="pc-traffic"></span></span>
+      <span id="pc-media"></span>
+    </div>
+    <div class="pc-line">
+      <span>Game server <span class="text-muted text-small" id="pc-runtime"></span></span>
+      <span id="pc-game"></span>
+    </div>
+    <div class="pc-line">
+      <span>Joins, plays and saved scores <span class="text-muted text-small">1,000 moves</span></span>
+      <span id="pc-moves"></span>
+    </div>
+    <div class="pc-line">
+      <span>Static files and connection checks (assumed)</span>
+      <span>0¢</span>
+    </div>
+    <div class="pc-line pc-total"><span>Before allowances</span><span class="pc-amount" id="pc-gross"></span></div>
+  </div>
+  <div class="viz-controls">
+    <label class="form-label">Traffic per delivered view
+      <select id="pc-bitrate" class="form-select">
+        <option value="0.2">200 kbps</option>
+        <option value="third" selected>⅓ Mbps · original estimate</option>
+        <option value="0.4">400 kbps</option>
+        <option value="0.5">500 kbps</option>
+        <option value="1">1 Mbps</option>
+      </select>
+    </label>
+    <label class="form-label">Game server
+      <select id="pc-active" class="form-select">
+        <option value="1">Always awake</option>
+        <option value="0.01">Idle between turns · 1% active</option>
+      </select>
+    </label>
+  </div>
+  <div class="pc-group pc-divider">
+    <h3>Hosted families playing every Sunday</h3>
+    <div class="viz-row" role="group" aria-label="Families playing every Sunday">
+      <button type="button" class="btn" data-families="1" aria-pressed="true">1 family</button>
+      <button type="button" class="btn" data-families="20" aria-pressed="false">20 families</button>
+      <button type="button" class="btn" data-families="100" aria-pressed="false">100 families</button>
+      <button type="button" class="btn" data-families="500" aria-pressed="false">500 families</button>
+    </div>
+  </div>
+  <div class="pc-group" aria-live="polite">
+    <div class="pc-flex text-small text-muted"><span id="pc-gb"></span><span id="pc-plan"></span></div>
+    <table class="table table-sm text-small" aria-label="Hosting for all families in US dollars">
+      <thead><tr><th scope="col">All tables</th><th class="text-end" scope="col">Video</th><th class="text-end" scope="col">Game</th><th class="text-end" scope="col">Total</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">4 Sundays</th><td class="text-end" id="pc-four-video"></td><td class="text-end" id="pc-four-game"></td><td class="text-end" id="pc-four"></td></tr>
+        <tr><th scope="row">5 Sundays</th><td class="text-end" id="pc-five-video"></td><td class="text-end" id="pc-five-game"></td><td class="text-end" id="pc-five"></td></tr>
+        <tr><th scope="row">Full year</th><td class="text-end" id="pc-year-video"></td><td class="text-end" id="pc-year-game"></td><td class="text-end" id="pc-year"></td></tr>
+      </tbody>
+    </table>
+    <div class="pc-money text-small"><span id="pc-perfamily"></span><span id="pc-sales"></span></div>
+  </div>
+  <div class="pc-group pc-divider">
+    <h3>Now include the families who bought the desktop app</h3>
+    <p class="note">Both groups draw from the same 1,000 GB each month. Only the families above pay monthly. Desktop families use their own computer for the game.</p>
+    <div class="viz-controls">
+      <label class="form-label">Additional desktop families
+        <select id="pc-extra"><option>0</option><option>1</option><option>20</option><option selected>100</option><option>500</option><option>1000</option></select>
+      </label>
+      <label class="form-label">Desktop video per table
+        <select id="pc-extra-feeds"><option value="0">All direct</option><option value="0.5">10% relayed</option><option value="1" selected>20% relayed</option><option value="5">All relayed</option></select>
+      </label>
+    </div>
+    <div aria-live="polite">
+      <div class="pc-line"><span>Both groups · annual video</span><b id="pc-pool"></b></div>
+      <div class="pc-line"><span>Added annual video from desktop</span><b id="pc-extra-price"></b></div>
+      <div class="pc-line"><span>Per desktop sale after five years of that video</span><b id="pc-margin"></b></div>
+      <div class="pc-line"><span>Annual subscription receipts less fees, hosted games and all video</span><b id="pc-balance"></b></div>
+    </div>
+    <p class="note">A stress test at unchanged use for five years. Each desktop nets $17.60 once. The monthly plan nets $18.98 per family per month. The last line excludes desktop sales, other operating costs, support, labor and taxes. The same video cost appears in two alternative views. Do not add those balances together.</p>
+  </div>
+</section>
+<script>
+(() => {
+  const root = document.getElementById('pitch-costs')
+  const part = key => root.querySelector('#pc-' + key)
+  const show = (key, value) => {part(key).textContent = value}
+  const fmt = (v, digits = 2) => v.toLocaleString('en-US', {maximumFractionDigits:digits})
+  const dollars = v => v.toLocaleString('en-US', {style:'currency',currency:'USD'})
+  const cents = v => fmt(v * 100,3) + '¢'
+  let state
+  const face = '<svg viewBox="0 0 24 28" aria-hidden="true" fill="currentColor"><circle cx="12" cy="10" r="5"/><path d="M2,28V26a10,9 0 0 1 20,0V28Z"/></svg>'
+  for (let i = 0; i < 5; i++) {
+    const group = document.createElement('div')
+    group.innerHTML = '<span class="text-muted">Seat ' + (i + 1) + '</span><div class="pc-faces">' + ('<div class="pc-face">' + face + '</div>').repeat(4) + '</div><span class="pc-price"></span>'
+    part('seats').append(group)
+  }
+  function draw() {
+    const {seats, families, bitrate, active} = state
+    const rate = bitrate === 'third' ? 1/3 : Number(bitrate)
+    const gigabytes = 4 * 14400 * rate / 8000
+    const gb = seats * gigabytes
+    const duration = 14400 * 0.128 * Number(active)
+    const game = duration * 12.5 / 1e6
+    const actions = (10 * 0.30 + 50 * 0.02 + 55 * 0.15 + 1000 + 10000 * 0.001) / 1e6
+    for (const button of root.querySelectorAll('[data-seats]')) button.setAttribute('aria-pressed',String(+button.dataset.seats === seats))
+    for (const button of root.querySelectorAll('[data-families]')) button.setAttribute('aria-pressed',String(+button.dataset.families === families))
+    part('bitrate').value = bitrate
+    part('active').value = active
+    part('seats').setAttribute('aria-label',seats + ' of 5 players receive four feeds each from Cloudflare, ' + cents(gigabytes * 0.05) + ' per relayed player')
+    Array.from(part('seats').children).forEach((seat,i) => {
+      for (const tile of seat.querySelectorAll('.pc-face')) tile.dataset.billed = String(i < seats)
+      seat.querySelector('.pc-price').textContent = i < seats ? cents(gigabytes * 0.05) : 'Direct'
+    })
+    show('traffic',fmt(gb) + ' GB · ' + seats * 4 + ' of 20 feeds')
+    show('moves',cents(actions))
+    show('media',cents(gb * 0.05))
+    show('runtime',active === '1' ? '4 hours' : '144 seconds')
+    show('game',cents(game))
+    show('gross',cents(gb * 0.05 + game + actions))
+    const free = families * duration <= 13000 && families * 1000 <= 100000
+    function month(sundays, desktops = 0) {
+      const sessions = sundays * families
+      const excess = Math.max(0, sessions * duration - 400000)
+      const hosting = free ? 0 : 5 + Math.ceil(excess / 1e6) * 12.5
+      const video = Math.max(0, sessions * gb + desktops * sundays * gigabytes * Number(part("extra-feeds").value) - 1000) * 0.05
+      return {hosting, video}
+    }
+    const four = month(4), five = month(5)
+    const annual = {hosting:8 * four.hosting + 4 * five.hosting, video:8 * four.video + 4 * five.video}
+    const desktops = Number(part('extra').value)
+    const shared = 8 * month(4, desktops).video + 4 * month(5, desktops).video
+    const incremental = shared - annual.video
+    const remainder = families * 12 * (20 - 1.02) - shared - annual.hosting
+    show('pool', dollars(shared))
+    show('extra-price', dollars(incremental))
+    show('balance', dollars(remainder))
+    show('margin', desktops ? dollars(17.60 - incremental * 5 / desktops) : '—')
+    const year = annual.hosting + annual.video
+    const copies = Math.ceil(year / 17.60 - 1e-9) || 0
+    show('gb',gb ? fmt(gb * families * 4) + '–' + fmt(gb * families * 5) + ' GB/month · 1,000 included' : '0 GB relayed')
+    show('plan',free ? 'Workers Free' : 'Workers Paid')
+    for (const [period,bill] of Object.entries({four,five,year:annual})) {
+      show(period + '-video',dollars(bill.video))
+      show(period + '-game',dollars(bill.hosting))
+      show(period,dollars(bill.hosting + bill.video))
+    }
+    show('perfamily',dollars(year / families) + ' per family per year')
+    show('sales',fmt(copies) + ' new $20 Windows ' + (copies === 1 ? 'sale' : 'sales') + ' to cover the year')
+  }
+  function restore(saved) {
+    const d = saved?.modelContent || {}
+    state = {
+      seats: [0,1,5].includes(d.seats) ? d.seats : 5,
+      families: [1,20,100,500].includes(d.families) ? d.families : 1,
+      bitrate: ['third','0.2','0.4','0.5','1'].includes(d.bitrate) ? d.bitrate : 'third',
+      active: ['1','0.01'].includes(d.active) ? d.active : '1'
+    }
+    draw()
+  }
+  function update(change) {
+    state = {...state, ...change}
+    draw()
+  }
+  for (const key of ['seats','families']) {
+    for(const button of root.querySelectorAll('[data-' + key + ']')) button.addEventListener('click', () => update({[key]: Number(button.dataset[key])}))
+  }
+  for (const key of ['bitrate','active']) part(key).addEventListener('change', e => update({[key]:e.target.value}))
+  for (const key of ['extra','extra-feeds']) part(key).addEventListener('change', draw)
+  restore()
+})()
+</script>
+</body></html>

@@ -1,0 +1,94 @@
+# Which computer is the server?
+
+**This app makes your laptop the server.** It deals, validates a move, updates the score and sends each person only the information that seat may see. Hosting the website, helping two devices find each other, running a game and forwarding video are four different jobs.
+
+## What runs today
+
+| Place | What works | What stops when it stops |
+| --- | --- | --- |
+| Public website | Static example with four scripted seats, exported from a fixed Rust position | An open page can finish offline. A new visitor needs a copy of the site. |
+| Laptop rehearsal | One native process, one table, five seat links, two tricks, state held in memory | Closing it ends the rehearsal. The links only work on the same computer. |
+| Long-lived house, connection service, video and managed hosting | Design work below | No accounts, sales, access to a camera, public laptop listener or relay deployment |
+
+The website serves one precomputed exercise. Anyone can inspect every branch. The local executable serves a separate page and API. It never serves the public move tree. It binds only to an ephemeral IPv4 loopback port. Seat keys are generated at launch. A URL fragment gives the client its key, then the client sends it as a bearer credential. Views contain one hand plus the public play history. A version and turn check prevent a second click from changing another trick. Reopening the same link restores the same seat while the process lives. A repeat deal is predictable by design.
+
+This proves separation of views, not secrecy against the person operating the host. A person with a seat link has that seat, and the host terminal prints all five. A fixed puzzle, HTTP on loopback, shared bearer links, polling and an in-memory table are development choices. An internet invitation has different requirements. Do not expose this listener through a router or tunnel.
+
+## Agreed direction from the Windows hosting discussion
+
+> I'd design the desktop client to attempt direct hosting first, automatically verify that an outside browser can reach it over HTTPS, and fall back to assisted hosting when necessary.
+
+The founder accepted this explicitly.
+
+> Yeah - that's great, we provide a minimal cheap for us service on our infrastructure for everyone, and most can avoid our infrastructure entirely.
+
+**Direct first and automatic fallback are decisions.** How many hosts succeed, how to do the outside check independently and what fallback costs are empirical questions. Keep an ordinary phone browser as the guest test. Nobody at the table should have to learn about port forwarding.
+
+## Two prices, three routes
+
+| Role | Deal and saved house | How a guest gets in | When the laptop sleeps |
+| --- | --- | --- | --- |
+| $20 desktop, direct | Laptop | Browser connects over trusted HTTPS to the laptop, or uses the LAN locally | Remote game pauses |
+| Same purchase, assisted | Laptop | An introduction or an outbound path through our infrastructure when necessary | Remote game pauses |
+| $20 per month | A dedicated logical house on our service | Same invitation and seat experience | Authorized family members can still play |
+
+Assistance is part of the proposed desktop experience. Never surprise a host with an upgrade prompt because of their ISP. Whether it is cheap enough to include is a measurement to make before selling copies. A stable, friendly link can depend on a service even if the actual game bypasses it.
+
+```text
+ Guest taps the host's link
+       |
+       +--- direct HTTPS, verified from outside ----------> laptop
+       |
+       +--- optional rendezvous or outbound relay -------> laptop
+       |
+       +--- family chose managed hosting ----------------> managed house
+
+ Each pair of people on video
+       +--- direct media where possible
+       +--- relay for paths that need it
+```
+
+### First connection experiment
+
+1. Keep host controls local. Build a separate, minimal guest entry point with expiry, rate and body limits, private seat admission and recovery. Bind an invitation to a house, never to an administrator. A preview crawler fetching a link must not sit down, spend a one-use key or learn a hand.
+2. On an opted-in test host, identify available LAN, public IPv4 and IPv6 paths. Consider explicit, time-limited mappings using UPnP IGD, NAT-PMP or [PCP](https://www.rfc-editor.org/rfc/rfc6887.html). Show the host what access is being offered. Remove mappings on close, expire leases on crash and respect firewall policy. The guests only need outbound access for the card game.
+3. Prove the entire path with an off-network device, trusted TLS, a challenge scoped to that instance, correct app version and an actual guest join. A router reporting a public address proves much less. Record time to first usable seat. Try cellular data, a second household and a browser embedded in a text app. Check the same home network too, where router loopback may fail. Do not implement a general service for probing arbitrary URLs.
+4. When direct access fails or takes too long, try an outbound authenticated channel from the host, or a small page and signaling service for [WebRTC data channels](https://webrtc.org/getting-started/peer-connections). Test whether a thin WebSocket relay for game traffic is simpler. Limit what the relay can see and forward. Revoke at the house. A helper that delivers the browser code still has a trust role.
+5. Keep the direct route usable independently. Switch off our discovery, website and relay in a test. Document what still works locally, from a saved installer, with the host’s own address or provider, and with a replacement introduction service. Make a new invite after an address change. Do not claim that a family behind two restrictive networks can always meet without outside help.
+
+### Connection choices preserved from the side discussion
+
+| Candidate | What happens to the text and the game | Independence test |
+| --- | --- | --- |
+| Direct IPv4 or IPv6 | The laptop serves both the page and game over HTTPS. A family can provide its own name. | Remove all company endpoints, including the reachability check. Can an outside guest still join using a fresh address? |
+| Assisted introduction | A small service delivers an invite or a browser client and introduces peers. The game can take a direct data channel. | Disable signaling during play, then try a new device. Record the difference between a continuing and a new session. |
+| Reverse tunnel | The laptop opens an outbound WebSocket. A per-house subdomain or a shared endpoint routes game commands. The laptop holds the state. | Disable the tunnel and rejoin through another route. Confirm the laptop still has the deal. Measure relay bytes separately from video. |
+| Family-selected provider | The owner can bring a tunnel such as Funnel, their own server or manual WebRTC signaling. | Replace our service with theirs. Check setup effort, trusted origins and browser compatibility. |
+| Onion service | A stable, owner-controlled address could be integrated into an installed client. | Ordinary phone browsers need another route. Keep media separate. This does not meet the primary guest test on its own. |
+
+A stable address supplied by us can remain useful as an option. Do not route every visit through a mandatory company page for its convenience. A link is an address. Admission, a seat and permission to stand in for the host are different things.
+
+### What the IP certificate finding changed
+
+[Let’s Encrypt announced publicly trusted IPv4 and IPv6 certificates](https://letsencrypt.org/2026/01/15/6day-and-ip-general-availability) with a 160-hour lifetime. A week is 168 hours. A computer opened only on Sundays can have an expired certificate every time. Automate renewal while running and safe reissue on start. Exercise staging, failure, rate limits, address changes and a sleeping laptop before a live family trial.
+
+For IP validation, [HTTP-01 uses public TCP 80 and TLS-ALPN-01 uses 443](https://letsencrypt.org/docs/challenge-types/). A random mapped game port alone does not solve validation. IPv6 still needs an allowed inbound path and a compatible guest. A valid certificate for yesterday's address cannot make a stale link safe. A domain name resolves a different problem. The certificates for this project's website say nothing about a laptop's reachability.
+
+The separate discussion also considered [an outbound tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/), a family-selected provider such as [Funnel](https://tailscale.com/docs/features/tailscale-funnel), manually exchanged WebRTC introductions and an [onion address](https://community.torproject.org/onion-services/overview/). Each changes the dependency or asks more of a guest. Keep the normal text-to-browser path as the test.
+
+### The denominator matters
+
+The [2016 US panel in NAT Revelio](https://www.caida.org/catalog/papers/2017_tracking_big_nat_across/tracking_big_nat_across.pdf) counted 2,009 simple home NAT, 85 public, 76 carrier NAT and 307 inconclusive cases among 2,477. The 1,300 matching public addresses read through UPnP did not test opening the necessary ports. The carrier cases in that sample came from one satellite ISP. [FCC Figure 31](https://docs.fcc.gov/public/attachments/DOC-421557A1.pdf#page=30) reported 57% cable and 37% fiber among qualifying residential 100/20 Mbps or faster connections in June 2025. Access technology is no measure of working inbound HTTPS. [Spectrum](https://www.spectrum.net/support/internet/advanced-wifi-advanced-settings), [Xfinity](https://www.xfinity.com/support/articles/configure-device-discovery-for-wifi) and [T-Mobile](https://www.t-mobile.com/support/home-internet/connect) illustrate why gateway behavior varies.
+
+“Most families can avoid our infrastructure” is a **hypothesis**. Count all attempted hosts. Report separately how many can issue a trusted address without manual work, how many can play directly after introductions, how many need signaling or a game relay, and which media streams use a relay. Include failures and inconclusives. Testing with a company probe is itself contact with our infrastructure.
+
+### Video can fail independently
+
+Start with the five-person [WebRTC](https://webrtc.org/) experiment. Each person may send four streams in a mesh, or send one upstream stream to a forwarding service. Test actual uplink, CPU, heat, audio quality, battery, echo and phone background behavior. A TURN path for video can be necessary when the game connects directly. An assisted game can have direct media. Count bytes in each direction at the billing boundary. Compare with an SFU if fan-out or power hurts. Preserve audio and play through a bad camera or a lost relay.
+
+## Before a real house
+
+* Keep the authoritative game on one host at a time. Version actions and snapshots. Validate each action against the current seat and rules. Reconnect from a per-seat view. A second device taking over must invalidate the old control token without exposing a hand to another guest. Test duplicate messages, a stale tab and a host restart.
+* Separate permissions to invite, watch, play, kick, pause, handle a dispute and administer. Confirm a person before disclosing cards. Support removal and re-entry without an account. Never assume a friendly table has a trustworthy forwarded link. Do not put live credentials in logs, analytics or page previews. Do not send play traffic through the public website's request recorder.
+* Keep house preferences, scores, seats and rules distinct from personal display settings and temporary hand data. Design a portable versioned export, recovery and deletion. Test moving a desktop house onto a replacement computer, to a managed house, and back without two active copies. A local game needs a separate backup to survive a lost disk.
+* Make assistance inspectable. Ask trial participants before collecting diagnostic data. Prefer local counters and redacted aggregates. Never capture audio, video, contacts or hands for telemetry. Identify which operators can observe metadata or plaintext in each mode before making privacy claims. The [public preview's hosting notice](https://familycardhouse.com/-/privacy) is separate from the design for family sessions.
