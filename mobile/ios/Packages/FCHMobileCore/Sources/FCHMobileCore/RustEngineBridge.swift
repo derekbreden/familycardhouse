@@ -1060,6 +1060,9 @@ public struct PitchRulesWire: Codable, Equatable, Sendable {
     public let allowMoon: Bool
     public let stickDealer: Bool
     public let lowToCaptor: Bool
+    public let firstJokerHigh: Bool
+    public let mustBidToWin: Bool
+    public let autoDiscard: Bool
     public let callPartner: Bool
     public let revealPartnerImmediately: Bool
     public let enableCutRitual: Bool
@@ -1081,6 +1084,9 @@ public struct PitchRulesWire: Codable, Equatable, Sendable {
         case allowMoon = "allow_moon"
         case stickDealer = "stick_dealer"
         case lowToCaptor = "low_to_captor"
+        case firstJokerHigh = "first_joker_high"
+        case mustBidToWin = "must_bid_to_win"
+        case autoDiscard = "auto_discard"
         case callPartner = "call_partner"
         case revealPartnerImmediately = "reveal_partner_immediately"
         case enableCutRitual = "enable_cut_ritual"
@@ -1099,7 +1105,10 @@ public struct PitchRulesWire: Codable, Equatable, Sendable {
         maxBid = try c.decode(Int.self, forKey: .maxBid)
         allowMoon = try c.decode(Bool.self, forKey: .allowMoon)
         stickDealer = try c.decode(Bool.self, forKey: .stickDealer)
-        lowToCaptor = try c.decode(Bool.self, forKey: .lowToCaptor)
+        lowToCaptor = try c.decodeIfPresent(Bool.self, forKey: .lowToCaptor) ?? false
+        firstJokerHigh = try c.decodeIfPresent(Bool.self, forKey: .firstJokerHigh) ?? true
+        mustBidToWin = try c.decodeIfPresent(Bool.self, forKey: .mustBidToWin) ?? true
+        autoDiscard = try c.decodeIfPresent(Bool.self, forKey: .autoDiscard) ?? true
         callPartner = try c.decode(Bool.self, forKey: .callPartner)
         revealPartnerImmediately = try c.decode(Bool.self, forKey: .revealPartnerImmediately)
         enableCutRitual = try c.decode(Bool.self, forKey: .enableCutRitual)
@@ -1245,6 +1254,69 @@ public struct PitchRewindProposalWire: Codable, Equatable, Sendable {
     public let approvals: [String]
 }
 
+public struct PitchKittyStateWire: Codable, Equatable, Sendable {
+    public let holder: String?
+    public let partner: String?
+    public let remaining: Int
+    public let currentRunMisses: Int
+
+    public enum CodingKeys: String, CodingKey {
+        case holder, partner, remaining
+        case currentRunMisses = "current_run_misses"
+    }
+
+    public init(holder: String? = nil, partner: String? = nil, remaining: Int = 0, currentRunMisses: Int = 0) {
+        self.holder = holder
+        self.partner = partner
+        self.remaining = remaining
+        self.currentRunMisses = currentRunMisses
+    }
+}
+
+public struct PitchSeatExchangeSummaryWire: Codable, Equatable, Sendable {
+    public let keptInitial: Int
+    public let discardedOffsuit: Int
+    public let drewFromKitty: Int
+    public let kittyCardsLooked: Int
+    public let burnedTrumps: Int
+    public let summary: String
+
+    public enum CodingKeys: String, CodingKey {
+        case summary
+        case keptInitial = "kept_initial"
+        case discardedOffsuit = "discarded_offsuit"
+        case drewFromKitty = "drew_from_kitty"
+        case kittyCardsLooked = "kitty_cards_looked"
+        case burnedTrumps = "burned_trumps"
+    }
+}
+
+public struct PitchPrivateKittyFlipWire: Codable, Equatable, Sendable {
+    public let card: WireCard
+    public let keptTrump: Bool
+    public let attemptInRun: Int
+
+    public enum CodingKeys: String, CodingKey {
+        case card
+        case keptTrump = "kept_trump"
+        case attemptInRun = "attempt_in_run"
+    }
+}
+
+public struct PitchPrivateSeatExchangeWire: Codable, Equatable, Sendable {
+    public let drawnCardIDs: [UInt32]
+    public let drawnTrumps: [WireCard]
+    public let burnedCards: [WireCard]
+    public let lastKittyFlip: PitchPrivateKittyFlipWire?
+
+    public enum CodingKeys: String, CodingKey {
+        case drawnCardIDs = "drawn_card_ids"
+        case drawnTrumps = "drawn_trumps"
+        case burnedCards = "burned_cards"
+        case lastKittyFlip = "last_kitty_flip"
+    }
+}
+
 public struct PitchLegalActions: Equatable, Sendable {
     public var canCut: Bool = false
     public var canDecline: Bool = false
@@ -1254,6 +1326,13 @@ public struct PitchLegalActions: Equatable, Sendable {
     public var canMoon: Bool = false
     public var canChooseTrump: Bool = false
     public var callPartnerRequired: Bool = false
+    public var firstJokerHigh: Bool = true
+    public var canKittyDraw: Bool = false
+    public var canKittyPass: Bool = false
+    public var canKittyDone: Bool = false
+    public var kittyRemaining: Int = 0
+    public var kittyPassTo: String? = nil
+    public var kittyPartnerHandCount: Int = 0
     public var discardMinCards: Int? = nil
     public var discardMaxCards: Int? = nil
     public var discardKeepCards: Int? = nil
@@ -1287,6 +1366,18 @@ public struct PitchLegalActions: Equatable, Sendable {
             case "choose_trump":
                 out.canChooseTrump = true
                 out.callPartnerRequired = item["call_partner"]?.boolValue ?? false
+                out.firstJokerHigh = item["first_joker_high"]?.boolValue ?? true
+            case "kitty_draw":
+                out.canKittyDraw = true
+                out.kittyRemaining = item["kitty_remaining"]?.intValue ?? out.kittyRemaining
+            case "kitty_pass":
+                out.canKittyPass = true
+                out.kittyPassTo = item["to"]?.stringValue
+                out.kittyPartnerHandCount = item["partner_hand_count"]?.intValue ?? 0
+                out.kittyRemaining = item["kitty_remaining"]?.intValue ?? out.kittyRemaining
+            case "kitty_done":
+                out.canKittyDone = true
+                out.kittyRemaining = item["kitty_remaining"]?.intValue ?? out.kittyRemaining
             case "discard":
                 out.discardMinCards = item["min_cards"]?.intValue ?? 0
                 out.discardMaxCards = item["max_cards"]?.intValue ?? 0
@@ -1325,6 +1416,10 @@ public struct PitchSeatState: Codable, Equatable, Sendable {
     public let youArePartner: Bool
     public let goingAlone: Bool
     public let exchangeDone: [String: Bool]
+    public let kitty: PitchKittyStateWire
+    public let exchangeLog: [JSONValue]
+    public let seatExchange: [String: PitchSeatExchangeSummaryWire]
+    public let yourExchange: PitchPrivateSeatExchangeWire?
     public let trickNumber: Int
     public let currentTrick: [PitchTrickPlayWire]
     public let lastTrick: PitchCompletedTrickWire?
@@ -1338,7 +1433,7 @@ public struct PitchSeatState: Codable, Equatable, Sendable {
     public var legal: PitchLegalActions = .empty
 
     public enum CodingKeys: String, CodingKey {
-        case seats, dealer, cutter, rules, auction, trump, winner, chatter
+        case seats, dealer, cutter, rules, auction, trump, kitty, winner, chatter
         case handNumber = "hand_number"
         case yourHand = "your_hand"
         case handCounts = "hand_counts"
@@ -1350,6 +1445,9 @@ public struct PitchSeatState: Codable, Equatable, Sendable {
         case youArePartner = "you_are_partner"
         case goingAlone = "going_alone"
         case exchangeDone = "exchange_done"
+        case exchangeLog = "exchange_log"
+        case seatExchange = "seat_exchange"
+        case yourExchange = "your_exchange"
         case trickNumber = "trick_number"
         case currentTrick = "current_trick"
         case lastTrick = "last_trick"
@@ -1379,6 +1477,10 @@ public struct PitchSeatState: Codable, Equatable, Sendable {
         youArePartner = try c.decode(Bool.self, forKey: .youArePartner)
         goingAlone = try c.decode(Bool.self, forKey: .goingAlone)
         exchangeDone = try c.decode([String: Bool].self, forKey: .exchangeDone)
+        kitty = try c.decodeIfPresent(PitchKittyStateWire.self, forKey: .kitty) ?? PitchKittyStateWire()
+        exchangeLog = try c.decodeIfPresent([JSONValue].self, forKey: .exchangeLog) ?? []
+        seatExchange = try c.decodeIfPresent([String: PitchSeatExchangeSummaryWire].self, forKey: .seatExchange) ?? [:]
+        yourExchange = try c.decodeIfPresent(PitchPrivateSeatExchangeWire.self, forKey: .yourExchange)
         trickNumber = try c.decode(Int.self, forKey: .trickNumber)
         currentTrick = try c.decode([PitchTrickPlayWire].self, forKey: .currentTrick)
         lastTrick = try c.decodeIfPresent(PitchCompletedTrickWire.self, forKey: .lastTrick)

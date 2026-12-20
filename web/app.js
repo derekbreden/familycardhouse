@@ -22,7 +22,10 @@ const RULE_SCHEMAS = {
     { key: 'target_score', label: 'Play to score', type: 'number', min: 11, max: 100 },
     { key: 'call_partner', label: 'Call your partner (5-handed)', type: 'checkbox' },
     { key: 'trump_only', label: 'Trump only (discard off-suits, no wrong trump)', type: 'checkbox' },
-    { key: 'low_to_captor', label: 'Low goes to whoever captures it', type: 'checkbox' },
+    { key: 'first_joker_high', label: 'First joker played is high (equal jokers)', type: 'checkbox' },
+    { key: 'low_to_captor', label: 'Low goes to captor (off = two takes itself)', type: 'checkbox' },
+    { key: 'must_bid_to_win', label: 'Must bid and make it to win', type: 'checkbox' },
+    { key: 'auto_discard', label: 'Auto-discard when no choice to make', type: 'checkbox' },
     { key: 'enable_cut_ritual', label: 'Offer the cut before each deal', type: 'checkbox' },
   ],
   tiles: [

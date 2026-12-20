@@ -190,7 +190,8 @@ public enum SoloGameBot {
                 let partnerRank = chooseBestPitchPartnerCall(
                     hand: state.yourHand,
                     trump: bestSuit,
-                    mode: mode
+                    mode: mode,
+                    firstJokerHigh: state.rules.firstJokerHigh
                 )
                 return [
                     "action": "choose_trump",
@@ -202,6 +203,21 @@ public enum SoloGameBot {
                 "action": "choose_trump",
                 "suit": .string(bestSuit.rawValue),
             ]
+
+        case "kitty":
+            let keepTarget = state.rules.keepCards
+            if legal.canKittyPass && legal.kittyPartnerHandCount < keepTarget {
+                return ["action": "kitty_pass"]
+            }
+            if legal.canKittyDraw && state.yourHand.count < keepTarget + 1 && state.kitty.currentRunMisses < 2 {
+                return ["action": "kitty_draw"]
+            }
+            if legal.canKittyDone {
+                return ["action": "kitty_done"]
+            }
+            if legal.canKittyDraw { return ["action": "kitty_draw"] }
+            if legal.canKittyPass { return ["action": "kitty_pass"] }
+            return nil
 
         case "exchange":
             guard legal.canDiscard else { return nil }
@@ -299,10 +315,15 @@ public enum SoloGameBot {
         CardHandOrdering.isPitchPointCard(card, trump: trump, pointsMode: mode)
     }
 
-    private static func pitchTrumpStrength(_ card: WireCard, trump: WireSuit, mode: String) -> Int? {
+    private static func pitchTrumpStrength(
+        _ card: WireCard,
+        trump: WireSuit,
+        mode: String,
+        firstJokerHigh: Bool = true
+    ) -> Int? {
         guard pitchIsTrump(card, trump: trump, mode: mode) else { return nil }
         switch card.face {
-        case .joker(.high): return 12
+        case .joker(.high): return firstJokerHigh ? 11 : 12
         case .joker(.low): return 11
         case let .standard(suit, rank) where suit == trump:
             switch rank {
@@ -386,7 +407,12 @@ public enum SoloGameBot {
         return (bestSuit, bestScore)
     }
 
-    private static func chooseBestPitchPartnerCall(hand: [WireCard], trump: WireSuit, mode: String) -> String {
+    private static func chooseBestPitchPartnerCall(
+        hand: [WireCard],
+        trump: WireSuit,
+        mode: String,
+        firstJokerHigh: Bool = true
+    ) -> String {
         let offSuit = trump.sameColorPartner
         let hasStandard: (WireSuit, WireRank) -> Bool = { s, r in
             hand.contains { $0.suit == s && $0.rank == r }
@@ -394,14 +420,21 @@ public enum SoloGameBot {
         let hasJoker: (WireJokerKind) -> Bool = { j in
             hand.contains { $0.joker == j }
         }
+        let jokerCount = hand.filter { $0.joker != nil }.count
 
         if !hasStandard(trump, .ace) { return "ace" }
         if !hasStandard(trump, .king) { return "king" }
         if !hasStandard(trump, .queen) { return "queen" }
         if !hasStandard(trump, .jack) { return "jack" }
         if mode != "three" && !hasStandard(offSuit, .jack) { return "off_jack" }
-        if mode != "three" && !hasJoker(.high) { return "high_joker" }
-        if mode != "three" && !hasJoker(.low) { return "low_joker" }
+        if mode != "three" {
+            if firstJokerHigh {
+                if jokerCount < 2 { return "joker" }
+            } else {
+                if !hasJoker(.high) { return "high_joker" }
+                if !hasJoker(.low) { return "low_joker" }
+            }
+        }
         if !hasStandard(trump, .ten) { return "ten" }
         if !hasStandard(trump, .three) { return "three" }
         if mode == "thirteen" && !hasStandard(offSuit, .three) { return "off_three" }
@@ -417,10 +450,11 @@ public enum SoloGameBot {
         over currentBest: WireCard,
         ledSuit: WireSuit,
         trump: WireSuit,
-        mode: String
+        mode: String,
+        firstJokerHigh: Bool = true
     ) -> Bool {
-        let candT = pitchTrumpStrength(candidate, trump: trump, mode: mode)
-        let bestT = pitchTrumpStrength(currentBest, trump: trump, mode: mode)
+        let candT = pitchTrumpStrength(candidate, trump: trump, mode: mode, firstJokerHigh: firstJokerHigh)
+        let bestT = pitchTrumpStrength(currentBest, trump: trump, mode: mode, firstJokerHigh: firstJokerHigh)
         switch (bestT, candT) {
         case let (b?, c?): return c > b
         case (nil, _?): return true
@@ -461,10 +495,12 @@ public enum SoloGameBot {
             return orderedHigh[0]
         }
 
+        let firstJokerHigh = state.rules.firstJokerHigh
+        let lowToCaptor = state.rules.lowToCaptor
         let ledSuit = pitchEffectiveSuit(firstPlay.card, trump: trump, mode: mode)
         var winningPlay = firstPlay
         for play in state.currentTrick.dropFirst() {
-            if pitchBeats(candidate: play.card, over: winningPlay.card, ledSuit: ledSuit, trump: trump, mode: mode) {
+            if pitchBeats(candidate: play.card, over: winningPlay.card, ledSuit: ledSuit, trump: trump, mode: mode, firstJokerHigh: firstJokerHigh) {
                 winningPlay = play
             }
         }
@@ -499,7 +535,7 @@ public enum SoloGameBot {
 
         // Opponent is currently winning: win with cheapest beating card if available.
         let winners = legalCards.filter {
-            pitchBeats(candidate: $0, over: winningPlay.card, ledSuit: ledSuit, trump: trump, mode: mode)
+            pitchBeats(candidate: $0, over: winningPlay.card, ledSuit: ledSuit, trump: trump, mode: mode, firstJokerHigh: firstJokerHigh)
         }.sorted { a, b in
             pitchCardKeepScore(a, trump: trump, mode: mode) < pitchCardKeepScore(b, trump: trump, mode: mode)
         }
@@ -507,7 +543,10 @@ public enum SoloGameBot {
             return cheapestWinner
         }
 
-        // Cannot beat: dump lowest non-point card.
+        // Cannot beat: when "two takes itself" (!lowToCaptor), sloughing the 2 of trump keeps its point!
+        if !lowToCaptor, let deuce = legalCards.first(where: { $0.suit == trump && $0.rank == .two }) {
+            return deuce
+        }
         if let cheapDump = orderedLow.first(where: { !pitchIsNamedPointCard($0, trump: trump, mode: mode) }) {
             return cheapDump
         }

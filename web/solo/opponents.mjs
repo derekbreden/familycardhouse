@@ -11,11 +11,13 @@ const total = (cards, value) => cards.reduce((sum, c) => sum + value(c), 0);
 const pass = { action: 'pass' };
 
 function pitch(view) {
-  const { your_hand: hand, current_trick: trick, trump, auction, partner_seat, you_are_partner } = view.state;
-  const strength = (c, suit = trump) => pitchTrumpStrength(c, suit) || 0;
-  const points = c => pitchPointValue(c, trump);
+  const { your_hand: hand, current_trick: trick, trump, auction, partner_seat, you_are_partner, rules } = view.state;
+  const firstJokerHigh = rules?.first_joker_high ?? true;
+  const lowToCaptor = rules?.low_to_captor ?? false;
+  const strength = (c, suit = trump) => pitchTrumpStrength(c, suit, rules?.points_mode, firstJokerHigh) || 0;
+  const points = c => pitchPointValue(c, trump, rules?.points_mode);
   const suitValue = s => total(hand, c =>
-    strength(c, s) ? 1 + strength(c, s) / 12 + pitchPointValue(c, s) / 2 : 0);
+    strength(c, s) ? 1 + strength(c, s) / 12 + pitchPointValue(c, s, rules?.points_mode) / 2 : 0);
   const suit = [...suits].sort(by(suitValue)).at(-1);
   switch (view.phase) {
     case 'cut':
@@ -28,8 +30,24 @@ function pitch(view) {
       return { action: 'bid', amount: Math.max(bid.min_amount, Math.min(bid.max_amount, target)) };
     }
     case 'choose_trump_and_partner': {
+      const chooseAct = allowed(view, 'choose_trump');
+      if (chooseAct && !chooseAct.call_partner) {
+        return { action: 'choose_trump', suit };
+      }
       const call = [...ranks].reverse().find(r => !hand.some(c => c.face.rank === r && c.face.suit === suit));
       return { action: 'choose_trump', suit, call_partner_rank: call || 'alone' };
+    }
+    case 'kitty': {
+      const passAct = allowed(view, 'kitty_pass');
+      const drawAct = allowed(view, 'kitty_draw');
+      const doneAct = allowed(view, 'kitty_done');
+      const keep = rules?.keep_cards ?? 6;
+      if (passAct && (passAct.partner_hand_count ?? 0) < keep) return { action: 'kitty_pass' };
+      if (drawAct && hand.length < keep + 1 && (view.state.kitty?.current_run_misses ?? 0) < 2) {
+        return { action: 'kitty_draw' };
+      }
+      if (doneAct) return { action: 'kitty_done' };
+      return drawAct ? { action: 'kitty_draw' } : passAct ? { action: 'kitty_pass' } : null;
     }
     case 'exchange': {
       const { min_cards, mandatory_discard_card_ids, discardable_card_ids } = allowed(view, 'discard');
@@ -40,13 +58,18 @@ function pitch(view) {
     case 'play': {
       const ids = allowed(view, 'play_card').playable_card_ids;
       const legal = hand.filter(c => ids.includes(c.id)).sort(by(c => strength(c)));
-      const best = [...trick].sort(by(p => strength(p.card))).at(-1);
+      const best = trick.reduce((win, p) => (!win || strength(p.card) > strength(win.card) ? p : win), null);
       const bidding = seat => seat === auction.high_bidder || seat === partner_seat ||
         (seat === view.seat && you_are_partner);
       const partnerWinning = best && (partner_seat || you_are_partner) && bidding(best.seat) === bidding(view.seat);
-      const cheap = () => [...legal].sort(by(c => points(c) * 20 + strength(c)))[0];
+      // When "two takes itself" (`!lowToCaptor`), sloughing the 2 of trump onto an opponent's trick keeps its point!
+      const lossCost = c => (!lowToCaptor && c.face.rank === 'two' && c.face.suit === trump)
+        ? -5
+        : points(c) * 20 + strength(c);
+      const cheap = () => [...legal].sort(by(lossCost))[0];
+      const feedScore = c => (!lowToCaptor && c.face.rank === 'two' && c.face.suit === trump) ? 0.5 : points(c);
       const card = !best ? legal.at(-1)
-        : partnerWinning ? [...legal].sort(by(points)).at(-1)
+        : partnerWinning ? [...legal].sort(by(feedScore)).at(-1)
         : legal.find(c => strength(c) > strength(best.card)) || cheap();
       return { action: 'play_card', card_id: card.id };
     }

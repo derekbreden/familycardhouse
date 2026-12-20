@@ -503,9 +503,37 @@ final class FCHMobileCoreTests: XCTestCase {
             XCTAssertTrue(seenPhases.contains("cut"))
             XCTAssertTrue(seenPhases.contains("auction"))
             XCTAssertTrue(seenPhases.contains("choose_trump_and_partner"))
-            XCTAssertTrue(seenPhases.contains("exchange"))
             XCTAssertTrue(seenPhases.contains("play"))
+            // Formulaic auto-discard skips Exchange unless a seat holds >6 protected cards;
+            // either way, exchangeLog records what each seat kept/drew/burned.
+            let finalSpec = try XCTUnwrap(try session.view(for: nil).pitchState())
+            XCTAssertTrue(finalSpec.rules.firstJokerHigh)
+            XCTAssertFalse(finalSpec.rules.lowToCaptor)
+            XCTAssertTrue(finalSpec.rules.mustBidToWin)
+            XCTAssertTrue(finalSpec.rules.autoDiscard)
         }
+
+        // 4-player Pitch kitty look-through & pass-back through Rust FFI + SoloGameBot
+        let fourSeats = ["North", "East", "South", "West"]
+        let session4 = try RustGameSession(kind: .pitch, seatIDs: fourSeats, seed: 19)
+        var sawKitty = false
+        var reachedSummary4 = false
+        for _ in 0..<160 {
+            let spec = try session4.view(for: nil)
+            if spec.phase == "kitty" { sawKitty = true }
+            if spec.phase == "hand_summary" {
+                let st = try XCTUnwrap(spec.pitchState())
+                XCTAssertFalse(st.exchangeLog.isEmpty)
+                reachedSummary4 = true
+                break
+            }
+            let actor = try XCTUnwrap(spec.activeSeats.first)
+            let seatView = try session4.view(for: actor)
+            let action = try XCTUnwrap(SoloGameBot.chooseAction(for: actor, kind: .pitch, seatView: seatView))
+            _ = try session4.applyAction(seatID: actor, action: action)
+        }
+        XCTAssertTrue(reachedSummary4, "4-player Pitch should complete cleanly through kitty and scoring")
+        XCTAssertTrue(sawKitty, "4-player Pitch should exercise the kitty phase")
     }
 
     // MARK: - 2. Rolling Green Shuffle via RustGameSession + SoloGameBot
@@ -927,11 +955,15 @@ final class FCHMobileCoreTests: XCTestCase {
             WireCard(id: 12, face: .standard(suit: .diamonds, rank: .queen)),
         ]
 
-        // 13-point mode: A♥ > J♥ > J♦(Off-J) > HI★ > LO☆ > 10♥ > 3♥ > 3♦(Off-3) > 2♥, then gap, then alternating off-suits
+        // 13-point mode (first_joker_high = true): both Jokers share rank 11 between Off-J and 10♥
         let ordered13 = CardHandOrdering.orderPitchHand(cards, trump: .hearts, pointsMode: "thirteen")
         XCTAssertEqual(
             ordered13.map(\.card.shortLabel),
-            ["A♥", "J♥", "J♦", "Hi★", "Lo☆", "10♥", "3♥", "3♦", "2♥", "A♠", "Q♦", "K♣"]
+            ["A♥", "J♥", "J♦", "Lo☆", "Hi★", "10♥", "3♥", "3♦", "2♥", "A♠", "Q♦", "K♣"]
+        )
+        XCTAssertEqual(
+            CardHandOrdering.pitchTrumpStrength(cards[4], trump: .hearts, pointsMode: "thirteen"),
+            CardHandOrdering.pitchTrumpStrength(cards[5], trump: .hearts, pointsMode: "thirteen")
         )
         XCTAssertEqual(ordered13[2].pitchRole, .offJack(effectiveTrump: .hearts))
         XCTAssertEqual(ordered13[6].pitchRole, .onThree(effectiveTrump: .hearts))
@@ -943,7 +975,7 @@ final class FCHMobileCoreTests: XCTestCase {
         // 10-point mode: Off-Three (3♦) is NOT trump (drops into diamonds off-suit)
         let ordered10 = CardHandOrdering.orderPitchHand(cards, trump: .hearts, pointsMode: "ten")
         let trumpLabels10 = ordered10.filter { $0.pitchRole.isTrump }.map(\.card.shortLabel)
-        XCTAssertEqual(trumpLabels10, ["A♥", "J♥", "J♦", "Hi★", "Lo☆", "10♥", "3♥", "2♥"])
+        XCTAssertEqual(trumpLabels10, ["A♥", "J♥", "J♦", "Lo☆", "Hi★", "10♥", "3♥", "2♥"])
 
         // 3-point mode: Neither Off-Jack, Off-Three, nor Jokers are trump
         let ordered3 = CardHandOrdering.orderPitchHand(cards, trump: .hearts, pointsMode: "three")

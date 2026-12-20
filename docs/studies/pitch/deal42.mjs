@@ -10,8 +10,12 @@ export async function deal42(bytes, nineFirst = false) {
   game.move({ action: "bid", amount: 7 });
   game.move({ action: "choose_trump", suit: "hearts", call_partner_rank: "off_jack" });
   const exchange = game.look("You");
-  for (const seat of ["Grandpa", "May", "Frank", "Jo", "You"]) {
-    game.move({ action: "discard", card_ids: game.discards(game.look(seat)) }, seat);
+  if (game.view.phase === "exchange") {
+    for (const seat of ["Grandpa", "May", "Frank", "Jo", "You"]) {
+      if (!game.view.state.exchange_done?.[seat]) {
+        game.move({ action: "discard", card_ids: game.discards(game.look(seat)) }, seat);
+      }
+    }
   }
   const hands = {
     You: ["A♥", "3♦", "K♥", "Low joker"],

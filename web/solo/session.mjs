@@ -38,7 +38,7 @@ export function soloTable(kind, ask) {
       if (realtime) return 850;
       if (view.phase === 'play' && view.state.last_trick && !view.state.current_trick.length) return 2400;
       if (view.phase === 'show') return 1850;
-      if (view.phase === 'exchange') return 400;
+      if (view.phase === 'exchange' || view.phase === 'kitty') return 550;
       return 950;
     },
     play(action) { move('You', action); },

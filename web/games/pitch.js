@@ -38,7 +38,7 @@ function getAllowedAction(view, name) {
   return allowed.find((a) => a.action === name) || null;
 }
 
-function partnerCardOptions(suit, hand, pointsMode = 'thirteen') {
+function partnerCardOptions(suit, hand, pointsMode = 'thirteen', firstJokerHigh = true) {
   const offSuit = sameColorSuit(suit);
   const hasStd = (s, r) => hand.some((c) => {
     const p = cardParts(c);
@@ -48,6 +48,7 @@ function partnerCardOptions(suit, hand, pointsMode = 'thirteen') {
     const p = cardParts(c);
     return p.isJoker && p.isHighJoker === hi;
   });
+  const jokerCount = hand.filter((c) => cardParts(c).isJoker).length;
   const std = (key, label, rankKey, cardSuit = suit) => ({
     key,
     label: `${label}${SUIT_SYMBOLS[cardSuit] || ''}`,
@@ -62,8 +63,12 @@ function partnerCardOptions(suit, hand, pointsMode = 'thirteen') {
   ];
   if (pointsMode !== 'three') {
     opts.push(std('off_jack', 'J', 'jack', offSuit));
-    opts.push({ key: 'high_joker', label: 'High Joker', joker: 'high', red: false, held: hasJoker(true) });
-    opts.push({ key: 'low_joker', label: 'Low Joker', joker: 'low', red: false, held: hasJoker(false) });
+    if (firstJokerHigh) {
+      opts.push({ key: 'joker', label: 'Joker', joker: 'high', red: false, held: jokerCount >= 2 });
+    } else {
+      opts.push({ key: 'high_joker', label: 'High Joker', joker: 'high', red: false, held: hasJoker(true) });
+      opts.push({ key: 'low_joker', label: 'Low Joker', joker: 'low', red: false, held: hasJoker(false) });
+    }
   }
   opts.push(
     std('ten', '10', 'ten'),
@@ -135,6 +140,7 @@ export function renderPitch(root, view, ctx) {
   const exchangeDone = st.exchange_done || {};
   const rules = st.rules || {};
   const pointsMode = rules.points_mode || 'thirteen';
+  const firstJokerHigh = rules.first_joker_high ?? true;
 
   const handKey = `${me}:${st.hand_number || 0}:${view.phase}`;
   if (ctx.newGame) previewTrumpSuit = null;
@@ -294,7 +300,8 @@ export function renderPitch(root, view, ctx) {
         const cardAttr = a.card?.id != null ? ` data-card="${Number(a.card.id)}"` : '';
         if (p?.isJoker) {
           const jCls = p.isHighJoker ? 'is-joker-hi' : 'is-joker-lo';
-          return `<span${cardAttr} class="pitch-point-chip ${jCls}" aria-label="${p.isHighJoker ? 'High Joker' : 'Low Joker'}">${jesterHatSvg(p.isHighJoker)}${jokerStarSvg(p.isHighJoker)}${pts}</span>`;
+          const jLbl = firstJokerHigh ? 'Joker' : (p.isHighJoker ? 'High Joker' : 'Low Joker');
+          return `<span${cardAttr} class="pitch-point-chip ${jCls}" aria-label="${jLbl}">${jesterHatSvg(p.isHighJoker)}${jokerStarSvg(p.isHighJoker)}${pts}</span>`;
         }
         const lbl = p ? `${p.label}${p.suit}` : a.label;
         const red = p?.red;
@@ -479,7 +486,7 @@ export function renderPitch(root, view, ctx) {
       well.className = 'fch-panel bid-well';
 
       if (partnerStepActive && chooseAction.call_partner && chosenSuit) {
-        const opts = partnerCardOptions(chosenSuit, handRaw, pointsMode);
+        const opts = partnerCardOptions(chosenSuit, handRaw, pointsMode, firstJokerHigh);
         const head = document.createElement('div');
         head.className = 'bid-well-head';
         const backBtn = document.createElement('button');
@@ -619,6 +626,88 @@ export function renderPitch(root, view, ctx) {
       wait.textContent = `${seatName(seats, auc.high_bidder)} is naming trump`;
       centerEl.append(wait);
     }
+  } else if (view.phase === 'kitty') {
+    const drawAction = getAllowedAction(view, 'kitty_draw');
+    const passAction = getAllowedAction(view, 'kitty_pass');
+    const doneAction = getAllowedAction(view, 'kitty_done');
+    const kitty = st.kitty || {};
+    const remaining = kitty.remaining ?? st.stock_count ?? 0;
+    const holder = kitty.holder || activeSeats[0];
+    const myEx = st.your_exchange || {};
+    const mySummary = st.seat_exchange?.[me]?.summary || '';
+
+    const well = document.createElement('div');
+    well.className = 'fch-panel bid-well';
+    if (myTurn && (drawAction || passAction || doneAction)) {
+      const head = document.createElement('div');
+      head.className = 'bid-well-head';
+      head.innerHTML = `<div class="bid-well-title"><h3>Kitty</h3><span class="muted">${remaining} ${remaining === 1 ? 'card' : 'cards'} left · holding ${handRaw.length}</span></div>`;
+      well.append(head);
+
+      if (mySummary) {
+        const note = document.createElement('p');
+        note.className = 'muted';
+        note.style.margin = '0 0 8px';
+        note.style.fontSize = '.84rem';
+        note.textContent = mySummary;
+        well.append(note);
+      }
+
+      if (myEx.last_kitty_flip?.card) {
+        const flip = myEx.last_kitty_flip;
+        const fp = cardParts(flip.card);
+        const cardTxt = fp.isJoker ? 'Joker' : `${fp.label}${fp.suit}`;
+        const flipNote = document.createElement('p');
+        flipNote.style.margin = '0 0 10px';
+        flipNote.style.fontSize = '.88rem';
+        flipNote.style.fontWeight = '600';
+        flipNote.textContent = flip.kept_trump
+          ? `Turned ${cardTxt} — kept`
+          : `Turned ${cardTxt} — off-suit (card #${flip.attempt_in_run})`;
+        well.append(flipNote);
+      }
+
+      const actions = document.createElement('div');
+      actions.className = 'fch-row';
+      actions.style.flexWrap = 'wrap';
+      actions.style.gap = '8px';
+      if (passAction) {
+        const pBtn = document.createElement('button');
+        pBtn.type = 'button';
+        const partnerNeeds = (passAction.partner_hand_count ?? 0) < (rules.keep_cards ?? 6);
+        pBtn.className = partnerNeeds ? 'btn primary' : 'btn';
+        pBtn.textContent = `Pass to ${seatName(seats, passAction.to)}`;
+        pBtn.onclick = () => sendAction({ action: 'kitty_pass' });
+        actions.append(pBtn);
+      }
+      if (drawAction) {
+        const dBtn = document.createElement('button');
+        dBtn.type = 'button';
+        const partnerNeeds = (passAction?.partner_hand_count ?? 6) < (rules.keep_cards ?? 6);
+        dBtn.className = partnerNeeds ? 'btn' : 'btn primary';
+        dBtn.textContent = `Look at Next Card`;
+        dBtn.onclick = () => sendAction({ action: 'kitty_draw' });
+        actions.append(dBtn);
+      }
+      if (doneAction) {
+        const sBtn = document.createElement('button');
+        sBtn.type = 'button';
+        sBtn.className = 'btn subtle';
+        sBtn.textContent = 'Start Play';
+        sBtn.onclick = () => sendAction({ action: 'kitty_done' });
+        actions.append(sBtn);
+      }
+      well.append(actions);
+    } else {
+      const wait = document.createElement('span');
+      wait.className = 'muted';
+      const holderSum = st.seat_exchange?.[holder]?.summary;
+      wait.textContent = holderSum
+        ? `${seatName(seats, holder)}: ${holderSum} (${remaining} left in kitty)`
+        : `${seatName(seats, holder)} is looking through the kitty (${remaining} left)`;
+      well.append(wait);
+    }
+    centerEl.append(well);
   } else if (view.phase === 'exchange') {
     const discAction = getAllowedAction(view, 'discard');
     if (myTurn && discAction) {
@@ -719,6 +808,7 @@ export function renderPitch(root, view, ctx) {
     auction: 'BIDDING',
     choose_trump: 'TRUMP',
     choose_trump_and_partner: 'TRUMP',
+    kitty: 'KITTY',
     exchange: 'DISCARD',
     play: 'PLAYING',
   }[view.phase] || 'TURN';
@@ -728,9 +818,31 @@ export function renderPitch(root, view, ctx) {
     auction: 'YOUR BID',
     choose_trump: 'NAME TRUMP',
     choose_trump_and_partner: 'NAME TRUMP',
+    kitty: 'YOUR KITTY',
     exchange: 'DISCARD',
     play: 'YOUR TURN',
   }[view.phase] || 'YOUR TURN';
+
+  // Quiet table-visible summary of your own burned trumps / exchange on Trick 1 before first trick closes.
+  if (view.phase === 'play' && (st.trick_number ?? 0) <= 1 && !(st.completed_tricks?.length)) {
+    const mySum = st.seat_exchange?.[me]?.summary;
+    const burned = st.your_exchange?.burned_cards || [];
+    if (mySum || burned.length) {
+      const strip = document.createElement('div');
+      strip.className = 'muted';
+      strip.style.fontSize = '.82rem';
+      strip.style.textAlign = 'center';
+      strip.style.maxWidth = '540px';
+      const burnedText = burned.length
+        ? ` (${burned.map((c) => {
+          const p = cardParts(c);
+          return p.isJoker ? 'Joker' : `${p.label}${p.suit}`;
+        }).join(', ')})`
+        : '';
+      strip.textContent = mySum ? `You: ${mySum}${burnedText}` : `Burned${burnedText}`;
+      centerEl.append(strip);
+    }
+  }
 
   const table = renderParlorTable({
     seats,
@@ -758,6 +870,9 @@ export function renderPitch(root, view, ctx) {
       } else if (view.phase === 'play' && (st.tricks_won?.[seat.id] || 0) > 0) {
         const t = st.tricks_won[seat.id];
         calloutText = `${t} ${t === 1 ? 'trick' : 'tricks'}`;
+        calloutKind = 'subtle';
+      } else if ((view.phase === 'kitty' || (view.phase === 'play' && (st.trick_number ?? 0) <= 1)) && st.seat_exchange?.[seat.id]?.summary) {
+        calloutText = st.seat_exchange[seat.id].summary;
         calloutKind = 'subtle';
       }
       const cnt = handCounts[seat.id] ?? 0;
@@ -959,7 +1074,8 @@ function pitchTricks(root, view, ctx) {
   const awards = ledger?.awards || [];
   const describe = card => {
     const p = cardParts(card);
-    return p.isJoker ? (p.isHighJoker ? 'High joker' : 'Low joker') : p.label + p.suit;
+    const eqJ = s.rules?.first_joker_high ?? true;
+    return p.isJoker ? (eqJ ? 'Joker' : (p.isHighJoker ? 'High joker' : 'Low joker')) : p.label + p.suit;
   };
 
   function spot(play, i, winner, review) {

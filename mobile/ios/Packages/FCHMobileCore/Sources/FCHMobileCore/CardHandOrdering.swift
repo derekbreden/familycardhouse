@@ -226,16 +226,18 @@ public enum CardHandOrdering {
         pitchPointValue(card, trump: trump, pointsMode: pointsMode) > 0
     }
 
-    /// Strict ruleset-aware trump strength matching `crates/fch-games/src/pitch.rs::trump_strength`:
-    /// `A(17) > K(16) > Q(15) > J(14) > Off-J(13) > Hi★(12) > Lo☆(11) > 10(10) > 9(9) > 8(8) > 7(7) > 6(6) > 5(5) > 4(4) > 3(3) > Off-3(2) > 2(1)`.
+    /// Ruleset-aware trump strength matching `crates/fch-games/src/pitch.rs::trump_strength_with_rules`:
+    /// Under default `firstJokerHigh == true`, both jokers share strength 11 (first played beats second):
+    /// `A(17) > K(16) > Q(15) > J(14) > Off-J(13) > Joker(11) == Joker(11) > 10(10) > ... > 3(3) > Off-3(2) > 2(1)`.
     public static func pitchTrumpStrength(
         _ card: WireCard,
         trump: WireSuit,
-        pointsMode: String = "thirteen"
+        pointsMode: String = "thirteen",
+        firstJokerHigh: Bool = true
     ) -> Int? {
         switch card.face {
         case .joker(.high):
-            return pitchHasJokers(pointsMode: pointsMode) ? 12 : nil
+            return pitchHasJokers(pointsMode: pointsMode) ? (firstJokerHigh ? 11 : 12) : nil
         case .joker(.low):
             return pitchHasJokers(pointsMode: pointsMode) ? 11 : nil
         case let .standard(suit, rank) where suit == trump:

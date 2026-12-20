@@ -8,6 +8,38 @@ The starting family plays 13-point Pitch with 54 cards: “13 point 54 card deck
 
 [Play solo](https://familycardhouse.com/#solo) on the website deals five-handed Pitch with four computer players. Each chooses from its own seat view. To try another decision on the same deal, open Menu and choose Replay this deal. The score resets to the start of that deal.
 
+### Settled rules of 13-point Pitch
+
+These rules are settled for this family's 54-card 13-point Pitch (5-player and 4-player) and implemented in [`crates/fch-games/src/pitch.rs`](../crates/fch-games/src/pitch.rs) as the defaults of `PitchRules`:
+
+- **First joker played is high (`first_joker_high: true`).** Both jokers share the same rank between Off-Jack and Ten: `A > K > Q > J > Off-J > Joker == Joker > 10 > 9 > 8 > 7 > 6 > 5 > 4 > 3 > Off-3 > 2`. When both jokers fall in the same trick, the first joker played beats the second. Neither joker is inherently "High" or "Low".
+- **Two takes itself (`low_to_captor: false`).** Whoever plays the 2 of trump (Low) keeps the 1 point for their side even when a higher trump captures the trick.
+- **Points (13 total):** High (1), Low (1, to player who played it), Jack (1), Off-Jack (1), two Jokers (1 each), Ten (1), Three (3), Off-Three (3).
+- **Strict point protection on discard and burn:** you cannot discard a point trump card (`A`, `J`, `Off-J`, either Joker, `10`, `3`, `Off-3`, `2`) unless every non-trump and non-point trump card (`K`, `Q`, `9`–`4`) has already been discarded — for example, holding a `10` alongside five other point cards and a King forces burning the King and keeping the `10`.
+- **Formulaic discards run automatically (`auto_discard: true`) with table-visible history:** when a seat has no genuine choice (keeping `<= 6` trumps, or holding `<= 6` protected trumps and burning the lowest excess non-point trumps), the engine executes the discard/burn automatically instead of interrupting with a confirm dialog. Only a forced point-card sacrifice (`> 6` protected trumps) pauses in `exchange`.
+- **Must bid to win (`must_bid_to_win: true`):** defenders cannot win by crossing 52; their scores continue counting past 52 until they bid and make their bid. In 4/6-player fixed partnerships the bidding team wins together at 52+; in 5-player called-partner play the high bidder wins at 52+ on a made bid (called-partner tie-out edge case remains easy to toggle if observed differently).
+- **4-player kitty look-through and pass-back (`phase: "kitty"`):** with 4 players (9 cards dealt each, 18-card kitty, fixed opposite partners), all off-suit cards sweep away automatically once trump is named. The bidder automatically draws from the kitty (tossing non-trumps, keeping trumps) until filled to 6 trumps or the kitty empties. Once full with cards remaining, the bidder chooses to **look at the next card** (`kitty_draw`), **pass the kitty to partner** (`kitty_pass`, which auto-fills partner to 6 and then gives partner the same choices, including passing the kitty back), or **start play** (`kitty_done`). Extra trumps kept while digging (`> 6`) burn down to 6 obeying strict point protection as play starts, with the burn count visible to the table and the exact burned cards visible to their owner.
+
+#### Cross-interface wire contract & UI implications (Web, Solo, iOS, Android, Desktop)
+
+Every client links or connects to `crates/fch-games/src/pitch.rs` (via live host, `site/solo/solo.wasm`, Tauri desktop, or `FCHEngine.xcframework` / `FCHMobileCore`). Every `SeatView.state` for Pitch now carries:
+
+- `rules`: `first_joker_high`, `low_to_captor`, `must_bid_to_win`, `auto_discard`
+- `kitty`: `{ holder, partner, remaining, current_run_misses }` (active during `phase: "kitty"`, with legal actions `kitty_draw`, `kitty_pass`, `kitty_done`)
+- `exchange_log`: public chronological events (`kept_initial`, `kitty_pickup_all`, `kitty_auto_fill`, `kitty_look`, `kitty_pass`, `kitty_done`, `burned_trumps`) containing counts only — never hidden card identities
+- `seat_exchange`: per-seat public counts (`kept_initial`, `discarded_offsuit`, `drew_from_kitty`, `kitty_cards_looked`, `burned_trumps`) and concise `summary` string
+- `your_exchange`: strictly seat-private (`null` for spectators) `{ drawn_card_ids, drawn_trumps, burned_cards, last_kitty_flip }`
+
+Every interface (Web, Solo, iOS, Android, Desktop) must carry through these implications:
+
+1. **Equal Joker visuals & partner call:** render both jokers as equal Jokers with no High-vs-Low rank hierarchy or label when `first_joker_high` is true; offer a single `Joker` call in 5-handed partner selection (`call_partner_rank: "joker"`) and equal `Joker` marks in scoring.
+2. **No confirm-discard clutter:** never show a manual Confirm Discard panel for formulaic discards; only show a card-picker during `phase: "exchange"` when the player must choose among `> 6` protected point/called trumps (or in non-trump-only rulesets).
+3. **Show clearly what happened during discard & kitty for yourself and others:** surface `exchange_log`, `seat_exchange`, and `your_exchange` on the table (e.g., kept 4, drew 2 to fill, found 1 on the 3rd kitty card, passed to partner, partner filled, got kitty back, burned 2 on first play — showing counts publicly and exact drawn/flipped/burned cards privately to their owner) without violating the quiet tabletop aesthetic.
+4. **4-player kitty interaction (`phase: "kitty"`):** show auto-fill results, remaining kitty count, private last flipped card, and `Pass to Partner` / `Look at Next Card` / `Start Play` controls (supporting pass-back between partners).
+5. **Two-takes-itself attribution & must-bid-to-win pads:** credit Low (`2` of trump) to `award.won_by` (`played_by`, not the trick winner), and render scores above 52 cleanly without marking a defender as winner.
+
+### Five-seat loopback rehearsal
+
 The five-seat loopback rehearsal (`cargo run --locked`) uses a deliberately constructed end position. Grandpa called the ace of hearts and Sam has it. All remaining cards are ordinary hearts. Highest wins, winner leads. No auction, jokers or point calculation enters this exercise.
 
 | Seat in lead order | Starting cards | Example first play |
@@ -33,7 +65,7 @@ With the four first, Grandpa wins and leads the nine. The ace takes the queen. W
 | Score | Walk a made bid, a set, a tie, the game-ending bid and a rescue after a bad connection all the way to the family's score sheet. Check whether low belongs to its holder or its captor. |
 | Next deal | Dealer change, score carryover, a guest taking over, a rewind agreed at the table and a different lineup next Sunday. |
 
-**Candidate scoring to verify.** High, low, jack, off-jack, two jokers and ten at one each, both threes at three each, totaling thirteen. The physical study used a nine-card deal, a 5–13 auction with a moon option, six retained cards and a particular joker order. Confirm every one of those for five. Keep ten-point and three-point family traditions in the notes without quietly adding them to launch scope.
+**Remaining rules to verify live.** Confirm stick-the-dealer preference, whether a 5-player called partner (not the bidder) can go out at 52 on a made bid, whether calling a Joker is allowed in 5-player, and what happens if the 2 of trump stays buried in a 4-player kitty. Keep ten-point and three-point family traditions in the notes without quietly adding them to launch scope.
 
 ### Write the examples so the software can follow
 

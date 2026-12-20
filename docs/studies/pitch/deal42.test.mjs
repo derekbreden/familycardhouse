@@ -40,7 +40,9 @@ test("the same seventeen cards and winners can make or set a seven bid", async (
     assert.equal(ledger.total_awarded_points, 13);
     for (const award of ledger.awards) {
       const trick = state.completed_tricks.find((t) => t.plays.some((p) => p.card.id === award.card.id));
-      assert.equal(award.won_by, trick.winner);
+      const expectedWinner =
+        award.category === "low" && !state.rules.low_to_captor ? award.played_by : trick.winner;
+      assert.equal(award.won_by, expectedWinner);
       assert.equal(award.played_by, trick.plays.find((p) => p.card.id === award.card.id).seat);
     }
   }
@@ -55,8 +57,8 @@ test("the same seventeen cards and winners can make or set a seven bid", async (
       ];
     }),
     [
-      [8, true, 8, "You"],
-      [5, false, -7, "May"],
+      [7, true, 7, "You"],
+      [4, false, -7, "May"],
     ],
   );
 });

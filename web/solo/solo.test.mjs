@@ -92,3 +92,26 @@ test('turn-based and simultaneous games keep separate clocks', async () => {
   for (let n = 0; n < 20; n++) assert.ok(nerts.step());
   assert.equal(nerts.view.state.players[0].waste_count, 3);
 });
+
+test('settled 13-point Pitch defaults and 4-player kitty flow run cleanly in WASM', async () => {
+  const ask = await engine(wasm);
+  const seats = ['You', 'Grandpa', 'May', 'Frank'];
+  let view = ask({ kind: 'pitch', seats });
+  assert.equal(view.state.rules.first_joker_high, true);
+  assert.equal(view.state.rules.low_to_captor, false);
+  assert.equal(view.state.rules.must_bid_to_win, true);
+  assert.equal(view.state.rules.auto_discard, true);
+  let sawKitty = false;
+  for (let i = 0; i < 200 && view.phase !== 'hand_summary'; i++) {
+    if (view.phase === 'kitty') sawKitty = true;
+    const seat = view.active_seats[0];
+    const seatView = ask({ viewer: seat });
+    const action = choose(seatView);
+    assert.ok(action, `no action for ${seat} in ${seatView.phase}`);
+    view = ask({ seat, version: seatView.version, action });
+  }
+  assert.equal(view.phase, 'hand_summary');
+  assert.ok(sawKitty || view.state.exchange_log.some(e => e.kind === 'kitty_auto_fill'));
+  const low = view.state.last_ledger.awards.find(a => a.category === 'low');
+  if (low?.played_by) assert.equal(low.won_by, low.played_by);
+});

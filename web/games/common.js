@@ -127,7 +127,7 @@ export function alternatingSuitOrder(presentSuits, leadingSuit = null) {
 
 // MARK: - Pitch Ruleset-Aware 17 / 16 / 13-Card Ordering
 
-export function pitchTrumpStrength(card, trumpSuit, pointsMode = 'thirteen') {
+export function pitchTrumpStrength(card, trumpSuit, pointsMode = 'thirteen', firstJokerHigh = true) {
   if (!trumpSuit) return null;
   const mode = String(pointsMode || 'thirteen').toLowerCase();
   const hasJokers = mode !== 'three';
@@ -137,6 +137,7 @@ export function pitchTrumpStrength(card, trumpSuit, pointsMode = 'thirteen') {
 
   if (p.isJoker) {
     if (!hasJokers) return null;
+    if (firstJokerHigh) return 11;
     return p.isHighJoker ? 12 : 11;
   }
   if (p.suitKey === trumpSuit) {
@@ -403,6 +404,7 @@ export function renderCardEl(
     compact = false,
     back = false,
     deckBack = 'burgundy',
+    equalJokers = false,
     onClick = null,
   } = {},
 ) {
@@ -435,7 +437,12 @@ export function renderCardEl(
   if (dimmed) cls += ' dimmed';
   if (isMarkedDiscard) cls += ' marked-discard';
   node.className = cls;
-  node.setAttribute('aria-label', p.isJoker ? (p.isHighJoker ? 'High Joker' : 'Low Joker') : `${p.label} of ${SUIT_NAMES[p.suitKey] || p.suit}`);
+  node.setAttribute(
+    'aria-label',
+    p.isJoker
+      ? (equalJokers ? 'Joker' : (p.isHighJoker ? 'High Joker' : 'Low Joker'))
+      : `${p.label} of ${SUIT_NAMES[p.suitKey] || p.suit}`,
+  );
 
   const isTen = p.label === '10';
   const rankSpan = p.isJoker
