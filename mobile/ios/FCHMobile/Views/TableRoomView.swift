@@ -58,11 +58,12 @@ struct TableRoomView: View {
                                     videoEnabled: room.videoEnabled,
                                     audioEnabled: room.audioEnabled,
                                     inExternalCall: room.inExternalCall,
-                                    houseName: room.houseName
+                                    houseName: room.houseName,
+                                    peerMediaStates: session.videoManager.peerMediaStates
                                 )
                             )
                         } else {
-                            liveLobbyView(room)
+                            liveLobbyView(room, profile: profile)
                         }
                     }
 
@@ -80,6 +81,7 @@ struct TableRoomView: View {
                 }
             }
         }
+        .environment(session.videoManager)
         #if os(iOS)
         .toolbar(.hidden, for: .navigationBar)
         #endif
@@ -269,54 +271,70 @@ struct TableRoomView: View {
 
             Spacer(minLength: 8)
 
-            // Top-Right: First-Class Family Video & Voice Dock
-            // Visibly disabled/muted in Solo so players immediately see what the app is built around;
-            // live & interactive in a family table!
+            // Top-Right: Conventional Meeting-Standard Video & Voice Dock
+            // Quiet recessed camera-off slot in Solo so the table's video identity stays visible;
+            // familiar Mic / Cam toggles with unmistakable on/off states on live family tables.
             if isSolo {
                 Button {
                     HouseHaptics.light()
                     showFamilyVideoSheet = true
                 } label: {
-                    HStack(spacing: 7) {
+                    HStack(spacing: 6) {
                         Image(systemName: "video.slash.fill")
-                            .font(.system(size: 12.5, weight: .semibold))
-                        Image(systemName: "mic.slash.fill")
                             .font(.system(size: 12, weight: .semibold))
+                        Image(systemName: "mic.slash.fill")
+                            .font(.system(size: 11.5, weight: .semibold))
                         if profile.isWide {
                             Text("Video Off")
-                                .font(.caption.weight(.semibold))
+                                .font(.caption.weight(.medium))
                         }
                     }
-                    .foregroundStyle(HousePalette.textSecondary.opacity(0.78))
+                    .foregroundStyle(HousePalette.textMuted.opacity(0.82))
                     .padding(.horizontal, profile.isWide ? 12 : 10)
                     .frame(height: 34)
-                    .background(HousePalette.well.opacity(0.54), in: Capsule(style: .circular))
+                    .background(HousePalette.well.opacity(0.46), in: Capsule(style: .circular))
                     .overlay(
-                        Capsule(style: .circular).strokeBorder(
-                            HousePalette.hairlineStrong.opacity(0.85),
-                            style: StrokeStyle(lineWidth: 1, dash: [4, 3])
-                        )
+                        Capsule(style: .circular).strokeBorder(HousePalette.hairline.opacity(0.85), lineWidth: 1)
                     )
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Family video off in solo practice. Tap to learn about family video tables.")
+                .accessibilityLabel("Family video off in solo practice. Tap for family table details.")
             } else if let room = liveRoom {
-                // Calm, well-separated Mic & Cam controls only ("On Another Call" stays safely inside Menu)
-                HStack(spacing: 10) {
-                    mediaTogglePill(
-                        icon: room.audioEnabled && !room.inExternalCall ? "mic.fill" : "mic.slash.fill",
-                        label: profile.isWide ? (room.audioEnabled && !room.inExternalCall ? "Mic On" : "Muted") : nil,
-                        active: room.audioEnabled && !room.inExternalCall
-                    ) {
-                        session.updateLiveMediaState(audio: !room.audioEnabled, externalCall: false)
-                    }
+                HStack(spacing: 8) {
+                    if room.inExternalCall {
+                        Button {
+                            HouseHaptics.light()
+                            showTableMenu = true
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: "phone.fill")
+                                    .font(.system(size: 11, weight: .semibold))
+                                Text("On Another Call")
+                                    .font(.caption.weight(.semibold))
+                            }
+                            .foregroundStyle(HousePalette.brass)
+                            .padding(.horizontal, 11)
+                            .frame(height: 34)
+                            .background(HousePalette.well.opacity(0.84), in: Capsule(style: .circular))
+                            .overlay(Capsule(style: .circular).strokeBorder(HousePalette.brass.opacity(0.45), lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
+                    } else {
+                        mediaTogglePill(
+                            icon: room.audioEnabled ? "mic.fill" : "mic.slash.fill",
+                            label: profile.isWide ? (room.audioEnabled ? "Mic" : "Muted") : nil,
+                            active: room.audioEnabled
+                        ) {
+                            session.updateLiveMediaState(audio: !room.audioEnabled, externalCall: false)
+                        }
 
-                    mediaTogglePill(
-                        icon: room.videoEnabled && !room.inExternalCall ? "video.fill" : "video.slash.fill",
-                        label: profile.isWide ? (room.videoEnabled && !room.inExternalCall ? "Cam On" : "Cam Off") : nil,
-                        active: room.videoEnabled && !room.inExternalCall
-                    ) {
-                        session.updateLiveMediaState(video: !room.videoEnabled, externalCall: false)
+                        mediaTogglePill(
+                            icon: room.videoEnabled ? "video.fill" : "video.slash.fill",
+                            label: profile.isWide ? (room.videoEnabled ? "Cam" : "Cam Off") : nil,
+                            active: room.videoEnabled
+                        ) {
+                            session.updateLiveMediaState(video: !room.videoEnabled, externalCall: false)
+                        }
                     }
                 }
             }
@@ -331,90 +349,170 @@ struct TableRoomView: View {
             HouseHaptics.light()
             action()
         } label: {
-            HStack(spacing: 5) {
+            HStack(spacing: 5.5) {
                 Image(systemName: icon)
-                    .font(.system(size: 12, weight: .bold))
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(active ? HousePalette.textPrimary : HousePalette.alertCoral)
                 if let label {
                     Text(label)
                         .font(.caption.weight(.semibold))
+                        .foregroundStyle(active ? HousePalette.textPrimary : HousePalette.textSecondary)
                 }
             }
-            .foregroundStyle(active ? HousePalette.brassInk : HousePalette.textSecondary)
-            .padding(.horizontal, label == nil ? 10 : 11)
+            .padding(.horizontal, label == nil ? 11 : 12)
             .frame(height: 34)
-            .background(active ? HousePalette.brass : HousePalette.well.opacity(0.76), in: Capsule(style: .circular))
-            .overlay(Capsule(style: .circular).strokeBorder(active ? Color.clear : HousePalette.hairlineStrong, lineWidth: 1))
+            .background(
+                active ? HousePalette.raised.opacity(0.92) : HousePalette.well.opacity(0.82),
+                in: Capsule(style: .circular)
+            )
+            .overlay(
+                Capsule(style: .circular).strokeBorder(
+                    active ? HousePalette.hairlineStrong : HousePalette.alertCoral.opacity(0.45),
+                    lineWidth: 1
+                )
+            )
         }
         .buttonStyle(.plain)
     }
 
-    // MARK: - Live Lobby (Seated Before Host Deals)
+    // MARK: - Live Lobby (Seated Around the Parlor Table Before Host Deals)
 
-    private func liveLobbyView(_ room: LiveHouseRoomState) -> some View {
-        ScrollView(showsIndicators: false) {
-            VStack(spacing: 20) {
-                VStack(spacing: 6) {
-                    Text("Seated at \(room.houseName)")
-                        .font(.system(size: 26, weight: .bold, design: .serif))
-                        .foregroundStyle(HousePalette.textPrimary)
-                    Text(
-                        room.isAdmin
-                            ? "Pick a game below to deal everyone in."
-                            : "Waiting for your host to deal — video stays open while you visit."
-                    )
-                    .font(.subheadline)
-                    .foregroundStyle(HousePalette.textSecondary)
-                    .multilineTextAlignment(.center)
-                }
-                .padding(.top, 14)
+    private func liveLobbyView(_ room: LiveHouseRoomState, profile: TableLayoutProfile) -> some View {
+        let myID = room.yourSeatID
+        let otherSeats = room.seats.filter { $0.id != myID }
+        let mySeat = room.seats.first(where: { $0.id == myID })
 
-                // Small seated video portraits in the lobby
-                if !room.seats.isEmpty {
-                    HStack(spacing: 14) {
-                        ForEach(room.seats) { seat in
-                            let online = room.onlineSeatIDs.contains(seat.id)
-                            TableSeatPod(
-                                name: seat.name,
-                                videoState: online
-                                    ? (room.videoEnabled ? .liveCamera(speaking: false) : .liveAudioOnly(speaking: false))
-                                    : .liveOffline,
-                                stat: seat.id == room.yourSeatID ? "You" : (online ? "Here" : "Away"),
-                                compact: false
-                            )
-                        }
+        return GeometryReader { geo in
+            let isLandscape = profile.isLandscape
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: isLandscape ? 14 : 18) {
+                    VStack(spacing: 4) {
+                        Text(room.houseName)
+                            .font(.system(size: isLandscape ? 26 : 28, weight: .bold, design: .serif))
+                            .foregroundStyle(HousePalette.textPrimary)
+                        Text(
+                            room.isAdmin
+                                ? "Pick a game to deal everyone in."
+                                : "Waiting for your host to deal."
+                        )
+                        .font(.subheadline)
+                        .foregroundStyle(HousePalette.textSecondary)
+                        .multilineTextAlignment(.center)
                     }
-                    .padding(.vertical, 6)
-                }
+                    .padding(.top, isLandscape ? 6 : 12)
 
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                    ForEach(GameKind.allCases) { kind in
-                        Button {
-                            HouseHaptics.medium()
-                            session.startLiveGame(kind)
-                        } label: {
-                            VStack(alignment: .leading, spacing: 6) {
-                                Image(systemName: kind.sfSymbolName)
-                                    .font(.title3)
-                                    .foregroundStyle(HousePalette.brass)
-                                Text(kind.shortTitle)
-                                    .font(.system(size: 16, weight: .bold, design: .serif))
-                                    .foregroundStyle(HousePalette.textPrimary)
-                                Text("\(kind.minPlayers)–\(kind.maxPlayers) players")
-                                    .font(.caption)
-                                    .foregroundStyle(HousePalette.textMuted)
+                    ZStack {
+                        TableFeltRim(cornerRadius: isLandscape ? 54 : 38)
+                            .padding(.horizontal, isLandscape ? 48 : 14)
+                            .padding(.vertical, isLandscape ? 28 : 22)
+
+                        VStack(spacing: isLandscape ? 16 : 18) {
+                            if !otherSeats.isEmpty {
+                                HStack(spacing: isLandscape ? 28 : 16) {
+                                    ForEach(otherSeats) { seat in
+                                        lobbySeatPod(seat, room: room, compact: profile.isCompact)
+                                    }
+                                }
                             }
-                            .padding(14)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(HousePalette.well.opacity(0.82), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(HousePalette.hairlineStrong, lineWidth: 1))
+
+                            if room.isAdmin {
+                                LazyVGrid(
+                                    columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: isLandscape ? 3 : 2),
+                                    spacing: 10
+                                ) {
+                                    ForEach(GameKind.allCases) { kind in
+                                        Button {
+                                            HouseHaptics.medium()
+                                            session.startLiveGame(kind)
+                                        } label: {
+                                            VStack(alignment: .leading, spacing: 5) {
+                                                Image(systemName: kind.sfSymbolName)
+                                                    .font(.headline)
+                                                    .foregroundStyle(HousePalette.brass)
+                                                Text(kind.shortTitle)
+                                                    .font(.system(size: 16, weight: .bold, design: .serif))
+                                                    .foregroundStyle(HousePalette.textPrimary)
+                                                    .lineLimit(1)
+                                                Text(
+                                                    kind.minPlayers == kind.maxPlayers
+                                                        ? "\(kind.minPlayers) players"
+                                                        : "\(kind.minPlayers)–\(kind.maxPlayers) players"
+                                                )
+                                                .font(.caption)
+                                                .foregroundStyle(HousePalette.textMuted)
+                                            }
+                                            .padding(.horizontal, 14)
+                                            .padding(.vertical, 12)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                            .background(HousePalette.well.opacity(0.86), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(HousePalette.hairlineStrong, lineWidth: 1))
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                                .frame(maxWidth: isLandscape ? 620 : 340)
+                                .padding(.horizontal, isLandscape ? 30 : 12)
+                            } else {
+                                VStack(spacing: 10) {
+                                    ZStack {
+                                        PlayingCardBackView(style: .pine, width: 46)
+                                            .rotationEffect(.degrees(-10))
+                                            .offset(x: -14, y: 2)
+                                        PlayingCardBackView(style: .midnight, width: 46)
+                                            .rotationEffect(.degrees(10))
+                                            .offset(x: 14, y: 2)
+                                        PlayingCardBackView(style: .burgundy, width: 50)
+                                    }
+                                    Text("\(room.onlineSeatIDs.count) of \(max(room.seats.count, room.onlineSeatIDs.count)) here")
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(HousePalette.textSecondary)
+                                }
+                                .padding(.vertical, 36)
+                            }
+
+                            if let me = mySeat {
+                                lobbySeatPod(me, room: room, compact: profile.isCompact, isYou: true)
+                            }
                         }
-                        .buttonStyle(.plain)
+                        .padding(.vertical, 12)
                     }
+                    .frame(minHeight: isLandscape ? min(560, geo.size.height - 90) : 440)
+                    .frame(maxWidth: isLandscape ? 880 : 480)
                 }
+                .padding(.horizontal, isLandscape ? 28 : 16)
+                .padding(.bottom, 24)
+                .frame(maxWidth: .infinity)
             }
-            .padding(.horizontal, 20)
-            .frame(maxWidth: 540)
         }
+    }
+
+    private func lobbySeatPod(_ seat: PublicSeatWire, room: LiveHouseRoomState, compact: Bool, isYou: Bool = false) -> some View {
+        let online = room.onlineSeatIDs.contains(seat.id)
+        let presence = TablePresenceContext(
+            isSolo: false,
+            onlineSeatIDs: Set(room.onlineSeatIDs),
+            videoEnabled: room.videoEnabled,
+            audioEnabled: room.audioEnabled,
+            inExternalCall: room.inExternalCall,
+            houseName: room.houseName,
+            peerMediaStates: session.videoManager.peerMediaStates
+        )
+        let statLabel: String = {
+            if isYou {
+                return seat.role == .host ? "You · Host" : "You"
+            }
+            if seat.role == .host {
+                return online ? "Host · Here" : "Host · Away"
+            }
+            return online ? "Here" : "Away"
+        }()
+        return TableSeatPod(
+            name: seat.name,
+            videoState: presence.videoState(for: seat.id),
+            seatID: seat.id,
+            stat: statLabel,
+            compact: compact
+        )
     }
 
     // MARK: - Unified 6-Game Dispatch Canvas
@@ -531,6 +629,14 @@ struct TableMenuSheet: View {
         session.activeTable?.isSolo ?? true
     }
 
+    private var canSwitchGame: Bool {
+        switch session.activeTable {
+        case .solo: return true
+        case .live(let room): return room.isAdmin
+        case .none: return false
+        }
+    }
+
     private var houseSubtitle: String {
         switch session.activeTable {
         case .live(let room):
@@ -600,10 +706,9 @@ struct TableMenuSheet: View {
                             } else {
                                 Button(action: onOpenFamilyVideo) {
                                     menuRow(
-                                        icon: "video.slash.fill",
-                                        title: "Family Video & Voice",
-                                        subtitle: "Off in solo practice · Turns on at a family table",
-                                        iconColor: HousePalette.textMuted
+                                        icon: "video.fill",
+                                        title: "Family Video",
+                                        subtitle: "Off in solo · Join a family table for live video"
                                     )
                                 }
                                 .buttonStyle(.plain)
@@ -612,8 +717,10 @@ struct TableMenuSheet: View {
                         .background(HousePalette.well.opacity(0.84), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(HousePalette.hairline, lineWidth: 1))
 
-                        // Group 2: Table Controls (Switch Game / New Deal)
+                        // Group 2: Table Controls (Host / Solo Switch Game & Fresh Deal)
+                        if canSwitchGame || isSolo {
                         VStack(spacing: 1) {
+                            if canSwitchGame {
                             Button {
                                 HouseHaptics.light()
                                 withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
@@ -629,7 +736,7 @@ struct TableMenuSheet: View {
                                         Text("Switch Game")
                                             .font(.subheadline.weight(.semibold))
                                             .foregroundStyle(HousePalette.textPrimary)
-                                        Text("Choose from all six family classics")
+                                        Text("Choose another game")
                                             .font(.caption)
                                             .foregroundStyle(HousePalette.textMuted)
                                     }
@@ -681,21 +788,38 @@ struct TableMenuSheet: View {
                                 }
                                 .padding(12)
                             }
+                            }
 
                             if isSolo {
-                                menuDivider
+                                if canSwitchGame {
+                                    menuDivider
+                                }
                                 Button(action: onRequestNewDeal) {
-                                    menuRow(
-                                        icon: "arrow.clockwise",
-                                        title: "Start a Fresh Deal",
-                                        subtitle: "Shuffle and deal a brand-new hand"
-                                    )
+                                    HStack(spacing: 12) {
+                                        Image(systemName: "arrow.clockwise")
+                                            .font(.system(size: 16, weight: .semibold))
+                                            .foregroundStyle(HousePalette.brass)
+                                            .frame(width: 28)
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text("New Game")
+                                                .font(.subheadline.weight(.semibold))
+                                                .foregroundStyle(HousePalette.textPrimary)
+                                            Text("Reset scores and deal from scratch")
+                                                .font(.caption)
+                                                .foregroundStyle(HousePalette.textMuted)
+                                        }
+                                        Spacer()
+                                    }
+                                    .padding(.horizontal, 16)
+                                    .padding(.vertical, 14)
+                                    .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
                             }
                         }
                         .background(HousePalette.well.opacity(0.84), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(HousePalette.hairline, lineWidth: 1))
+                        }
 
                         // Group 3: Deliberate Exit (Clearly Separated)
                         Button(action: onRequestLeave) {
@@ -775,56 +899,58 @@ struct TableMenuSheet: View {
     }
 
     private func liveMediaMenuSection(_ room: LiveHouseRoomState) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Family Video & Voice")
-                .font(.caption.weight(.bold))
-                .foregroundStyle(HousePalette.textSecondary)
-            HStack(spacing: 8) {
-                Button {
-                    session.updateLiveMediaState(audio: !room.audioEnabled, externalCall: false)
-                } label: {
-                    Label(room.audioEnabled ? "Mic On" : "Muted", systemImage: room.audioEnabled ? "mic.fill" : "mic.slash.fill")
-                        .font(.caption.weight(.semibold))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 9)
-                        .background(room.audioEnabled ? HousePalette.brass : HousePalette.raised, in: RoundedRectangle(cornerRadius: 10))
-                        .foregroundStyle(room.audioEnabled ? HousePalette.brassInk : HousePalette.textPrimary)
-                }
-                .buttonStyle(.plain)
-
-                Button {
-                    session.updateLiveMediaState(video: !room.videoEnabled, externalCall: false)
-                } label: {
-                    Label(room.videoEnabled ? "Cam On" : "Cam Off", systemImage: room.videoEnabled ? "video.fill" : "video.slash.fill")
-                        .font(.caption.weight(.semibold))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 9)
-                        .background(room.videoEnabled ? HousePalette.brass : HousePalette.raised, in: RoundedRectangle(cornerRadius: 10))
-                        .foregroundStyle(room.videoEnabled ? HousePalette.brassInk : HousePalette.textPrimary)
-                }
-                .buttonStyle(.plain)
-            }
-
-            Button {
-                let next = !room.inExternalCall
+        let micBinding = Binding<Bool>(
+            get: { room.audioEnabled && !room.inExternalCall },
+            set: { next in session.updateLiveMediaState(audio: next, externalCall: false) }
+        )
+        let camBinding = Binding<Bool>(
+            get: { room.videoEnabled && !room.inExternalCall },
+            set: { next in session.updateLiveMediaState(video: next, externalCall: false) }
+        )
+        let externalCallBinding = Binding<Bool>(
+            get: { room.inExternalCall },
+            set: { next in
                 session.updateLiveMediaState(
                     audio: next ? false : room.audioEnabled,
                     video: next ? false : room.videoEnabled,
                     externalCall: next
                 )
-            } label: {
-                Label(
-                    room.inExternalCall ? "Using Another Call (Tap to Switch Back)" : "Using FaceTime / Another Call",
-                    systemImage: "phone.fill"
-                )
-                .font(.caption.weight(.semibold))
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 9)
-                .background(room.inExternalCall ? HousePalette.brass : HousePalette.raised.opacity(0.72), in: RoundedRectangle(cornerRadius: 10))
-                .foregroundStyle(room.inExternalCall ? HousePalette.brassInk : HousePalette.textSecondary)
             }
-            .buttonStyle(.plain)
+        )
+
+        return VStack(alignment: .leading, spacing: 10) {
+            Text("Family Video & Voice")
+                .font(.caption.weight(.bold))
+                .foregroundStyle(HousePalette.textSecondary)
+
+            Toggle(isOn: micBinding) {
+                Label("Microphone", systemImage: micBinding.wrappedValue ? "mic.fill" : "mic.slash.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(HousePalette.textPrimary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .toggleStyle(.switch)
+            .tint(HousePalette.liveEmerald)
+
+            Toggle(isOn: camBinding) {
+                Label("Camera", systemImage: camBinding.wrappedValue ? "video.fill" : "video.slash.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(HousePalette.textPrimary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .toggleStyle(.switch)
+            .tint(HousePalette.liveEmerald)
+
+            Toggle(isOn: externalCallBinding) {
+                Label("Using FaceTime / Another Call", systemImage: "phone.fill")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(HousePalette.textSecondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .toggleStyle(.switch)
+            .tint(HousePalette.brass)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
     }
 }
@@ -839,33 +965,39 @@ struct FamilyVideoInfoSheet: View {
         NavigationStack {
             ZStack {
                 FeltBackgroundView()
-                VStack(spacing: 20) {
-                    Spacer(minLength: 4)
+                VStack(spacing: 22) {
+                    Spacer(minLength: 8)
 
-                    // Small, calm preview of family seats with video windows around the cards
-                    VStack(spacing: 10) {
-                        Text("EXAMPLE FAMILY TABLE")
-                            .font(.system(size: 10, weight: .bold))
-                            .tracking(1.0)
-                            .foregroundStyle(HousePalette.textMuted)
-                        HStack(spacing: 14) {
-                            TableSeatPod(name: "Grandpa", videoState: .liveCamera(speaking: true), stat: "Live", compact: false)
-                            TableSeatPod(name: "May", videoState: .liveCamera(speaking: false), stat: "Live", compact: false)
-                            TableSeatPod(name: "Frank", videoState: .liveAudioOnly(speaking: false), stat: "Audio", compact: false)
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 28, style: .continuous)
+                            .fill(HousePalette.baizeCenter.opacity(0.65))
+                            .frame(width: 210, height: 126)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 28, style: .continuous)
+                                    .strokeBorder(HousePalette.brass.opacity(0.45), lineWidth: 1.5)
+                            )
+
+                        HStack(spacing: -8) {
+                            PlayingCardBackView(style: .burgundy, width: 26)
+                                .rotationEffect(.degrees(-8))
+                            PlayingCardBackView(style: .midnight, width: 26)
+                                .rotationEffect(.degrees(8))
                         }
+
+                        miniCameraChip(active: true).offset(x: -102, y: 0)
+                        miniCameraChip(active: true).offset(x: -44, y: -64)
+                        miniCameraChip(active: true).offset(x: 44, y: -64)
+                        miniCameraChip(active: true).offset(x: 102, y: 0)
                     }
-                    .padding(.vertical, 16)
-                    .padding(.horizontal, 18)
-                    .background(HousePalette.well.opacity(0.74), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(HousePalette.hairline, lineWidth: 1))
+                    .frame(height: 168)
 
                     VStack(spacing: 8) {
-                        Text("Family Video Tables")
-                            .font(.system(size: 24, weight: .bold, design: .serif))
+                        Text("Video is off in solo practice")
+                            .font(.system(size: 22, weight: .bold, design: .serif))
                             .foregroundStyle(HousePalette.textPrimary)
                             .multilineTextAlignment(.center)
 
-                        Text("When someone opens a family table on Mac or Windows, small live video seats sit around the felt so everyone stays relaxed and focused on the cards.")
+                        Text("Join a family table hosted on Mac or Windows to play together with live camera and voice at every chair.")
                             .font(.subheadline)
                             .foregroundStyle(HousePalette.textSecondary)
                             .multilineTextAlignment(.center)
@@ -878,7 +1010,7 @@ struct FamilyVideoInfoSheet: View {
                             HouseHaptics.light()
                             dismiss()
                         } label: {
-                            Text("Back to Solo Practice")
+                            Text("Resume Solo Game")
                         }
                         .buttonStyle(BrassPrimaryButtonStyle())
 
@@ -897,6 +1029,7 @@ struct FamilyVideoInfoSheet: View {
                     Spacer(minLength: 8)
                 }
                 .padding(22)
+                .frame(maxWidth: 420)
             }
             .navigationTitle("Family Video")
             #if canImport(UIKit)
@@ -909,6 +1042,22 @@ struct FamilyVideoInfoSheet: View {
                 }
             }
         }
+    }
+
+    private func miniCameraChip(active: Bool) -> some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(HousePalette.well)
+                .frame(width: 40, height: 30)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .strokeBorder(HousePalette.brass.opacity(0.55), lineWidth: 1)
+                )
+            Image(systemName: active ? "video.fill" : "video.slash.fill")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(active ? HousePalette.liveEmerald : HousePalette.textMuted)
+        }
+        .shadow(color: .black.opacity(0.32), radius: 4, y: 2)
     }
 }
 

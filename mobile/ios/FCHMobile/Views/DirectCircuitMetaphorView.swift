@@ -15,14 +15,21 @@ struct DirectCircuitMetaphorView: View {
             let midFelt = Color(red: 17.0 / 255.0, green: 60.0 / 255.0, blue: 49.0 / 255.0)
             let muted = Color(red: 164.0 / 255.0, green: 195.0 / 255.0, blue: 184.0 / 255.0)
 
-            // Soft lamplight halo behind the direct family connection
+            // Soft lamplight halo cleanly bounded inside the canvas so no rectangular clip seam ever appears
+            let haloRadius = min(w * 0.34, h * 0.44)
+            let haloCenter = CGPoint(x: w * 0.34, y: h * 0.48)
             ctx.fill(
-                Path(ellipseIn: CGRect(x: -w * 0.04, y: -h * 0.1, width: w * 0.78, height: h * 1.2)),
+                Path(ellipseIn: CGRect(
+                    x: haloCenter.x - haloRadius,
+                    y: haloCenter.y - haloRadius,
+                    width: haloRadius * 2,
+                    height: haloRadius * 2
+                )),
                 with: .radialGradient(
-                    Gradient(colors: [brass.opacity(0.12), .clear]),
-                    center: CGPoint(x: w * 0.34, y: h * 0.48),
-                    startRadius: 8,
-                    endRadius: w * 0.45
+                    Gradient(colors: [brass.opacity(0.10), .clear]),
+                    center: haloCenter,
+                    startRadius: 6,
+                    endRadius: haloRadius
                 )
             )
 

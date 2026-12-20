@@ -270,6 +270,11 @@ struct PitchGameView: View {
 
     // MARK: - Spatial Parlor Table Perimeter (All 3 Viewports, 4/5/6-Handed)
 
+    private func displaySeatLabel(_ seat: String) -> String {
+        guard seat == seatID else { return seat }
+        return seat.caseInsensitiveCompare("You") == .orderedSame ? "You" : "\(seat) (You)"
+    }
+
     private func tablePerimeter<CenterContent: View>(
         profile: TableLayoutProfile,
         @ViewBuilder centerContent: () -> CenterContent
@@ -283,7 +288,7 @@ struct PitchGameView: View {
                 compactHorseshoePerimeter(opponents: opponents, centerContent: centerContent)
             }
         }
-        .frame(maxWidth: profile.isLandscape ? 1160 : (profile.isWide ? 820 : .infinity))
+        .frame(maxWidth: profile.isLandscape ? 1000 : (profile.isWide ? 800 : .infinity))
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
@@ -292,19 +297,19 @@ struct PitchGameView: View {
         profile: TableLayoutProfile,
         @ViewBuilder centerContent: () -> CenterContent
     ) -> some View {
-        let sideRailMinWidth: CGFloat = profile.isLandscape ? 142 : 116
+        let sideRailMinWidth: CGFloat = profile.isLandscape ? 134 : 112
 
         return ZStack {
             // Physical felt contour inset so seats sit cleanly around the parlor rim
-            TableFeltRim(cornerRadius: profile.isLandscape ? 50 : 40)
-                .padding(.horizontal, profile.isLandscape ? 46 : 36)
-                .padding(.top, 26)
+            TableFeltRim(cornerRadius: profile.isLandscape ? 48 : 40)
+                .padding(.horizontal, profile.isLandscape ? 42 : 34)
+                .padding(.top, 24)
                 .padding(.bottom, 4)
 
             VStack(spacing: profile.isLandscape ? 6 : 8) {
                 wideTopOpponentsRow(opponents: opponents, profile: profile)
 
-                HStack(alignment: .center, spacing: profile.isLandscape ? 12 : 8) {
+                HStack(alignment: .center, spacing: profile.isLandscape ? 10 : 8) {
                     wideLeftOpponentsColumn(opponents: opponents)
                         .frame(minWidth: sideRailMinWidth, alignment: .leading)
 
@@ -316,7 +321,7 @@ struct PitchGameView: View {
                 }
                 .frame(maxHeight: .infinity)
             }
-            .padding(.horizontal, profile.isLandscape ? 16 : 10)
+            .padding(.horizontal, profile.isLandscape ? 14 : 10)
             .padding(.bottom, 6)
         }
     }
@@ -326,7 +331,7 @@ struct PitchGameView: View {
         switch opponents.count {
         case 4:
             // 5-handed Pitch: May at Top-Left, Frank at Top-Right (top-aligned so video frames sit on the exact same rail line!)
-            HStack(alignment: .top, spacing: profile.isLandscape ? 160 : 96) {
+            HStack(alignment: .top, spacing: profile.isLandscape ? 136 : 88) {
                 seatPod(for: opponents[1], calloutPlacement: .below, compact: false)
                 seatPod(for: opponents[2], calloutPlacement: .below, compact: false)
             }
@@ -473,25 +478,19 @@ struct PitchGameView: View {
         horizontalCompact: Bool = false
     ) -> some View {
         let isActive = snapshot.activeSeats.contains(seat)
-        let isBidder = state.auction.highBidder == seat
-        let isRevealedPartner = state.partnerRevealed && state.partnerSeat == seat
-        let tiePartnerRing: Color? = {
-            guard snapshot.phase == "play" || snapshot.phase == "exchange" || snapshot.phase == "choose_trump_and_partner" else {
-                return nil
-            }
-            if isBidder || isRevealedPartner {
-                return HousePalette.brass.opacity(0.72)
-            }
-            return nil
-        }()
+        // Reserve the bright turn halo strictly for waiting on another chair —
+        // during simultaneous exchange while YOU still need to discard, keep opponent frames calm.
+        let suppressSimultaneousHalo = (snapshot.phase == "exchange" && state.legal.canDiscard)
+        let showTurnHalo = isActive && !suppressSimultaneousHalo
 
         return TableSeatPod(
             name: seat,
-            videoState: presence.videoState(for: seat, isActiveTurn: isActive),
+            videoState: presence.videoState(for: seat, isActiveTurn: showTurnHalo),
+            seatID: seat,
             stat: seatStat(for: seat, compact: compact),
-            isActiveTurn: isActive,
+            isActiveTurn: showTurnHalo,
             isDealer: state.dealer == seat,
-            accentRing: tiePartnerRing,
+            accentRing: nil,
             callout: seatCallout(for: seat),
             calloutPlacement: calloutPlacement,
             compact: compact,
@@ -593,27 +592,20 @@ struct PitchGameView: View {
                 isDealer: state.dealer == seatID,
                 roleTag: roleTag,
                 trailingText: turnBadge == nil ? trailingText : nil,
-                compact: profile.isCompact
+                compact: profile.isCompact,
+                showSelfPreview: !presence.isSolo
             )
 
             if let turnBadge {
-                // Borderless calm tabletop turn cue (never resembles a tappable button)
-                HStack(spacing: 5) {
-                    if turnBadge.isActionable {
-                        Circle()
-                            .fill(HousePalette.brass)
-                            .frame(width: 6.5, height: 6.5)
-                    }
-                    Text(turnBadge.text)
-                        .font(.system(size: profile.isCompact ? 12 : 13, weight: .bold))
-                        .foregroundStyle(turnBadge.isActionable ? HousePalette.brass : HousePalette.textSecondary)
-                }
-                .lineLimit(1)
-                .fixedSize()
+                Text(turnBadge.text)
+                    .font(.system(size: profile.isCompact ? 12 : 13, weight: .bold))
+                    .foregroundStyle(turnBadge.isActionable ? HousePalette.brass : HousePalette.textSecondary)
+                    .lineLimit(1)
+                    .fixedSize()
             }
         }
         .padding(.horizontal, profile.isLandscape ? 28 : (profile.isWide ? 24 : 14))
-        .frame(maxWidth: profile.isLandscape ? 980 : (profile.isWide ? 760 : .infinity))
+        .frame(maxWidth: profile.isLandscape ? 940 : (profile.isWide ? 760 : .infinity))
     }
 
     // MARK: - Phase 1: Cut the Deck
@@ -690,7 +682,7 @@ struct PitchGameView: View {
 
             selfAnchorRow(
                 profile: profile,
-                trailingText: "\(orderedHand.count) cards"
+                trailingText: nil
             )
 
             handDisplay(
@@ -707,15 +699,17 @@ struct PitchGameView: View {
     }
 
     private func auctionCenterPanel(canAct: Bool, profile: TableLayoutProfile) -> some View {
-        let ladderMin = min(auctionOpenMin, state.legal.minBid ?? auctionOpenMin)
-        let ladderMax = max(maxHandPoints, state.rules.maxBid, state.legal.maxBid ?? maxHandPoints)
-        let ladder = ladderMin <= ladderMax ? Array(ladderMin...ladderMax) : []
+        let legalLadder: [Int] = {
+            guard canAct, state.legal.canBid, let lo = state.legal.minBid, let hi = state.legal.maxBid, lo <= hi else {
+                return []
+            }
+            return Array(lo...hi)
+        }()
         let currentHighBid = state.auction.highBidMoon ? nil : state.auction.highBid
         let highBidderName: String? = state.auction.highBidder.map { $0 == seatID ? "You" : $0 }
 
         return FeltWell(cornerRadius: 18, padding: profile.isWide ? 16 : 12) {
             VStack(spacing: profile.isWide ? 12 : 9) {
-                // Header: always frames YOUR decision when active, calm waiting state otherwise
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     if canAct {
                         Text("Your Bid")
@@ -725,9 +719,6 @@ struct PitchGameView: View {
                             .font(.caption.weight(.medium))
                             .foregroundStyle(HousePalette.textMuted)
                     } else {
-                        Image(systemName: "clock")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(HousePalette.brass)
                         Text("Waiting for \(state.auction.turn ?? "next player")")
                             .font(.system(size: profile.isWide ? 18 : 16, weight: .bold, design: .serif))
                             .foregroundStyle(HousePalette.textSecondary)
@@ -740,16 +731,23 @@ struct PitchGameView: View {
                             .padding(.horizontal, 8)
                             .padding(.vertical, 3)
                             .background(HousePalette.brassSoft, in: Capsule())
+                    } else if state.auction.highBidMoon, let bidder = highBidderName {
+                        Text("High: Moon (\(bidder))")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(HousePalette.brass)
+                            .lineLimit(1)
+                    } else if let high = currentHighBid, let bidder = highBidderName {
+                        Text("High: \(high) (\(bidder))")
+                            .font(.caption.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(HousePalette.textSecondary)
+                            .lineLimit(1)
                     }
                 }
 
-                // Visual Bid Ladder (e.g. 6...13 in 13-pt Pitch)
-                if !ladder.isEmpty {
+                // Legal bid buttons only — every button in this row is directly tappable.
+                if !legalLadder.isEmpty {
                     bidLadderView(
-                        ladder: ladder,
-                        canAct: canAct,
-                        currentHighBid: currentHighBid,
-                        highBidderName: highBidderName,
+                        ladder: legalLadder,
                         profile: profile
                     )
                 }
@@ -773,31 +771,15 @@ struct PitchGameView: View {
                             moonActionControl(profile: profile, highBidderName: highBidderName)
                         }
                     }
-                } else if state.auction.highBidMoon, let bidder = highBidderName {
-                    HStack(spacing: 6) {
-                        Image(systemName: "moon.stars.fill")
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(HousePalette.brass)
-                        Text("\(bidder) · Moon")
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(HousePalette.brass)
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(HousePalette.well.opacity(0.9), in: Capsule())
-                    .overlay(Capsule().strokeBorder(HousePalette.brass.opacity(0.45), lineWidth: 1))
                 }
             }
         }
-        .frame(maxWidth: profile.isLandscape ? 580 : (profile.isWide ? 540 : .infinity))
+        .frame(maxWidth: profile.isLandscape ? 540 : (profile.isWide ? 500 : .infinity))
     }
 
     @ViewBuilder
     private func bidLadderView(
         ladder: [Int],
-        canAct: Bool,
-        currentHighBid: Int?,
-        highBidderName: String?,
         profile: TableLayoutProfile
     ) -> some View {
         let tileHeight: CGFloat = profile.isWide ? 48 : 44
@@ -805,115 +787,32 @@ struct PitchGameView: View {
         if profile.isWide {
             HStack(spacing: profile.isLandscape ? 8 : 6) {
                 ForEach(ladder, id: \.self) { amount in
-                    bidLadderTile(
-                        amount: amount,
-                        canAct: canAct,
-                        currentHighBid: currentHighBid,
-                        highBidderName: highBidderName,
-                        height: tileHeight
-                    )
-                    // Clear visual divider separating claimed bids on the left from your live choices on the right
-                    if let high = currentHighBid, amount == high, amount < (ladder.last ?? amount) {
-                        Rectangle()
-                            .fill(HousePalette.hairlineStrong)
-                            .frame(width: 1.5, height: tileHeight * 0.62)
-                            .padding(.horizontal, 2)
-                    }
+                    bidButton(amount: amount, height: tileHeight)
                 }
             }
         } else {
-            let colCount = ladder.count > 8 ? 5 : min(ladder.count, 4)
+            let colCount = ladder.count > 8 ? 5 : min(max(ladder.count, 1), 4)
             let cols = Array(repeating: GridItem(.flexible(), spacing: 6), count: colCount)
             LazyVGrid(columns: cols, spacing: 7) {
                 ForEach(ladder, id: \.self) { amount in
-                    bidLadderTile(
-                        amount: amount,
-                        canAct: canAct,
-                        currentHighBid: currentHighBid,
-                        highBidderName: highBidderName,
-                        height: tileHeight
-                    )
+                    bidButton(amount: amount, height: tileHeight)
                 }
             }
         }
     }
 
-    @ViewBuilder
-    private func bidLadderTile(
-        amount: Int,
-        canAct: Bool,
-        currentHighBid: Int?,
-        highBidderName: String?,
-        height: CGFloat
-    ) -> some View {
-        let isHighBid = (currentHighBid == amount)
-        let isLegal: Bool = {
-            guard canAct, let lo = state.legal.minBid, let hi = state.legal.maxBid else { return false }
-            return amount >= lo && amount <= hi
-        }()
-
-        if isLegal {
-            Button {
-                HouseHaptics.medium()
-                onAction(["action": "bid", "amount": .from(amount)])
-            } label: {
-                VStack(spacing: 0.5) {
-                    Text("\(amount)")
-                        .font(.system(size: 16, weight: .bold).monospacedDigit())
-                    if isHighBid, let bidder = highBidderName {
-                        Text(bidder)
-                            .font(.system(size: 9, weight: .bold))
-                            .foregroundStyle(HousePalette.brass)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.75)
-                    }
-                }
-                .frame(maxWidth: .infinity)
-                .frame(height: height)
-            }
-            .buttonStyle(FeltRaisedButtonStyle())
-            .accessibilityLabel("Bid \(amount)")
-        } else if isHighBid {
-            // Current high bid: flat recessed matte well (zero bright border so it NEVER looks selected!)
-            VStack(spacing: 1) {
-                Text("\(amount)")
-                    .font(.system(size: 14.5, weight: .bold).monospacedDigit())
-                    .foregroundStyle(HousePalette.textSecondary)
-                if let bidder = highBidderName {
-                    Text(bidder)
-                        .font(.system(size: 9.5, weight: .semibold))
-                        .foregroundStyle(HousePalette.textMuted)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.72)
-                        .padding(.horizontal, 3)
-                }
-            }
-            .frame(maxWidth: .infinity)
-            .frame(height: height)
-            .background(HousePalette.well.opacity(0.58), in: RoundedRectangle(cornerRadius: HousePalette.innerRadius, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: HousePalette.innerRadius, style: .continuous)
-                    .strokeBorder(
-                        HousePalette.hairlineStrong.opacity(0.75),
-                        style: StrokeStyle(lineWidth: 1, dash: [3, 3])
-                    )
-            )
-            .accessibilityLabel("Current high bid \(amount) by \(highBidderName ?? "table")")
-        } else {
-            // Numbers below current high bid (or inactive while waiting): recessed, dimmed, non-interactive
+    private func bidButton(amount: Int, height: CGFloat) -> some View {
+        Button {
+            HouseHaptics.medium()
+            onAction(["action": "bid", "amount": .from(amount)])
+        } label: {
             Text("\(amount)")
-                .font(.system(size: 15, weight: .semibold).monospacedDigit())
-                .foregroundStyle(HousePalette.textMuted)
+                .font(.system(size: 16, weight: .bold).monospacedDigit())
                 .frame(maxWidth: .infinity)
                 .frame(height: height)
-                .background(HousePalette.well.opacity(0.58), in: RoundedRectangle(cornerRadius: HousePalette.innerRadius, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: HousePalette.innerRadius, style: .continuous)
-                        .strokeBorder(HousePalette.hairline, lineWidth: 0.75)
-                )
-                .opacity(0.34)
-                .accessibilityHidden(true)
         }
+        .buttonStyle(FeltRaisedButtonStyle())
+        .accessibilityLabel("Bid \(amount)")
     }
 
     @ViewBuilder
@@ -985,14 +884,16 @@ struct PitchGameView: View {
             PartnerOption(rankKey: "jack", title: "Jack"),
         ]
         if pointsMode != "three" {
-            opts.append(PartnerOption(rankKey: "off_jack", title: "Off-Jack"))
+            let offSym = selectedTrump.sameColorPartner.symbol
+            opts.append(PartnerOption(rankKey: "off_jack", title: "Off-Jack (J\(offSym))"))
             opts.append(PartnerOption(rankKey: "high_joker", title: "High Joker"))
             opts.append(PartnerOption(rankKey: "low_joker", title: "Low Joker"))
         }
         opts.append(PartnerOption(rankKey: "ten", title: "Ten"))
         opts.append(PartnerOption(rankKey: "three", title: "Three"))
         if pointsMode == "thirteen" {
-            opts.append(PartnerOption(rankKey: "off_three", title: "Off-Three"))
+            let offSym = selectedTrump.sameColorPartner.symbol
+            opts.append(PartnerOption(rankKey: "off_three", title: "Off-Three (3\(offSym))"))
         }
         opts.append(PartnerOption(rankKey: "two", title: "Two"))
         opts.append(PartnerOption(rankKey: "alone", title: "Go Alone"))
@@ -1023,7 +924,7 @@ struct PitchGameView: View {
 
             selfAnchorRow(
                 profile: profile,
-                trailingText: state.legal.canChooseTrump ? "\(selectedTrump.symbol) preview" : nil
+                trailingText: nil
             )
 
             handDisplay(
@@ -1121,12 +1022,24 @@ struct PitchGameView: View {
                                     .padding(.horizontal, 4)
                                     .background(
                                         RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                            .fill(isPicked ? HousePalette.brass : HousePalette.well.opacity(0.88))
+                                            .fill(
+                                                isPicked
+                                                    ? HousePalette.brass
+                                                    : (inMyHand ? HousePalette.well.opacity(0.52) : HousePalette.raised.opacity(0.85))
+                                            )
                                     )
                                     .overlay(
                                         RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                            .strokeBorder(isPicked ? Color.white.opacity(0.3) : HousePalette.hairline, lineWidth: 1)
+                                            .strokeBorder(
+                                                isPicked
+                                                    ? Color.white.opacity(0.3)
+                                                    : (inMyHand ? HousePalette.hairline : HousePalette.hairlineStrong),
+                                                style: inMyHand && !isPicked
+                                                    ? StrokeStyle(lineWidth: 0.9, dash: [3, 2])
+                                                    : StrokeStyle(lineWidth: 1)
+                                            )
                                     )
+                                    .opacity(inMyHand && !isPicked ? 0.62 : 1.0)
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -1145,7 +1058,20 @@ struct PitchGameView: View {
                     }
                     onAction(.object(payload))
                 } label: {
-                    Text("Confirm Trump")
+                    let suitName = selectedTrump.playingSuit.spokenName.capitalized
+                    let confirmLabel: String = {
+                        guard state.legal.callPartnerRequired else {
+                            return "Confirm \(selectedTrump.symbol) \(suitName)"
+                        }
+                        if selectedPartnerRank == "alone" {
+                            return "Confirm \(selectedTrump.symbol) \(suitName) · Go Alone"
+                        }
+                        let partnerTitle = partnerOptions.first(where: { $0.rankKey == selectedPartnerRank })?.title ?? "Partner"
+                        return "Confirm \(selectedTrump.symbol) \(suitName) · Partner \(partnerTitle)"
+                    }()
+                    Text(confirmLabel)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.84)
                 }
                 .buttonStyle(BrassPrimaryButtonStyle())
             }
@@ -1193,22 +1119,40 @@ struct PitchGameView: View {
                         FeltWell(cornerRadius: 15, padding: profile.isWide ? 12 : 10) {
                             VStack(spacing: 5) {
                                 HStack(alignment: .center, spacing: 8) {
-                                    VStack(alignment: .leading, spacing: 1) {
-                                        Text("Keep \(keepCount) Cards")
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        let heading: String = {
+                                            if minD == 0 && maxD == 0 { return "Hand Ready" }
+                                            if minD == 0 { return "Optional Discard" }
+                                            if minD == maxD { return "Discard \(minD) \(minD == 1 ? "Card" : "Cards")" }
+                                            return "Discard \(minD)–\(maxD) Cards"
+                                        }()
+                                        Text(heading)
                                             .font(.system(size: profile.isWide ? 17 : 15.5, weight: .bold, design: .serif))
                                             .foregroundStyle(HousePalette.textPrimary)
-                                        if let called = state.calledPartnerLabel, !called.isEmpty {
-                                            Text("Partner card: \(called)")
-                                                .font(.caption2.weight(.semibold))
-                                                .foregroundStyle(HousePalette.textSecondary)
-                                        }
+
+                                        let partnerNote: String? = {
+                                            if state.goingAlone {
+                                                return "Going alone"
+                                            }
+                                            if let called = state.calledPartnerLabel, !called.isEmpty {
+                                                return "Partner: \(called)"
+                                            }
+                                            return nil
+                                        }()
+                                        let subParts: [String] = [
+                                            "Keeping \(keepCount)",
+                                            partnerNote,
+                                        ].compactMap { $0 }
+                                        Text(subParts.joined(separator: " · "))
+                                            .font(.caption2.weight(.semibold))
+                                            .foregroundStyle(HousePalette.textSecondary)
                                     }
 
                                     Spacer(minLength: 4)
 
                                     let countText = minD == maxD
-                                        ? "\(activeSelection.count) / \(minD)"
-                                        : "\(activeSelection.count) of \(minD)–\(maxD)"
+                                        ? "\(activeSelection.count) / \(minD) to discard"
+                                        : "\(activeSelection.count) / \(minD)–\(maxD) to discard"
                                     Text(countText)
                                         .font(.caption.weight(.bold).monospacedDigit())
                                         .foregroundStyle(countValid && ruleIssue == nil ? HousePalette.brassInk : HousePalette.brass)
@@ -1344,7 +1288,7 @@ struct PitchGameView: View {
                     cardSize: cardSize,
                     interactiveIDs: discardableSet,
                     selectedIDs: selectedSet,
-                    dimNonInteractive: true,
+                    dimNonInteractive: false,
                     trump: state.trump,
                     showDiscardCheck: true,
                     extraPlayableLift: 0
@@ -1402,11 +1346,11 @@ struct PitchGameView: View {
                 let playableCards = state.yourHand.filter { playableSet.contains($0.id) }
                 let hasLedSuit = playableCards.contains { Self.effectiveSuit($0, trump: trump, mode: pointsMode) == led }
                 if !hasLedSuit {
-                    return ("Play Any Card", true)
+                    return ("Your turn", true)
                 }
                 return ("Follow \(led.symbol)", true)
             }
-            return ("Your Lead", true)
+            return ("Your lead", true)
         }
         let waiting = snapshot.activeSeats.first ?? "table"
         return ("Waiting for \(waiting)", false)
@@ -1488,20 +1432,12 @@ struct PitchGameView: View {
                                 }
                             }
 
-                            // Clean borderless nameplate beneath played card (never resembles a button)
-                            HStack(spacing: 3.5) {
-                                if isWinning {
-                                    Circle()
-                                        .fill(HousePalette.brass)
-                                        .frame(width: 5.5, height: 5.5)
-                                }
-                                Text(play.seat == seatID ? "You" : play.seat)
-                                    .font(.system(size: profile.isCompact ? 10.5 : 12, weight: isWinning ? .bold : .semibold))
-                                    .foregroundStyle(isWinning ? HousePalette.brass : HousePalette.textSecondary)
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.78)
-                            }
-                            .shadow(color: Color.black.opacity(0.45), radius: 2, y: 1)
+                            Text(play.seat == seatID ? "You" : play.seat)
+                                .font(.system(size: profile.isCompact ? 10.5 : 12, weight: isWinning ? .bold : .semibold))
+                                .foregroundStyle(isWinning ? HousePalette.brass : HousePalette.textSecondary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.78)
+                                .shadow(color: Color.black.opacity(0.45), radius: 2, y: 1)
                         }
                         .offset(x: offset.width, y: offset.height)
                     }
@@ -1543,9 +1479,9 @@ struct PitchGameView: View {
         switch opponents.count {
         case 4:
             // 5-handed Pitch pentagon: tighter centered grouping while preserving directional seat cues
-            let topX = max(cardFootprint.width * 0.66, min(maxX * 0.40, profile.isLandscape ? 82 : (profile.isWide ? 68 : 48)))
-            let topY = -min(maxY, cardFootprint.height * (profile.isCompact ? 0.66 : 0.72))
-            let sideX = max(cardFootprint.width * 1.24, min(maxX * 0.72, profile.isLandscape ? 152 : (profile.isWide ? 128 : 94)))
+            let topX = max(cardFootprint.width * 0.64, min(maxX * 0.38, profile.isLandscape ? 74 : (profile.isWide ? 66 : 48)))
+            let topY = -min(maxY, cardFootprint.height * (profile.isCompact ? 0.66 : 0.70))
+            let sideX = max(cardFootprint.width * 1.22, min(maxX * 0.70, profile.isLandscape ? 138 : (profile.isWide ? 122 : 92)))
             let sideY = min(maxY * 0.14, profile.isCompact ? 8 : 12)
 
             switch oppIdx {
@@ -1694,7 +1630,12 @@ struct PitchGameView: View {
                     guard let trump, Self.isSpecialTrump(card, trump: trump, mode: pointsMode) else { return nil }
                     return trump
                 }()
-                let badgeYOffset = cardVerticalOffset(isPlayable: isPlayable, isDimmed: isDimmed, isSelected: isSelected)
+                let badgeYOffset = cardVerticalOffset(
+                    isPlayable: isPlayable,
+                    isDimmed: isDimmed,
+                    isSelected: isSelected,
+                    idlePlayableLift: showDiscardCheck ? 0 : -5
+                )
 
                 PlayingCardView(
                     card: card.toPitchCard(),
@@ -1703,6 +1644,7 @@ struct PitchGameView: View {
                     isPlayable: isPlayable,
                     isDimmed: isDimmed,
                     isSelected: isSelected,
+                    idlePlayableLift: showDiscardCheck ? 0 : -5,
                     action: onTapCard.map { handler in { handler(card) } }
                 )
                 .overlay(alignment: .top) {
@@ -1714,15 +1656,31 @@ struct PitchGameView: View {
                 }
                 .overlay(alignment: .bottom) {
                     if showDiscardCheck && isSelected {
-                        Text("DISCARD")
-                            .font(.system(size: 8.5, weight: .heavy))
-                            .foregroundStyle(HousePalette.brassInk)
-                            .padding(.horizontal, 5)
+                        Text("DROP")
+                            .font(.system(size: 8, weight: .heavy))
+                            .foregroundStyle(HousePalette.cardIvory)
+                            .padding(.horizontal, 6)
                             .padding(.vertical, 2)
-                            .background(HousePalette.brass, in: Capsule())
-                            .padding(.bottom, 4)
-                            .offset(y: badgeYOffset)
+                            .background(HousePalette.alertCoral, in: Capsule())
+                            .overlay(Capsule().strokeBorder(HousePalette.cardIvory.opacity(0.35), lineWidth: 0.6))
+                            .shadow(color: Color.black.opacity(0.35), radius: 2, y: 1)
+                            .offset(y: badgeYOffset + 8)
                             .allowsHitTesting(false)
+                    } else if showDiscardCheck && !isPlayable {
+                        HStack(spacing: 2) {
+                            Image(systemName: "lock.fill")
+                                .font(.system(size: 6.5, weight: .bold))
+                            Text("KEPT")
+                                .font(.system(size: 7.5, weight: .heavy))
+                        }
+                        .foregroundStyle(HousePalette.brassInk)
+                        .padding(.horizontal, 5.5)
+                        .padding(.vertical, 2)
+                        .background(HousePalette.brass, in: Capsule())
+                        .overlay(Capsule().strokeBorder(Color.white.opacity(0.32), lineWidth: 0.6))
+                        .shadow(color: Color.black.opacity(0.35), radius: 2, y: 1)
+                        .offset(y: badgeYOffset + 8)
+                        .allowsHitTesting(false)
                     }
                 }
                 .offset(y: extraLift)
@@ -1753,158 +1711,189 @@ struct PitchGameView: View {
     // MARK: - Phase 6: 13-Point Hand Summary Ledger
 
     private func handSummaryContent(profile: TableLayoutProfile) -> some View {
-        ScrollView(showsIndicators: false) {
-            VStack(spacing: 14) {
-                if let winner = state.winner {
-                    FeltWell(cornerRadius: 18, padding: 18) {
-                        VStack(spacing: 6) {
-                            Image(systemName: "trophy.fill")
-                                .font(.title)
-                                .foregroundStyle(HousePalette.brass)
-                            Text(winner == seatID ? "You Won the Game!" : "\(winner) Wins the Game!")
-                                .font(.system(size: 24, weight: .bold, design: .serif))
-                                .foregroundStyle(HousePalette.textPrimary)
-                            Text("Target score \(state.rules.targetScore) reached.")
-                                .font(.subheadline)
-                                .foregroundStyle(HousePalette.textSecondary)
-                        }
-                        .frame(maxWidth: .infinity)
+        VStack(spacing: profile.isCompact ? 6 : 8) {
+            // Keep family video seats visible between hands so conversation stays continuous.
+            if !opponentSeats.isEmpty {
+                HStack(alignment: .top, spacing: profile.isCompact ? 10 : 22) {
+                    ForEach(opponentSeats, id: \.self) { seat in
+                        TableSeatPod(
+                            name: seat,
+                            videoState: presence.videoState(for: seat),
+                            seatID: seat,
+                            stat: "\(snapshot.scores[seat] ?? 0) pts",
+                            isDealer: state.dealer == seat,
+                            compact: true,
+                            horizontalCompact: profile.isCompact
+                        )
                     }
                 }
-
-                if let ledger = state.lastLedger {
-                    FeltWell(cornerRadius: 18, padding: profile.isWide ? 20 : 16) {
-                        VStack(alignment: .leading, spacing: 14) {
-                            HStack(alignment: .center, spacing: 8) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("Hand \(ledger.handNumber) Ledger")
-                                        .font(.system(size: 20, weight: .bold, design: .serif))
-                                        .foregroundStyle(HousePalette.textPrimary)
-                                    let bidTxt = ledger.bidMoon ? "Moon" : "\(ledger.bidAmount)"
-                                    Text("\(ledger.highBidder) bid \(bidTxt) in \(ledger.trump.symbol) \(ledger.trump.playingSuit.spokenName.capitalized)")
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundStyle(HousePalette.textSecondary)
-                                }
-
-                                Spacer(minLength: 4)
-
-                                Text(ledger.bidMade ? "Bid Made" : "Bid Set")
-                                    .font(.caption.weight(.bold))
-                                    .foregroundStyle(HousePalette.brassInk)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 5)
-                                    .background(
-                                        ledger.bidMade ? HousePalette.liveEmerald : HousePalette.alertCoral,
-                                        in: Capsule()
-                                    )
-                            }
-
-                            if ledger.goingAlone {
-                                Text("\(ledger.highBidder) went alone.")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(HousePalette.brass)
-                            } else if let partner = ledger.partner {
-                                Text("Bidding team: \(ledger.highBidder) & \(partner)")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(HousePalette.brass)
-                            }
-
-                            HStack(spacing: 10) {
-                                summaryStatBox(
-                                    title: "Bidding Team",
-                                    value: "\(ledger.biddingTeamPoints) pts",
-                                    highlight: ledger.bidMade
-                                )
-                                summaryStatBox(
-                                    title: "Defending Team",
-                                    value: "\(ledger.defendingTeamPoints) pts",
-                                    highlight: !ledger.bidMade
-                                )
-                            }
-
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text("\(ledger.totalAwardedPoints)-Point Breakdown")
-                                    .font(.caption.weight(.bold))
-                                    .foregroundStyle(HousePalette.textMuted)
-                                    .textCase(.uppercase)
-
-                                ForEach(Array(ledger.awards.enumerated()), id: \.offset) { _, award in
-                                    HStack(spacing: 8) {
-                                        Text(award.label)
-                                            .font(.subheadline.weight(.semibold))
-                                            .foregroundStyle(HousePalette.textPrimary)
-                                        if let card = award.card {
-                                            Text(card.shortLabel)
-                                                .font(.caption.weight(.bold))
-                                                .foregroundStyle(HousePalette.brass)
-                                                .padding(.horizontal, 6)
-                                                .padding(.vertical, 2)
-                                                .background(HousePalette.raised, in: Capsule())
-                                        }
-                                        Spacer(minLength: 4)
-                                        if let wonBy = award.wonBy {
-                                            Text(wonBy == seatID ? "You" : wonBy)
-                                                .font(.caption.weight(.semibold))
-                                                .foregroundStyle(HousePalette.textSecondary)
-                                        }
-                                        Text("+\(award.points)")
-                                            .font(.subheadline.weight(.bold).monospacedDigit())
-                                            .foregroundStyle(HousePalette.brass)
-                                            .frame(minWidth: 28, alignment: .trailing)
-                                    }
-                                    .padding(.vertical, 3)
-                                    if award != ledger.awards.last {
-                                        Divider().overlay(HousePalette.hairline)
-                                    }
-                                }
-                            }
-
-                            Divider().overlay(HousePalette.hairlineStrong)
-
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text("Table Standings (to \(state.rules.targetScore))")
-                                    .font(.caption.weight(.bold))
-                                    .foregroundStyle(HousePalette.textMuted)
-                                    .textCase(.uppercase)
-
-                                ForEach(state.seats, id: \.self) { seat in
-                                    let delta = ledger.scoreDeltas[seat] ?? 0
-                                    let total = ledger.cumulativeScores[seat] ?? snapshot.scores[seat] ?? 0
-                                    HStack {
-                                        Text(seat == seatID ? "\(seat) (You)" : seat)
-                                            .font(.subheadline.weight(seat == seatID ? .bold : .medium))
-                                            .foregroundStyle(seat == seatID ? HousePalette.brass : HousePalette.textPrimary)
-                                        Spacer()
-                                        Text(delta >= 0 ? "+\(delta)" : "\(delta)")
-                                            .font(.caption.weight(.bold).monospacedDigit())
-                                            .foregroundStyle(delta > 0 ? HousePalette.liveEmerald : (delta < 0 ? HousePalette.alertCoral : HousePalette.textMuted))
-                                            .frame(width: 44, alignment: .trailing)
-                                        Text("\(total)")
-                                            .font(.subheadline.weight(.bold).monospacedDigit())
-                                            .foregroundStyle(HousePalette.textPrimary)
-                                            .frame(width: 40, alignment: .trailing)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                if state.legal.canNextHand && !snapshot.finished {
-                    Button {
-                        HouseHaptics.medium()
-                        onAction(["action": "next_hand"])
-                    } label: {
-                        Text("Deal Next Hand")
-                    }
-                    .buttonStyle(BrassPrimaryButtonStyle())
-                }
+                .padding(.horizontal, profile.isCompact ? 8 : 20)
             }
-            .padding(.horizontal, profile.isWide ? 24 : 14)
-            .padding(.bottom, 20)
-            .frame(maxWidth: 580)
-            .frame(maxWidth: .infinity)
+
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 12) {
+                    if let winner = state.winner {
+                        FeltWell(cornerRadius: 18, padding: 16) {
+                            VStack(spacing: 6) {
+                                Image(systemName: "trophy.fill")
+                                    .font(.title)
+                                    .foregroundStyle(HousePalette.brass)
+                                Text(winner == seatID ? "You Won the Game!" : "\(winner) Wins the Game!")
+                                    .font(.system(size: 22, weight: .bold, design: .serif))
+                                    .foregroundStyle(HousePalette.textPrimary)
+                                Text("Target score \(state.rules.targetScore) reached.")
+                                    .font(.subheadline)
+                                    .foregroundStyle(HousePalette.textSecondary)
+                            }
+                            .frame(maxWidth: .infinity)
+                        }
+                    }
+
+                    if let ledger = state.lastLedger {
+                        FeltWell(cornerRadius: 18, padding: profile.isWide ? 16 : 14) {
+                            VStack(alignment: .leading, spacing: 10) {
+                                HStack(alignment: .center, spacing: 8) {
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text("Hand \(ledger.handNumber) Ledger")
+                                            .font(.system(size: 19, weight: .bold, design: .serif))
+                                            .foregroundStyle(HousePalette.textPrimary)
+                                        let bidTxt = ledger.bidMoon ? "Moon" : "\(ledger.bidAmount)"
+                                        let teamNote: String = ledger.goingAlone
+                                            ? " · Going alone"
+                                            : (ledger.partner.map { " · with \($0)" } ?? "")
+                                        Text("\(ledger.highBidder) bid \(bidTxt) in \(ledger.trump.symbol) \(ledger.trump.playingSuit.spokenName.capitalized)\(teamNote)")
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(HousePalette.textSecondary)
+                                    }
+
+                                    Spacer(minLength: 4)
+
+                                    HStack(spacing: 4) {
+                                        Image(systemName: ledger.bidMade ? "checkmark.circle.fill" : "xmark.circle.fill")
+                                            .font(.subheadline.weight(.bold))
+                                        Text(ledger.bidMade ? "Bid Made" : "Bid Set")
+                                            .font(.subheadline.weight(.bold))
+                                    }
+                                    .foregroundStyle(ledger.bidMade ? HousePalette.liveEmerald : HousePalette.alertCoral)
+                                }
+
+                                HStack(spacing: 10) {
+                                    summaryStatBox(
+                                        title: "Bidding Team",
+                                        value: "\(ledger.biddingTeamPoints) pts",
+                                        highlight: ledger.bidMade
+                                    )
+                                    summaryStatBox(
+                                        title: "Defending Team",
+                                        value: "\(ledger.defendingTeamPoints) pts",
+                                        highlight: !ledger.bidMade
+                                    )
+                                }
+
+                                VStack(alignment: .leading, spacing: 5) {
+                                    Text("\(ledger.totalAwardedPoints)-Point Breakdown")
+                                        .font(.caption.weight(.bold))
+                                        .foregroundStyle(HousePalette.textMuted)
+                                        .textCase(.uppercase)
+
+                                    if profile.isWide {
+                                        LazyVGrid(
+                                            columns: [GridItem(.flexible(), spacing: 18), GridItem(.flexible(), spacing: 18)],
+                                            spacing: 4
+                                        ) {
+                                            ForEach(Array(ledger.awards.enumerated()), id: \.offset) { _, award in
+                                                ledgerAwardRow(award)
+                                            }
+                                        }
+                                    } else {
+                                        ForEach(Array(ledger.awards.enumerated()), id: \.offset) { _, award in
+                                            ledgerAwardRow(award)
+                                            if award != ledger.awards.last {
+                                                Divider().overlay(HousePalette.hairline)
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Divider().overlay(HousePalette.hairlineStrong)
+
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text("Table Standings (to \(state.rules.targetScore))")
+                                        .font(.caption.weight(.bold))
+                                        .foregroundStyle(HousePalette.textMuted)
+                                        .textCase(.uppercase)
+
+                                    ForEach(state.seats, id: \.self) { seat in
+                                        let delta = ledger.scoreDeltas[seat] ?? 0
+                                        let total = ledger.cumulativeScores[seat] ?? snapshot.scores[seat] ?? 0
+                                        HStack {
+                                            Text(displaySeatLabel(seat))
+                                                .font(.subheadline.weight(seat == seatID ? .bold : .medium))
+                                                .foregroundStyle(seat == seatID ? HousePalette.brass : HousePalette.textPrimary)
+                                            Spacer()
+                                            Text(delta >= 0 ? "+\(delta)" : "\(delta)")
+                                                .font(.caption.weight(.bold).monospacedDigit())
+                                                .foregroundStyle(delta > 0 ? HousePalette.liveEmerald : (delta < 0 ? HousePalette.alertCoral : HousePalette.textMuted))
+                                                .frame(width: 44, alignment: .trailing)
+                                            Text("\(total)")
+                                                .font(.subheadline.weight(.bold).monospacedDigit())
+                                                .foregroundStyle(HousePalette.textPrimary)
+                                                .frame(width: 40, alignment: .trailing)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, profile.isWide ? 24 : 14)
+                .padding(.bottom, 10)
+                .frame(maxWidth: profile.isWide ? 660 : 580)
+                .frame(maxWidth: .infinity)
+            }
+            .frame(maxHeight: .infinity)
+
+            if state.legal.canNextHand && !snapshot.finished {
+                Button {
+                    HouseHaptics.medium()
+                    onAction(["action": "next_hand"])
+                } label: {
+                    Text("Deal Next Hand")
+                }
+                .buttonStyle(BrassPrimaryButtonStyle())
+                .frame(maxWidth: 420)
+                .padding(.horizontal, profile.isCompact ? 16 : 24)
+                .padding(.bottom, profile.isCompact ? 12 : 16)
+            }
         }
+    }
+
+    private func ledgerAwardRow(_ award: PitchPointAwardWire) -> some View {
+        HStack(spacing: 6) {
+            Text(award.label)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(HousePalette.textPrimary)
+                .lineLimit(1)
+            if let card = award.card {
+                Text(card.shortLabel)
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(HousePalette.brass)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1.5)
+                    .background(HousePalette.raised, in: Capsule())
+            }
+            Spacer(minLength: 4)
+            if let wonBy = award.wonBy {
+                Text(wonBy == seatID ? "You" : wonBy)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(HousePalette.textSecondary)
+            }
+            Text("+\(award.points)")
+                .font(.caption.weight(.bold).monospacedDigit())
+                .foregroundStyle(HousePalette.brass)
+                .frame(minWidth: 24, alignment: .trailing)
+        }
+        .padding(.vertical, 2)
     }
 
     private func summaryStatBox(title: String, value: String, highlight: Bool) -> some View {
@@ -1966,7 +1955,7 @@ struct PitchGameView: View {
                                         if state.dealer == seat {
                                             DealerPuckView(size: 15)
                                         }
-                                        Text(seat == seatID ? "\(seat) (You)" : seat)
+                                        Text(displaySeatLabel(seat))
                                             .font(.subheadline.weight(seat == seatID ? .bold : .semibold))
                                             .foregroundStyle(seat == seatID ? HousePalette.brass : HousePalette.textPrimary)
                                         if seat == state.auction.highBidder {
@@ -2066,10 +2055,10 @@ struct PitchGameView: View {
         return size.baseWidth * prefFactor
     }
 
-    private func cardVerticalOffset(isPlayable: Bool, isDimmed: Bool, isSelected: Bool) -> CGFloat {
+    private func cardVerticalOffset(isPlayable: Bool, isDimmed: Bool, isSelected: Bool, idlePlayableLift: CGFloat = -5) -> CGFloat {
         if isSelected { return -16 }
         if isDimmed { return 11 }
-        if isPlayable { return -5 }
+        if isPlayable { return idlePlayableLift }
         return 0
     }
 

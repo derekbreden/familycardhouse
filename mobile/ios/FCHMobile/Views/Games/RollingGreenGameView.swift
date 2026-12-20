@@ -139,7 +139,8 @@ struct RollingGreenGameView: View {
                     label: displayName(for: seatID),
                     roleTag: nil,
                     trailingText: washSelfTrailingText,
-                    compact: true
+                    compact: true,
+                    showSelfPreview: !presence.isSolo
                 )
 
                 washBottomBar(isWellMixed: isWellMixed, profile: .compactPortrait)
@@ -160,21 +161,22 @@ struct RollingGreenGameView: View {
         let hasTop = !slots.top.isEmpty
         let hasSides = slots.left != nil || slots.right != nil
 
+        let effectiveWidth: CGFloat = profile.isLandscape ? min(size.width, 1000) : size.width
         let topReserve: CGFloat = hasTop ? (profile.isLandscape ? 88 : 96) : 16
         let bottomReserve: CGFloat = profile.isLandscape ? 104 : 114
         let sideReserve: CGFloat = hasSides ? (profile.isLandscape ? 250 : 210) : 48
-        let maxDiameter: CGFloat = profile.isLandscape ? 510 : 540
+        let maxDiameter: CGFloat = profile.isLandscape ? 500 : 540
         let arenaDiameter = max(
             240,
             min(
                 maxDiameter,
-                min(size.width - sideReserve, size.height - topReserve - bottomReserve - 24)
+                min(effectiveWidth - sideReserve, size.height - topReserve - bottomReserve - 24)
             )
         )
 
         return VStack(spacing: profile.isLandscape ? 8 : 14) {
             if hasTop {
-                HStack(spacing: slots.top.count > 1 ? (profile.isLandscape ? 110 : 68) : 0) {
+                HStack(spacing: slots.top.count > 1 ? (profile.isLandscape ? 84 : 68) : 0) {
                     ForEach(slots.top) { opp in
                         washSeatPod(
                             for: opp,
@@ -189,7 +191,7 @@ struct RollingGreenGameView: View {
 
             Spacer(minLength: 2)
 
-            HStack(alignment: .center, spacing: profile.isLandscape ? 30 : 18) {
+            HStack(alignment: .center, spacing: profile.isLandscape ? 22 : 18) {
                 if let left = slots.left {
                     washSeatPod(
                         for: left,
@@ -218,7 +220,7 @@ struct RollingGreenGameView: View {
                     .frame(minWidth: profile.isLandscape ? 92 : 76, alignment: .leading)
                 }
             }
-            .padding(.horizontal, profile.isLandscape ? 24 : 16)
+            .padding(.horizontal, profile.isLandscape ? 20 : 16)
 
             Spacer(minLength: 2)
 
@@ -227,7 +229,8 @@ struct RollingGreenGameView: View {
                     label: displayName(for: seatID),
                     roleTag: nil,
                     trailingText: washSelfTrailingText,
-                    compact: false
+                    compact: false,
+                    showSelfPreview: !presence.isSolo
                 )
 
                 washBottomBar(isWellMixed: isWellMixed, profile: profile)
@@ -236,6 +239,7 @@ struct RollingGreenGameView: View {
             .padding(.horizontal, 24)
             .padding(.bottom, profile.isLandscape ? 12 : 18)
         }
+        .frame(maxWidth: profile.isLandscape ? 1000 : .infinity, maxHeight: .infinity)
     }
 
     private var washSelfTrailingText: String {
@@ -260,6 +264,7 @@ struct RollingGreenGameView: View {
         return TableSeatPod(
             name: player.seatID,
             videoState: presence.videoState(for: player.seatID, isActiveTurn: isMixing),
+            seatID: player.seatID,
             stat: statText,
             isActiveTurn: false,
             accentRing: isMixing ? HousePalette.brass.opacity(0.55) : nil,
@@ -661,6 +666,7 @@ struct RollingGreenGameView: View {
         let sortedHand = orderedHand(state.yourHand)
         let opponents = orderedOpponents
         let isMyTurn = state.rules.turnBasedPlay && snapshot.activeSeats.contains(seatID)
+        let effectiveHandWidth: CGFloat = profile.isLandscape ? min(size.width, 1000) : size.width
 
         return VStack(spacing: profile.isLandscape ? 8 : (profile.isCompact ? 6 : 10)) {
             // Spatial parlor table with opponents seated around TableFeltRim
@@ -669,37 +675,60 @@ struct RollingGreenGameView: View {
                     .padding(.horizontal, 10)
             } else {
                 widePlayTable(opponents: opponents, profile: profile)
-                    .padding(.horizontal, profile.isLandscape ? 18 : 16)
+                    .padding(.horizontal, profile.isLandscape ? 16 : 16)
             }
 
-            // Crisp contextual action controls (no instructional essay bars)
-            handActionBar(profile: profile)
-                .padding(.horizontal, profile.isLandscape ? 24 : (profile.isCompact ? 12 : 20))
+            // Contextual hand action controls ONLY when cards are selected (eliminates duplicate Draw + giant End Round bar!)
+            if !selectedCardIDs.isEmpty {
+                handActionBar(profile: profile)
+                    .padding(.horizontal, profile.isLandscape ? 24 : (profile.isCompact ? 12 : 20))
+            }
 
-            // Quiet self-seat rail anchored directly above your hand
-            SelfSeatAnchorRow(
-                label: displayName(for: seatID),
-                roleTag: isMyTurn ? .brass("Your Turn") : nil,
-                trailingText: playSelfTrailingText,
-                compact: profile.isCompact
-            )
+            // Quiet self-seat rail anchored directly above your hand (+ calm End Round pill when legal)
+            HStack(spacing: 10) {
+                SelfSeatAnchorRow(
+                    label: displayName(for: seatID),
+                    roleTag: isMyTurn ? .brass("Your Turn") : nil,
+                    trailingText: playSelfTrailingText,
+                    compact: profile.isCompact,
+                    showSelfPreview: !presence.isSolo
+                )
+
+                if state.legal.endRound && selectedCardIDs.isEmpty {
+                    Button {
+                        HouseHaptics.light()
+                        showEndRoundConfirm = true
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "flag.checkered")
+                                .font(.system(size: 11, weight: .semibold))
+                            Text("End Round")
+                                .font(.system(size: profile.isCompact ? 11.5 : 12, weight: .semibold))
+                        }
+                        .foregroundStyle(HousePalette.textSecondary)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(HousePalette.well.opacity(0.66), in: Capsule())
+                        .overlay(Capsule().strokeBorder(HousePalette.hairlineStrong, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
             .padding(.horizontal, profile.isLandscape ? 26 : (profile.isCompact ? 14 : 22))
 
             // Interactive bottom hand fan with multi-select tap support
-            handFanTray(cards: sortedHand, availableWidth: size.width, profile: profile)
+            handFanTray(cards: sortedHand, availableWidth: effectiveHandWidth, profile: profile)
                 .padding(.bottom, profile.isLandscape ? 10 : (profile.isCompact ? 10 : 14))
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(maxWidth: profile.isLandscape ? 1000 : .infinity, maxHeight: .infinity)
     }
 
-    private var playSelfTrailingText: String {
+    private var playSelfTrailingText: String? {
         let score = selfPlayer?.score ?? 0
-        let handCount = state.yourHand.count
-        let cardWord = handCount == 1 ? "card" : "cards"
         if score != 0 || state.round > 1 {
-            return "\(handCount) \(cardWord) · \(score) pts"
+            return "\(score) pts"
         }
-        return "\(handCount) \(cardWord)"
+        return nil
     }
 
     private func compactPlayTable(opponents: [RollingGreenPlayerWire]) -> some View {
@@ -746,7 +775,7 @@ struct RollingGreenGameView: View {
 
             VStack(spacing: profile.isLandscape ? 8 : 12) {
                 if !slots.top.isEmpty {
-                    HStack(spacing: slots.top.count > 1 ? (profile.isLandscape ? 110 : 64) : 0) {
+                    HStack(spacing: slots.top.count > 1 ? (profile.isLandscape ? 84 : 64) : 0) {
                         ForEach(slots.top) { opp in
                             playSeatPod(for: opp, calloutPlacement: .below, compact: false)
                         }
@@ -754,10 +783,10 @@ struct RollingGreenGameView: View {
                     .padding(.top, profile.isLandscape ? 10 : 14)
                 }
 
-                HStack(alignment: .center, spacing: profile.isLandscape ? 16 : 12) {
+                HStack(alignment: .center, spacing: profile.isLandscape ? 14 : 12) {
                     if let left = slots.left {
                         playSeatPod(for: left, calloutPlacement: .trailing, compact: false)
-                            .frame(minWidth: profile.isLandscape ? 88 : 76, alignment: .trailing)
+                            .frame(minWidth: profile.isLandscape ? 86 : 76, alignment: .trailing)
                     }
 
                     if profile.isLandscape {
@@ -768,10 +797,10 @@ struct RollingGreenGameView: View {
 
                     if let right = slots.right {
                         playSeatPod(for: right, calloutPlacement: .leading, compact: false)
-                            .frame(minWidth: profile.isLandscape ? 88 : 76, alignment: .leading)
+                            .frame(minWidth: profile.isLandscape ? 86 : 76, alignment: .leading)
                     }
                 }
-                .padding(.horizontal, profile.isLandscape ? 18 : 14)
+                .padding(.horizontal, profile.isLandscape ? 16 : 14)
                 .padding(.bottom, profile.isLandscape ? 12 : 16)
                 .frame(maxHeight: .infinity)
             }
@@ -803,7 +832,7 @@ struct RollingGreenGameView: View {
             // Right side-by-side Table Melds panel when melds exist
             if !state.melds.isEmpty {
                 tableMeldsPanel(profile: .padLandscape)
-                    .frame(minWidth: 230, idealWidth: 270, maxWidth: 320)
+                    .frame(minWidth: 210, idealWidth: 244, maxWidth: 280)
             }
         }
         .frame(maxWidth: .infinity)
@@ -844,6 +873,7 @@ struct RollingGreenGameView: View {
         return TableSeatPod(
             name: player.seatID,
             videoState: presence.videoState(for: player.seatID, isActiveTurn: isTurn),
+            seatID: player.seatID,
             stat: statText,
             isActiveTurn: isTurn,
             callout: isTurn ? .brass("Turn") : nil,
@@ -1493,7 +1523,7 @@ struct RollingGreenGameView: View {
             }
         }()
         let minVisibleStrip: CGFloat = profile.isCompact ? 34 : 46
-        let maxTrayW: CGFloat = profile.isLandscape ? min(availableWidth - 40, 1080) : availableWidth - 24
+        let maxTrayW: CGFloat = profile.isLandscape ? min(availableWidth - 40, 960) : availableWidth - 24
         let usableW = max(240, maxTrayW)
 
         let spacing: CGFloat = {
@@ -1553,162 +1583,340 @@ struct RollingGreenGameView: View {
 
     // MARK: - Phase 3: Round Summary ("round_summary")
 
+    private struct RoundScoreBreakdown {
+        let melded: Int
+        let captured: Int
+        let outBonus: Int
+        let leftCount: Int
+        let roundDelta: Int
+        let total: Int
+
+        var earned: Int { melded + captured + outBonus }
+    }
+
+    private func roundBreakdown(
+        for player: RollingGreenPlayerWire,
+        summary: RollingGreenRoundSummaryWire?
+    ) -> RoundScoreBreakdown {
+        let melded = state.melds
+            .filter { $0.ownerSeat == player.seatID }
+            .reduce(0) { $0 + $1.cards.count }
+        let captured = player.capturedCount
+        let outBonus = (summary?.wentOutSeat == player.seatID) ? 5 : 0
+        let leftCount = state.revealedHands?[player.seatID]?.count ?? player.handCount
+        let roundDelta = summary?.roundScores[player.seatID] ?? 0
+        let total = summary?.cumulativeScores[player.seatID] ?? player.score
+        return RoundScoreBreakdown(
+            melded: melded,
+            captured: captured,
+            outBonus: outBonus,
+            leftCount: leftCount,
+            roundDelta: roundDelta,
+            total: total
+        )
+    }
+
+    private func breakdownDetailSubtitle(_ row: RoundScoreBreakdown) -> String? {
+        guard row.captured > 0 || row.outBonus > 0 else { return nil }
+        var parts: [String] = []
+        if row.melded > 0 { parts.append("+\(row.melded) melds") }
+        if row.captured > 0 { parts.append("+\(row.captured) claimed") }
+        if row.outBonus > 0 { parts.append("+\(row.outBonus) out") }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
     private func roundSummaryStage(profile: TableLayoutProfile) -> some View {
         let summary = state.lastRoundSummary
+        let opponents = orderedOpponents
         let orderedPlayers = state.players.sorted { a, b in
             let sa = summary?.cumulativeScores[a.seatID] ?? a.score
             let sb = summary?.cumulativeScores[b.seatID] ?? b.score
             if sa != sb { return sa > sb }
             return a.seatID < b.seatID
         }
+        let breakdowns: [String: RoundScoreBreakdown] = Dictionary(
+            uniqueKeysWithValues: orderedPlayers.map { ($0.seatID, roundBreakdown(for: $0, summary: summary)) }
+        )
+        let anyCaptured = orderedPlayers.contains { (breakdowns[$0.seatID]?.captured ?? 0) > 0 }
+        let anyOutBonus = orderedPlayers.contains { (breakdowns[$0.seatID]?.outBonus ?? 0) > 0 }
+        let earnedColumnTitle = (anyCaptured || anyOutBonus) ? "Earned" : "Melds"
+        let colW: (earned: CGFloat, left: CGFloat, round: CGFloat, total: CGFloat) = profile.isWide
+            ? (58, 52, 60, 62)
+            : (48, 44, 50, 52)
+        let meldsBySeat: [String: [RollingGreenMeldWire]] = Dictionary(grouping: state.melds, by: \.ownerSeat)
+        let hasLaidMelds = !state.melds.isEmpty
 
-        return ScrollView(showsIndicators: false) {
-            VStack(spacing: 16) {
-                VStack(spacing: 6) {
-                    Text(snapshot.finished ? "Session Complete" : "Round \(summary?.round ?? state.round) Complete")
-                        .font(.system(size: profile.isWide ? 30 : 25, weight: .bold, design: .serif))
-                        .foregroundStyle(HousePalette.textPrimary)
-
-                    if let outSeat = summary?.wentOutSeat {
-                        Text("\(outSeat) cleared their hand (+5 bonus)")
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(HousePalette.brass)
-                    } else if let endedBy = summary?.endedBy {
-                        Text("Closed by \(endedBy)")
-                            .font(.subheadline)
-                            .foregroundStyle(HousePalette.textSecondary)
-                            .multilineTextAlignment(.center)
+        return VStack(spacing: profile.isWide ? 10 : 8) {
+            // Calm row of opponent video pods stays visible across the top between rounds
+            if !opponents.isEmpty {
+                HStack(spacing: profile.isCompact ? (opponents.count >= 4 ? 6 : 14) : 24) {
+                    ForEach(opponents) { opp in
+                        let total = summary?.cumulativeScores[opp.seatID] ?? opp.score
+                        let wentOut = summary?.wentOutSeat == opp.seatID
+                        TableSeatPod(
+                            name: opp.seatID,
+                            videoState: presence.videoState(for: opp.seatID, isActiveTurn: false),
+                            seatID: opp.seatID,
+                            stat: "\(total) pts",
+                            isActiveTurn: false,
+                            accentRing: wentOut ? HousePalette.brass : nil,
+                            callout: wentOut ? .cue("Went Out") : nil,
+                            calloutPlacement: .below,
+                            compact: profile.isCompact,
+                            horizontalCompact: profile.isCompact && opponents.count >= 4
+                        )
                     }
                 }
-                .padding(.top, 12)
+                .padding(.top, 4)
+                .padding(.horizontal, profile.isWide ? 24 : 12)
+                .frame(maxWidth: profile.isLandscape ? 1000 : .infinity)
+            }
 
-                // Clean score ledger (zero cpu icons)
-                VStack(spacing: 0) {
-                    HStack {
-                        Text("Player")
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        Text("Round")
-                            .frame(width: 72, alignment: .trailing)
-                        Text("Total")
-                            .frame(width: 72, alignment: .trailing)
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 14) {
+                    VStack(spacing: 5) {
+                        Text(snapshot.finished ? "Session Complete" : "Round \(summary?.round ?? state.round) Complete")
+                            .font(.system(size: profile.isWide ? 28 : 23, weight: .bold, design: .serif))
+                            .foregroundStyle(HousePalette.textPrimary)
+
+                        if let outSeat = summary?.wentOutSeat {
+                            Text("\(outSeat) cleared their hand (+5 bonus)")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(HousePalette.brass)
+                        } else if let endedBy = summary?.endedBy {
+                            Text("Closed by \(endedBy)")
+                                .font(.subheadline)
+                                .foregroundStyle(HousePalette.textSecondary)
+                                .multilineTextAlignment(.center)
+                        }
                     }
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(HousePalette.textMuted)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .background(HousePalette.baizeEdge.opacity(0.65))
+                    .padding(.top, 4)
 
-                    ForEach(Array(orderedPlayers.enumerated()), id: \.element.id) { idx, player in
-                        let isSelf = player.seatID == seatID
-                        let delta = summary?.roundScores[player.seatID] ?? 0
-                        let total = summary?.cumulativeScores[player.seatID] ?? player.score
+                    // Honest score ledger showing Melds/Earned + Remaining Cards = Round Delta
+                    VStack(spacing: 0) {
+                        HStack(spacing: 6) {
+                            Text("Player")
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            Text(earnedColumnTitle)
+                                .frame(width: colW.earned, alignment: .trailing)
+                            Text("Left")
+                                .frame(width: colW.left, alignment: .trailing)
+                            Text("Round")
+                                .frame(width: colW.round, alignment: .trailing)
+                            Text("Total")
+                                .frame(width: colW.total, alignment: .trailing)
+                        }
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(HousePalette.textMuted)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .background(HousePalette.baizeEdge.opacity(0.65))
 
-                        HStack {
+                        ForEach(Array(orderedPlayers.enumerated()), id: \.element.id) { idx, player in
+                            let isSelf = player.seatID == seatID
+                            let row = breakdowns[player.seatID] ?? roundBreakdown(for: player, summary: summary)
+                            let detailSubtitle = breakdownDetailSubtitle(row)
+
                             HStack(spacing: 6) {
-                                if idx == 0 {
-                                    Image(systemName: "crown.fill")
-                                        .font(.caption2)
-                                        .foregroundStyle(HousePalette.brass)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    HStack(spacing: 5) {
+                                        if idx == 0 {
+                                            Image(systemName: "crown.fill")
+                                                .font(.caption2)
+                                                .foregroundStyle(HousePalette.brass)
+                                        }
+                                        Text(displayName(for: player.seatID))
+                                            .font(.subheadline.weight(isSelf ? .bold : .semibold))
+                                            .foregroundStyle(isSelf ? HousePalette.brass : HousePalette.textPrimary)
+                                            .lineLimit(1)
+                                    }
+
+                                    if let detailSubtitle {
+                                        Text(detailSubtitle)
+                                            .font(.caption2.weight(.medium))
+                                            .foregroundStyle(HousePalette.textMuted)
+                                            .monospacedDigit()
+                                            .lineLimit(1)
+                                    }
                                 }
-                                Text(displayName(for: player.seatID))
-                                    .font(.subheadline.weight(isSelf ? .bold : .semibold))
-                                    .foregroundStyle(isSelf ? HousePalette.brass : HousePalette.textPrimary)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+
+                                Text(row.earned > 0 ? "+\(row.earned)" : "0")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(row.earned > 0 ? HousePalette.liveEmerald : HousePalette.textMuted)
+                                    .monospacedDigit()
+                                    .frame(width: colW.earned, alignment: .trailing)
+
+                                Text(row.leftCount > 0 ? "-\(row.leftCount)" : "0")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(row.leftCount > 0 ? HousePalette.alertCoral : HousePalette.textMuted)
+                                    .monospacedDigit()
+                                    .frame(width: colW.left, alignment: .trailing)
+
+                                Text(row.roundDelta > 0 ? "+\(row.roundDelta)" : "\(row.roundDelta)")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(
+                                        row.roundDelta > 0
+                                            ? HousePalette.liveEmerald
+                                            : (row.roundDelta < 0 ? HousePalette.alertCoral : HousePalette.textMuted)
+                                    )
+                                    .monospacedDigit()
+                                    .frame(width: colW.round, alignment: .trailing)
+
+                                Text("\(row.total)")
+                                    .font(.subheadline.weight(.bold))
+                                    .foregroundStyle(HousePalette.textPrimary)
+                                    .monospacedDigit()
+                                    .frame(width: colW.total, alignment: .trailing)
                             }
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 10)
+                            .background(isSelf ? HousePalette.brassSoft.opacity(0.35) : Color.clear)
 
-                            Text(delta > 0 ? "+\(delta)" : "\(delta)")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(
-                                    delta > 0
-                                        ? HousePalette.liveEmerald
-                                        : (delta < 0 ? HousePalette.alertCoral : HousePalette.textMuted)
-                                )
-                                .monospacedDigit()
-                                .frame(width: 72, alignment: .trailing)
-
-                            Text("\(total)")
-                                .font(.subheadline.weight(.bold))
-                                .foregroundStyle(HousePalette.textPrimary)
-                                .monospacedDigit()
-                                .frame(width: 72, alignment: .trailing)
+                            if idx < orderedPlayers.count - 1 {
+                                Rectangle()
+                                    .fill(HousePalette.hairline)
+                                    .frame(height: 1)
+                                    .padding(.horizontal, 12)
+                            }
                         }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 11)
-                        .background(isSelf ? HousePalette.brassSoft.opacity(0.35) : Color.clear)
 
-                        if idx < orderedPlayers.count - 1 {
-                            Rectangle()
-                                .fill(HousePalette.hairline)
-                                .frame(height: 1)
-                                .padding(.horizontal, 14)
-                        }
+                        // Quiet 1-line scoring key so the arithmetic is transparent at a glance
+                        Text(
+                            anyCaptured
+                                ? "Melds & claimed +1 per card · Cards left -1 each · Going out +5"
+                                : "Melds +1 per card · Cards left -1 each · Going out +5"
+                        )
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(HousePalette.textMuted)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(HousePalette.baizeEdge.opacity(0.38))
                     }
-                }
-                .background(HousePalette.well.opacity(0.84), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .strokeBorder(HousePalette.hairlineStrong, lineWidth: 1)
-                )
+                    .background(HousePalette.well.opacity(0.84), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .strokeBorder(HousePalette.hairlineStrong, lineWidth: 1)
+                    )
 
-                if let revealed = state.revealedHands, revealed.values.contains(where: { !$0.isEmpty }) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Remaining Cards (−1 each)")
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(HousePalette.textSecondary)
+                    if hasLaidMelds {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Melds Laid (+1 per card)")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(HousePalette.textSecondary)
 
-                        ForEach(orderedPlayers) { player in
-                            if let cards = revealed[player.seatID], !cards.isEmpty {
-                                HStack(spacing: 10) {
-                                    Text(player.seatID)
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundStyle(HousePalette.textPrimary)
-                                        .frame(width: 72, alignment: .leading)
-                                        .lineLimit(1)
+                            ForEach(orderedPlayers) { player in
+                                if let playerMelds = meldsBySeat[player.seatID], !playerMelds.isEmpty {
+                                    let meldCardCount = playerMelds.reduce(0) { $0 + $1.cards.count }
+                                    HStack(spacing: 10) {
+                                        VStack(alignment: .leading, spacing: 1) {
+                                            Text(displayName(for: player.seatID))
+                                                .font(.caption.weight(.semibold))
+                                                .foregroundStyle(player.seatID == seatID ? HousePalette.brass : HousePalette.textPrimary)
+                                                .lineLimit(1)
+                                            Text("+\(meldCardCount)")
+                                                .font(.caption2.weight(.bold).monospacedDigit())
+                                                .foregroundStyle(HousePalette.liveEmerald)
+                                        }
+                                        .frame(width: 78, alignment: .leading)
 
-                                    ScrollView(.horizontal, showsIndicators: false) {
-                                        HStack(spacing: -12) {
-                                            ForEach(cards) { card in
-                                                PlayingCardView(
-                                                    card: card.toPitchCard(),
-                                                    prefs: prefs,
-                                                    size: .mini
-                                                )
+                                        ScrollView(.horizontal, showsIndicators: false) {
+                                            HStack(spacing: 10) {
+                                                ForEach(playerMelds) { meld in
+                                                    HStack(spacing: -12) {
+                                                        ForEach(meld.cards) { card in
+                                                            PlayingCardView(
+                                                                card: card.toPitchCard(),
+                                                                prefs: prefs,
+                                                                size: .mini
+                                                            )
+                                                        }
+                                                    }
+                                                }
                                             }
                                         }
                                     }
                                 }
                             }
                         }
+                        .padding(14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(HousePalette.well.opacity(0.70), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .strokeBorder(HousePalette.hairline, lineWidth: 1)
+                        )
                     }
-                    .padding(14)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(HousePalette.well.opacity(0.70), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                            .strokeBorder(HousePalette.hairline, lineWidth: 1)
-                    )
-                }
 
-                if state.legal.nextWash && !snapshot.finished {
-                    Button {
-                        HouseHaptics.success()
-                        onAction(["action": "next_wash"])
-                    } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: "arrow.triangle.2.circlepath")
-                                .font(.subheadline.weight(.bold))
-                            Text("Mix Next Round")
+                    if let revealed = state.revealedHands, revealed.values.contains(where: { !$0.isEmpty }) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Remaining Cards (-1 per card)")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(HousePalette.textSecondary)
+
+                            ForEach(orderedPlayers) { player in
+                                if let cards = revealed[player.seatID], !cards.isEmpty {
+                                    HStack(spacing: 10) {
+                                        VStack(alignment: .leading, spacing: 1) {
+                                            Text(displayName(for: player.seatID))
+                                                .font(.caption.weight(.semibold))
+                                                .foregroundStyle(player.seatID == seatID ? HousePalette.brass : HousePalette.textPrimary)
+                                                .lineLimit(1)
+                                            Text("-\(cards.count)")
+                                                .font(.caption2.weight(.bold).monospacedDigit())
+                                                .foregroundStyle(HousePalette.alertCoral)
+                                        }
+                                        .frame(width: 78, alignment: .leading)
+
+                                        ScrollView(.horizontal, showsIndicators: false) {
+                                            HStack(spacing: -12) {
+                                                ForEach(cards) { card in
+                                                    PlayingCardView(
+                                                        card: card.toPitchCard(),
+                                                        prefs: prefs,
+                                                        size: .mini
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
+                        .padding(14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(HousePalette.well.opacity(0.70), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .strokeBorder(HousePalette.hairline, lineWidth: 1)
+                        )
                     }
-                    .buttonStyle(BrassPrimaryButtonStyle())
-                    .padding(.top, 4)
                 }
+                .padding(.horizontal, profile.isWide ? 32 : 16)
+                .padding(.bottom, 16)
+                .frame(maxWidth: profile.isLandscape ? 660 : 580)
+                .frame(maxWidth: .infinity)
             }
-            .padding(.horizontal, profile.isWide ? 36 : 16)
-            .padding(.bottom, 24)
-            .frame(maxWidth: profile.isLandscape ? 640 : 560)
-            .frame(maxWidth: .infinity)
+
+            if state.legal.nextWash && !snapshot.finished {
+                Button {
+                    HouseHaptics.success()
+                    onAction(["action": "next_wash"])
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "arrow.triangle.2.circlepath")
+                            .font(.subheadline.weight(.bold))
+                        Text("Mix Next Round")
+                    }
+                }
+                .buttonStyle(BrassPrimaryButtonStyle())
+                .frame(maxWidth: profile.isLandscape ? 420 : 560)
+                .padding(.horizontal, profile.isWide ? 32 : 16)
+                .padding(.bottom, profile.isWide ? 16 : 12)
+            }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     // MARK: - Helpers

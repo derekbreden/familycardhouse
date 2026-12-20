@@ -47,6 +47,7 @@ public enum IndexSize: String, CaseIterable, Codable, Equatable, Hashable, Senda
 
 /// Preferred layout for the embedded family video call alongside the card table.
 public enum VideoLayoutPref: String, CaseIterable, Codable, Equatable, Hashable, Sendable {
+    case aroundTable = "around_table"
     case topStrip = "top_strip"
     case sideDock = "side_dock"
     case floatingTiles = "floating_tiles"
@@ -55,6 +56,7 @@ public enum VideoLayoutPref: String, CaseIterable, Codable, Equatable, Hashable,
 
     public var label: String {
         switch self {
+        case .aroundTable: return "Around the table"
         case .topStrip: return "Top strip"
         case .sideDock: return "Side dock"
         case .floatingTiles: return "Floating tiles"
@@ -62,6 +64,13 @@ public enum VideoLayoutPref: String, CaseIterable, Codable, Equatable, Hashable,
         case .externalCall: return "External call"
         }
     }
+
+    /// Options that match the native iPhone & iPad around-the-table video experience.
+    public static let mobileCases: [VideoLayoutPref] = [
+        .aroundTable,
+        .audioOnly,
+        .externalCall,
+    ]
 }
 
 /// Personal display and call preferences kept on the player's own device.
@@ -95,7 +104,7 @@ public struct PersonalPrefs: Codable, Equatable, Hashable, Sendable {
         cardSort: CardSortPref = .trumpFirst,
         indexSize: IndexSize = .large,
         highContrast: Bool = false,
-        videoLayout: VideoLayoutPref = .topStrip,
+        videoLayout: VideoLayoutPref = .aroundTable,
         autoJoinAudio: Bool = true,
         autoJoinCamera: Bool = true,
         preferLowBandwidth: Bool = false

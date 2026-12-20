@@ -136,6 +136,9 @@ final class HouseSessionModel {
     var inviteErrorMessage: String?
     var doorway: DoorwayContext?
 
+    // Live native WebRTC family video & voice manager (wired to host signal channel)
+    let videoManager = LiveVideoManager()
+
     // Active table (either offline solo Rust engine OR live family house over WebSocket)
     private(set) var activeTable: ActiveTableMode?
 
@@ -169,6 +172,13 @@ final class HouseSessionModel {
         }
         self.savedHouses = loaded.filter { $0.origin.host != "demo.familycardhouse.com" }
         configureCallAudioSession()
+
+        let conn = liveConnection
+        self.videoManager.onSendSignal = { toSeat, payload in
+            Task {
+                try? await conn.sendSignal(toSeat: toSeat, payload: payload)
+            }
+        }
     }
 
     // MARK: - Snapshot Fixture Factory (Zero Disk / Network Side Effects)
@@ -480,7 +490,7 @@ final class HouseSessionModel {
                 )
             } catch {
                 self.doorway?.stage = .failed(
-                    "Could not reach that family laptop right now. Make sure the host has their table open, then try again."
+                    "Could not reach that family computer right now. Make sure the host has their table open, then try again."
                 )
             }
         }
@@ -580,10 +590,12 @@ final class HouseSessionModel {
         let v = live.videoEnabled
         let e = live.inExternalCall
         Task { [weak self] in
-            try? await self?.liveConnection.sendMediaState(
-                audioEnabled: a,
-                videoEnabled: v,
-                inExternalCall: e
+            guard let self else { return }
+            await self.videoManager.updateMediaState(audioEnabled: a, videoEnabled: v, inExternalCall: e)
+            try? await self.liveConnection.sendMediaState(
+                audioEnabled: self.videoManager.localAudioEnabled,
+                videoEnabled: self.videoManager.localVideoEnabled,
+                inExternalCall: self.videoManager.inExternalCall
             )
         }
     }
@@ -659,11 +671,14 @@ final class HouseSessionModel {
                 housePath: bookmark.housePath,
                 token: token
             )
+            let wantsExternal = personalPrefs.videoLayout == .externalCall
+            let wantsAudioOnly = personalPrefs.videoLayout == .audioOnly
             let room = LiveHouseRoomState(
                 bookmark: bookmark,
-                audioEnabled: personalPrefs.autoJoinAudio,
-                videoEnabled: personalPrefs.autoJoinCamera
+                audioEnabled: !wantsExternal && personalPrefs.autoJoinAudio,
+                videoEnabled: !wantsExternal && !wantsAudioOnly && personalPrefs.autoJoinCamera
             )
+            room.inExternalCall = wantsExternal
             room.houseName = snapshot.houseName
             room.yourSeatID = snapshot.yourSeatID
             room.isAdmin = snapshot.isAdmin
@@ -682,6 +697,14 @@ final class HouseSessionModel {
                 navigationPath.append(.table)
             }
 
+            if let mySeat = snapshot.yourSeatID {
+                videoManager.configure(
+                    mySeatID: mySeat,
+                    iceServers: snapshot.iceServers,
+                    lowBandwidth: personalPrefs.preferLowBandwidth
+                )
+            }
+
             let stream = await liveConnection.connect(
                 origin: bookmark.origin,
                 housePath: bookmark.housePath,
@@ -693,6 +716,20 @@ final class HouseSessionModel {
                     self.handleLiveEvent(event, for: room)
                 }
             }
+
+            await videoManager.join(
+                audioEnabled: room.audioEnabled,
+                videoEnabled: room.videoEnabled,
+                inExternalCall: room.inExternalCall
+            )
+            room.audioEnabled = videoManager.localAudioEnabled
+            room.videoEnabled = videoManager.localVideoEnabled
+            videoManager.syncOnlinePeers(room.onlineSeatIDs)
+            try? await liveConnection.sendMediaState(
+                audioEnabled: room.audioEnabled,
+                videoEnabled: room.videoEnabled,
+                inExternalCall: room.inExternalCall
+            )
         } catch LiveHouseError.unauthorized {
             try? liveClient.clearToken(for: bookmark.origin, housePath: bookmark.housePath)
             if let fallbackInvite {
@@ -706,7 +743,7 @@ final class HouseSessionModel {
             if doorway != nil {
                 doorway?.stage = .failed(error.localizedDescription)
             } else {
-                inviteErrorMessage = "Could not connect to \(bookmark.name). Make sure your host’s laptop is open."
+                inviteErrorMessage = "Could not connect to \(bookmark.name). Make sure your host’s computer is open."
             }
         }
     }
@@ -725,14 +762,25 @@ final class HouseSessionModel {
                 room.onlineSeatIDs = state.onlineSeatIDs
                 room.activeGame = state.activeGame
                 room.lastError = nil
+                if let mySeat = state.yourSeatID {
+                    videoManager.configure(
+                        mySeatID: mySeat,
+                        iceServers: state.iceServers,
+                        lowBandwidth: personalPrefs.preferLowBandwidth
+                    )
+                }
+                videoManager.syncOnlinePeers(state.onlineSeatIDs)
             case .gameView(let view):
                 room.activeGame = view
                 room.lastError = nil
             case .peerPresence(let onlineIDs):
                 room.onlineSeatIDs = onlineIDs
+                videoManager.syncOnlinePeers(onlineIDs)
             case .actionRejected(_, let message):
                 room.lastError = message
-            case .pong, .signal, .chatNote:
+            case let .signal(fromSeat, payload):
+                videoManager.handleSignal(fromSeat: fromSeat, payload: payload)
+            case .pong, .chatNote:
                 break
             }
         }
@@ -743,6 +791,7 @@ final class HouseSessionModel {
         liveEventTask = nil
         admissionPollTask?.cancel()
         admissionPollTask = nil
+        videoManager.leave()
         let conn = liveConnection
         Task { await conn.disconnect() }
     }

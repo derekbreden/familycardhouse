@@ -9,6 +9,9 @@ options:
 packages:
   FCHMobileCore:
     path: Packages/FCHMobileCore
+  WebRTC:
+    url: https://github.com/stasel/WebRTC.git
+    exactVersion: "159.0.0"
 
 targets:
   FamilyCardHouse:
@@ -23,12 +26,14 @@ targets:
     dependencies:
       - package: FCHMobileCore
         product: FCHMobileCore
+      - package: WebRTC
+        product: WebRTC
     settings:
       base:
         PRODUCT_NAME: FamilyCardHouse
         PRODUCT_BUNDLE_IDENTIFIER: com.familycardhouse.ios
-        MARKETING_VERSION: "0.4.1"
-        CURRENT_PROJECT_VERSION: "6"
+        MARKETING_VERSION: "0.4.2"
+        CURRENT_PROJECT_VERSION: "7"
         TARGETED_DEVICE_FAMILY: "1,2"
         SUPPORTS_MACCATALYST: NO
         SWIFT_VERSION: "6.0"

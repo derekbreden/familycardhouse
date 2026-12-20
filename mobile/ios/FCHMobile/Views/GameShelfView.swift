@@ -17,33 +17,33 @@ struct GameShelfView: View {
     private static let specs: [GameTileSpec] = [
         GameTileSpec(
             kind: .pitch,
-            playersBadge: "You + 4 AI",
+            playersBadge: "5-handed",
             plainSubtitle: "Bid to 13 points with Jokers, both Threes, and a secret partner."
         ),
         GameTileSpec(
             kind: .rollingGreen,
-            playersBadge: "You + 3 AI",
+            playersBadge: "4-handed",
             plainSubtitle: "Swirl 4 decks face down in a felt circle, then deal and match sets."
         ),
         GameTileSpec(
             kind: .nerts,
-            playersBadge: "You + 3 AI",
-            plainSubtitle: "Fast multiplayer solitaire — race onto shared center Ace piles."
+            playersBadge: "4-handed",
+            plainSubtitle: "Fast head-to-head solitaire — race onto shared center Ace piles."
         ),
         GameTileSpec(
             kind: .cribbage,
-            playersBadge: "You + 1 AI",
+            playersBadge: "2-handed",
             plainSubtitle: "Tuck two cards into the crib, peg to 121, and score your hand."
         ),
         GameTileSpec(
             kind: .bridge,
-            playersBadge: "You + 3 AI",
+            playersBadge: "4-handed",
             plainSubtitle: "Classic partnerships with bidding, trump tricks, and exposed dummy."
         ),
         GameTileSpec(
             kind: .tiles,
-            playersBadge: "You + 1 AI",
-            plainSubtitle: "15×15 crossword words with offline dictionary checks and free challenges."
+            playersBadge: "2-player",
+            plainSubtitle: "15×15 crossword words with shared dictionary and free challenges."
         ),
     ]
 
@@ -106,7 +106,7 @@ struct GameShelfView: View {
                                 .font(.system(size: 30, weight: .bold, design: .serif))
                                 .foregroundStyle(HousePalette.textPrimary)
 
-                            Text("Play any game offline right now against computer tablemates.")
+                            Text("Solo practice — computer seats fill the table.")
                                 .font(.subheadline)
                                 .foregroundStyle(HousePalette.textSecondary)
                         }
@@ -148,13 +148,10 @@ struct GameShelfView: View {
                     Spacer(minLength: 4)
 
                     Text(spec.playersBadge)
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(HousePalette.brass)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(HousePalette.textMuted)
                         .lineLimit(1)
                         .fixedSize()
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 4)
-                        .background(HousePalette.baizeEdge.opacity(0.85), in: Capsule())
                 }
 
                 VStack(alignment: .leading, spacing: 4) {

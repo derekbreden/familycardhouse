@@ -120,9 +120,10 @@ struct NertsGameView: View {
         selectedCanStartAce: Bool,
         quickCenterPlay: NertsFoundationPlayOption?
     ) -> some View {
-        let railWidth = min(338, max(296, size.width * 0.28))
+        let effectiveWidth = min(size.width, 1040)
+        let railWidth = min(318, max(284, effectiveWidth * 0.29))
 
-        // Symmetrical around-the-table seating for Shared Ace Piles:
+        // Symmetrical around-the-table seating for Center Ace Piles:
         // 3 opponents -> Left (0), Top center (1), Right (2);
         // 2 opponents -> Left (0), Right (1); 4+ -> Left, Top row, Right.
         let leftOpps: [NertsPlayerBoardWire]
@@ -157,7 +158,7 @@ struct NertsGameView: View {
                 .padding(.top, 2)
             }
 
-            // Top Band: Left & Right Opponents flanking compact Shared Ace Piles tray
+            // Top Band: Left & Right Opponents flanking compact Center Ace Piles tray
             HStack(alignment: .center, spacing: 14) {
                 if !leftOpps.isEmpty {
                     HStack(spacing: 12) {
@@ -168,7 +169,7 @@ struct NertsGameView: View {
                 }
 
                 sharedAcePilesTray(
-                    myScore: board.score,
+                    board: board,
                     legalIndices: legalFoundationIndices,
                     anyAcePlayable: anyAcePlayable,
                     selectedCanStartAce: selectedCanStartAce,
@@ -185,11 +186,11 @@ struct NertsGameView: View {
                     }
                 }
             }
-            .padding(.horizontal, 18)
+            .padding(.horizontal, 16)
             .padding(.top, topOpps.isEmpty ? 2 : 0)
 
-            // Main Lower Tabletop: Left Rail (Nerts + Stock/Waste + Stuck/Call Nerts) | Right (4 spacious Work Columns)
-            HStack(alignment: .top, spacing: 16) {
+            // Main Lower Tabletop: Left Rail (Nerts + Stock/Waste + Call Nerts) | Right (4 spacious Work Columns)
+            HStack(alignment: .top, spacing: 14) {
                 landscapeLeftRail(
                     board: board,
                     quickCenterPlay: quickCenterPlay
@@ -205,15 +206,16 @@ struct NertsGameView: View {
                         cardSize: .hand,
                         profile: .padLandscape
                     )
-                    .padding(.horizontal, 18)
+                    .padding(.horizontal, 16)
                     .padding(.vertical, 14)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .padding(.horizontal, 18)
+            .padding(.horizontal, 16)
             .padding(.bottom, 12)
             .frame(maxHeight: .infinity)
         }
+        .frame(maxWidth: 1040, maxHeight: .infinity)
     }
 
     private func landscapeLeftRail(
@@ -236,7 +238,7 @@ struct NertsGameView: View {
                         .font(.caption.weight(.bold))
                         .foregroundStyle(HousePalette.textPrimary)
 
-                    nertsCountBadge(count: board.nertsCount)
+                    nertsCountLabel(count: board.nertsCount)
 
                     Spacer(minLength: 4)
 
@@ -278,15 +280,9 @@ struct NertsGameView: View {
 
             // Draw-3 Stock & Fanned Waste Panel
             VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 6) {
-                    Text("Stock & Waste")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(HousePalette.textPrimary)
-
-                    Spacer(minLength: 4)
-
-                    stuckVoteButton(board: board)
-                }
+                Text("Stock & Waste")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(HousePalette.textPrimary)
 
                 HStack(alignment: .center, spacing: 18) {
                     stockPileButton(
@@ -319,16 +315,21 @@ struct NertsGameView: View {
                     )
             )
 
-            Spacer(minLength: 0)
+            if !presence.isSolo || board.stuckVoted {
+                Spacer(minLength: 0)
 
-            // Quiet self-seat rail at the bottom of your personal rail
-            SelfSeatAnchorRow(
-                label: displayName(for: board.seatID),
-                roleTag: board.stuckVoted ? .subtle("Stuck") : nil,
-                trailingText: "\(board.nertsCount) in Nerts",
-                compact: false
-            )
-            .padding(.horizontal, 6)
+                // Quiet self-seat rail at the bottom of your personal rail
+                SelfSeatAnchorRow(
+                    label: "You",
+                    roleTag: board.stuckVoted ? .subtle("Voted Stuck") : nil,
+                    trailingText: nil,
+                    compact: false,
+                    showSelfPreview: !presence.isSolo
+                )
+                .padding(.horizontal, 6)
+            } else {
+                Spacer(minLength: 0)
+            }
         }
         .frame(maxHeight: .infinity)
     }
@@ -357,9 +358,9 @@ struct NertsGameView: View {
                     .padding(.horizontal, hPad)
             }
 
-            // Shared Ace Piles inside crisp TableFeltRim tray (with Score pill tucked in header)
+            // Center Ace Piles inside crisp TableFeltRim tray (with Score + table Stuck? vote in header)
             sharedAcePilesTray(
-                myScore: board.score,
+                board: board,
                 legalIndices: legalFoundationIndices,
                 anyAcePlayable: anyAcePlayable,
                 selectedCanStartAce: selectedCanStartAce,
@@ -368,7 +369,7 @@ struct NertsGameView: View {
             )
             .padding(.horizontal, hPad)
 
-            // Personal Nerts Pile + Draw-3 Stock & Waste + Contextual `→ Center` + Stuck?
+            // Personal Nerts Pile + Draw-3 Stock & Waste + Contextual `→ Center`
             portraitNertsAndStockBar(
                 board: board,
                 quickCenterPlay: quickCenterPlay,
@@ -388,15 +389,16 @@ struct NertsGameView: View {
             .padding(.bottom, isCompact ? 6 : 10)
             .frame(maxHeight: .infinity)
 
-            if !isCompact {
+            if !presence.isSolo || board.stuckVoted {
                 SelfSeatAnchorRow(
-                    label: displayName(for: board.seatID),
-                    roleTag: board.stuckVoted ? .subtle("Stuck") : nil,
-                    trailingText: "Score: \(board.score)",
-                    compact: false
+                    label: "You",
+                    roleTag: board.stuckVoted ? .subtle("Voted Stuck") : nil,
+                    trailingText: nil,
+                    compact: isCompact,
+                    showSelfPreview: !presence.isSolo
                 )
                 .padding(.horizontal, hPad + 2)
-                .padding(.bottom, 10)
+                .padding(.bottom, isCompact ? 6 : 10)
             }
         }
         .frame(maxWidth: isCompact ? .infinity : 820)
@@ -434,6 +436,7 @@ struct NertsGameView: View {
         return TableSeatPod(
             name: opp.seatID,
             videoState: presence.videoState(for: opp.seatID, isActiveTurn: false),
+            seatID: opp.seatID,
             stat: statText,
             isActiveTurn: false,
             accentRing: isUrgent ? HousePalette.alertCoral : (opp.stuckVoted ? HousePalette.brass.opacity(0.6) : nil),
@@ -444,10 +447,10 @@ struct NertsGameView: View {
         )
     }
 
-    // MARK: - Shared Ace Piles Tray (TableFeltRim + Recessed Brass `A` Starter Slot)
+    // MARK: - Center Ace Piles Tray (TableFeltRim + Recessed Brass `A` Starter Slot)
 
     private func sharedAcePilesTray(
-        myScore: Int,
+        board: NertsPlayerBoardWire,
         legalIndices: Set<Int>,
         anyAcePlayable: Bool,
         selectedCanStartAce: Bool,
@@ -459,29 +462,22 @@ struct NertsGameView: View {
         let cornerR: CGFloat = profile.isCompact ? 20 : 26
 
         return VStack(alignment: .leading, spacing: profile.isCompact ? 4 : 6) {
-            HStack(spacing: 8) {
-                Text("Shared Ace Piles")
+            HStack(spacing: profile.isCompact ? 8 : 10) {
+                Text("Center Ace Piles")
                     .font(.caption.weight(.bold))
                     .foregroundStyle(HousePalette.textPrimary)
-
-                if !state.foundations.isEmpty {
-                    Text("\(state.foundations.count)")
-                        .font(.system(size: 10.5, weight: .bold))
-                        .monospacedDigit()
-                        .foregroundStyle(HousePalette.textSecondary)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 1.5)
-                        .background(HousePalette.well.opacity(0.75), in: Capsule())
-                }
+                    .lineLimit(1)
 
                 Spacer(minLength: 4)
 
                 // Quiet borderless personal Score readout (never looks like a button)
-                Text("Score \(myScore)")
+                Text("Score \(board.score)")
                     .font(.system(size: profile.isCompact ? 12 : 13, weight: .bold).monospacedDigit())
                     .foregroundStyle(HousePalette.brass)
                     .lineLimit(1)
                     .fixedSize()
+
+                stuckVoteButton(board: board)
             }
 
             ScrollView(.horizontal, showsIndicators: false) {
@@ -677,12 +673,12 @@ struct NertsGameView: View {
             HStack(alignment: .center, spacing: isCompact ? 8 : 14) {
                 // Left: Your Nerts Pile (or unmistakable CALL NERTS! button)
                 VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 5) {
+                    HStack(spacing: 6) {
                         Text("Nerts")
                             .font(.caption.weight(.bold))
                             .foregroundStyle(HousePalette.textPrimary)
 
-                        nertsCountBadge(count: board.nertsCount)
+                        nertsCountLabel(count: board.nertsCount)
                     }
 
                     if state.legal.canCallNerts || board.nertsCount == 0 {
@@ -704,7 +700,6 @@ struct NertsGameView: View {
                 }
                 .padding(.horizontal, isCompact ? 10 : 14)
                 .padding(.vertical, 8)
-                .frame(maxWidth: isCompact ? nil : .infinity, alignment: .leading)
                 .background(HousePalette.well.opacity(0.68), in: RoundedRectangle(cornerRadius: 15, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 15, style: .continuous)
@@ -716,26 +711,25 @@ struct NertsGameView: View {
                         )
                 )
 
+                Spacer(minLength: isCompact ? 4 : 12)
+
                 // Contextual `→ Center` brass pill right beside Nerts / Stock when legal (iPad Portrait inline)
                 if !isCompact, let quickCenterPlay {
                     sendToCenterPill(play: quickCenterPlay, compact: false)
                         .transition(.scale.combined(with: .opacity))
-                } else if isCompact {
-                    Spacer(minLength: 0)
+                    Spacer(minLength: 12)
                 }
 
-                // Right: Draw-3 Stock & Fanned Waste + Stuck?
+                // Right: Draw-3 Stock & Fanned Waste
                 VStack(alignment: .trailing, spacing: 6) {
                     HStack(spacing: 6) {
                         if isCompact, let quickCenterPlay {
                             sendToCenterPill(play: quickCenterPlay, compact: true)
                         } else {
-                            Text("Stock")
+                            Text("Stock & Waste")
                                 .font(.caption.weight(.bold))
                                 .foregroundStyle(HousePalette.textPrimary)
                         }
-
-                        stuckVoteButton(board: board)
                     }
 
                     HStack(alignment: .center, spacing: isCompact ? 8 : 14) {
@@ -757,7 +751,6 @@ struct NertsGameView: View {
                 }
                 .padding(.horizontal, isCompact ? 10 : 14)
                 .padding(.vertical, 8)
-                .frame(maxWidth: isCompact ? nil : .infinity, alignment: .trailing)
                 .background(HousePalette.well.opacity(0.68), in: RoundedRectangle(cornerRadius: 15, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 15, style: .continuous)
@@ -773,17 +766,14 @@ struct NertsGameView: View {
 
     // MARK: - Shared Personal Pile Controls
 
-    private func nertsCountBadge(count: Int) -> some View {
+    private func nertsCountLabel(count: Int) -> some View {
         let isClose = count <= 3
-        return Text("\(count)")
+        return Text(count == 0 ? "Empty" : "\(count) left")
             .font(.caption.weight(.bold))
             .monospacedDigit()
-            .foregroundStyle(isClose ? HousePalette.brassInk : HousePalette.brass)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 1.5)
-            .background(
-                Capsule().fill(isClose ? HousePalette.brass : HousePalette.raised)
-            )
+            .foregroundStyle(isClose ? HousePalette.brass : HousePalette.textSecondary)
+            .lineLimit(1)
+            .fixedSize()
     }
 
     private func sendToCenterPill(play: NertsFoundationPlayOption, compact: Bool) -> some View {
@@ -1025,32 +1015,38 @@ struct NertsGameView: View {
             onAction(["action": "vote_stuck"])
         } label: {
             HStack(spacing: 4) {
-                Image(systemName: board.stuckVoted ? "checkmark.circle.fill" : "arrow.2.squarepath")
-                    .font(.system(size: 10, weight: .bold))
+                Image(systemName: board.stuckVoted ? "hand.raised.fill" : "hand.raised")
+                    .font(.system(size: 10.5, weight: .bold))
                 Text(stuckButtonLabel(board: board, stuckCount: stuckCount))
                     .font(.caption2.weight(.bold))
                     .monospacedDigit()
                     .lineLimit(1)
+                    .minimumScaleFactor(0.85)
             }
-            .foregroundStyle(board.stuckVoted ? HousePalette.brass : HousePalette.textSecondary)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3.5)
+            .foregroundStyle(board.stuckVoted ? HousePalette.brass : HousePalette.textPrimary)
+            .padding(.horizontal, 8.5)
+            .padding(.vertical, 4)
             .background(
                 Capsule().fill(
-                    board.stuckVoted ? HousePalette.brassSoft : HousePalette.raised.opacity(0.85)
+                    board.stuckVoted ? HousePalette.brassSoft : HousePalette.raised.opacity(0.88)
                 )
             )
             .overlay(
                 Capsule().strokeBorder(
                     (board.stuckVoted || stuckCount > 0)
-                        ? HousePalette.brass.opacity(0.55)
-                        : HousePalette.hairline,
+                        ? HousePalette.brass.opacity(0.60)
+                        : HousePalette.hairlineStrong,
                     lineWidth: 1
                 )
             )
         }
         .buttonStyle(.plain)
         .disabled(!state.legal.canVoteStuck)
+        .accessibilityLabel(
+            board.stuckVoted
+                ? "Voted stuck, \(stuckCount) of \(state.players.count) players"
+                : "Vote stuck if nobody has a legal move"
+        )
     }
 
     // MARK: - 4 Work Columns
@@ -1583,7 +1579,9 @@ struct NertsGameView: View {
 
     private func stuckButtonLabel(board: NertsPlayerBoardWire, stuckCount: Int) -> String {
         if board.stuckVoted {
-            return "Stuck (\(stuckCount)/\(state.players.count))"
+            return state.players.count > 1
+                ? "Voted Stuck (\(stuckCount)/\(state.players.count))"
+                : "Voted Stuck"
         }
         if stuckCount > 0 {
             return "Stuck? (\(stuckCount)/\(state.players.count))"

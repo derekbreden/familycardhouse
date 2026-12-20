@@ -72,19 +72,26 @@ struct CribbageGameView: View {
         track.members.contains(seatID)
     }
 
-    private func pegColor(for track: CribbagePegTrackWire, index: Int) -> Color {
+    private var twoPlayerBoardTracks: [CribbagePegTrackWire] {
+        guard orderedTracks.count == 2 else { return orderedTracks }
+        // Place opponent on the top lane (directly below their seat) and you on the bottom lane.
+        return [orderedTracks[1], orderedTracks[0]]
+    }
+
+    private func pegColor(for track: CribbagePegTrackWire) -> Color {
         if trackIsMine(track) {
             return HousePalette.brass
         }
-        if index == 2 {
+        let nonMine = state.tracks.filter { !trackIsMine($0) }
+        if let idx = nonMine.firstIndex(where: { $0.id == track.id }), idx >= 1 {
             return Color(red: 125.0 / 255.0, green: 198.0 / 255.0, blue: 226.0 / 255.0)
         }
         return HousePalette.alertCoral
     }
 
     private func pegColor(forSeat seat: String) -> Color {
-        for (idx, track) in orderedTracks.enumerated() where track.members.contains(seat) {
-            return pegColor(for: track, index: idx)
+        if let track = state.tracks.first(where: { $0.members.contains(seat) }) {
+            return pegColor(for: track)
         }
         return HousePalette.alertCoral
     }
@@ -104,7 +111,8 @@ struct CribbageGameView: View {
             let cnt = state.handCounts[seat] ?? 0
             return "\(cnt) \(cnt == 1 ? "card" : "cards")"
         default:
-            return "\(score(forSeat: seat)) pts"
+            let pts = score(forSeat: seat)
+            return "\(pts) \(pts == 1 ? "pt" : "pts")"
         }
     }
 
@@ -133,7 +141,7 @@ struct CribbageGameView: View {
     var body: some View {
         GeometryReader { geo in
             let profile = TableLayoutProfile(size: geo.size)
-            let maxContentWidth: CGFloat = profile.isLandscape ? 1120 : (profile.isWide ? 760 : .infinity)
+            let maxContentWidth: CGFloat = profile.isLandscape ? 980 : (profile.isWide ? 760 : .infinity)
 
             VStack(spacing: profile.isLandscape ? 8 : (profile.isWide ? 12 : 8)) {
                 upperTableSection(profile: profile)
@@ -192,7 +200,7 @@ struct CribbageGameView: View {
         let opps = opponentSeats
 
         if opps.count <= 1 {
-            // 2-Player Parlor Seating: Opponent directly across from you above the walnut board
+            // 2-Player Parlor Seating: Opponent directly across from you above the 121-hole walnut board
             VStack(spacing: profile.isLandscape ? 6 : (profile.isWide ? 8 : 6)) {
                 if let opp = opps.first {
                     seatPod(
@@ -202,11 +210,7 @@ struct CribbageGameView: View {
                     )
                 }
 
-                if profile.isLandscape {
-                    landscapeWalnutBoardSpan
-                } else {
-                    walnutBoardPanel(profile: profile, showScoreRail: true)
-                }
+                twoPlayerWalnutBoard(profile: profile)
             }
         } else if opps.count == 2 {
             // 3-Player Seating: Opponents seated Left & Right around the walnut board
@@ -265,14 +269,15 @@ struct CribbageGameView: View {
         horizontalCompact: Bool = false,
         calloutPlacement: SeatCalloutPlacement = .below
     ) -> some View {
-        let active = isSeatActive(seat)
+        let active = isSeatActive(seat) && !(snapshot.phase == "discard_to_crib" && snapshot.activeSeats.contains(seatID))
         return TableSeatPod(
             name: displayName(for: seat),
             videoState: presence.videoState(for: seat, isActiveTurn: active),
+            seatID: seat,
             stat: opponentStat(for: seat),
             isActiveTurn: active,
             isDealer: state.dealer == seat,
-            accentRing: pegColor(forSeat: seat).opacity(0.62),
+            accentRing: pegColor(forSeat: seat).opacity(0.75),
             callout: opponentCallout(for: seat),
             calloutPlacement: calloutPlacement,
             compact: compact,
@@ -280,27 +285,51 @@ struct CribbageGameView: View {
         )
     }
 
-    /// Wide iPad Landscape walnut 121-hole board paired inline with crisp peg-color score pills.
-    private var landscapeWalnutBoardSpan: some View {
-        let tracks = orderedTracks
-        return HStack(spacing: 12) {
-            if let first = tracks.first {
-                inlineScorePill(track: first, index: 0, compact: false)
-            }
+    /// 2-player 121-hole walnut board with compact lane-aligned peg score readouts
+    /// (opponent on the top lane directly under their chair; you on the bottom lane)
+    /// so player names and dealer pucks are never duplicated.
+    private func twoPlayerWalnutBoard(profile: TableLayoutProfile) -> some View {
+        let tracks = twoPlayerBoardTracks
+        let boardHeight: CGFloat = profile.isCompact ? 46 : 54
+        let lanePad: CGFloat = 6
+        let laneRowHeight = max(16, (boardHeight - lanePad * 2) / CGFloat(max(1, tracks.count)))
 
-            walnutTrackCanvas(tracks: tracks, height: tracks.count > 2 ? 42 : 34)
+        return HStack(alignment: .top, spacing: profile.isCompact ? 8 : 12) {
+            walnutTrackCanvas(tracks: tracks, height: boardHeight, compact: profile.isCompact)
                 .frame(maxWidth: .infinity)
 
-            if tracks.count > 1 {
-                HStack(spacing: 8) {
-                    ForEach(Array(tracks.dropFirst().enumerated()), id: \.element.id) { offset, track in
-                        inlineScorePill(track: track, index: offset + 1, compact: false)
+            VStack(spacing: 0) {
+                ForEach(tracks) { track in
+                    let color = pegColor(for: track)
+                    let isMine = trackIsMine(track)
+                    let ownerLabel = trackLabel(for: track)
+                    HStack(spacing: profile.isCompact ? 4 : 6) {
+                        Circle()
+                            .fill(color)
+                            .frame(width: profile.isCompact ? 8 : 9.5, height: profile.isCompact ? 8 : 9.5)
+                            .overlay(Circle().strokeBorder(Color.white.opacity(0.65), lineWidth: 0.9))
+
+                        Text(ownerLabel)
+                            .font(.system(size: profile.isCompact ? 10 : 11.5, weight: isMine ? .bold : .semibold))
+                            .foregroundStyle(isMine ? HousePalette.textPrimary : HousePalette.textSecondary)
+                            .lineLimit(1)
+                            .frame(minWidth: profile.isCompact ? 38 : 54, alignment: .leading)
+
+                        Text("\(track.frontPeg)")
+                            .font(.system(size: profile.isCompact ? 16 : 19, weight: .bold, design: .serif).monospacedDigit())
+                            .foregroundStyle(color)
+                            .frame(minWidth: profile.isCompact ? 24 : 30, alignment: .trailing)
                     }
+                    .frame(height: laneRowHeight)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("\(ownerLabel), \(track.frontPeg) \(track.frontPeg == 1 ? "point" : "points")")
                 }
             }
+            .padding(.vertical, lanePad)
+            .fixedSize(horizontal: true, vertical: false)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.horizontal, profile.isCompact ? 10 : 14)
+        .padding(.vertical, profile.isCompact ? 8 : 10)
         .background(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .fill(HousePalette.well.opacity(0.84))
@@ -311,67 +340,51 @@ struct CribbageGameView: View {
         )
     }
 
-    private func inlineScorePill(track: CribbagePegTrackWire, index: Int, compact: Bool) -> some View {
+    private func compactTrackScoreReadout(track: CribbagePegTrackWire, compact: Bool) -> some View {
         let isMine = trackIsMine(track)
-        let color = pegColor(for: track, index: index)
-        let isDealerTrack = state.dealer.map { track.members.contains($0) } ?? false
+        let color = pegColor(for: track)
 
-        return HStack(spacing: compact ? 5 : 7) {
+        return HStack(spacing: compact ? 4 : 6) {
             Circle()
                 .fill(color)
-                .frame(width: compact ? 8 : 9, height: compact ? 8 : 9)
-                .overlay(Circle().strokeBorder(Color.white.opacity(0.40), lineWidth: 0.7))
+                .frame(width: compact ? 8 : 9.5, height: compact ? 8 : 9.5)
+                .overlay(Circle().strokeBorder(Color.white.opacity(0.55), lineWidth: 0.8))
 
             Text(trackLabel(for: track))
-                .font(.system(size: compact ? 12 : 13.5, weight: .semibold))
+                .font(.system(size: compact ? 11.5 : 13, weight: .semibold))
                 .foregroundStyle(isMine ? HousePalette.textPrimary : HousePalette.textSecondary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
 
-            if isDealerTrack {
-                DealerPuckView(size: compact ? 13 : 15)
-            }
-
-            Spacer(minLength: compact ? 2 : 6)
-
             Text("\(track.frontPeg)")
-                .font(.system(size: compact ? 16 : 20, weight: .bold, design: .serif).monospacedDigit())
+                .font(.system(size: compact ? 16 : 19, weight: .bold, design: .serif).monospacedDigit())
                 .foregroundStyle(color)
         }
-        .padding(.horizontal, compact ? 8 : 11)
-        .padding(.vertical, compact ? 4.5 : 6)
-        .frame(minWidth: compact ? nil : 138)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(HousePalette.baizeEdge.opacity(0.72))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(
-                    (isMyTurnToPeg && isMine) ? HousePalette.brass.opacity(0.65) : HousePalette.hairline,
-                    lineWidth: (isMyTurnToPeg && isMine) ? 1.3 : 1
-                )
-        )
+        .frame(maxWidth: .infinity)
     }
 
     private func walnutBoardPanel(profile: TableLayoutProfile, showScoreRail: Bool) -> some View {
         let tracks = orderedTracks
+        let boardHeight: CGFloat = tracks.count > 2
+            ? (profile.isCompact ? 56 : 66)
+            : (profile.isCompact ? 46 : 54)
 
         return VStack(spacing: profile.isCompact ? 6 : 8) {
             if showScoreRail {
-                HStack(spacing: profile.isCompact ? 6 : 8) {
-                    ForEach(Array(tracks.enumerated()), id: \.element.id) { idx, track in
-                        inlineScorePill(track: track, index: idx, compact: profile.isCompact)
+                HStack(spacing: profile.isCompact ? 8 : 12) {
+                    ForEach(tracks) { track in
+                        compactTrackScoreReadout(track: track, compact: profile.isCompact)
                     }
                 }
             }
 
             walnutTrackCanvas(
                 tracks: tracks,
-                height: tracks.count > 2 ? (profile.isCompact ? 42 : 48) : (profile.isCompact ? 34 : 38)
+                height: boardHeight,
+                compact: profile.isCompact
             )
         }
-        .padding(profile.isCompact ? 8 : 10)
+        .padding(profile.isCompact ? 8 : 11)
         .background(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .fill(HousePalette.well.opacity(0.84))
@@ -382,30 +395,30 @@ struct CribbageGameView: View {
         )
     }
 
-    private func walnutTrackCanvas(tracks: [CribbagePegTrackWire], height: CGFloat) -> some View {
-        VStack(spacing: 2.5) {
+    private func walnutTrackCanvas(tracks: [CribbagePegTrackWire], height: CGFloat, compact: Bool) -> some View {
+        let padX: CGFloat = compact ? 12 : 14
+        return VStack(spacing: 4) {
             Canvas { ctx, sz in
-                let padX: CGFloat = 12
                 let trackW = max(1, sz.width - padX * 2)
-                let topPad: CGFloat = 7
-                let botPad: CGFloat = 7
+                let topPad: CGFloat = 6
+                let botPad: CGFloat = 6
                 let usableH = max(1, sz.height - topPad - botPad)
                 let laneCount = max(1, tracks.count)
 
                 let railRect = CGRect(x: 0, y: 0, width: sz.width, height: sz.height)
-                let railPath = Path(roundedRect: railRect, cornerRadius: 9)
+                let railPath = Path(roundedRect: railRect, cornerRadius: 10)
                 ctx.fill(
                     railPath,
                     with: .linearGradient(
                         Gradient(colors: [
-                            Color(red: 66.0 / 255.0, green: 42.0 / 255.0, blue: 27.0 / 255.0),
-                            Color(red: 40.0 / 255.0, green: 24.0 / 255.0, blue: 15.0 / 255.0),
+                            Color(red: 80.0 / 255.0, green: 51.0 / 255.0, blue: 32.0 / 255.0),
+                            Color(red: 46.0 / 255.0, green: 28.0 / 255.0, blue: 17.0 / 255.0),
                         ]),
                         startPoint: .zero,
                         endPoint: CGPoint(x: 0, y: sz.height)
                     )
                 )
-                ctx.stroke(railPath, with: .color(HousePalette.brass.opacity(0.34)), lineWidth: 1)
+                ctx.stroke(railPath, with: .color(HousePalette.brass.opacity(0.42)), lineWidth: 1.2)
 
                 let milestones: [Int] = targetScore == 121
                     ? [30, 60, 90]
@@ -414,9 +427,9 @@ struct CribbageGameView: View {
                     let frac = CGFloat(m) / CGFloat(targetScore)
                     let mx = padX + trackW * frac
                     var div = Path()
-                    div.move(to: CGPoint(x: mx, y: 3.5))
-                    div.addLine(to: CGPoint(x: mx, y: sz.height - 3.5))
-                    ctx.stroke(div, with: .color(HousePalette.brass.opacity(0.20)), lineWidth: 0.8)
+                    div.move(to: CGPoint(x: mx, y: 3))
+                    div.addLine(to: CGPoint(x: mx, y: sz.height - 3))
+                    ctx.stroke(div, with: .color(HousePalette.brass.opacity(0.36)), lineWidth: 1.0)
                 }
 
                 if state.rules.enableSkunkTracking && skunkThreshold > 0 && skunkThreshold < targetScore {
@@ -427,16 +440,19 @@ struct CribbageGameView: View {
                     skunkLine.addLine(to: CGPoint(x: sx, y: sz.height - 2.5))
                     ctx.stroke(
                         skunkLine,
-                        with: .color(HousePalette.alertCoral.opacity(0.55)),
-                        style: StrokeStyle(lineWidth: 1.2, dash: [3, 2.5])
+                        with: .color(HousePalette.alertCoral.opacity(0.68)),
+                        style: StrokeStyle(lineWidth: 1.4, dash: [3.5, 2.5])
                     )
                 }
 
                 let finishX = padX + trackW
-                let finishRing = CGRect(x: finishX - 5, y: sz.height / 2 - 5, width: 10, height: 10)
-                ctx.stroke(Path(ellipseIn: finishRing), with: .color(HousePalette.brass.opacity(0.62)), lineWidth: 1.1)
+                let finishR: CGFloat = compact ? 5.2 : 6.0
+                let finishRing = CGRect(x: finishX - finishR, y: sz.height / 2 - finishR, width: finishR * 2, height: finishR * 2)
+                ctx.fill(Path(ellipseIn: finishRing), with: .color(Color(red: 20.0 / 255.0, green: 11.0 / 255.0, blue: 7.0 / 255.0)))
+                ctx.stroke(Path(ellipseIn: finishRing), with: .color(HousePalette.brass.opacity(0.82)), lineWidth: 1.3)
 
                 let holeSegments = 24
+                let holeR: CGFloat = compact ? 1.45 : 1.75
                 for (idx, track) in tracks.enumerated() {
                     let laneY: CGFloat = laneCount == 1
                         ? sz.height / 2
@@ -445,50 +461,58 @@ struct CribbageGameView: View {
                     var groove = Path()
                     groove.move(to: CGPoint(x: padX, y: laneY))
                     groove.addLine(to: CGPoint(x: padX + trackW, y: laneY))
-                    ctx.stroke(groove, with: .color(Color.black.opacity(0.38)), lineWidth: 3.4)
+                    ctx.stroke(groove, with: .color(Color.black.opacity(0.42)), lineWidth: compact ? 3.8 : 4.4)
 
                     for h in 0...holeSegments {
                         let hx = padX + trackW * CGFloat(h) / CGFloat(holeSegments)
-                        let holeRect = CGRect(x: hx - 1.3, y: laneY - 1.3, width: 2.6, height: 2.6)
+                        let holeRect = CGRect(x: hx - holeR, y: laneY - holeR, width: holeR * 2, height: holeR * 2)
                         ctx.fill(
                             Path(ellipseIn: holeRect),
-                            with: .color(Color(red: 16.0 / 255.0, green: 9.0 / 255.0, blue: 6.0 / 255.0))
+                            with: .color(Color(red: 14.0 / 255.0, green: 8.0 / 255.0, blue: 5.0 / 255.0))
+                        )
+                        ctx.stroke(
+                            Path(ellipseIn: holeRect),
+                            with: .color(Color(red: 146.0 / 255.0, green: 108.0 / 255.0, blue: 76.0 / 255.0).opacity(0.28)),
+                            lineWidth: 0.6
                         )
                     }
 
-                    let color = pegColor(for: track, index: idx)
+                    let color = pegColor(for: track)
                     let backFrac = CGFloat(min(targetScore, max(0, track.backPeg))) / CGFloat(targetScore)
                     let frontFrac = CGFloat(min(targetScore, max(0, track.frontPeg))) / CGFloat(targetScore)
                     let rawBackX = padX + trackW * backFrac
                     let frontX = padX + trackW * frontFrac
-                    let backX = (track.backPeg == track.frontPeg) ? max(padX - 4, rawBackX - 5.2) : rawBackX
+                    let backX = (track.backPeg == track.frontPeg) ? max(padX - 5, rawBackX - 6.2) : rawBackX
 
                     if frontX > padX {
                         var progress = Path()
                         progress.move(to: CGPoint(x: padX, y: laneY))
                         progress.addLine(to: CGPoint(x: frontX, y: laneY))
-                        ctx.stroke(progress, with: .color(color.opacity(0.38)), lineWidth: 2.3)
+                        ctx.stroke(progress, with: .color(color.opacity(0.48)), lineWidth: 3.0)
                     }
 
                     if frontX > backX + 1 {
                         var jump = Path()
                         jump.move(to: CGPoint(x: backX, y: laneY))
                         jump.addLine(to: CGPoint(x: frontX, y: laneY))
-                        ctx.stroke(jump, with: .color(color.opacity(0.88)), lineWidth: 2.8)
+                        ctx.stroke(jump, with: .color(color.opacity(0.95)), lineWidth: 3.4)
                     }
 
-                    let backR: CGFloat = 3.4
+                    let backR: CGFloat = compact ? 3.8 : 4.4
                     let backRect = CGRect(x: backX - backR, y: laneY - backR, width: backR * 2, height: backR * 2)
-                    ctx.fill(Path(ellipseIn: backRect), with: .color(color.opacity(0.72)))
-                    ctx.stroke(Path(ellipseIn: backRect), with: .color(Color.black.opacity(0.55)), lineWidth: 0.9)
+                    ctx.fill(Path(ellipseIn: backRect), with: .color(color.opacity(0.84)))
+                    ctx.stroke(Path(ellipseIn: backRect), with: .color(Color.black.opacity(0.65)), lineWidth: 1.0)
 
-                    let frontR: CGFloat = 5.0
+                    let frontR: CGFloat = compact ? 5.2 : 6.0
+                    let shadowRect = CGRect(x: frontX - frontR - 1, y: laneY - frontR + 0.5, width: (frontR + 1) * 2, height: (frontR + 1) * 2)
+                    ctx.fill(Path(ellipseIn: shadowRect), with: .color(Color.black.opacity(0.44)))
+
                     let frontRect = CGRect(x: frontX - frontR, y: laneY - frontR, width: frontR * 2, height: frontR * 2)
                     ctx.fill(Path(ellipseIn: frontRect), with: .color(color))
-                    ctx.stroke(Path(ellipseIn: frontRect), with: .color(Color.white.opacity(0.76)), lineWidth: 1.1)
+                    ctx.stroke(Path(ellipseIn: frontRect), with: .color(Color.white.opacity(0.92)), lineWidth: 1.35)
 
-                    let specRect = CGRect(x: frontX - 1.9, y: laneY - 2.3, width: 2.1, height: 2.1)
-                    ctx.fill(Path(ellipseIn: specRect), with: .color(Color.white.opacity(0.68)))
+                    let specRect = CGRect(x: frontX - 2.2, y: laneY - 2.6, width: 2.3, height: 2.3)
+                    ctx.fill(Path(ellipseIn: specRect), with: .color(Color.white.opacity(0.80)))
                 }
             }
             .frame(height: height)
@@ -505,9 +529,9 @@ struct CribbageGameView: View {
                 Text("\(targetScore)")
                     .foregroundStyle(HousePalette.brass)
             }
-            .font(.system(size: 9.5, weight: .semibold).monospacedDigit())
-            .foregroundStyle(HousePalette.textMuted)
-            .padding(.horizontal, 8)
+            .font(.system(size: compact ? 10 : 11, weight: .bold).monospacedDigit())
+            .foregroundStyle(HousePalette.textSecondary)
+            .padding(.horizontal, padX - 4)
         }
     }
 
@@ -563,9 +587,10 @@ struct CribbageGameView: View {
             SelfSeatAnchorRow(
                 label: "You",
                 isDealer: state.dealer == seatID,
-                roleTag: state.legal.canCutForDealer ? .brass("Your Cut") : nil,
-                trailingText: "\(myScore) pts",
-                compact: profile.isCompact
+                roleTag: state.legal.canCutForDealer ? .cue("Your Cut") : nil,
+                trailingText: nil,
+                compact: profile.isCompact,
+                showSelfPreview: !presence.isSolo
             )
             .padding(.horizontal, 4)
         }
@@ -643,8 +668,9 @@ struct CribbageGameView: View {
                     roleTag: state.legal.canDiscard
                         ? .cue("Select \(req)")
                         : .subtle("Tucked"),
-                    trailingText: "\(state.myHand.count) cards",
-                    compact: profile.isCompact
+                    trailingText: nil,
+                    compact: profile.isCompact,
+                    showSelfPreview: !presence.isSolo
                 )
                 .padding(.horizontal, 4)
 
@@ -686,12 +712,9 @@ struct CribbageGameView: View {
                     .foregroundStyle(isMyCrib ? HousePalette.brass : HousePalette.textPrimary)
 
                 if state.handNumber > 0 {
-                    Text("Hand \(state.handNumber)")
-                        .font(.system(size: 10.5, weight: .semibold).monospacedDigit())
+                    Text("· Hand \(state.handNumber)")
+                        .font(.system(size: profile.isWide ? 12.5 : 11.5, weight: .medium).monospacedDigit())
                         .foregroundStyle(HousePalette.textMuted)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2.5)
-                        .background(HousePalette.baizeEdge.opacity(0.85), in: Capsule())
                 }
 
                 if !profile.isLandscape && state.legal.canDiscard {
@@ -866,8 +889,9 @@ struct CribbageGameView: View {
                         label: "You",
                         isDealer: state.dealer == seatID,
                         roleTag: state.legal.canCutStarter ? .cue("Your Cut") : nil,
-                        trailingText: "\(state.myHand.count) cards",
-                        compact: profile.isCompact
+                        trailingText: nil,
+                        compact: profile.isCompact,
+                        showSelfPreview: !presence.isSolo
                     )
                     .padding(.horizontal, 4)
 
@@ -922,8 +946,9 @@ struct CribbageGameView: View {
                     label: "You",
                     isDealer: state.dealer == seatID,
                     roleTag: turnCue,
-                    trailingText: state.myHand.isEmpty ? "Done" : "\(state.myHand.count) \(state.myHand.count == 1 ? "card" : "cards")",
-                    compact: profile.isCompact
+                    trailingText: state.myHand.isEmpty ? "Done" : nil,
+                    compact: profile.isCompact,
+                    showSelfPreview: !presence.isSolo
                 )
                 .padding(.horizontal, 4)
 
@@ -1094,10 +1119,11 @@ struct CribbageGameView: View {
     private var peggingScoreChip: SeatCallout? {
         if let last = state.peggingLog.last, !state.peggingPile.isEmpty {
             if last.pointsScored > 0 {
+                let scorer = last.seat == seatID ? "You" : displayName(for: last.seat)
                 let detail = last.reasons.isEmpty
                     ? "+\(last.pointsScored)"
                     : last.reasons.joined(separator: " · ")
-                return .brass(detail)
+                return .brass("\(scorer): \(detail)")
             }
             return nil
         }
@@ -1140,35 +1166,44 @@ struct CribbageGameView: View {
             || state.legal.canClaimCount
             || state.legal.canAcceptCount
             || (state.currentShow?.cards != nil)
+        let unrevealedShow: CribbageCurrentShowWire? = (
+            !isCountAloud && state.scoredShows.isEmpty && state.currentShow?.cards == nil
+        ) ? state.currentShow : nil
 
         return VStack(spacing: profile.isLandscape ? 10 : 10) {
             ZStack {
                 TableFeltRim(cornerRadius: profile.isWide ? 34 : 24)
 
-                ScrollView(showsIndicators: false) {
-                    VStack(spacing: 12) {
-                        if isCountAloud, let show = state.currentShow {
-                            countAloudShowCard(show: show, profile: profile)
-                        } else if let latest = state.scoredShows.last {
-                            verifiedScoredShowCard(entry: latest, nextShow: state.currentShow, profile: profile)
-                        } else if let upcoming = state.currentShow {
-                            readyToScoreShowCard(show: upcoming, profile: profile)
-                        } else {
-                            VStack(spacing: 6) {
-                                Text("The Show")
-                                    .font(.system(size: 20, weight: .bold, design: .serif))
-                                    .foregroundStyle(HousePalette.textPrimary)
-                                if !snapshot.summary.isEmpty {
-                                    Text(snapshot.summary)
-                                        .font(.subheadline)
-                                        .foregroundStyle(HousePalette.textSecondary)
-                                        .multilineTextAlignment(.center)
+                GeometryReader { arenaGeo in
+                    ScrollView(showsIndicators: false) {
+                        VStack(spacing: 12) {
+                            if isCountAloud, let show = state.currentShow {
+                                countAloudShowCard(show: show, profile: profile)
+                                    .frame(maxWidth: profile.isLandscape ? 580 : .infinity)
+                            } else if let latest = state.scoredShows.last {
+                                verifiedScoredShowCard(entry: latest, nextShow: state.currentShow, profile: profile)
+                                    .frame(maxWidth: profile.isLandscape ? 780 : .infinity)
+                            } else if let upcoming = state.currentShow {
+                                readyToScoreShowCard(show: upcoming, profile: profile)
+                                    .frame(maxWidth: profile.isLandscape ? 580 : .infinity)
+                            } else {
+                                VStack(spacing: 6) {
+                                    Text("The Show")
+                                        .font(.system(size: 20, weight: .bold, design: .serif))
+                                        .foregroundStyle(HousePalette.textPrimary)
+                                    if !snapshot.summary.isEmpty {
+                                        Text(snapshot.summary)
+                                            .font(.subheadline)
+                                            .foregroundStyle(HousePalette.textSecondary)
+                                            .multilineTextAlignment(.center)
+                                    }
                                 }
+                                .padding(18)
                             }
-                            .padding(18)
                         }
+                        .padding(profile.isWide ? 18 : 12)
+                        .frame(maxWidth: .infinity, minHeight: arenaGeo.size.height, alignment: .center)
                     }
-                    .padding(profile.isWide ? 18 : 12)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1178,10 +1213,16 @@ struct CribbageGameView: View {
                     HouseHaptics.medium()
                     onAction(["action": "advance_show"])
                 } label: {
-                    HStack(spacing: 8) {
-                        Text("Continue")
-                        Image(systemName: "arrow.right")
-                            .font(.subheadline.weight(.bold))
+                    if let show = unrevealedShow {
+                        let cardsAlreadyVisible = !show.isCrib && show.owner == seatID && !state.myHand.isEmpty
+                        let verb = cardsAlreadyVisible ? "Count" : "Reveal"
+                        Text("\(verb) \(possessiveName(for: show.owner)) \(show.isCrib ? "Crib" : "Hand")")
+                    } else {
+                        HStack(spacing: 8) {
+                            Text("Continue")
+                            Image(systemName: "arrow.right")
+                                .font(.subheadline.weight(.bold))
+                        }
                     }
                 }
                 .buttonStyle(BrassPrimaryButtonStyle())
@@ -1198,6 +1239,16 @@ struct CribbageGameView: View {
                     .foregroundStyle(HousePalette.textSecondary)
                     .multilineTextAlignment(.center)
                     .padding(.vertical, 6)
+            }
+
+            if !presence.isSolo {
+                SelfSeatAnchorRow(
+                    label: "You",
+                    isDealer: state.dealer == seatID,
+                    compact: profile.isCompact,
+                    showSelfPreview: true
+                )
+                .padding(.horizontal, 4)
             }
         }
     }
@@ -1279,6 +1330,11 @@ struct CribbageGameView: View {
                 Text(title)
                     .font(.system(size: profile.isWide ? 22 : 19, weight: .bold, design: .serif))
                     .foregroundStyle(HousePalette.textPrimary)
+                if previewCards == nil {
+                    Text("Ready to reveal")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(HousePalette.textSecondary)
+                }
             }
 
             if let starter = state.starter {
@@ -1472,6 +1528,16 @@ struct CribbageGameView: View {
                     .foregroundStyle(HousePalette.textSecondary)
                     .padding(.vertical, 6)
             }
+
+            if !presence.isSolo {
+                SelfSeatAnchorRow(
+                    label: "You",
+                    isDealer: state.dealer == seatID,
+                    compact: profile.isCompact,
+                    showSelfPreview: true
+                )
+                .padding(.horizontal, 4)
+            }
         }
     }
 
@@ -1536,6 +1602,16 @@ struct CribbageGameView: View {
                             scoredShowSummaryRow(entry: entry, isWide: profile.isWide)
                         }
                     }
+                }
+
+                if !presence.isSolo {
+                    SelfSeatAnchorRow(
+                        label: "You",
+                        isDealer: state.dealer == seatID,
+                        compact: profile.isCompact,
+                        showSelfPreview: true
+                    )
+                    .padding(.horizontal, 4)
                 }
             }
         }
@@ -1615,15 +1691,7 @@ struct CribbageGameView: View {
                     .font(.caption.weight(.semibold))
             }
             .foregroundStyle(enabled ? HousePalette.brass : HousePalette.textMuted)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-            .background(
-                (enabled ? HousePalette.brassSoft : HousePalette.well.opacity(0.7)),
-                in: Capsule()
-            )
-            .overlay(
-                Capsule().strokeBorder(enabled ? HousePalette.brass.opacity(0.45) : HousePalette.hairline, lineWidth: 1)
-            )
+            .padding(.top, 2)
         }
         .padding(.vertical, 12)
         .padding(.horizontal, 10)
@@ -1806,13 +1874,17 @@ private struct CribbageCountDial: View {
                     lineWidth: isMilestone ? 1.5 : 1.0
                 )
 
-            // Centered count readout
+            // Centered running-count readout (clearly labeled COUNT so it is never confused with game score)
             VStack(spacing: -2) {
+                Text("COUNT")
+                    .font(.system(size: max(7, diameter * 0.095), weight: .bold))
+                    .tracking(0.6)
+                    .foregroundStyle(HousePalette.textMuted)
                 Text("\(count)")
-                    .font(.system(size: diameter * 0.35, weight: .bold, design: .serif).monospacedDigit())
+                    .font(.system(size: diameter * 0.32, weight: .bold, design: .serif).monospacedDigit())
                     .foregroundStyle(isMilestone ? HousePalette.brass : HousePalette.textPrimary)
                 Text("/ 31")
-                    .font(.system(size: diameter * 0.13, weight: .semibold).monospacedDigit())
+                    .font(.system(size: diameter * 0.125, weight: .semibold).monospacedDigit())
                     .foregroundStyle(HousePalette.textMuted)
             }
         }

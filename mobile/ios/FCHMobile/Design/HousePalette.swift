@@ -131,21 +131,21 @@ struct BrassPrimaryButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(.headline, design: .default, weight: .semibold))
-            .foregroundStyle(isEnabled ? HousePalette.brassInk : HousePalette.disabledInk)
+            .foregroundStyle(isEnabled ? HousePalette.brassInk : HousePalette.textMuted.opacity(0.62))
             .frame(maxWidth: .infinity)
             .frame(minHeight: 50)
             .padding(.horizontal, 18)
             .background(
                 RoundedRectangle(cornerRadius: HousePalette.innerRadius, style: .continuous)
-                    .fill(isEnabled ? HousePalette.brass : HousePalette.disabledSurface)
+                    .fill(isEnabled ? HousePalette.brass : HousePalette.well.opacity(0.64))
             )
-        .overlay(
-            RoundedRectangle(cornerRadius: HousePalette.innerRadius, style: .continuous)
-                .strokeBorder(
-                    isEnabled ? Color.white.opacity(0.28) : HousePalette.hairlineStrong,
-                    lineWidth: 1
-                )
-        )
+            .overlay(
+                RoundedRectangle(cornerRadius: HousePalette.innerRadius, style: .continuous)
+                    .strokeBorder(
+                        isEnabled ? Color.white.opacity(0.28) : HousePalette.hairline,
+                        lineWidth: 1
+                    )
+            )
             .scaleEffect(configuration.isPressed && isEnabled ? 0.98 : 1.0)
             .opacity(configuration.isPressed && isEnabled ? 0.92 : 1.0)
             .animation(.spring(response: 0.22, dampingFraction: 0.78), value: configuration.isPressed)

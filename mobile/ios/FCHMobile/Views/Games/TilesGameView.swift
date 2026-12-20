@@ -41,6 +41,7 @@ struct TilesGameView: View {
 
     @State private var showLookupSheet: Bool = false
     @State private var lookupInput: String = ""
+    @State private var showPassConfirm: Bool = false
 
     // Pinch-zoom & pan state for comfortable tapping on 393pt iPhone and 834pt iPad
     @State private var zoomScale: CGFloat = 1.0
@@ -171,6 +172,17 @@ struct TilesGameView: View {
                 .preferredColorScheme(.dark)
                 .tint(HousePalette.brass)
         }
+        .alert("Pass Your Turn?", isPresented: $showPassConfirm) {
+            Button("Pass Turn", role: .destructive) {
+                HouseHaptics.medium()
+                stagedPlacements = []
+                selectedRackTileID = nil
+                onAction(["action": "pass"])
+            }
+            Button("Keep Playing", role: .cancel) {}
+        } message: {
+            Text("You won’t score points this turn, and play moves to the next player.")
+        }
     }
 
     // MARK: - iPad Landscape Two-Column Tabletop Layout (1194×834)
@@ -217,7 +229,7 @@ struct TilesGameView: View {
                         lookupWordPill(expand: true)
                     }
 
-                    activeStatusBanners
+                    activeStatusBanners(profile: profile)
                 }
 
                 Spacer(minLength: 4)
@@ -257,7 +269,7 @@ struct TilesGameView: View {
         VStack(spacing: profile.isWide ? 10 : 7) {
             portraitTopBar(profile: profile)
 
-            activeStatusBanners
+            activeStatusBanners(profile: profile)
 
             // Center: Full-Width Crisp Square 15×15 Bonus Board hugged tightly by Parlor Felt Rim
             boardStage(profile: profile)
@@ -337,6 +349,7 @@ struct TilesGameView: View {
                 TableSeatPod(
                     name: displayName(for: opp),
                     videoState: presence.videoState(for: opp, isActiveTurn: isTurn),
+                    seatID: opp,
                     stat: "\(score) pts",
                     isActiveTurn: isTurn,
                     compact: compact,
@@ -347,35 +360,25 @@ struct TilesGameView: View {
     }
 
     private func selfScorePill(compact: Bool) -> some View {
-        // Quiet borderless score readout (distinct from tappable 2x Zoom / Look Up buttons below)
-        HStack(spacing: 5) {
-            Circle()
-                .fill(isMyTurn ? HousePalette.brass : HousePalette.textMuted.opacity(0.45))
-                .frame(width: 7, height: 7)
-            Text("You: \(myScore)\(compact ? "" : " pts")")
-                .font(.system(size: compact ? 13 : 14, weight: .bold).monospacedDigit())
-                .foregroundStyle(isMyTurn ? HousePalette.brass : HousePalette.textPrimary)
-                .lineLimit(1)
-                .fixedSize()
-        }
-        .padding(.horizontal, 4)
-        .padding(.vertical, 3)
+        // Clean plain borderless score readout (zero overloaded dot, never looks like a button)
+        Text("You: \(myScore)")
+            .font(.system(size: compact ? 13 : 14, weight: .bold).monospacedDigit())
+            .foregroundStyle(HousePalette.textPrimary)
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, 4)
+            .padding(.vertical, 3)
     }
 
     private func bagCountPill(compact: Bool) -> some View {
-        // Quiet borderless bag counter
-        HStack(spacing: 4) {
-            Image(systemName: "bag.fill")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(HousePalette.brass.opacity(0.85))
-            Text("\(state.bagCount) in bag")
-                .font(.system(size: compact ? 12 : 13, weight: .semibold).monospacedDigit())
-                .foregroundStyle(HousePalette.textSecondary)
-                .lineLimit(1)
-                .fixedSize()
-        }
-        .padding(.horizontal, 4)
-        .padding(.vertical, 3)
+        // Clean plain borderless bag counter
+        Text("\(state.bagCount) in bag")
+            .font(.system(size: compact ? 12 : 13, weight: .semibold).monospacedDigit())
+            .foregroundStyle(HousePalette.textSecondary)
+            .lineLimit(1)
+            .fixedSize()
+            .padding(.horizontal, 4)
+            .padding(.vertical, 3)
     }
 
     private func zoomTogglePill(expand: Bool) -> some View {
@@ -393,7 +396,7 @@ struct TilesGameView: View {
             HStack(spacing: 4) {
                 Image(systemName: isZoomedIn ? "minus.magnifyingglass" : "plus.magnifyingglass")
                     .font(.system(size: 11, weight: .bold))
-                Text(isZoomedIn ? "Fit" : "2× Zoom")
+                Text(isZoomedIn ? "Reset Zoom" : "Zoom In")
                     .font(.caption.weight(.semibold))
                     .lineLimit(1)
             }
@@ -438,21 +441,22 @@ struct TilesGameView: View {
             )
         }
         .buttonStyle(.plain)
+        .opacity(state.legal.canLookupWord ? 1.0 : 0.42)
         .disabled(!state.legal.canLookupWord)
     }
 
     // MARK: - Contextual Banners (Pending Challenge, Dictionary Check, Last Play)
 
     @ViewBuilder
-    private var activeStatusBanners: some View {
+    private func activeStatusBanners(profile: TableLayoutProfile) -> some View {
         if let pending = state.pendingChallenge,
            state.legal.canAccept || state.legal.canChallenge
         {
-            pendingChallengeBanner(pending)
+            pendingChallengeBanner(pending, profile: profile)
         }
 
         if let check = state.lastDictionaryCheck {
-            dictionaryCheckBanner(check)
+            dictionaryCheckBanner(check, bordered: false)
         } else if let lookup = state.lastChallengeLookup,
                   state.pendingChallenge == nil,
                   !isFinished
@@ -461,7 +465,7 @@ struct TilesGameView: View {
         }
     }
 
-    private func dictionaryCheckBanner(_ check: TilesDictionaryCheckWire) -> some View {
+    private func dictionaryCheckBanner(_ check: TilesDictionaryCheckWire, bordered: Bool = true) -> some View {
         HStack(spacing: 7) {
             Image(systemName: check.valid ? "checkmark.circle.fill" : "xmark.circle.fill")
                 .font(.subheadline.weight(.bold))
@@ -479,16 +483,18 @@ struct TilesGameView: View {
                 .font(.caption2.weight(.medium))
                 .foregroundStyle(HousePalette.textMuted)
         }
-        .padding(.horizontal, 11)
-        .padding(.vertical, 6)
+        .padding(.horizontal, bordered ? 11 : 4)
+        .padding(.vertical, bordered ? 6 : 2)
         .background(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(HousePalette.well.opacity(0.86))
+                .fill(bordered ? HousePalette.well.opacity(0.86) : Color.clear)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .strokeBorder(
-                    (check.valid ? HousePalette.liveEmerald : HousePalette.alertCoral).opacity(0.45),
+                    bordered
+                        ? (check.valid ? HousePalette.liveEmerald : HousePalette.alertCoral).opacity(0.45)
+                        : Color.clear,
                     lineWidth: 1
                 )
         )
@@ -506,32 +512,82 @@ struct TilesGameView: View {
             return "\(displayName(for: lookup.playedBy)): \(wordsSummary) (+\(lookup.totalPoints)\(bingo))"
         }()
 
-        return HStack(spacing: 6) {
-            Image(systemName: invalid ? "arrow.uturn.backward.circle.fill" : "checkmark.seal.fill")
-                .font(.caption.weight(.bold))
-                .foregroundStyle(invalid ? HousePalette.alertCoral : HousePalette.brass)
-            Text(label)
-                .font(.caption.weight(.medium))
-                .foregroundStyle(invalid ? HousePalette.textPrimary : HousePalette.textSecondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.80)
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 5)
-        .background(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(invalid ? HousePalette.backBurgundy.opacity(0.75) : HousePalette.well.opacity(0.72))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .strokeBorder(invalid ? HousePalette.alertCoral.opacity(0.45) : HousePalette.hairline, lineWidth: 1)
-        )
+        // Clean borderless tabletop log typography (zero capsule, border, or badge icon)
+        return Text(label)
+            .font(.caption.weight(invalid ? .semibold : .medium))
+            .foregroundStyle(invalid ? HousePalette.alertCoral : HousePalette.textSecondary)
+            .lineLimit(1)
+            .minimumScaleFactor(0.82)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 4)
+            .padding(.vertical, 1)
     }
 
-    private func pendingChallengeBanner(_ pending: TilesPendingChallengeWire) -> some View {
+    private func pendingChallengeBanner(
+        _ pending: TilesPendingChallengeWire,
+        profile: TableLayoutProfile
+    ) -> some View {
         let wordsText = pending.words.map(\.word).joined(separator: ", ")
         let challengeTitle = state.rules.freeChallenges ? "Challenge (Free)" : "Challenge"
+        let primaryWord = pending.words.first?.word ?? ""
+
+        let challengeButton = Group {
+            if state.legal.canChallenge {
+                Button {
+                    HouseHaptics.warning()
+                    onAction(["action": "challenge"])
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "hand.raised.fill")
+                            .font(.caption.weight(.bold))
+                        Text(challengeTitle)
+                            .font(profile.isCompact ? .caption.weight(.bold) : .subheadline.weight(.semibold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .frame(minHeight: 40)
+                    .padding(.horizontal, 8)
+                }
+                .buttonStyle(TilesSecondaryButtonStyle())
+            }
+        }
+
+        let lookupButton = Group {
+            if state.legal.canLookupWord {
+                Button {
+                    HouseHaptics.light()
+                    lookupInput = primaryWord
+                    showLookupSheet = true
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.caption.weight(.bold))
+                        Text("Look Up")
+                            .font(profile.isCompact ? .caption.weight(.bold) : .subheadline.weight(.semibold))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(HousePalette.brass)
+                    .frame(minWidth: profile.isCompact ? 76 : 88)
+                    .frame(minHeight: 40)
+                    .padding(.horizontal, 10)
+                }
+                .buttonStyle(TilesSecondaryButtonStyle())
+                .accessibilityLabel(primaryWord.isEmpty ? "Look up word in shared dictionary" : "Look up \(primaryWord) in shared dictionary")
+            }
+        }
+
+        let acceptButton = Group {
+            if state.legal.canAccept {
+                Button {
+                    HouseHaptics.success()
+                    onAction(["action": "accept"])
+                } label: {
+                    Text("Accept")
+                }
+                .buttonStyle(CompactBrassButtonStyle())
+            }
+        }
 
         return VStack(spacing: 8) {
             HStack(spacing: 8) {
@@ -545,28 +601,21 @@ struct TilesGameView: View {
                 Spacer(minLength: 0)
             }
 
-            HStack(spacing: 8) {
-                if state.legal.canChallenge {
-                    Button {
-                        HouseHaptics.warning()
-                        onAction(["action": "challenge"])
-                    } label: {
-                        Text(challengeTitle)
-                            .font(.subheadline.weight(.semibold))
-                            .frame(maxWidth: .infinity)
-                            .frame(minHeight: 40)
+            if profile.isLandscape {
+                VStack(spacing: 8) {
+                    if state.legal.canChallenge || state.legal.canLookupWord {
+                        HStack(spacing: 8) {
+                            challengeButton
+                            lookupButton
+                        }
                     }
-                    .buttonStyle(FeltRaisedButtonStyle())
+                    acceptButton
                 }
-
-                if state.legal.canAccept {
-                    Button {
-                        HouseHaptics.success()
-                        onAction(["action": "accept"])
-                    } label: {
-                        Text("Accept")
-                    }
-                    .buttonStyle(CompactBrassButtonStyle())
+            } else {
+                HStack(spacing: 6) {
+                    challengeButton
+                    lookupButton
+                    acceptButton
                 }
             }
         }
@@ -758,8 +807,8 @@ struct TilesGameView: View {
 
     @ViewBuilder
     private func rackStatusHeader(compact: Bool) -> some View {
-        HStack(spacing: 8) {
-            if isExchangeMode {
+        if isExchangeMode {
+            HStack(spacing: 8) {
                 HStack(spacing: 5) {
                     Image(systemName: "arrow.triangle.2.circlepath")
                         .font(.system(size: 10.5, weight: .bold))
@@ -775,41 +824,39 @@ struct TilesGameView: View {
                 .overlay(Capsule().strokeBorder(HousePalette.brass.opacity(0.45), lineWidth: 1))
 
                 Spacer(minLength: 0)
-            } else {
-                // Quiet seat turn badge
-                HStack(spacing: 5) {
-                    Circle()
-                        .fill(isMyTurn ? HousePalette.brass : HousePalette.textMuted.opacity(0.45))
-                        .frame(width: 6.5, height: 6.5)
-                    Text(
-                        isMyTurn
-                            ? "Your Turn"
-                            : "\(displayName(for: state.currentTurn ?? "Opponent"))’s Turn"
-                    )
-                    .font(.system(size: compact ? 11.5 : 12.5, weight: .bold))
-                    .foregroundStyle(isMyTurn ? HousePalette.brass : HousePalette.textSecondary)
-                    .lineLimit(1)
-                }
+            }
+            .padding(.horizontal, 2)
+        } else {
+            let turnTag: SeatCallout = isMyTurn
+                ? .cue("Your Turn")
+                : .subtle("\(displayName(for: state.currentTurn ?? "Opponent"))’s Turn")
+            let showTileCue = selectedRackTileID != nil && isMyTurn
+            let trailing: String? = {
+                if showTileCue { return nil }
+                if !stagedPlacements.isEmpty { return "\(stagedPlacements.count) staged" }
+                return nil
+            }()
 
-                Spacer(minLength: 4)
+            HStack(spacing: 8) {
+                SelfSeatAnchorRow(
+                    label: "You",
+                    roleTag: turnTag,
+                    trailingText: trailing,
+                    compact: compact,
+                    showSelfPreview: !presence.isSolo
+                )
 
-                // Tiny quiet 2–3 word cue ONLY when a rack tile is actively lifted
-                if selectedRackTileID != nil && isMyTurn {
+                // Quiet flat brass cue ONLY when a rack tile is actively lifted
+                if showTileCue {
                     Text(isCenterStarUncovered ? "Place on ★" : "Tap a square")
                         .font(.system(size: compact ? 11 : 12, weight: .semibold))
                         .foregroundStyle(HousePalette.brass)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 2.5)
-                        .background(HousePalette.brassSoft, in: Capsule())
-                        .overlay(Capsule().strokeBorder(HousePalette.brass.opacity(0.42), lineWidth: 0.9))
-                } else if !stagedPlacements.isEmpty {
-                    Text("\(stagedPlacements.count) staged")
-                        .font(.system(size: compact ? 11 : 12, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(HousePalette.textSecondary)
+                        .lineLimit(1)
+                        .fixedSize()
                 }
             }
+            .padding(.horizontal, 2)
         }
-        .padding(.horizontal, 2)
     }
 
     private func woodenRackRail(maxTileWidth: CGFloat, height: CGFloat, gap: CGFloat) -> some View {
@@ -938,7 +985,7 @@ struct TilesGameView: View {
                     .frame(minHeight: 44)
                     .padding(.horizontal, 10)
                 }
-                .buttonStyle(FeltRaisedButtonStyle())
+                .buttonStyle(TilesSecondaryButtonStyle())
 
                 Button {
                     shuffleAvailableRack()
@@ -954,7 +1001,7 @@ struct TilesGameView: View {
                     .frame(minHeight: 44)
                     .padding(.horizontal, profile.isWide ? 10 : 8)
                 }
-                .buttonStyle(FeltRaisedButtonStyle())
+                .buttonStyle(TilesSecondaryButtonStyle())
                 .disabled(availableRackTiles.count < 2)
                 .accessibilityLabel("Shuffle rack")
 
@@ -967,7 +1014,7 @@ struct TilesGameView: View {
                     }
                 }
                 .buttonStyle(CompactBrassButtonStyle())
-                .disabled(!state.legal.canPlayTiles)
+                .disabled(stagedPlacements.isEmpty || !state.legal.canPlayTiles)
             }
         } else {
             HStack(spacing: 8) {
@@ -982,7 +1029,7 @@ struct TilesGameView: View {
                     .frame(maxWidth: .infinity)
                     .frame(minHeight: 44)
                 }
-                .buttonStyle(FeltRaisedButtonStyle())
+                .buttonStyle(TilesSecondaryButtonStyle())
                 .disabled(availableRackTiles.count < 2)
 
                 if state.legal.canExchange {
@@ -1000,13 +1047,13 @@ struct TilesGameView: View {
                         .frame(maxWidth: .infinity)
                         .frame(minHeight: 44)
                     }
-                    .buttonStyle(FeltRaisedButtonStyle())
+                    .buttonStyle(TilesSecondaryButtonStyle())
                 }
 
                 if state.legal.canPass {
                     Button {
-                        HouseHaptics.medium()
-                        onAction(["action": "pass"])
+                        HouseHaptics.light()
+                        showPassConfirm = true
                     } label: {
                         HStack(spacing: 5) {
                             Image(systemName: "forward.end.fill")
@@ -1016,7 +1063,7 @@ struct TilesGameView: View {
                         .frame(maxWidth: .infinity)
                         .frame(minHeight: 44)
                     }
-                    .buttonStyle(FeltRaisedButtonStyle())
+                    .buttonStyle(TilesSecondaryButtonStyle())
                 }
             }
         }
@@ -1028,7 +1075,7 @@ struct TilesGameView: View {
             exchangeActionRow
         } else {
             VStack(spacing: 8) {
-                // Primary Action: Play Word
+                // Primary Action: Play Word (brushed-brass when tiles staged, recessed flat well when 0 staged)
                 Button {
                     submitStagedWord()
                 } label: {
@@ -1055,7 +1102,7 @@ struct TilesGameView: View {
                         .frame(maxWidth: .infinity)
                         .frame(minHeight: 40)
                     }
-                    .buttonStyle(FeltRaisedButtonStyle())
+                    .buttonStyle(TilesSecondaryButtonStyle())
                     .disabled(stagedPlacements.isEmpty)
 
                     Button {
@@ -1069,7 +1116,7 @@ struct TilesGameView: View {
                         .frame(maxWidth: .infinity)
                         .frame(minHeight: 40)
                     }
-                    .buttonStyle(FeltRaisedButtonStyle())
+                    .buttonStyle(TilesSecondaryButtonStyle())
                     .disabled(availableRackTiles.count < 2)
                 }
 
@@ -1092,13 +1139,13 @@ struct TilesGameView: View {
                                 .frame(maxWidth: .infinity)
                                 .frame(minHeight: 40)
                             }
-                            .buttonStyle(FeltRaisedButtonStyle())
+                            .buttonStyle(TilesSecondaryButtonStyle())
                         }
 
                         if state.legal.canPass {
                             Button {
-                                HouseHaptics.medium()
-                                onAction(["action": "pass"])
+                                HouseHaptics.light()
+                                showPassConfirm = true
                             } label: {
                                 HStack(spacing: 5) {
                                     Image(systemName: "forward.end.fill")
@@ -1108,7 +1155,7 @@ struct TilesGameView: View {
                                 .frame(maxWidth: .infinity)
                                 .frame(minHeight: 40)
                             }
-                            .buttonStyle(FeltRaisedButtonStyle())
+                            .buttonStyle(TilesSecondaryButtonStyle())
                         }
                     }
                 }
@@ -1128,7 +1175,7 @@ struct TilesGameView: View {
                     .frame(maxWidth: .infinity)
                     .frame(minHeight: 44)
             }
-            .buttonStyle(FeltRaisedButtonStyle())
+            .buttonStyle(TilesSecondaryButtonStyle())
 
             Button {
                 guard !selectedExchangeIDs.isEmpty else { return }
@@ -1522,19 +1569,17 @@ private struct TilesBoardSquareView: View {
             Text(letter)
                 .font(.system(size: max(9, cellSize * 0.54), weight: .bold, design: .serif))
                 .foregroundStyle(letterColor)
-                .offset(x: isBlank ? 0 : -cellSize * 0.06, y: isBlank ? 0 : -cellSize * 0.04)
+                .offset(x: -cellSize * 0.06, y: -cellSize * 0.04)
 
-            if !isBlank {
-                VStack {
+            VStack {
+                Spacer(minLength: 0)
+                HStack {
                     Spacer(minLength: 0)
-                    HStack {
-                        Spacer(minLength: 0)
-                        Text("\(points)")
-                            .font(.system(size: max(5.2, cellSize * 0.24), weight: .bold).monospacedDigit())
-                            .foregroundStyle(HousePalette.cardInk.opacity(0.76))
-                            .padding(.trailing, max(1, cellSize * 0.07))
-                            .padding(.bottom, max(0.5, cellSize * 0.04))
-                    }
+                    Text("\(isBlank ? 0 : points)")
+                        .font(.system(size: max(5.2, cellSize * 0.24), weight: .bold).monospacedDigit())
+                        .foregroundStyle(isBlank ? letterColor.opacity(0.85) : HousePalette.cardInk.opacity(0.76))
+                        .padding(.trailing, max(1, cellSize * 0.07))
+                        .padding(.bottom, max(0.5, cellSize * 0.04))
                 }
             }
 
@@ -1587,11 +1632,24 @@ private struct TilesRackTileFace: View {
             } else {
                 VStack(spacing: 1) {
                     Image(systemName: "star.fill")
-                        .font(.system(size: width * 0.30, weight: .bold))
+                        .font(.system(size: width * 0.28, weight: .bold))
                         .foregroundStyle(Color(red: 158.0 / 255.0, green: 98.0 / 255.0, blue: 16.0 / 255.0))
                     Text("ANY")
                         .font(.system(size: max(7.5, width * 0.16), weight: .heavy))
                         .foregroundStyle(Color(red: 158.0 / 255.0, green: 98.0 / 255.0, blue: 16.0 / 255.0))
+                }
+                .offset(x: -width * 0.05, y: -height * 0.04)
+
+                VStack {
+                    Spacer(minLength: 0)
+                    HStack {
+                        Spacer(minLength: 0)
+                        Text("0")
+                            .font(.system(size: max(9, width * 0.23), weight: .bold).monospacedDigit())
+                            .foregroundStyle(Color(red: 158.0 / 255.0, green: 98.0 / 255.0, blue: 16.0 / 255.0).opacity(0.85))
+                            .padding(.trailing, 4)
+                            .padding(.bottom, 2.5)
+                    }
                 }
             }
 
@@ -1617,23 +1675,50 @@ private struct CompactBrassButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .font(.system(.subheadline, design: .default, weight: .bold))
-            .foregroundStyle(isEnabled ? HousePalette.brassInk : HousePalette.disabledInk)
+            .foregroundStyle(isEnabled ? HousePalette.brassInk : HousePalette.textMuted)
             .frame(maxWidth: .infinity)
             .frame(minHeight: 44)
             .padding(.horizontal, 14)
             .background(
                 RoundedRectangle(cornerRadius: HousePalette.innerRadius, style: .continuous)
-                    .fill(isEnabled ? HousePalette.brass : HousePalette.disabledSurface)
+                    .fill(isEnabled ? HousePalette.brass : HousePalette.well.opacity(0.60))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: HousePalette.innerRadius, style: .continuous)
                     .strokeBorder(
-                        isEnabled ? Color.white.opacity(0.28) : HousePalette.hairlineStrong,
+                        isEnabled ? Color.white.opacity(0.28) : HousePalette.hairline,
                         lineWidth: 1
                     )
             )
+            .opacity(isEnabled ? (configuration.isPressed ? 0.92 : 1.0) : 0.42)
             .scaleEffect(configuration.isPressed && isEnabled ? 0.98 : 1.0)
-            .opacity(configuration.isPressed && isEnabled ? 0.92 : 1.0)
             .animation(.spring(response: 0.22, dampingFraction: 0.78), value: configuration.isPressed)
+    }
+}
+
+private struct TilesSecondaryButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(isEnabled ? HousePalette.textPrimary : HousePalette.textMuted)
+            .background(
+                RoundedRectangle(cornerRadius: HousePalette.innerRadius, style: .continuous)
+                    .fill(
+                        isEnabled
+                            ? (configuration.isPressed ? HousePalette.raisedPressed : HousePalette.raised)
+                            : HousePalette.well.opacity(0.55)
+                    )
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: HousePalette.innerRadius, style: .continuous)
+                    .strokeBorder(
+                        isEnabled ? HousePalette.hairlineStrong : HousePalette.hairline,
+                        lineWidth: 1
+                    )
+            )
+            .opacity(isEnabled ? 1.0 : 0.42)
+            .scaleEffect(configuration.isPressed && isEnabled ? 0.985 : 1.0)
+            .animation(.spring(response: 0.22, dampingFraction: 0.8), value: configuration.isPressed)
     }
 }

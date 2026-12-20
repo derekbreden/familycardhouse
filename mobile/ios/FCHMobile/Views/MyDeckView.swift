@@ -27,17 +27,30 @@ struct MyDeckView: View {
 
                 ScrollView(showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 24) {
-                        if !isPresentedAsSheet {
+                        HStack(alignment: .firstTextBaseline) {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text("My Deck")
-                                    .font(.system(size: 32, weight: .bold, design: .serif))
+                                    .font(.system(size: 30, weight: .bold, design: .serif))
                                     .foregroundStyle(HousePalette.textPrimary)
-                                Text("Your cards, your way — at every table.")
+                                Text("Your cards and camera — carried to every table.")
                                     .font(.subheadline)
                                     .foregroundStyle(HousePalette.textSecondary)
                             }
-                            .padding(.top, 10)
+                            Spacer(minLength: 12)
+                            Button {
+                                HouseHaptics.light()
+                                dismiss()
+                            } label: {
+                                Text("Done")
+                                    .font(.subheadline.weight(.bold))
+                                    .foregroundStyle(HousePalette.brassInk)
+                                    .padding(.horizontal, 16)
+                                    .frame(minHeight: 36)
+                                    .background(HousePalette.brass, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
                         }
+                        .padding(.top, 10)
 
                         liveDeckStage
                         cardFeelSection
@@ -56,21 +69,9 @@ struct MyDeckView: View {
                     .frame(maxWidth: .infinity)
                 }
             }
-            .navigationTitle(isPresentedAsSheet ? "My Deck" : "")
-            #if canImport(UIKit)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
             #if os(iOS)
-            .toolbar(isPresentedAsSheet ? .visible : .hidden, for: .navigationBar)
+            .toolbar(.hidden, for: .navigationBar)
             #endif
-            .toolbar {
-                if isPresentedAsSheet {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Done") { dismiss() }
-                            .foregroundStyle(HousePalette.brass)
-                    }
-                }
-            }
         }
     }
 
@@ -223,7 +224,7 @@ struct MyDeckView: View {
                     Spacer()
                     menuPickerPill(
                         selectedTitle: session.personalPrefs.videoLayout.label,
-                        options: VideoLayoutPref.allCases,
+                        options: VideoLayoutPref.mobileCases,
                         title: \.label,
                         onSelect: { option in
                             HouseHaptics.selection()

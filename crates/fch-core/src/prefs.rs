@@ -36,6 +36,7 @@ pub enum IndexSize {
 #[serde(rename_all = "snake_case")]
 pub enum VideoLayoutPref {
     #[default]
+    AroundTable,
     TopStrip,
     SideDock,
     FloatingTiles,
@@ -65,7 +66,7 @@ impl Default for PersonalPrefs {
             card_sort: CardSortPref::TrumpFirst,
             index_size: IndexSize::Large,
             high_contrast: false,
-            video_layout: VideoLayoutPref::TopStrip,
+            video_layout: VideoLayoutPref::AroundTable,
             auto_join_audio: true,
             auto_join_camera: true,
             prefer_low_bandwidth: false,

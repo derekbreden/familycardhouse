@@ -13,12 +13,13 @@ struct WelcomeHomeView: View {
     }
 
     var body: some View {
-        ZStack {
-            FeltBackgroundView()
+        GeometryReader { geo in
+            let isLandscapePad = geo.size.width >= 900 && geo.size.width > geo.size.height
+            ZStack {
+                FeltBackgroundView()
 
-            ScrollView(showsIndicators: false) {
-                VStack(spacing: 20) {
-                    // Top bar with single clean My Deck capsule pill
+                VStack(spacing: 0) {
+                    // Calm top-right My Deck entry
                     HStack {
                         Spacer()
                         Button {
@@ -39,99 +40,63 @@ struct WelcomeHomeView: View {
                         .buttonStyle(.plain)
                         .accessibilityLabel("My Deck preferences")
                     }
-                    .padding(.top, 8)
+                    .padding(.horizontal, isLandscapePad ? 28 : 22)
+                    .padding(.top, 10)
 
-                    // Returning-guest live house promotion (ONLY for real saved family houses!)
-                    if let house = primarySavedHouse {
-                        returningHouseCard(house)
-                    }
-
-                    // Editorial wordmark + clear 2-line architectural promise
-                    VStack(spacing: 7) {
-                        Text("Family Card House")
-                            .font(.system(size: 32, weight: .bold, design: .serif))
-                            .foregroundStyle(HousePalette.textPrimary)
-                            .multilineTextAlignment(.center)
-
-                        Text("A family Mac or Windows computer hosts the table.\nEvery phone and iPad joins free.")
-                            .font(.body)
-                            .foregroundStyle(HousePalette.textSecondary)
-                            .multilineTextAlignment(.center)
-                    }
-
-                    // Locked programmatic Direct Living-Room Circuit illustration (tappable for host setup guide)
-                    Button {
-                        HouseHaptics.light()
-                        showHostGuideSheet = true
-                    } label: {
-                        DirectCircuitMetaphorView()
-                            .padding(.vertical, 6)
-                    }
-                    .buttonStyle(.plain)
-
-                    // Two unmistakable primary doors
-                    VStack(spacing: 12) {
-                        Button {
-                            HouseHaptics.medium()
-                            session.openGameShelf()
-                        } label: {
-                            HStack(spacing: 8) {
-                                Image(systemName: "suit.spade.fill")
-                                Text("Play Solo · All 6 Games")
+                    if isLandscapePad {
+                        // Balanced two-column iPad Landscape composition
+                        Spacer(minLength: 16)
+                        HStack(alignment: .center, spacing: 56) {
+                            VStack(spacing: 18) {
+                                brandHeader
+                                Button {
+                                    HouseHaptics.light()
+                                    showHostGuideSheet = true
+                                } label: {
+                                    DirectCircuitMetaphorView()
+                                        .padding(.vertical, 6)
+                                }
+                                .buttonStyle(.plain)
                             }
+                            .frame(maxWidth: 460)
+
+                            VStack(spacing: 16) {
+                                if let house = primarySavedHouse {
+                                    returningHouseCard(house)
+                                }
+                                primaryDoors
+                                hostGuidePill
+                            }
+                            .frame(maxWidth: 400)
                         }
-                        .buttonStyle(BrassPrimaryButtonStyle())
-
-                        Button {
-                            HouseHaptics.light()
-                            session.openJoinTable()
-                        } label: {
-                            HStack(spacing: 9) {
-                                Image(systemName: "person.2.fill")
-                                    .foregroundStyle(HousePalette.brass)
-                                Text("Join a Family Table")
-                                    .font(.body.weight(.semibold))
-                                    .foregroundStyle(HousePalette.textPrimary)
+                        .padding(.horizontal, 48)
+                        Spacer(minLength: 24)
+                    } else {
+                        ScrollView(showsIndicators: false) {
+                            VStack(spacing: 22) {
+                                if let house = primarySavedHouse {
+                                    returningHouseCard(house)
+                                }
+                                brandHeader
+                                Button {
+                                    HouseHaptics.light()
+                                    showHostGuideSheet = true
+                                } label: {
+                                    DirectCircuitMetaphorView()
+                                        .padding(.vertical, 6)
+                                }
+                                .buttonStyle(.plain)
+                                primaryDoors
+                                hostGuidePill
+                                Spacer(minLength: 24)
                             }
+                            .padding(.top, 10)
+                            .padding(.horizontal, 22)
+                            .frame(maxWidth: 480)
                             .frame(maxWidth: .infinity)
-                            .frame(height: 52)
                         }
-                        .buttonStyle(FeltRaisedButtonStyle())
                     }
-
-                    VStack(spacing: 10) {
-                        Text("Play all 6 games offline anytime — no computer needed for solo play.")
-                            .font(.footnote.weight(.medium))
-                            .foregroundStyle(HousePalette.textMuted)
-                            .multilineTextAlignment(.center)
-
-                        Button {
-                            HouseHaptics.light()
-                            showHostGuideSheet = true
-                        } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: "desktopcomputer")
-                                    .font(.caption.weight(.semibold))
-                                Text("How to host a family table on Mac or Windows")
-                                    .font(.footnote.weight(.semibold))
-                                Image(systemName: "chevron.right")
-                                    .font(.caption2.weight(.bold))
-                            }
-                            .foregroundStyle(HousePalette.brass)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 8)
-                            .background(HousePalette.well.opacity(0.60), in: Capsule())
-                            .overlay(Capsule().strokeBorder(HousePalette.brass.opacity(0.32), lineWidth: 1))
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    .padding(.top, 2)
-
-                    Spacer(minLength: 24)
                 }
-                .padding(.horizontal, 22)
-                .frame(maxWidth: 480)
-                .frame(maxWidth: .infinity)
             }
         }
         #if os(iOS)
@@ -145,6 +110,74 @@ struct WelcomeHomeView: View {
                 .preferredColorScheme(.dark)
                 .tint(HousePalette.brass)
         }
+    }
+
+    private var brandHeader: some View {
+        VStack(spacing: 7) {
+            Text("Family Card House")
+                .font(.system(size: 32, weight: .bold, design: .serif))
+                .foregroundStyle(HousePalette.textPrimary)
+                .multilineTextAlignment(.center)
+
+            Text("A family Mac or Windows computer hosts the table.\nEvery phone and iPad joins free.")
+                .font(.body)
+                .foregroundStyle(HousePalette.textSecondary)
+                .multilineTextAlignment(.center)
+        }
+    }
+
+    private var primaryDoors: some View {
+        VStack(spacing: 12) {
+            Button {
+                HouseHaptics.medium()
+                session.openGameShelf()
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "suit.spade.fill")
+                    Text("Play Solo · All 6 Games")
+                }
+            }
+            .buttonStyle(BrassPrimaryButtonStyle())
+
+            Button {
+                HouseHaptics.light()
+                session.openJoinTable()
+            } label: {
+                HStack(spacing: 9) {
+                    Image(systemName: "person.2.fill")
+                        .foregroundStyle(HousePalette.brass)
+                    Text("Join a Family Table")
+                        .font(.body.weight(.semibold))
+                        .foregroundStyle(HousePalette.textPrimary)
+                }
+                .frame(maxWidth: .infinity)
+                .frame(height: 52)
+            }
+            .buttonStyle(FeltRaisedButtonStyle())
+        }
+    }
+
+    private var hostGuidePill: some View {
+        Button {
+            HouseHaptics.light()
+            showHostGuideSheet = true
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "desktopcomputer")
+                    .font(.caption.weight(.semibold))
+                Text("How to host a family table on Mac or Windows")
+                    .font(.footnote.weight(.semibold))
+                Image(systemName: "chevron.right")
+                    .font(.caption2.weight(.bold))
+            }
+            .foregroundStyle(HousePalette.brass)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 8)
+            .background(HousePalette.well.opacity(0.60), in: Capsule())
+            .overlay(Capsule().strokeBorder(HousePalette.brass.opacity(0.32), lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+        .padding(.top, 2)
     }
 
     private func returningHouseCard(_ house: HouseBookmark) -> some View {
@@ -215,7 +248,7 @@ struct WelcomeHomeView: View {
             }
             return "Open now · Ready to sit down"
         case .offline:
-            return "Host laptop is closed"
+            return "Host computer is closed"
         }
     }
 }
@@ -254,7 +287,7 @@ private struct HostTableGuideSheet: View {
                             body: "Tap Admit on the computer when family members knock, and play all six games together with built-in family video."
                         )
 
-                        Text("No computer nearby right now? Tap Play Solo on the home screen to play all six games offline against computer tablemates.")
+                        Text("No computer nearby right now? Pick any of the six games from Play Solo to deal offline.")
                             .font(.footnote.weight(.medium))
                             .foregroundStyle(HousePalette.textMuted)
                             .padding(.top, 4)

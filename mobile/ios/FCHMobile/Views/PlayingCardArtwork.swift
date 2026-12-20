@@ -13,6 +13,7 @@ struct PlayingCardView: View {
     var isDimmed: Bool = false
     var isSelected: Bool = false
     var isWinnerHighlighted: Bool = false
+    var idlePlayableLift: CGFloat = -5
     var action: (() -> Void)?
 
     enum CardSize {
@@ -145,7 +146,7 @@ struct PlayingCardView: View {
             x: 0,
             y: isSelected ? 8 : 4
         )
-        .offset(y: isSelected ? -16 : (isDimmed ? 11 : (isPlayable ? -5 : 0)))
+        .offset(y: isSelected ? -16 : (isDimmed ? 11 : (isPlayable ? idlePlayableLift : 0)))
     }
 
     private var borderColor: Color {
@@ -176,16 +177,16 @@ struct PlayingCardView: View {
             switch card {
             case .highJoker:
                 Image(systemName: "star.fill")
-                    .font(.system(size: rankFont * 0.78, weight: .bold))
+                    .font(.system(size: rankFont * 0.72, weight: .bold))
                 Text("HI")
-                    .font(.system(size: max(7, rankFont * 0.54), weight: .heavy, design: .serif))
-                    .tracking(-0.4)
+                    .font(.system(size: max(7.5, rankFont * 0.56), weight: .black, design: .serif))
+                    .tracking(-0.3)
             case .lowJoker:
                 Image(systemName: "star")
-                    .font(.system(size: rankFont * 0.78, weight: .bold))
+                    .font(.system(size: rankFont * 0.72, weight: .bold))
                 Text("LO")
-                    .font(.system(size: max(7, rankFont * 0.54), weight: .heavy, design: .serif))
-                    .tracking(-0.4)
+                    .font(.system(size: max(7.5, rankFont * 0.56), weight: .black, design: .serif))
+                    .tracking(-0.3)
             case let .standard(suit, _):
                 Text(card.rankLabel)
                     .font(.system(size: rankFont, weight: .bold, design: .serif))
@@ -395,6 +396,18 @@ struct PlayingCardView: View {
                     ctx.stroke(star, with: .color(suitInk), lineWidth: 1.4)
                     let dot = CGRect(x: cx - rInner * 0.30, y: cy - rInner * 0.30, width: rInner * 0.60, height: rInner * 0.60)
                     ctx.fill(Path(ellipseIn: dot), with: .color(suitInk))
+                }
+            }
+            .padding(.bottom, size == .mini ? 0 : width * 0.14)
+
+            if size != .mini && size != .crest {
+                VStack {
+                    Spacer(minLength: 0)
+                    Text(isHigh ? "HI JOKER" : "LO JOKER")
+                        .font(.system(size: max(6.5, width * 0.105), weight: .black, design: .serif))
+                        .tracking(0.3)
+                        .foregroundStyle(suitInk)
+                        .padding(.bottom, max(2, width * 0.04))
                 }
             }
         }

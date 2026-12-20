@@ -271,10 +271,8 @@ struct JoinFamilyTableView: View {
                     session.joinFromInput()
                 } label: {
                     HStack(spacing: 8) {
-                        Text(parsedPreview != nil ? "Continue to Table" : "Paste a Link Above to Continue")
-                        if parsedPreview != nil {
-                            Image(systemName: "arrow.right")
-                        }
+                        Text("Continue")
+                        Image(systemName: "arrow.right")
                     }
                 }
                 .buttonStyle(BrassPrimaryButtonStyle())
@@ -305,7 +303,7 @@ struct JoinFamilyTableView: View {
                         Text("Checking the family table…")
                             .font(.system(size: 18, weight: .bold, design: .serif))
                             .foregroundStyle(HousePalette.textPrimary)
-                        Text("Connecting straight to your host’s laptop")
+                        Text("Connecting straight to your host’s computer")
                             .font(.footnote)
                             .foregroundStyle(HousePalette.textSecondary)
                     }
@@ -330,7 +328,7 @@ struct JoinFamilyTableView: View {
 
                 Text(
                     requiresHostAdmission
-                        ? "Choose the name shown on your chair. Your host will tap Admit on their laptop."
+                        ? "Choose the name shown on your chair. Your host will tap Admit on their computer."
                         : "Choose the name shown on your chair and sit right down."
                 )
                 .font(.subheadline)
@@ -363,16 +361,14 @@ struct JoinFamilyTableView: View {
                     )
                 }
 
+                preJoinMediaControls
+
                 let trimmedName = guestNameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
                 Button {
                     HouseHaptics.medium()
                     session.confirmDoorwayJoin(guestName: trimmedName)
                 } label: {
-                    Text(
-                        trimmedName.isEmpty
-                            ? "Enter Your Name Above to Join"
-                            : (requiresHostAdmission ? "Knock to Join" : "Sit Down at \(houseName)")
-                    )
+                    Text(requiresHostAdmission ? "Knock to Join" : "Sit Down")
                 }
                 .buttonStyle(BrassPrimaryButtonStyle())
                 .disabled(trimmedName.isEmpty)
@@ -396,7 +392,7 @@ struct JoinFamilyTableView: View {
                             .font(.system(size: 19, weight: .bold, design: .serif))
                             .foregroundStyle(HousePalette.textPrimary)
                     }
-                    Text("You knocked! As soon as the host taps Admit on their laptop, the table opens automatically.")
+                    Text("You knocked! As soon as the host taps Admit on their computer, the table opens automatically.")
                         .font(.subheadline)
                         .foregroundStyle(HousePalette.textSecondary)
 
@@ -446,6 +442,39 @@ struct JoinFamilyTableView: View {
         )
     }
 
+    private var preJoinMediaControls: some View {
+        let micOn = session.personalPrefs.autoJoinAudio
+        let camOn = session.personalPrefs.autoJoinCamera
+
+        return VStack(spacing: 10) {
+            Toggle(isOn: $session.personalPrefs.autoJoinAudio) {
+                Label("Join with Microphone", systemImage: micOn ? "mic.fill" : "mic.slash.fill")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(HousePalette.textPrimary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .toggleStyle(.switch)
+            .tint(HousePalette.liveEmerald)
+
+            Toggle(isOn: $session.personalPrefs.autoJoinCamera) {
+                Label("Join with Camera", systemImage: camOn ? "video.fill" : "video.slash.fill")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(HousePalette.textPrimary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .toggleStyle(.switch)
+            .tint(HousePalette.liveEmerald)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(HousePalette.baizeEdge.opacity(0.65), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(HousePalette.hairline, lineWidth: 1)
+        )
+    }
+
     // MARK: - Saved Family Tables (Returning Guests Only)
 
     private var savedHousesSection: some View {
@@ -469,7 +498,7 @@ struct JoinFamilyTableView: View {
                             Text(house.name)
                                 .font(.system(size: 16, weight: .bold, design: .serif))
                                 .foregroundStyle(HousePalette.textPrimary)
-                            Text(isOnline ? "Open now" : "Host laptop closed")
+                            Text(isOnline ? "Open now" : "Host computer closed")
                                 .font(.caption.weight(.medium))
                                 .foregroundStyle(isOnline ? HousePalette.liveEmerald : HousePalette.textMuted)
                         }
@@ -529,7 +558,7 @@ struct JoinFamilyTableView: View {
                 Text("Private to your family — no accounts needed")
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(HousePalette.textPrimary)
-                Text("Works over home Wi-Fi or across town when a host opens a table on Mac or Windows.")
+                Text("Works over home Wi-Fi or anywhere over the internet when a host opens a table on Mac or Windows.")
                     .font(.caption)
                     .foregroundStyle(HousePalette.textSecondary)
                     .fixedSize(horizontal: false, vertical: true)
