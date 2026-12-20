@@ -1,0 +1,170 @@
+{
+  "schema_version": 1,
+  "updated_at": "2026-12-20",
+  "product": {
+    "name": "Always-on house",
+    "billing_period": "P1M",
+    "base_territory": "USA",
+    "base_currency": "USD",
+    "base_monthly_price": "20.00",
+    "preserve_current_price_for_existing_subscribers": true,
+    "apple": {
+      "bundle_id": "com.familycardhouse.ios",
+      "product_id": "com.familycardhouse.ios.cloud_house.monthly",
+      "group_reference_name": "Always-on House",
+      "app_id_env": "ASC_APP_ID",
+      "default_app_id": "6849717246",
+      "default_subscription_id": "6849994479",
+      "default_subscription_group_id": "22732375",
+      "commission_track": "standard_30_to_15_year2"
+    },
+    "google": {
+      "package_name": "com.familycardhouse.android",
+      "product_id": "fch_cloud_house_monthly",
+      "base_plan_id": "monthly",
+      "commission_track": "google_play_15_day1"
+    },
+    "stripe": {
+      "base_currency": "USD",
+      "monthly_amount_cents": 2000
+    }
+  },
+  "strategy": {
+    "equalization_mode": "store_auto_equalize_from_base",
+    "notes": "Use Apple's 175-storefront and Google Play's regional FX/VAT equalization from $20.00 USD by default. Apply targeted territory availability holds or local price overrides below whenever a country law, filing requirement, or tax change makes a territory unsuitable or requires an explicit local price.",
+    "screenshot_pricing_policy": {
+      "default_non_us_mode": "omit_or_localize_from_live_snapshot",
+      "en-US": {
+        "territory": "USA",
+        "show_price": true,
+        "fallback_label": "$20 / month"
+      },
+      "en-CA": {
+        "territory": "CAN",
+        "show_price": true,
+        "fallback_label": "$25 / month"
+      },
+      "en-GB": {
+        "territory": "GBR",
+        "show_price": true,
+        "fallback_label": "£20 / month"
+      },
+      "en-AU": {
+        "territory": "AUS",
+        "show_price": true,
+        "fallback_label": "$30 / month"
+      },
+      "de-DE": {
+        "territory": "DEU",
+        "show_price": true,
+        "fallback_label": "€22 / month"
+      },
+      "fr-FR": {
+        "territory": "FRA",
+        "show_price": true,
+        "fallback_label": "€22 / month"
+      },
+      "ja": {
+        "territory": "JPN",
+        "show_price": true,
+        "fallback_label": "¥3,000 / month"
+      },
+      "global-fallback": {
+        "territory": "USA",
+        "show_price": false,
+        "fallback_label": null
+      }
+    }
+  },
+  "availability_holds": {
+    "CHN": {
+      "available": false,
+      "reason": "China Mainland requires ICP filing, Security Assessment, and AIGC Services Declaration (deadline Jan 31, 2027). Hold until explicitly pursued.",
+      "review_trigger": "Apple China Mainland compliance notice or decision to pursue ICP filing"
+    },
+    "RUS": {
+      "available": false,
+      "reason": "Payment rails suspended / sanctions risk.",
+      "review_trigger": "Storefront payment restoration"
+    },
+    "BLR": {
+      "available": false,
+      "reason": "Payment rails suspended / sanctions risk.",
+      "review_trigger": "Storefront payment restoration"
+    }
+  },
+  "compliance_watchpoints": [
+    {
+      "id": "eu-dsa-dma",
+      "territories": [
+        "AUT", "BEL", "BGR", "HRV", "CYP", "CZE", "DNK", "EST", "FIN",
+        "FRA", "DEU", "GRC", "HUN", "IRL", "ITA", "LVA", "LTU", "LUX",
+        "MLT", "NLD", "POL", "PRT", "ROU", "SVK", "SVN", "ESP", "SWE"
+      ],
+      "billing_mode": "native_store_iap_only",
+      "tax_display": "vat_inclusive",
+      "action_required_before_launch": "Complete Apple Digital Services Act (DSA) trader status declaration in App Store Connect > App Compliance before EU release. Stay on standard Apple IAP (no DMA external-link entitlement needed).",
+      "law_change_triggers": [
+        "EU Digital Services Act trader disclosure updates",
+        "EU Digital Markets Act / Core Technology Fee rule changes",
+        "Eurozone VAT rate changes"
+      ]
+    },
+    {
+      "id": "kr-rcn-billing",
+      "territories": ["KOR"],
+      "billing_mode": "native_store_iap_only",
+      "tax_display": "vat_inclusive",
+      "action_required_before_launch": "Keep standard Apple/Google IAP (no Korean alternative-billing entitlement needed). Check Korea RCN / Game Rating age-rating field in App Information if distributing games in Korea.",
+      "law_change_triggers": [
+        "Korea Telecommunications Business Act IAP updates",
+        "KRW VAT or GRAC rating rule updates"
+      ]
+    },
+    {
+      "id": "jp-msca-jct",
+      "territories": ["JPN"],
+      "billing_mode": "native_store_iap_only",
+      "tax_display": "tax_inclusive",
+      "action_required_before_launch": "Standard Apple/Google IAP with JCT included automatically by Apple/Google as Merchant of Record.",
+      "law_change_triggers": [
+        "Japan Mobile Software Competition Act (MSCA) rule updates",
+        "Japan Consumption Tax (JCT) rate changes"
+      ]
+    },
+    {
+      "id": "in-rbi-gst",
+      "territories": ["IND"],
+      "billing_mode": "native_store_iap_only",
+      "tax_display": "gst_inclusive",
+      "action_required_before_launch": "Verify INR equalized monthly price stays below RBI e-mandate auto-debit threshold (INR 15,000/tx; current equalized price is INR 1,999).",
+      "law_change_triggers": [
+        "RBI recurring e-mandate rule changes",
+        "India GST / OIDAR tax changes"
+      ]
+    },
+    {
+      "id": "vn-decree-147",
+      "territories": ["VNM"],
+      "billing_mode": "native_store_iap_only",
+      "tax_display": "vat_inclusive",
+      "action_required_before_launch": "Review Vietnam local game/tax requirements and Age Suitability URL in App Information before enabling Vietnam for paid distribution (or move VNM to availability_holds).",
+      "law_change_triggers": [
+        "Vietnam Decree 147 / G1-G4 game licensing rules",
+        "Apple Vietnam tax/age-suitability notices"
+      ]
+    },
+    {
+      "id": "uk-vat-dmcc",
+      "territories": ["GBR"],
+      "billing_mode": "native_store_iap_only",
+      "tax_display": "vat_inclusive",
+      "action_required_before_launch": "Standard Apple/Google IAP with explicit monthly auto-renewal and 1-tap Apple/Google Settings cancellation already compliant with UK DMCC subscription rules.",
+      "law_change_triggers": [
+        "UK DMCC Act subscription renewal/reminder notice rules",
+        "UK VAT rate changes"
+      ]
+    }
+  ],
+  "price_overrides": {}
+}

@@ -198,6 +198,35 @@ $('join-form').onsubmit = event => {
 
 $('join-form').querySelector('button').disabled = false;
 
+async function applyLocalizedCloudPrice() {
+  const params = new URLSearchParams(location.search);
+  let label = params.get('price');
+  if (!label && typeof bridge.getCloudProductOffer === 'function') {
+    try {
+      const offer = await bridge.getCloudProductOffer({ productId: 'fch_cloud_house_monthly' });
+      if (offer?.formattedPrice) {
+        label = offer.formattedPrice.includes('/') ? offer.formattedPrice : `${offer.formattedPrice} / month`;
+      }
+    } catch {
+      // Keep default fallback label
+    }
+  }
+  if (!label) return;
+  const cardPrice = document.querySelector('#open-cloud .host-price');
+  const detailPrice = document.querySelector('#cloud .cloud-price');
+  const subscribeBtn = $('subscribe-cloud');
+  if (label === 'none') {
+    if (cardPrice) cardPrice.textContent = 'Play anytime';
+    if (detailPrice) detailPrice.hidden = true;
+    if (subscribeBtn) subscribeBtn.textContent = 'Subscribe';
+    return;
+  }
+  if (cardPrice) cardPrice.textContent = label;
+  if (detailPrice) detailPrice.textContent = label;
+  if (subscribeBtn) subscribeBtn.textContent = `Subscribe · ${label}`;
+}
+
 window.addEventListener('hashchange', () => renderView(currentViewFromHash()));
 renderView(currentViewFromHash());
+void applyLocalizedCloudPrice();
 showHouses(await bridge.listSavedHouses());

@@ -228,6 +228,7 @@ final class CloudSubscriptionManager {
     private(set) var product: Product?
     private(set) var state: CloudSubscriptionState = .idle
     private(set) var activeHostedHouse: HostedHouseRecord?
+    var displayPriceOverride: String?
     var statusMessage: String?
 
     var onHouseProvisioned: ((HostedHouseRecord) -> Void)?
@@ -263,8 +264,10 @@ final class CloudSubscriptionManager {
         }
     }
 
-    /// Localized StoreKit 2 monthly price (e.g. `"$20.00 / month"` or `"$20 / month"` fallback).
+    /// Localized StoreKit 2 monthly price (e.g. `"$20.00 / month"`, `"€22.00 / month"`, `"¥3,000 / month"`),
+    /// with optional snapshot override for deterministic localized Store screenshot rendering.
     var displayPrice: String {
+        if let displayPriceOverride { return displayPriceOverride }
         guard let product else { return Self.fallbackDisplayPrice }
         return "\(product.displayPrice) / month"
     }

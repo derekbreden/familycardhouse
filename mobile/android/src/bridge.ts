@@ -27,7 +27,7 @@ import {
 export const BRIDGE_VERSION = 1;
 export const CLOUD_HOUSE_PRODUCT_ID = "fch_cloud_house_monthly";
 export const DEFAULT_MANAGED_PROVISION_URL =
-  "https://fch-relay.derekbreden.workers.dev/v1/managed/google/provision";
+  "https://relay.familycardhouse.com/v1/managed/google/provision";
 export const ANDROID_PACKAGE_NAME = "com.familycardhouse.android";
 
 export interface AppUrlOpenEvent {
@@ -50,10 +50,19 @@ export interface PlayBillingPurchaseResult {
   cancelled?: boolean;
 }
 
+export interface PlayBillingOfferDetails {
+  productId: string;
+  formattedPrice: string;
+  currencyCode?: string;
+}
+
 export interface PlayBillingPluginLike {
   purchaseSubscription(options: {
     productId: string;
   }): Promise<PlayBillingPurchaseResult>;
+  getSubscriptionOffer?(options: {
+    productId: string;
+  }): Promise<PlayBillingOfferDetails | null | undefined>;
 }
 
 export interface CloudHouseSubscribeResult {
@@ -82,6 +91,7 @@ export interface FchNativeBridge {
   listSavedHouses(): Promise<HouseBookmark[]>;
   openInviteLink(rawUrl: string, name?: string): Promise<{ invite: ParsedInviteLink; bookmark: HouseBookmark }>;
   removeSavedHouse(bookmarkId: string): Promise<HouseBookmark[]>;
+  getCloudProductOffer(options?: { productId?: string }): Promise<PlayBillingOfferDetails>;
   subscribeCloudHouse(options?: { productId?: string }): Promise<CloudHouseSubscribeResult>;
   dispose(): Promise<void>;
 }
@@ -226,6 +236,25 @@ export async function installFchAndroidBridge(
 
     async removeSavedHouse(bookmarkId: string): Promise<HouseBookmark[]> {
       return removeSavedHouse(deps.storage, bookmarkId);
+    },
+
+    async getCloudProductOffer(options?: { productId?: string }): Promise<PlayBillingOfferDetails> {
+      const productId = options?.productId ?? CLOUD_HOUSE_PRODUCT_ID;
+      if (deps.billing && typeof deps.billing.getSubscriptionOffer === "function") {
+        try {
+          const offer = await deps.billing.getSubscriptionOffer({ productId });
+          if (offer && typeof offer.formattedPrice === "string" && offer.formattedPrice.trim()) {
+            return {
+              productId,
+              formattedPrice: offer.formattedPrice.trim(),
+              currencyCode: offer.currencyCode,
+            };
+          }
+        } catch {
+          // Fall back to default USD display label when Play Billing query is unavailable offline.
+        }
+      }
+      return { productId, formattedPrice: "$20 / month", currencyCode: "USD" };
     },
 
     async subscribeCloudHouse(options?: { productId?: string }): Promise<CloudHouseSubscribeResult> {
