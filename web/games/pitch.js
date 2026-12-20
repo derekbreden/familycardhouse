@@ -38,7 +38,7 @@ function getAllowedAction(view, name) {
   return allowed.find((a) => a.action === name) || null;
 }
 
-function partnerCardOptions(suit, hand, pointsMode = 'thirteen', firstJokerHigh = true) {
+function partnerCardOptions(suit, hand, pointsMode = 'thirteen', firstJokerHigh = true, allowCallJoker = false) {
   const offSuit = sameColorSuit(suit);
   const hasStd = (s, r) => hand.some((c) => {
     const p = cardParts(c);
@@ -64,7 +64,9 @@ function partnerCardOptions(suit, hand, pointsMode = 'thirteen', firstJokerHigh 
   if (pointsMode !== 'three') {
     opts.push(std('off_jack', 'J', 'jack', offSuit));
     if (firstJokerHigh) {
-      opts.push({ key: 'joker', label: 'Joker', joker: 'high', red: false, held: jokerCount >= 2 });
+      if (allowCallJoker) {
+        opts.push({ key: 'joker', label: 'Joker', joker: 'high', red: false, held: jokerCount >= 2 });
+      }
     } else {
       opts.push({ key: 'high_joker', label: 'High Joker', joker: 'high', red: false, held: hasJoker(true) });
       opts.push({ key: 'low_joker', label: 'Low Joker', joker: 'low', red: false, held: hasJoker(false) });
@@ -141,6 +143,7 @@ export function renderPitch(root, view, ctx) {
   const rules = st.rules || {};
   const pointsMode = rules.points_mode || 'thirteen';
   const firstJokerHigh = rules.first_joker_high ?? true;
+  const allowCallJoker = rules.allow_call_joker ?? false;
 
   const handKey = `${me}:${st.hand_number || 0}:${view.phase}`;
   if (ctx.newGame) previewTrumpSuit = null;
@@ -486,7 +489,7 @@ export function renderPitch(root, view, ctx) {
       well.className = 'fch-panel bid-well';
 
       if (partnerStepActive && chooseAction.call_partner && chosenSuit) {
-        const opts = partnerCardOptions(chosenSuit, handRaw, pointsMode, firstJokerHigh);
+        const opts = partnerCardOptions(chosenSuit, handRaw, pointsMode, firstJokerHigh, allowCallJoker);
         const head = document.createElement('div');
         head.className = 'bid-well-head';
         const backBtn = document.createElement('button');
@@ -685,17 +688,9 @@ export function renderPitch(root, view, ctx) {
         dBtn.type = 'button';
         const partnerNeeds = (passAction?.partner_hand_count ?? 6) < (rules.keep_cards ?? 6);
         dBtn.className = partnerNeeds ? 'btn' : 'btn primary';
-        dBtn.textContent = `Look at Next Card`;
+        dBtn.textContent = 'Look at Next Card';
         dBtn.onclick = () => sendAction({ action: 'kitty_draw' });
         actions.append(dBtn);
-      }
-      if (doneAction) {
-        const sBtn = document.createElement('button');
-        sBtn.type = 'button';
-        sBtn.className = 'btn subtle';
-        sBtn.textContent = 'Start Play';
-        sBtn.onclick = () => sendAction({ action: 'kitty_done' });
-        actions.append(sBtn);
       }
       well.append(actions);
     } else {

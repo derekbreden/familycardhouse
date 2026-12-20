@@ -74,6 +74,11 @@ pub struct PitchRules {
     /// When `true` (default), both jokers rank equally between Off-Jack and Ten,
     /// and the first joker played in a trick beats the second.
     pub first_joker_high: bool,
+    /// Narrow non-default 5-handed variant: allows calling an equal joker as partner
+    /// (first non-bidder joker played joins the bidder). Off by default because equal
+    /// jokers turn partner calling into a different game where joker holders decide
+    /// whether to race to join or dodge the bidder.
+    pub allow_call_joker: bool,
     /// When `true` (default), defenders cannot win by crossing `target_score`;
     /// you must bid and make your bid to win the game.
     pub must_bid_to_win: bool,
@@ -106,6 +111,7 @@ impl Default for PitchRules {
             stick_dealer: false,
             low_to_captor: false,
             first_joker_high: true,
+            allow_call_joker: false,
             must_bid_to_win: true,
             auto_discard: true,
             call_partner: true,
@@ -194,7 +200,12 @@ pub enum CalledPartnerSpec {
 }
 
 impl CalledPartnerSpec {
-    fn parse(raw: &str, mode: PointsMode, first_joker_high: bool) -> Result<Self, ActionError> {
+    fn parse(
+        raw: &str,
+        mode: PointsMode,
+        first_joker_high: bool,
+        allow_call_joker: bool,
+    ) -> Result<Self, ActionError> {
         match raw.trim().to_ascii_lowercase().as_str() {
             "alone" | "none" | "go_alone" => Ok(Self::Alone),
             "ace" | "a" => Ok(Self::TrumpRank { rank: Rank::Ace }),
@@ -233,6 +244,10 @@ impl CalledPartnerSpec {
                     Err(ActionError::IllegalMove(
                         "Jokers are not used in 3-point Pitch.".into(),
                     ))
+                } else if first_joker_high && !allow_call_joker {
+                    Err(ActionError::IllegalMove(
+                        "Cannot call a Joker as partner under equal-joker rules unless the 5-handed call-a-joker variant is enabled.".into(),
+                    ))
                 } else {
                     Ok(Self::Joker)
                 }
@@ -243,7 +258,13 @@ impl CalledPartnerSpec {
                         "Jokers are not used in 3-point Pitch.".into(),
                     ))
                 } else if first_joker_high {
-                    Ok(Self::Joker)
+                    if allow_call_joker {
+                        Ok(Self::Joker)
+                    } else {
+                        Err(ActionError::IllegalMove(
+                            "Cannot call a Joker as partner under equal-joker rules unless the 5-handed call-a-joker variant is enabled.".into(),
+                        ))
+                    }
                 } else {
                     Ok(Self::HighJoker)
                 }
@@ -254,7 +275,13 @@ impl CalledPartnerSpec {
                         "Jokers are not used in 3-point Pitch.".into(),
                     ))
                 } else if first_joker_high {
-                    Ok(Self::Joker)
+                    if allow_call_joker {
+                        Ok(Self::Joker)
+                    } else {
+                        Err(ActionError::IllegalMove(
+                            "Cannot call a Joker as partner under equal-joker rules unless the 5-handed call-a-joker variant is enabled.".into(),
+                        ))
+                    }
                 } else {
                     Ok(Self::LowJoker)
                 }
@@ -1391,17 +1418,43 @@ impl PitchEngine {
 
         let mut awards: Vec<PointAward> = Vec::new();
 
-        // 1. High (1 pt) — strictly first maximum so first joker played wins ties.
-        let mut high_entry: Option<(u8, &SeatId, &SeatId, &Card)> = None;
-        for (pb, wb, c) in &played_entries {
-            if let Some(s) = trump_strength_with_rules(c, trump, mode, first_joker_high) {
-                if high_entry.is_none_or(|(best_s, _, _, _)| s > best_s) {
-                    high_entry = Some((s, pb, wb, c));
-                }
+        // 1. High (1 pt) & 2. Low (1 pt)
+        // In 13-point and 10-point Pitch (54-card deck fully dealt/exhausted), every point
+        // belongs strictly to its physical point card (Ace of trump = High, 2 of trump = Low).
+        // If a point card is forced-burned, that point is dead — never reassigned to another card.
+        // In classic 3-point Pitch (52-card deck with undealt stock), High/Low are the
+        // highest/lowest trump played.
+        let (high_entry, low_entry) = match mode {
+            PointsMode::Thirteen | PointsMode::Ten => {
+                let high = played_entries.iter().find(|(_, _, c)| {
+                    matches!(c.face, CardFace::Standard { suit, rank } if suit == trump && rank == Rank::Ace)
+                });
+                let low = played_entries.iter().find(|(_, _, c)| {
+                    matches!(c.face, CardFace::Standard { suit, rank } if suit == trump && rank == Rank::Two)
+                });
+                (high, low)
             }
-        }
+            PointsMode::Three => {
+                let mut high: Option<(u8, &(SeatId, SeatId, Card))> = None;
+                let mut low: Option<(u8, &(SeatId, SeatId, Card))> = None;
+                for entry in &played_entries {
+                    if let Some(s) =
+                        trump_strength_with_rules(&entry.2, trump, mode, first_joker_high)
+                    {
+                        if high.is_none_or(|(best_s, _)| s > best_s) {
+                            high = Some((s, entry));
+                        }
+                        if low.is_none_or(|(best_s, _)| s <= best_s) {
+                            low = Some((s, entry));
+                        }
+                    }
+                }
+                (high.map(|(_, e)| e), low.map(|(_, e)| e))
+            }
+        };
+
         awards.push(match high_entry {
-            Some((_, pb, wb, c)) => PointAward {
+            Some((pb, wb, c)) => PointAward {
                 category: "high".into(),
                 label: "High".into(),
                 points: 1,
@@ -1425,17 +1478,8 @@ impl PitchEngine {
             },
         });
 
-        // 2. Low (1 pt) — default `low_to_captor == false` ("two takes itself").
-        let mut low_entry: Option<(u8, &SeatId, &SeatId, &Card)> = None;
-        for (pb, wb, c) in &played_entries {
-            if let Some(s) = trump_strength_with_rules(c, trump, mode, first_joker_high) {
-                if low_entry.is_none_or(|(best_s, _, _, _)| s <= best_s) {
-                    low_entry = Some((s, pb, wb, c));
-                }
-            }
-        }
         awards.push(match low_entry {
-            Some((_, pb, wb, c)) => {
+            Some((pb, wb, c)) => {
                 let recipient = if self.rules.low_to_captor { wb } else { pb };
                 PointAward {
                     category: "low".into(),
@@ -1806,10 +1850,13 @@ impl PitchEngine {
                         "suits": Suit::ALL,
                         "call_partner": self.uses_called_partner(),
                         "first_joker_high": self.rules.first_joker_high,
+                        "allow_call_joker": self.rules.allow_call_joker,
                     }));
                 }
                 PitchPhase::Kitty if self.kitty_holder == Some(seat_idx) => {
                     let partner_idx = (seat_idx + 2) % self.seats.len();
+                    // The entire 18-card kitty is always exhausted between bidder and partner;
+                    // nothing is ever left face-down in the kitty.
                     if !self.stock.is_empty() {
                         allowed.push(json!({
                             "action": "kitty_draw",
@@ -1822,10 +1869,6 @@ impl PitchEngine {
                             "kitty_remaining": self.stock.len(),
                         }));
                     }
-                    allowed.push(json!({
-                        "action": "kitty_done",
-                        "kitty_remaining": self.stock.len(),
-                    }));
                 }
                 PitchPhase::Exchange if !self.exchanged[seat_idx] => {
                     let hand = &self.hands[seat_idx];
@@ -1937,7 +1980,7 @@ impl PitchEngine {
                     .unwrap_or("bidder")
             ),
             PitchPhase::Kitty => format!(
-                "Hand {}: Kitty ({} left) — {} may draw, pass to partner, or start play.",
+                "Hand {}: Kitty ({} left) — {} may look at the next card or pass to partner.",
                 self.hand_number,
                 self.stock.len(),
                 self.kitty_holder
@@ -2292,6 +2335,7 @@ impl GameEngine for PitchEngine {
                         raw,
                         self.rules.points_mode,
                         self.rules.first_joker_high,
+                        self.rules.allow_call_joker,
                     )?)
                 } else {
                     None
@@ -2595,6 +2639,11 @@ impl GameEngine for PitchEngine {
                             .unwrap_or("bidder")
                     )));
                 }
+                if !self.stock.is_empty() {
+                    return Err(ActionError::IllegalMove(
+                        "The entire kitty must be gone through between you and your partner — look at the next card or pass it to your partner.".into(),
+                    ));
+                }
 
                 self.push_checkpoint();
                 self.pending_rewind = None;
@@ -2602,7 +2651,7 @@ impl GameEngine for PitchEngine {
                 self.flush_kitty_look_run(seat_idx);
                 self.exchange_log.push(ExchangeEvent::KittyDone {
                     seat: seat.clone(),
-                    kitty_remaining: self.stock.len(),
+                    kitty_remaining: 0,
                 });
                 self.finish_kitty_and_burn()
             }
@@ -3972,11 +4021,19 @@ mod tests {
             .unwrap();
         assert_card_conservation(&e4);
         assert_secrecy(&e4);
-        if e4.phase == PitchPhase::Kitty {
-            assert_eq!(e4.kitty_holder, Some(3)); // west
-            e4.apply_action("west".into(), Some(e4.version()), json!({"action": "kitty_done"}))
-                .unwrap();
+        // The entire kitty must be exhausted; stopping early while cards remain is illegal.
+        if e4.phase == PitchPhase::Kitty && !e4.stock.is_empty() {
+            let holder = e4.seats[e4.kitty_holder.unwrap()].clone();
+            assert!(e4
+                .apply_action(holder.clone(), Some(e4.version()), json!({"action": "kitty_done"}))
+                .is_err());
+            while e4.phase == PitchPhase::Kitty {
+                let h = e4.seats[e4.kitty_holder.unwrap()].clone();
+                e4.apply_action(h, Some(e4.version()), json!({"action": "kitty_draw"}))
+                    .unwrap();
+            }
         }
+        assert_eq!(e4.stock.len(), 0, "entire 4-player kitty must be exhausted");
         assert_eq!(e4.phase, PitchPhase::Play);
         for h in &e4.hands {
             assert!(h.len() <= 6);
@@ -4723,10 +4780,10 @@ mod tests {
             let low = ledger.awards.iter().find(|a| a.category == "low").unwrap();
             assert_eq!(low.played_by.as_deref(), Some("jo"));
             assert_eq!(low.won_by.as_deref(), Some("jo"));
-            // High went to the first joker played (May), not the second!
+            // High belongs strictly to the Ace of trump (burned/unplayed here -> nobody gets High!).
             let high = ledger.awards.iter().find(|a| a.category == "high").unwrap();
-            assert_eq!(high.card, Some(first_joker));
-            assert_eq!(high.won_by.as_deref(), Some("may"));
+            assert_eq!(high.card, None);
+            assert_eq!(high.won_by, None);
             // Both jokers award 1 point each with equal "Joker" label.
             let joker_awards: Vec<&PointAward> = ledger
                 .awards
@@ -4736,6 +4793,54 @@ mod tests {
             assert_eq!(joker_awards.len(), 2);
             assert!(joker_awards.iter().all(|a| a.label == "Joker" && a.points == 1));
         }
+    }
+
+    #[test]
+    fn burned_point_cards_including_two_and_ace_are_dead_and_never_reassigned() {
+        let deck = DeckSpec::PITCH_54.build();
+        let find_std = |s: Suit, r: Rank| {
+            *deck
+                .iter()
+                .find(|c| matches!(c.face, CardFace::Standard { suit, rank } if suit == s && rank == r))
+                .unwrap()
+        };
+        let king_h = find_std(Suit::Hearts, Rank::King);
+        let four_h = find_std(Suit::Hearts, Rank::Four);
+        let ten_h = find_std(Suit::Hearts, Rank::Ten);
+
+        // Neither A♥ nor 2♥ is played (as when forced-burned): K♥ MUST NOT get High and 4♥ MUST NOT get Low!
+        let mut engine = PitchEngine::new(five_seats(), PitchRules::default()).unwrap();
+        engine.phase = PitchPhase::Play;
+        engine.trump = Some(Suit::Hearts);
+        engine.high_bidder = Some(0);
+        engine.high_bid = Some(5);
+        engine.going_alone = true;
+        engine.turn_idx = 0;
+        engine.trick_leader = Some(0);
+        engine.stock.clear();
+        let used: HashSet<CardId> = [king_h.id, ten_h.id, four_h.id].into_iter().collect();
+        engine.hands = vec![vec![king_h], vec![ten_h], vec![four_h], vec![], vec![]];
+        engine.discards = deck.iter().copied().filter(|c| !used.contains(&c.id)).collect();
+
+        engine
+            .apply_action("grandpa".into(), Some(engine.version()), json!({"action": "play_card", "card_id": king_h.id}))
+            .unwrap();
+        engine
+            .apply_action("may".into(), Some(engine.version()), json!({"action": "play_card", "card_id": ten_h.id}))
+            .unwrap();
+        engine
+            .apply_action("frank".into(), Some(engine.version()), json!({"action": "play_card", "card_id": four_h.id}))
+            .unwrap();
+
+        let ledger = engine.last_ledger.as_ref().unwrap();
+        let high = ledger.awards.iter().find(|a| a.category == "high").unwrap();
+        let low = ledger.awards.iter().find(|a| a.category == "low").unwrap();
+        assert_eq!(high.won_by, None, "burned Ace must not award High to King");
+        assert_eq!(low.won_by, None, "burned Two must not award Low to Four");
+        // Only the 10♥ (1 pt) was played and captured by Grandpa!
+        assert_eq!(ledger.total_awarded_points, 1);
+        assert_eq!(ledger.bidding_team_points, 1);
+        assert_eq!(ledger.defending_team_points, 0);
     }
 
     #[test]
@@ -5153,7 +5258,8 @@ mod tests {
         assert_eq!(engine.hands[2].len(), 7);
         assert_eq!(engine.stock.len(), 8);
 
-        // 5. South digs 2 more cards -> finds Off-3 (3♣), now holds 8 trumps, then clicks Done!
+        // 5. South digs through the rest of the kitty -> finds Off-3 (3♣) -> now holds 8 trumps,
+        //    and cannot stop early with cards left in the kitty; exhausting the last card starts Play!
         engine
             .apply_action("south".into(), Some(engine.version()), json!({"action": "kitty_draw"}))
             .unwrap();
@@ -5162,11 +5268,22 @@ mod tests {
             .unwrap();
         assert_eq!(engine.hands[2].len(), 8);
         assert_eq!(engine.stock.len(), 6);
-
-        let done_res = engine
-            .apply_action("south".into(), Some(engine.version()), json!({"action": "kitty_done"}))
-            .unwrap();
-        assert_eq!(done_res.event, "kitty_complete");
+        assert!(
+            engine
+                .apply_action("south".into(), Some(engine.version()), json!({"action": "kitty_done"}))
+                .is_err(),
+            "cannot leave cards buried in the 4-player kitty"
+        );
+        let mut final_res = None;
+        while engine.phase == PitchPhase::Kitty {
+            final_res = Some(
+                engine
+                    .apply_action("south".into(), Some(engine.version()), json!({"action": "kitty_draw"}))
+                    .unwrap(),
+            );
+        }
+        assert_eq!(engine.stock.len(), 0);
+        assert_eq!(final_res.unwrap().event, "kitty_complete");
         assert_eq!(engine.phase, PitchPhase::Play);
         assert_eq!(engine.turn_idx, 2); // South leads first trick!
         // South had 8 trumps: A♠, K♠, 10♠, 6♠, 5♠, 4♠, 3♠, 3♣ (4 points + 4 non-points K, 6, 5, 4)
@@ -5224,8 +5341,27 @@ mod tests {
             .collect();
 
         let mut rules = PitchRules::default();
+        assert!(!rules.allow_call_joker, "calling an equal joker must be OFF by default");
         rules.enable_cut_ritual = false;
         rules.seed = Some(33);
+        let mut default_engine = PitchEngine::new(five_seats(), rules.clone()).unwrap();
+        default_engine.phase = PitchPhase::ChooseTrumpAndPartner;
+        default_engine.high_bidder = Some(0);
+        default_engine.high_bid = Some(6);
+        default_engine.turn_idx = 0;
+        assert!(
+            default_engine
+                .apply_action(
+                    "grandpa".into(),
+                    Some(default_engine.version()),
+                    json!({"action": "choose_trump", "suit": "hearts", "call_partner_rank": "joker"}),
+                )
+                .is_err(),
+            "calling a joker must be rejected by default under equal-joker rules"
+        );
+
+        // When the narrow non-default 5-handed variant is explicitly enabled, first non-bidder joker reveals partner.
+        rules.allow_call_joker = true;
         let mut engine = PitchEngine::new(five_seats(), rules).unwrap();
         let used: HashSet<CardId> = [ace_h.id, hi_joker.id, lo_joker.id]
             .into_iter()

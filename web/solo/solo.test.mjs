@@ -98,6 +98,7 @@ test('settled 13-point Pitch defaults and 4-player kitty flow run cleanly in WAS
   const seats = ['You', 'Grandpa', 'May', 'Frank'];
   let view = ask({ kind: 'pitch', seats });
   assert.equal(view.state.rules.first_joker_high, true);
+  assert.equal(view.state.rules.allow_call_joker, false);
   assert.equal(view.state.rules.low_to_captor, false);
   assert.equal(view.state.rules.must_bid_to_win, true);
   assert.equal(view.state.rules.auto_discard, true);
@@ -111,6 +112,7 @@ test('settled 13-point Pitch defaults and 4-player kitty flow run cleanly in WAS
     view = ask({ seat, version: seatView.version, action });
   }
   assert.equal(view.phase, 'hand_summary');
+  assert.equal(view.state.stock_count, 0);
   assert.ok(sawKitty || view.state.exchange_log.some(e => e.kind === 'kitty_auto_fill'));
   const low = view.state.last_ledger.awards.find(a => a.category === 'low');
   if (low?.played_by) assert.equal(low.won_by, low.played_by);

@@ -40,14 +40,10 @@ function pitch(view) {
     case 'kitty': {
       const passAct = allowed(view, 'kitty_pass');
       const drawAct = allowed(view, 'kitty_draw');
-      const doneAct = allowed(view, 'kitty_done');
       const keep = rules?.keep_cards ?? 6;
       if (passAct && (passAct.partner_hand_count ?? 0) < keep) return { action: 'kitty_pass' };
-      if (drawAct && hand.length < keep + 1 && (view.state.kitty?.current_run_misses ?? 0) < 2) {
-        return { action: 'kitty_draw' };
-      }
-      if (doneAct) return { action: 'kitty_done' };
-      return drawAct ? { action: 'kitty_draw' } : passAct ? { action: 'kitty_pass' } : null;
+      if (drawAct) return { action: 'kitty_draw' };
+      return passAct ? { action: 'kitty_pass' } : null;
     }
     case 'exchange': {
       const { min_cards, mandatory_discard_card_ids, discardable_card_ids } = allowed(view, 'discard');

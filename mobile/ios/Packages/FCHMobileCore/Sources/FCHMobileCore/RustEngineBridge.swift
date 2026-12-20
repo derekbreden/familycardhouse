@@ -1061,6 +1061,7 @@ public struct PitchRulesWire: Codable, Equatable, Sendable {
     public let stickDealer: Bool
     public let lowToCaptor: Bool
     public let firstJokerHigh: Bool
+    public let allowCallJoker: Bool
     public let mustBidToWin: Bool
     public let autoDiscard: Bool
     public let callPartner: Bool
@@ -1085,6 +1086,7 @@ public struct PitchRulesWire: Codable, Equatable, Sendable {
         case stickDealer = "stick_dealer"
         case lowToCaptor = "low_to_captor"
         case firstJokerHigh = "first_joker_high"
+        case allowCallJoker = "allow_call_joker"
         case mustBidToWin = "must_bid_to_win"
         case autoDiscard = "auto_discard"
         case callPartner = "call_partner"
@@ -1107,6 +1109,7 @@ public struct PitchRulesWire: Codable, Equatable, Sendable {
         stickDealer = try c.decode(Bool.self, forKey: .stickDealer)
         lowToCaptor = try c.decodeIfPresent(Bool.self, forKey: .lowToCaptor) ?? false
         firstJokerHigh = try c.decodeIfPresent(Bool.self, forKey: .firstJokerHigh) ?? true
+        allowCallJoker = try c.decodeIfPresent(Bool.self, forKey: .allowCallJoker) ?? false
         mustBidToWin = try c.decodeIfPresent(Bool.self, forKey: .mustBidToWin) ?? true
         autoDiscard = try c.decodeIfPresent(Bool.self, forKey: .autoDiscard) ?? true
         callPartner = try c.decode(Bool.self, forKey: .callPartner)
@@ -1327,6 +1330,7 @@ public struct PitchLegalActions: Equatable, Sendable {
     public var canChooseTrump: Bool = false
     public var callPartnerRequired: Bool = false
     public var firstJokerHigh: Bool = true
+    public var allowCallJoker: Bool = false
     public var canKittyDraw: Bool = false
     public var canKittyPass: Bool = false
     public var canKittyDone: Bool = false
@@ -1367,6 +1371,7 @@ public struct PitchLegalActions: Equatable, Sendable {
                 out.canChooseTrump = true
                 out.callPartnerRequired = item["call_partner"]?.boolValue ?? false
                 out.firstJokerHigh = item["first_joker_high"]?.boolValue ?? true
+                out.allowCallJoker = item["allow_call_joker"]?.boolValue ?? false
             case "kitty_draw":
                 out.canKittyDraw = true
                 out.kittyRemaining = item["kitty_remaining"]?.intValue ?? out.kittyRemaining

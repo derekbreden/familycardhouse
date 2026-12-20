@@ -191,7 +191,8 @@ public enum SoloGameBot {
                     hand: state.yourHand,
                     trump: bestSuit,
                     mode: mode,
-                    firstJokerHigh: state.rules.firstJokerHigh
+                    firstJokerHigh: state.rules.firstJokerHigh,
+                    allowCallJoker: state.rules.allowCallJoker
                 )
                 return [
                     "action": "choose_trump",
@@ -208,12 +209,6 @@ public enum SoloGameBot {
             let keepTarget = state.rules.keepCards
             if legal.canKittyPass && legal.kittyPartnerHandCount < keepTarget {
                 return ["action": "kitty_pass"]
-            }
-            if legal.canKittyDraw && state.yourHand.count < keepTarget + 1 && state.kitty.currentRunMisses < 2 {
-                return ["action": "kitty_draw"]
-            }
-            if legal.canKittyDone {
-                return ["action": "kitty_done"]
             }
             if legal.canKittyDraw { return ["action": "kitty_draw"] }
             if legal.canKittyPass { return ["action": "kitty_pass"] }
@@ -411,7 +406,8 @@ public enum SoloGameBot {
         hand: [WireCard],
         trump: WireSuit,
         mode: String,
-        firstJokerHigh: Bool = true
+        firstJokerHigh: Bool = true,
+        allowCallJoker: Bool = false
     ) -> String {
         let offSuit = trump.sameColorPartner
         let hasStandard: (WireSuit, WireRank) -> Bool = { s, r in
@@ -429,7 +425,7 @@ public enum SoloGameBot {
         if mode != "three" && !hasStandard(offSuit, .jack) { return "off_jack" }
         if mode != "three" {
             if firstJokerHigh {
-                if jokerCount < 2 { return "joker" }
+                if allowCallJoker && jokerCount < 2 { return "joker" }
             } else {
                 if !hasJoker(.high) { return "high_joker" }
                 if !hasJoker(.low) { return "low_joker" }
