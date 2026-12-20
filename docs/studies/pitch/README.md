@@ -13,6 +13,20 @@ local-url --open docs/studies/pitch/tricks.html
 
 Any static HTTP server rooted at the repository root also works. The build writes the Wasm module under the ignored `target/` folder here.
 
+## Raise a card at a full table
+
+[Play the opening trick](hand.html), [start with the three raised](hand.html?raised) or [try different screen sizes](sizes.html). The comparison keeps the table at one CSS pixel per pixel of the selected viewport. Rotate or change sizes mid-turn to carry the same selection across layouts. Use the full window for the current device.
+
+Grandpa bid seven in hearts and called the king. Four players have played, and you hold six trumps. Press a card once to raise it, wait as long as you like, then press the same spot or the exposed Play area. Another card changes the choice. Tap the felt or press Escape to clear it. Dragging a card up and releasing also plays it. The practice engine completes the other seats' turns through scoring.
+
+The frame goes around the paper. A tall phone can show two rows of three. A shorter screen can overlap the cards, keeping each rank visible. To check the paper, corner indices and second press on demand, run this in the opening trick's browser console on [the table](hand.html).
+
+```js
+(await import("./check-hand.mjs")).checkHand()
+```
+
+The check samples both edges and the middle of each exposed card every five pixels, then tries the same points after selection. It includes switching from each other card. It cannot tell whether a player returning to the table understands that the entire framed card plays. For that, let them turn away after choosing a card. When they look back, see what they do without prompting them where to press.
+
 ## Who took the three?
 
 [Play or step through deal 42](tricks.html). This table runs the web Pitch renderer against the shared Rust engine. It uses the five-player, 13-point trump-only rule. The illustrations, optional card sound, playback controls and second layout are confined to this study. Add [the stock deck option](tricks.html?stock) to check the live card artwork.

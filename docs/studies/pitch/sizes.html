@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pitch · Compare screen sizes</title>
+  <style>
+    :root { color-scheme: light dark; font: 16px system-ui; background: light-dark(#f0efeb, #101615); color: light-dark(#19332c,#f7f2e8) }
+    body { margin: 0; min-height: 100dvh; display: flex; flex-direction: column; align-items: center }
+    header { position: sticky; top: 0; left: 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; padding: 10px 0; width: 100%; box-sizing: border-box; z-index: 1 }
+    body, header { background-color: inherit }
+    select, button, a { box-sizing: border-box; min-height: 42px; border: 1px solid #82908477; background: light-dark(#fff,#27322e); font: inherit; font-weight: 550; color: inherit; padding: 8px 13px; border-radius: 10px; cursor: pointer; text-decoration: none }
+    a { display: flex; align-items: center; background: none; border-color: transparent }
+    button:hover, a:hover { background-color: light-dark(#dae5de,#385040) }
+    main { width: 100%; margin: auto; overflow: auto; display: flex }
+    iframe { flex: none; margin: 0 auto; border: none; display: block }
+  </style>
+</head>
+<body>
+  <header>
+    <select aria-label="Table size">
+      <option value="390,844">Phone · 390 × 844</option>
+      <option value="375,667">Small phone · 375 × 667</option>
+      <option value="1194,834">Tablet · 1194 × 834</option>
+      <option value="1280,800">Desktop · 1280 × 800</option>
+    </select>
+    <button id="rotate">Rotate</button>
+    <button id="reset">Reset hand</button>
+    <a href="hand.html">Full window ↗</a>
+  </header>
+  <main><iframe src="hand.html" width="390" height="844" title="Pitch table"></iframe></main>
+  <script type="module">
+    const frame = document.querySelector("iframe"), size = document.querySelector("select");
+    function resize(w, h) {
+      frame.width = w;
+      frame.height = h;
+      const selected = size.selectedOptions[0];
+      selected.textContent = selected.textContent.split(" · ")[0] + " · " + w + " × " + h;
+      frame.parentElement.scrollLeft = 0;
+      frame.focus({ preventScroll: true });
+    }
+    size.onchange = () => {
+      for (const option of size.options) option.textContent = option.textContent.split(" · ")[0] + " · " + option.value.replace(",", " × ");
+      resize(...size.value.split(","));
+    };
+    document.querySelector("#rotate").onclick = () => resize(frame.height, frame.width);
+    document.querySelector("#reset").onclick = () => frame.src = "hand.html";
+  </script>
+</body>
+</html>
