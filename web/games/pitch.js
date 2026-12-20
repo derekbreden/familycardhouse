@@ -799,7 +799,9 @@ function pitchTricks(root, view, ctx) {
   const fresh = previous && last && last.number > previous.number && !current.length;
   const arriving = (fresh ? last.plays : current).at(-1);
   const handSource = arriving?.seat === me && previous?.hand.get(arriving.card.id)?.getBoundingClientRect();
-  const holdUntil = current.length ? 0 : fresh ? now + 1900 : previous?.key === key ? previous.holdUntil : 0;
+  let holdUntil = 0;
+  if (fresh) holdUntil = now + 1900;
+  else if (last && !current.length && previous?.key === key) holdUntil = previous.holdUntil;
   const snapshot = {
     handKey, key, number: last?.number || 0, holdUntil,
     review: previous?.review, current: current.map(playKey), hand: new Map(),
