@@ -14,6 +14,7 @@ Zero-dependency Cloudflare Worker + SQLite Durable Objects service powering:
    - `PUT /v1/managed/:house_id/bundle` (admin Bearer auth, validates format + SHA-256)
    - `WS /v1/managed/:house_id/ws` (hibernatable presence, WebRTC signaling, and house messaging)
 5. **Stripe commerce & licensing** (`POST /v1/checkout`, `POST /v1/portal`, `POST /v1/stripe/webhook`) — `$20` once (`desktop_once`) and `$20/month` (`managed_monthly`), mode-matched Stripe keys, idempotency keys, constant-time HMAC-SHA256 webhook verification, signed offline-verifiable desktop license receipts, and automatic managed-house provisioning.
+6. **Android closed beta request queue** (`POST /v1/android-beta/request`, plus Bearer-authenticated `GET /v1/android-beta/requests` and `POST /v1/android-beta/mark-added`) — collects Play Store Gmail signups from `familycardhouse.com/android-beta` for direct addition to `familycardhouse-beta@googlegroups.com`.
 
 ## Health
 

@@ -2046,3 +2046,113 @@ test("RelayRoom: pending tunneled HTTP request fails immediately with 503 if hos
   assert.equal(res.status, 503);
   assert.equal((await res.json()).error, "laptop_offline");
 });
+
+test("Android beta request queue validates email, deduplicates, enforces admin auth, and marks added", async () => {
+  const { env } = createHarness({ LICENSE_SIGNING_SECRET: "beta_admin_test_token" });
+
+  const badRes = await worker.fetch(
+    new Request("https://relay.familycardhouse.com/v1/android-beta/request", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "not-an-email" }),
+    }),
+    env,
+  );
+  assert.equal(badRes.status, 400);
+
+  const hugeRes = await worker.fetch(
+    new Request("https://relay.familycardhouse.com/v1/android-beta/request", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "a@example.com", pad: "x".repeat(2000) }),
+    }),
+    env,
+  );
+  assert.equal(hugeRes.status, 413);
+
+  const addRes = await worker.fetch(
+    new Request("https://relay.familycardhouse.com/v1/android-beta/request", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "  Aunt.Sue@Gmail.com " }),
+    }),
+    env,
+  );
+  assert.equal(addRes.status, 201);
+  assert.deepEqual(await addRes.json(), {
+    ok: true,
+    email: "aunt.sue@gmail.com",
+    status: "pending",
+    already_requested: false,
+  });
+
+  const dupRes = await worker.fetch(
+    new Request("https://relay.familycardhouse.com/v1/android-beta/request", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "aunt.sue@gmail.com" }),
+    }),
+    env,
+  );
+  assert.equal(dupRes.status, 200);
+  assert.equal((await dupRes.json()).already_requested, true);
+
+  const noAuth = await worker.fetch(
+    new Request("https://relay.familycardhouse.com/v1/android-beta/requests"),
+    env,
+  );
+  assert.equal(noAuth.status, 401);
+
+  const wrongAuth = await worker.fetch(
+    new Request("https://relay.familycardhouse.com/v1/android-beta/requests", {
+      headers: { Authorization: "Bearer wrong_secret" },
+    }),
+    env,
+  );
+  assert.equal(wrongAuth.status, 403);
+
+  const listPending = await worker.fetch(
+    new Request("https://relay.familycardhouse.com/v1/android-beta/requests", {
+      headers: { Authorization: "Bearer beta_admin_test_token" },
+    }),
+    env,
+  );
+  assert.equal(listPending.status, 200);
+  const pendingJson = await listPending.json();
+  assert.equal(pendingJson.count, 1);
+  assert.equal(pendingJson.requests[0].email, "aunt.sue@gmail.com");
+  assert.equal(pendingJson.requests[0].status, "pending");
+
+  const markRes = await worker.fetch(
+    new Request("https://relay.familycardhouse.com/v1/android-beta/mark-added", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer beta_admin_test_token",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ email: "aunt.sue@gmail.com" }),
+    }),
+    env,
+  );
+  assert.equal(markRes.status, 200);
+  assert.equal((await markRes.json()).updated, 1);
+
+  const pendingAfter = await worker.fetch(
+    new Request("https://relay.familycardhouse.com/v1/android-beta/requests?status=pending", {
+      headers: { Authorization: "Bearer beta_admin_test_token" },
+    }),
+    env,
+  );
+  assert.equal((await pendingAfter.json()).count, 0);
+
+  const addedAfter = await worker.fetch(
+    new Request("https://relay.familycardhouse.com/v1/android-beta/requests?status=added", {
+      headers: { Authorization: "Bearer beta_admin_test_token" },
+    }),
+    env,
+  );
+  const addedJson = await addedAfter.json();
+  assert.equal(addedJson.count, 1);
+  assert.equal(addedJson.requests[0].status, "added");
+  assert.ok(addedJson.requests[0].added_at_ms > 0);
+});

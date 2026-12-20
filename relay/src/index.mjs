@@ -30,6 +30,11 @@ const TURN_TTL_SECONDS = 4 * 3600; // 4 hours
 const STRIPE_WEBHOOK_TOLERANCE_SEC = 300; // 5 minutes
 const BUNDLE_FORMAT_V1 = "family-card-house-bundle-v1";
 const DEFAULT_RETURN_URL = "https://familycardhouse.com/#hosting";
+const BETA_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const MAX_BETA_BODY_BYTES = 1024;
+const MAX_BETA_EMAIL_LEN = 254;
+const MAX_BETA_REQUESTS = 2000;
+const ANDROID_BETA_DO_KEY = "$internal:android-beta-requests";
 
 export const KIND_OPEN = 0x01;
 export const KIND_DATA = 0x02;
@@ -1540,6 +1545,141 @@ async function handleStripeWebhook(request, url, env) {
 }
 
 // ---------------------------------------------------------------------------
+// Android closed beta tester request queue (stored in singleton DO SQLite)
+// ---------------------------------------------------------------------------
+
+function normalizeBetaEmail(raw) {
+  if (typeof raw !== "string") return null;
+  const email = raw.trim().toLowerCase();
+  if (email.length < 5 || email.length > MAX_BETA_EMAIL_LEN) return null;
+  if (!BETA_EMAIL_RE.test(email)) return null;
+  return email;
+}
+
+function verifyBetaAdminAuth(request, env) {
+  const expected =
+    env?.BETA_ADMIN_SECRET || env?.PROVISION_SECRET || env?.LICENSE_SIGNING_SECRET || "";
+  if (!expected) {
+    return { ok: false, status: 503, error: "admin_not_configured" };
+  }
+  const token = extractBearerToken(request);
+  if (!token) {
+    return { ok: false, status: 401, error: "missing_auth" };
+  }
+  if (!constantTimeEqual(token, expected)) {
+    return { ok: false, status: 403, error: "forbidden" };
+  }
+  return { ok: true };
+}
+
+function getAndroidBetaStub(env) {
+  if (!env?.MANAGED_HOUSE) return null;
+  return env.MANAGED_HOUSE.get(env.MANAGED_HOUSE.idFromName(ANDROID_BETA_DO_KEY));
+}
+
+async function handleAndroidBetaRequest(request, env) {
+  if (request.method !== "POST") {
+    return jsonResponse({ ok: false, error: "method_not_allowed" }, 405);
+  }
+  const stub = getAndroidBetaStub(env);
+  if (!stub) {
+    return jsonResponse({ ok: false, error: "storage_unavailable" }, 503);
+  }
+  const raw = await request.text();
+  if (textEncoder.encode(raw).length > MAX_BETA_BODY_BYTES) {
+    return jsonResponse({ ok: false, error: "payload_too_large" }, 413);
+  }
+  let body;
+  try {
+    body = JSON.parse(raw);
+  } catch {
+    return jsonResponse({ ok: false, error: "invalid_json" }, 400);
+  }
+  const email = normalizeBetaEmail(body?.email);
+  if (!email) {
+    return jsonResponse({ ok: false, error: "invalid_email" }, 400);
+  }
+  const res = await stub.fetch(
+    new Request("https://internal.fch/internal/android-beta/request", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email }),
+    }),
+  );
+  const data = await res.json();
+  if (res.ok && !data.already_requested && env?.BETA_NOTIFY_WEBHOOK_URL) {
+    try {
+      const fetcher = getFetcher(env);
+      await fetcher(env.BETA_NOTIFY_WEBHOOK_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ event: "android_beta_request", email }),
+      });
+    } catch {
+      // Request is durably stored even if optional webhook fails.
+    }
+  }
+  return jsonResponse(data, res.status);
+}
+
+async function handleAndroidBetaList(request, url, env) {
+  if (request.method !== "GET") {
+    return jsonResponse({ ok: false, error: "method_not_allowed" }, 405);
+  }
+  const auth = verifyBetaAdminAuth(request, env);
+  if (!auth.ok) {
+    return jsonResponse({ ok: false, error: auth.error }, auth.status);
+  }
+  const stub = getAndroidBetaStub(env);
+  if (!stub) {
+    return jsonResponse({ ok: false, error: "storage_unavailable" }, 503);
+  }
+  const statusFilter = url.searchParams.get("status") || "pending";
+  return stub.fetch(
+    new Request(
+      `https://internal.fch/internal/android-beta/requests?status=${encodeURIComponent(statusFilter)}`,
+      { method: "GET" },
+    ),
+  );
+}
+
+async function handleAndroidBetaMarkAdded(request, env) {
+  if (request.method !== "POST") {
+    return jsonResponse({ ok: false, error: "method_not_allowed" }, 405);
+  }
+  const auth = verifyBetaAdminAuth(request, env);
+  if (!auth.ok) {
+    return jsonResponse({ ok: false, error: auth.error }, auth.status);
+  }
+  const stub = getAndroidBetaStub(env);
+  if (!stub) {
+    return jsonResponse({ ok: false, error: "storage_unavailable" }, 503);
+  }
+  let body;
+  try {
+    body = await request.json();
+  } catch {
+    return jsonResponse({ ok: false, error: "invalid_json" }, 400);
+  }
+  const rawList = Array.isArray(body?.emails)
+    ? body.emails
+    : typeof body?.email === "string"
+      ? [body.email]
+      : [];
+  const emails = rawList.map(normalizeBetaEmail).filter(Boolean);
+  if (emails.length === 0) {
+    return jsonResponse({ ok: false, error: "invalid_email" }, 400);
+  }
+  return stub.fetch(
+    new Request("https://internal.fch/internal/android-beta/mark-added", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ emails }),
+    }),
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Worker fetch router
 // ---------------------------------------------------------------------------
 
@@ -1824,6 +1964,18 @@ export default {
 
     if (url.pathname === "/v1/stripe/webhook") {
       return handleStripeWebhook(request, url, env);
+    }
+
+    if (url.pathname === "/v1/android-beta/request") {
+      return handleAndroidBetaRequest(request, env);
+    }
+
+    if (url.pathname === "/v1/android-beta/requests") {
+      return handleAndroidBetaList(request, url, env);
+    }
+
+    if (url.pathname === "/v1/android-beta/mark-added") {
+      return handleAndroidBetaMarkAdded(request, env);
     }
 
     // Blind relay status: GET|HEAD /v1/status/:house_id
@@ -2529,6 +2681,14 @@ export class ManagedHouseRoom {
         ts_ms INTEGER NOT NULL
       )
     `);
+    sql.exec(`
+      CREATE TABLE IF NOT EXISTS android_beta_requests (
+        email TEXT PRIMARY KEY,
+        status TEXT NOT NULL DEFAULT 'pending',
+        requested_at_ms INTEGER NOT NULL,
+        added_at_ms INTEGER
+      )
+    `);
     this._schemaReady = true;
   }
 
@@ -2648,6 +2808,15 @@ export class ManagedHouseRoom {
     if (url.pathname === "/internal/subscription-status" && request.method === "POST") {
       return this._handleInternalSubscriptionStatus(request);
     }
+    if (url.pathname === "/internal/android-beta/request" && request.method === "POST") {
+      return this._handleInternalAndroidBetaRequest(request);
+    }
+    if (url.pathname === "/internal/android-beta/requests" && request.method === "GET") {
+      return this._handleInternalAndroidBetaList(url);
+    }
+    if (url.pathname === "/internal/android-beta/mark-added" && request.method === "POST") {
+      return this._handleInternalAndroidBetaMarkAdded(request);
+    }
 
     const match = url.pathname.match(/^\/v1\/managed\/([^/]+)\/(bundle|ws)$/);
     if (!match) {
@@ -2745,6 +2914,88 @@ export class ManagedHouseRoom {
       nowMs,
     );
     return jsonResponse({ ok: true, house_id: meta.house_id, status: body.status || meta.status });
+  }
+
+  async _handleInternalAndroidBetaRequest(request) {
+    this._ensureSchema();
+    const { email } = await request.json();
+    const sql = this.state.storage.sql;
+    const existing = sql
+      .exec("SELECT email, status, requested_at_ms FROM android_beta_requests WHERE email = ?", email)
+      .toArray();
+    if (existing.length > 0) {
+      return jsonResponse({
+        ok: true,
+        email,
+        status: existing[0].status,
+        already_requested: true,
+      });
+    }
+    const countRow = sql.exec("SELECT COUNT(*) AS n FROM android_beta_requests").toArray()[0];
+    if ((countRow?.n ?? 0) >= MAX_BETA_REQUESTS) {
+      return jsonResponse({ ok: false, error: "beta_queue_full" }, 503);
+    }
+    const nowMs = Date.now();
+    sql.exec(
+      "INSERT INTO android_beta_requests (email, status, requested_at_ms, added_at_ms) VALUES (?, 'pending', ?, NULL)",
+      email,
+      nowMs,
+    );
+    return jsonResponse(
+      {
+        ok: true,
+        email,
+        status: "pending",
+        already_requested: false,
+      },
+      201,
+    );
+  }
+
+  _handleInternalAndroidBetaList(url) {
+    this._ensureSchema();
+    const filter = url.searchParams.get("status") || "pending";
+    const sql = this.state.storage.sql;
+    const rows =
+      filter === "all"
+        ? sql
+            .exec(
+              "SELECT email, status, requested_at_ms, added_at_ms FROM android_beta_requests ORDER BY requested_at_ms DESC",
+            )
+            .toArray()
+        : sql
+            .exec(
+              "SELECT email, status, requested_at_ms, added_at_ms FROM android_beta_requests WHERE status = ? ORDER BY requested_at_ms DESC",
+              filter,
+            )
+            .toArray();
+    return jsonResponse({
+      ok: true,
+      count: rows.length,
+      requests: rows,
+    });
+  }
+
+  async _handleInternalAndroidBetaMarkAdded(request) {
+    this._ensureSchema();
+    const { emails } = await request.json();
+    const sql = this.state.storage.sql;
+    const nowMs = Date.now();
+    let updated = 0;
+    for (const email of emails) {
+      const existing = sql
+        .exec("SELECT email FROM android_beta_requests WHERE email = ?", email)
+        .toArray();
+      if (existing.length > 0) {
+        sql.exec(
+          "UPDATE android_beta_requests SET status = 'added', added_at_ms = ? WHERE email = ?",
+          nowMs,
+          email,
+        );
+        updated += 1;
+      }
+    }
+    return jsonResponse({ ok: true, updated });
   }
 
   async _handleExportBundle(request) {
