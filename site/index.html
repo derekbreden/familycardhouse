@@ -4,73 +4,78 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#0d493f">
-  <title>Family Card House · Cards at your place</title>
+  <title>Family Card House</title>
   <meta name="description" content="Get the family together for Pitch, Rolling Green Shuffle, Nerts, Cribbage, Bridge, and Tiles on video. One host buys the house; everybody invited plays free.">
   <link rel="canonical" href="https://familycardhouse.com/">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="house.css">
-  <script defer src="deal.js"></script>
-  <script defer src="table.js"></script>
+  <link rel="stylesheet" href="home.css">
+  <script type="module" src="art.js"></script>
   <script defer src="store.js"></script>
 </head>
 <body>
   <main>
-    <header>
-      <img src="icon.svg" width="38" height="38" alt="">
-      <h1>Family Card House</h1>
-      <span class="preview">Six games · One table</span>
-    </header>
-    <div class="welcome">
-      <section class="letter">
-        <img src="house.svg" width="220" height="138" alt="">
-        <h2>Cards at my house <em>Sunday?</em></h2>
-        <p>We’re building a place to play cards with the people you’d have over if they lived a little closer.</p>
-        <p>Text the family a link. They’ll join in their browser, see each other on video and stay to talk after the last hand.</p>
-      </section>
-      <section id="table" aria-label="Try two tricks of Pitch">
-        <noscript>Turn on JavaScript to play two tricks of Pitch.</noscript>
-      </section>
-    </div>
+    <section id="solo" class="felt" aria-labelledby="solo-title" tabindex="-1">
+      <a class="back-home" href="#home">
+        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"><path d="M11 4 3 12l8 8M3 12h18"/></svg>
+        Home
+      </a>
+      <h2 id="solo-title">Play solo</h2>
+      <p>Computer players fill the other seats.</p>
+      <nav class="shelf" aria-label="Solo games">
+        <a href="solo/index.html?game=pitch">
+          <span class="art" data-art="pitch"></span>
+          <b>Pitch</b><small>Five-handed · 13 points</small>
+        </a>
+        <a href="solo/index.html?game=rolling_green">
+          <span class="art" data-art="wash"></span>
+          <b>Rolling Green Shuffle</b><small>Four decks · Four players</small>
+        </a>
+        <a href="solo/index.html?game=nerts">
+          <span class="art" data-art="nerts"></span>
+          <b>Nerts</b><small>Four-way solitaire</small>
+        </a>
+        <a href="solo/index.html?game=cribbage">
+          <span class="art" data-art="crib"></span>
+          <b>Cribbage</b><small>Two players · First to 121</small>
+        </a>
+        <a href="solo/index.html?game=bridge">
+          <span class="art" data-art="bridge"></span>
+          <b>Bridge</b><small>Chicago · Four players</small>
+        </a>
+        <a href="solo/index.html?game=tiles">
+          <span class="art" data-art="tiles"></span>
+          <b>Tiles</b><small>Two-player crossword</small>
+        </a>
+      </nav>
+    </section>
 
-    <section class="games" id="games">
-      <h2>Five-handed, 13‑point Pitch comes first.</h2>
-      <p>Next Sunday, your rules and seats should be right where you left them. Rolling Green Shuffle, Nerts, Cribbage, Bridge and Tiles are all part of the house.</p>
-      <div class="six-games">
-        <div class="game-item">
-          <h3>Pitch</h3>
-          <p>5-handed 13-point 54-card Pitch (plus 10-point and 3-point house rules), called partner, optional cut ritual, and saved setup.</p>
-        </div>
-        <div class="game-item">
-          <h3>Tiles</h3>
-          <p>Our crossword tile game with video in one window, no live word pre-check, free challenges with shared lookup, and optional extra Q, Z &amp; X tiles.</p>
-        </div>
-        <div class="game-item">
-          <h3>Nerts</h3>
-          <p>Real-time multiplayer solitaire — every player gets their own shuffled 52-card deck racing onto shared center Ace rivers.</p>
-        </div>
-        <div class="game-item">
-          <h3>Rolling Green Shuffle</h3>
-          <p>Four or more decks face down in a green circle — push the wash around together by hand between deals.</p>
-        </div>
-        <div class="game-item">
-          <h3>Cribbage</h3>
-          <p>Cut for starter, discard to the crib, peg along a phone-readable 121-hole track, and count aloud or verify automatically.</p>
-        </div>
-        <div class="game-item">
-          <h3>Bridge</h3>
-          <p>Four-player partnerships with Rubber or Chicago scoring, full auction, and exposed dummy with clean declarer controls.</p>
-        </div>
-      </div>
+    <section id="home" class="felt" aria-labelledby="house-name" tabindex="-1">
+      <div class="art" data-art="hand" aria-hidden="true"></div>
+      <h1 id="house-name">Family Card House</h1>
+      <p>Play cards with family over video.</p>
+      <nav class="entry" aria-label="At the table">
+        <a href="#solo">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="7.25" r="4.25"/><path d="M3.5 21c0-4 3.8-7 8.5-7s8.5 3 8.5 7"/></svg>
+          Play solo
+        </a>
+        <a href="#plans">
+          <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="1.5" y="5" width="14" height="14" rx="3"/><path d="m15.5 10 7-4v12l-7-4"/></svg>
+          Host a table
+        </a>
+      </nav>
+      <p class="joining">Invited? <span>Open the link your host sent you.</span></p>
     </section>
 
     <section class="plans" id="plans">
-      <h2>One host. Everybody invited plays free.</h2>
-      <p>Two straight choices. Same six games, same video table, portable backup you can move between modes or pass on to family.</p>
+      <img src="house.svg" alt="" width="125" height="78">
+      <h2>Host a family table</h2>
+      <p>Send your family a link. Everyone you invite plays free and can join on video in their browser. Both options include all six games. You can save a copy of your house and move it between them.</p>
       <div class="choices">
         <article>
           <h3>At your house</h3>
           <strong>$20 once</strong>
-          <p>This app makes your laptop the server. Open it on Windows or Mac and keep it awake while you play. Direct HTTPS first with minimal connection help included.</p>
+          <p>Your Windows laptop or Mac deals the cards and keeps score. Keep it awake while everyone plays.</p>
           <div class="plan-actions">
             <button type="button" class="cta" data-checkout-plan="desktop_once">Buy Desktop · $20 once</button>
             <a class="secondary-link" href="https://github.com/derekbreden/familycardhouse/releases/latest">Windows &amp; Mac releases</a>
@@ -91,6 +96,7 @@
     </section>
   </main>
   <footer>
+    <a href="#home">Back to top</a>
     <span>Family Card House · <a href="https://derekbreden.com/">Made by Derek</a></span>
     <a href="terms.html">Terms &amp; ownership</a>
     <a href="https://github.com/derekbreden/familycardhouse">Follow the work</a>

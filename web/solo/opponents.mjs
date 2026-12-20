@@ -1,0 +1,135 @@
+// Every choice uses just the acting seat's view, including declarer's view of dummy.
+import { pitchPointValue, pitchTrumpStrength } from '../games/common.js';
+import { tileMove } from './words.mjs';
+
+const suits = ['spades', 'hearts', 'diamonds', 'clubs'];
+const ranks = 'two three four five six seven eight nine ten jack queen king ace'.split(' ');
+const rank = card => ranks.indexOf(card.face.rank) + 2;
+const allowed = (view, action) => view.legal_actions.allowed.find(a => a.action === action);
+const by = value => (a, b) => value(a) - value(b);
+const total = (cards, value) => cards.reduce((sum, c) => sum + value(c), 0);
+const pass = { action: 'pass' };
+
+function pitch(view) {
+  const { your_hand: hand, current_trick: trick, trump, auction, partner_seat, you_are_partner } = view.state;
+  const strength = (c, suit = trump) => pitchTrumpStrength(c, suit) || 0;
+  const points = c => pitchPointValue(c, trump);
+  const suitValue = s => total(hand, c =>
+    strength(c, s) ? 1 + strength(c, s) / 12 + pitchPointValue(c, s) / 2 : 0);
+  const suit = [...suits].sort(by(suitValue)).at(-1);
+  switch (view.phase) {
+    case 'cut':
+      return { action: 'decline' };
+    case 'auction': {
+      const bid = allowed(view, 'bid');
+      if (!bid) return pass;
+      const target = Math.min(10, Math.floor(2.3 + suitValue(suit) / 1.65));
+      if (target < bid.min_amount && allowed(view, 'pass')) return pass;
+      return { action: 'bid', amount: Math.max(bid.min_amount, Math.min(bid.max_amount, target)) };
+    }
+    case 'choose_trump_and_partner': {
+      const call = [...ranks].reverse().find(r => !hand.some(c => c.face.rank === r && c.face.suit === suit));
+      return { action: 'choose_trump', suit, call_partner_rank: call || 'alone' };
+    }
+    case 'exchange': {
+      const { min_cards, mandatory_discard_card_ids, discardable_card_ids } = allowed(view, 'discard');
+      const cost = c => mandatory_discard_card_ids.includes(c.id) ? -1 : 20 * points(c) + strength(c);
+      const discards = hand.filter(c => discardable_card_ids.includes(c.id)).sort(by(cost)).slice(0, min_cards);
+      return { action: 'discard', card_ids: discards.map(c => c.id) };
+    }
+    case 'play': {
+      const ids = allowed(view, 'play_card').playable_card_ids;
+      const legal = hand.filter(c => ids.includes(c.id)).sort(by(c => strength(c)));
+      const best = [...trick].sort(by(p => strength(p.card))).at(-1);
+      const bidding = seat => seat === auction.high_bidder || seat === partner_seat ||
+        (seat === view.seat && you_are_partner);
+      const partnerWinning = best && (partner_seat || you_are_partner) && bidding(best.seat) === bidding(view.seat);
+      const cheap = () => [...legal].sort(by(c => points(c) * 20 + strength(c)))[0];
+      const card = !best ? legal.at(-1)
+        : partnerWinning ? [...legal].sort(by(points)).at(-1)
+        : legal.find(c => strength(c) > strength(best.card)) || cheap();
+      return { action: 'play_card', card_id: card.id };
+    }
+  }
+}
+
+function bridge(view) {
+  const { your_hand: hand, auction, current_trick: trick, dummy_hand, contract } = view.state;
+  if (view.phase === 'auction') {
+    const bid = allowed(view, 'bid');
+    if (!bid || auction.high_bid) return pass;
+    const hcp = total(hand, c => Math.max(rank(c) - 10, 0));
+    // With three passes, open the longest suit so a practice deal reaches the play.
+    if (hcp < 12 && auction.consecutive_passes < 3) return pass;
+    const length = suit => hand.filter(c => c.face.suit === suit).length;
+    const longest = [...suits].sort(by(s => -length(s)))[0];
+    const strain = hcp >= 15 && hcp <= 17 && length(longest) <= 5 && suits.every(s => length(s) >= 2)
+      ? 'notrump' : longest;
+    return { action: 'bid', level: 1, strain };
+  }
+  const play = allowed(view, 'play_card');
+  if (!play) return;
+  const cards = play.from_seat === view.seat ? hand : dummy_hand;
+  const value = c => rank(c) + (c.face.suit === contract.strain ? 40 : c.face.suit === trick[0]?.card.face.suit ? 20 : 0);
+  const legal = cards.filter(c => play.playable_card_ids.includes(c.id)).sort(by(value));
+  const winning = [...trick].sort(by(p => value(p.card))).at(-1);
+  const partnerHigh = winning && (winning.seat === 'East' || winning.seat === 'West') ===
+    (play.from_seat === 'East' || play.from_seat === 'West');
+  const card = !winning ? legal.at(-1)
+    : !partnerHigh && legal.find(c => value(c) > value(winning.card)) || legal[0];
+  return { action: 'play_card', card_id: card.id };
+}
+
+function cribbage({ phase, state: { my_hand: hand, running_count, pegging_pile }, legal_actions: legal }) {
+  const ordinal = c => rank(c) === 14 ? 1 : rank(c);
+  const value = c => Math.min(10, ordinal(c));
+  switch (phase) {
+    case 'cut_for_dealer':
+    case 'cut_starter':
+      return { action: phase };
+    case 'discard_to_crib': {
+      const keep = c => (value(c) === 5 ? 3 : 0) + total(hand, d => d === c ? 0 :
+        value(c) + value(d) === 15 || rank(c) === rank(d) ? 2 : Math.abs(ordinal(c) - ordinal(d)) === 1 ? 1 : 0);
+      return { action: phase, card_ids: [...hand].sort(by(keep)).slice(0, legal.required_discards).map(c => c.id) };
+    }
+    case 'pegging': {
+      if (legal.can_go) return { action: 'go' };
+      const gain = c => ([15, 31].includes(running_count + value(c)) ? 2 : 0)
+        + (pegging_pile.at(-1)?.card?.face.rank === c.face.rank ? 2 : 0);
+      const card = hand.filter(c => legal.playable_card_ids.includes(c.id)).sort(by(gain)).at(-1);
+      return { action: 'play_card', card_id: card.id };
+    }
+    case 'show':
+      return { action: 'advance_show' };
+  }
+}
+
+function nerts({ legal_actions: legal, state, seat }) {
+  const me = state.players.find(p => p.seat_id === seat);
+  if (legal.can_call_nerts) return { action: 'call_nerts' };
+  if (legal.foundation_plays.length) return { action: 'play_to_foundation', ...legal.foundation_plays[0] };
+  const move = legal.work_moves.find(m => m.source === 'nerts')
+    || legal.work_moves.find(m => m.source === 'waste')
+    || legal.work_moves.find(m => me.work_piles[m.dest_col].length && m.source.count === me.work_piles[m.source.work].length);
+  if (move) return { action: 'move_work', ...move };
+  if (legal.can_vote_stuck && (!legal.can_flip_stock || state.players.some(p => p.stuck_voted))) return { action: 'vote_stuck' };
+  if (legal.can_flip_stock) return { action: 'flip_stock' };
+}
+
+function rollingGreen({ state: { your_hand: hand }, legal_actions: legal }) {
+  const groups = Object.values(Object.groupBy(hand, c => c.face.rank || 'joker')).sort(by(g => g.length));
+  if (groups.at(-1)?.length >= 3) return { action: 'play_meld', card_ids: groups.at(-1).map(c => c.id), shared: false };
+  if (legal.draw_from_circle && hand.length < 8) return { action: 'draw_from_circle' };
+  if (legal.discard) return { action: 'discard', card_id: groups[0][0].id };
+}
+
+export function choose(view, dictionary) {
+  switch (view.kind) {
+    case 'pitch': return pitch(view);
+    case 'bridge': return bridge(view);
+    case 'cribbage': return cribbage(view);
+    case 'tiles': return tileMove(view, dictionary);
+    case 'rolling_green': return rollingGreen(view);
+    case 'nerts': return nerts(view);
+  }
+}

@@ -6,15 +6,17 @@ An invitation, a chair, a relative's voice and a place to keep the score can be 
 
 The starting family plays 13-point Pitch with 54 cards: “13 point 54 card deck pitch is 95% of what we play.” Most of the rest is Nerts, a multiplayer solitaire with a deck per player, and Rolling Green Shuffle. Five-handed setup is a recurring favor. A related physical game-table study drew a **four**-player game and a particular rule variation. Use that as a list of questions. A scripted four-player demonstration cannot settle the rules for five.
 
-The website is a deliberately constructed end position. Grandpa called the ace of hearts and Sam has it. All remaining cards are ordinary hearts. Highest wins, winner leads. No auction, jokers or point calculation enters this exercise.
+[Play solo](https://familycardhouse.com/#solo) on the website deals five-handed Pitch with four computer players. Each chooses from its own seat view. To try another decision on the same deal, open Menu and choose Replay this deal. The score resets to the start of that deal.
 
-| Seat in lead order | Starting cards | Public demonstration policy |
+The five-seat loopback rehearsal (`cargo run --locked`) uses a deliberately constructed end position. Grandpa called the ace of hearts and Sam has it. All remaining cards are ordinary hearts. Highest wins, winner leads. No auction, jokers or point calculation enters this exercise.
+
+| Seat in lead order | Starting cards | Example first play |
 | --- | --- | --- |
 | Grandpa | K♥ 9♥ | Play the king first |
 | May | 10♥ 5♥ | Play the ten first |
 | Frank | 8♥ Q♥ | Play the eight first |
 | Jo | 6♥ 7♥ | Play the six first |
-| Sam, the visitor | A♥ 4♥ | Choose either card |
+| Sam | A♥ 4♥ | Choose either card |
 
 With the four first, Grandpa wins and leads the nine. The ace takes the queen. With the ace first, Sam leads the four and Frank takes the last trick. This teaches the effect of taking a partner's trick without prescribing how the house declares a partner. The development host lets all five people choose. The real game must hide an unannounced partner to the extent the house requires.
 

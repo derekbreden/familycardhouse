@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en" data-index-size="large">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b241a">
+  <title>Play solo · Family Card House</title>
+  <link rel="icon" href="../icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="table.css">
+  <script type="module" src="table.js"></script>
+</head>
+<body class="in-game">
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="topbar-left">
+        <button id="menu" class="btn chrome-pill" aria-haspopup="dialog" aria-label="Table menu">
+          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16"><path d="M1 3h14M1 8h14M1 13h14" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+          Menu
+        </button>
+        <span class="game-crumb"><strong id="title"></strong><span class="crumb-phase">· Solo</span></span>
+      </div>
+      <div id="hand-controls" class="topbar-actions"></div>
+    </header>
+    <main class="workspace">
+      <section class="table-view" aria-label="Game table">
+        <div id="game-root" class="game-root">
+          <div class="opening" role="status">
+            <p id="loading">Setting the table…</p>
+            <noscript>Turn on JavaScript to play.</noscript>
+            <button class="btn" id="retry" hidden>Try again</button>
+            <a href="../index.html#solo">Choose another game</a>
+          </div>
+        </div>
+        <p id="table-feedback" class="feedback" role="alert"></p>
+        <p id="summary" class="game-center-summary" role="status"></p>
+        <button id="again" class="btn primary" hidden>Play again</button>
+      </section>
+    </main>
+  </div>
+  <dialog id="pause" class="modal" aria-labelledby="pause-title">
+    <div class="modal-head">
+      <h2 id="pause-title">Table menu</h2>
+      <form method="dialog"><button autofocus class="btn primary">Resume</button></form>
+    </div>
+    <div class="modal-body">
+      <div class="menu-action-stack" id="game-actions"></div>
+      <div class="menu-action-stack">
+        <button class="btn menu-row-btn" id="replay" hidden>Replay this deal</button>
+        <button class="btn menu-row-btn" id="new" hidden>Start a new game</button>
+      </div>
+      <nav><a href="../index.html#solo">Choose another game</a><a href="../index.html">Home</a></nav>
+    </div>
+  </dialog>
+</body>
+</html>

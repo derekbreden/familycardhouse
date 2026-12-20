@@ -369,6 +369,7 @@ version = "0.2.0"
 dependencies = [
  "fch-core",
  "flate2",
+ "getrandom 0.3.4",
  "rand 0.9.5",
  "serde",
  "serde_json",

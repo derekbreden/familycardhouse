@@ -1,0 +1,52 @@
+[hidden] { display: none !important; }
+body.in-game, .app-shell { min-height: 100dvh; }
+.app-shell .topbar { min-height: 58px; }
+.app-shell .game-crumb { flex-wrap: wrap; line-height: 1.15; }
+.app-shell .fch-score-peek { top: 4px; }
+#hand-controls button { min-height: 44px; }
+#hand-controls:empty { display: none; }
+.opening { margin: auto; text-align: center; }
+.opening p { font: 600 1.5rem var(--book); }
+.opening a, #pause a { display: inline-block; padding: 12px 0; color: var(--text-2); text-underline-offset: 4px; }
+#menu { min-height: 40px; }
+#pause { max-width: 390px; }
+#pause .menu-action-stack:empty { display: none; }
+#pause .btn { min-height: 46px; }
+#pause nav { display: flex; justify-content: space-between; gap: 12px; }
+#again { margin: 10px auto; }
+#table-feedback { color: #ffe8cc; }
+#table-feedback:not(:empty) { padding: 12px; background: #672217; border-radius: 10px; }
+@media (max-width: 480px) {
+  .app-shell .topbar { min-height: 54px; gap: 4px; }
+  #hand-controls { gap: 4px; flex-wrap: nowrap; }
+  #hand-controls button { white-space: nowrap; padding-inline: 7px; }
+  .app-shell .game-crumb strong { font-size: 1rem; }
+  .app-shell .game-crumb .crumb-phase { white-space: nowrap; }
+  .app-shell .topbar-left { gap: 8px; }
+}
+@media (max-width: 640px) and (max-height: 760px) {
+  .game-root:has(.bid-well) { gap: 4px; }
+  .game-root:has(.bid-well) .fch-context-bar { margin-bottom: 5px; }
+  .game-root .bid-well { padding: 9px; }
+  .game-root .bid-well-head { margin-bottom: 5px; }
+  .pitch-two-tier .fch-fan.compact-tier { --paper: 66px; padding-top: 7px; }
+  .pitch-two-tier .fch-fan.count-13.compact-tier .fch-fan-slot { margin-bottom: -32px; }
+  .pitch-two-tier .fch-fan + .fch-fan { margin-top: -36px; }
+  .game-root:has(.pt-stage) { gap: 4px; }
+  .game-root:has(.pt-stage) .fch-context-bar { min-height: 0; margin-bottom: 6px; }
+  .game-root .pt-stage .pt-field { --w: min(17cqw, 7.45svh); }
+  .game-root .fch-parlor-table:has(.pt-stage) { row-gap: 3px; }
+  .game-root:has(.pt-stage) .fch-player-dock { padding-bottom: 0; }
+  .game-root:has(.pt-stage) .fch-fan { padding-bottom: 7px; }
+}
+@media (max-width: 640px) {
+  .pt-stage .pt-field:not(.fch-trick-cascade) .pt-owner { max-width: none; padding-inline: 3px; }
+  .game-root:has(.pitch-tally-slip) .pitch-tally-slip { padding: 8px; }
+  .game-root:has(.pitch-tally-slip) .fch-player-dock { display: none; }
+}
+@media (max-width: 400px) {
+  .topbar:has(.pt-open) .crumb-phase { display: none; }
+}
+@media (max-width: 355px) {
+  .topbar:has(.pt-open) .game-crumb { display: none; }
+}

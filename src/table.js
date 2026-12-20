@@ -1,7 +1,6 @@
 (() => {
   'use strict';
   const table = document.getElementById('table');
-  const local = table.hasAttribute('data-local');
   const rank = r => ({14:'A',13:'K',12:'Q'}[r] || String(r));
   const spoken = r => ({14:'Ace',13:'King',12:'Queen'}[r] || String(r)) + ' of hearts';
   const element = (tag, cls, text) => {
@@ -25,8 +24,8 @@
   const hint = element('p','hint');
   const recap = element('div','recap');
   table.replaceChildren(head,seats,status,hand,recap,hint);
-  let current, players, branch, refreshing, playing = false;
-  const ticket = local && location.hash.slice(1);
+  let current, players, refreshing, playing = false;
+  const ticket = location.hash.slice(1);
 
   function card(r, playable = false) {
     const c = element(playable ? 'button' : 'div','card');
@@ -39,7 +38,7 @@
     return c;
   }
 
-  function show(v, focus = false) {
+  function show(v) {
     current = v;
     const me = v.seat;
     const mine = v.next === me;
@@ -47,8 +46,8 @@
     const name = i => (i === me ? 'You' : players[i]);
     const past = v.winners.length;
     const plays = v.plays.slice(end ? 5 : past*5);
-    title.textContent = local ? 'Playing as ' + players[me] : 'Pitch  ·  Two-trick preview';
-    document.title = local ? players[me] + ' · Family Card House' : document.title;
+    title.textContent = 'Playing as ' + players[me];
+    document.title = players[me] + ' · Family Card House';
     seats.replaceChildren();
     for (let i=1; i<5; ++i) {
       const player = (me+i)%5;
@@ -68,32 +67,16 @@
       recap.append(line);
     }
     if (end) {
-      const won = v.winners.every(i => i===0 || i===4);
-      call.textContent = local ? 'That’s the hand.' : won ? 'You got both!' : 'One trick each.';
-      prompt.textContent = local ? 'Grandpa called the ace. Sam had it.' :
-        won ? 'You let Grandpa’s king stand. Your ace took the last trick.' :
-        'Your ace beat your partner’s king. Frank’s queen took the last trick.';
-      if (!local) {
-        const reset = element('button','again',won ? 'Play again' : 'Try the other card');
-        reset.onclick = () => { branch=exercise.start; show(branch.view,true); };
-        hand.append(reset);
-      }
-      hint.textContent = local ? 'Start the host again for a fresh deal.' : 'A sample deal with four scripted players.';
+      call.textContent = 'That’s the hand.';
+      prompt.textContent = 'Grandpa called the ace. Sam had it.';
+      hint.textContent = 'Start the host again for a fresh deal.';
     } else {
-      if (local) {
-        call.textContent = mine ? 'Your turn, '+players[me]+'.' : players[v.next]+' to play.';
-        prompt.textContent = (me===0 ? 'You called' : 'Grandpa called')+' the ace of hearts. High card takes the trick.';
-      } else {
-        call.textContent = !past ? 'Grandpa called the ace. You’re his partner.' :
-          v.winners[0]===0 ? 'Grandpa took the first trick.' : 'You took the first trick.';
-        prompt.textContent = !past ? 'Can you win both tricks together? High heart wins.' :
-          v.winners[0]===0 ? 'Frank’s queen is high. Your play.' : 'You lead the last trick. Only the four is left.';
-      }
+      call.textContent = mine ? 'Your turn, '+players[me]+'.' : players[v.next]+' to play.';
+      prompt.textContent = (me===0 ? 'You called' : 'Grandpa called')+' the ace of hearts. High card takes the trick.';
       if (played) hand.append(element('span','played','You played '+rank(played.card)+'♥'));
       for (const r of v.hand) hand.append(card(r,mine));
       hint.textContent = mine ? 'Choose a card to play.' : 'Your seat stays here if you refresh.';
     }
-    if (focus) hand.querySelector('button')?.focus({preventScroll:true});
   }
 
   async function sync(action) {
@@ -137,11 +120,6 @@
 
   async function move(r) {
     if (!current || current.next !== current.seat || playing) return;
-    if (!local) {
-      branch = branch.moves[r];
-      show(branch.view,true);
-      return;
-    }
     const version = current.version;
     playing = true;
     try {
@@ -152,17 +130,11 @@
       playing = false;
     }
   }
-  if (local) {
-    if (!/^[a-f0-9]{32}$/.test(ticket)) {
-      prompt.textContent = 'Open one of the five seat links printed by the laptop.';
-      return;
-    }
-    window.addEventListener('hashchange',()=>location.reload());
-    refresh();
-    setInterval(refresh,650);
-  } else {
-    players=exercise.players;
-    branch=exercise.start;
-    show(branch.view);
+  if (!/^[a-f0-9]{32}$/.test(ticket)) {
+    prompt.textContent = 'Open one of the five seat links printed by the laptop.';
+    return;
   }
+  window.addEventListener('hashchange',()=>location.reload());
+  refresh();
+  setInterval(refresh,650);
 })();

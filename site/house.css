@@ -15,15 +15,10 @@ header h1 a {text-decoration:none}
 header h1 a:hover {text-decoration:underline}
 .preview {margin-left:auto;letter-spacing:.13em;text-transform:uppercase;font-size:.68rem;font-weight:680}
 .preview::before {content:"✦"; color:var(--red); margin-right:.65em}
-.welcome {display:grid;grid-template-columns: .86fr 1.14fr;gap:5%;align-items:center;padding:clamp(30px,4.5vw,70px) 0}
-.letter {padding:0 0 0 2%}
-.letter img {display:block;background:var(--felt);border-radius:50% 50% 5% 5% / 67% 67% 8% 8%;width:160px;height:auto;padding:7px 4px 3px;margin-bottom:19px}
-.letter h2 {font-size:clamp(2.45rem,4.6vw,3.8rem);line-height:1.04;letter-spacing:-.055em}
 em,strong {color:var(--red)}
-.letter p {margin-top:1rem;max-width:42ch;text-wrap:pretty}
-.games,.plans {border-top:1px solid var(--edge);text-align:center;padding:clamp(36px,5vw,64px) 0}
+.plans {border-top:1px solid var(--edge);text-align:center;padding:clamp(36px,5vw,64px) 0}
 h2 {font-size:clamp(1.73rem,3.5vw,2.35rem)}
-.games p,.plans p {margin:.8em auto 0;max-width:58ch;text-wrap:pretty}
+.plans p {margin:.8em auto 0;max-width:58ch;text-wrap:pretty}
 .choices {display:grid;grid-template-columns:1fr 1fr;margin:34px auto 0;max-width:900px;text-align:left}
 article {padding:5px 8%}
 article+article {border-left:1px solid var(--edge)}
@@ -69,22 +64,16 @@ button {font:inherit;cursor:pointer;touch-action:manipulation}
 button.card {transition:transform 140ms ease;transform:rotate(-5deg)}
 button.card+button {transform:rotate(5deg)}
 button.card:only-child {transform:none}
-button.card:focus-visible,.again:focus-visible {outline:3px solid #ffce6a;outline-offset:5px}
+button.card:focus-visible {outline:3px solid #ffce6a;outline-offset:5px}
 @media (hover:hover) {button.card:hover {transform:translateY(-6px)}}
 @media (prefers-reduced-motion:reduce) {button.card {transition:none}}
 .hint {margin-top:11px;font-size:.85rem}
-.again {min-height:46px;padding:10px 22px;border-radius:30px;background:var(--cream);color:var(--ink);font-weight:650;border:0}
 .summary {border-top:1px solid #d9c49469;padding:8px 0}
 .ranks {font:600 1.1em var(--book);word-spacing:.26em}
 .local main {max-width:640px}
 .local #table {margin:32px auto}
 .played {font-size:.86rem}
 @media (max-width:860px) {
-  .welcome {grid-template-columns:1fr;gap:25px;max-width:615px;margin:auto}
-  .letter {padding:0;text-align:center}
-  .letter img {display:none}
-  .letter p {margin:12px auto 0;max-width:54ch}
-  .letter h2 {font-size:clamp(2rem,7vw,2.8rem)}
   header {padding:16px 0}
 }
 @media (max-width:640px) {
@@ -93,7 +82,6 @@ button.card:focus-visible,.again:focus-visible {outline:3px solid #ffce6a;outlin
   header img {width:30px;height:30px}
   .preview {letter-spacing:.06em}
   .preview::before {display:none}
-  .welcome {padding:22px 0 30px;gap:22px}
   .choices {grid-template-columns:1fr;gap:18px}
   article {padding:0 3%}
   article+article {border-left:0;border-top:1px solid var(--edge);padding-top:22px}
@@ -108,10 +96,6 @@ button.card:focus-visible,.again:focus-visible {outline:3px solid #ffce6a;outlin
   .preview {font-size:.62rem}
   .card {font-size:16px}
 }
-.six-games {display:grid;grid-template-columns:repeat(3,1fr);gap:18px;margin:28px auto 0;text-align:left}
-.game-item {padding:16px 18px;border:1px solid var(--edge);border-radius:14px;background:#fffcf2}
-.game-item h3 {font-size:1.25rem;margin-bottom:6px;color:var(--felt)}
-.game-item p {margin:0;font-size:.9rem;line-height:1.45;max-width:none}
 .plan-actions {margin-top:16px;display:flex;flex-wrap:wrap;align-items:center;gap:12px}
 .cta {padding:10px 18px;border-radius:999px;border:0;background:var(--felt);color:var(--cream);font-weight:650;font-size:.92rem}
 .cta:hover {filter:brightness(1.08)}
@@ -179,10 +163,6 @@ button.card:focus-visible,.again:focus-visible {outline:3px solid #ffce6a;outlin
   text-decoration-color:#153e3688;
 }
 .beta-alt a:hover {color:var(--red);text-decoration-color:var(--red)}
-@media (max-width:860px) {
-  .six-games {grid-template-columns:repeat(2,1fr)}
-}
 @media (max-width:640px) {
-  .six-games {grid-template-columns:1fr}
   .beta-wrap {margin:26px auto 40px}
 }

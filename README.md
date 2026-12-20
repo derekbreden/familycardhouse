@@ -12,6 +12,8 @@
 
 ## What works today
 
+- [Play solo](https://familycardhouse.com/#solo) deals all six games with computer players in the browser. In Pitch, Bridge and Cribbage, tap a card to raise it or lower it. The Play button names the card that will leave your hand. Opening Menu pauses the computer players. **Replay this deal** in Pitch and Bridge restores the cards and scores at the start of the current deal. Closing or refreshing the page ends solo play.
+
 - **Six authoritative game engines (`crates/fch-games`)** on a shared Rust House core (`crates/fch-core`) with saved house rules, durable `.fchhouse` portable backups/hand-down bundles, seat isolation, and reconnect snapshots: **Pitch** (5-handed 13-point 54-card Pitch + 10/3-pt variants), **Tiles** (crossword tile game with bundled public-domain ENABLE1 word list, zero live pre-check, free challenges with shared lookup, and optional extra Q/Z/X tiles), **Nerts** (real-time simultaneous multi-deck solitaire), **Rolling Green Shuffle** (4+ decks communal face-down wash circle), **Cribbage** (121-hole track, manual count-aloud/Muggins or verified auto-count), and **Bridge** (auction, exposed dummy with strict visibility vs. play separation, Rubber & Chicago scoring).
 - **Full House host server (`crates/fch-host`, `web/`)** with embedded WebRTC voice/video in the same window, pinch-zoom & draggable video tiles, Picture-in-Picture, audio-only/external-call modes, per-device personal setup preferences, preview-crawler-safe `/join/<code>` links, host admission/revocation, and one-click `.fchhouse` export/restore.
 - **Direct-first networking & automatic Cloudflare fallback (`crates/fch-net`, `relay/`)**: UPnP IGD, NAT-PMP/PCP, Let’s Encrypt IP-address ACME v2 (160-hour auto-renewal), anti-SSRF outside HTTPS probe, blind WebSocket Hibernation relay deployed live on Cloudflare Workers (`fch-relay.derekbreden.workers.dev`), managed cloud house Durable Object with two-way `.fchhouse` migration, Stripe checkout/webhook worker ready for live keys, and `--offline-services` mode proving local/direct operation with company services unreachable.
@@ -65,4 +67,12 @@ On Windows, use `python` or `py -3`. Three GitHub Actions workflows run on deman
 * [Windows release in Edge](https://github.com/derekbreden/familycardhouse/actions/workflows/windows-table.yml) copies the standalone release `.exe` to a Unicode directory and drives five isolated Microsoft Edge sessions across both the two-trick rehearsal (`tests/windows/table.mjs`) and the full six-game house (`tests/windows/full-house.mjs`).
 * [Multi-platform release](https://github.com/derekbreden/familycardhouse/actions/workflows/release.yml) builds and signs Windows (MSI/NSIS), macOS (DMG/App), Android (AAB), and verifies iOS.
 
-Only `site/` on public `main` is deployed to [familycardhouse.com](https://familycardhouse.com/). Rebuild the public Pitch puzzle export with `cargo run --locked -- --preview` if `src/lib.rs` changes. [Website privacy](https://familycardhouse.com/-/privacy) describes the underlying service.
+Only `site/` on public `main` is deployed to [familycardhouse.com](https://familycardhouse.com/). [Website privacy](https://familycardhouse.com/-/privacy) describes the underlying service.
+
+The solo page bundles the house renderers and styles from `web/` and the Rust engines from `crates/fch-games`. To refresh the published files after a table, deck or rule change, use Rust with the `wasm32-unknown-unknown` target and Node 22 or newer. Commit the generated files under `site/` with the change.
+
+```sh
+rustup target add wasm32-unknown-unknown
+web/solo/build.sh
+node --test web/solo/solo.test.mjs
+```

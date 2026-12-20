@@ -110,7 +110,7 @@ fn rehearsal_app(house: Shared) -> Router {
             get(async || {
                 (
                     [(header::CONTENT_TYPE, "text/javascript")],
-                    include_str!("../site/table.js"),
+                    include_str!("table.js"),
                 )
             }),
         )
@@ -301,14 +301,12 @@ async fn run_full_house(args: &[String]) -> std::io::Result<()> {
 async fn main() -> std::io::Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
-        Some("--preview") => return std::fs::write("site/deal.js", family_card_house::preview()),
         Some("serve") => return run_full_house(&args[1..]).await,
         None => {}
         _ => {
             eprintln!("Usage:");
             eprintln!("  family-card-house           # five-seat local rehearsal");
             eprintln!("  family-card-house serve     # full six-game Family Card House server");
-            eprintln!("  family-card-house --preview # regenerate site/deal.js");
             std::process::exit(2);
         }
     }

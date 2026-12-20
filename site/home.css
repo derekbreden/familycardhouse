@@ -1,0 +1,133 @@
+main { width: 100%; }
+.felt {
+  --milk: #fff9eb;
+  --mint: #c6ded3;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 40px 18px;
+  min-height: 100vh;
+  min-height: 100svh;
+  color: var(--milk);
+  background: radial-gradient(ellipse at 50% 34%, #20604b, #103f34 56%, #092e26);
+  overflow: hidden;
+}
+.felt:focus { outline: none; }
+.felt a { text-decoration: none; }
+.felt a:focus-visible { outline: 3px solid var(--milk); outline-offset: 5px; }
+.felt p { color: var(--mint); font-size: clamp(1rem, 1.5vw, 1.18rem); text-wrap: balance; }
+#home h1 { margin: clamp(20px, 4.3vh, 44px) 0 9px; font-size: min(6.1vw, 4.4rem); font-weight: 600; }
+.entry { display: flex; gap: 14px; margin: clamp(30px, 5.2vh, 54px) 0 23px; }
+.entry a, .back-home { display: flex; align-items: center; justify-content: center; gap: .6em; font-weight: 650; }
+.entry a {
+  width: 12.3rem;
+  min-height: 3.5rem;
+  padding: 10px;
+  border-radius: 15px;
+  font-size: 1.06rem;
+  background: #09382e;
+  border: 1px solid #92baa9;
+  box-shadow: 0 3px 1px #0619114a;
+}
+.entry a:first-child { color: #193727; background: #f7cd74; border-color: #ffd88a; }
+.entry svg { width: 1.22em; height: 1.22em; }
+.entry svg, .back-home svg { stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.entry a:hover { filter: brightness(1.11); }
+.entry a:active { transform: translateY(2px); box-shadow: none; }
+#home .joining { color: var(--milk); font-size: .89rem; font-weight: 600; }
+.joining span { color: var(--mint); font-weight: 400; }
+
+#solo:not(:target), #solo:target ~ *, body:has(#solo:target) footer { display: none; }
+#solo { padding: 65px 15px 38px; }
+.back-home {
+  position: absolute; top: 14px; left: max(10px, 3vw); padding: 10px 12px;
+  border-radius: 10px; font-size: .97rem;
+}
+.back-home:hover { background: #ffffff14; }
+#solo h2 { font-size: clamp(2.1rem, 4.2vw, 3rem); }
+#solo > p { margin-top: 7px; font-size: 1rem; }
+.shelf {
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: clamp(12px, 1.4vw, 22px);
+  width: min(935px, 94vw); margin-top: clamp(20px, 4.5vh, 45px);
+}
+.shelf a {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  padding: clamp(14px, 3vh, 32px) 6px clamp(15px, 2.5vh, 28px);
+  border-radius: 18px; border: 1px solid #c7e5d447;
+  background: linear-gradient(#ffffff0a, #0f302455);
+  box-shadow: 0 5px 8px #001f191c; line-height: 1.2;
+}
+.shelf b { margin-top: .7em; font: 600 clamp(1.05rem, 2.1vw, 1.5rem)/1.15 var(--book); letter-spacing: -.03em; }
+.shelf small { color: var(--mint); margin-top: .4em; font-size: clamp(.79rem, 1.3vw, .9rem); }
+.shelf a:hover, .shelf a:focus-visible { background: #ffffff12; border-color: #ead39b; }
+.shelf a:active { background: #061f1b88; }
+.plans { max-width: min(92vw, 1080px); margin: auto; border: 0; }
+.plans img { background: var(--felt); border-radius: 50%; margin-bottom: 12px; }
+.plans .cta { cursor: pointer; min-height: 46px; }
+.plans p { text-wrap: pretty; }
+.checkout-status:empty { display: none; }
+
+.art {
+  --width: min(16vh, 12vw, 142px);
+  position: relative; width: 100%; height: calc(var(--width) * 1.98);
+  display: flex; justify-content: center; align-items: flex-start; pointer-events: none;
+}
+.art span {
+  position: absolute; width: var(--width); aspect-ratio: 5/7;
+  transform-origin: 50% 210%; transform: rotate(var(--tilt));
+  border-radius: 7% / 5%; background: linear-gradient(115deg, #fffef8, #f7efdc);
+  box-shadow: 0 1px 2px #a59378, -1px 2px 7px #10180940, 0 10px 15px #0017124a;
+}
+.art svg { display: block; width: 100%; }
+.paper { color: #192731; }
+.paper.hearts, .paper.diamonds { color: #be2c30; }
+.shelf .art { --width: min(8.3vh, 5.9vw, 72px); height: calc(var(--width) * 1.81); }
+[data-art="wash"] span { width: calc(var(--width) * .55); top: 2%; transform-origin: 50% 115%; }
+[data-art="wash"] span:nth-child(3n) { filter: hue-rotate(205deg); }
+[data-art="crib"] svg { width: calc(var(--width) * 2.85); transform: rotate(-9deg); filter: drop-shadow(0 6px 4px #00251c78); }
+[data-art="tiles"] { align-items: center; transform: rotate(-7deg); gap: 3px; }
+[data-art="tiles"] span {
+  position: relative; display: grid; place-items: center; color: #3c2917;
+  aspect-ratio: 1; width: .91em; height: .91em; font-size: var(--width);
+  background: linear-gradient(120deg, #fff0bf, #eabd7f); box-shadow: 0 .062em #a06734, 0 .13em .13em #001a167f;
+}
+[data-art="tiles"] i { font: 600 .56em/1 system-ui; }
+[data-art="tiles"] sub { position: absolute; bottom: 3%; right: 9%; font: 650 .19em/1.2 system-ui; }
+@media (max-width: 760px) {
+  #home h1 { font-size: 9.18vw; }
+  .art { --width: min(17.6vw, 16vh); }
+  .shelf { grid-template-columns: 1fr 1fr; gap: 10px; }
+  .shelf .art { --width: min(6.7svh, 10.5vw, 60px); }
+  .shelf b { font-size: clamp(1rem, 3.9vw, 1.27rem); text-wrap: balance; }
+  .shelf small { font-size: clamp(.72rem, 3.2vw, .91rem); }
+  .shelf a { padding: clamp(13px, 2.25svh, 23px) 4px; }
+  .back-home { top: 6px; left: 5px; }
+}
+@media (max-width: 520px) {
+  #home h1 { font-size: min(12vw, 3.4rem); max-width: 8em; line-height: .99; margin: 30px 0 18px; }
+  #home p { max-width: 27ch; line-height: 1.45; }
+  .entry { width: min(100%, 295px); flex-direction: column; gap: 12px; margin: 30px 0 22px; }
+  .entry a { width: 100%; }
+  .joining span { display: block; }
+}
+@media (max-height: 530px) and (min-width: 521px) {
+  #home { padding: 20px 12px; }
+  #home h1 { margin: 12px 0 5px; font-size: 9vh; }
+  #home .art { --width: 14.5vh; }
+  .entry { margin: 16px 0 12px; }
+  .entry a { min-height: 46px; }
+  .shelf { grid-template-columns: repeat(3, 1fr); margin-top: 12px; }
+  .shelf .art { --width: 8.9svh; }
+  #solo { padding-top: 14px; padding-bottom: 14px; }
+  .shelf a { padding: 9px 2px; }
+  .shelf b { margin-top: .22em; }
+}
+@media (max-width: 520px) and (max-height: 710px) {
+  #solo { padding: 46px 10px 15px; }
+  .shelf { margin-top: 14px; }
+  .shelf a { padding-block: 11px; }
+  .shelf b { margin-top: .4em; }
+}
