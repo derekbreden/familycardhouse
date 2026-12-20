@@ -547,7 +547,18 @@ export function renderPitch(root, view, ctx) {
         `;
         tbody.append(tr);
       }
-      well.append(tbl);
+      const receipt = document.createElement('div');
+      receipt.className = 'pt-receipt';
+      for (const a of ledger.awards || []) {
+        if (!a.card || !a.won_by) continue;
+        const p = cardParts(a.card);
+        const chip = trickNode('span', 'pitch-point-chip' + (p.red ? ' red' : ''), p.label + p.suit);
+        chip.dataset.card = a.card.id;
+        if (a.points > 1) chip.append(trickNode('small', '', '+' + a.points));
+        receipt.append(chip);
+      }
+      tricks.linkAwards(receipt);
+      well.append(tbl, receipt);
     }
     if (getAllowedAction(view, 'next_hand')) {
       const next = document.createElement('button');
@@ -555,7 +566,7 @@ export function renderPitch(root, view, ctx) {
       next.className = 'btn primary';
       next.style.width = '100%';
       next.style.marginTop = '12px';
-      next.textContent = 'Deal Next Hand';
+      next.textContent = ctx.nextHandLabel || 'Deal Next Hand';
       next.onclick = () => sendAction({ action: 'next_hand' });
       well.append(next);
     }
@@ -800,10 +811,10 @@ function pitchTricks(root, view, ctx) {
   const arriving = (fresh ? last.plays : current).at(-1);
   const handSource = arriving?.seat === me && previous?.hand.get(arriving.card.id)?.getBoundingClientRect();
   let holdUntil = 0;
-  if (fresh) holdUntil = now + 1900;
+  if (fresh || (previous?.paused && !ctx.holdResult && !current.length)) holdUntil = now + 1900;
   else if (last && !current.length && previous?.key === key) holdUntil = previous.holdUntil;
   const snapshot = {
-    handKey, key, number: last?.number || 0, holdUntil,
+    handKey, key, number: last?.number || 0, holdUntil, paused: ctx.holdResult,
     review: previous?.review, current: current.map(playKey), hand: new Map(),
   };
   pitchTables.set(root, snapshot);
@@ -841,10 +852,13 @@ function pitchTricks(root, view, ctx) {
     if (i === 0) el.classList.add('pt-led');
     el.append(paper, tag);
     if (review) {
-      const credit = awards.filter(a => a.card?.id === play.card.id && a.won_by);
-      for (const a of credit) {
+      const earned = awards.filter(a => a.card?.id === play.card.id && a.won_by);
+      for (const a of earned) {
         const note = `${a.label} · ${a.points}${a.won_by !== winner ? ' to ' + name(a.won_by) : ''}`;
-        el.append(trickNode('small', 'pt-credit', note));
+        const credit = trickNode('small', 'pt-credit');
+        credit.append(trickNode('span', '', a.label + ' · '), String(a.points));
+        if (a.won_by !== winner) credit.append(' to ' + name(a.won_by));
+        el.append(credit);
         el.setAttribute('aria-label', el.getAttribute('aria-label') + ', ' + note);
       }
     }
@@ -999,7 +1013,7 @@ function pitchTricks(root, view, ctx) {
       show(last.plays, true, fresh);
       if (ctx.holdResult) return;
       snapshot.timer = setTimeout(() => {
-        if (!stage.isConnected || !motion || row) return resume();
+        if (!stage.isConnected || !motion) return resume();
         stage.querySelectorAll('.pt-spot').forEach(el => {
           el.animate([{transform: 'none'}, {transform: seatOffset(el, last.winner) + ' scale(.35)', opacity: 0}],
             {duration: 320, easing: 'ease-in', fill: 'forwards'});
@@ -1019,7 +1033,8 @@ function pitchTricks(root, view, ctx) {
       button.className = chip.className;
       button.dataset.card = chip.dataset.card;
       button.setAttribute('aria-haspopup', 'dialog');
-      button.setAttribute('aria-label', `${describe(award.card)}, ${award.points} points, review trick ${t.number}`);
+      const points = award.points === 1 ? '1 point' : award.points + ' points';
+      button.setAttribute('aria-label', `${describe(award.card)}, ${points}, review trick ${t.number}`);
       button.append(...chip.childNodes);
       chip.replaceWith(button);
     }
