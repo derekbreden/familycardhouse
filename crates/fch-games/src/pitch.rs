@@ -1635,10 +1635,9 @@ impl PitchEngine {
                 )
             }
             PitchPhase::Play => format!(
-                "Hand {}: Trick {}/{} — {} to play.",
+                "Hand {}: Trick {} — {} to play.",
                 self.hand_number,
                 self.completed_tricks.len() + 1,
-                self.rules.keep_cards,
                 self.seats[self.turn_idx]
             ),
             PitchPhase::HandSummary => format!(
@@ -2289,6 +2288,7 @@ impl GameEngine for PitchEngine {
             "trick_number": if self.phase == PitchPhase::Play { self.completed_tricks.len() + 1 } else { self.completed_tricks.len() },
             "current_trick": self.current_trick,
             "last_trick": self.completed_tricks.last(),
+            "completed_tricks": self.completed_tricks,
             "tricks_won": tricks_won,
             "last_ledger": self.last_ledger,
             "winner": self.winner,
@@ -2694,7 +2694,8 @@ mod tests {
         assert!(engine.version() > pre_play_version);
         assert_card_conservation(&engine);
 
-        // 5. Play all 6 tricks (30 card plays) cleanly!
+        // Check what a returning player can reconstruct after each play.
+        let mut played = Vec::new();
         let mut saw_reveal = false;
         while engine.phase == PitchPhase::Play {
             let turn = engine.turn_idx;
@@ -2703,6 +2704,7 @@ mod tests {
             assert!(!legal.is_empty());
             let card_id = legal[0];
             let was_revealed = engine.partner_revealed;
+            played.push((seat.clone(), json!(card_id)));
             engine
                 .apply_action(
                     seat,
@@ -2710,6 +2712,21 @@ mod tests {
                     json!({"action": "play_card", "card_id": card_id}),
                 )
                 .unwrap();
+            let restored = restore(engine.snapshot()).unwrap();
+            let public = restored.view_for(None).state;
+            let history = public["completed_tricks"].as_array().unwrap();
+            assert_eq!(history.last().unwrap_or(&Value::Null), &public["last_trick"]);
+            let visible: Vec<_> = history
+                .iter()
+                .flat_map(|t| t["plays"].as_array().unwrap())
+                .chain(public["current_trick"].as_array().unwrap())
+                .map(|p| (p["seat"].as_str().unwrap().to_string(), p["card"]["id"].clone()))
+                .collect();
+            assert_eq!(visible, played);
+            assert_eq!(
+                public["completed_tricks"],
+                engine.view_for(Some(partner_seat.clone())).state["completed_tricks"]
+            );
             if !was_revealed && engine.partner_revealed {
                 saw_reveal = true;
                 // Now every seat and spectator sees partner_seat!
@@ -2749,6 +2766,7 @@ mod tests {
         assert_eq!(engine.dealer_idx, (old_dealer + 1) % 5);
         assert_eq!(engine.hand_number, 2);
         assert_eq!(engine.phase, PitchPhase::Cut);
+        assert_eq!(engine.view_for(None).state["completed_tricks"], json!([]));
         assert_card_conservation(&engine);
     }
 
