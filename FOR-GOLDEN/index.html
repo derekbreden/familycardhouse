@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Pitch · One hand, two tables</title>
+<style>
+*{box-sizing:border-box}
+body{--paper:#f7f4ec;--ink:#142e26;--red:#b03022;--soft:#49665d;--line:#c3c9be;--accent:#936318;margin:0;color:var(--ink);background:var(--paper);font:17px/1.42 -apple-system,BlinkMacSystemFont,Arial,sans-serif}
+main{width:min(100%,1580px);margin:auto;padding:0 clamp(16px,2.85vw,52px) 5vh}
+h1,h2,p,figure{margin:0}h1,h2{font-family:Georgia,serif;letter-spacing:-.03em}h1{font-size:clamp(26px,3vw,49px);font-weight:500;line-height:1.12}
+header{padding:22px 0 18px;display:flex;align-items:center;justify-content:space-between;gap:18px;border-bottom:1px solid var(--line)}
+.eyebrow{color:var(--soft);font:650 13px/1.35 -apple-system,BlinkMacSystemFont,Arial,sans-serif;text-transform:uppercase;letter-spacing:.115em}
+.suit{font-size:1.18em;color:var(--red);font-family:Arial,sans-serif}
+nav{display:flex;align-items:stretch;gap:8px;padding:16px 0 2px}button{font:inherit;color:inherit;background:none;border:1px solid var(--line);padding:9px 14px;flex:1;cursor:pointer;border-radius:7px;font-weight:600;line-height:1.25}
+button[aria-pressed=true]{color:var(--paper);background:var(--ink);border-color:var(--ink)}
+button:hover{border-color:var(--ink)}button:focus-visible,a:focus-visible{outline:3px solid #3d99de;outline-offset:2px}
+button small{font-weight:500;margin-right:9px;opacity:.75;font-variant-numeric:tabular-nums}
+#view{padding:16px 0 20px}#prompt{font-size:clamp(22px,2vw,30px);font-weight:600;line-height:1.25;margin-bottom:15px}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:clamp(12px,1.6vw,27px)}
+figure{min-width:0}h2{font-size:clamp(22px,1.95vw,32px);font-weight:500}
+figcaption{font-size:clamp(16px,1.33vw,20px);line-height:1.38;max-width:56ch;margin-top:11px}
+figure div{display:flex;justify-content:space-between;align-items:baseline;gap:6px;margin-bottom:7px}
+a{color:inherit;text-decoration-color:#8ea99c;text-underline-offset:4px}
+.photo{display:block;position:relative;width:100%;aspect-ratio:804 / 610;overflow:hidden;border-radius:8px;background:#113e30}
+.photo img{position:absolute;display:block;width:148.50746%;max-width:none;left:-24.25373%;bottom:0}
+#view[data-key=bid] .photo{aspect-ratio:1194/834}
+#view[data-key=bid] .photo img{left:0;width:100%}
+.gtt{font-weight:600;font-size:15px;color:var(--soft)}.alt .gtt{color:var(--red)}
+footer{border-top:1px solid var(--line);padding:16px 0;font-size:16px;line-height:1.48}
+footer h2{margin-bottom:8px;font-size:24px}
+footer p{max-width:77ch}footer p+p{margin-top:10px}footer>div{min-width:0}
+@media(prefers-color-scheme:dark){body{--paper:#11221e;--ink:#fff8e9;--soft:#bbd4cd;--line:#445e54;--red:#ff9b8c}}
+@media(max-width:850px){body{font-size:15px}main{padding:0 14px 24px}header{align-items:baseline;flex-direction:column;gap:4px;padding:16px 0 10px}nav{display:grid;grid-template-columns:1fr 1fr;padding:12px 0 0;gap:6px}button{font-size:14px;padding:8px 5px;min-height:44px}button small{margin-right:5px}.cols{grid-template-columns:1fr;gap:20px}figcaption{margin-top:8px}.eyebrow{font-size:11px}.gtt{font-size:13px}#prompt{font-size:20px;margin-bottom:16px}}
+.results{border-top:1px solid var(--line);padding-top:16px;display:grid;grid-template-columns:1fr 1fr;gap:clamp(12px,1.6vw,27px)}
+.results h2{font-size:24px;margin-bottom:8px}.results p{font-size:16px;max-width:65ch;margin-bottom:10px}.results table{width:100%;border-collapse:collapse;text-align:center;font-size:16px;font-variant-numeric:tabular-nums}.results th:first-child{text-align:left}.results td,.results th{padding:5px 2px;border-bottom:1px solid var(--line)}.results td{width:19%}.results b{color:var(--red)}.results caption{text-align:left;font-size:14px;margin-bottom:7px;font-weight:600}.results span{color:var(--red)}
+@media(max-width:850px){.results{grid-template-columns:1fr}.results th,.results td{font-size:14px}}
+</style></head>
+<body><main><header><h1>One hand, two tables</h1><p class="eyebrow">Five-handed Pitch &nbsp; / &nbsp; 13 points</p></header>
+<nav aria-label="Compare the screens"><button data-to="bid"><small>1</small>Your bid</button><button data-to="call"><small>2</small>Choose diamonds</button><button data-to="queen"><small>3</small>Select Q♦</button><button data-to="hearts"><small>4</small>Switch to hearts</button></nav>
+<section id="view" aria-live="polite">
+<p id="prompt"></p>
+<div class="cols">
+<figure class="alt"><div><h2>Golden Neon</h2><span class="gtt"></span></div><a class="photo" target="_blank" rel="noopener"><img alt=""></a><figcaption></figcaption></figure>
+<figure><div><h2>My study</h2><span class="gtt"></span></div><a class="photo" target="_blank" rel="noopener"><img alt=""></a><figcaption></figcaption></figure>
+</div></section>
+<footer class="cols"><div><h2>What the deal tells us</h2>
+<p>In this practice deal, A♦ turns up in the pickup. Calling it puts you on your own. Another player holds Q♦. Either interface gives you the same result for the same call. The difference is which calls you can make by accident.</p>
+<p><a href="../docs/studies/pitch/index.html">Play the study</a> &nbsp;·&nbsp; <a href="gold-take.webp">See the ace in the pickup</a></p></div>
+<div><h2>How I compared them</h2><p>I ran Golden’s v0.4.3 web controls in an offline replay and the browser study with the same rules engine at 1194 × 834. I matched the nine visible cards and the bids. The unseen cards come from the study. Select a screen to see the full capture.</p>
+<p>The call screens use identical crops. I checked the iOS controls in source. I haven’t measured how often people miss a call.</p></div></footer>
+<section class="results"><div><h2>How often could I call myself?</h2>
+<p>I tried every card choice shared by both menus that I didn’t already hold, then switched to each other suit. That gave me 34 starting choices and 102 switches on these nine cards.</p>
+<p>Golden kept the rank each time. In <strong>18 cases</strong> it left a card I held ready to confirm. The study cleared the choice on every switch, even when the original choice would still have worked.</p>
+<p>That extra tap is a cost. These counts describe the controls on one hand. A real player might never switch suits.</p></div>
+<div><table><caption>Golden’s selected card was in my hand after the switch</caption>
+<thead><tr><th scope="col">From ↓</th><th scope="col">To ♠</th><th scope="col">To <span>♥</span></th><th scope="col">To ♣</th><th scope="col">To <span>♦</span></th></tr></thead>
+<tbody>
+<tr><th scope="row">Spades</th><td>—</td><td><b>2</b> / 9</td><td>0 / 9</td><td><b>3</b> / 9</td></tr>
+<tr><th scope="row">Hearts</th><td><b>1</b> / 8</td><td>—</td><td>0 / 8</td><td><b>3</b> / 8</td></tr>
+<tr><th scope="row">Clubs</th><td><b>1</b> / 10</td><td><b>2</b> / 10</td><td>—</td><td><b>3</b> / 10</td></tr>
+<tr><th scope="row">Diamonds</th><td><b>1</b> / 7</td><td><b>2</b> / 7</td><td>0 / 7</td><td>—</td></tr>
+</tbody></table>
+<p style="font-size:14px;margin-top:9px">From diamonds to hearts, the two cases are the queen and the off-jack. The off-jack switches from J♥ to J♦, a card you hold.</p></div></section></main>
+<script>
+const states={
+bid:["Grandpa bid six. You’re the last to act.",["One tap to bid","Golden leaves lower bids visible but disabled. The first and last rank centers are 419 pixels apart. Ordinary ranks use 26-pixel type."],["Tap, then confirm","The available bids sit above your hand. Ordinary ranks use 61-pixel type. The first and last rank centers are 557 pixels apart."]],
+call:["You won with seven and picked diamonds. You haven’t called anyone yet.",["Ace already selected","The ace is highlighted. Pressing “Confirm ♦ Diamonds” also calls A♦. That second decision never appears on the button."],["No call selected","Four cards already in your hand are dimmed in the row. Choose a card or “Go alone” to enable the final button."]],
+queen:["You want the player holding Q♦. Check the last button before you tap.",["Confirm ♦ Diamonds","The small highlight moves from A♦ to Q♦. The final button looks the same for all 12 choices, including “Alone.”"],["Call Q♦","The last button names the card. You can still pick another one or change trump. Nothing has gone to the table."]],
+hearts:["You picked Q♦, then switched to hearts. Look at the first card in your hand.",["Q♦ becomes Q♥","Golden keeps the rank and changes the suit. You already hold Q♥. Confirming hearts now calls your own card and puts you on your own."],["A new call is required","Changing trump clears the call. Q♥ is dimmed because you hold it. Choose another card or decide to play alone."]]
+};
+function show(){const k=Object.hasOwn(states,location.hash.slice(1))?location.hash.slice(1):"call",data=states[k];
+document.querySelector("#view").dataset.key=k;document.querySelector("#prompt").textContent=data[0];
+document.querySelectorAll("button").forEach(b=>{b.setAttribute("aria-pressed",b.dataset.to===k);b.onclick=()=>{location.hash=b.dataset.to}});
+document.querySelectorAll("figure").forEach((f,n)=>{let [short,cap]=data[n+1],src=(n?"study-":"gold-")+k+".webp";
+f.querySelector(".gtt").textContent=short;f.querySelector("a").href=src;const img=f.querySelector("img");img.src=src;img.alt=f.querySelector("h2").textContent+" · "+short+" · full screen";f.querySelector("figcaption").textContent=cap})}
+window.addEventListener("hashchange",show);show()
+</script></body></html>

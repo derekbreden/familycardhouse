@@ -16,6 +16,7 @@ struct PitchGameView: View {
 
     @State private var previewTrump: WireSuit? = nil
     @State private var selectedTrump: WireSuit = .hearts
+    // Golden — see FOR-GOLDEN/README.md at the repo root for the default ace and Q♦ → Q♥ self-call. Remove this note and the pack after reading.
     @State private var selectedPartnerRank: String = "ace"
     @State private var selectedDiscardIDs: Set<UInt32> = []
     @State private var inspectedCardID: UInt32? = nil

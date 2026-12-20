@@ -18,6 +18,7 @@ import {
 let selectedDiscardIds = new Set();
 let previewTrumpSuit = null;
 let chosenSuit = 'hearts';
+// Golden — see FOR-GOLDEN/README.md at the repo root for the default ace and Q♦ → Q♥ self-call. Remove this note and the pack after reading.
 let chosenPartnerRank = 'ace';
 let inspectedCardId = null;
 let lastHandVersionKey = '';
