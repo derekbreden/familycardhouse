@@ -827,34 +827,25 @@ struct TilesGameView: View {
             }
             .padding(.horizontal, 2)
         } else {
-            let turnTag: SeatCallout = isMyTurn
-                ? .cue("Your Turn")
+            let turnTag: SeatCallout? = isMyTurn
+                ? nil
                 : .subtle("\(displayName(for: state.currentTurn ?? "Opponent"))’s Turn")
             let showTileCue = selectedRackTileID != nil && isMyTurn
             let trailing: String? = {
-                if showTileCue { return nil }
+                if showTileCue { return isCenterStarUncovered ? "Place on ★" : "Tap a square" }
                 if !stagedPlacements.isEmpty { return "\(stagedPlacements.count) staged" }
                 return nil
             }()
 
-            HStack(spacing: 8) {
-                SelfSeatAnchorRow(
-                    label: "You",
-                    roleTag: turnTag,
-                    trailingText: trailing,
-                    compact: compact,
-                    showSelfPreview: !presence.isSolo
-                )
-
-                // Quiet flat brass cue ONLY when a rack tile is actively lifted
-                if showTileCue {
-                    Text(isCenterStarUncovered ? "Place on ★" : "Tap a square")
-                        .font(.system(size: compact ? 11 : 12, weight: .semibold))
-                        .foregroundStyle(HousePalette.brass)
-                        .lineLimit(1)
-                        .fixedSize()
-                }
-            }
+            SelfSeatAnchorRow(
+                label: "You",
+                isActiveTurn: isMyTurn,
+                turnLabel: "Your Turn",
+                roleTag: turnTag,
+                trailingText: trailing,
+                compact: compact,
+                showSelfPreview: !presence.isSolo
+            )
             .padding(.horizontal, 2)
         }
     }

@@ -91,15 +91,19 @@ async function main() {
     await mobile.locator('#prefs-dialog button[type="submit"]').click();
     assert.equal(await mobile.evaluate(() => document.documentElement.dataset.handedness), 'left');
 
-    // Verify embedded Video Dock controls exist and work cleanly without media devices
-    await hostSeat.page.locator('#vc-external-call').click();
-    assert.equal(await hostSeat.page.locator('#vc-external-call').getAttribute('aria-pressed'), 'true');
-    await hostSeat.page.locator('#vc-external-call').click();
-
-    // Cycle through all six games and verify every table renders across host + mobile guest!
+    // Cycle through all six games and verify calm Table Menu + live render across host + mobile guest!
     const games = ['Pitch', 'Tiles', 'Nerts', 'Rolling Green Shuffle', 'Cribbage', 'Bridge'];
+    let verifiedExternalToggle = false;
     for (const gameName of games) {
-      if (await hostSeat.page.locator('#btn-back-lobby').isVisible()) {
+      if (await hostSeat.page.locator('#btn-table-menu').isVisible()) {
+        await hostSeat.page.locator('#btn-table-menu').click();
+        if (!verifiedExternalToggle) {
+          await hostSeat.page.locator('#menu-external-toggle').check();
+          assert.equal(await hostSeat.page.locator('#vc-external-call').getAttribute('aria-pressed'), 'true');
+          await hostSeat.page.locator('#menu-external-toggle').uncheck();
+          assert.equal(await hostSeat.page.locator('#vc-external-call').getAttribute('aria-pressed'), 'false');
+          verifiedExternalToggle = true;
+        }
         await hostSeat.page.locator('#btn-back-lobby').click();
       }
       await hostSeat.page.locator('.game-card', { hasText: gameName }).click();
@@ -110,7 +114,7 @@ async function main() {
     }
 
     assert.deepEqual(errors, [], `Unexpected page errors: ${errors.join('; ')}`);
-    console.log('All 6 games, doorway invites, video dock controls, and personal prefs passed on Windows Edge.');
+    console.log('All 6 games, doorway invites, calm Table Menu, video controls, and personal prefs passed on Windows Edge.');
   } finally {
     await browser?.close();
     if (host?.pid && host.exitCode === null) {

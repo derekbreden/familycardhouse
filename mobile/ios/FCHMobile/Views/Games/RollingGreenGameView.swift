@@ -688,7 +688,9 @@ struct RollingGreenGameView: View {
             HStack(spacing: 10) {
                 SelfSeatAnchorRow(
                     label: displayName(for: seatID),
-                    roleTag: isMyTurn ? .brass("Your Turn") : nil,
+                    isActiveTurn: state.rules.turnBasedPlay && isMyTurn,
+                    turnLabel: "Your Turn",
+                    roleTag: nil,
                     trailingText: playSelfTrailingText,
                     compact: profile.isCompact,
                     showSelfPreview: !presence.isSolo

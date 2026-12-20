@@ -483,12 +483,22 @@ struct PitchGameView: View {
         let suppressSimultaneousHalo = (snapshot.phase == "exchange" && state.legal.canDiscard)
         let showTurnHalo = isActive && !suppressSimultaneousHalo
 
+        let turnLabel: String = {
+            switch snapshot.phase {
+            case "auction": return "TO BID"
+            case "cut": return "TO CUT"
+            case "choose_trump_and_partner": return "TRUMP"
+            default: return "TURN"
+            }
+        }()
+
         return TableSeatPod(
             name: seat,
             videoState: presence.videoState(for: seat, isActiveTurn: showTurnHalo),
             seatID: seat,
             stat: seatStat(for: seat, compact: compact),
             isActiveTurn: showTurnHalo,
+            turnLabel: turnLabel,
             isDealer: state.dealer == seat,
             accentRing: nil,
             callout: seatCallout(for: seat),
@@ -586,24 +596,21 @@ struct PitchGameView: View {
             return nil
         }()
 
-        return HStack(spacing: 8) {
-            SelfSeatAnchorRow(
-                label: "You",
-                isDealer: state.dealer == seatID,
-                roleTag: roleTag,
-                trailingText: turnBadge == nil ? trailingText : nil,
-                compact: profile.isCompact,
-                showSelfPreview: !presence.isSolo
-            )
+        let myTurnActive = turnBadge?.isActionable == true
+        let quietTrailing: String? = myTurnActive
+            ? trailingText
+            : (turnBadge?.text ?? trailingText)
 
-            if let turnBadge {
-                Text(turnBadge.text)
-                    .font(.system(size: profile.isCompact ? 12 : 13, weight: .bold))
-                    .foregroundStyle(turnBadge.isActionable ? HousePalette.brass : HousePalette.textSecondary)
-                    .lineLimit(1)
-                    .fixedSize()
-            }
-        }
+        return SelfSeatAnchorRow(
+            label: "You",
+            isDealer: state.dealer == seatID,
+            isActiveTurn: myTurnActive,
+            turnLabel: myTurnActive ? turnBadge?.text : nil,
+            roleTag: roleTag,
+            trailingText: quietTrailing,
+            compact: profile.isCompact,
+            showSelfPreview: !presence.isSolo
+        )
         .padding(.horizontal, profile.isLandscape ? 28 : (profile.isWide ? 24 : 14))
         .frame(maxWidth: profile.isLandscape ? 940 : (profile.isWide ? 760 : .infinity))
     }
@@ -664,6 +671,7 @@ struct PitchGameView: View {
 
             selfAnchorRow(
                 profile: profile,
+                turnBadge: canAct ? ("Your Cut", true) : nil,
                 trailingText: state.dealer == seatID ? "Dealing" : "\(state.dealer) dealing"
             )
             .padding(.bottom, profile.isCompact ? 16 : 18)
@@ -682,6 +690,9 @@ struct PitchGameView: View {
 
             selfAnchorRow(
                 profile: profile,
+                turnBadge: canAct
+                    ? ("Your Bid", true)
+                    : snapshot.activeSeats.first.map { ("\($0) bidding", false) },
                 trailingText: nil
             )
 
@@ -924,6 +935,9 @@ struct PitchGameView: View {
 
             selfAnchorRow(
                 profile: profile,
+                turnBadge: state.legal.canChooseTrump
+                    ? ("Name Trump", true)
+                    : state.auction.highBidder.map { ("\($0) naming trump", false) },
                 trailingText: nil
             )
 

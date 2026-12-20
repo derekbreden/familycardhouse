@@ -587,7 +587,9 @@ struct CribbageGameView: View {
             SelfSeatAnchorRow(
                 label: "You",
                 isDealer: state.dealer == seatID,
-                roleTag: state.legal.canCutForDealer ? .cue("Your Cut") : nil,
+                isActiveTurn: state.legal.canCutForDealer,
+                turnLabel: "Your Cut",
+                roleTag: nil,
                 trailingText: nil,
                 compact: profile.isCompact,
                 showSelfPreview: !presence.isSolo
@@ -665,9 +667,9 @@ struct CribbageGameView: View {
                 SelfSeatAnchorRow(
                     label: "You",
                     isDealer: isMyCrib,
-                    roleTag: state.legal.canDiscard
-                        ? .cue("Select \(req)")
-                        : .subtle("Tucked"),
+                    isActiveTurn: state.legal.canDiscard,
+                    turnLabel: "Pick \(req) for Crib",
+                    roleTag: state.legal.canDiscard ? nil : .subtle("Tucked"),
                     trailingText: nil,
                     compact: profile.isCompact,
                     showSelfPreview: !presence.isSolo
@@ -888,7 +890,9 @@ struct CribbageGameView: View {
                     SelfSeatAnchorRow(
                         label: "You",
                         isDealer: state.dealer == seatID,
-                        roleTag: state.legal.canCutStarter ? .cue("Your Cut") : nil,
+                        isActiveTurn: state.legal.canCutStarter,
+                        turnLabel: "Cut Starter",
+                        roleTag: nil,
                         trailingText: nil,
                         compact: profile.isCompact,
                         showSelfPreview: !presence.isSolo
@@ -945,7 +949,9 @@ struct CribbageGameView: View {
                 SelfSeatAnchorRow(
                     label: "You",
                     isDealer: state.dealer == seatID,
-                    roleTag: turnCue,
+                    isActiveTurn: isMyTurnToPeg && !state.myHand.isEmpty,
+                    turnLabel: state.legal.canGo ? "Say Go" : "Your Play",
+                    roleTag: isMyTurnToPeg ? nil : turnCue,
                     trailingText: state.myHand.isEmpty ? "Done" : nil,
                     compact: profile.isCompact,
                     showSelfPreview: !presence.isSolo

@@ -1,58 +1,154 @@
-import { renderCardEl, renderScoreBar, seatName, SUIT_SYMBOLS, RANK_LABELS } from './common.js';
+import {
+  SUIT_SYMBOLS,
+  RANK_LABELS,
+  renderCardEl,
+  renderSeatPod,
+  renderSelfSeatRow,
+  seatsClockwiseFrom,
+  seatName,
+  escapeHtml,
+} from './common.js';
 
 let selectedSource = null;
 
-export function renderNerts(root, view, { seats, sendAction }) {
+export function renderNerts(root, view, ctx) {
+  const { seats, onlineSeatIds, mySeatId, video, sendAction, rerender } = ctx;
   const st = view.state || {};
-  const me = view.seat;
+  const me = view.seat || mySeatId;
   const players = st.players || [];
   const myBoard = players.find((p) => p.seat_id === me);
   const foundations = st.foundations || [];
+  const orderedIds = players.length ? players.map((p) => p.seat_id) : seats.map((s) => s.id);
+  const { opponents } = seatsClockwiseFrom(seats, orderedIds, me);
+  const onlineSet = new Set(onlineSeatIds || seats.map((s) => s.id));
+  const boardBySeat = new Map(players.map((p) => [p.seat_id, p]));
 
   root.replaceChildren();
-  root.append(renderScoreBar(view.scores, seats));
 
+  // Parlor Table Shell with Top Opponent Arc + Stitched Center Ace Piles
+  const table = document.createElement('div');
+  table.className = 'fch-parlor-table';
+  table.style.minHeight = 'auto';
+
+  if (opponents.length) {
+    const topRow = document.createElement('div');
+    topRow.className = 'fch-perimeter-top';
+    for (const seat of opponents) {
+      const p = boardBySeat.get(seat.id);
+      const nertsLeft = p?.nerts_count ?? 0;
+      const score = view.scores?.[seat.id] ?? p?.score ?? 0;
+      topRow.append(renderSeatPod(seat, {
+        isOnline: onlineSet.has(seat.id),
+        mediaState: video?.getSeatMediaState?.(seat.id),
+        statText: `${nertsLeft} Nerts · ${score} pts`,
+        calloutText: p?.stuck_voted ? 'Stuck?' : (nertsLeft <= 3 && view.phase !== 'round_summary' ? `${nertsLeft} left!` : ''),
+        calloutKind: p?.stuck_voted ? 'subtle' : 'alert',
+      }));
+    }
+    table.append(topRow);
+  }
+
+  // Round Summary (continuous seated table!)
   if (view.phase === 'round_summary' || view.finished) {
-    const panel = document.createElement('div');
-    panel.className = 'fch-panel';
+    const well = document.createElement('div');
+    well.className = 'fch-panel bid-well';
+    well.style.margin = '0 auto';
     const summary = st.last_round_summary;
-    panel.innerHTML = `<h3>Round ${st.round || 1} finished</h3><p>${st.last_event || ''}</p>`;
+    well.innerHTML = `
+      <div class="bid-well-head">
+        <h3>${view.finished ? 'Match Complete' : `Round ${st.round || 1} Complete`}</h3>
+        <span class="muted">${escapeHtml(st.last_event || '')}</span>
+      </div>
+    `;
     if (summary?.seats) {
-      const ul = document.createElement('ul');
+      const tbl = document.createElement('table');
+      tbl.className = 'ledger-table';
+      tbl.innerHTML = `<thead><tr><th>Player</th><th class="num">Aces</th><th class="num">Nerts Left</th><th class="num">Round</th><th class="num">Total</th></tr></thead><tbody></tbody>`;
+      const tbody = tbl.querySelector('tbody');
       for (const row of summary.seats) {
-        const li = document.createElement('li');
-        li.textContent = `${seatName(seats, row.seat_id)}: +${row.foundation_cards} foundation, −${row.remaining_nerts * 2} Nerts left → ${row.round_delta >= 0 ? '+' : ''}${row.round_delta} (total ${row.total_score})`;
-        ul.append(li);
+        const tr = document.createElement('tr');
+        if (row.seat_id === me) tr.className = 'is-me';
+        const dCls = row.round_delta >= 0 ? 'pos' : 'neg';
+        tr.innerHTML = `
+          <td>${escapeHtml(seatName(seats, row.seat_id))}</td>
+          <td class="num pos">+${row.foundation_cards}</td>
+          <td class="num neg">−${row.remaining_nerts * 2}</td>
+          <td class="num ${dCls}">${row.round_delta >= 0 ? '+' : ''}${row.round_delta}</td>
+          <td class="num">${row.total_score}</td>
+        `;
+        tbody.append(tr);
       }
-      panel.append(ul);
+      well.append(tbl);
     }
     if (!view.finished) {
       const nextBtn = document.createElement('button');
       nextBtn.type = 'button';
       nextBtn.className = 'btn primary';
-      nextBtn.textContent = 'Deal next round';
+      nextBtn.style.width = '100%';
+      nextBtn.style.marginTop = '12px';
+      nextBtn.textContent = 'Deal Next Round';
       nextBtn.onclick = () => {
         selectedSource = null;
         sendAction({ action: 'next_round' });
       };
-      panel.append(nextBtn);
+      well.append(nextBtn);
     }
-    root.append(panel);
+    table.append(well);
+    root.append(table);
     return;
   }
 
-  // Shared center Ace foundation rivers
-  const center = document.createElement('div');
-  center.className = 'fch-panel';
-  center.innerHTML = `<div class="fch-row" style="justify-content:space-between;margin-bottom:8px"><strong>Shared Ace Rivers (${foundations.length})</strong><span class="muted" style="color:#d6e3dd">Click a card in your board, then click a river or Start Ace Pile</span></div>`;
+  // Center Ace Piles Tray (stitched felt tray)
+  const aceTray = document.createElement('div');
+  aceTray.className = 'nerts-ace-tray';
+
+  const trayHead = document.createElement('div');
+  trayHead.className = 'fch-row';
+  trayHead.style.justifyContent = 'space-between';
+  trayHead.style.marginBottom = '10px';
+  trayHead.innerHTML = `<strong>Center Ace Piles (${foundations.length})</strong>`;
+
+  const trayRight = document.createElement('div');
+  trayRight.className = 'fch-row';
+
+  const myScoreChip = document.createElement('span');
+  myScoreChip.className = 'muted';
+  myScoreChip.style.fontWeight = '700';
+  myScoreChip.textContent = `Score: ${view.scores?.[me] ?? myBoard?.score ?? 0}`;
+  trayRight.append(myScoreChip);
+
+  if (myBoard) {
+    const stuckBtn = document.createElement('button');
+    stuckBtn.type = 'button';
+    stuckBtn.className = myBoard.stuck_voted ? 'pill' : 'btn subtle';
+    if (myBoard.stuck_voted) stuckBtn.setAttribute('aria-pressed', 'true');
+    stuckBtn.style.padding = '5px 11px';
+    stuckBtn.style.fontSize = '.82rem';
+    stuckBtn.textContent = myBoard.stuck_voted ? 'Stuck ✓' : 'Stuck?';
+    stuckBtn.onclick = () => sendAction({ action: 'vote_stuck' });
+    trayRight.append(stuckBtn);
+
+    if (myBoard.can_call_nerts) {
+      const nertsBtn = document.createElement('button');
+      nertsBtn.type = 'button';
+      nertsBtn.className = 'btn accent';
+      nertsBtn.textContent = 'CALL NERTS!';
+      nertsBtn.onclick = () => sendAction({ action: 'call_nerts' });
+      trayRight.append(nertsBtn);
+    }
+  }
+  trayHead.append(trayRight);
+  aceTray.append(trayHead);
+
   const riverRow = document.createElement('div');
   riverRow.className = 'fch-row';
+  riverRow.style.justifyContent = 'center';
 
   const newAceBtn = document.createElement('button');
   newAceBtn.type = 'button';
-  newAceBtn.className = 'btn subtle';
-  newAceBtn.style.color = '#fff5d7';
-  newAceBtn.textContent = '+ Start Ace pile';
+  newAceBtn.className = selectedSource ? 'btn primary' : 'btn subtle';
+  newAceBtn.disabled = !selectedSource;
+  newAceBtn.textContent = '+ Start Ace';
   newAceBtn.onclick = () => {
     if (!selectedSource) return;
     sendAction({ action: 'play_to_foundation', source: selectedSource, foundation_index: null });
@@ -65,6 +161,7 @@ export function renderNerts(root, view, { seats, sendAction }) {
       face: { kind: 'standard', suit: pile.suit, rank: pile.top_rank },
     };
     const btn = renderCardEl(topCard, {
+      compact: true,
       playable: Boolean(selectedSource),
       onClick: () => {
         if (!selectedSource) return;
@@ -75,88 +172,104 @@ export function renderNerts(root, view, { seats, sendAction }) {
     btn.title = `${SUIT_SYMBOLS[pile.suit] || ''} ${RANK_LABELS[pile.top_rank] || pile.top_rank} (${pile.count} cards)`;
     riverRow.append(btn);
   }
-  center.append(riverRow);
-  root.append(center);
+  aceTray.append(riverRow);
+  table.append(aceTray);
+  root.append(table);
 
-  // My board
+  // Self Seat Anchor (Nerts is simultaneous real-time, so no single-seat turn beacon!)
+  root.append(renderSelfSeatRow({
+    mySeatId: me,
+    myName: seatName(seats, me),
+    isTurn: false,
+    statText: myBoard ? `Nerts: ${myBoard.nerts_count} · Stock: ${myBoard.stock_count}` : '',
+    statusText: selectedSource ? 'Tap Ace pile or column' : 'Real-time solitaire',
+  }));
+
+  // My Personal Nerts Board
   if (myBoard) {
     const mine = document.createElement('div');
-    mine.className = 'fch-panel';
-    mine.style.marginTop = '12px';
+    mine.className = 'fch-panel nerts-board-split';
 
-    const topControls = document.createElement('div');
-    topControls.className = 'fch-row';
-    topControls.style.justifyContent = 'space-between';
-    topControls.style.marginBottom = '10px';
-    topControls.innerHTML = `<strong>Your table · Nerts pile: ${myBoard.nerts_count} · Stock: ${myBoard.stock_count}</strong>`;
+    // Left cluster: Nerts Pile + Stock + Waste
+    const leftPiles = document.createElement('div');
+    leftPiles.className = 'fch-row';
+    leftPiles.style.alignItems = 'flex-start';
+    leftPiles.style.gap = '12px';
 
-    const actions = document.createElement('div');
-    actions.className = 'fch-row';
-
-    const flipBtn = document.createElement('button');
-    flipBtn.type = 'button';
-    flipBtn.className = 'btn';
-    flipBtn.textContent = myBoard.stock_count > 0 ? 'Flip 3' : 'Recycle waste';
-    flipBtn.onclick = () => { selectedSource = null; sendAction({ action: 'flip_stock' }); };
-    actions.append(flipBtn);
-
-    const stuckBtn = document.createElement('button');
-    stuckBtn.type = 'button';
-    stuckBtn.className = 'btn subtle';
-    stuckBtn.style.color = '#fff5d7';
-    stuckBtn.textContent = myBoard.stuck_voted ? 'Stuck voted ✓' : 'Stuck?';
-    stuckBtn.onclick = () => sendAction({ action: 'vote_stuck' });
-    actions.append(stuckBtn);
-
-    if (myBoard.can_call_nerts) {
-      const nertsBtn = document.createElement('button');
-      nertsBtn.type = 'button';
-      nertsBtn.className = 'btn accent';
-      nertsBtn.textContent = 'NERTS!';
-      nertsBtn.onclick = () => sendAction({ action: 'call_nerts' });
-      actions.append(nertsBtn);
-    }
-    topControls.append(actions);
-    mine.append(topControls);
-
-    const row = document.createElement('div');
-    row.className = 'fch-row';
-    row.style.alignItems = 'flex-start';
-    row.style.gap = '16px';
-
-    // Nerts top + Waste top
-    const pilesBox = document.createElement('div');
-    pilesBox.className = 'fch-row';
+    // Nerts Pile
+    const nSlot = document.createElement('div');
+    nSlot.className = 'fch-trick-slot';
+    nSlot.innerHTML = `<span class="fch-trick-who" style="color:var(--brass)">Nerts (${myBoard.nerts_count})</span>`;
     if (myBoard.nerts_top) {
-      const nWrap = document.createElement('div');
-      nWrap.innerHTML = `<div class="muted" style="color:#f4d59a;text-align:center;margin-bottom:4px">Nerts (${myBoard.nerts_count})</div>`;
-      nWrap.append(renderCardEl(myBoard.nerts_top, {
+      nSlot.append(renderCardEl(myBoard.nerts_top, {
         playable: true,
         selected: selectedSource === 'nerts',
-        onClick: () => { selectedSource = selectedSource === 'nerts' ? null : 'nerts'; renderNerts(root, view, { seats, sendAction }); },
+        onClick: () => {
+          selectedSource = selectedSource === 'nerts' ? null : 'nerts';
+          rerender();
+        },
       }));
-      pilesBox.append(nWrap);
+    } else {
+      const done = document.createElement('button');
+      done.type = 'button';
+      done.className = 'btn accent';
+      done.style.minHeight = '92px';
+      done.textContent = 'NERTS!';
+      done.onclick = () => sendAction({ action: 'call_nerts' });
+      nSlot.append(done);
     }
+    leftPiles.append(nSlot);
+
+    // Stock (click card back directly to flip 3 / recycle!)
+    const sSlot = document.createElement('div');
+    sSlot.className = 'fch-trick-slot';
+    sSlot.innerHTML = `<span class="fch-trick-who">${myBoard.stock_count > 0 ? `Flip 3 (${myBoard.stock_count})` : 'Recycle'}</span>`;
+    sSlot.append(renderCardEl(null, {
+      back: true,
+      playable: true,
+      onClick: () => {
+        selectedSource = null;
+        sendAction({ action: 'flip_stock' });
+      },
+    }));
+    leftPiles.append(sSlot);
+
+    // Waste Top
+    const wSlot = document.createElement('div');
+    wSlot.className = 'fch-trick-slot';
+    wSlot.innerHTML = `<span class="fch-trick-who">Waste (${myBoard.waste_count})</span>`;
     if (myBoard.waste_top) {
-      const wWrap = document.createElement('div');
-      wWrap.innerHTML = `<div class="muted" style="color:#d6e3dd;text-align:center;margin-bottom:4px">Waste (${myBoard.waste_count})</div>`;
-      wWrap.append(renderCardEl(myBoard.waste_top, {
+      wSlot.append(renderCardEl(myBoard.waste_top, {
         playable: true,
         selected: selectedSource === 'waste',
-        onClick: () => { selectedSource = selectedSource === 'waste' ? null : 'waste'; renderNerts(root, view, { seats, sendAction }); },
+        onClick: () => {
+          selectedSource = selectedSource === 'waste' ? null : 'waste';
+          rerender();
+        },
       }));
-      pilesBox.append(wWrap);
+    } else {
+      const empty = document.createElement('div');
+      empty.className = 'fch-card dimmed';
+      empty.style.background = 'rgba(6, 25, 20, 0.45)';
+      empty.style.border = '1.5px dashed var(--hairline)';
+      empty.style.fontSize = '12px';
+      empty.style.color = 'var(--text-muted)';
+      empty.textContent = 'Empty';
+      wSlot.append(empty);
     }
-    row.append(pilesBox);
+    leftPiles.append(wSlot);
+    mine.append(leftPiles);
 
-    // 4 work columns
-    const workRow = document.createElement('div');
-    workRow.className = 'fch-row';
-    workRow.style.alignItems = 'flex-start';
+    // Right cluster: 4 Work Columns
+    const workGrid = document.createElement('div');
+    workGrid.className = 'nerts-work-grid';
     (myBoard.work_piles || []).forEach((col, colIdx) => {
       const colEl = document.createElement('div');
-      colEl.style.display = 'grid';
-      colEl.style.gap = '4px';
+      colEl.style.display = 'flex';
+      colEl.style.flexDirection = 'column';
+      colEl.style.alignItems = 'center';
+      colEl.style.gap = '6px';
+
       const head = document.createElement('button');
       head.type = 'button';
       head.className = 'pill';
@@ -168,11 +281,16 @@ export function renderNerts(root, view, { seats, sendAction }) {
         }
       };
       colEl.append(head);
+
       if (col.length === 0) {
         const empty = document.createElement('button');
         empty.type = 'button';
-        empty.className = 'fch-card back playable';
-        empty.textContent = 'Drop';
+        empty.className = 'fch-card compact';
+        empty.style.background = 'rgba(6, 25, 20, 0.45)';
+        empty.style.border = '1.5px dashed var(--hairline-strong)';
+        empty.style.color = selectedSource ? 'var(--brass)' : 'var(--text-muted)';
+        empty.style.fontSize = '12px';
+        empty.textContent = selectedSource ? 'Drop' : 'Open';
         empty.onclick = () => {
           if (selectedSource) {
             sendAction({ action: 'move_work', source: selectedSource, dest_col: colIdx });
@@ -181,28 +299,40 @@ export function renderNerts(root, view, { seats, sendAction }) {
         };
         colEl.append(empty);
       } else {
+        const stack = document.createElement('div');
+        stack.style.display = 'flex';
+        stack.style.flexDirection = 'column';
+        stack.style.alignItems = 'center';
         col.forEach((card, cardIdx) => {
           const count = col.length - cardIdx;
-          const isSel = selectedSource && typeof selectedSource === 'object' && selectedSource.work === colIdx;
-          colEl.append(renderCardEl(card, {
+          const isSel = selectedSource && typeof selectedSource === 'object'
+            && selectedSource.work === colIdx
+            && cardIdx >= col.length - selectedSource.count;
+          const node = renderCardEl(card, {
+            compact: true,
             playable: true,
-            selected: isSel && cardIdx === col.length - 1,
+            selected: isSel,
             onClick: () => {
               if (selectedSource && !(typeof selectedSource === 'object' && selectedSource.work === colIdx)) {
                 sendAction({ action: 'move_work', source: selectedSource, dest_col: colIdx });
                 selectedSource = null;
+              } else if (isSel && cardIdx === col.length - 1) {
+                selectedSource = null;
+                rerender();
               } else {
                 selectedSource = { work: colIdx, count };
-                renderNerts(root, view, { seats, sendAction });
+                rerender();
               }
             },
-          }));
+          });
+          if (cardIdx > 0) node.style.marginTop = '-42px';
+          stack.append(node);
         });
+        colEl.append(stack);
       }
-      workRow.append(colEl);
+      workGrid.append(colEl);
     });
-    row.append(workRow);
-    mine.append(row);
+    mine.append(workGrid);
     root.append(mine);
   }
 }

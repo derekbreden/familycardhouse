@@ -190,6 +190,7 @@ struct TableSeatPod: View {
     var seatID: String? = nil
     var stat: String? = nil
     var isActiveTurn: Bool = false
+    var turnLabel: String = "TURN"
     var isDealer: Bool = false
     var accentRing: Color? = nil
     var callout: SeatCallout? = nil
@@ -248,7 +249,7 @@ struct TableSeatPod: View {
     }
 
     private var frameBorderWidth: CGFloat {
-        if isActiveTurn { return 2.2 }
+        if isActiveTurn { return 2.4 }
         if accentRing != nil { return 1.6 }
         return 1.0
     }
@@ -293,6 +294,12 @@ struct TableSeatPod: View {
     private var seatIdentityColumn: some View {
         VStack(spacing: compact ? 2.5 : 4) {
             smallVideoWindow
+                .overlay(alignment: .top) {
+                    if isActiveTurn {
+                        TurnBeaconPill(label: turnLabel, compact: compact)
+                            .offset(y: compact ? -8 : -9)
+                    }
+                }
                 .overlay(alignment: .bottomLeading) {
                     if isDealer {
                         DealerPuckView(size: compact ? 16 : 20)
@@ -360,8 +367,8 @@ struct TableSeatPod: View {
                 )
         )
         .shadow(
-            color: isActiveTurn ? HousePalette.brass.opacity(0.30) : Color.black.opacity(0.32),
-            radius: isActiveTurn ? 8 : 4,
+            color: isActiveTurn ? HousePalette.brass.opacity(0.38) : Color.black.opacity(0.32),
+            radius: isActiveTurn ? 9 : 4,
             y: 2
         )
     }
@@ -520,8 +527,25 @@ struct SeatCalloutChip: View {
             .lineLimit(1)
             .fixedSize()
 
-        case .brass, .alert:
-            // Physical felt token (active bid, bidder chip, or urgent Nerts race alert).
+        case .brass:
+            // Warm linen-parchment felt token for non-turn facts (e.g. past "Bid 7" / "Bidder"),
+            // keeping solid luminous brass strictly reserved for the ONE active turn/bid beacon.
+            Text(callout.text)
+                .font(.system(size: compact ? 10 : 11.5, weight: .bold))
+                .foregroundStyle(HousePalette.cardInk)
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.horizontal, compact ? 7 : 9)
+                .padding(.vertical, compact ? 2 : 3)
+                .background(HousePalette.cardIvory.opacity(0.94), in: Capsule())
+                .overlay(
+                    Capsule()
+                        .strokeBorder(HousePalette.brass.opacity(0.60), lineWidth: 1)
+                )
+                .shadow(color: Color.black.opacity(0.28), radius: 3, y: 1)
+
+        case .alert:
+            // Urgent race alert (e.g. Nerts low-cards or Moon).
             Text(callout.text)
                 .font(.system(size: compact ? 10.5 : 11.5, weight: .bold))
                 .foregroundStyle(HousePalette.brassInk)
@@ -529,9 +553,34 @@ struct SeatCalloutChip: View {
                 .fixedSize()
                 .padding(.horizontal, compact ? 7 : 9)
                 .padding(.vertical, compact ? 2.5 : 3.5)
-                .background(callout.style == .alert ? HousePalette.alertCoral : HousePalette.brass, in: Capsule())
+                .background(HousePalette.alertCoral, in: Capsule())
                 .shadow(color: Color.black.opacity(0.28), radius: 3, y: 1)
         }
+    }
+}
+
+/// The ONE dedicated, unoverloaded turn/bid beacon that travels across every chair
+/// (including your own bottom seat) so it is always unmistakable who the table is waiting on.
+struct TurnBeaconPill: View {
+    let label: String
+    var compact: Bool = false
+
+    var body: some View {
+        HStack(spacing: compact ? 3.5 : 4.5) {
+            Circle()
+                .fill(HousePalette.brassInk)
+                .frame(width: compact ? 4.5 : 5.5, height: compact ? 4.5 : 5.5)
+            Text(label.uppercased())
+                .font(.system(size: compact ? 8.5 : 9.5, weight: .heavy))
+                .tracking(0.5)
+                .foregroundStyle(HousePalette.brassInk)
+                .lineLimit(1)
+                .fixedSize()
+        }
+        .padding(.horizontal, compact ? 6.5 : 8)
+        .padding(.vertical, compact ? 2 : 2.5)
+        .background(HousePalette.brass, in: Capsule())
+        .shadow(color: Color.black.opacity(0.38), radius: 3, y: 1)
     }
 }
 
@@ -563,6 +612,8 @@ struct DealerPuckView: View {
 struct SelfSeatAnchorRow: View {
     let label: String
     var isDealer: Bool = false
+    var isActiveTurn: Bool = false
+    var turnLabel: String? = nil
     var roleTag: SeatCallout? = nil
     var trailingText: String? = nil
     var compact: Bool = false
@@ -580,7 +631,7 @@ struct SelfSeatAnchorRow: View {
                     .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .strokeBorder(HousePalette.hairlineStrong, lineWidth: 1)
+                            .strokeBorder(isActiveTurn ? HousePalette.brass : HousePalette.hairlineStrong, lineWidth: isActiveTurn ? 1.5 : 1)
                     )
             }
             #endif
@@ -591,7 +642,7 @@ struct SelfSeatAnchorRow: View {
                 }
                 Text(label)
                     .font(.system(size: compact ? 12 : 13.5, weight: .bold))
-                    .foregroundStyle(HousePalette.textPrimary)
+                    .foregroundStyle(isActiveTurn ? HousePalette.brass : HousePalette.textPrimary)
                     .lineLimit(1)
             }
 
@@ -607,6 +658,25 @@ struct SelfSeatAnchorRow: View {
                     .foregroundStyle(HousePalette.textSecondary)
                     .lineLimit(1)
             }
+
+            if isActiveTurn {
+                TurnBeaconPill(label: turnLabel ?? "YOUR TURN", compact: compact)
+            }
         }
+        .padding(.horizontal, isActiveTurn ? (compact ? 10 : 12) : 0)
+        .padding(.vertical, isActiveTurn ? (compact ? 5 : 6.5) : 0)
+        .background(
+            RoundedRectangle(cornerRadius: compact ? 11 : 13, style: .continuous)
+                .fill(isActiveTurn ? HousePalette.well.opacity(0.76) : Color.clear)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: compact ? 11 : 13, style: .continuous)
+                .strokeBorder(isActiveTurn ? HousePalette.brass : Color.clear, lineWidth: isActiveTurn ? 2.4 : 0)
+        )
+        .shadow(
+            color: isActiveTurn ? HousePalette.brass.opacity(0.36) : Color.clear,
+            radius: isActiveTurn ? 8 : 0,
+            y: isActiveTurn ? 2 : 0
+        )
     }
 }

@@ -1,4 +1,5 @@
 import { VideoHangout } from './video.js';
+import { renderSeatPod } from './games/common.js';
 import { renderPitch } from './games/pitch.js';
 import { renderTiles } from './games/tiles.js';
 import { renderNerts } from './games/nerts.js';
@@ -13,6 +14,27 @@ const RENDERERS = {
   rolling_green: renderRollingGreen,
   cribbage: renderCribbage,
   bridge: renderBridge,
+};
+
+const PHASE_LABELS = {
+  cut: 'Cut Deck',
+  auction: 'Bidding',
+  choose_trump_and_partner: 'Name Trump',
+  choose_trump: 'Name Trump',
+  exchange: 'Discard',
+  play: 'Play',
+  playing: 'Play',
+  hand_summary: 'Hand Summary',
+  round_summary: 'Round Summary',
+  cut_for_dealer: 'Cut for Dealer',
+  discard_to_crib: 'Crib Discard',
+  cut_starter: 'Cut Starter',
+  pegging: 'Pegging',
+  show: 'The Show',
+  wash: 'The Wash',
+  pending_challenge: 'Challenge',
+  pending_final_challenge: 'Final Challenge',
+  finished: 'Match Complete',
 };
 
 const RULE_SCHEMAS = {
@@ -48,6 +70,15 @@ const RULE_SCHEMAS = {
 
 const PREFS_KEY = 'fch_personal_prefs_v1';
 const TOKEN_KEY = 'fch_seat_token_v1';
+const LAYOUT_ORDER = ['around_table', 'top_strip', 'side_dock', 'floating_tiles'];
+const LAYOUT_NAMES = {
+  around_table: 'Around table',
+  top_strip: 'Top strip',
+  side_dock: 'Side dock',
+  floating_tiles: 'Floating',
+  audio_only: 'Audio only',
+  external_call: 'Another call',
+};
 
 const el = (id) => document.getElementById(id);
 
@@ -58,6 +89,7 @@ const state = {
   catalog: [],
   selectedGame: 'pitch',
   activeView: null,
+  viewingLobby: false,
   ws: null,
   reconnectTimer: null,
   prefs: loadPrefs(),
@@ -69,7 +101,7 @@ function loadPrefs() {
     card_sort: 'trump_first',
     index_size: 'large',
     high_contrast: false,
-    video_layout: 'top_strip',
+    video_layout: 'around_table',
     prefer_low_bandwidth: false,
     opt_in_local_telemetry: false,
   };
@@ -86,6 +118,9 @@ function savePrefs(next) {
   state.prefs = { ...state.prefs, ...next };
   try { localStorage.setItem(PREFS_KEY, JSON.stringify(state.prefs)); } catch {}
   applyPrefs();
+  if (state.activeView && !state.viewingLobby) {
+    renderGameView(state.activeView);
+  }
 }
 
 function applyPrefs() {
@@ -93,6 +128,7 @@ function applyPrefs() {
   document.documentElement.dataset.indexSize = state.prefs.index_size;
   document.documentElement.dataset.contrast = String(Boolean(state.prefs.high_contrast));
   video.configure({ prefs: state.prefs });
+  syncMediaUI();
 }
 
 const video = new VideoHangout({
@@ -103,7 +139,64 @@ const video = new VideoHangout({
   sendSignal: (toSeat, payload) => sendWs({ type: 'signal', to_seat: toSeat, payload }),
   sendMediaState: (ms) => sendWs({ type: 'update_media_state', ...ms }),
   sendTelemetry: (snap) => sendWs({ type: 'report_telemetry', ...snap }),
+  onStateChange: () => {
+    syncMediaUI();
+    if (state.activeView && !state.viewingLobby) {
+      video.mountStreamsIntoSeats(el('game-root'));
+    } else {
+      renderSeats();
+    }
+  },
 });
+
+function syncMediaUI() {
+  const joinBtn = el('btn-video-toggle');
+  const micBtn = el('vc-mic');
+  const camBtn = el('vc-cam');
+  const extBtn = el('vc-external-call');
+
+  if (joinBtn) {
+    joinBtn.textContent = video.inExternalCall
+      ? 'On another call'
+      : video.joined
+        ? 'Video on'
+        : 'Join video';
+    joinBtn.classList.toggle('is-live', video.joined && !video.inExternalCall);
+  }
+  if (micBtn) {
+    micBtn.classList.toggle('hidden', !video.joined);
+    const micLive = video.audioEnabled && !video.inExternalCall;
+    micBtn.setAttribute('aria-pressed', String(micLive));
+    micBtn.textContent = micLive ? 'Mic on' : 'Muted';
+  }
+  if (camBtn) {
+    camBtn.classList.toggle('hidden', !video.joined);
+    const camLive = video.videoEnabled && !video.inExternalCall;
+    camBtn.setAttribute('aria-pressed', String(camLive));
+    camBtn.textContent = camLive ? 'Cam on' : 'Cam off';
+  }
+  if (extBtn) {
+    extBtn.setAttribute('aria-pressed', String(video.inExternalCall));
+  }
+
+  // Keep calm Table Menu switches in sync
+  if (el('menu-mic-toggle')) el('menu-mic-toggle').checked = video.audioEnabled && !video.inExternalCall;
+  if (el('menu-cam-toggle')) el('menu-cam-toggle').checked = video.videoEnabled && !video.inExternalCall;
+  if (el('menu-external-toggle')) el('menu-external-toggle').checked = video.inExternalCall;
+  if (el('menu-video-join')) el('menu-video-join').textContent = video.joined ? 'Leave video call' : 'Join video call';
+  if (el('menu-layout')) el('menu-layout').textContent = `Video: ${LAYOUT_NAMES[video.layout] || 'Around table'}`;
+}
+
+function syncModeChrome() {
+  const inGame = Boolean(state.activeView) && !state.viewingLobby;
+  document.body.classList.toggle('in-game', inGame);
+  el('btn-table-menu').classList.toggle('hidden', !inGame);
+  el('lobby-brand').classList.toggle('hidden', inGame);
+  el('game-title-crumb').classList.toggle('hidden', !inGame);
+  el('game-center-summary').classList.toggle('hidden', !inGame);
+  el('lobby-view').classList.toggle('hidden', inGame);
+  el('table-view').classList.toggle('hidden', !inGame);
+}
 
 function authHeaders() {
   const h = { 'Content-Type': 'application/json' };
@@ -158,7 +251,6 @@ async function boot() {
   applyPrefs();
   bindControls();
 
-  // Optional native desktop bridge (Tauri)
   if (window.__TAURI__?.core?.invoke) {
     try {
       const info = await window.__TAURI__.core.invoke('get_house_endpoint');
@@ -179,12 +271,10 @@ async function boot() {
     try { state.token = localStorage.getItem(TOKEN_KEY); } catch {}
   }
 
-  // Show subtle mobile app hint on phones when running in a browser (never inside native app)
   const isMobileWeb = /iPhone|iPad|Android/i.test(navigator.userAgent) && !window.__FCH_NATIVE_PREFS__;
   el('app-install-bar').classList.toggle('hidden', !isMobileWeb);
   el('door-app-hint').classList.toggle('hidden', !isMobileWeb);
 
-  // Check if already seated or host
   if (state.token || state.adminToken) {
     const ok = await loadHouseState();
     if (ok) {
@@ -194,13 +284,11 @@ async function boot() {
     }
   }
 
-  // Invited guest doorway (explicit POST required so link previews never consume seats!)
   if (invite) {
     await showDoorway(invite);
     return;
   }
 
-  // Host opening localhost directly without token? Try bootstrap endpoint on loopback.
   const bootRes = await fetch('/api/bootstrap').catch(() => null);
   if (bootRes?.ok) {
     const bootData = await bootRes.json();
@@ -231,6 +319,9 @@ async function showDoorway(inviteCode) {
     e.preventDefault();
     const guest_name = el('guest-name').value.trim();
     if (!guest_name) return;
+    const autoAudio = Boolean(el('door-auto-audio')?.checked);
+    const autoVideo = Boolean(el('door-auto-video')?.checked);
+
     el('door-status').textContent = 'Knocking…';
     const res = await fetch('/api/join', {
       method: 'POST',
@@ -249,14 +340,17 @@ async function showDoorway(inviteCode) {
       await loadHouseState();
       showShell();
       connectWs();
+      if (autoAudio || autoVideo) {
+        video.join({ audio: autoAudio, video: autoVideo, silentOnNoDevice: true }).catch(() => {});
+      }
     } else if (data.outcome === 'pending') {
       el('door-status').textContent = 'Waiting for the host to let you in…';
-      pollAdmission(data.admission_id, data.claim_token);
+      pollAdmission(data.admission_id, data.claim_token, { autoAudio, autoVideo });
     }
   };
 }
 
-function pollAdmission(admissionId, claimToken) {
+function pollAdmission(admissionId, claimToken, mediaPref) {
   const timer = setInterval(async () => {
     const res = await fetch(`/api/admission?id=${encodeURIComponent(admissionId)}&claim=${encodeURIComponent(claimToken)}`).catch(() => null);
     if (!res?.ok) return;
@@ -269,6 +363,9 @@ function pollAdmission(admissionId, claimToken) {
       await loadHouseState();
       showShell();
       connectWs();
+      if (mediaPref?.autoAudio || mediaPref?.autoVideo) {
+        video.join({ audio: mediaPref.autoAudio, video: mediaPref.autoVideo, silentOnNoDevice: true }).catch(() => {});
+      }
     } else if (data.status === 'denied') {
       clearInterval(timer);
       el('door-status').textContent = 'The host did not admit this request.';
@@ -283,13 +380,20 @@ async function loadHouseState() {
   state.house = data;
   state.catalog = data.catalog || [];
   renderHouse();
-  if (data.active_game) renderGameView(data.active_game);
+  if (data.active_game) {
+    state.viewingLobby = false;
+    renderGameView(data.active_game);
+  } else {
+    state.activeView = null;
+    syncModeChrome();
+  }
   return true;
 }
 
 function showShell() {
   el('doorway').classList.add('hidden');
   el('app-shell').classList.remove('hidden');
+  syncModeChrome();
 }
 
 function connectWs() {
@@ -310,8 +414,12 @@ function connectWs() {
     if (msg.type === 'house_state') {
       state.house = { ...(state.house || {}), ...msg };
       renderHouse();
-      if (msg.active_game) renderGameView(msg.active_game);
+      if (msg.active_game) {
+        state.viewingLobby = false;
+        renderGameView(msg.active_game);
+      }
     } else if (msg.type === 'game_view') {
+      state.viewingLobby = false;
       renderGameView(msg);
     } else if (msg.type === 'action_rejected') {
       el('table-feedback').textContent = msg.message || 'Action rejected.';
@@ -321,6 +429,9 @@ function connectWs() {
       if (state.house) state.house.online_seat_ids = msg.online_seat_ids;
       renderSeats();
       video.syncOnlinePeers(msg.online_seat_ids);
+      if (state.activeView && !state.viewingLobby) {
+        renderGameView(state.activeView);
+      }
     }
   };
 
@@ -345,11 +456,14 @@ function renderHouse() {
   const h = state.house;
   if (!h) return;
   el('house-title').textContent = h.house_name || 'Family Card House';
+  el('menu-house-sub').textContent = h.house_name || 'Family Card House';
   updateBadge(h.connection_mode);
 
   const isHost = Boolean(h.is_admin);
   el('btn-invite').classList.toggle('hidden', !isHost);
   el('btn-host-drawer').classList.toggle('hidden', !isHost);
+  el('menu-open-host').classList.toggle('hidden', !isHost);
+  el('btn-back-lobby').textContent = isHost ? 'Switch Game / Back to Lobby' : 'Back to Lobby';
   el('server-role-note').classList.toggle('hidden', h.connection_mode === 'managed_cloud');
   if (h.invite_url) el('host-invite-url').value = h.invite_url;
   if (h.network_detail) el('host-net-detail').textContent = h.network_detail;
@@ -371,6 +485,7 @@ function renderHouse() {
   if (!state.activeView && h.default_game) {
     selectGameCard(h.default_game);
   }
+  syncModeChrome();
 }
 
 function renderSeats() {
@@ -381,11 +496,23 @@ function renderSeats() {
   list.replaceChildren();
   for (const seat of h.seats || []) {
     const li = document.createElement('li');
-    li.className = 'seat-pill' + (online.has(seat.id) ? ' online' : '');
-    li.innerHTML = `<span class="dot"></span><strong>${escapeHtml(seat.name)}</strong><span class="muted">${seat.role === 'host' ? 'Host' : ''}</span>`;
+    li.className = 'lobby-seat-item';
+    const isMe = seat.id === h.your_seat_id;
+    const roleTag = seat.role === 'host'
+      ? (isMe ? 'You · Host' : 'Host')
+      : (isMe ? 'You' : (online.has(seat.id) ? 'Here' : 'Away'));
+    const pod = renderSeatPod(seat, {
+      isOnline: online.has(seat.id),
+      mediaState: video.getSeatMediaState(seat.id),
+      statText: roleTag,
+    });
+    li.append(pod);
     list.append(li);
   }
-  el('lobby-seats-line').textContent = `${(h.seats || []).length} seated · ${online.size} online right now`;
+  el('lobby-seats-line').textContent = `${(h.seats || []).length} seated · ${online.size} at the table`;
+  if (!state.activeView || state.viewingLobby) {
+    video.mountStreamsIntoSeats(list);
+  }
 
   const pending = h.pending_admissions || [];
   el('admissions-box').classList.toggle('hidden', pending.length === 0);
@@ -396,6 +523,7 @@ function renderSeats() {
     li.className = 'row';
     li.innerHTML = `<span>${escapeHtml(req.guest_name)} wants to sit down</span>`;
     const allow = document.createElement('button');
+    allow.type = 'button';
     allow.className = 'btn primary';
     allow.textContent = 'Let in';
     allow.onclick = async () => {
@@ -403,6 +531,7 @@ function renderSeats() {
       await loadHouseState();
     };
     const deny = document.createElement('button');
+    deny.type = 'button';
     deny.className = 'btn danger';
     deny.textContent = 'Decline';
     deny.onclick = async () => {
@@ -421,8 +550,11 @@ function renderGameCatalog() {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'game-card' + (state.selectedGame === g.kind ? ' selected' : '');
+    const countLabel = g.min_players === g.max_players
+      ? `${g.min_players} players`
+      : `${g.min_players}–${g.max_players} players`;
     btn.innerHTML = `
-      <span class="meta">${g.min_players}–${g.max_players} players${g.realtime ? ' · Real-time' : ''}</span>
+      <span class="meta">${countLabel}${g.realtime ? ' · Real-time' : ''}</span>
       <h3>${escapeHtml(g.name)}</h3>
       <span class="muted">${escapeHtml(g.tagline)}</span>
     `;
@@ -439,8 +571,13 @@ function selectGameCard(kind) {
 
   const meta = state.catalog[idx];
   const saved = state.house?.saved_rules?.[kind] || {};
+  const isHost = Boolean(state.house?.is_admin);
+
   el('rules-panel').classList.remove('hidden');
   el('rules-game-title').textContent = `${meta?.name || kind} · House rules`;
+  el('btn-save-rules').classList.toggle('hidden', !isHost);
+  el('btn-start-game').disabled = !isHost;
+  el('btn-start-game').textContent = isHost ? `Deal ${meta?.name || kind}` : 'Waiting for host to deal';
 
   const fields = el('rules-fields');
   fields.replaceChildren();
@@ -452,11 +589,13 @@ function selectGameCard(kind) {
       input.type = 'checkbox';
       input.dataset.ruleKey = spec.key;
       input.checked = saved[spec.key] ?? true;
+      input.disabled = !isHost;
       label.append(input, document.createTextNode(spec.label));
     } else if (spec.type === 'select') {
       label.textContent = spec.label;
       const sel = document.createElement('select');
       sel.dataset.ruleKey = spec.key;
+      sel.disabled = !isHost;
       for (const [val, text] of spec.options) {
         const opt = document.createElement('option');
         opt.value = String(val);
@@ -470,6 +609,7 @@ function selectGameCard(kind) {
       const input = document.createElement('input');
       input.type = 'number';
       input.dataset.ruleKey = spec.key;
+      input.disabled = !isHost;
       if (spec.min !== undefined) input.min = spec.min;
       if (spec.max !== undefined) input.max = spec.max;
       input.value = saved[spec.key] ?? spec.min ?? 52;
@@ -504,32 +644,85 @@ function humanizeSummary(text) {
 }
 
 function renderGameView(view) {
+  if (!state.activeView || state.activeView.kind !== view.kind || state.activeView.version !== view.version) {
+    el('table-feedback').textContent = '';
+  }
   state.activeView = view;
-  el('lobby-view').classList.add('hidden');
-  el('table-view').classList.remove('hidden');
+  syncModeChrome();
+
   const meta = state.catalog.find((g) => g.kind === view.kind);
-  el('active-game-name').textContent = meta?.name || view.kind;
-  el('active-game-phase').textContent = ` · ${view.phase}`;
+  const gameName = meta?.name || view.kind;
+  const phaseLabel = PHASE_LABELS[view.phase] || String(view.phase || '').replace(/_/g, ' ');
+  el('active-game-name').textContent = gameName;
+  el('active-game-phase').textContent = phaseLabel ? `· ${phaseLabel}` : '';
   el('active-game-summary').textContent = humanizeSummary(view.summary || '');
+  el('menu-game-title').textContent = gameName;
 
   const renderer = RENDERERS[view.kind];
   const root = el('game-root');
   if (renderer) {
     renderer(root, view, {
       seats: state.house?.seats || [],
+      onlineSeatIds: state.house?.online_seat_ids || [],
+      mySeatId: view.seat || state.house?.your_seat_id,
+      isAdmin: Boolean(state.house?.is_admin),
+      video,
       sendAction,
       prefs: state.prefs,
+      rerender: () => renderGameView(view),
     });
+    video.mountStreamsIntoSeats(root);
   } else {
     root.textContent = JSON.stringify(view, null, 2);
   }
 }
 
 function bindControls() {
+  // Calm Pause / Table Menu
+  el('btn-table-menu').onclick = () => {
+    syncMediaUI();
+    el('table-menu-dialog').showModal();
+  };
+
+  el('menu-open-prefs').onclick = () => {
+    el('table-menu-dialog').close();
+    openPrefsDialog();
+  };
+
+  el('menu-open-host').onclick = () => {
+    el('table-menu-dialog').close();
+    el('host-dialog').showModal();
+  };
+
   el('btn-back-lobby').onclick = () => {
+    el('table-menu-dialog').close();
+    state.viewingLobby = true;
     state.activeView = null;
-    el('table-view').classList.add('hidden');
-    el('lobby-view').classList.remove('hidden');
+    syncModeChrome();
+    renderSeats();
+  };
+
+  el('menu-mic-toggle').onchange = (e) => {
+    video.setAudioEnabled(e.target.checked);
+  };
+  el('menu-cam-toggle').onchange = (e) => {
+    video.setVideoEnabled(e.target.checked);
+  };
+  el('menu-external-toggle').onchange = (e) => {
+    video.setExternalCall(e.target.checked);
+  };
+  el('menu-video-join').onclick = async () => {
+    if (video.joined) {
+      video.leave();
+    } else {
+      await video.join({ audioOnly: state.prefs.video_layout === 'audio_only' });
+    }
+  };
+  el('menu-pip').onclick = () => video.togglePictureInPicture();
+  el('menu-layout').onclick = () => {
+    const cur = LAYOUT_ORDER.indexOf(video.layout);
+    const next = LAYOUT_ORDER[(cur + 1) % LAYOUT_ORDER.length];
+    savePrefs({ video_layout: next });
   };
 
   el('btn-save-rules').onclick = async () => {
@@ -553,6 +746,7 @@ function bindControls() {
     if (!res.ok) {
       alert(data.error || 'Need enough seated players to start this game.');
     } else if (data.view) {
+      state.viewingLobby = false;
       renderGameView(data.view);
     }
   };
@@ -562,7 +756,7 @@ function bindControls() {
     if (!url) return;
     await navigator.clipboard?.writeText(url).catch(() => {});
     el('btn-invite').textContent = 'Invite copied';
-    setTimeout(() => { el('btn-invite').textContent = 'Copy invite link'; }, 1800);
+    setTimeout(() => { el('btn-invite').textContent = 'Copy invite'; }, 1800);
   };
 
   el('btn-host-drawer').onclick = () => el('host-dialog').showModal();
@@ -617,8 +811,7 @@ function bindControls() {
     }
   };
 
-  // Personal preferences drawer
-  el('btn-prefs').onclick = () => {
+  const openPrefsDialog = () => {
     el('pref-handedness').value = state.prefs.handedness;
     el('pref-sort').value = state.prefs.card_sort;
     el('pref-index-size').value = state.prefs.index_size;
@@ -628,6 +821,9 @@ function bindControls() {
     el('pref-telemetry').checked = Boolean(state.prefs.opt_in_local_telemetry);
     el('prefs-dialog').showModal();
   };
+
+  el('btn-prefs').onclick = openPrefsDialog;
+
   const syncPrefInputs = () => savePrefs({
     handedness: el('pref-handedness').value,
     card_sort: el('pref-sort').value,
@@ -641,27 +837,19 @@ function bindControls() {
     el(id).onchange = syncPrefInputs;
   }
 
-  // Video buttons
+  // Conventional Meeting Controls (Top Bar + Dock)
   el('btn-video-toggle').onclick = async () => {
     if (video.joined) {
       video.leave();
-      el('btn-video-toggle').textContent = 'Join video';
     } else {
       await video.join({ audioOnly: state.prefs.video_layout === 'audio_only' });
-      el('btn-video-toggle').textContent = 'Leave video';
     }
   };
   el('vc-mic').onclick = () => {
-    const next = !video.audioEnabled;
-    video.setAudioEnabled(next);
-    el('vc-mic').setAttribute('aria-pressed', String(next));
-    el('vc-mic').textContent = next ? 'Mic on' : 'Mic muted';
+    video.setAudioEnabled(!video.audioEnabled);
   };
   el('vc-cam').onclick = () => {
-    const next = !video.videoEnabled;
-    video.setVideoEnabled(next);
-    el('vc-cam').setAttribute('aria-pressed', String(next));
-    el('vc-cam').textContent = next ? 'Camera on' : 'Camera off';
+    video.setVideoEnabled(!video.videoEnabled);
   };
   el('vc-audio-only').onclick = () => {
     const audioOnly = el('vc-audio-only').getAttribute('aria-pressed') !== 'true';
@@ -669,14 +857,12 @@ function bindControls() {
     video.setVideoEnabled(!audioOnly);
   };
   el('vc-external-call').onclick = () => {
-    const next = !video.inExternalCall;
-    video.setExternalCall(next);
-    el('vc-external-call').setAttribute('aria-pressed', String(next));
+    video.setExternalCall(!video.inExternalCall);
   };
   el('vc-pip').onclick = () => video.togglePictureInPicture();
   el('vc-layout').onclick = () => {
-    const order = ['top_strip', 'floating_tiles', 'side_dock'];
-    const next = order[(order.indexOf(video.layout) + 1) % order.length];
+    const cur = LAYOUT_ORDER.indexOf(video.layout);
+    const next = LAYOUT_ORDER[(cur + 1) % LAYOUT_ORDER.length];
     savePrefs({ video_layout: next });
   };
 }

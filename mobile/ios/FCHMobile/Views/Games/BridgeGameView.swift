@@ -389,22 +389,15 @@ struct BridgeGameView: View {
             return nil
         }()
 
-        let partnerAccent: Color? = {
-            guard snapshot.phase == "play" else { return nil }
-            if isDeclarer || (isDummy && state.contract?.declarer == seatID) {
-                return HousePalette.brass.opacity(0.68)
-            }
-            return nil
-        }()
-
         return TableSeatPod(
             name: seatDisplayLabel(forCompass: compass),
             videoState: presence.videoState(for: seat, isActiveTurn: isTurn),
             seatID: seat,
             stat: statText,
             isActiveTurn: isTurn,
+            turnLabel: snapshot.phase == "auction" ? "TO CALL" : "TURN",
             isDealer: state.dealer == seat,
-            accentRing: partnerAccent,
+            accentRing: nil,
             callout: callout,
             calloutPlacement: calloutPlacement,
             compact: compact,
@@ -515,7 +508,7 @@ struct BridgeGameView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
 
-            // Your 13-card South hand with HCP tucked cleanly into SelfSeatAnchorRow
+            // Your 13-card South hand with HCP + unified traveling turn beacon in SelfSeatAnchorRow
             ownHandSection(
                 width: width,
                 profile: profile,
@@ -524,7 +517,9 @@ struct BridgeGameView: View {
                 playableIDs: [],
                 dimNonPlayable: false,
                 showHCP: true,
-                turnBadge: nil
+                turnBadge: canBidNow
+                    ? ("Your Call", true)
+                    : state.turnHandSeat.map { ("\($0) calling", false) }
             )
             .padding(.bottom, profile.isLandscape ? 10 : 16)
         }
@@ -1187,25 +1182,25 @@ struct BridgeGameView: View {
             return nil
         }()
 
-        return VStack(spacing: 4) {
-            HStack(spacing: 8) {
-                SelfSeatAnchorRow(
-                    label: "You (\(compassTitle(bottomCompass)))",
-                    isDealer: state.dealer == seatID,
-                    roleTag: roleTag,
-                    trailingText: anchorTrailing,
-                    compact: profile.isCompact,
-                    showSelfPreview: !presence.isSolo
-                )
-
-                if let turnBadge {
-                    Text(turnBadge.text)
-                        .font(.system(size: profile.isCompact ? 11.5 : 13, weight: turnBadge.isActionable ? .bold : .medium))
-                        .foregroundStyle(turnBadge.isActionable ? HousePalette.brass : HousePalette.textSecondary)
-                        .lineLimit(1)
-                        .fixedSize()
-                }
+        let myTurnActive = turnBadge?.isActionable == true
+        let quietTrailing: String? = {
+            if !myTurnActive, let badge = turnBadge?.text {
+                return [anchorTrailing, badge].compactMap { $0 }.joined(separator: " · ")
             }
+            return anchorTrailing
+        }()
+
+        return VStack(spacing: 4) {
+            SelfSeatAnchorRow(
+                label: "You (\(compassTitle(bottomCompass)))",
+                isDealer: state.dealer == seatID,
+                isActiveTurn: myTurnActive,
+                turnLabel: myTurnActive ? turnBadge?.text : nil,
+                roleTag: roleTag,
+                trailingText: quietTrailing,
+                compact: profile.isCompact,
+                showSelfPreview: !presence.isSolo
+            )
             .padding(.horizontal, profile.isWide ? 10 : 6)
 
             Group {
