@@ -43,7 +43,9 @@ These are channel examples from the conversation. No seller account, checkout or
 | --- | ---: | ---: |
 | [Direct card payment](https://stripe.com/pricing) | 2.9% + 30¢ | $19.12 |
 | [Windows game through the Store](https://learn.microsoft.com/en-us/windows/apps/publish/publish-your-app/why-distribute-through-store) | 12% | $17.60 |
-| [Apple small business example](https://developer.apple.com/app-store/small-business-program/) | 15% if eligible, separate [membership](https://developer.apple.com/programs/) | $17.00 |
+| [Apple standard subscription (Year 1 → Year 2+)](https://developer.apple.com/app-store/subscriptions/) | 30% Year 1, 15% Year 2+ (separate [membership](https://developer.apple.com/programs/)) | $14.00 → $17.00 |
+| [Apple small business example](https://developer.apple.com/app-store/small-business-program/) | 15% if enrolled & eligible (<$1M/yr across associated accounts) | $17.00 |
+| [Google Play subscription](https://support.google.com/googleplay/android-developer/answer/112622) | 15% from Day 1 | $17.00 |
 | [Monthly payment and billing](https://stripe.com/billing/pricing) | 2.9% + 30¢ + 0.7% | $18.98 |
 
 At $17.60 over five years of weekly games, the entire allowance is **6.77¢ per Sunday**. At a fully metered 60¢ per Sunday, a copy covers about 29 afternoons. With no shared allowance remaining, the most it could cover across 260 afternoons is 11.28% of those video bytes, even spending every cent on video. A single viewer receiving all four streams through a paid relay each week costs $31.20 over five years. That is why video goes direct wherever it can, and why the relay is the part of the minimal service to keep small. The five-year horizon is Codex's framing, not a term of the sale.

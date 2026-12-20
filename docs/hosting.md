@@ -32,7 +32,7 @@ The founder accepted this explicitly.
 | --- | --- | --- | --- |
 | $20 desktop, direct | Laptop | Browser connects over trusted HTTPS to the laptop, or uses the LAN locally | Remote game pauses |
 | Same purchase, assisted | Laptop | An introduction or an outbound path through our infrastructure when necessary | Remote game pauses |
-| $20 per month | A dedicated logical house on our service | Same invitation and seat experience | Authorized family members can still play |
+| $20 per month (Web, Apple, or Google Play) | A dedicated logical house on our service (StoreKit 2 & Play Billing integration planned beside existing Stripe checkout) | Same invitation and seat experience; organizer can also start and manage the hosted house from iPhone, iPad, or Android with 1-tap store cancellation | Authorized family members can still play even when the laptop is closed |
 
 Assistance comes with every desktop purchase: “a minimal cheap for us service on our infrastructure for everyone.” Never surprise a host with an upgrade prompt because of their ISP. Measure what each house uses so the service stays minimal and cheap. A stable, friendly link can depend on a service even if the actual game bypasses it.
 

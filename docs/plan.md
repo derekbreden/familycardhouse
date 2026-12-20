@@ -9,9 +9,9 @@ The family decides whether it is good enough to use again. The test is what they
 | Decision | Consequence |
 | --- | --- |
 | Family Card House | The family has a place of its own. The website explains the purchase. A guest link belongs to the host. |
-| $20 once for the desktop host, or $20/month for us to host | One payer. No extra fee per person. Same games and family rights are the design goal. Explain the different work each price pays for. |
+| $20 once for the desktop host, or $20/month for us to host (flat everywhere) | One payer, same flat $20 across Web, Apple App Store, Google Play, and desktop stores. No extra fee per person. Same games and family rights are the design goal. Offering the $20/month cloud option through Apple and Google lets someone setting up a house get 1-tap store cancellation without treating mobile as a different product. |
 | Windows and Mac both play and host | Windows is the priority. Test it in the cloud throughout development. The Mac and home network are available for physical trials. The only physical Windows laptop will be a family member's, after they've bought it, so it comes last. Everything before it needs a lot of rigor. |
-| Web, iPhone and Android | A browser is enough to play for free. Mobile apps play and join only. People who prefer an app can choose one from the browser and return to the same seat. |
+| Web, iPhone and Android | A browser is enough to play and join for free. Mobile apps play solo offline, join any family table free, and (planned via StoreKit 2 / Play Billing) let a family organizer open a $20/month hosted cloud house directly from their phone or iPad; laptop hosting remains on Mac and Windows. People who prefer an app can choose one from the browser and return to the same seat. |
 | Pitch, Rolling Green Shuffle, Nerts, Cribbage, Bridge and Tiles | All six are first-class games in scope on the shared House engine. Start with five-handed 13-point Pitch and weekly Tiles alongside the family's real games, expanding cleanly through Rolling Green Shuffle, Nerts, Cribbage and Bridge. Two of the family already play [Tiles](games.md#five-other-games-that-shape-the-design) every week. |
 | Video | The game and the call share one window, so nobody runs two apps. Conversations start as people arrive and can outlast the score. |
 
