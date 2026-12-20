@@ -131,6 +131,14 @@ pub struct SeatRoundScore {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LastFoundationPlay {
+    pub foundation_index: usize,
+    pub seat_id: SeatId,
+    pub card_id: CardId,
+    pub seq: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NertsRoundSummary {
     pub round: u32,
     pub caller_seat: SeatId,
@@ -297,6 +305,8 @@ pub struct NertsEngine {
     scores: BTreeMap<SeatId, i32>,
     players: Vec<PlayerBoard>,
     foundations: Vec<FoundationPile>,
+    #[serde(default)]
+    last_foundation_play: Option<LastFoundationPlay>,
     last_round_summary: Option<NertsRoundSummary>,
     #[serde(default)]
     round_history: Vec<NertsRoundSummary>,
@@ -331,6 +341,7 @@ impl NertsEngine {
             scores,
             players: Vec::new(),
             foundations: Vec::new(),
+            last_foundation_play: None,
             last_round_summary: None,
             round_history: Vec::new(),
             winners: Vec::new(),
@@ -388,6 +399,7 @@ impl NertsEngine {
 
         self.players = players;
         self.foundations.clear();
+        self.last_foundation_play = None;
         self.phase = NertsPhase::Playing;
     }
 
@@ -518,7 +530,13 @@ impl NertsEngine {
             idx
         };
 
-        // Shared center changed: clear all stuck votes.
+        // Shared center changed: clear all stuck votes & record transient arrival cue.
+        self.last_foundation_play = Some(LastFoundationPlay {
+            foundation_index: placed_idx,
+            seat_id: owner_seat.clone(),
+            card_id: card.id,
+            seq: self.version + 1,
+        });
         for p in &mut self.players {
             p.stuck_voted = false;
         }
@@ -1095,6 +1113,7 @@ impl GameEngine for NertsEngine {
                 "round": self.round,
                 "rules": self.rules,
                 "foundations": foundations_view,
+                "last_foundation_play": self.last_foundation_play,
                 "players": players_view,
                 "last_round_summary": self.last_round_summary,
                 "round_history": self.round_history,

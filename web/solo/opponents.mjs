@@ -123,16 +123,35 @@ function cribbage({ phase, state: { my_hand: hand, running_count, pegging_pile }
   }
 }
 
+const nertsIdleFlips = new Map();
+
 function nerts({ legal_actions: legal, state, seat }) {
   const me = state.players.find(p => p.seat_id === seat);
-  if (legal.can_call_nerts) return { action: 'call_nerts' };
-  if (legal.foundation_plays.length) return { action: 'play_to_foundation', ...legal.foundation_plays[0] };
+  if (legal.can_call_nerts) {
+    nertsIdleFlips.delete(seat);
+    return { action: 'call_nerts' };
+  }
+  if (legal.foundation_plays.length) {
+    nertsIdleFlips.delete(seat);
+    return { action: 'play_to_foundation', ...legal.foundation_plays[0] };
+  }
   const move = legal.work_moves.find(m => m.source === 'nerts')
     || legal.work_moves.find(m => m.source === 'waste')
     || legal.work_moves.find(m => me.work_piles[m.dest_col].length && m.source.count === me.work_piles[m.source.work].length);
-  if (move) return { action: 'move_work', ...move };
-  if (legal.can_vote_stuck && (!legal.can_flip_stock || state.players.some(p => p.stuck_voted))) return { action: 'vote_stuck' };
-  if (legal.can_flip_stock) return { action: 'flip_stock' };
+  if (move) {
+    nertsIdleFlips.delete(seat);
+    return { action: 'move_work', ...move };
+  }
+  const flips = nertsIdleFlips.get(seat) || 0;
+  const cycleThreshold = Math.max(4, Math.ceil(((me?.stock_count || 0) + (me?.waste_count || 0)) / (state.rules?.flip_count || 3)) + 1);
+  if (legal.can_vote_stuck && (!legal.can_flip_stock || state.players.some(p => p.stuck_voted) || flips >= cycleThreshold)) {
+    nertsIdleFlips.set(seat, 0);
+    return { action: 'vote_stuck' };
+  }
+  if (legal.can_flip_stock) {
+    nertsIdleFlips.set(seat, flips + 1);
+    return { action: 'flip_stock' };
+  }
 }
 
 function rollingGreen({ state: { your_hand: hand }, legal_actions: legal }) {

@@ -18,17 +18,29 @@ function sameSource(a, b) {
 }
 
 const DECK_SWATCH = {
+  crimson: '#7a1e26',
   burgundy: '#7a1e26',
+  navy: '#183462',
   midnight: '#183462',
+  forest: '#16523e',
   pine: '#16523e',
+  amber: '#8a4e18',
   ochre: '#8a4e18',
+  plum: '#5a235e',
+  teal: '#145866',
+  copper: '#8c3b20',
+  slate: '#38485a',
 };
 
 function deckKey(name) {
   const s = String(name || '').toLowerCase();
-  if (s.includes('blue') || s.includes('midnight') || s.includes('navy')) return 'midnight';
-  if (s.includes('green') || s.includes('pine') || s.includes('emerald')) return 'pine';
-  if (s.includes('gold') || s.includes('ochre') || s.includes('amber')) return 'ochre';
+  if (s.includes('navy') || s.includes('midnight') || s.includes('blue')) return 'midnight';
+  if (s.includes('forest') || s.includes('pine') || s.includes('green') || s.includes('emerald')) return 'pine';
+  if (s.includes('amber') || s.includes('ochre') || s.includes('gold')) return 'ochre';
+  if (s.includes('plum') || s.includes('purple')) return 'plum';
+  if (s.includes('teal') || s.includes('cyan')) return 'teal';
+  if (s.includes('copper') || s.includes('rust') || s.includes('bronze')) return 'copper';
+  if (s.includes('slate') || s.includes('steel') || s.includes('gray')) return 'slate';
   return 'burgundy';
 }
 
@@ -178,6 +190,7 @@ export function renderNerts(root, view, ctx) {
   newAce.onclick = () => move(ace);
   riverRow.append(newAce);
 
+  const lastPlayIdx = st.last_foundation_play?.foundation_index ?? null;
   for (const pile of foundations) {
     const top = pile.cards?.[pile.cards.length - 1]?.card;
     if (!top) continue;
@@ -188,15 +201,8 @@ export function renderNerts(root, view, ctx) {
       onClick: option ? () => move(option) : null,
     });
     if (option) card.classList.add('accepts-card');
+    if (lastPlayIdx === pile.index) card.classList.add('just-landed');
     riverRow.append(card);
-  }
-  if (myBoard?.can_call_nerts) {
-    const callBtn = document.createElement('button');
-    callBtn.type = 'button';
-    callBtn.className = 'btn primary';
-    callBtn.textContent = 'CALL NERTS!';
-    callBtn.onclick = () => sendAction({ action: 'call_nerts' });
-    riverRow.append(callBtn);
   }
   aceArea.append(riverRow);
   root.append(aceArea);
@@ -299,16 +305,28 @@ export function renderNerts(root, view, ctx) {
 
   const stockWrap = document.createElement('div');
   stockWrap.className = 'fch-trick-slot';
-  stockWrap.append(renderCardEl(null, {
-    back: true,
-    compact: true,
-    deckBack: myDeckKey,
-    playable: legal.can_flip_stock,
-    onClick: legal.can_flip_stock ? () => { picks.delete(root); sendAction({ action: 'flip_stock' }); } : null,
-  }));
+  if (myBoard.stock_count > 0) {
+    stockWrap.append(renderCardEl(null, {
+      back: true,
+      compact: true,
+      deckBack: myDeckKey,
+      playable: legal.can_flip_stock,
+      onClick: legal.can_flip_stock ? () => { picks.delete(root); sendAction({ action: 'flip_stock' }); } : null,
+    }));
+  } else {
+    const rec = document.createElement('button');
+    rec.type = 'button';
+    rec.className = 'fch-card compact nerts-recycle-slot';
+    rec.disabled = !legal.can_flip_stock;
+    rec.textContent = '↻';
+    rec.title = 'Recycle waste to stock';
+    rec.setAttribute('aria-label', 'Recycle waste to stock');
+    rec.onclick = legal.can_flip_stock ? () => { picks.delete(root); sendAction({ action: 'flip_stock' }); } : null;
+    stockWrap.append(rec);
+  }
   const stLbl = document.createElement('span');
   stLbl.className = 'muted';
-  stLbl.textContent = `Stock ${myBoard.stock_count}`;
+  stLbl.textContent = myBoard.stock_count > 0 ? `Stock ${myBoard.stock_count}` : 'Recycle';
   stockWrap.append(stLbl);
   swGroup.append(stockWrap);
 
@@ -316,7 +334,7 @@ export function renderNerts(root, view, ctx) {
   wasteWrap.className = 'fch-trick-slot';
   const fan = document.createElement('div');
   fan.className = 'nerts-waste-fan';
-  const wasteCards = (myBoard.waste_fan || (myBoard.waste_top ? [myBoard.waste_top] : [])).slice(-3);
+  const wasteCards = myBoard.waste_fan?.length ? myBoard.waste_fan : (myBoard.waste_top ? [myBoard.waste_top] : []);
   if (!wasteCards.length) {
     const empty = document.createElement('div');
     empty.className = 'fch-card compact dimmed';
@@ -344,9 +362,12 @@ export function renderNerts(root, view, ctx) {
   const stuckBtn = document.createElement('button');
   stuckBtn.type = 'button';
   stuckBtn.className = myBoard.stuck_voted ? 'pill nerts-stuck-btn' : 'btn subtle nerts-stuck-btn';
-  if (myBoard.stuck_voted) stuckBtn.setAttribute('aria-pressed', 'true');
+  if (myBoard.stuck_voted) {
+    stuckBtn.setAttribute('aria-pressed', 'true');
+    stuckBtn.disabled = true;
+  }
   stuckBtn.textContent = myBoard.stuck_voted ? 'Stuck ✓' : 'Stuck?';
-  stuckBtn.onclick = () => sendAction({ action: 'vote_stuck' });
+  stuckBtn.onclick = () => { if (!myBoard.stuck_voted) sendAction({ action: 'vote_stuck' }); };
   swGroup.append(stuckBtn);
 
   bottom.append(swGroup);

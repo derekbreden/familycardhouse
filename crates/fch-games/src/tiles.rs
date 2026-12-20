@@ -74,6 +74,47 @@ pub fn is_valid_word(word: &str, custom_house_words: &[String]) -> bool {
         .any(|w| w.trim().eq_ignore_ascii_case(&norm))
 }
 
+/// Family-safe filter for AI bot vocabularies (human dictionary lookups remain governed by
+/// `is_valid_word`). Blocks slurs, explicit profanity, and crude sexual/scatological terms
+/// from ever being played by solo computer opponents on a family board.
+const BOT_BLOCKED_EXACT: &[&str] = &[
+    "anal", "anus", "arse", "arsed", "arses", "ass", "asses", "bitch", "bitchy", "boob", "boobs",
+    "booby", "boner", "chink", "chinks", "clit", "clits", "cock", "cocks", "cocky", "coon",
+    "coons", "crap", "craps", "cunt", "cunts", "damn", "damns", "dago", "dagos", "dick", "dicks",
+    "dicky", "dike", "dikes", "dildo", "dyke", "dykes", "fag", "fags", "faggy", "fagot", "fanny",
+    "fart", "farts", "farty", "fuck", "fucks", "fucked", "fucker", "gook", "gooks", "hell",
+    "hells", "homo", "homos", "horny", "jap", "japs", "jism", "jizz", "kike", "kikes", "kinky",
+    "kraut", "lez", "lezzy", "mick", "micks", "milf", "minge", "muff", "muffs", "nazi", "nazis",
+    "negro", "nigga", "nigger", "nooky", "orgy", "paki", "pakis", "penis", "pimp", "pimps",
+    "piss", "pissed", "pissy", "poop", "poops", "porn", "porno", "porns", "prick", "pube",
+    "pubes", "pubic", "pussy", "queer", "rape", "raped", "raper", "rapes", "rectal", "semen",
+    "sex", "sexed", "sexes", "sexy", "shag", "shags", "shat", "shit", "shits", "shitty", "skank",
+    "slag", "slags", "slut", "sluts", "smut", "smuts", "spaz", "sperm", "spic", "spick", "spics",
+    "spik", "spiks", "spunk", "suck", "sucks", "tard", "tards", "teat", "teats", "tit", "tits",
+    "titty", "turd", "turds", "twat", "twats", "vulva", "wank", "wanks", "wanky", "wetback",
+    "whore", "wog", "wogs", "wop", "wops", "yid", "yids",
+];
+
+const BOT_BLOCKED_SUBSTRINGS: &[&str] = &[
+    "nigger", "nigga", "faggot", "fuck", "cunt", "chink", "kike", "spick", "wetback", "bitch",
+    "whore", "pussy", "dildo", "penis", "vagina", "clitor", "blowjob", "handjob", "asshole",
+    "shit", "twat", "wank", "slut", "porn", "rape", "nazi",
+];
+
+pub fn is_family_safe_bot_word(word: &str) -> bool {
+    let norm = word.trim().to_ascii_lowercase();
+    if norm.len() < 2 || !norm.bytes().all(|b| b.is_ascii_lowercase()) {
+        return false;
+    }
+    if BOT_BLOCKED_EXACT.contains(&norm.as_str()) {
+        return false;
+    }
+    if BOT_BLOCKED_SUBSTRINGS.iter().any(|bad| norm.contains(bad)) {
+        return false;
+    }
+    true
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BonusSquare {
@@ -2387,5 +2428,15 @@ mod tests {
         assert_eq!(res.event, "challenge_failed_play_stands");
         assert_eq!(engine.scores["may"], 40); // (10 + 10) * 2
         engine.validate_integrity().unwrap();
+    }
+
+    #[test]
+    fn family_safe_bot_word_blocks_slurs_and_profanity_while_keeping_ordinary_words() {
+        for blocked in ["gook", "spic", "wogs", "yids", "kike", "chink", "shit", "fuck", "cunt", "twat", "slut", "porn", "wank"] {
+            assert!(!is_family_safe_bot_word(blocked), "must block bot word: {blocked}");
+        }
+        for allowed in ["qi", "za", "table", "pitch", "tiles", "house", "family", "queen", "zebra", "cards"] {
+            assert!(is_family_safe_bot_word(allowed), "must allow ordinary word: {allowed}");
+        }
     }
 }

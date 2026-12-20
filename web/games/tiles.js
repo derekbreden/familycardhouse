@@ -26,7 +26,7 @@ export function renderTiles(root, view, ctx) {
   const st = view.state || {};
   const me = view.seat || mySeatId;
   const activeSeats = view.active_seats || [];
-  const myTurn = activeSeats.includes(me) && view.phase === 'playing';
+  const myTurn = activeSeats.includes(me) && (view.phase === 'playing' || view.phase === 'pending_challenge');
   const rack = st.my_rack || st.your_rack || st.rack || [];
   const board = st.board || [];
   const dictCheck = st.last_dictionary_check;
@@ -79,7 +79,9 @@ export function renderTiles(root, view, ctx) {
   }
 
   const buildTilesPad = () => {
-    const maxScore = Math.max(...orderedIds.map((sid) => view.scores?.[sid] ?? 0), 0);
+    const maxScore = orderedIds.length
+      ? Math.max(...orderedIds.map((sid) => view.scores?.[sid] ?? 0))
+      : 0;
     const winnerSet = new Set(view.finished ? orderedIds.filter((sid) => (view.scores?.[sid] ?? 0) === maxScore) : []);
     const columns = orderedIds.map((sid) => ({
       id: sid,
@@ -203,18 +205,25 @@ export function renderTiles(root, view, ctx) {
       if (placed || pend) cls += ' has-tile';
       if (pend) cls += ' pending-tile';
 
+      const bLabels = { start: '★', dl: '2L', tl: '3L', dw: '2W', tw: '3W' };
+      const bonusLabel = (r === 7 && c === 7) ? '★' : (bLabels[bonus.toLowerCase()] || '');
+      const isLastMove = Boolean(placed && st.move_number && placed.move_number === st.move_number);
+      if (isLastMove) cls += ' is-last-move';
+
       if (placed) {
         const isBlank = Boolean(placed.is_blank || (!placed.letter && !placed.tile?.letter));
         if (isBlank) cls += ' blank-tile';
         const ch = (placed.assigned_letter || placed.letter || placed.tile?.letter || '').toUpperCase();
         const pts = placed.points ?? placed.tile?.points ?? 0;
+        const modPip = isLastMove && bonusLabel ? `<span class="tiles-mod-pip ${bonus.toLowerCase() || 'start'}">${bonusLabel}</span>` : '';
         cell.className = cls;
-        cell.innerHTML = `${escapeHtml(ch)}${!isBlank && pts > 0 ? `<span class="pts">${pts}</span>` : ''}`;
+        cell.innerHTML = `${modPip}${escapeHtml(ch)}${!isBlank && pts > 0 ? `<span class="pts">${pts}</span>` : ''}`;
       } else if (pend) {
         if (!pend.letter) cls += ' blank-tile';
         const ch = (pend.assigned_letter || pend.letter || '').toUpperCase();
+        const modPip = bonusLabel ? `<span class="tiles-mod-pip ${bonus.toLowerCase() || 'start'}">${bonusLabel}</span>` : '';
         cell.className = cls;
-        cell.innerHTML = `${escapeHtml(ch)}${pend.letter && pend.points > 0 ? `<span class="pts">${pend.points}</span>` : ''}`;
+        cell.innerHTML = `${modPip}${escapeHtml(ch)}${pend.letter && pend.points > 0 ? `<span class="pts">${pend.points}</span>` : ''}`;
         cell.title = 'Recall tile';
         cell.setAttribute('aria-label', `Recall ${ch} to rack`);
         cell.onclick = () => {
@@ -225,8 +234,7 @@ export function renderTiles(root, view, ctx) {
         };
       } else {
         cell.className = cls;
-        const bLabels = { start: '★', dl: '2L', tl: '3L', dw: '2W', tw: '3W' };
-        cell.textContent = (r === 7 && c === 7) ? '★' : (bLabels[bonus.toLowerCase()] || '');
+        cell.textContent = bonusLabel;
         cell.onclick = () => {
           if (!myTurn || swapMode || selectedTileId == null) return;
           confirmPass = false;
@@ -311,13 +319,40 @@ export function renderTiles(root, view, ctx) {
       cPanel.append(dictInline);
     }
     sidebar.append(cPanel);
+  } else if (st.last_challenge_lookup && Array.isArray(st.last_challenge_lookup.lookups) && st.last_challenge_lookup.lookups.length) {
+    // Connected transient residue: both players see the exact word-by-word lookup of the latest play
+    // until the next move naturally replaces it.
+    const lcl = st.last_challenge_lookup;
+    const who = lcl.played_by === me ? 'You' : seatName(seats, lcl.played_by);
+    const items = lcl.lookups
+      .map((w) => `<span class="tiles-lookup-chip ${w.valid ? 'is-valid' : 'is-invalid'}">${escapeHtml(String(w.word || '').toUpperCase())} ${w.valid ? '✓' : '✕'}</span>`)
+      .join(' ');
+    const card = document.createElement('div');
+    card.className = 'tiles-lookup-residue ' + (lcl.all_valid ? 'is-valid' : 'is-invalid');
+    const verdict = lcl.all_valid
+      ? `+${lcl.total_points ?? 0} pts`
+      : 'Returned to rack · turn passed';
+    card.innerHTML = `<div class="tiles-lookup-head"><span>${escapeHtml(who)}</span><span class="muted">${escapeHtml(verdict)}</span></div><div class="tiles-lookup-chips">${items}</div>`;
+    sidebar.append(card);
   }
 
   // Blank letter picker inline when placing a smooth blank tile
   if (blankPickTarget) {
     const bp = document.createElement('div');
     bp.className = 'fch-panel';
-    bp.innerHTML = '<strong style="display:block;margin-bottom:8px">Choose Blank Letter</strong>';
+    const bpHead = document.createElement('div');
+    bpHead.className = 'fch-row';
+    bpHead.style.justifyContent = 'space-between';
+    bpHead.style.marginBottom = '8px';
+    bpHead.innerHTML = '<strong>Choose Blank Letter</strong>';
+    const cancelPick = document.createElement('button');
+    cancelPick.type = 'button';
+    cancelPick.className = 'btn subtle';
+    cancelPick.style.padding = '3px 9px';
+    cancelPick.textContent = 'Cancel';
+    cancelPick.onclick = () => { blankPickTarget = null; rerender(); };
+    bpHead.append(cancelPick);
+    bp.append(bpHead);
     const grid = document.createElement('div');
     grid.className = 'fch-row';
     for (const ch of ALPHABET) {
@@ -444,9 +479,9 @@ export function renderTiles(root, view, ctx) {
         if (!p.letter && p.assigned_letter) obj.assigned_letter = p.assigned_letter;
         return obj;
       });
+      // Keep pendingPlacements on board until the server accepts and advances move_number
+      // so a geometry error doesn't wipe a laid-out word.
       sendAction({ action: 'play_tiles', placements });
-      pendingPlacements = [];
-      selectedTileId = null;
     };
     actRow.append(playBtn);
 

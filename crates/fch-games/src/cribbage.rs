@@ -293,6 +293,31 @@ pub struct CutCardRecord {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PegPileCard {
+    pub seat: SeatId,
+    pub card: Card,
+}
+
+/// Connected table residue holding the just-completed pegging sequence (31, Go, or Last Card)
+/// so players can still see the cards that ended the run before the next sequence moves on.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LastPeggingSequence {
+    pub plays: Vec<PegPileCard>,
+    pub count: u8,
+    pub winner_seat: SeatId,
+    pub points: i32,
+    pub reasons: Vec<String>,
+}
+
+/// Connected table residue holding a turned Jack starter (His Heels) until pegging moves on.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HisHeelsEvent {
+    pub dealer: SeatId,
+    pub starter: Card,
+    pub points: i32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct ShowSlot {
     owner_index: usize,
     is_crib: bool,
@@ -372,6 +397,10 @@ pub struct CribbageEngine {
     running_count: u8,
     passed_go: Vec<bool>,
     last_played_seat: Option<usize>,
+    #[serde(default)]
+    last_pegging_sequence: Option<LastPeggingSequence>,
+    #[serde(default)]
+    his_heels_event: Option<HisHeelsEvent>,
     // Show state
     show_queue: Vec<ShowSlot>,
     show_cursor: usize,
@@ -445,6 +474,8 @@ impl CribbageEngine {
             running_count: 0,
             passed_go: vec![false; n],
             last_played_seat: None,
+            last_pegging_sequence: None,
+            his_heels_event: None,
             show_queue: Vec::new(),
             show_cursor: 0,
             pending_claim: None,
@@ -630,6 +661,8 @@ impl CribbageEngine {
         self.passed_go = vec![false; n];
         self.running_count = 0;
         self.last_played_seat = None;
+        self.last_pegging_sequence = None;
+        self.his_heels_event = None;
         self.show_queue.clear();
         self.show_cursor = 0;
         self.pending_claim = None;
@@ -863,8 +896,14 @@ impl CribbageEngine {
         );
 
         // His Heels: starter is a Jack -> +2 points to dealer immediately!
+        self.his_heels_event = None;
         if starter.rank() == Some(Rank::Jack) {
             let dealer_name = self.seats[self.dealer_index].clone();
+            self.his_heels_event = Some(HisHeelsEvent {
+                dealer: dealer_name.clone(),
+                starter,
+                points: 2,
+            });
             let won = self.award_points(
                 self.dealer_index,
                 2,
@@ -888,6 +927,7 @@ impl CribbageEngine {
         self.pegging_pile.clear();
         self.pegging_history.clear();
         self.pegging_log.clear();
+        self.last_pegging_sequence = None;
         self.passed_go = vec![false; self.seats.len()];
         self.last_played_seat = None;
         self.version += 1;
@@ -917,6 +957,26 @@ impl CribbageEngine {
             }
         }
         None
+    }
+
+    fn snapshot_pegging_residue(&self, winner_idx: usize, points: i32, reasons: Vec<String>) -> Option<LastPeggingSequence> {
+        if self.pegging_pile.is_empty() {
+            return None;
+        }
+        Some(LastPeggingSequence {
+            plays: self
+                .pegging_pile
+                .iter()
+                .map(|(idx, card)| PegPileCard {
+                    seat: self.seats[*idx].clone(),
+                    card: *card,
+                })
+                .collect(),
+            count: self.running_count,
+            winner_seat: self.seats[winner_idx].clone(),
+            points,
+            reasons,
+        })
     }
 
     fn reset_pegging_sequence(&mut self, after_seat: usize) {
@@ -994,7 +1054,9 @@ impl CribbageEngine {
             )));
         }
 
-        // Commit card onto pegging pile.
+        // Commit card onto pegging pile (starting a fresh play naturally clears prior residue).
+        self.last_pegging_sequence = None;
+        self.his_heels_event = None;
         self.hands[seat_idx].remove(pos);
         self.running_count += pip;
         self.pegging_pile.push((seat_idx, card));
@@ -1050,6 +1112,11 @@ impl CribbageEngine {
                     });
                 }
             }
+            self.last_pegging_sequence = self.snapshot_pegging_residue(
+                seat_idx,
+                total_scored_this_turn,
+                all_reasons.clone(),
+            );
             self.pegging_log.push(PegPlayRecord {
                 seat: self.seats[seat_idx].clone(),
                 card,
@@ -1077,6 +1144,11 @@ impl CribbageEngine {
 
         // Exact 31 resets sequence (already scored +2 above).
         if self.running_count == 31 {
+            self.last_pegging_sequence = self.snapshot_pegging_residue(
+                seat_idx,
+                total_scored_this_turn,
+                all_reasons.clone(),
+            );
             self.pegging_log.push(PegPlayRecord {
                 seat: self.seats[seat_idx].clone(),
                 card,
@@ -1168,6 +1240,11 @@ impl CribbageEngine {
                 all_reasons.push("Go +1".into());
                 let count_before_reset = self.running_count;
                 let won = self.award_points(seat_idx, 1, "Go +1");
+                self.last_pegging_sequence = self.snapshot_pegging_residue(
+                    seat_idx,
+                    total_scored_this_turn,
+                    all_reasons.clone(),
+                );
                 self.pegging_log.push(PegPlayRecord {
                     seat: self.seats[seat_idx].clone(),
                     card,
@@ -1267,6 +1344,11 @@ impl CribbageEngine {
             }
             _ => {
                 // Nobody else can play -> last_seat pegs 1 for Go and count resets!
+                self.last_pegging_sequence = self.snapshot_pegging_residue(
+                    last_seat,
+                    1,
+                    vec!["Go +1".into()],
+                );
                 let won = self.award_points(last_seat, 1, "Go +1");
                 if won {
                     self.version += 1;
@@ -1987,6 +2069,8 @@ impl GameEngine for CribbageEngine {
             "running_count": self.running_count,
             "pegging_pile": pegging_pile_view,
             "pegging_log": self.pegging_log,
+            "last_pegging_sequence": self.last_pegging_sequence,
+            "his_heels_event": self.his_heels_event,
             "current_show": current_show_view,
             "scored_shows": self.scored_shows,
             "recent_peg_events": self.recent_peg_events,
@@ -2755,5 +2839,51 @@ mod tests {
         eng3.apply_action("alice".into(), Some(eng3.version()), json!({ "action": "muggins" })).unwrap();
         assert_eq!(eng3.tracks[1].front_peg, 4 + 5);
         assert_eq!(eng3.tracks[0].front_peg, 8);
+    }
+
+    #[test]
+    fn last_pegging_sequence_persists_through_31_reset_and_clears_on_next_lead() {
+        let mut eng = setup_2p_pegging(
+            vec![
+                (Rank::Ten, Suit::Spades),
+                (Rank::Ace, Suit::Hearts),
+                (Rank::Two, Suit::Clubs),
+                (Rank::Three, Suit::Diamonds),
+            ],
+            vec![
+                (Rank::King, Suit::Clubs),
+                (Rank::Queen, Suit::Diamonds),
+                (Rank::Four, Suit::Spades),
+                (Rank::Five, Suit::Hearts),
+            ],
+            (Rank::Nine, Suit::Spades),
+            1, // Bob deals -> Alice leads
+            CribbageRules::default(),
+        );
+        // Alice 10 (10), Bob K (20), Alice A (21), Bob Q (31 -> +2 and reset!)
+        let a_ten = eng.hands[0].iter().find(|c| c.rank() == Some(Rank::Ten)).unwrap().id;
+        let b_k = eng.hands[1].iter().find(|c| c.rank() == Some(Rank::King)).unwrap().id;
+        let a_ace = eng.hands[0].iter().find(|c| c.rank() == Some(Rank::Ace)).unwrap().id;
+        let b_q = eng.hands[1].iter().find(|c| c.rank() == Some(Rank::Queen)).unwrap().id;
+        let a_two = eng.hands[0].iter().find(|c| c.rank() == Some(Rank::Two)).unwrap().id;
+
+        eng.apply_action("alice".into(), Some(eng.version()), json!({ "action": "play_card", "card_id": a_ten })).unwrap();
+        eng.apply_action("bob".into(), Some(eng.version()), json!({ "action": "play_card", "card_id": b_k })).unwrap();
+        eng.apply_action("alice".into(), Some(eng.version()), json!({ "action": "play_card", "card_id": a_ace })).unwrap();
+        eng.apply_action("bob".into(), Some(eng.version()), json!({ "action": "play_card", "card_id": b_q })).unwrap();
+
+        let view = eng.view_for(Some("alice".into()));
+        assert_eq!(view.state["running_count"], 0);
+        assert_eq!(view.state["pegging_pile"].as_array().unwrap().len(), 0);
+        let residue = &view.state["last_pegging_sequence"];
+        assert_eq!(residue["count"], 31);
+        assert_eq!(residue["winner_seat"], "bob");
+        assert_eq!(residue["points"], 2);
+        assert_eq!(residue["plays"].as_array().unwrap().len(), 4);
+
+        // Next lead naturally clears the prior sequence's residue.
+        eng.apply_action("alice".into(), Some(eng.version()), json!({ "action": "play_card", "card_id": a_two })).unwrap();
+        let view2 = eng.view_for(Some("alice".into()));
+        assert!(view2.state["last_pegging_sequence"].is_null());
     }
 }

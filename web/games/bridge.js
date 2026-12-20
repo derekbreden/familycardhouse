@@ -17,6 +17,7 @@ import {
 } from './common.js';
 
 let selectedLevel = 1;
+let lastBridgeDealKey = '';
 
 const STRAINS = [
   ['clubs', '♣', false],
@@ -85,7 +86,11 @@ export function renderBridge(root, view, ctx) {
   const st = view.state || {};
   const me = view.seat || mySeatId;
   const activeSeats = view.active_seats || [];
-  if (ctx.newGame) selectedLevel = 1;
+  const dealKey = `${me}:${st.deal_number || 1}`;
+  if (ctx.newGame || dealKey !== lastBridgeDealKey) {
+    lastBridgeDealKey = dealKey;
+    selectedLevel = 1;
+  }
   const contractObj = st.contract || null;
   const trumpStrain = contractObj?.strain && contractObj.strain !== 'notrump' ? contractObj.strain : null;
   const orderedHand = orderBridgeHand(st.your_hand || st.hand || [], { trumpSuit: view.phase === 'play' ? trumpStrain : null });
@@ -189,7 +194,7 @@ export function renderBridge(root, view, ctx) {
     tbl.append(thead);
     const tbody = document.createElement('tbody');
     const padded = [...Array(dealerIdx).fill(null), ...history];
-    if (!padded.length) {
+    if (!history.length) {
       tbody.innerHTML = '<tr><td colspan="4" class="muted">Opening bid</td></tr>';
     } else {
       for (let i = 0; i < padded.length; i += 4) {
@@ -275,12 +280,20 @@ export function renderBridge(root, view, ctx) {
     centerEl.append(split);
   } else if (view.phase === 'play') {
     if (dummyCols.length) {
-      centerEl.append(renderBridgeDummyColumns(dummyCols, {
+      const dummyWrap = document.createElement('div');
+      dummyWrap.className = 'bridge-dummy-wrap' + (canPlayDummy ? ' is-active-hand' : '');
+      const dLbl = document.createElement('span');
+      dLbl.className = 'bridge-dummy-owner';
+      const ownerName = dummySeat === me ? 'Your hand (Dummy)' : `${seatName(seats, dummySeat)} · Dummy`;
+      dLbl.textContent = canPlayDummy ? `${ownerName} · Play from Dummy` : ownerName;
+      dummyWrap.append(dLbl);
+      dummyWrap.append(renderBridgeDummyColumns(dummyCols, {
         playableIds: playableSet,
         isDeclarerTurn: canPlayDummy,
         selectedIds: choice.selectedIds,
         onCardClick: choice.onCardClick,
       }));
+      centerEl.append(dummyWrap);
     }
 
     const stage = document.createElement('div');
@@ -290,9 +303,8 @@ export function renderBridge(root, view, ctx) {
     field.style.setProperty('--total-slots', '4');
     field.setAttribute('role', 'group');
     field.setAttribute('aria-label', `Trick ${st.trick_number || 1}`);
-    if (!trick.length) {
-      field.innerHTML = `<span class="fch-felt-label">Trick ${st.trick_number || 1}</span>`;
-    } else {
+    const lastTrick = !trick.length && st.last_trick?.plays?.length ? st.last_trick : null;
+    if (trick.length) {
       trick.forEach((play, idx) => {
         const slot = document.createElement('div');
         slot.className = 'pt-spot';
@@ -307,8 +319,32 @@ export function renderBridge(root, view, ctx) {
         slot.append(who);
         field.append(slot);
       });
+    } else if (lastTrick) {
+      // Connected transient residue: completed trick lingers neatly gathered until the next trick leads.
+      field.classList.add('is-residue');
+      lastTrick.plays.forEach((play, idx) => {
+        const slot = document.createElement('div');
+        slot.className = 'pt-spot';
+        applyTrickCascadeSlot(slot, idx);
+        const whoText = play.seat === me ? 'You' : seatName(seats, play.seat);
+        const cardEl = renderCardEl(play.card, { compact: true, winner: play.seat === lastTrick.winner });
+        slot.append(cardEl);
+        const who = document.createElement('span');
+        who.className = 'pt-owner';
+        who.textContent = whoText;
+        who.title = whoText;
+        slot.append(who);
+        field.append(slot);
+      });
+      const note = document.createElement('span');
+      note.className = 'fch-felt-label bridge-residue-note';
+      const wName = lastTrick.winner === me ? 'You' : seatName(seats, lastTrick.winner);
+      note.textContent = `Won by ${wName}`;
+      stage.append(field, note);
+    } else {
+      field.innerHTML = `<span class="fch-felt-label">Trick ${st.trick_number || 1}</span>`;
     }
-    stage.append(field);
+    if (!lastTrick) stage.append(field);
     centerEl.append(stage);
   } else if (view.phase === 'hand_summary' || view.phase === 'game_over') {
     const bd = st.last_breakdown;
@@ -394,13 +430,14 @@ export function renderBridge(root, view, ctx) {
   });
   root.append(table);
 
-  const fanEl = orderedHand.length
+  const iAmExposedDummy = view.phase === 'play' && dummySeat === me && Boolean(st.dummy_exposed);
+  const fanEl = !iAmExposedDummy && orderedHand.length
     ? renderHeldFan(orderedHand, {
         prefs,
         playableIds: canPlayOwn ? playableSet : null,
         selectedIds: choice.selectedIds,
         dimNonPlayable: canPlayOwn || canPlayDummy,
-        onCardClick: canPlayDummy ? null : choice.onCardClick,
+        onCardClick: canPlayOwn ? choice.onCardClick : null,
       })
     : null;
 
@@ -412,11 +449,11 @@ export function renderBridge(root, view, ctx) {
     isTurn: actor === me,
     turnLabel: fromDummy ? 'PLAY DUMMY' : view.phase === 'auction' ? 'YOUR BID' : 'YOUR TURN',
     isDealer: st.dealer === me,
-    statText: `${orderedHand.length} cards`,
+    statText: iAmExposedDummy ? 'Dummy · Partner plays your hand' : `${orderedHand.length} cards`,
     calloutText: myCall?.text || '',
     calloutKind: myCall?.kind || 'brass',
     fanEl,
-    utilityEl: choice.button,
+    utilityEl: iAmExposedDummy ? null : choice.button,
     prefs,
   }));
 }

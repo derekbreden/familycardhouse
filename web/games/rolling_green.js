@@ -17,6 +17,14 @@ let handSortMode = 'bySuit';
 let selectedCardIds = new Set();
 let confirmEndRound = false;
 let lastRoundKey = '';
+let activeWashDrag = null;
+
+const RG_DECK_COLORS = ['#7a1e26', '#183462', '#16523e', '#8a4e18', '#5a235e', '#145866', '#8c3b20', '#38485a'];
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('pointerup', () => { activeWashDrag = null; });
+  window.addEventListener('pointercancel', () => { activeWashDrag = null; });
+}
 
 export function renderRollingGreen(root, view, ctx) {
   const { seats, onlineSeatIds, mySeatId, video, sendAction, prefs, rerender } = ctx;
@@ -99,15 +107,15 @@ export function renderRollingGreen(root, view, ctx) {
     }));
   }
 
-  // Move End Round into Table Menu (with two-tap confirm!)
+  // Move End Round into Table Menu (boolean confirm survives real-time version updates!)
   if (view.phase === 'play' && legal.end_round && ctx.setTableMenuContent) {
     const endBtn = document.createElement('button');
     endBtn.type = 'button';
-    endBtn.className = confirmEndRound === view.version ? 'btn danger menu-row-btn' : 'btn subtle menu-row-btn';
-    endBtn.textContent = confirmEndRound === view.version ? 'Confirm End Round' : 'End Round';
+    endBtn.className = confirmEndRound ? 'btn danger menu-row-btn' : 'btn subtle menu-row-btn';
+    endBtn.textContent = confirmEndRound ? 'Confirm End Round' : 'End Round';
     endBtn.onclick = () => {
-      if (confirmEndRound !== view.version) {
-        confirmEndRound = view.version;
+      if (!confirmEndRound) {
+        confirmEndRound = true;
         rerender();
         return;
       }
@@ -128,32 +136,36 @@ export function renderRollingGreen(root, view, ctx) {
   if (view.phase === 'wash') {
     const arena = document.createElement('div');
     arena.className = 'wash-arena';
-    let lastPt = null;
-    arena.addEventListener('pointerdown', (e) => {
+    const toNorm = (e) => {
       const r = arena.getBoundingClientRect();
-      lastPt = { x: ((e.clientX - r.left) / r.width) * 2 - 1, y: ((e.clientY - r.top) / r.height) * 2 - 1 };
+      return {
+        x: ((e.clientX - r.left) / r.width) * 2 - 1,
+        y: ((e.clientY - r.top) / r.height) * 2 - 1,
+      };
+    };
+    arena.addEventListener('pointerdown', (e) => {
+      activeWashDrag = toNorm(e);
     });
     arena.addEventListener('pointermove', (e) => {
-      if (!lastPt) return;
-      const r = arena.getBoundingClientRect();
-      const nx = ((e.clientX - r.left) / r.width) * 2 - 1;
-      const ny = ((e.clientY - r.top) / r.height) * 2 - 1;
-      const dx = nx - lastPt.x;
-      const dy = ny - lastPt.y;
+      if (!activeWashDrag) return;
+      const pt = toNorm(e);
+      const dx = pt.x - activeWashDrag.x;
+      const dy = pt.y - activeWashDrag.y;
       if (Math.hypot(dx, dy) > 0.06) {
-        sendAction({ action: 'push_wash', x: nx, y: ny, dx, dy, radius: 0.32 });
-        lastPt = { x: nx, y: ny };
+        activeWashDrag = pt;
+        sendAction({ action: 'push_wash', x: pt.x, y: pt.y, dx, dy, radius: 0.32 });
       }
     });
-    arena.addEventListener('pointerup', () => { lastPt = null; });
-    arena.addEventListener('pointercancel', () => { lastPt = null; });
 
-    for (const c of circle.slice(0, 110)) {
+    const sortedCircle = [...circle].sort((a, b) => (a.z_order || 0) - (b.z_order || 0)).slice(-140);
+    for (const c of sortedCircle) {
       const node = document.createElement('div');
       node.className = 'wash-card';
+      const deg = Math.round(((c.angle || 0) * 180) / Math.PI);
       node.style.left = `${((c.x + 1) / 2) * 86 + 5}%`;
       node.style.top = `${((c.y + 1) / 2) * 82 + 6}%`;
-      node.style.transform = `rotate(${Math.round(c.angle || 0)}deg)`;
+      node.style.transform = `rotate(${deg}deg)`;
+      node.style.background = RG_DECK_COLORS[(c.deck_index || 0) % RG_DECK_COLORS.length];
       arena.append(node);
     }
     centerEl.append(arena);

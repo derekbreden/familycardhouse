@@ -35,10 +35,11 @@ export function renderCribbage(root, view, ctx) {
   const orderedSeats = st.seats || seats.map((s) => s.id);
   const handCounts = st.hand_counts || {};
 
-  const phaseKey = `${me}:${st.hand_number || 0}:${view.phase}`;
+  const phaseKey = `${me}:${st.hand_number || 0}:${view.phase}:${st.current_show?.owner || ''}:${st.current_show?.is_crib ? 'c' : 'h'}`;
   if (ctx.newGame || phaseKey !== lastPhaseKey) {
     lastPhaseKey = phaseKey;
     selectedCribIds.clear();
+    claimedPoints = 0;
   }
 
   const tracks = Array.isArray(st.tracks) && st.tracks.length
@@ -111,21 +112,22 @@ export function renderCribbage(root, view, ctx) {
       openTally();
     }
   };
-  board.innerHTML = `
-    <div class="crib-streets-head">
-      <span>START</span><span>30</span><span>60</span><span class="skunk">90 · S</span><span>${target}</span>
-    </div>
-  `;
+  const isShort = target <= 65;
+  board.innerHTML = isShort
+    ? `<div class="crib-streets-head"><span>START</span><span>15</span><span class="skunk">30 · S</span><span>45</span><span>${target}</span></div>`
+    : `<div class="crib-streets-head"><span>START</span><span>30</span><span>60</span><span class="skunk">90 · S</span><span>${target}</span></div>`;
   for (const laneData of tracks) {
-    const rawBack = (laneData.backPeg / target) * 100;
-    const rawFront = (laneData.frontPeg / target) * 100;
-    const bPct = Math.min(93, Math.max(2.2, rawBack));
-    const fPct = Math.min(98, Math.max(bPct + 3.2, rawFront));
+    const rawBack = Math.min(100, Math.max(0, (laneData.backPeg / target) * 100));
+    const rawFront = Math.min(100, Math.max(0, (laneData.frontPeg / target) * 100));
+    const fPct = Math.min(98.5, Math.max(1.5, rawFront));
+    const bPct = laneData.backPeg === laneData.frontPeg
+      ? Math.max(0.8, fPct - 1.4)
+      : Math.min(fPct - 1.2, Math.max(0.8, rawBack));
     const lane = document.createElement('div');
     lane.className = 'crib-lane';
     lane.innerHTML = `
       <span class="crib-lane-name"><span class="crib-peg-dot" style="background:${laneData.color}"></span>${escapeHtml(laneData.label)}</span>
-      <div class="crib-track">
+      <div class="crib-track${isShort ? ' is-short' : ''}">
         <span class="crib-peg back" style="left:${bPct.toFixed(2)}%;background:${laneData.color}"></span>
         <span class="crib-peg front" style="left:${fPct.toFixed(2)}%;background:${laneData.color}"></span>
       </div>
@@ -146,8 +148,29 @@ export function renderCribbage(root, view, ctx) {
     const well = document.createElement('div');
     well.className = 'fch-panel bid-well';
     well.style.textAlign = 'center';
+    const cuts = (st.current_cuts && st.current_cuts.length) ? st.current_cuts : (st.last_cut_result || []);
+    if (cuts.length) {
+      const cutRow = document.createElement('div');
+      cutRow.className = 'fch-row';
+      cutRow.style.justifyContent = 'center';
+      cutRow.style.marginBottom = '10px';
+      for (const rec of cuts) {
+        const slot = document.createElement('div');
+        slot.className = 'fch-trick-slot';
+        slot.append(renderCardEl(rec.card, { compact: true }));
+        const who = document.createElement('span');
+        who.className = 'fch-felt-label';
+        who.textContent = rec.seat === me ? 'You' : seatName(seats, rec.seat);
+        slot.append(who);
+        cutRow.append(slot);
+      }
+      well.append(cutRow);
+    }
     if (myTurn) {
-      well.innerHTML = '<h3 style="margin-bottom:10px">Cut for First Deal</h3>';
+      const h = document.createElement('h3');
+      h.style.marginBottom = '10px';
+      h.textContent = 'Cut for First Deal';
+      well.append(h);
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'btn primary';
@@ -155,7 +178,10 @@ export function renderCribbage(root, view, ctx) {
       b.onclick = () => sendAction({ action: 'cut_for_dealer' });
       well.append(b);
     } else {
-      well.innerHTML = '<span class="muted">Waiting for dealer cut</span>';
+      const m = document.createElement('span');
+      m.className = 'muted';
+      m.textContent = 'Waiting for dealer cut';
+      well.append(m);
     }
     centerEl.append(well);
   } else if (view.phase === 'discard_to_crib') {
@@ -214,23 +240,39 @@ export function renderCribbage(root, view, ctx) {
     stockSlot.append(stack);
     const sLbl = document.createElement('span');
     sLbl.className = 'fch-felt-label';
-    sLbl.textContent = st.starter ? 'Starter' : 'Stock';
+    sLbl.textContent = st.his_heels_event
+      ? `His Heels +${st.his_heels_event.points} (${st.his_heels_event.dealer === me ? 'You' : seatName(seats, st.his_heels_event.dealer)})`
+      : (st.starter ? 'Starter' : 'Stock');
     stockSlot.append(sLbl);
     pegRow.append(stockSlot);
 
-    // Owner-offset played pegging stream (ZERO gold glows!)
+    // Owner-offset played pegging stream (shows connected last-sequence residue after 31 / Go until next lead!)
     const stream = document.createElement('div');
     stream.className = 'crib-peg-stream';
     const pile = st.pegging_pile || [];
-    if (!pile.length) {
-      stream.innerHTML = '<span class="muted">Lead any card</span>';
-    } else {
+    const residue = !pile.length && st.last_pegging_sequence?.plays?.length ? st.last_pegging_sequence : null;
+    if (pile.length) {
       for (const item of pile) {
         const wrap = document.createElement('div');
         wrap.className = 'peg-card-wrap ' + (item.seat === me ? 'mine' : 'opp');
         wrap.append(renderCardEl(item.card, { compact: true }));
         stream.append(wrap);
       }
+    } else if (residue) {
+      stream.classList.add('is-residue');
+      for (const item of residue.plays) {
+        const wrap = document.createElement('div');
+        wrap.className = 'peg-card-wrap ' + (item.seat === me ? 'mine' : 'opp');
+        wrap.append(renderCardEl(item.card, { compact: true }));
+        stream.append(wrap);
+      }
+      const note = document.createElement('span');
+      note.className = 'crib-residue-note';
+      const who = residue.winner_seat === me ? 'You' : seatName(seats, residue.winner_seat);
+      note.textContent = `${who} · ${(residue.reasons || []).join(', ') || `Count ${residue.count}`}`;
+      stream.append(note);
+    } else {
+      stream.innerHTML = '<span class="muted">Lead any card</span>';
     }
     pegRow.append(stream);
 
@@ -330,9 +372,22 @@ export function renderCribbage(root, view, ctx) {
       stage.append(adv);
     }
     centerEl.append(stage);
-  } else if (view.phase === 'hand_summary' || view.phase === 'game_over') {
+  } else if (view.phase === 'hand_summary' || view.phase === 'game_over' || view.phase === 'finished') {
     const feltSummary = document.createElement('div');
     feltSummary.className = 'crib-felt-summary';
+    if (view.finished && st.winner_team) {
+      const winTrack = (st.tracks || []).find((t) => t.team_id === st.winner_team);
+      const winNames = winTrack
+        ? (winTrack.members || []).map((sid) => cleanSeatLabel(seats, sid, me)).join(' & ')
+        : st.winner_team;
+      const skunkLabel = st.skunk_status === 'double_skunk'
+        ? ' · Double Skunk'
+        : (st.skunk_status === 'skunk' ? ' · Skunk' : '');
+      const banner = document.createElement('div');
+      banner.className = 'crib-felt-row';
+      banner.innerHTML = `<div class="crib-felt-row-head"><span>${escapeHtml(winNames)} won${escapeHtml(skunkLabel)}</span><strong>${target}</strong></div>`;
+      feltSummary.append(banner);
+    }
     for (const sc of st.scored_shows || []) {
       const row = document.createElement('div');
       row.className = 'crib-felt-row';

@@ -139,10 +139,22 @@ pub struct WashCard {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CircleCardView {
     pub id: CardId,
+    #[serde(default)]
+    pub deck_index: u8,
     pub x: f32,
     pub y: f32,
     pub angle: f32,
     pub z_order: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct WashPushResidue {
+    pub seat_id: SeatId,
+    pub x: f32,
+    pub y: f32,
+    pub dx: f32,
+    pub dy: f32,
+    pub seq: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -239,6 +251,8 @@ pub struct RollingGreenEngine {
     last_round_summary: Option<RoundScoreSummary>,
     #[serde(default)]
     round_history: Vec<RoundScoreSummary>,
+    #[serde(default)]
+    last_wash_push: Option<WashPushResidue>,
     last_event: String,
 }
 
@@ -288,6 +302,7 @@ impl RollingGreenEngine {
             discard_pile: Vec::new(),
             last_round_summary: None,
             round_history: Vec::new(),
+            last_wash_push: None,
             last_event: format!(
                 "Round 1 wash ready — {} face-down cards in the green circle.",
                 rules.total_cards()
@@ -437,10 +452,18 @@ impl RollingGreenEngine {
             self.wash_energy = self.wash_energy.saturating_add(energy_gain);
         }
         self.players[seat_idx].wash_pushes = self.players[seat_idx].wash_pushes.saturating_add(1);
+        self.last_wash_push = Some(WashPushResidue {
+            seat_id: self.seats[seat_idx].clone(),
+            x,
+            y,
+            dx,
+            dy,
+            seq: self.version + 1,
+        });
 
         Ok(format!(
-            "{} washed {moved_cards} card(s) across the green circle (wash energy: {}/{})",
-            self.seats[seat_idx], self.wash_energy, self.rules.wash_energy_target
+            "{} washed {moved_cards} cards across the green circle",
+            self.seats[seat_idx]
         ))
     }
 
@@ -488,6 +511,7 @@ impl RollingGreenEngine {
 
         // Deal by descending z_order (cards most recently brought to top of the washed pile).
         self.circle.sort_by_key(|wc| wc.z_order);
+        self.last_wash_push = None;
         for _ in 0..self.rules.hand_size {
             for player in &mut self.players {
                 let wc = self.circle.pop().expect("validated sufficient cards");
@@ -1096,12 +1120,13 @@ impl GameEngine for RollingGreenEngine {
             self.seats.clone()
         };
 
-        // Face-down circle cards expose ONLY (id, x, y, angle, z_order) — ZERO faces!
+        // Face-down circle cards expose ONLY (id, deck_index, x, y, angle, z_order) — ZERO faces!
         let circle_view: Vec<CircleCardView> = self
             .circle
             .iter()
             .map(|wc| CircleCardView {
                 id: wc.card.id,
+                deck_index: wc.card.deck_index,
                 x: wc.x,
                 y: wc.y,
                 angle: wc.angle,
@@ -1186,6 +1211,7 @@ impl GameEngine for RollingGreenEngine {
             "discard_top": self.discard_pile.last().copied(),
             "last_round_summary": self.last_round_summary,
             "round_history": self.round_history,
+            "last_wash_push": self.last_wash_push,
             "last_event": self.last_event,
         });
 
@@ -1386,10 +1412,10 @@ mod tests {
                 let obj = item.as_object().unwrap();
                 let keys: HashSet<&str> = obj.keys().map(|k| k.as_str()).collect();
                 let expected_keys: HashSet<&str> =
-                    ["id", "x", "y", "angle", "z_order"].into_iter().collect();
+                    ["id", "deck_index", "x", "y", "angle", "z_order"].into_iter().collect();
                 assert_eq!(
                     keys, expected_keys,
-                    "circle card view must contain ONLY (id, x, y, angle, z_order)"
+                    "circle card view must contain ONLY (id, deck_index, x, y, angle, z_order)"
                 );
             }
 

@@ -91,7 +91,7 @@ fn answer(request: Request) -> Result<Value, String> {
             Request::Words { max_len } => {
                 let words: Vec<_> = fch_games::tiles::dictionary()
                     .iter()
-                    .filter(|w| w.len() <= max_len)
+                    .filter(|w| w.len() <= max_len && fch_games::tiles::is_family_safe_bot_word(w))
                     .collect();
                 return Ok(json!(words));
             }
