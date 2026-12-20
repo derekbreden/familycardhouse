@@ -52,6 +52,14 @@
                     android:scheme="https"
                     android:host="familycardhouse.com"
                     android:pathPrefix="/h/" />
+                <data
+                    android:scheme="https"
+                    android:host="*.familycardhouse.com"
+                    android:pathPrefix="/join" />
+                <data
+                    android:scheme="https"
+                    android:host="*.familycardhouse.com"
+                    android:pathPrefix="/h/" />
             </intent-filter>
 
             <!-- Custom scheme fallback (`familycardhouse://join?...`) -->

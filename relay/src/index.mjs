@@ -1483,6 +1483,87 @@ export default {
       return new Response(null, { status: 204, headers: CORS_HEADERS });
     }
 
+    // Universal Links (iOS) & App Links (Android) across relay.familycardhouse.com and *.familycardhouse.com
+    if (url.pathname === "/.well-known/apple-app-site-association") {
+      return jsonResponse({
+        applinks: {
+          apps: [],
+          details: [
+            {
+              appIDs: ["T5WDQ2QJCS.com.familycardhouse.ios"],
+              components: [
+                { "/": "/join/*" },
+                { "/": "/h/*" },
+              ],
+            },
+          ],
+        },
+      });
+    }
+
+    if (url.pathname === "/.well-known/assetlinks.json") {
+      return jsonResponse([
+        {
+          relation: ["delegate_permission/common.handle_all_urls"],
+          target: {
+            namespace: "android_app",
+            package_name: "com.familycardhouse.android",
+            sha256_cert_fingerprints: [
+              "D1:98:B3:45:EF:9B:32:91:76:85:76:09:B8:00:1F:D4:B5:DB:5C:03:3D:0B:81:82:C0:2A:9A:36:B3:28:02:7D",
+            ],
+          },
+        },
+      ]);
+    }
+
+    // Wildcard house subdomain routing: https://<house-label>.familycardhouse.com/...
+    // Provides per-house browser origin isolation (localStorage, camera/mic permissions)
+    // and clean human invite links while preserving all /v1/* relay API routes.
+    const hostLower = url.hostname.toLowerCase();
+    const subMatch = hostLower.match(/^([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)\.familycardhouse\.com$/);
+    const RESERVED_SUBS = new Set(["www", "relay", "api", "status", "mail", "docs", "cdn"]);
+    if (subMatch && !RESERVED_SUBS.has(subMatch[1]) && !url.pathname.startsWith("/v1/")) {
+      const rawLabel = subMatch[1];
+      const normalizedHouseId = rawLabel.startsWith("fch-")
+        ? `fch_${rawLabel.slice(4)}`
+        : rawLabel;
+      if (HOUSE_ID_RE.test(normalizedHouseId)) {
+        const roomId = env.RELAY_ROOM.idFromName(normalizedHouseId);
+        const stub = env.RELAY_ROOM.get(roomId);
+        if (url.pathname === "/status" || url.pathname === "/api/status") {
+          const rewritten = new URL(request.url);
+          rewritten.pathname = `/v1/status/${normalizedHouseId}`;
+          return stub.fetch(new Request(rewritten.toString(), request));
+        }
+        if (url.pathname === "/ws") {
+          const upgrade = request.headers.get("Upgrade");
+          if (!upgrade || upgrade.toLowerCase() !== "websocket") {
+            return jsonResponse({ ok: false, error: "upgrade_required" }, 426);
+          }
+          const rewritten = new URL(request.url);
+          rewritten.pathname = `/v1/client/${normalizedHouseId}`;
+          return stub.fetch(new Request(rewritten.toString(), request));
+        }
+        if (url.pathname === "/" || url.pathname.startsWith("/join/")) {
+          // Preview-crawler safe landing page: GET never seats a player or touches host state.
+          const statusRes = await stub.fetch(
+            new Request(`https://${hostLower}/v1/status/${normalizedHouseId}`),
+          );
+          const statusData = await statusRes.json().catch(() => ({ online: false }));
+          const online = Boolean(statusData.online);
+          const safeHost = hostLower.replace(/[^a-z0-9.-]/g, "");
+          const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Family Card House · Invitation</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0d493f;color:#f7f0e2;font:16px/1.5 -apple-system,BlinkMacSystemFont,sans-serif;padding:24px}.card{max-width:440px;width:100%;background:#f8f2e4;color:#102a24;border-radius:18px;padding:26px;border:2px solid #c99d4e;box-shadow:0 16px 40px #0005}h1{font:700 24px/1.2 Georgia,serif;margin:0 0 10px}p{margin:0 0 14px;color:#384b45}.pill{display:inline-block;padding:4px 10px;border-radius:999px;font-size:13px;font-weight:700;background:${online ? "#daf5e6;color:#12603b" : "#f5e8cc;color:#6e4b12"};margin-bottom:14px}a.btn{display:inline-block;padding:11px 18px;border-radius:10px;background:#0d493f;color:#f8f2e4;text-decoration:none;font-weight:700}</style></head><body><main class="card"><span class="pill">${online ? "House is open right now" : "Host laptop is currently offline"}</span><h1>Family Card House</h1><p>You’ve been invited to <strong>${safeHost}</strong>. No account is needed — guests play free in the browser or with the free iPhone or Android app.</p><p>${online ? "Open this invite in the Family Card House app or wait a moment as your host’s table connects." : "Ask your host to open Family Card House on their laptop, then refresh this link."}</p><a class="btn" href="https://familycardhouse.com/">About Family Card House</a></main></body></html>`;
+          return new Response(html, {
+            status: 200,
+            headers: {
+              "Content-Type": "text/html; charset=utf-8",
+              "Cache-Control": "no-store",
+            },
+          });
+        }
+      }
+    }
+
     if (url.pathname === "/v1/health") {
       if (request.method !== "GET" && request.method !== "HEAD") {
         return jsonResponse({ ok: false, error: "method_not_allowed" }, 405);

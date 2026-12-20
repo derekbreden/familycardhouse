@@ -5,6 +5,7 @@
 	<key>com.apple.developer.associated-domains</key>
 	<array>
 		<string>applinks:familycardhouse.com</string>
+		<string>applinks:*.familycardhouse.com</string>
 	</array>
 </dict>
 </plist>

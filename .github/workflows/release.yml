@@ -757,7 +757,21 @@ jobs:
 
       - name: Build Android release APK and AAB
         working-directory: mobile/android/android
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
+          set -euo pipefail
+          KS_FILE=""
+          if [ -n "${ANDROID_KEYSTORE_BASE64}" ]; then
+            KS_FILE="${RUNNER_TEMP}/fch-upload.p12"
+            printf '%s' "${ANDROID_KEYSTORE_BASE64}" | base64 --decode > "$KS_FILE"
+            chmod 600 "$KS_FILE"
+            export FCH_KEYSTORE_PATH="$KS_FILE"
+          fi
+          trap 'rm -f "$KS_FILE"' EXIT
           gradle assembleRelease bundleRelease --no-daemon
 
       - name: Collect Android artifacts
