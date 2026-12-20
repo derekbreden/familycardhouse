@@ -30,6 +30,7 @@ When a reader stops, gets confused, or leaves, record **the earliest unresolved 
 - **What we observe:**
   - The player turns their head to answer a relative and looks back.
   - Can they tell at a glance what cards they hold (corner indices, game-authentic sort order), whose turn or bid it is (one unmistakable traveling beacon landing identically on their own chair and peers), what just changed state on the table, and what their next click or swipe will do?
+  - Does **living table persistence** hold the just-finished beat (a completed trick, who kept/drew how many cards, a `31`/`Go`, a newly placed word and lookup) connected on the table long enough to catch after glancing away or finishing a remark, before naturally giving way as the next play moves on — without turning into a permanent stat overlay?
   - If they miss an animation or tap once and pause, does it cost them nothing?
 
 ### 4. Multi-Generation Input Check (Personas 1, 2, 3, 4 on the same hand)
