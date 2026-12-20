@@ -1,0 +1,4 @@
+module FCHEngineFFI {
+    header "fch_mobile_ffi.h"
+    export *
+}

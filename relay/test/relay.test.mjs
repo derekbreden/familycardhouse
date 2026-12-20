@@ -9,6 +9,8 @@ import worker, {
   KIND_CLOSE,
   KIND_PING,
   KIND_PONG,
+  KIND_HTTP_REQ,
+  KIND_HTTP_RES,
   CLOSE_REVOKED,
   CLOSE_LAPTOP_OFFLINE,
   encodeRelayFrame,
@@ -529,11 +531,21 @@ test("RelayRoom: binary multiplexing, PING/PONG, 4001 kick, 1 MiB limit, and hib
   assert.equal(close2.cid, open2.cid);
   assert.equal(close2.kind, KIND_CLOSE);
 
-  // Text client frame -> 1003 + CLOSE to host
-  c3.send("not binary");
-  assert.equal(c3.readyState, 3);
-  assert.equal(c3.closeEvent.code, 1003);
-  const close3 = decodeRelayFrame(host.messages[7]);
+  // Text client frame -> accepted, UTF-8 encoded in KIND_DATA to host, and replies delivered as text
+  c3.send('{"type":"ping","ts":99}');
+  assert.equal(c3.readyState, 1);
+  const d3 = decodeRelayFrame(host.messages[7]);
+  assert.equal(d3.cid, open3.cid);
+  assert.equal(d3.kind, KIND_DATA);
+  assert.equal(new TextDecoder().decode(d3.payload), '{"type":"ping","ts":99}');
+
+  host.send(encodeRelayFrame(open3.cid, KIND_DATA, textEncoder.encode('{"type":"pong","ts":99}')));
+  assert.equal(typeof c3.messages[0], "string");
+  assert.equal(c3.messages[0], '{"type":"pong","ts":99}');
+
+  // Clean client close notifies host with KIND_CLOSE
+  c3.close(1000, "done");
+  const close3 = decodeRelayFrame(host.messages[8]);
   assert.equal(close3.cid, open3.cid);
   assert.equal(close3.kind, KIND_CLOSE);
 });
@@ -1732,4 +1744,305 @@ test("Wildcard house subdomain routes doorway cleanly without external pricing l
   assert.equal(clientRes.webSocket.readyState, 1);
 
   host.close(1000, "done");
+});
+
+test("RelayRoom: subdomain /ws forwards path+query in KIND_OPEN and delivers UTF-8 text frames cleanly", async () => {
+  const harness = createHarness();
+  const { env } = harness;
+  const subHost = "fch-0123456789abcdef01234567.familycardhouse.com";
+
+  const host = (
+    await worker.fetch(
+      wsRequest(`/v1/host/${VALID_HOUSE_ID}`, {
+        Authorization: "Bearer ws_text_secret",
+        "X-FCH-HTTP-Tunnel": "1",
+      }),
+      env,
+    )
+  ).webSocket;
+
+  const clientRes = await worker.fetch(
+    new Request(`https://${subHost}/ws?token=seat_tok_abc123`, {
+      headers: { Upgrade: "websocket" },
+    }),
+    env,
+  );
+  assert.equal(clientRes.status, 101);
+  const client = clientRes.webSocket;
+  assert.equal(client.readyState, 1);
+
+  // Host receives KIND_OPEN with exact `/ws?token=seat_tok_abc123` UTF-8 payload
+  const openFrame = decodeRelayFrame(host.messages[0]);
+  assert.equal(openFrame.kind, KIND_OPEN);
+  assert.equal(new TextDecoder().decode(openFrame.payload), "/ws?token=seat_tok_abc123");
+
+  // Host pushes initial HouseState BEFORE client ever sends a message -> arrives as UTF-8 text!
+  const houseStateJson = JSON.stringify({ type: "house_state", house_name: "Sunday Table" });
+  host.send(encodeRelayFrame(openFrame.cid, KIND_DATA, textEncoder.encode(houseStateJson)));
+  assert.equal(typeof client.messages[0], "string");
+  assert.equal(client.messages[0], houseStateJson);
+
+  // Hibernation preserves text mode across eviction
+  harness.simulateRelayHibernation(VALID_HOUSE_ID);
+
+  // Client sends text GameAction -> host receives UTF-8 KIND_DATA
+  const moveJson = JSON.stringify({ type: "game_action", action: { play: "AS" } });
+  client.send(moveJson);
+  const dataFrame = decodeRelayFrame(host.messages[1]);
+  assert.equal(dataFrame.cid, openFrame.cid);
+  assert.equal(dataFrame.kind, KIND_DATA);
+  assert.equal(new TextDecoder().decode(dataFrame.payload), moveJson);
+
+  // Host replies after hibernation -> client still receives UTF-8 text frame
+  const viewJson = JSON.stringify({ type: "game_view", kind: "pitch" });
+  host.send(encodeRelayFrame(openFrame.cid, KIND_DATA, textEncoder.encode(viewJson)));
+  assert.equal(typeof client.messages[1], "string");
+  assert.equal(client.messages[1], viewJson);
+
+  host.close(1000, "done");
+});
+
+test("RelayRoom: KIND_HTTP_REQ/RES tunnels guest REST + rich /status + web assets and blocks admin routes", async () => {
+  const { env, relayRooms } = createHarness();
+  const subHost = "fch-0123456789abcdef01234567.familycardhouse.com";
+
+  // Offline: /api/join -> 503 laptop_offline, /status -> 200 { online: false }
+  const offlineJoin = await worker.fetch(
+    new Request(`https://${subHost}/api/join`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ code: "inv1", guest_name: "May" }),
+    }),
+    env,
+  );
+  assert.equal(offlineJoin.status, 503);
+  assert.equal((await offlineJoin.json()).error, "laptop_offline");
+
+  // Host connects advertising HTTP tunnel support
+  const host = (
+    await worker.fetch(
+      wsRequest(`/v1/host/${VALID_HOUSE_ID}`, {
+        Authorization: "Bearer tunnel_secret",
+        "X-FCH-HTTP-Tunnel": "1",
+      }),
+      env,
+    )
+  ).webSocket;
+
+  const seenTunnelReqs = [];
+  host.addEventListener("message", ({ data }) => {
+    const frame = decodeRelayFrame(data);
+    if (!frame || frame.kind !== KIND_HTTP_REQ) return;
+    const req = JSON.parse(new TextDecoder().decode(frame.payload));
+    seenTunnelReqs.push(req);
+
+    let reply;
+    if (req.method === "GET" && req.path === "/status") {
+      reply = {
+        status: 200,
+        headers: { "content-type": "application/json; charset=utf-8" },
+        body: JSON.stringify({
+          ok: true,
+          online: true,
+          house_name: "Sunday Table",
+          active_game: "pitch",
+          seated_names: ["Grandpa", "May", "Frank"],
+          seats: 3,
+        }),
+      };
+    } else if (req.method === "GET" && req.path === "/api/invite-info?code=sun2026") {
+      reply = {
+        status: 200,
+        headers: { "content-type": "application/json; charset=utf-8" },
+        body: JSON.stringify({
+          house_name: "Sunday Table",
+          usable: true,
+          require_host_admission: false,
+        }),
+      };
+    } else if (req.method === "POST" && req.path === "/api/join") {
+      const parsed = JSON.parse(req.body);
+      reply = {
+        status: 200,
+        headers: { "content-type": "application/json; charset=utf-8" },
+        body: JSON.stringify({
+          outcome: "seated",
+          seat: { id: "seat_may", name: parsed.guest_name, session_token: "tok_may_1" },
+        }),
+      };
+    } else if (req.method === "GET" && req.path === "/api/admission?id=adm_1&claim=cl_1") {
+      reply = {
+        status: 200,
+        headers: { "content-type": "application/json; charset=utf-8" },
+        body: JSON.stringify({ status: "admitted", session_token: "tok_adm_1" }),
+      };
+    } else if (req.method === "GET" && req.path === "/api/house") {
+      reply = {
+        status: req.headers.authorization === "Bearer tok_may_1" ? 200 : 401,
+        headers: { "content-type": "application/json; charset=utf-8" },
+        body: JSON.stringify({ house_name: "Sunday Table", your_seat_id: "seat_may" }),
+      };
+    } else if (req.method === "POST" && req.path === "/api/game/start") {
+      reply = {
+        status: 200,
+        headers: { "content-type": "application/json; charset=utf-8" },
+        body: JSON.stringify({ view: { kind: "pitch", version: 1 } }),
+      };
+    } else if (req.method === "POST" && req.path === "/api/game/action") {
+      reply = {
+        status: 200,
+        headers: { "content-type": "application/json; charset=utf-8" },
+        body: JSON.stringify({ view: { kind: "pitch", version: 2 } }),
+      };
+    } else if (req.method === "GET" && req.path === "/join/sun2026") {
+      reply = {
+        status: 200,
+        headers: { "content-type": "text/html; charset=utf-8" },
+        body: "<!doctype html><html><body>Live Host Web UI</body></html>",
+      };
+    } else if (req.method === "GET" && req.path === "/app.js") {
+      reply = {
+        status: 200,
+        headers: { "content-type": "text/javascript; charset=utf-8" },
+        body: "console.log('fch');",
+      };
+    } else {
+      reply = { status: 404, body: JSON.stringify({ error: "not_found" }) };
+    }
+
+    host.send(
+      encodeRelayFrame(frame.cid, KIND_HTTP_RES, textEncoder.encode(JSON.stringify(reply))),
+    );
+  });
+
+  // 1. Rich live /status & /api/status
+  const statusRes = await worker.fetch(new Request(`https://${subHost}/status`), env);
+  assert.equal(statusRes.status, 200);
+  const statusData = await statusRes.json();
+  assert.equal(statusData.online, true);
+  assert.equal(statusData.house_name, "Sunday Table");
+  assert.equal(statusData.active_game, "pitch");
+  assert.deepEqual(statusData.seated_names, ["Grandpa", "May", "Frank"]);
+
+  // 2. Invite info, join, admission, house, start, action
+  const infoRes = await worker.fetch(
+    new Request(`https://${subHost}/api/invite-info?code=sun2026`),
+    env,
+  );
+  assert.equal(infoRes.status, 200);
+  assert.equal((await infoRes.json()).usable, true);
+
+  const joinRes = await worker.fetch(
+    new Request(`https://${subHost}/api/join`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Desktop-Token": "should-never-forward",
+      },
+      body: JSON.stringify({ code: "sun2026", guest_name: "May" }),
+    }),
+    env,
+  );
+  assert.equal(joinRes.status, 200);
+  const joinData = await joinRes.json();
+  assert.equal(joinData.outcome, "seated");
+  assert.equal(joinData.seat.session_token, "tok_may_1");
+  // Verify disallowed header was stripped before reaching host
+  const joinSeen = seenTunnelReqs.find((r) => r.path === "/api/join");
+  assert.equal(joinSeen.headers["x-desktop-token"], undefined);
+
+  const admRes = await worker.fetch(
+    new Request(`https://${subHost}/api/admission?id=adm_1&claim=cl_1`),
+    env,
+  );
+  assert.equal(admRes.status, 200);
+  assert.equal((await admRes.json()).status, "admitted");
+
+  const houseRes = await worker.fetch(
+    new Request(`https://${subHost}/api/house`, {
+      headers: { Authorization: "Bearer tok_may_1" },
+    }),
+    env,
+  );
+  assert.equal(houseRes.status, 200);
+  assert.equal((await houseRes.json()).your_seat_id, "seat_may");
+
+  const startRes = await worker.fetch(
+    new Request(`https://${subHost}/api/game/start`, {
+      method: "POST",
+      headers: { Authorization: "Bearer tok_may_1", "Content-Type": "application/json" },
+      body: JSON.stringify({ game: "pitch" }),
+    }),
+    env,
+  );
+  assert.equal(startRes.status, 200);
+  assert.equal((await startRes.json()).view.version, 1);
+
+  const actRes = await worker.fetch(
+    new Request(`https://${subHost}/api/game/action`, {
+      method: "POST",
+      headers: { Authorization: "Bearer tok_may_1", "Content-Type": "application/json" },
+      body: JSON.stringify({ action: { bid: 4 } }),
+    }),
+    env,
+  );
+  assert.equal(actRes.status, 200);
+  assert.equal((await actRes.json()).view.version, 2);
+
+  // 3. Browser doorway & static JS tunneled when host advertises HTTP tunnel
+  const doorRes = await worker.fetch(new Request(`https://${subHost}/join/sun2026`), env);
+  assert.equal(doorRes.status, 200);
+  assert.ok((await doorRes.text()).includes("Live Host Web UI"));
+
+  const jsRes = await worker.fetch(new Request(`https://${subHost}/app.js`), env);
+  assert.equal(jsRes.status, 200);
+  assert.match(jsRes.headers.get("Content-Type") || "", /javascript/i);
+  assert.equal(await jsRes.text(), "console.log('fch');");
+
+  // 4. Forbidden admin / bootstrap routes rejected at edge (never reach host!)
+  const countBeforeBlocked = seenTunnelReqs.length;
+  for (const forbiddenPath of ["/api/bootstrap", "/api/admin/export", "/api/admin/invite"]) {
+    const res = await worker.fetch(new Request(`https://${subHost}${forbiddenPath}`), env);
+    assert.equal(res.status, 404, `expected 404 for ${forbiddenPath}`);
+  }
+  assert.equal(seenTunnelReqs.length, countBeforeBlocked);
+
+  // Wrong HTTP method -> 405
+  const wrongMethod = await worker.fetch(new Request(`https://${subHost}/api/join`), env);
+  assert.equal(wrongMethod.status, 405);
+
+  // 5. Verify RelayRoom still uses zero SQLite storage
+  assert.equal(relayRooms.get(VALID_HOUSE_ID).state.storage.sql.execCount, 0);
+
+  host.close(1000, "done");
+});
+
+test("RelayRoom: pending tunneled HTTP request fails immediately with 503 if host disconnects", async () => {
+  const { env } = createHarness();
+  const subHost = "fch-0123456789abcdef01234567.familycardhouse.com";
+
+  const host = (
+    await worker.fetch(
+      wsRequest(`/v1/host/${VALID_HOUSE_ID}`, {
+        Authorization: "Bearer disconnect_secret",
+        "X-FCH-HTTP-Tunnel": "1",
+      }),
+      env,
+    )
+  ).webSocket;
+
+  // Host does NOT answer KIND_HTTP_REQ; instead disconnects right after receiving it
+  host.addEventListener("message", ({ data }) => {
+    const frame = decodeRelayFrame(data);
+    if (frame && frame.kind === KIND_HTTP_REQ) {
+      host.close(1001, "going_away");
+    }
+  });
+
+  const res = await worker.fetch(
+    new Request(`https://${subHost}/api/invite-info?code=abc`),
+    env,
+  );
+  assert.equal(res.status, 503);
+  assert.equal((await res.json()).error, "laptop_offline");
 });

@@ -48,8 +48,8 @@ public struct HouseOrigin: Codable, Equatable, Hashable, Sendable {
         return "\(scheme)://\(formattedHost):\(port)"
     }
 
-    /// Deterministic RFC 4122 v5 UUID so each visited house gets its own persistent
-    /// `WKWebsiteDataStore(forIdentifier:)` (keeping seat cookies & caches isolated per house).
+    /// Deterministic RFC 4122 v5 UUID so each visited house gets its own isolated
+    /// local storage identifier (keeping seat tokens and per-house caches separate).
     public func persistentDataStoreIdentifier(housePath: String = "") -> UUID {
         let normalizedPath = housePath
             .trimmingCharacters(in: .whitespacesAndNewlines)

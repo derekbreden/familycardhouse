@@ -4,43 +4,42 @@ import FCHMobileCore
 
 @MainActor
 final class FCHMobileTests: XCTestCase {
-    func testSessionModelHandlesUniversalInviteLink() {
+    func testSessionModelParsesIncomingUniversalInviteLinkIntoNativeDoorway() {
         let suiteName = "com.familycardhouse.app.tests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         let model = HouseSessionModel(
             prefsStore: PersonalPrefsStore(defaults: defaults),
-            bookmarkStore: HouseBookmarkStore(defaults: defaults)
+            bookmarkStore: HouseBookmarkStore(defaults: defaults),
+            liveClient: LiveHouseClient(tokenStore: InMemoryTokenStore())
         )
         let url = URL(string: "https://familycardhouse.com/join/sunday_pitch_1#seat=north")!
         model.handleIncomingURL(url)
 
         XCTAssertNil(model.inviteErrorMessage)
-        XCTAssertEqual(model.savedHouses.count, 1)
-        XCTAssertEqual(model.activeBookmark?.origin.displayString, "https://familycardhouse.com")
-        XCTAssertEqual(model.activeBookmark?.seatFragment, "seat=north")
-        XCTAssertNotNil(model.webController)
+        XCTAssertEqual(model.navigationPath.last, .joinTable)
+        XCTAssertEqual(model.doorway?.invite.inviteCode, "sunday_pitch_1")
+        XCTAssertEqual(model.doorway?.invite.seatFragment, "seat=north")
     }
 
-    func testSessionModelOpensLiveDemoHouse() {
-        let suiteName = "com.familycardhouse.app.tests.demo.\(UUID().uuidString)"
+    func testSessionModelStartsAndSwitchesAllSixSoloGamesNatively() {
+        let suiteName = "com.familycardhouse.app.tests.solo.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
-        let model = HouseSessionModel(
-            prefsStore: PersonalPrefsStore(defaults: defaults),
-            bookmarkStore: HouseBookmarkStore(defaults: defaults)
-        )
-        model.openDemoHouse()
+        let model = HouseSessionModel.snapshotFixture()
+        for kind in GameKind.allCases {
+            model.startSoloGame(kind, seed: 42)
+            XCTAssertEqual(model.navigationPath.last, .table)
+            guard case .solo(let solo) = model.activeTable else {
+                XCTFail("Expected solo session for \(kind)")
+                continue
+            }
+            XCTAssertEqual(solo.kind, kind)
+        }
 
-        XCTAssertNil(model.inviteErrorMessage)
-        XCTAssertEqual(model.activeBookmark?.name, "Live Demo House")
-        XCTAssertEqual(model.activeBookmark?.origin.displayString, "https://demo.familycardhouse.com")
-        XCTAssertNotNil(model.webController)
-
-        model.leaveCurrentHouse()
-        XCTAssertNil(model.activeBookmark)
-        XCTAssertNil(model.webController)
+        model.leaveActiveTable()
+        XCTAssertNil(model.activeTable)
     }
 }

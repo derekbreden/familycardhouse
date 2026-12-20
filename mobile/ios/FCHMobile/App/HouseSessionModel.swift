@@ -8,6 +8,8 @@ import AVFoundation
 import UIKit
 #endif
 
+// MARK: - Live House Presence & Doorway State
+
 enum HouseLiveStatus: Equatable, Sendable {
     case checking
     case online
@@ -16,15 +18,103 @@ enum HouseLiveStatus: Equatable, Sendable {
 
 struct HouseLivePresence: Equatable, Sendable {
     var status: HouseLiveStatus
-    var activeGame: String? = nil
+    var houseName: String? = nil
+    var activeGame: GameKind? = nil
     var seatedNames: [String] = []
 }
+
+enum AppRoute: Hashable {
+    case gameShelf
+    case joinTable
+    case table
+}
+
+/// Native live house doorway flow (replaces legacy WebView doorway).
+struct DoorwayContext: Equatable, Identifiable {
+    enum Stage: Equatable {
+        case loadingInfo
+        case readyToEnter(houseName: String, requiresHostAdmission: Bool)
+        case submitting
+        case waitingForHost(houseName: String, admissionID: String, claimToken: String)
+        case connecting(houseName: String)
+        case failed(String)
+    }
+
+    let id = UUID()
+    let invite: ParsedInviteLink
+    var stage: Stage
+}
+
+/// Live multiplayer session state driven purely over native HTTP + WebSocket (`LiveHouseClient` & `LiveHouseConnection`).
+@MainActor
+@Observable
+final class LiveHouseRoomState {
+    let bookmark: HouseBookmark
+    var houseName: String
+    var yourSeatID: String?
+    var isAdmin: Bool = false
+    var connectionMode: String = "lan_local"
+    var connectionState: LiveConnectionState = .connecting
+    var seats: [PublicSeatWire] = []
+    var onlineSeatIDs: [String] = []
+    var activeGame: SeatViewSnapshot?
+    var lastError: String?
+
+    // Native family hangout media state synced to the host via `update_media_state`
+    var audioEnabled: Bool
+    var videoEnabled: Bool
+    var inExternalCall: Bool = false
+
+    init(
+        bookmark: HouseBookmark,
+        audioEnabled: Bool,
+        videoEnabled: Bool
+    ) {
+        self.bookmark = bookmark
+        self.houseName = bookmark.name
+        self.audioEnabled = audioEnabled
+        self.videoEnabled = videoEnabled
+    }
+
+    var connectionBadgeText: String {
+        switch connectionState {
+        case .connected:
+            return connectionMode == "lan_local" ? "Wi-Fi Direct" : "Family Link"
+        case .connecting:
+            return "Connecting…"
+        case .disconnected:
+            return "Disconnected"
+        case .failed:
+            return "Reconnecting…"
+        }
+    }
+
+    var isConnected: Bool {
+        connectionState == .connected
+    }
+}
+
+enum ActiveTableMode {
+    case solo(SoloTableSession)
+    case live(LiveHouseRoomState)
+
+    var isSolo: Bool {
+        if case .solo = self { return true }
+        return false
+    }
+}
+
+// MARK: - Main App Session Model (100% Native — Zero WKWebView)
 
 @MainActor
 @Observable
 final class HouseSessionModel {
     private let prefsStore: PersonalPrefsStore
     private let bookmarkStore: HouseBookmarkStore
+    private let liveClient: LiveHouseClient
+    private let liveConnection: LiveHouseConnection
+
+    var navigationPath: [AppRoute] = []
 
     var personalPrefs: PersonalPrefs {
         didSet {
@@ -34,52 +124,71 @@ final class HouseSessionModel {
                 return
             }
             prefsStore.save(normalized)
-            #if canImport(UIKit)
-            webController?.applyPersonalPrefs(normalized)
-            #endif
         }
     }
 
-    static let liveDemoURL = URL(string: "https://demo.familycardhouse.com/join/demo")!
-
     var savedHouses: [HouseBookmark]
-    private(set) var activeBookmark: HouseBookmark?
-    #if canImport(UIKit)
-    private(set) var webController: HouseWebViewController?
-    #endif
-    private var skipNetworkProbing: Bool = false
     var houseLiveStatus: [String: HouseLiveStatus] = [:]
     var housePresence: [String: HouseLivePresence] = [:]
+
+    // Join screen & invite parsing state
     var inviteInput: String = ""
     var inviteErrorMessage: String?
+    var doorway: DoorwayContext?
+
+    // Active table (either offline solo Rust engine OR live family house over WebSocket)
+    private(set) var activeTable: ActiveTableMode?
+
+    // Sheets
     var showPrefsSheet: Bool = false
-    var showHousesSheet: Bool = false
-    var showJoinSheet: Bool = false
     var showQRScanner: Bool = false
+    var showQuickRulesSheet: Bool = false
+
+    private var skipNetworkProbing: Bool = false
+    private var aiLoopTask: Task<Void, Never>?
+    private var liveEventTask: Task<Void, Never>?
+    private var admissionPollTask: Task<Void, Never>?
 
     init(
         prefsStore: PersonalPrefsStore = PersonalPrefsStore(),
-        bookmarkStore: HouseBookmarkStore = HouseBookmarkStore()
+        bookmarkStore: HouseBookmarkStore = HouseBookmarkStore(),
+        liveClient: LiveHouseClient = LiveHouseClient(),
+        liveConnection: LiveHouseConnection = LiveHouseConnection()
     ) {
         self.prefsStore = prefsStore
         self.bookmarkStore = bookmarkStore
+        self.liveClient = liveClient
+        self.liveConnection = liveConnection
         self.personalPrefs = prefsStore.load()
-        self.savedHouses = bookmarkStore.load()
+
+        // Cleanly strip any legacy demo.familycardhouse.com bookmark from earlier builds so
+        // returning users only see their real family tables.
+        let loaded = bookmarkStore.load()
+        for legacy in loaded where legacy.origin.host == "demo.familycardhouse.com" {
+            bookmarkStore.remove(id: legacy.id)
+        }
+        self.savedHouses = loaded.filter { $0.origin.host != "demo.familycardhouse.com" }
         configureCallAudioSession()
     }
 
-    /// Preview / snapshot initializer with explicit fixtures and zero disk or network side effects.
+    // MARK: - Snapshot Fixture Factory (Zero Disk / Network Side Effects)
+
     static func snapshotFixture(
         savedHouses: [HouseBookmark] = [],
         liveStatus: [String: HouseLiveStatus] = [:],
         presence: [String: HouseLivePresence] = [:],
         prefs: PersonalPrefs = .default,
         inviteInput: String = "",
-        inviteError: String? = nil
+        inviteError: String? = nil,
+        doorway: DoorwayContext? = nil,
+        soloSession: SoloTableSession? = nil
     ) -> HouseSessionModel {
+        let suite = UserDefaults(suiteName: "fch.snapshot.ephemeral.\(UUID().uuidString)") ?? .standard
         let model = HouseSessionModel(
-            prefsStore: PersonalPrefsStore(defaults: UserDefaults(suiteName: "fch.snapshot.ephemeral") ?? .standard),
-            bookmarkStore: HouseBookmarkStore(defaults: UserDefaults(suiteName: "fch.snapshot.ephemeral") ?? .standard)
+            prefsStore: PersonalPrefsStore(defaults: suite),
+            bookmarkStore: HouseBookmarkStore(defaults: suite),
+            liveClient: LiveHouseClient(tokenStore: InMemoryTokenStore()),
+            liveConnection: LiveHouseConnection()
         )
         model.personalPrefs = prefs
         model.savedHouses = savedHouses
@@ -88,39 +197,198 @@ final class HouseSessionModel {
         model.housePresence = presence
         model.inviteInput = inviteInput
         model.inviteErrorMessage = inviteError
+        model.doorway = doorway
+        if let soloSession {
+            model.activeTable = .solo(soloSession)
+        }
         return model
     }
 
-    /// Probes `/status` on saved houses so open tables glow emerald before you tap.
+    // MARK: - Navigation Helpers
+
+    var humanDisplayName: String {
+        let clean = PersonalPrefs.sanitizeDisplayName(personalPrefs.displayName)
+        return clean.isEmpty ? "You" : clean
+    }
+
+    func openGameShelf() {
+        if navigationPath.last != .gameShelf {
+            navigationPath.append(.gameShelf)
+        }
+    }
+
+    func openJoinTable() {
+        if navigationPath.last != .joinTable {
+            navigationPath.append(.joinTable)
+        }
+    }
+
+    // MARK: - Solo Offline Table (All 6 Pure-Rust Games)
+
+    func startSoloGame(_ kind: GameKind, seed: UInt64? = nil) {
+        stopLiveRoomTasks()
+        aiLoopTask?.cancel()
+        aiLoopTask = nil
+
+        do {
+            let solo = try SoloTableSession(
+                kind: kind,
+                humanName: humanDisplayName,
+                seed: seed
+            )
+            // In Pitch, auto-advance opening cut if an AI is cutter so human lands immediately on their decision.
+            activeTable = .solo(solo)
+            if navigationPath.last != .table {
+                navigationPath.append(.table)
+            }
+            scheduleSoloAILoop(for: solo)
+        } catch {
+            inviteErrorMessage = error.localizedDescription
+        }
+    }
+
+    func switchSoloGame(to kind: GameKind) {
+        startSoloGame(kind)
+    }
+
+    func restartSoloGame() {
+        guard case .solo(let solo) = activeTable else { return }
+        aiLoopTask?.cancel()
+        aiLoopTask = nil
+        do {
+            try solo.reset()
+            scheduleSoloAILoop(for: solo)
+        } catch {
+            inviteErrorMessage = error.localizedDescription
+        }
+    }
+
+    func submitTableAction(_ action: JSONValue) {
+        switch activeTable {
+        case .solo(let solo):
+            if solo.submitHumanAction(action) {
+                scheduleSoloAILoop(for: solo)
+            }
+        case .live(let live):
+            let expectedVersion = live.activeGame?.version
+            Task { [weak self] in
+                guard let self else { return }
+                do {
+                    try await self.liveConnection.sendGameAction(
+                        action,
+                        expectedVersion: expectedVersion
+                    )
+                } catch {
+                    // Fallback to HTTP action endpoint if socket momentarily reconnecting
+                    if let token = self.liveClient.savedToken(
+                        for: live.bookmark.origin,
+                        housePath: live.bookmark.housePath
+                    ) {
+                        do {
+                            let updated = try await self.liveClient.sendHttpAction(
+                                origin: live.bookmark.origin,
+                                housePath: live.bookmark.housePath,
+                                token: token,
+                                action: action,
+                                expectedVersion: expectedVersion
+                            )
+                            live.activeGame = updated
+                            live.lastError = nil
+                        } catch {
+                            live.lastError = error.localizedDescription
+                        }
+                    } else {
+                        live.lastError = error.localizedDescription
+                    }
+                }
+            }
+        case .none:
+            break
+        }
+    }
+
+    func leaveActiveTable() {
+        aiLoopTask?.cancel()
+        aiLoopTask = nil
+        stopLiveRoomTasks()
+        activeTable = nil
+        if navigationPath.last == .table {
+            navigationPath.removeLast()
+        }
+    }
+
+    private func scheduleSoloAILoop(for solo: SoloTableSession) {
+        guard !skipNetworkProbing else { return }
+        aiLoopTask?.cancel()
+
+        if solo.kind.isRealtime {
+            aiLoopTask = Task { @MainActor [weak self, weak solo] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .milliseconds(1150))
+                    guard !Task.isCancelled, let self, let solo,
+                          case .solo(let active) = self.activeTable, active === solo
+                    else { return }
+                    guard !solo.view.finished, !solo.isSummaryPhase else { continue }
+                    // In Rolling Green wash phase, let human drag and enjoy mixing without bots rushing startDeal!
+                    if solo.kind == .rollingGreen && solo.view.phase == "wash" {
+                        continue
+                    }
+                    _ = solo.stepRealtimeAITick()
+                }
+            }
+        } else {
+            aiLoopTask = Task { @MainActor [weak self, weak solo] in
+                while !Task.isCancelled {
+                    guard let self, let solo,
+                          case .solo(let active) = self.activeTable, active === solo
+                    else { return }
+                    guard !solo.view.finished, !solo.isSummaryPhase else { return }
+
+                    let activeAI = solo.view.activeSeats.filter { $0 != solo.humanSeatID }
+                    guard !activeAI.isEmpty else { return }
+
+                    // Do not race ahead if it's exclusively human's turn in turn-based phases
+                    let simultaneousPhases: Set<String> = ["exchange", "discard_to_crib", "cut_for_dealer"]
+                    if solo.view.activeSeats.contains(solo.humanSeatID) && !simultaneousPhases.contains(solo.view.phase) {
+                        return
+                    }
+
+                    try? await Task.sleep(for: .milliseconds(460))
+                    guard !Task.isCancelled else { return }
+                    let progressed = solo.stepSingleAIAction(preferredSeatID: activeAI[0])
+                    if !progressed { return }
+                }
+            }
+        }
+    }
+
+    // MARK: - Live House Status Probing
+
     func refreshHouseStatuses() async {
         guard !skipNetworkProbing else { return }
         let houses = savedHouses
         guard !houses.isEmpty else { return }
-        for bookmark in houses {
-            if houseLiveStatus[bookmark.id] == nil {
-                houseLiveStatus[bookmark.id] = .checking
-            }
+        for bookmark in houses where houseLiveStatus[bookmark.id] == nil {
+            houseLiveStatus[bookmark.id] = .checking
         }
+        let client = liveClient
         await withTaskGroup(of: (String, HouseLivePresence).self) { group in
             for bookmark in houses {
-                guard let statusURL = URL(string: "\(bookmark.origin.displayString)/status") else { continue }
                 let id = bookmark.id
+                let origin = bookmark.origin
+                let path = bookmark.housePath
                 group.addTask {
-                    var req = URLRequest(url: statusURL)
-                    req.timeoutInterval = 3.0
-                    req.cachePolicy = .reloadIgnoringLocalCacheData
                     do {
-                        let (data, resp) = try await URLSession.shared.data(for: req)
-                        guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
-                            return (id, HouseLivePresence(status: .offline))
-                        }
-                        if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-                            let online = (obj["online"] as? Bool) ?? true
-                            let game = obj["game"] as? String ?? obj["currentGame"] as? String
-                            let players = (obj["players"] as? [String]) ?? (obj["seated"] as? [String]) ?? []
-                            return (id, HouseLivePresence(status: online ? .online : .offline, activeGame: game, seatedNames: players))
-                        }
-                        return (id, HouseLivePresence(status: .online))
+                        let status = try await client.probeStatus(origin: origin, housePath: path, timeout: 3.5)
+                        return (
+                            id,
+                            HouseLivePresence(
+                                status: status.online ? .online : .offline,
+                                houseName: status.houseName,
+                                activeGame: status.activeGame,
+                                seatedNames: status.seatedNames
+                            )
+                        )
                     } catch {
                         return (id, HouseLivePresence(status: .offline))
                     }
@@ -129,18 +397,25 @@ final class HouseSessionModel {
             for await (id, presence) in group {
                 houseLiveStatus[id] = presence.status
                 housePresence[id] = presence
+                if let name = presence.houseName, !name.isEmpty,
+                   let idx = savedHouses.firstIndex(where: { $0.id == id }),
+                   savedHouses[idx].name == savedHouses[idx].origin.host
+                {
+                    renameBookmark(savedHouses[idx], to: name)
+                }
             }
         }
     }
 
-    /// Handles Universal Links (`https://<house>.familycardhouse.com/join/...`), direct HTTPS/LAN links,
-    /// and `familycardhouse://join?...` custom URLs, taking the guest straight back to their seat.
+    // MARK: - Native Invite Parsing, Doorway & Live Room Connection
+
     func handleIncomingURL(_ url: URL) {
         do {
             let parsed = try InviteLinkParser.parse(url)
-            openParsedInvite(parsed)
+            beginJoinFlow(from: parsed)
         } catch {
             inviteErrorMessage = error.localizedDescription
+            openJoinTable()
         }
     }
 
@@ -149,105 +424,316 @@ final class HouseSessionModel {
         do {
             let parsed = try InviteLinkParser.parse(inviteInput)
             inviteInput = ""
-            openParsedInvite(parsed)
+            beginJoinFlow(from: parsed)
         } catch {
             inviteErrorMessage = error.localizedDescription
         }
     }
 
-    func openParsedInvite(_ parsed: ParsedInviteLink, displayName: String? = nil) {
+    func beginJoinFlow(from parsed: ParsedInviteLink) {
         inviteErrorMessage = nil
-        let bookmark = bookmarkStore.recordVisit(from: parsed, name: displayName)
-        savedHouses = bookmarkStore.load()
-        activate(bookmark: bookmark, targetURL: parsed.destinationURL)
-    }
+        admissionPollTask?.cancel()
+        admissionPollTask = nil
 
-    func openDemoHouse() {
-        inviteErrorMessage = nil
-        do {
-            let parsed = try InviteLinkParser.parse(Self.liveDemoURL)
-            openParsedInvite(parsed, displayName: "Sample Table")
-        } catch {
-            inviteErrorMessage = error.localizedDescription
-        }
-    }
-
-    func openBookmark(_ bookmark: HouseBookmark) {
-        guard let targetURL = bookmark.entryURL else {
-            inviteErrorMessage = "Could not build the saved house address."
+        // If we already hold a Keychain seat token for this exact house, try reconnecting directly first!
+        if let savedToken = liveClient.savedToken(for: parsed.origin, housePath: parsed.housePath),
+           !savedToken.isEmpty
+        {
+            let bookmark = bookmarkStore.recordVisit(from: parsed)
+            savedHouses = bookmarkStore.load()
+            openJoinTable()
+            doorway = DoorwayContext(invite: parsed, stage: .connecting(houseName: bookmark.name))
+            Task { [weak self] in
+                await self?.connectLiveRoom(bookmark: bookmark, token: savedToken, fallbackInvite: parsed)
+            }
             return
         }
-        inviteErrorMessage = nil
-        activate(bookmark: bookmark, targetURL: targetURL)
+
+        openJoinTable()
+        doorway = DoorwayContext(invite: parsed, stage: .loadingInfo)
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let info = try await self.liveClient.fetchInviteInfo(
+                    origin: parsed.origin,
+                    housePath: parsed.housePath,
+                    code: parsed.inviteCode
+                )
+                guard info.usable else {
+                    self.doorway?.stage = .failed("This invite link has expired or been replaced. Ask your host for a fresh one.")
+                    return
+                }
+                self.doorway?.stage = .readyToEnter(
+                    houseName: info.houseName,
+                    requiresHostAdmission: info.requireHostAdmission
+                )
+            } catch {
+                self.doorway?.stage = .failed(
+                    "Could not reach that family laptop right now. Make sure the host has their table open, then try again."
+                )
+            }
+        }
     }
 
-    func leaveCurrentHouse() {
-        #if canImport(UIKit)
-        webController?.tearDown()
-        webController = nil
-        #endif
-        activeBookmark = nil
+    func confirmDoorwayJoin(guestName: String) {
+        guard let ctx = doorway else { return }
+        let cleaned = PersonalPrefs.sanitizeDisplayName(guestName)
+        let finalName = cleaned.isEmpty ? "Guest" : cleaned
+        if personalPrefs.displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            personalPrefs.displayName = finalName
+        }
+
+        let houseName: String
+        if case .readyToEnter(let name, _) = ctx.stage {
+            houseName = name
+        } else {
+            houseName = ctx.invite.origin.host
+        }
+
+        doorway?.stage = .submitting
+        let invite = ctx.invite
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let outcome = try await self.liveClient.joinHouse(
+                    origin: invite.origin,
+                    housePath: invite.housePath,
+                    code: invite.inviteCode,
+                    guestName: finalName
+                )
+                switch outcome {
+                case .seated(let creds):
+                    let bookmark = self.bookmarkStore.recordVisit(from: invite, name: houseName)
+                    self.savedHouses = self.bookmarkStore.load()
+                    self.doorway?.stage = .connecting(houseName: bookmark.name)
+                    await self.connectLiveRoom(bookmark: bookmark, token: creds.sessionToken, fallbackInvite: nil)
+                case let .pending(admissionID, claimToken):
+                    self.doorway?.stage = .waitingForHost(
+                        houseName: houseName,
+                        admissionID: admissionID,
+                        claimToken: claimToken
+                    )
+                    self.startPollingAdmission(
+                        invite: invite,
+                        houseName: houseName,
+                        admissionID: admissionID,
+                        claimToken: claimToken
+                    )
+                }
+            } catch {
+                self.doorway?.stage = .failed(error.localizedDescription)
+            }
+        }
+    }
+
+    func cancelDoorway() {
+        admissionPollTask?.cancel()
+        admissionPollTask = nil
+        doorway = nil
+    }
+
+    func openSavedBookmark(_ bookmark: HouseBookmark) {
+        inviteErrorMessage = nil
+        if let token = liveClient.savedToken(for: bookmark.origin, housePath: bookmark.housePath),
+           !token.isEmpty
+        {
+            Task { [weak self] in
+                await self?.connectLiveRoom(bookmark: bookmark, token: token, fallbackInvite: nil)
+            }
+        } else if let entryURL = bookmark.entryURL, let parsed = try? InviteLinkParser.parse(entryURL) {
+            beginJoinFlow(from: parsed)
+        } else {
+            inviteErrorMessage = "Ask your host for a fresh invite link to sit back down at \(bookmark.name)."
+            openJoinTable()
+        }
+    }
+
+    func startLiveGame(_ kind: GameKind) {
+        guard case .live(let live) = activeTable else { return }
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await self.liveConnection.sendStartGame(game: kind)
+            } catch {
+                live.lastError = error.localizedDescription
+            }
+        }
+    }
+
+    func updateLiveMediaState(audio: Bool? = nil, video: Bool? = nil, externalCall: Bool? = nil) {
+        guard case .live(let live) = activeTable else { return }
+        if let audio { live.audioEnabled = audio }
+        if let video { live.videoEnabled = video }
+        if let externalCall { live.inExternalCall = externalCall }
+        let a = live.audioEnabled
+        let v = live.videoEnabled
+        let e = live.inExternalCall
+        Task { [weak self] in
+            try? await self?.liveConnection.sendMediaState(
+                audioEnabled: a,
+                videoEnabled: v,
+                inExternalCall: e
+            )
+        }
     }
 
     func removeBookmark(_ bookmark: HouseBookmark) {
-        let removingActive = activeBookmark?.id == bookmark.id
-        if removingActive {
-            leaveCurrentHouse()
+        if case .live(let live) = activeTable, live.bookmark.id == bookmark.id {
+            leaveActiveTable()
         }
+        try? liveClient.clearToken(for: bookmark.origin, housePath: bookmark.housePath)
         bookmarkStore.remove(id: bookmark.id)
         savedHouses = bookmarkStore.load()
         houseLiveStatus.removeValue(forKey: bookmark.id)
-        #if canImport(UIKit)
-        let identifier = bookmark.dataStoreIdentifier
-        Task {
-            await HouseWebViewController.purgePersistentDataStore(identifier: identifier)
-        }
-        #endif
+        housePresence.removeValue(forKey: bookmark.id)
     }
 
     func renameBookmark(_ bookmark: HouseBookmark, to newName: String) {
         bookmarkStore.rename(id: bookmark.id, to: newName)
         savedHouses = bookmarkStore.load()
-        if activeBookmark?.id == bookmark.id {
-            activeBookmark = savedHouses.first(where: { $0.id == bookmark.id })
+        if case .live(let live) = activeTable, live.bookmark.id == bookmark.id {
+            live.houseName = newName
         }
     }
 
-    func updatePrefsFromWeb(_ updated: PersonalPrefs) {
-        personalPrefs = updated.normalized()
+    // MARK: - Private Live Room Wiring
+
+    private func startPollingAdmission(
+        invite: ParsedInviteLink,
+        houseName: String,
+        admissionID: String,
+        claimToken: String
+    ) {
+        admissionPollTask?.cancel()
+        admissionPollTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(2))
+                guard !Task.isCancelled, let self else { return }
+                do {
+                    let poll = try await self.liveClient.pollAdmission(
+                        origin: invite.origin,
+                        housePath: invite.housePath,
+                        admissionID: admissionID,
+                        claimToken: claimToken
+                    )
+                    if poll.isAdmitted, let token = poll.sessionToken, !token.isEmpty {
+                        let bookmark = self.bookmarkStore.recordVisit(from: invite, name: houseName)
+                        self.savedHouses = self.bookmarkStore.load()
+                        self.doorway?.stage = .connecting(houseName: bookmark.name)
+                        await self.connectLiveRoom(bookmark: bookmark, token: token, fallbackInvite: nil)
+                        return
+                    } else if poll.isDenied {
+                        self.doorway?.stage = .failed("The host did not admit this request.")
+                        return
+                    }
+                } catch {
+                    // Keep polling softly on transient blips
+                }
+            }
+        }
     }
 
-    private func activate(bookmark: HouseBookmark, targetURL: URL) {
-        configureCallAudioSession()
-        #if canImport(UIKit)
-        if activeBookmark?.id == bookmark.id, let existing = webController {
-            existing.load(url: targetURL)
-            activeBookmark = bookmark
-            return
-        }
+    private func connectLiveRoom(
+        bookmark: HouseBookmark,
+        token: String,
+        fallbackInvite: ParsedInviteLink?
+    ) async {
+        stopLiveRoomTasks()
+        aiLoopTask?.cancel()
+        aiLoopTask = nil
 
-        webController?.tearDown()
-        let controller = HouseWebViewController(
-            bookmark: bookmark,
-            initialPrefs: personalPrefs
-        )
-        controller.onOpenPrefsRequested = { [weak self] in
-            self?.showPrefsSheet = true
+        do {
+            let snapshot = try await liveClient.fetchHouse(
+                origin: bookmark.origin,
+                housePath: bookmark.housePath,
+                token: token
+            )
+            let room = LiveHouseRoomState(
+                bookmark: bookmark,
+                audioEnabled: personalPrefs.autoJoinAudio,
+                videoEnabled: personalPrefs.autoJoinCamera
+            )
+            room.houseName = snapshot.houseName
+            room.yourSeatID = snapshot.yourSeatID
+            room.isAdmin = snapshot.isAdmin
+            room.connectionMode = snapshot.connectionMode
+            room.seats = snapshot.seats
+            room.onlineSeatIDs = snapshot.onlineSeatIDs
+            room.activeGame = snapshot.activeGame
+
+            if bookmark.name != snapshot.houseName {
+                renameBookmark(bookmark, to: snapshot.houseName)
+            }
+
+            activeTable = .live(room)
+            doorway = nil
+            if navigationPath.last != .table {
+                navigationPath.append(.table)
+            }
+
+            let stream = await liveConnection.connect(
+                origin: bookmark.origin,
+                housePath: bookmark.housePath,
+                token: token
+            )
+            liveEventTask = Task { @MainActor [weak self, weak room] in
+                for await event in stream {
+                    guard !Task.isCancelled, let self, let room else { break }
+                    self.handleLiveEvent(event, for: room)
+                }
+            }
+        } catch LiveHouseError.unauthorized {
+            try? liveClient.clearToken(for: bookmark.origin, housePath: bookmark.housePath)
+            if let fallbackInvite {
+                // Saved token expired; fall back cleanly to normal doorway with the invite link!
+                beginJoinFlow(from: fallbackInvite)
+            } else {
+                inviteErrorMessage = "Your seat expired. Scan the QR code or paste a fresh invite link."
+                doorway = nil
+            }
+        } catch {
+            if doorway != nil {
+                doorway?.stage = .failed(error.localizedDescription)
+            } else {
+                inviteErrorMessage = "Could not connect to \(bookmark.name). Make sure your host’s laptop is open."
+            }
         }
-        controller.onPrefsUpdatedFromWeb = { [weak self] prefs in
-            self?.updatePrefsFromWeb(prefs)
+    }
+
+    private func handleLiveEvent(_ event: LiveHouseEvent, for room: LiveHouseRoomState) {
+        switch event {
+        case .stateChanged(let state):
+            room.connectionState = state
+        case .message(let msg):
+            switch msg {
+            case .houseState(let state):
+                room.houseName = state.houseName
+                room.yourSeatID = state.yourSeatID
+                room.connectionMode = state.connectionMode
+                room.seats = state.seats
+                room.onlineSeatIDs = state.onlineSeatIDs
+                room.activeGame = state.activeGame
+                room.lastError = nil
+            case .gameView(let view):
+                room.activeGame = view
+                room.lastError = nil
+            case .peerPresence(let onlineIDs):
+                room.onlineSeatIDs = onlineIDs
+            case .actionRejected(_, let message):
+                room.lastError = message
+            case .pong, .signal, .chatNote:
+                break
+            }
         }
-        controller.onSeatFragmentObserved = { [weak self] fragment in
-            guard let self else { return }
-            self.bookmarkStore.updateSeatFragment(forBookmarkID: bookmark.id, fragment: fragment)
-            self.savedHouses = self.bookmarkStore.load()
-        }
-        webController = controller
-        activeBookmark = bookmark
-        controller.load(url: targetURL)
-        #else
-        activeBookmark = bookmark
-        #endif
+    }
+
+    private func stopLiveRoomTasks() {
+        liveEventTask?.cancel()
+        liveEventTask = nil
+        admissionPollTask?.cancel()
+        admissionPollTask = nil
+        let conn = liveConnection
+        Task { await conn.disconnect() }
     }
 
     private func configureCallAudioSession() {

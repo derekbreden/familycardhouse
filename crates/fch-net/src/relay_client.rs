@@ -10,12 +10,14 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use base64::Engine as _;
 use futures_util::{SinkExt, StreamExt};
+use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::{mpsc, watch, Mutex};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
-use tokio_tungstenite::tungstenite::http::header::{HeaderValue, USER_AGENT};
+use tokio_tungstenite::tungstenite::http::header::{HeaderName, HeaderValue, USER_AGENT};
 use tokio_tungstenite::tungstenite::Message;
 
 /// Fixed 5-byte binary frame header length (`[cid: u32 BE][kind: u8]`).
@@ -26,6 +28,14 @@ pub const KIND_DATA: u8 = 2;
 pub const KIND_CLOSE: u8 = 3;
 pub const KIND_PING: u8 = 4;
 pub const KIND_PONG: u8 = 5;
+pub const KIND_HTTP_REQ: u8 = 6;
+pub const KIND_HTTP_RES: u8 = 7;
+
+const MAX_OPEN_PATH_LEN: usize = 2048;
+const MAX_TUNNEL_HTTP_REQ_BODY: usize = 256 * 1024;
+const MAX_TUNNEL_HTTP_RES_BODY: usize = 512 * 1024;
+const MAX_RELAY_PAYLOAD_BYTES: usize = 1024 * 1024 - FRAME_HEADER_LEN;
+const CLOSE_REVOKED: u16 = 4001;
 
 pub const DEFAULT_PING_INTERVAL: Duration = Duration::from_secs(20);
 pub const DEFAULT_INITIAL_BACKOFF: Duration = Duration::from_millis(500);
@@ -112,6 +122,22 @@ impl RelayFrame {
         }
     }
 
+    pub fn http_req(req_id: u32, payload: Vec<u8>) -> Self {
+        Self {
+            cid: req_id,
+            kind: KIND_HTTP_REQ,
+            payload,
+        }
+    }
+
+    pub fn http_res(req_id: u32, payload: Vec<u8>) -> Self {
+        Self {
+            cid: req_id,
+            kind: KIND_HTTP_RES,
+            payload,
+        }
+    }
+
     /// Parses the optional 2-byte big-endian close status code from a `KIND_CLOSE` payload.
     pub fn close_code(&self) -> Option<u16> {
         if self.kind == KIND_CLOSE && self.payload.len() >= 2 {
@@ -138,7 +164,13 @@ impl RelayFrame {
         let cid = u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
         let kind = bytes[4];
         match kind {
-            KIND_OPEN | KIND_DATA | KIND_CLOSE | KIND_PING | KIND_PONG => Ok(Self {
+            KIND_OPEN
+            | KIND_DATA
+            | KIND_CLOSE
+            | KIND_PING
+            | KIND_PONG
+            | KIND_HTTP_REQ
+            | KIND_HTTP_RES => Ok(Self {
                 cid,
                 kind,
                 payload: bytes[FRAME_HEADER_LEN..].to_vec(),
@@ -196,6 +228,31 @@ pub enum RelayTarget {
     InProcess,
 }
 
+/// JSON payload carried inside `KIND_HTTP_REQ` frames from the relay to the desktop host.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TunneledHttpRequest {
+    pub method: String,
+    pub path: String,
+    #[serde(default)]
+    pub headers: HashMap<String, String>,
+    #[serde(default)]
+    pub body: Option<String>,
+    #[serde(default)]
+    pub body_base64: Option<String>,
+}
+
+/// JSON payload carried inside `KIND_HTTP_RES` frames from the desktop host back to the relay.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TunneledHttpResponse {
+    pub status: u16,
+    #[serde(default)]
+    pub headers: HashMap<String, String>,
+    #[serde(default)]
+    pub body: Option<String>,
+    #[serde(default)]
+    pub body_base64: Option<String>,
+}
+
 /// Events emitted when [`RelayClient::spawn_with_events`] is used.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RelayEvent {
@@ -204,6 +261,7 @@ pub enum RelayEvent {
     Open { cid: u32, payload: Vec<u8> },
     Data { cid: u32, payload: Vec<u8> },
     Close { cid: u32, code: Option<u16> },
+    HttpRequest { req_id: u32, payload: Vec<u8> },
 }
 
 /// Configuration for [`RelayClient`].
@@ -261,6 +319,7 @@ impl RelayClientConfig {
 enum ClientCommand {
     SendData { cid: u32, payload: Vec<u8> },
     CloseClient { cid: u32, code: u16 },
+    SendHttpResponse { req_id: u32, payload: Vec<u8> },
 }
 
 /// Running handle to a background [`RelayClient`] session.
@@ -322,6 +381,17 @@ impl RelayClientHandle {
     pub async fn close_client(&self, cid: u32, code: u16) -> Result<(), RelayError> {
         self.cmd_tx
             .send(ClientCommand::CloseClient { cid, code })
+            .map_err(|_| RelayError::Disconnected)
+    }
+
+    /// Sends a `KIND_HTTP_RES` frame for tunneled HTTP request `req_id`.
+    pub async fn send_http_response(
+        &self,
+        req_id: u32,
+        payload: Vec<u8>,
+    ) -> Result<(), RelayError> {
+        self.cmd_tx
+            .send(ClientCommand::SendHttpResponse { req_id, payload })
             .map_err(|_| RelayError::Disconnected)
     }
 
@@ -423,6 +493,13 @@ async fn run_relay_loop(
     #[allow(deprecated)]
     let _ = rustls::crypto::ring::default_provider().install_default();
 
+    let local_http_client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(8))
+        .redirect(reqwest::redirect::Policy::none())
+        .no_proxy()
+        .build()
+        .ok();
+
     while !*shutdown_rx.borrow() {
         let ws_request = match ws_url.as_str().into_client_request() {
             Ok(mut req) => {
@@ -433,6 +510,15 @@ async fn run_relay_loop(
                         env!("CARGO_PKG_VERSION")
                     )),
                 );
+                if matches!(
+                    config.target,
+                    RelayTarget::LocalTcp { .. } | RelayTarget::LocalWebSocket { .. }
+                ) {
+                    req.headers_mut().insert(
+                        HeaderName::from_static("x-fch-http-tunnel"),
+                        HeaderValue::from_static("1"),
+                    );
+                }
                 req
             }
             Err(_) => break,
@@ -502,6 +588,13 @@ async fn run_relay_loop(
                                 active_clients.store(clients.len(), Ordering::SeqCst);
                             }
                             let encoded = RelayFrame::close(cid, Some(code)).encode();
+                            relayed_bytes.fetch_add(encoded.len() as u64, Ordering::Relaxed);
+                            if ws_tx.send(Message::Binary(encoded.into())).await.is_err() {
+                                break;
+                            }
+                        }
+                        ClientCommand::SendHttpResponse { req_id, payload } => {
+                            let encoded = RelayFrame::http_res(req_id, payload).encode();
                             relayed_bytes.fetch_add(encoded.len() as u64, Ordering::Relaxed);
                             if ws_tx.send(Message::Binary(encoded.into())).await.is_err() {
                                 break;
@@ -597,6 +690,27 @@ async fn run_relay_loop(
                                         });
                                     }
                                 }
+                                KIND_HTTP_REQ => {
+                                    if let Some(tx) = &events_tx {
+                                        let _ = tx.send(RelayEvent::HttpRequest {
+                                            req_id: frame.cid,
+                                            payload: frame.payload.clone(),
+                                        });
+                                    }
+                                    match &config.target {
+                                        RelayTarget::LocalTcp { local_port }
+                                        | RelayTarget::LocalWebSocket { local_port, .. } => {
+                                            spawn_local_http_tunnel(
+                                                frame.cid,
+                                                *local_port,
+                                                frame.payload,
+                                                local_http_client.clone(),
+                                                out_tx.clone(),
+                                            );
+                                        }
+                                        RelayTarget::InProcess => {}
+                                    }
+                                }
                                 _ => {}
                             }
                         }
@@ -641,21 +755,317 @@ async fn run_relay_loop(
     }
 }
 
-fn extract_open_path(payload: &[u8], default_path: &str) -> String {
-    if let Ok(text) = std::str::from_utf8(payload) {
-        let trimmed = text.trim();
-        if trimmed.starts_with('/') {
-            return trimmed.to_string();
+fn sanitize_default_ws_path(default_path: &str) -> String {
+    sanitize_ws_path_and_query(default_path.trim()).unwrap_or_else(|| "/ws".to_string())
+}
+
+fn sanitize_ws_path_and_query(raw: &str) -> Option<String> {
+    if raw.is_empty() || raw.len() > MAX_OPEN_PATH_LEN {
+        return None;
+    }
+    if raw
+        .chars()
+        .any(|c| c.is_control() || c.is_whitespace() || c == '#' || c == '\\')
+    {
+        return None;
+    }
+    let (path_part, query_part) = match raw.split_once('?') {
+        Some((p, q)) => (p, Some(q)),
+        None => (raw, None),
+    };
+    if path_part != "/ws" {
+        let rest = path_part.strip_prefix("/ws/")?;
+        if rest.is_empty() || rest.contains("//") {
+            return None;
         }
-        if trimmed.starts_with('{')
-            && let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed)
-            && let Some(path) = val.get("path").and_then(|v| v.as_str())
-            && path.starts_with('/')
-        {
-            return path.to_string();
+        for seg in rest.split('/') {
+            if seg.is_empty()
+                || seg == "."
+                || seg == ".."
+                || !seg
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+            {
+                return None;
+            }
         }
     }
-    default_path.to_string()
+    Some(match query_part {
+        Some(q) if !q.is_empty() => format!("{path_part}?{q}"),
+        _ => path_part.to_string(),
+    })
+}
+
+fn extract_open_path(payload: &[u8], default_path: &str) -> String {
+    let fallback = sanitize_default_ws_path(default_path);
+    let Ok(text) = std::str::from_utf8(payload) else {
+        return fallback;
+    };
+    let trimmed = text.trim();
+    if trimmed.is_empty() || trimmed.len() > MAX_OPEN_PATH_LEN {
+        return fallback;
+    }
+    let candidate = if trimmed.starts_with('{') {
+        match serde_json::from_str::<serde_json::Value>(trimmed) {
+            Ok(val) => match val.get("path").and_then(|v| v.as_str()) {
+                Some(path) => path.trim().to_string(),
+                None => return fallback,
+            },
+            Err(_) => return fallback,
+        }
+    } else {
+        trimmed.to_string()
+    };
+    sanitize_ws_path_and_query(&candidate).unwrap_or(fallback)
+}
+
+fn build_local_ws_url(local_port: u16, path_and_query: &str) -> String {
+    let clean = sanitize_ws_path_and_query(path_and_query).unwrap_or_else(|| "/ws".to_string());
+    let candidate = format!("ws://127.0.0.1:{local_port}{clean}");
+    if let Ok(parsed) = reqwest::Url::parse(&candidate)
+        && parsed.scheme() == "ws"
+        && parsed.host_str() == Some("127.0.0.1")
+        && parsed.port() == Some(local_port)
+        && (parsed.path() == "/ws" || parsed.path().starts_with("/ws/"))
+    {
+        return parsed.to_string();
+    }
+    format!("ws://127.0.0.1:{local_port}/ws")
+}
+
+fn is_valid_join_path(path: &str) -> bool {
+    let Some(code) = path.strip_prefix("/join/") else {
+        return false;
+    };
+    !code.is_empty()
+        && code.len() <= 128
+        && code
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+fn is_allowed_tunnel_http_route(method: &str, path_only: &str) -> bool {
+    match (method, path_only) {
+        ("GET" | "HEAD", "/status" | "/api/status") => true,
+        ("GET", "/api/invite-info" | "/api/admission" | "/api/house") => true,
+        ("POST", "/api/join" | "/api/game/start" | "/api/game/action") => true,
+        (
+            "GET" | "HEAD",
+            "/"
+            | "/app.css"
+            | "/app.js"
+            | "/video.js"
+            | "/icon.svg"
+            | "/games/common.js"
+            | "/games/pitch.js"
+            | "/games/tiles.js"
+            | "/games/nerts.js"
+            | "/games/rolling_green.js"
+            | "/games/cribbage.js"
+            | "/games/bridge.js",
+        ) => true,
+        ("GET" | "HEAD", p) if is_valid_join_path(p) => true,
+        _ => false,
+    }
+}
+
+fn sanitize_tunnel_http_path_and_query(method: &str, raw: &str) -> Option<(String, String)> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > MAX_OPEN_PATH_LEN || !trimmed.starts_with('/') {
+        return None;
+    }
+    if trimmed
+        .chars()
+        .any(|c| c.is_control() || c.is_whitespace() || c == '#' || c == '\\')
+    {
+        return None;
+    }
+    let (path_only, query_opt) = match trimmed.split_once('?') {
+        Some((p, q)) => (p, Some(q)),
+        None => (trimmed, None),
+    };
+    if path_only.contains("..") || path_only.contains("//") {
+        return None;
+    }
+    if !is_allowed_tunnel_http_route(method, path_only) {
+        return None;
+    }
+    let full = match query_opt {
+        Some(q) if !q.is_empty() => format!("{path_only}?{q}"),
+        _ => path_only.to_string(),
+    };
+    Some((path_only.to_string(), full))
+}
+
+fn json_error_http_res(status: u16, error: &str) -> TunneledHttpResponse {
+    let mut headers = HashMap::new();
+    headers.insert(
+        "content-type".to_string(),
+        "application/json; charset=utf-8".to_string(),
+    );
+    TunneledHttpResponse {
+        status,
+        headers,
+        body: Some(serde_json::json!({ "ok": false, "error": error }).to_string()),
+        body_base64: None,
+    }
+}
+
+fn spawn_local_http_tunnel(
+    req_id: u32,
+    local_port: u16,
+    payload: Vec<u8>,
+    http_client: Option<reqwest::Client>,
+    out_tx: mpsc::UnboundedSender<RelayFrame>,
+) {
+    tokio::spawn(async move {
+        let response = execute_local_http_tunnel(local_port, &payload, http_client).await;
+        if let Ok(bytes) = serde_json::to_vec(&response) {
+            if bytes.len() <= MAX_RELAY_PAYLOAD_BYTES {
+                let _ = out_tx.send(RelayFrame::http_res(req_id, bytes));
+            } else if let Ok(err_bytes) =
+                serde_json::to_vec(&json_error_http_res(502, "response_too_large"))
+            {
+                let _ = out_tx.send(RelayFrame::http_res(req_id, err_bytes));
+            }
+        }
+    });
+}
+
+async fn execute_local_http_tunnel(
+    local_port: u16,
+    payload: &[u8],
+    http_client: Option<reqwest::Client>,
+) -> TunneledHttpResponse {
+    let Ok(req) = serde_json::from_slice::<TunneledHttpRequest>(payload) else {
+        return json_error_http_res(400, "invalid_tunnel_request");
+    };
+    let method_upper = req.method.trim().to_ascii_uppercase();
+    let Some((path_only, clean_path_and_query)) =
+        sanitize_tunnel_http_path_and_query(&method_upper, &req.path)
+    else {
+        return json_error_http_res(403, "route_forbidden");
+    };
+
+    let candidate_url = format!("http://127.0.0.1:{local_port}{clean_path_and_query}");
+    let Ok(parsed_url) = reqwest::Url::parse(&candidate_url) else {
+        return json_error_http_res(400, "invalid_url");
+    };
+    if parsed_url.scheme() != "http"
+        || parsed_url.host_str() != Some("127.0.0.1")
+        || parsed_url.port() != Some(local_port)
+        || parsed_url.path() != path_only
+    {
+        return json_error_http_res(403, "route_forbidden");
+    }
+
+    let req_body: Option<Vec<u8>> = if let Some(b64) = req.body_base64 {
+        match base64::engine::general_purpose::STANDARD.decode(b64.as_bytes()) {
+            Ok(bytes) if bytes.len() <= MAX_TUNNEL_HTTP_REQ_BODY => Some(bytes),
+            Ok(_) => return json_error_http_res(413, "payload_too_large"),
+            Err(_) => return json_error_http_res(400, "invalid_body_base64"),
+        }
+    } else if let Some(text) = req.body {
+        let bytes = text.into_bytes();
+        if bytes.len() > MAX_TUNNEL_HTTP_REQ_BODY {
+            return json_error_http_res(413, "payload_too_large");
+        }
+        Some(bytes)
+    } else {
+        None
+    };
+
+    let client = match http_client {
+        Some(c) => c,
+        None => match reqwest::Client::builder()
+            .timeout(Duration::from_secs(8))
+            .redirect(reqwest::redirect::Policy::none())
+            .no_proxy()
+            .build()
+        {
+            Ok(c) => c,
+            Err(_) => return json_error_http_res(502, "local_http_client_failed"),
+        },
+    };
+
+    let method = match method_upper.as_str() {
+        "GET" => reqwest::Method::GET,
+        "HEAD" => reqwest::Method::HEAD,
+        "POST" => reqwest::Method::POST,
+        _ => return json_error_http_res(405, "method_not_allowed"),
+    };
+
+    let mut builder = client
+        .request(method, parsed_url)
+        // Defense in depth: always mark tunneled requests as forwarded so local-only
+        // routes like `/api/bootstrap` reject them even if ever reached.
+        .header("x-forwarded-for", "relay");
+
+    for (raw_name, raw_val) in req.headers {
+        let lower = raw_name.trim().to_ascii_lowercase();
+        if matches!(
+            lower.as_str(),
+            "authorization" | "content-type" | "accept" | "if-none-match"
+        ) && !raw_val.chars().any(|c| c == '\r' || c == '\n' || c == '\0')
+        {
+            builder = builder.header(lower, raw_val);
+        }
+    }
+
+    if let Some(body_bytes) = req_body
+        && method_upper == "POST"
+    {
+        builder = builder.body(body_bytes);
+    }
+
+    let resp = match builder.send().await {
+        Ok(r) => r,
+        Err(_) => return json_error_http_res(502, "local_host_unreachable"),
+    };
+
+    let status = resp.status().as_u16();
+    let mut out_headers = HashMap::new();
+    for key in [
+        "content-type",
+        "cache-control",
+        "referrer-policy",
+        "x-content-type-options",
+        "content-security-policy",
+        "etag",
+    ] {
+        if let Some(val) = resp.headers().get(key)
+            && let Ok(s) = val.to_str()
+        {
+            out_headers.insert(key.to_string(), s.to_string());
+        }
+    }
+
+    let bytes = match resp.bytes().await {
+        Ok(b) => b,
+        Err(_) => return json_error_http_res(502, "local_response_read_failed"),
+    };
+    if bytes.len() > MAX_TUNNEL_HTTP_RES_BODY {
+        return json_error_http_res(502, "response_too_large");
+    }
+
+    let (body, body_base64) = if bytes.is_empty() {
+        (None, None)
+    } else {
+        match String::from_utf8(bytes.to_vec()) {
+            Ok(text) => (Some(text), None),
+            Err(err) => (
+                None,
+                Some(base64::engine::general_purpose::STANDARD.encode(err.into_bytes())),
+            ),
+        }
+    };
+
+    TunneledHttpResponse {
+        status,
+        headers: out_headers,
+        body,
+        body_base64,
+    }
 }
 
 fn spawn_local_tcp_bridge(
@@ -717,9 +1127,15 @@ fn spawn_local_ws_bridge(
 ) -> mpsc::UnboundedSender<Vec<u8>> {
     let (in_tx, mut in_rx) = mpsc::unbounded_channel::<Vec<u8>>();
     tokio::spawn(async move {
-        let local_url = format!("ws://127.0.0.1:{local_port}{path}");
+        let local_url = build_local_ws_url(local_port, &path);
         let ws = match tokio_tungstenite::connect_async(&local_url).await {
             Ok((stream, _)) => stream,
+            Err(tokio_tungstenite::tungstenite::Error::Http(resp))
+                if matches!(resp.status().as_u16(), 401 | 403) =>
+            {
+                let _ = out_tx.send(RelayFrame::close(cid, Some(CLOSE_REVOKED)));
+                return;
+            }
             Err(_) => {
                 let _ = out_tx.send(RelayFrame::close(cid, Some(1011)));
                 return;
@@ -796,6 +1212,8 @@ mod tests {
             RelayFrame::close(43, None),
             RelayFrame::ping(b"hb-1".to_vec()),
             RelayFrame::pong(b"hb-1".to_vec()),
+            RelayFrame::http_req(101, br#"{"method":"GET","path":"/status"}"#.to_vec()),
+            RelayFrame::http_res(101, br#"{"status":200,"body":"{\"online\":true}"}"#.to_vec()),
         ];
 
         for frame in frames {
@@ -1063,5 +1481,403 @@ mod tests {
 
         handle.shutdown().await;
         server.abort();
+    }
+
+    #[test]
+    fn open_path_sanitization_enforces_ws_prefix_and_strips_untrusted_prefixes() {
+        assert_eq!(extract_open_path(b"/ws?token=abc123", "/ws"), "/ws?token=abc123");
+        assert_eq!(extract_open_path(b"/ws", "/ws"), "/ws");
+        assert_eq!(
+            extract_open_path(br#"{"path":"/ws?token=xyz"}"#, "/ws"),
+            "/ws?token=xyz"
+        );
+        assert_eq!(extract_open_path(b"", "/ws"), "/ws");
+
+        for untrusted in [
+            b"/api/bootstrap".as_slice(),
+            b"/api/admin/export",
+            b"/ws/../api/bootstrap",
+            b"/ws/%2e%2e/api/bootstrap",
+            b"//evil.com/ws?token=1",
+            b"https://evil.com/ws?token=1",
+            b"@evil.com/ws?token=1",
+            b"/ws?token=a\r\nX-Injected: 1",
+            b"/ws\\..\\admin",
+            b"/ws#frag",
+        ] {
+            assert_eq!(
+                extract_open_path(untrusted, "/ws"),
+                "/ws",
+                "untrusted payload must fall back to /ws: {:?}",
+                String::from_utf8_lossy(untrusted)
+            );
+            assert_eq!(
+                build_local_ws_url(8443, &String::from_utf8_lossy(untrusted)),
+                "ws://127.0.0.1:8443/ws"
+            );
+        }
+        assert_eq!(
+            build_local_ws_url(8443, "/ws?token=seat-42"),
+            "ws://127.0.0.1:8443/ws?token=seat-42"
+        );
+    }
+
+    #[tokio::test]
+    async fn local_ws_bridge_forwards_exact_open_path_and_query_string() {
+        let host_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let host_port = host_listener.local_addr().unwrap().port();
+        let (uri_tx, uri_rx) = tokio::sync::oneshot::channel::<String>();
+        let host_task = tokio::spawn(async move {
+            let Ok((tcp, _)) = host_listener.accept().await else {
+                return;
+            };
+            let mut seen_uri = String::new();
+            let ws = accept_hdr_async(tcp, |req: &Request, resp: Response| {
+                seen_uri = req.uri().to_string();
+                Ok(resp)
+            })
+            .await
+            .unwrap();
+            let _ = uri_tx.send(seen_uri);
+            let (mut tx, mut rx) = ws.split();
+            let _ = tx
+                .send(Message::Text(r#"{"type":"house_state","ok":true}"#.into()))
+                .await;
+            while let Some(Ok(_)) = rx.next().await {}
+        });
+
+        let relay_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let relay_addr = relay_listener.local_addr().unwrap();
+        let (reply_tx, reply_rx) = tokio::sync::oneshot::channel::<RelayFrame>();
+        let relay_task = tokio::spawn(async move {
+            let (tcp, _) = relay_listener.accept().await.unwrap();
+            let ws = tokio_tungstenite::accept_async(tcp).await.unwrap();
+            let (mut tx, mut rx) = ws.split();
+            tx.send(Message::Binary(
+                RelayFrame::open(21, b"/ws?token=seat-secret-42".to_vec())
+                    .encode()
+                    .into(),
+            ))
+            .await
+            .unwrap();
+            while let Some(Ok(Message::Binary(bin))) = rx.next().await {
+                let frame = RelayFrame::decode(bin.as_ref()).unwrap();
+                if frame.kind == KIND_DATA && frame.cid == 21 {
+                    let _ = reply_tx.send(frame);
+                    break;
+                }
+            }
+        });
+
+        let cfg = RelayClientConfig::local_ws(
+            format!("http://{relay_addr}"),
+            "ws-query-house",
+            "auth456",
+            host_port,
+            "/ws",
+        );
+        let handle = RelayClient::spawn(cfg).unwrap();
+        assert!(handle.wait_connected(Duration::from_secs(3)).await);
+
+        let seen_uri = tokio::time::timeout(Duration::from_secs(3), uri_rx)
+            .await
+            .expect("host saw WS connect")
+            .unwrap();
+        assert_eq!(seen_uri, "/ws?token=seat-secret-42");
+
+        let reply = tokio::time::timeout(Duration::from_secs(3), reply_rx)
+            .await
+            .expect("initial house_state frame")
+            .unwrap();
+        assert_eq!(reply.payload, br#"{"type":"house_state","ok":true}"#);
+
+        handle.shutdown().await;
+        host_task.abort();
+        relay_task.abort();
+    }
+
+    #[tokio::test]
+    async fn end_to_end_http_tunneling_proxies_guest_api_and_blocks_admin_routes() {
+        // Local mock HTTP host server verifying method, path, headers, and body.
+        let host_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let host_port = host_listener.local_addr().unwrap().port();
+        let local_hits = Arc::new(AtomicUsize::new(0));
+        let hits_srv = Arc::clone(&local_hits);
+        let host_task = tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = host_listener.accept().await else {
+                    break;
+                };
+                let hits_inner = Arc::clone(&hits_srv);
+                tokio::spawn(async move {
+                    let mut buf = vec![0u8; 8192];
+                    let n = stream.read(&mut buf).await.unwrap_or(0);
+                    if n == 0 {
+                        return;
+                    }
+                    hits_inner.fetch_add(1, Ordering::SeqCst);
+                    let raw = String::from_utf8_lossy(&buf[..n]).to_string();
+                    let (head, body) = raw.split_once("\r\n\r\n").unwrap_or((&raw, ""));
+                    let first = head.lines().next().unwrap_or("");
+                    let lower_head = head.to_ascii_lowercase();
+                    let has_xff = lower_head.contains("x-forwarded-for: relay");
+                    let has_desktop_tok = lower_head.contains("x-desktop-token:");
+                    let has_bearer = lower_head.contains("authorization: bearer seat_tok_1");
+
+                    let (status_line, resp_body) = if first.starts_with("GET /status ") {
+                        (
+                            "200 OK",
+                            serde_json::json!({
+                                "ok": true,
+                                "online": true,
+                                "house_name": "Sunday Table",
+                                "active_game": "pitch",
+                                "seated_names": ["Grandpa", "May"],
+                                "xff": has_xff,
+                            })
+                            .to_string(),
+                        )
+                    } else if first.starts_with("POST /api/join ") {
+                        (
+                            "200 OK",
+                            serde_json::json!({
+                                "outcome": "seated",
+                                "echo_body": body,
+                                "xff": has_xff,
+                                "had_desktop_token": has_desktop_tok,
+                            })
+                            .to_string(),
+                        )
+                    } else if first.starts_with("GET /api/house ") {
+                        (
+                            "200 OK",
+                            serde_json::json!({
+                                "house_name": "Sunday Table",
+                                "authed": has_bearer,
+                            })
+                            .to_string(),
+                        )
+                    } else {
+                        ("404 Not Found", r#"{"error":"not_found"}"#.to_string())
+                    };
+                    let resp = format!(
+                        "HTTP/1.1 {status_line}\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{resp_body}",
+                        resp_body.len()
+                    );
+                    let _ = stream.write_all(resp.as_bytes()).await;
+                });
+            }
+        });
+
+        // Mock relay server that verifies X-FCH-HTTP-Tunnel header and sends allowed + forbidden HTTP reqs.
+        let relay_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let relay_addr = relay_listener.local_addr().unwrap();
+        let (done_tx, done_rx) =
+            tokio::sync::oneshot::channel::<(bool, HashMap<u32, TunneledHttpResponse>)>();
+
+        let relay_task = tokio::spawn(async move {
+            let (tcp, _) = relay_listener.accept().await.unwrap();
+            let mut advertised_tunnel = false;
+            let ws = accept_hdr_async(tcp, |req: &Request, resp: Response| {
+                advertised_tunnel = req
+                    .headers()
+                    .get("x-fch-http-tunnel")
+                    .and_then(|v| v.to_str().ok())
+                    == Some("1");
+                Ok(resp)
+            })
+            .await
+            .unwrap();
+            let (mut tx, mut rx) = ws.split();
+
+            let requests: Vec<(u32, TunneledHttpRequest)> = vec![
+                (
+                    1,
+                    TunneledHttpRequest {
+                        method: "GET".into(),
+                        path: "/status".into(),
+                        headers: HashMap::new(),
+                        body: None,
+                        body_base64: None,
+                    },
+                ),
+                (
+                    2,
+                    TunneledHttpRequest {
+                        method: "POST".into(),
+                        path: "/api/join".into(),
+                        headers: HashMap::from([
+                            ("content-type".into(), "application/json".into()),
+                            ("x-desktop-token".into(), "must-be-stripped".into()),
+                        ]),
+                        body: Some(r#"{"code":"abc","guest_name":"May"}"#.into()),
+                        body_base64: None,
+                    },
+                ),
+                (
+                    3,
+                    TunneledHttpRequest {
+                        method: "GET".into(),
+                        path: "/api/house".into(),
+                        headers: HashMap::from([(
+                            "authorization".into(),
+                            "Bearer seat_tok_1".into(),
+                        )]),
+                        body: None,
+                        body_base64: None,
+                    },
+                ),
+                // Must be blocked without hitting local host:
+                (
+                    4,
+                    TunneledHttpRequest {
+                        method: "GET".into(),
+                        path: "/api/bootstrap".into(),
+                        headers: HashMap::new(),
+                        body: None,
+                        body_base64: None,
+                    },
+                ),
+                (
+                    5,
+                    TunneledHttpRequest {
+                        method: "GET".into(),
+                        path: "/api/admin/export".into(),
+                        headers: HashMap::new(),
+                        body: None,
+                        body_base64: None,
+                    },
+                ),
+            ];
+
+            for (id, req) in &requests {
+                let bytes = serde_json::to_vec(req).unwrap();
+                tx.send(Message::Binary(RelayFrame::http_req(*id, bytes).encode().into()))
+                    .await
+                    .unwrap();
+            }
+
+            let mut results = HashMap::new();
+            while results.len() < requests.len() {
+                if let Some(Ok(Message::Binary(bin))) = rx.next().await {
+                    let frame = RelayFrame::decode(bin.as_ref()).unwrap();
+                    if frame.kind == KIND_HTTP_RES {
+                        let parsed: TunneledHttpResponse =
+                            serde_json::from_slice(&frame.payload).unwrap();
+                        results.insert(frame.cid, parsed);
+                    }
+                } else {
+                    break;
+                }
+            }
+            let _ = done_tx.send((advertised_tunnel, results));
+        });
+
+        let cfg = RelayClientConfig::local_ws(
+            format!("http://{relay_addr}"),
+            "http-tunnel-house",
+            "auth789",
+            host_port,
+            "/ws",
+        );
+        let handle = RelayClient::spawn(cfg).unwrap();
+        assert!(handle.wait_connected(Duration::from_secs(3)).await);
+
+        let (advertised, results) = tokio::time::timeout(Duration::from_secs(3), done_rx)
+            .await
+            .expect("HTTP tunnel responses received")
+            .unwrap();
+        assert!(advertised, "host must advertise x-fch-http-tunnel: 1");
+
+        // 1: GET /status
+        let r1 = &results[&1];
+        assert_eq!(r1.status, 200);
+        let v1: serde_json::Value = serde_json::from_str(r1.body.as_deref().unwrap()).unwrap();
+        assert_eq!(v1["online"], true);
+        assert_eq!(v1["active_game"], "pitch");
+        assert_eq!(v1["seated_names"], serde_json::json!(["Grandpa", "May"]));
+        assert_eq!(v1["xff"], true);
+
+        // 2: POST /api/join (desktop token stripped, xff injected)
+        let r2 = &results[&2];
+        assert_eq!(r2.status, 200);
+        let v2: serde_json::Value = serde_json::from_str(r2.body.as_deref().unwrap()).unwrap();
+        assert_eq!(v2["outcome"], "seated");
+        assert_eq!(v2["echo_body"], r#"{"code":"abc","guest_name":"May"}"#);
+        assert_eq!(v2["xff"], true);
+        assert_eq!(v2["had_desktop_token"], false);
+
+        // 3: GET /api/house (Authorization forwarded)
+        let r3 = &results[&3];
+        assert_eq!(r3.status, 200);
+        let v3: serde_json::Value = serde_json::from_str(r3.body.as_deref().unwrap()).unwrap();
+        assert_eq!(v3["authed"], true);
+
+        // 4 & 5: /api/bootstrap and /api/admin/export blocked with 403, local host hit ONLY 3 times!
+        assert_eq!(results[&4].status, 403);
+        assert_eq!(results[&5].status, 403);
+        assert_eq!(local_hits.load(Ordering::SeqCst), 3);
+
+        handle.shutdown().await;
+        host_task.abort();
+        relay_task.abort();
+    }
+
+    #[tokio::test]
+    async fn local_ws_bridge_maps_401_to_close_4001_revoked() {
+        let host_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let host_port = host_listener.local_addr().unwrap().port();
+        let host_task = tokio::spawn(async move {
+            if let Ok((mut stream, _)) = host_listener.accept().await {
+                let mut buf = [0u8; 2048];
+                let _ = stream.read(&mut buf).await;
+                let _ = stream
+                    .write_all(b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    .await;
+            }
+        });
+
+        let relay_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let relay_addr = relay_listener.local_addr().unwrap();
+        let (close_tx, close_rx) = tokio::sync::oneshot::channel::<RelayFrame>();
+        let relay_task = tokio::spawn(async move {
+            let (tcp, _) = relay_listener.accept().await.unwrap();
+            let ws = tokio_tungstenite::accept_async(tcp).await.unwrap();
+            let (mut tx, mut rx) = ws.split();
+            tx.send(Message::Binary(
+                RelayFrame::open(33, b"/ws?token=revoked".to_vec())
+                    .encode()
+                    .into(),
+            ))
+            .await
+            .unwrap();
+            while let Some(Ok(Message::Binary(bin))) = rx.next().await {
+                let frame = RelayFrame::decode(bin.as_ref()).unwrap();
+                if frame.kind == KIND_CLOSE && frame.cid == 33 {
+                    let _ = close_tx.send(frame);
+                    break;
+                }
+            }
+        });
+
+        let cfg = RelayClientConfig::local_ws(
+            format!("http://{relay_addr}"),
+            "revoked-house",
+            "auth999",
+            host_port,
+            "/ws",
+        );
+        let handle = RelayClient::spawn(cfg).unwrap();
+        assert!(handle.wait_connected(Duration::from_secs(3)).await);
+
+        let closed = tokio::time::timeout(Duration::from_secs(3), close_rx)
+            .await
+            .expect("revoked close frame")
+            .unwrap();
+        assert_eq!(closed.close_code(), Some(4001));
+
+        handle.shutdown().await;
+        host_task.abort();
+        relay_task.abort();
     }
 }

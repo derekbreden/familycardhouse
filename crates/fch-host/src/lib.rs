@@ -25,7 +25,7 @@ use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     net::SocketAddr,
     path::PathBuf,
     sync::{Arc, Mutex},
@@ -207,6 +207,21 @@ impl HostRuntime {
         ids
     }
 
+    fn online_seat_names(inner: &RuntimeInner) -> Vec<String> {
+        let online: HashSet<&str> = inner
+            .peers
+            .values()
+            .map(|p| p.seat_id.as_str())
+            .collect();
+        inner
+            .house
+            .seats
+            .iter()
+            .filter(|s| s.active && online.contains(s.id.as_str()))
+            .map(|s| s.name.clone())
+            .collect()
+    }
+
     fn broadcast_game_views(inner: &RuntimeInner) {
         let Some(engine) = &inner.active_engine else {
             return;
@@ -313,6 +328,7 @@ pub fn router(host: SharedHost) -> Router {
         .route("/games/cribbage.js", get(|| asset("text/javascript", include_str!("../../../web/games/cribbage.js"))))
         .route("/games/bridge.js", get(|| asset("text/javascript", include_str!("../../../web/games/bridge.js"))))
         .route("/.well-known/fch-probe/{nonce}", get(handle_probe))
+        .route("/status", get(api_status))
         .route("/api/status", get(api_status))
         .route("/api/bootstrap", get(api_bootstrap))
         .route("/api/invite-info", get(api_invite_info))
@@ -366,14 +382,19 @@ async fn handle_probe(
 
 async fn api_status(State(host): State<SharedHost>) -> Json<Value> {
     let g = host.inner.lock().unwrap();
+    let active_game = g.active_engine.as_ref().map(|e| e.kind());
+    let seated_names = HostRuntime::online_seat_names(&g);
     Json(json!({
         "ok": true,
+        "online": true,
         "service": "family-card-house",
         "version": env!("CARGO_PKG_VERSION"),
         "house_id": g.house.id,
         "house_name": g.house.name,
         "connection_mode": g.connection_mode,
         "seats": g.house.public_seats().len(),
+        "active_game": active_game,
+        "seated_names": seated_names,
     }))
 }
 
@@ -894,17 +915,25 @@ async fn api_admin_import(
 
 #[derive(Deserialize)]
 struct WsQuery {
-    token: String,
+    #[serde(default)]
+    token: Option<String>,
 }
 
 async fn ws_upgrade(
     State(host): State<SharedHost>,
+    headers: HeaderMap,
     Query(q): Query<WsQuery>,
     ws: WebSocketUpgrade,
 ) -> Result<Response, StatusCode> {
+    let token = q
+        .token
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+        .or_else(|| HostRuntime::extract_bearer(&headers))
+        .ok_or(StatusCode::UNAUTHORIZED)?;
     let seat_id = {
         let g = host.inner.lock().unwrap();
-        let (seat, _) = HostRuntime::resolve_seat_or_admin(&g, &q.token)?;
+        let (seat, _) = HostRuntime::resolve_seat_or_admin(&g, &token)?;
         seat.ok_or(StatusCode::UNAUTHORIZED)?
     };
     Ok(ws.on_upgrade(move |socket| handle_ws(host, seat_id, socket)))
@@ -956,7 +985,15 @@ async fn handle_ws(host: SharedHost, seat_id: SeatId, socket: WebSocket) {
     });
 
     while let Some(Ok(msg)) = stream.next().await {
-        let Message::Text(text) = msg else { continue };
+        let text = match msg {
+            Message::Text(t) => t.to_string(),
+            Message::Binary(b) => match String::from_utf8(b.to_vec()) {
+                Ok(s) => s,
+                Err(_) => continue,
+            },
+            Message::Close(_) => break,
+            _ => continue,
+        };
         let Ok(client_msg) = serde_json::from_str::<ClientMessage>(&text) else {
             continue;
         };
@@ -1098,5 +1135,218 @@ async fn handle_ws(host: SharedHost, seat_id: SeatId, socket: WebSocket) {
         let mut g = host.inner.lock().unwrap();
         g.peers.remove(&conn_id);
         HostRuntime::broadcast_presence(&g);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{TcpListener, TcpStream};
+
+    async fn http_request(
+        addr: SocketAddr,
+        method: &str,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: Option<&str>,
+    ) -> (u16, String) {
+        let mut stream = TcpStream::connect(addr).await.unwrap();
+        let body_bytes = body.unwrap_or("").as_bytes();
+        let mut req = format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\n", addr.port());
+        for (k, v) in headers {
+            req.push_str(&format!("{k}: {v}\r\n"));
+        }
+        if body.is_some() {
+            req.push_str("Content-Type: application/json\r\n");
+            req.push_str(&format!("Content-Length: {}\r\n", body_bytes.len()));
+        }
+        req.push_str("\r\n");
+        stream.write_all(req.as_bytes()).await.unwrap();
+        if !body_bytes.is_empty() {
+            stream.write_all(body_bytes).await.unwrap();
+        }
+        let mut raw = Vec::new();
+        stream.read_to_end(&mut raw).await.unwrap();
+        let text = String::from_utf8_lossy(&raw).to_string();
+        let (head, body_part) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
+        let status = head
+            .lines()
+            .next()
+            .and_then(|l| l.split_whitespace().nth(1))
+            .and_then(|s| s.parse::<u16>().ok())
+            .unwrap_or(0);
+        (status, body_part.to_string())
+    }
+
+    async fn ws_handshake(
+        addr: SocketAddr,
+        path: &str,
+        extra_headers: &[(&str, &str)],
+    ) -> (u16, TcpStream) {
+        let mut stream = TcpStream::connect(addr).await.unwrap();
+        let mut req = format!(
+            "GET {path} HTTP/1.1\r\n\
+             Host: 127.0.0.1:{}\r\n\
+             Upgrade: websocket\r\n\
+             Connection: Upgrade\r\n\
+             Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\
+             Sec-WebSocket-Version: 13\r\n",
+            addr.port()
+        );
+        for (k, v) in extra_headers {
+            req.push_str(&format!("{k}: {v}\r\n"));
+        }
+        req.push_str("\r\n");
+        stream.write_all(req.as_bytes()).await.unwrap();
+        let mut buf = Vec::new();
+        let mut tmp = [0u8; 1024];
+        loop {
+            let n = stream.read(&mut tmp).await.unwrap();
+            assert!(n > 0, "socket closed before HTTP response headers");
+            buf.extend_from_slice(&tmp[..n]);
+            if buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                break;
+            }
+        }
+        let head = String::from_utf8_lossy(&buf);
+        let status = head
+            .lines()
+            .next()
+            .and_then(|l| l.split_whitespace().nth(1))
+            .and_then(|s| s.parse::<u16>().ok())
+            .unwrap_or(0);
+        (status, stream)
+    }
+
+    #[tokio::test]
+    async fn status_alias_reports_live_presence_active_game_and_ws_auth() {
+        let tmp_path = std::env::temp_dir().join(format!(
+            "fch-host-status-{}.fchhouse",
+            house::random_token_hex(8)
+        ));
+        let runtime = HostRuntime::open(HostConfig {
+            house_path: tmp_path.clone(),
+            house_name: "Sunday Table".to_string(),
+            host_name: "Grandpa".to_string(),
+            ..HostConfig::default()
+        })
+        .unwrap();
+        let (house_id, _, _, host_token, invite_code) = runtime.house_summary();
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let app = router(runtime).into_make_service_with_connect_info::<SocketAddr>();
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        // 1. Both /status and /api/status return identical rich JSON with backwards-compatible fields.
+        let (st1, body1) = http_request(addr, "GET", "/status", &[], None).await;
+        let (st2, body2) = http_request(addr, "GET", "/api/status", &[], None).await;
+        assert_eq!(st1, 200);
+        assert_eq!(st2, 200);
+        let v1: Value = serde_json::from_str(&body1).unwrap();
+        let v2: Value = serde_json::from_str(&body2).unwrap();
+        assert_eq!(v1, v2);
+        assert_eq!(v1["ok"], true);
+        assert_eq!(v1["online"], true);
+        assert_eq!(v1["service"], "family-card-house");
+        assert_eq!(v1["house_id"], house_id);
+        assert_eq!(v1["house_name"], "Sunday Table");
+        assert_eq!(v1["seats"], 1);
+        assert!(v1["active_game"].is_null());
+        assert_eq!(v1["seated_names"], json!([]));
+
+        // 2. Join May and Frank via POST /api/join.
+        let (jst, jbody) = http_request(
+            addr,
+            "POST",
+            "/api/join",
+            &[],
+            Some(&json!({"code": invite_code, "guest_name": "May"}).to_string()),
+        )
+        .await;
+        assert_eq!(jst, 200);
+        let may_token = serde_json::from_str::<Value>(&jbody).unwrap()["seat"]["session_token"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        let (jst2, jbody2) = http_request(
+            addr,
+            "POST",
+            "/api/join",
+            &[],
+            Some(&json!({"code": invite_code, "guest_name": "Frank"}).to_string()),
+        )
+        .await;
+        assert_eq!(jst2, 200);
+        let frank_token = serde_json::from_str::<Value>(&jbody2).unwrap()["seat"]["session_token"]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        // 3. Unauthorized /ws upgrade fails with 401; valid ?token= and Bearer header both succeed.
+        let (bad_ws, _) = ws_handshake(addr, "/ws", &[]).await;
+        assert_eq!(bad_ws, 401);
+
+        let (ws_grandpa_1, _sock_g1) =
+            ws_handshake(addr, &format!("/ws?token={host_token}"), &[]).await;
+        assert_eq!(ws_grandpa_1, 101);
+        let (ws_grandpa_2, _sock_g2) =
+            ws_handshake(addr, "/ws", &[("Authorization", &format!("Bearer {host_token}"))]).await;
+        assert_eq!(ws_grandpa_2, 101);
+        let (ws_may, sock_may) =
+            ws_handshake(addr, &format!("/ws?token={may_token}"), &[]).await;
+        assert_eq!(ws_may, 101);
+        let (ws_frank, _sock_frank) =
+            ws_handshake(addr, &format!("/ws?token={frank_token}"), &[]).await;
+        assert_eq!(ws_frank, 101);
+
+        // Give handle_ws tasks a brief moment to register peers.
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+        let (_, live_body) = http_request(addr, "GET", "/status", &[], None).await;
+        let live: Value = serde_json::from_str(&live_body).unwrap();
+        assert_eq!(live["online"], true);
+        assert_eq!(live["seats"], 3);
+        // Deduplicated and in table order: Grandpa, May, Frank.
+        assert_eq!(live["seated_names"], json!(["Grandpa", "May", "Frank"]));
+
+        // 4. Start a game and confirm active_game appears in /status.
+        let (gst, _) = http_request(
+            addr,
+            "POST",
+            "/api/game/start",
+            &[("Authorization", &format!("Bearer {host_token}"))],
+            Some(&json!({"game": "cribbage"}).to_string()),
+        )
+        .await;
+        assert_eq!(gst, 200);
+        let (_, game_body) = http_request(addr, "GET", "/status", &[], None).await;
+        let game_status: Value = serde_json::from_str(&game_body).unwrap();
+        assert_eq!(game_status["active_game"], "cribbage");
+
+        // 5. Disconnecting May removes her from seated_names.
+        drop(sock_may);
+        tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+        let (_, after_drop_body) = http_request(addr, "GET", "/status", &[], None).await;
+        let after_drop: Value = serde_json::from_str(&after_drop_body).unwrap();
+        assert_eq!(after_drop["seated_names"], json!(["Grandpa", "Frank"]));
+
+        // 6. Bootstrap remains strictly forbidden whenever forwarded from relay.
+        let (boot_fwd_st, _) = http_request(
+            addr,
+            "GET",
+            "/api/bootstrap",
+            &[("X-Forwarded-For", "relay")],
+            None,
+        )
+        .await;
+        assert_eq!(boot_fwd_st, 403);
+
+        server.abort();
+        let _ = std::fs::remove_file(&tmp_path);
     }
 }

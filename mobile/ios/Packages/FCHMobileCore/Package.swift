@@ -14,8 +14,13 @@ let package = Package(
         ),
     ],
     targets: [
+        .binaryTarget(
+            name: "FCHEngineFFI",
+            path: "../../Frameworks/FCHEngine.xcframework"
+        ),
         .target(
             name: "FCHMobileCore",
+            dependencies: ["FCHEngineFFI"],
             swiftSettings: [
                 .swiftLanguageMode(.v6),
             ]

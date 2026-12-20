@@ -17,6 +17,10 @@ const SHA256_HEX_RE = /^[0-9a-f]{64}$/i;
 
 const MAX_AUTH_LEN = 256;
 const MAX_MESSAGE_BYTES = 1024 * 1024; // 1 MiB
+const MAX_OPEN_PATH_BYTES = 2048;
+const MAX_HTTP_TUNNEL_REQ_BYTES = 256 * 1024; // 256 KiB
+const HTTP_TUNNEL_TIMEOUT_MS = 10000;
+const STATUS_TUNNEL_TIMEOUT_MS = 3000;
 const MAX_BUNDLE_BYTES = 4 * 1024 * 1024; // 4 MiB
 const MAX_PROBE_BODY_BYTES = 4096;
 const MAX_PROBE_RESPONSE_BYTES = 8192;
@@ -32,6 +36,8 @@ export const KIND_DATA = 0x02;
 export const KIND_CLOSE = 0x03;
 export const KIND_PING = 0x04;
 export const KIND_PONG = 0x05;
+export const KIND_HTTP_REQ = 0x06;
+export const KIND_HTTP_RES = 0x07;
 
 export const CLOSE_REVOKED = 4001;
 export const CLOSE_LAPTOP_OFFLINE = 4004;
@@ -66,8 +72,68 @@ const VALID_STANDARD_CLOSE_CODES = new Set([
   1000, 1001, 1002, 1003, 1007, 1008, 1009, 1010, 1011,
 ]);
 
+const ALLOWED_TUNNEL_REQ_HEADERS = [
+  "authorization",
+  "content-type",
+  "accept",
+  "if-none-match",
+];
+
+const ALLOWED_TUNNEL_RES_HEADERS = [
+  "content-type",
+  "cache-control",
+  "referrer-policy",
+  "x-content-type-options",
+  "content-security-policy",
+  "etag",
+];
+
+const GUEST_API_METHODS = new Map([
+  ["/api/invite-info", new Set(["GET"])],
+  ["/api/join", new Set(["POST"])],
+  ["/api/admission", new Set(["GET"])],
+  ["/api/house", new Set(["GET"])],
+  ["/api/game/start", new Set(["POST"])],
+  ["/api/game/action", new Set(["POST"])],
+]);
+
+const STATIC_WEB_ASSETS = new Set([
+  "/app.css",
+  "/app.js",
+  "/video.js",
+  "/icon.svg",
+  "/games/common.js",
+  "/games/pitch.js",
+  "/games/tiles.js",
+  "/games/nerts.js",
+  "/games/rolling_green.js",
+  "/games/cribbage.js",
+  "/games/bridge.js",
+]);
+
+const JOIN_PATH_RE = /^\/join\/[A-Za-z0-9_-]{1,128}$/;
+
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
+const fatalTextDecoder = new TextDecoder("utf-8", { fatal: true });
+
+function bytesToBase64(bytes) {
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+function base64ToBytes(b64) {
+  const binary = atob(b64);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    out[i] = binary.charCodeAt(i);
+  }
+  return out;
+}
 
 function jsonResponse(body, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(body), {
@@ -1607,9 +1673,17 @@ export default {
         const roomId = env.RELAY_ROOM.idFromName(normalizedHouseId);
         const stub = env.RELAY_ROOM.get(roomId);
         if (url.pathname === "/status" || url.pathname === "/api/status") {
+          if (request.method !== "GET" && request.method !== "HEAD") {
+            return jsonResponse({ ok: false, error: "method_not_allowed" }, 405);
+          }
           const rewritten = new URL(request.url);
-          rewritten.pathname = `/v1/status/${normalizedHouseId}`;
-          return stub.fetch(new Request(rewritten.toString(), request));
+          rewritten.pathname = "/internal/status";
+          return stub.fetch(
+            new Request(rewritten.toString(), {
+              method: request.method,
+              headers: new Headers(request.headers),
+            }),
+          );
         }
         if (url.pathname === "/ws") {
           const upgrade = request.headers.get("Upgrade");
@@ -1618,9 +1692,81 @@ export default {
           }
           const rewritten = new URL(request.url);
           rewritten.pathname = `/v1/client/${normalizedHouseId}`;
-          return stub.fetch(new Request(rewritten.toString(), request));
+          const fwdHeaders = new Headers(request.headers);
+          fwdHeaders.set("X-FCH-Client-Path", "/ws");
+          fwdHeaders.set("X-FCH-Client-Mode", "text");
+          return stub.fetch(
+            new Request(rewritten.toString(), {
+              method: request.method,
+              headers: fwdHeaders,
+            }),
+          );
+        }
+        const allowedApiMethods = GUEST_API_METHODS.get(url.pathname);
+        if (allowedApiMethods) {
+          if (!allowedApiMethods.has(request.method)) {
+            return jsonResponse({ ok: false, error: "method_not_allowed" }, 405);
+          }
+          const rewritten = new URL(request.url);
+          rewritten.pathname = `/internal/tunnel${url.pathname}`;
+          const fwdHeaders = new Headers();
+          for (const key of ALLOWED_TUNNEL_REQ_HEADERS) {
+            const val = request.headers.get(key);
+            if (val) fwdHeaders.set(key, val);
+          }
+          const init = {
+            method: request.method,
+            headers: fwdHeaders,
+          };
+          if (request.method !== "GET" && request.method !== "HEAD") {
+            const bodyBuf = await request.arrayBuffer();
+            if (bodyBuf.byteLength > MAX_HTTP_TUNNEL_REQ_BYTES) {
+              return jsonResponse({ ok: false, error: "payload_too_large" }, 413);
+            }
+            init.body = bodyBuf;
+          }
+          return stub.fetch(new Request(rewritten.toString(), init));
+        }
+        if (STATIC_WEB_ASSETS.has(url.pathname)) {
+          if (request.method !== "GET" && request.method !== "HEAD") {
+            return jsonResponse({ ok: false, error: "method_not_allowed" }, 405);
+          }
+          const rewritten = new URL(request.url);
+          rewritten.pathname = `/internal/tunnel${url.pathname}`;
+          const fwdHeaders = new Headers();
+          for (const key of ALLOWED_TUNNEL_REQ_HEADERS) {
+            const val = request.headers.get(key);
+            if (val) fwdHeaders.set(key, val);
+          }
+          return stub.fetch(
+            new Request(rewritten.toString(), {
+              method: request.method,
+              headers: fwdHeaders,
+            }),
+          );
         }
         if (url.pathname === "/" || url.pathname.startsWith("/join/")) {
+          if (request.method !== "GET" && request.method !== "HEAD") {
+            return jsonResponse({ ok: false, error: "method_not_allowed" }, 405);
+          }
+          if (url.pathname === "/" || JOIN_PATH_RE.test(url.pathname)) {
+            const tunnelUrl = new URL(request.url);
+            tunnelUrl.pathname = `/internal/tunnel-if-supported${url.pathname}`;
+            const fwdHeaders = new Headers();
+            for (const key of ALLOWED_TUNNEL_REQ_HEADERS) {
+              const val = request.headers.get(key);
+              if (val) fwdHeaders.set(key, val);
+            }
+            const tunnelRes = await stub.fetch(
+              new Request(tunnelUrl.toString(), {
+                method: request.method,
+                headers: fwdHeaders,
+              }),
+            );
+            if (tunnelRes.status !== 204 && tunnelRes.status !== 503 && tunnelRes.status !== 504) {
+              return tunnelRes;
+            }
+          }
           // Preview-crawler safe landing page: GET never seats a player or touches host state.
           // Neutral same-origin doorway with zero external purchase or pricing links.
           const statusRes = await stub.fetch(
@@ -1630,7 +1776,7 @@ export default {
           const online = Boolean(statusData.online);
           const safeHost = hostLower.replace(/[^a-z0-9.-]/g, "");
           const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Family Card House · Invitation</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0d493f;color:#f7f0e2;font:16px/1.5 -apple-system,BlinkMacSystemFont,sans-serif;padding:24px}.card{max-width:440px;width:100%;background:#f8f2e4;color:#102a24;border-radius:18px;padding:26px;border:2px solid #c99d4e;box-shadow:0 16px 40px #0005}h1{font:700 24px/1.2 Georgia,serif;margin:0 0 10px}p{margin:0 0 14px;color:#384b45}.pill{display:inline-block;padding:4px 10px;border-radius:999px;font-size:13px;font-weight:700;background:${online ? "#daf5e6;color:#12603b" : "#f5e8cc;color:#6e4b12"};margin-bottom:14px}button.btn{display:inline-block;padding:11px 18px;border:0;border-radius:10px;background:#0d493f;color:#f8f2e4;font:inherit;font-weight:700;cursor:pointer}</style></head><body><main class="card"><span class="pill">${online ? "House is open right now" : "Host laptop is currently offline"}</span><h1>Family Card House</h1><p>You’ve been invited to <strong>${safeHost}</strong>. No account is needed — guests join right in the browser or with the free iPhone or Android companion app.</p><p>${online ? "Your host’s table is open. Refresh if the card table does not finish loading in a moment." : "Ask your host to open Family Card House on their laptop, then tap Check Again below."}</p><button type="button" class="btn" onclick="location.reload()">Check Again</button></main></body></html>`;
-          return new Response(html, {
+          return new Response(request.method === "HEAD" ? null : html, {
             status: 200,
             headers: {
               "Content-Type": "text/html; charset=utf-8",
@@ -1750,6 +1896,8 @@ export class RelayRoom {
     this.state = state;
     this.env = env;
     this.nextCid = 1;
+    this.nextHttpReqId = 1;
+    this.pendingHttp = new Map();
     this.replacedHosts = new WeakSet();
     this.closedClients = new WeakSet();
   }
@@ -1781,7 +1929,7 @@ export class RelayRoom {
       if (this.replacedHosts.has(ws) || !this._isSocketOpen(ws)) continue;
       const att = this._readAttachment(ws);
       if (!att || att.role !== "host" || att.replaced) continue;
-      return { ws, auth: att.auth };
+      return { ws, auth: att.auth, httpTunnel: Boolean(att.httpTunnel) };
     }
     return null;
   }
@@ -1819,6 +1967,25 @@ export class RelayRoom {
     return cid;
   }
 
+  _allocateHttpReqId() {
+    let id = this.nextHttpReqId >>> 0;
+    if (id === 0) id = 1;
+    while (id === 0 || this.pendingHttp.has(id)) {
+      id = (id + 1) >>> 0;
+      if (id === 0) id = 1;
+    }
+    this.nextHttpReqId = id === 0xffffffff ? 1 : id + 1;
+    return id;
+  }
+
+  _rejectAllPendingHttp(reason = "laptop_offline") {
+    for (const [reqId, pending] of this.pendingHttp.entries()) {
+      clearTimeout(pending.timer);
+      this.pendingHttp.delete(reqId);
+      pending.resolve({ ok: false, error: reason });
+    }
+  }
+
   _markClientClosed(ws) {
     this.closedClients.add(ws);
     const att = this._readAttachment(ws);
@@ -1848,10 +2015,177 @@ export class RelayRoom {
       return true;
     } catch {
       this._markHostReplaced(hostWs);
+      this._rejectAllPendingHttp("laptop_offline");
       safeClose(hostWs, 1011, "host_send_failed");
       this._kickAllClients(CLOSE_LAPTOP_OFFLINE, "laptop_offline");
       return false;
     }
+  }
+
+  _tunnelHttpRequest(hostWs, method, targetPath, headersObj, bodyBytes, timeoutMs) {
+    const reqId = this._allocateHttpReqId();
+    const payloadObj = {
+      method,
+      path: targetPath,
+      headers: headersObj,
+    };
+    if (bodyBytes && bodyBytes.byteLength > 0) {
+      try {
+        payloadObj.body = fatalTextDecoder.decode(bodyBytes);
+      } catch {
+        payloadObj.body_base64 = bytesToBase64(bodyBytes);
+      }
+    }
+    const payloadBytes = textEncoder.encode(JSON.stringify(payloadObj));
+    if (payloadBytes.byteLength > MAX_MESSAGE_BYTES) {
+      return Promise.resolve({ ok: false, error: "payload_too_large" });
+    }
+
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        if (this.pendingHttp.delete(reqId)) {
+          resolve({ ok: false, error: "host_timeout" });
+        }
+      }, timeoutMs);
+      this.pendingHttp.set(reqId, { resolve, timer });
+      const sent = this._sendToHost(hostWs, encodeRelayFrame(reqId, KIND_HTTP_REQ, payloadBytes));
+      if (!sent) {
+        clearTimeout(timer);
+        if (this.pendingHttp.delete(reqId)) {
+          resolve({ ok: false, error: "laptop_offline" });
+        }
+      }
+    });
+  }
+
+  _buildTunneledResponse(method, resObj) {
+    const status =
+      Number.isInteger(resObj.status) && resObj.status >= 100 && resObj.status <= 599
+        ? resObj.status
+        : 502;
+    const headers = new Headers({
+      "Cache-Control": "no-store",
+      ...CORS_HEADERS,
+    });
+    if (resObj.headers && typeof resObj.headers === "object") {
+      for (const key of ALLOWED_TUNNEL_RES_HEADERS) {
+        const val = resObj.headers[key];
+        if (typeof val === "string" && !/[\r\n]/.test(val)) {
+          headers.set(key, val);
+        }
+      }
+    }
+    if (!headers.has("Content-Type")) {
+      headers.set("Content-Type", "application/json; charset=utf-8");
+    }
+    if (method === "HEAD" || status === 204 || status === 304) {
+      return new Response(null, { status, headers });
+    }
+    let body = null;
+    if (typeof resObj.body === "string") {
+      body = resObj.body;
+    } else if (typeof resObj.body_base64 === "string") {
+      try {
+        body = base64ToBytes(resObj.body_base64);
+      } catch {
+        return jsonResponse({ ok: false, error: "invalid_host_response" }, 502);
+      }
+    }
+    return new Response(body, { status, headers });
+  }
+
+  async _handleSubdomainStatus(request) {
+    if (request.method !== "GET" && request.method !== "HEAD") {
+      return jsonResponse({ ok: false, error: "method_not_allowed" }, 405);
+    }
+    if (request.method === "HEAD") {
+      return emptyResponse(200);
+    }
+    const host = this._getActiveHost();
+    if (!host) {
+      return jsonResponse({ online: false }, 200);
+    }
+    if (!host.httpTunnel) {
+      return jsonResponse({ online: true }, 200);
+    }
+    const tunneled = await this._tunnelHttpRequest(
+      host.ws,
+      "GET",
+      "/status",
+      { accept: "application/json" },
+      null,
+      STATUS_TUNNEL_TIMEOUT_MS,
+    );
+    if (
+      tunneled.ok &&
+      tunneled.response.status === 200 &&
+      typeof tunneled.response.body === "string"
+    ) {
+      try {
+        const parsed = JSON.parse(tunneled.response.body);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          return jsonResponse({ ...parsed, online: true }, 200);
+        }
+      } catch {
+        // Fall through to minimal online indicator.
+      }
+    }
+    return jsonResponse({ online: true }, 200);
+  }
+
+  async _handleTunneledHttp(request, targetPath, { requireCapability = false } = {}) {
+    const host = this._getActiveHost();
+    if (!host) {
+      if (requireCapability) {
+        return new Response(null, { status: 204 });
+      }
+      return jsonResponse({ ok: false, online: false, error: "laptop_offline" }, 503);
+    }
+    if (requireCapability && !host.httpTunnel) {
+      return new Response(null, { status: 204 });
+    }
+
+    let bodyBytes = null;
+    if (request.method !== "GET" && request.method !== "HEAD") {
+      const buf = await request.arrayBuffer();
+      if (buf.byteLength > MAX_HTTP_TUNNEL_REQ_BYTES) {
+        return jsonResponse({ ok: false, error: "payload_too_large" }, 413);
+      }
+      if (buf.byteLength > 0) {
+        bodyBytes = new Uint8Array(buf);
+      }
+    }
+
+    const headersObj = {};
+    for (const key of ALLOWED_TUNNEL_REQ_HEADERS) {
+      const val = request.headers.get(key);
+      if (val && !/[\r\n]/.test(val)) {
+        headersObj[key] = val;
+      }
+    }
+
+    const result = await this._tunnelHttpRequest(
+      host.ws,
+      request.method,
+      targetPath,
+      headersObj,
+      bodyBytes,
+      HTTP_TUNNEL_TIMEOUT_MS,
+    );
+    if (!result.ok) {
+      if (result.error === "laptop_offline") {
+        return jsonResponse({ ok: false, online: false, error: "laptop_offline" }, 503);
+      }
+      if (result.error === "host_timeout") {
+        return jsonResponse({ ok: false, error: "host_timeout" }, 504);
+      }
+      if (result.error === "payload_too_large") {
+        return jsonResponse({ ok: false, error: "payload_too_large" }, 413);
+      }
+      return jsonResponse({ ok: false, error: result.error || "tunnel_failed" }, 502);
+    }
+
+    return this._buildTunneledResponse(request.method, result.response);
   }
 
   async fetch(request) {
@@ -1868,6 +2202,20 @@ export class RelayRoom {
       return jsonResponse({ online }, 200);
     }
 
+    if (url.pathname === "/internal/status") {
+      return this._handleSubdomainStatus(request);
+    }
+
+    if (url.pathname.startsWith("/internal/tunnel-if-supported/")) {
+      const targetPath = `${url.pathname.slice("/internal/tunnel-if-supported".length)}${url.search}`;
+      return this._handleTunneledHttp(request, targetPath, { requireCapability: true });
+    }
+
+    if (url.pathname.startsWith("/internal/tunnel/")) {
+      const targetPath = `${url.pathname.slice("/internal/tunnel".length)}${url.search}`;
+      return this._handleTunneledHttp(request, targetPath, { requireCapability: false });
+    }
+
     const match = url.pathname.match(/^\/v1\/(host|client)\/([^/]+)$/);
     if (!match) {
       return jsonResponse({ ok: false, error: "not_found" }, 404);
@@ -1882,7 +2230,7 @@ export class RelayRoom {
     if (role === "host") {
       return this._handleHostConnect(request, url);
     }
-    return this._handleClientConnect();
+    return this._handleClientConnect(request, url);
   }
 
   _handleHostConnect(request, url) {
@@ -1890,6 +2238,9 @@ export class RelayRoom {
     if (!auth || auth.length > MAX_AUTH_LEN) {
       return jsonResponse({ ok: false, error: "missing_auth" }, 401);
     }
+    const httpTunnel =
+      request.headers.get("X-FCH-HTTP-Tunnel") === "1" ||
+      url.searchParams.get("http_tunnel") === "1";
 
     const existing = this._getActiveHost();
     if (existing) {
@@ -1897,6 +2248,7 @@ export class RelayRoom {
         return jsonResponse({ ok: false, error: "forbidden" }, 403);
       }
       this._markHostReplaced(existing.ws);
+      this._rejectAllPendingHttp("laptop_offline");
       this._kickAllClients(CLOSE_LAPTOP_OFFLINE, "laptop_offline");
       safeClose(existing.ws, 1000, "replaced");
     }
@@ -1906,12 +2258,12 @@ export class RelayRoom {
     const server = pair[1];
 
     this.state.acceptWebSocket(server, ["host"]);
-    this._writeAttachment(server, { role: "host", auth, replaced: false });
+    this._writeAttachment(server, { role: "host", auth, replaced: false, httpTunnel });
 
     return new Response(null, { status: 101, webSocket: client });
   }
 
-  _handleClientConnect() {
+  _handleClientConnect(request, url) {
     const pair = new WebSocketPair();
     const client = pair[0];
     const server = pair[1];
@@ -1923,11 +2275,34 @@ export class RelayRoom {
       return new Response(null, { status: 101, webSocket: client });
     }
 
+    const rawClientPath = request.headers.get("X-FCH-Client-Path") || "/ws";
+    const safePath =
+      rawClientPath === "/ws" ||
+      (rawClientPath.startsWith("/ws/") && !rawClientPath.includes(".."))
+        ? rawClientPath
+        : "/ws";
+    const openPath = `${safePath}${url.search || ""}`.slice(0, MAX_OPEN_PATH_BYTES);
+    const explicitMode = request.headers.get("X-FCH-Client-Mode");
+    const initialMode =
+      explicitMode === "text" ||
+      url.searchParams.has("token") ||
+      url.searchParams.get("mode") === "text"
+        ? "text"
+        : "binary";
+
     const cid = this._allocateCid();
     this.state.acceptWebSocket(server, ["client", `cid:${cid}`]);
-    this._writeAttachment(server, { role: "client", cid, closedByHost: false });
+    this._writeAttachment(server, {
+      role: "client",
+      cid,
+      closedByHost: false,
+      mode: initialMode,
+    });
 
-    const sent = this._sendToHost(host.ws, encodeRelayFrame(cid, KIND_OPEN));
+    const sent = this._sendToHost(
+      host.ws,
+      encodeRelayFrame(cid, KIND_OPEN, textEncoder.encode(openPath)),
+    );
     if (!sent) {
       this._markClientClosed(server);
       safeClose(server, CLOSE_LAPTOP_OFFLINE, "laptop_offline");
@@ -1970,8 +2345,23 @@ export class RelayRoom {
         if (payload.byteLength > MAX_MESSAGE_BYTES) return;
         const clientWs = this._getClientByCid(cid);
         if (!clientWs) return;
+        const clientAtt = this._readAttachment(clientWs);
         try {
-          clientWs.send(payload.slice());
+          if (clientAtt && clientAtt.mode === "text") {
+            let textPayload = null;
+            try {
+              textPayload = fatalTextDecoder.decode(payload);
+            } catch {
+              textPayload = null;
+            }
+            if (textPayload !== null) {
+              clientWs.send(textPayload);
+            } else {
+              clientWs.send(payload.slice());
+            }
+          } else {
+            clientWs.send(payload.slice());
+          }
         } catch {
           this._markClientClosed(clientWs);
           safeClose(clientWs, 1011, "client_send_failed");
@@ -1992,20 +2382,55 @@ export class RelayRoom {
         safeClose(clientWs, code, reason);
         break;
       }
+      case KIND_HTTP_RES: {
+        const pending = this.pendingHttp.get(cid);
+        if (!pending) return;
+        clearTimeout(pending.timer);
+        this.pendingHttp.delete(cid);
+        if (payload.byteLength > MAX_MESSAGE_BYTES) {
+          pending.resolve({ ok: false, error: "response_too_large" });
+          return;
+        }
+        let parsed;
+        try {
+          parsed = JSON.parse(textDecoder.decode(payload));
+        } catch {
+          pending.resolve({ ok: false, error: "invalid_host_response" });
+          return;
+        }
+        if (!parsed || typeof parsed !== "object" || typeof parsed.status !== "number") {
+          pending.resolve({ ok: false, error: "invalid_host_response" });
+          return;
+        }
+        pending.resolve({ ok: true, response: parsed });
+        break;
+      }
       default:
         break;
     }
   }
 
   _handleClientMessage(clientWs, cid, message) {
-    const bytes = toUint8Array(message);
+    let bytes;
+    let isText = false;
+    if (typeof message === "string") {
+      isText = true;
+      bytes = textEncoder.encode(message);
+    } else {
+      bytes = toUint8Array(message);
+    }
     if (!bytes) {
-      this._closeClientAndNotifyHost(clientWs, cid, 1003, "binary_required");
+      this._closeClientAndNotifyHost(clientWs, cid, 1003, "unsupported_message");
       return;
     }
     if (bytes.byteLength > MAX_MESSAGE_BYTES) {
       this._closeClientAndNotifyHost(clientWs, cid, 1009, "message_too_big");
       return;
+    }
+    const att = this._readAttachment(clientWs);
+    const nextMode = isText ? "text" : "binary";
+    if (att && att.mode !== nextMode) {
+      this._writeAttachment(clientWs, { ...att, mode: nextMode });
     }
     const host = this._getActiveHost();
     if (!host) {
@@ -2040,6 +2465,7 @@ export class RelayRoom {
     if (att.role === "host") {
       if (att.replaced || this.replacedHosts.has(ws)) return;
       this._markHostReplaced(ws);
+      this._rejectAllPendingHttp("laptop_offline");
       this._kickAllClients(CLOSE_LAPTOP_OFFLINE, "laptop_offline");
       return;
     }

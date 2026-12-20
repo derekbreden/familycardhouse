@@ -5,6 +5,7 @@ members = [
     "crates/fch-games",
     "crates/fch-net",
     "crates/fch-host",
+    "crates/fch-mobile-ffi",
 ]
 resolver = "2"
 

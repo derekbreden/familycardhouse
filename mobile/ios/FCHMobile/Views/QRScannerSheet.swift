@@ -111,10 +111,6 @@ struct QRScannerSheet: View {
 
             Button {
                 dismiss()
-                Task { @MainActor in
-                    try? await Task.sleep(for: .milliseconds(220))
-                    session.showJoinSheet = true
-                }
             } label: {
                 HStack(spacing: 9) {
                     Image(systemName: "link")
@@ -162,10 +158,6 @@ struct QRScannerSheet: View {
 
                     Button("Paste Invite Link") {
                         dismiss()
-                        Task { @MainActor in
-                            try? await Task.sleep(for: .milliseconds(220))
-                            session.showJoinSheet = true
-                        }
                     }
                     .buttonStyle(FeltRaisedButtonStyle())
                     .frame(height: 48)
@@ -181,7 +173,7 @@ struct QRScannerSheet: View {
         do {
             let parsed = try InviteLinkParser.parse(payload)
             HouseHaptics.success()
-            session.openParsedInvite(parsed)
+            session.beginJoinFlow(from: parsed)
             dismiss()
         } catch {
             HouseHaptics.warning()

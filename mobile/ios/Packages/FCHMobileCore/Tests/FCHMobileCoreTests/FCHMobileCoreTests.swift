@@ -251,15 +251,6 @@ final class FCHMobileCoreTests: XCTestCase {
         XCTAssertEqual(store.load().first?.id, b1.id)
     }
 
-    func testNativePrefsInjectionEscapesScriptBreakouts() {
-        let prefs = PersonalPrefs(displayName: "</script><img src=x>", handedness: .left)
-        let origin = HouseOrigin(scheme: "https", host: "familycardhouse.com", port: 443)
-        let js = NativePrefsInjection.bootstrapScript(prefs: prefs, allowedOrigin: origin)
-        XCTAssertTrue(js.contains("window.__FCH_NATIVE_PREFS__"))
-        XCTAssertFalse(js.contains("</script>"))
-        XCTAssertTrue(js.contains("<\\/script>"))
-    }
-
     // MARK: - Live Demo Link & Offline Practice Pitch
 
     func testParsesDemoHouseUniversalLinkWithFriendlyDefaultName() throws {
@@ -424,4 +415,550 @@ final class FCHMobileCoreTests: XCTestCase {
             XCTAssertLessThan(hypot(card.x, card.y), 0.05)
         }
     }
+
+    // MARK: - Rust FFI Bridge, Catalog, JSONValue & WireCard
+
+    func testRustCatalogDefaultRulesAndWireCardConversion() throws {
+        let catalog = try RustGameSession.listGames()
+        XCTAssertEqual(catalog.count, 6)
+        let kinds = Set(catalog.map(\.kind))
+        XCTAssertEqual(kinds, Set(GameKind.allCases))
+
+        for kind in GameKind.allCases {
+            let rules = try RustGameSession.defaultRules(for: kind)
+            XCTAssertNotNil(rules.objectValue, "Expected default rules object for \(kind.rawValue)")
+        }
+
+        // Lossless JSONValue round-trip (strictly distinguishing Bool vs Int vs Double).
+        let sample: JSONValue = [
+            "flag_t": true,
+            "flag_f": false,
+            "zero": 0,
+            "one": 1,
+            "neg": -42,
+            "pi": 3.14,
+            "text": "hello",
+            "empty": nil,
+            "arr": [1, "two", true, nil],
+        ]
+        let encoded = try sample.jsonData()
+        let decoded = try JSONValue.parse(encoded)
+        XCTAssertEqual(decoded, sample)
+        XCTAssertEqual(decoded["flag_t"]?.boolValue, true)
+        XCTAssertEqual(decoded["zero"]?.intValue, 0)
+        XCTAssertNil(decoded["zero"]?.boolValue)
+        XCTAssertEqual(decoded["pi"]?.doubleValue, 3.14)
+
+        // WireCard -> PitchCard conversion for standard cards & both Jokers.
+        let aceHearts = WireCard(id: 1, deckIndex: 0, face: .standard(suit: .hearts, rank: .ace))
+        XCTAssertEqual(aceHearts.toPitchCard(), .standard(suit: .hearts, rank: 14))
+        XCTAssertEqual(aceHearts.shortLabel, "A♥")
+
+        let hiJoker = WireCard(id: 53, deckIndex: 0, face: .joker(.high))
+        XCTAssertEqual(hiJoker.toPitchCard(), .highJoker)
+        XCTAssertEqual(hiJoker.shortLabel, "Hi★")
+
+        let loJoker = WireCard(id: 54, deckIndex: 0, face: .joker(.low))
+        XCTAssertEqual(loJoker.toPitchCard(), .lowJoker)
+        XCTAssertEqual(loJoker.shortLabel, "Lo☆")
+    }
+
+    // MARK: - 1. Pitch Full Hand via RustGameSession + SoloGameBot
+
+    func testRustPitchFullHandWithSoloGameBotAcrossSeeds() throws {
+        let seats = ["You", "Grandpa", "May", "Frank", "Jo"]
+        for seed in [UInt64(42), UInt64(1337), UInt64(9001)] {
+            let session = try RustGameSession(kind: .pitch, seatIDs: seats, seed: seed)
+            var seenPhases = Set<String>()
+            var reachedSummary = false
+
+            for step in 0..<120 {
+                let spec = try session.view(for: nil)
+                let specPitch = try XCTUnwrap(spec.pitchState())
+                XCTAssertTrue(specPitch.yourHand.isEmpty, "Spectator must never see private hands")
+                seenPhases.insert(spec.phase)
+
+                if spec.phase == "hand_summary" {
+                    XCTAssertNotNil(specPitch.lastLedger, "Hand summary must include authoritative ledger")
+                    let nextSeat = spec.activeSeats.first ?? seats[0]
+                    let nextView = try session.view(for: nextSeat)
+                    let action = try XCTUnwrap(SoloGameBot.chooseAction(for: nextSeat, kind: .pitch, seatView: nextView))
+                    XCTAssertEqual(action["action"]?.stringValue, "next_hand")
+                    _ = try session.applyAction(seatID: nextSeat, action: action)
+                    reachedSummary = true
+                    break
+                }
+
+                let activeSeat = try XCTUnwrap(spec.activeSeats.first, "Expected active seat at step \(step)")
+                let seatView = try session.view(for: activeSeat)
+                XCTAssertNotNil(seatView.pitchState(), "PitchSeatState must decode in phase \(seatView.phase)")
+                let action = try XCTUnwrap(
+                    SoloGameBot.chooseAction(for: activeSeat, kind: .pitch, seatView: seatView),
+                    "Bot returned nil in Pitch phase \(seatView.phase) for \(activeSeat)"
+                )
+                _ = try session.applyAction(seatID: activeSeat, action: action)
+            }
+
+            XCTAssertTrue(reachedSummary, "Pitch seed \(seed) should complete a full hand through hand_summary")
+            XCTAssertTrue(seenPhases.contains("cut"))
+            XCTAssertTrue(seenPhases.contains("auction"))
+            XCTAssertTrue(seenPhases.contains("choose_trump_and_partner"))
+            XCTAssertTrue(seenPhases.contains("exchange"))
+            XCTAssertTrue(seenPhases.contains("play"))
+        }
+    }
+
+    // MARK: - 2. Rolling Green Shuffle via RustGameSession + SoloGameBot
+
+    func testRustRollingGreenWashDealAndPlayLifecycle() throws {
+        let seats = ["You", "Grandpa", "May", "Frank"]
+        let session = try RustGameSession(kind: .rollingGreen, seatIDs: seats, seed: 77)
+
+        // Wash phase: bots push the wash circle until energy hits target, then deal.
+        var enteredPlay = false
+        for step in 0..<25 {
+            let actor = seats[step % seats.count]
+            let view = try session.view(for: actor)
+            let state = try XCTUnwrap(view.rollingGreenState())
+            if view.phase == "play" {
+                enteredPlay = true
+                XCTAssertEqual(state.yourHand.count, state.rules.handSize)
+                break
+            }
+            let action = try XCTUnwrap(SoloGameBot.chooseAction(for: actor, kind: .rollingGreen, seatView: view))
+            _ = try session.applyAction(seatID: actor, action: action)
+        }
+        XCTAssertTrue(enteredPlay, "Rolling Green should progress from wash to play")
+
+        // Play phase: bots draw, meld, play to center, claim, and discard without illegal moves.
+        for step in 0..<16 {
+            let actor = seats[step % seats.count]
+            let view = try session.view(for: actor)
+            XCTAssertNotNil(view.rollingGreenState())
+            let action = try XCTUnwrap(SoloGameBot.chooseAction(for: actor, kind: .rollingGreen, seatView: view))
+            _ = try session.applyAction(seatID: actor, action: action)
+        }
+
+        // End round -> round_summary -> next_wash.
+        let ended = try session.applyAction(seatID: "You", action: ["action": "end_round"])
+        XCTAssertEqual(ended.view.phase, "round_summary")
+        let summaryState = try XCTUnwrap(ended.view.rollingGreenState())
+        XCTAssertNotNil(summaryState.lastRoundSummary)
+
+        let nextAction = try XCTUnwrap(SoloGameBot.chooseAction(for: "Grandpa", kind: .rollingGreen, seatView: try session.view(for: "Grandpa")))
+        XCTAssertEqual(nextAction["action"]?.stringValue, "next_wash")
+        let backToWash = try session.applyAction(seatID: "Grandpa", action: nextAction)
+        XCTAssertEqual(backToWash.view.phase, "wash")
+    }
+
+    // MARK: - 3. Nerts Real-Time Multi-Seat Play + Stuck Agreement
+
+    func testRustNertsMultiSeatBotAndStuckAgreement() throws {
+        let seats = ["You", "May", "Frank", "Jo"]
+        let session = try RustGameSession(kind: .nerts, seatIDs: seats, seed: 1234)
+        var actionsApplied = 0
+        var foundationBuilt = false
+
+        for step in 0..<60 {
+            let actor = seats[step % seats.count]
+            let view = try session.view(for: actor)
+            let state = try XCTUnwrap(view.nertsState())
+            if !state.foundations.isEmpty {
+                foundationBuilt = true
+            }
+            if view.finished { break }
+            let action = try XCTUnwrap(SoloGameBot.chooseAction(for: actor, kind: .nerts, seatView: view))
+            _ = try session.applyAction(seatID: actor, action: action)
+            actionsApplied += 1
+        }
+        XCTAssertGreaterThanOrEqual(actionsApplied, 40)
+        XCTAssertTrue(foundationBuilt, "Nerts bots should play Aces and build shared foundations")
+
+        // Verify when human votes stuck, bots without foundation plays cooperate via vote_stuck.
+        let fresh = try RustGameSession(kind: .nerts, seatIDs: ["You", "May"], seed: 99)
+        _ = try fresh.applyAction(seatID: "You", action: ["action": "vote_stuck"])
+        let mayView = try fresh.view(for: "May")
+        let mayState = try XCTUnwrap(mayView.nertsState())
+        let mayAction = try XCTUnwrap(SoloGameBot.chooseAction(for: "May", kind: .nerts, seatView: mayView))
+        if mayState.legal.foundationPlays.isEmpty {
+            XCTAssertEqual(mayAction["action"]?.stringValue, "vote_stuck")
+        }
+        _ = try fresh.applyAction(seatID: "May", action: mayAction)
+    }
+
+    // MARK: - 4. Cribbage Full Hand (Verified Auto & Count Aloud)
+
+    func testRustCribbageFullHandVerifiedAutoAndCountAloud() throws {
+        for scoringMode in ["verified_auto", "count_aloud"] {
+            let rules: JSONValue = [
+                "target_score": 121,
+                "scoring_mode": .string(scoringMode),
+                "enable_skunk_tracking": true,
+            ]
+            let session = try RustGameSession(kind: .cribbage, seatIDs: ["You", "Grandpa"], rules: rules)
+            var seenPhases = Set<String>()
+            var completedHand = false
+
+            for step in 0..<120 {
+                let probe = try session.view(for: "You")
+                seenPhases.insert(probe.phase)
+                if probe.finished || probe.phase == "hand_summary" {
+                    let state = try XCTUnwrap(probe.cribbageState())
+                    XCTAssertEqual(state.scoredShows.count, 3, "2-player Cribbage should score 2 hands + 1 crib")
+                    // Confirm our Swift Cribbage scorer matches Rust's authoritative score on every show!
+                    for entry in state.scoredShows {
+                        let swiftScore = SoloGameBot.scoreCribbageHand(
+                            hand: entry.cards,
+                            starter: entry.starter,
+                            isCrib: entry.isCrib
+                        )
+                        XCTAssertEqual(swiftScore, entry.score.total, "Swift Cribbage scorer must match Rust exactly")
+                    }
+                    if !probe.finished {
+                        let nextAction = try XCTUnwrap(SoloGameBot.chooseAction(for: "You", kind: .cribbage, seatView: probe))
+                        XCTAssertEqual(nextAction["action"]?.stringValue, "next_hand")
+                        _ = try session.applyAction(seatID: "You", action: nextAction)
+                    }
+                    completedHand = true
+                    break
+                }
+
+                let activeSeat = try XCTUnwrap(probe.activeSeats.first, "Expected active seat at step \(step)")
+                let seatView = try session.view(for: activeSeat)
+                XCTAssertNotNil(seatView.cribbageState())
+                let action = try XCTUnwrap(
+                    SoloGameBot.chooseAction(for: activeSeat, kind: .cribbage, seatView: seatView),
+                    "Bot returned nil in Cribbage (\(scoringMode)) phase \(seatView.phase)"
+                )
+                _ = try session.applyAction(seatID: activeSeat, action: action)
+            }
+
+            XCTAssertTrue(completedHand, "Cribbage (\(scoringMode)) should complete a full hand")
+            XCTAssertTrue(seenPhases.contains("cut_for_dealer"))
+            XCTAssertTrue(seenPhases.contains("discard_to_crib"))
+            XCTAssertTrue(seenPhases.contains("cut_starter"))
+            XCTAssertTrue(seenPhases.contains("pegging"))
+            XCTAssertTrue(seenPhases.contains("show"))
+        }
+    }
+
+    // MARK: - 5. Bridge Full Deal + Dummy Ownership Semantics
+
+    func testRustBridgeFullDealAndDeclarerControlsDummy() throws {
+        let seats = ["North", "East", "South", "West"]
+        let session = try RustGameSession(kind: .bridge, seatIDs: seats, seed: 55)
+
+        // Force South to win a 1♠ contract so South is Declarer and North is Dummy.
+        let initial = try session.view(for: "South")
+        var current = initial
+        var southBid = false
+        while current.phase == "auction" {
+            let active = try XCTUnwrap(current.activeSeats.first)
+            let action: JSONValue
+            if active == "South" && !southBid {
+                action = ["action": "bid", "level": 1, "strain": "spades"]
+                southBid = true
+            } else {
+                action = ["action": "pass"]
+            }
+            current = try session.applyAction(seatID: active, action: action).view
+        }
+
+        XCTAssertEqual(current.phase, "play")
+        let afterAuction = try XCTUnwrap(try session.view(for: "South").bridgeState())
+        XCTAssertEqual(afterAuction.contract?.declarer, "South")
+        XCTAssertEqual(afterAuction.contract?.dummy, "North")
+        XCTAssertFalse(afterAuction.dummyExposed)
+
+        var southPlayedFromDummy = false
+        var dummyWasExposed = false
+
+        for _ in 0..<60 {
+            let southView = try session.view(for: "South")
+            let southState = try XCTUnwrap(southView.bridgeState())
+            if southState.dummyExposed {
+                dummyWasExposed = true
+                XCTAssertNotNil(southState.dummyHand)
+            }
+            if southView.phase == "hand_summary" {
+                XCTAssertNotNil(southState.lastBreakdown)
+                XCTAssertEqual(southState.tricksWon.ns + southState.tricksWon.ew, 13)
+                break
+            }
+
+            let controller = try XCTUnwrap(southView.activeSeats.first)
+            // Dummy (North) must NEVER be an active seat during play when South is Declarer!
+            XCTAssertNotEqual(controller, "North", "Declarer (South), not Dummy (North), must control Dummy's plays")
+
+            let ctrlView = try session.view(for: controller)
+            let ctrlState = try XCTUnwrap(ctrlView.bridgeState())
+            if controller == "South" && ctrlState.legal.playFromSeat == "North" {
+                southPlayedFromDummy = true
+            }
+            let action = try XCTUnwrap(SoloGameBot.chooseAction(for: controller, kind: .bridge, seatView: ctrlView))
+            _ = try session.applyAction(seatID: controller, action: action)
+        }
+
+        XCTAssertTrue(dummyWasExposed, "Dummy hand must be exposed after opening lead")
+        XCTAssertTrue(southPlayedFromDummy, "South (Declarer) must play North's (Dummy's) cards")
+
+        // Also test fully autonomous AI Bridge auction + play from fresh seed.
+        let autoSession = try RustGameSession(kind: .bridge, seatIDs: seats, seed: 2026)
+        for _ in 0..<80 {
+            let probe = try autoSession.view(for: "South")
+            if probe.phase == "hand_summary" { break }
+            let active = try XCTUnwrap(probe.activeSeats.first)
+            let view = try autoSession.view(for: active)
+            let action = try XCTUnwrap(SoloGameBot.chooseAction(for: active, kind: .bridge, seatView: view))
+            _ = try autoSession.applyAction(seatID: active, action: action)
+        }
+        let autoEnd = try autoSession.view(for: "South")
+        XCTAssertEqual(autoEnd.phase, "hand_summary")
+    }
+
+    // MARK: - 6. Tiles Valid ENABLE1 Word Play & Manual Auto-Accept
+
+    func testRustTilesBotPlaysValidEnglishWordsAndAutoAcceptsManualMode() throws {
+        let session = try RustGameSession(kind: .tiles, seatIDs: ["You", "Grandpa"])
+        let initialView = try session.view(for: "You")
+        let initialState = try XCTUnwrap(initialView.tilesState())
+        XCTAssertGreaterThan(initialState.dictionaryWordCount, 170_000)
+        XCTAssertEqual(initialState.myRack.count, 7)
+
+        var wordsPlayed = 0
+        var totalScoreEarned = 0
+
+        for _ in 0..<10 {
+            let probe = try session.view(for: "You")
+            if probe.finished { break }
+            let active = try XCTUnwrap(probe.activeSeats.first)
+            let seatView = try session.view(for: active)
+            let action = try XCTUnwrap(SoloGameBot.chooseAction(for: active, kind: .tiles, seatView: seatView))
+            let outcome = try session.applyAction(seatID: active, action: action)
+            let updatedState = try XCTUnwrap(outcome.view.tilesState())
+            if action["action"]?.stringValue == "play_tiles" {
+                wordsPlayed += 1
+                // Every word the bot plays must pass authoritative ENABLE1 auto-challenge!
+                XCTAssertEqual(
+                    updatedState.lastChallengeLookup?.outcome,
+                    "valid_play",
+                    "Bot played a word rejected by ENABLE1: \(String(describing: updatedState.lastChallengeLookup))"
+                )
+            }
+            totalScoreEarned = outcome.view.scores.values.reduce(0, +)
+        }
+
+        XCTAssertGreaterThanOrEqual(wordsPlayed, 2, "Tiles AI should play real valid English words on the board")
+        XCTAssertGreaterThan(totalScoreEarned, 0, "Tiles AI moves must earn real board points")
+
+        // Manual challenge mode: verify bot auto-accepts valid human word!
+        let manualRules: JSONValue = [
+            "auto_challenge_all_words": false,
+            "free_challenges": true,
+        ]
+        let manual = try RustGameSession(kind: .tiles, seatIDs: ["You", "Grandpa"], rules: manualRules)
+        let humanView = try manual.view(for: "You")
+        if let validHumanPlay = SoloGameBot.chooseAction(for: "You", kind: .tiles, seatView: humanView),
+           validHumanPlay["action"]?.stringValue == "play_tiles"
+        {
+            let afterHuman = try manual.applyAction(seatID: "You", action: validHumanPlay)
+            XCTAssertEqual(afterHuman.view.phase, "pending_challenge")
+            let grandpaView = try manual.view(for: "Grandpa")
+            let grandpaResponse = try XCTUnwrap(SoloGameBot.chooseAction(for: "Grandpa", kind: .tiles, seatView: grandpaView))
+            XCTAssertEqual(grandpaResponse["action"]?.stringValue, "accept")
+            let afterAccept = try manual.applyAction(seatID: "Grandpa", action: grandpaResponse)
+            XCTAssertEqual(afterAccept.view.phase, "playing")
+        }
+    }
+
+    // MARK: - Unified SoloTableSession Driver
+
+    @MainActor
+    func testSoloTableSessionInitializesAndDrivesAllSixGames() throws {
+        for kind in GameKind.allCases {
+            let session = try SoloTableSession(kind: kind, humanName: "Derek", seed: 42)
+            XCTAssertEqual(session.kind, kind)
+            XCTAssertEqual(session.view.kind, kind)
+            XCTAssertNil(session.lastError)
+
+            if kind.isRealtime {
+                XCTAssertTrue(session.stepRealtimeAITick(seatIndexHint: 0))
+            } else {
+                _ = session.stepAIUntilHumanTurn(maxSteps: 20)
+                // After stepping AI turns, either human is active, summary is paused, or game finished.
+                XCTAssertTrue(session.isHumanTurn || session.isSummaryPhase || session.view.finished)
+            }
+            try session.reset(seed: 43)
+            XCTAssertNil(session.lastError)
+        }
+    }
+
+    // MARK: - Keychain / InMemory Token Store & LiveHouseClient Protocol
+
+    func testTokenStoreAndLiveHouseURLBuilders() throws {
+        let store = InMemoryTokenStore()
+        let originA = HouseOrigin(scheme: "https", host: "sunday.familycardhouse.com", port: 443)
+        let originB = HouseOrigin(scheme: "http", host: "192.168.1.25", port: 43100)
+
+        try store.saveToken("tok_a", for: originA)
+        try store.saveToken("tok_b", for: originB, housePath: "/h/lake")
+        XCTAssertEqual(store.token(for: originA), "tok_a")
+        XCTAssertEqual(store.token(for: originB, housePath: "/h/lake"), "tok_b")
+        XCTAssertNil(store.token(for: originB, housePath: ""))
+
+        try store.deleteToken(for: originA)
+        XCTAssertNil(store.token(for: originA))
+
+        XCTAssertEqual(
+            LiveHouseClient.webSocketURL(origin: originA, token: "abc123")?.absoluteString,
+            "wss://sunday.familycardhouse.com/ws?token=abc123"
+        )
+        XCTAssertEqual(
+            LiveHouseClient.webSocketURL(origin: originB, housePath: "/h/lake", token: "xyz")?.absoluteString,
+            "ws://192.168.1.25:43100/h/lake/ws?token=xyz"
+        )
+    }
+
+    func testLiveHouseClientHTTPFlowAndStatusFallback() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [StubHouseURLProtocol.self]
+        let session = URLSession(configuration: config)
+        let tokenStore = InMemoryTokenStore()
+        let client = LiveHouseClient(session: session, tokenStore: tokenStore)
+        let origin = HouseOrigin(scheme: "http", host: "127.0.0.1", port: 43100)
+
+        // /api/status returns 404 -> probeStatus transparently falls back to /status!
+        let status = try await client.probeStatus(origin: origin)
+        XCTAssertTrue(status.online)
+        XCTAssertEqual(status.houseName, "Sunday Table")
+        XCTAssertEqual(status.activeGame, .pitch)
+        XCTAssertEqual(status.seatedNames, ["Grandpa", "May"])
+
+        let invite = try await client.fetchInviteInfo(origin: origin, code: "sunday2026")
+        XCTAssertEqual(invite.houseName, "Sunday Table")
+        XCTAssertTrue(invite.usable)
+        XCTAssertFalse(invite.requireHostAdmission)
+
+        let outcome = try await client.joinHouse(origin: origin, code: "sunday2026", guestName: "Derek")
+        guard case .seated(let creds) = outcome else {
+            return XCTFail("Expected immediate seating")
+        }
+        XCTAssertEqual(creds.sessionToken, "seat_tok_999")
+        XCTAssertEqual(client.savedToken(for: origin), "seat_tok_999")
+
+        let house = try await client.fetchHouse(origin: origin, token: creds.sessionToken)
+        XCTAssertEqual(house.houseName, "Sunday Table")
+        XCTAssertEqual(house.yourSeatID, "seat_derek")
+        XCTAssertEqual(house.onlineSeatIDs, ["seat_grandpa", "seat_derek"])
+
+        let started = try await client.startGame(origin: origin, token: creds.sessionToken, game: .cribbage)
+        XCTAssertEqual(started.kind, .cribbage)
+        XCTAssertEqual(started.phase, "cut_for_dealer")
+    }
+
+    func testLiveWebSocketProtocolEncodingAndDecoding() throws {
+        // Outgoing ClientMessage encoding matches crates/fch-core/src/protocol.rs exactly.
+        let encoder = JSONEncoder()
+        let actionMsg = LiveClientMessage.gameAction(
+            actionID: "act_1",
+            expectedVersion: 7,
+            action: ["action": "bid", "amount": 6]
+        )
+        let actionJSON = try JSONValue.parse(try encoder.encode(actionMsg))
+        XCTAssertEqual(actionJSON["type"]?.stringValue, "game_action")
+        XCTAssertEqual(actionJSON["action_id"]?.stringValue, "act_1")
+        XCTAssertEqual(actionJSON["expected_version"]?.intValue, 7)
+        XCTAssertEqual(actionJSON["action"]?["amount"]?.intValue, 6)
+
+        let mediaMsg = LiveClientMessage.updateMediaState(audioEnabled: true, videoEnabled: false, inExternalCall: false)
+        let mediaJSON = try JSONValue.parse(try encoder.encode(mediaMsg))
+        XCTAssertEqual(mediaJSON["type"]?.stringValue, "update_media_state")
+        XCTAssertEqual(mediaJSON["audio_enabled"]?.boolValue, true)
+        XCTAssertEqual(mediaJSON["video_enabled"]?.boolValue, false)
+
+        // Incoming ServerMessage decoding (including flat serde-tagged `game_view`!).
+        let decoder = JSONDecoder()
+
+        let presenceRaw = #"{"type":"peer_presence","online_seat_ids":["seat_a","seat_b"]}"#
+        let presence = try decoder.decode(LiveServerMessage.self, from: Data(presenceRaw.utf8))
+        XCTAssertEqual(presence, .peerPresence(onlineSeatIDs: ["seat_a", "seat_b"]))
+
+        let rejectedRaw = #"{"type":"action_rejected","code":"illegal_move","message":"Must follow suit"}"#
+        let rejected = try decoder.decode(LiveServerMessage.self, from: Data(rejectedRaw.utf8))
+        XCTAssertEqual(rejected, .actionRejected(code: "illegal_move", message: "Must follow suit"))
+
+        let chatRaw = #"{"type":"chat_note","from_seat":"seat_a","from_name":"Grandpa","text":"Good bid!","ts":1700000000}"#
+        let chat = try decoder.decode(LiveServerMessage.self, from: Data(chatRaw.utf8))
+        if case .chatNote(let note) = chat {
+            XCTAssertEqual(note.fromName, "Grandpa")
+            XCTAssertEqual(note.text, "Good bid!")
+        } else {
+            XCTFail("Expected chatNote")
+        }
+
+        let sigRaw = #"{"type":"signal","from_seat":"seat_b","payload":{"signal":"offer","sdp":"v=0..."}}"#
+        let sig = try decoder.decode(LiveServerMessage.self, from: Data(sigRaw.utf8))
+        XCTAssertEqual(sig, .signal(fromSeat: "seat_b", payload: .offer(sdp: "v=0...")))
+
+        // Build a real Rust SeatView, inject `"type": "game_view"`, and verify LiveServerMessage decodes it!
+        let rustSession = try RustGameSession(kind: .pitch, seatIDs: ["a", "b", "c", "d", "e"], seed: 11)
+        let realView = try rustSession.view(for: "a")
+        var flatView = try JSONValue.encode(realView)
+        flatView["type"] = "game_view"
+        let decodedGameView = try decoder.decode(LiveServerMessage.self, from: try flatView.jsonData())
+        XCTAssertEqual(decodedGameView, .gameView(realView))
+    }
+}
+
+// MARK: - Stub URLProtocol for LiveHouseClient Tests
+
+private final class StubHouseURLProtocol: URLProtocol, @unchecked Sendable {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        guard let url = request.url else {
+            client?.urlProtocol(self, didFailWithError: URLError(.badURL))
+            return
+        }
+        let path = url.path
+        let statusCode: Int
+        let body: String
+
+        switch path {
+        case "/api/status":
+            statusCode = 404
+            body = #"{"error":"not_found"}"#
+        case "/status":
+            statusCode = 200
+            body = #"{"ok":true,"online":true,"house_id":"fch_1","house_name":"Sunday Table","seats":3,"active_game":"pitch","seated_names":["Grandpa","May"]}"#
+        case "/api/invite-info":
+            statusCode = 200
+            body = #"{"house_name":"Sunday Table","usable":true,"require_host_admission":false}"#
+        case "/api/join":
+            statusCode = 200
+            body = #"{"outcome":"seated","seat":{"id":"seat_derek","name":"Derek","role":"player","session_token":"seat_tok_999","device_generation":1,"active":true,"joined_at_ms":1000}}"#
+        case "/api/house":
+            statusCode = 200
+            body = #"{"house_id":"fch_1","house_name":"Sunday Table","your_seat_id":"seat_derek","is_admin":false,"connection_mode":"lan_local","seats":[{"id":"seat_grandpa","name":"Grandpa","role":"host"},{"id":"seat_derek","name":"Derek","role":"player"}],"online_seat_ids":["seat_grandpa","seat_derek"],"pending_admissions":[],"default_game":"pitch","saved_rules":{},"catalog":[],"active_game":null,"ice_servers":[]}"#
+        case "/api/game/start":
+            statusCode = 200
+            body = #"{"view":{"kind":"cribbage","version":1,"seat":"seat_derek","phase":"cut_for_dealer","active_seats":["seat_derek"],"finished":false,"scores":{},"state":{},"legal_actions":{},"summary":"Cut for dealer."}}"#
+        default:
+            statusCode = 404
+            body = #"{"error":"unmatched route"}"#
+        }
+
+        let response = HTTPURLResponse(
+            url: url,
+            statusCode: statusCode,
+            httpVersion: "HTTP/1.1",
+            headerFields: ["Content-Type": "application/json"]
+        )!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: Data(body.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
 }

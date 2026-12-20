@@ -30,8 +30,9 @@ pub use probe::{
 };
 pub use relay_client::{
     build_host_relay_url, RelayClient, RelayClientConfig, RelayClientHandle, RelayError,
-    RelayEvent, RelayFrame, RelayTarget, FRAME_HEADER_LEN, KIND_CLOSE, KIND_DATA, KIND_OPEN,
-    KIND_PING, KIND_PONG,
+    RelayEvent, RelayFrame, RelayTarget, TunneledHttpRequest, TunneledHttpResponse,
+    FRAME_HEADER_LEN, KIND_CLOSE, KIND_DATA, KIND_HTTP_REQ, KIND_HTTP_RES, KIND_OPEN, KIND_PING,
+    KIND_PONG,
 };
 pub use upnp::{
     detect_default_gateway_ipv4, detect_lan_ipv4, IgdGateway, Protocol as UpnpProtocol,

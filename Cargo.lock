@@ -389,6 +389,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "fch-mobile-ffi"
+version = "0.2.0"
+dependencies = [
+ "fch-core",
+ "fch-games",
+ "rand 0.9.5",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "fch-net"
 version = "0.2.0"
 dependencies = [

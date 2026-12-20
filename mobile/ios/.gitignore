@@ -2,5 +2,6 @@
 build/
 DerivedData/
 *.xcodeproj/
+Frameworks/FCHEngine.xcframework/
 Packages/FCHMobileCore/.build/
 Packages/FCHMobileCore/.swiftpm/

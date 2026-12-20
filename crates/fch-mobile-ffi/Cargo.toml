@@ -1,0 +1,15 @@
+[package]
+name = "fch-mobile-ffi"
+version.workspace = true
+edition.workspace = true
+
+[lib]
+name = "fch_mobile_ffi"
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+fch-core = { path = "../fch-core" }
+fch-games = { path = "../fch-games" }
+rand.workspace = true
+serde.workspace = true
+serde_json.workspace = true
