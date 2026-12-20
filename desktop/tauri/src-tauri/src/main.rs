@@ -2,7 +2,7 @@
 //!
 //! Responsibilities:
 //! - Spawn and supervise the bundled `family-card-house` sidecar:
-//!   `family-card-house serve --house <app_data>/family.fchhouse --port 0 --relay https://fch-relay.derekbreden.workers.dev`
+//!   `family-card-house serve --house <app_data>/family.fchhouse --port 0 --relay https://relay.familycardhouse.com`
 //! - Pass a fresh 256-bit `FCH_DESKTOP_TOKEN` exclusively via process environment (never argv).
 //! - Hide console windows on Windows (`CREATE_NO_WINDOW`), drain stdout/stderr cleanly, discover
 //!   the ephemeral loopback port, poll `GET /api/status`, and shut down cleanly on exit/update.
@@ -32,7 +32,7 @@ use tauri_plugin_dialog::DialogExt;
 
 const LOOPBACK_HOST: &str = "127.0.0.1";
 const HEALTH_ENDPOINT: &str = "/api/status";
-const DEFAULT_RELAY_URL: &str = "https://fch-relay.derekbreden.workers.dev";
+const DEFAULT_RELAY_URL: &str = "https://relay.familycardhouse.com";
 const STARTUP_TIMEOUT: Duration = Duration::from_secs(90);
 const SHUTDOWN_GRACE_PERIOD: Duration = Duration::from_secs(2);
 const MAX_URL_LEN: usize = 4096;

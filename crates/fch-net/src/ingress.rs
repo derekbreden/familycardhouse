@@ -29,7 +29,7 @@ use crate::upnp::{
 };
 
 /// Default Cloudflare Worker relay & probe base URL.
-pub const DEFAULT_RELAY_BASE_URL: &str = "https://fch-relay.derekbreden.workers.dev";
+pub const DEFAULT_RELAY_BASE_URL: &str = "https://relay.familycardhouse.com";
 
 /// Default budget for direct-first port mapping + outside HTTPS probe.
 pub const DEFAULT_DIRECT_TIMEOUT: Duration = Duration::from_secs(4);
@@ -621,9 +621,49 @@ pub async fn fetch_ice_servers(
     }
 }
 
+/// Normalizes a house identifier into a valid lowercase DNS subdomain label.
+fn house_subdomain_label(house_id: &str) -> Option<String> {
+    let mut out = String::with_capacity(house_id.len());
+    for ch in house_id.trim().chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+        } else if ch == '_' || ch == '-' {
+            out.push('-');
+        }
+    }
+    let trimmed = out.trim_matches('-').to_string();
+    if trimmed.is_empty() || trimmed.len() > 63 {
+        return None;
+    }
+    if matches!(
+        trimmed.as_str(),
+        "www" | "relay" | "api" | "status" | "mail" | "docs" | "cdn" | "demo" | "downloads"
+    ) {
+        return None;
+    }
+    Some(trimmed)
+}
+
 /// Builds the browser-facing invite URL for a house served through the relay.
+///
+/// When pointing at the production `familycardhouse.com` relay, returns a clean
+/// per-house wildcard origin (`https://<house>.familycardhouse.com`) so each
+/// family house gets isolated browser storage, camera/mic permissions, and
+/// human-readable `/join/<code>` links. For local tests or custom relay hosts,
+/// falls back to `<relay_base_url>/join/<house_id>`.
 pub fn build_relay_invite_url(relay_base_url: &str, house_id: &str) -> String {
     let base = relay_base_url.trim().trim_end_matches('/');
+    if let Ok(parsed) = reqwest::Url::parse(base)
+        && let Some(host) = parsed.host_str()
+    {
+        let host_lower = host.to_ascii_lowercase();
+        if (host_lower == "relay.familycardhouse.com"
+            || host_lower == "familycardhouse.com")
+            && let Some(label) = house_subdomain_label(house_id)
+        {
+            return format!("https://{label}.familycardhouse.com");
+        }
+    }
     format!("{base}/join/{house_id}")
 }
 
@@ -878,5 +918,26 @@ mod tests {
 
         mgr.shutdown().await;
         server.abort();
+    }
+
+    #[test]
+    fn wildcard_subdomain_invite_urls_use_dns_safe_house_labels() {
+        assert_eq!(
+            build_relay_invite_url("https://relay.familycardhouse.com", "fch_abc12345"),
+            "https://fch-abc12345.familycardhouse.com"
+        );
+        assert_eq!(
+            build_relay_invite_url("https://relay.familycardhouse.com/", "Oak-Table"),
+            "https://oak-table.familycardhouse.com"
+        );
+        // Reserved subdomains and non-production relays fall back safely to /join/<house_id>.
+        assert_eq!(
+            build_relay_invite_url("https://relay.familycardhouse.com", "demo"),
+            "https://relay.familycardhouse.com/join/demo"
+        );
+        assert_eq!(
+            build_relay_invite_url("http://127.0.0.1:8787", "fch_abc12345"),
+            "http://127.0.0.1:8787/join/fch_abc12345"
+        );
     }
 }
