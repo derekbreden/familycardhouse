@@ -50,7 +50,6 @@ final class HouseSessionModel {
     private var skipNetworkProbing: Bool = false
     var houseLiveStatus: [String: HouseLiveStatus] = [:]
     var housePresence: [String: HouseLivePresence] = [:]
-    var clipboardHasProbableURL: Bool = false
     var inviteInput: String = ""
     var inviteErrorMessage: String?
     var showPrefsSheet: Bool = false
@@ -74,7 +73,6 @@ final class HouseSessionModel {
         savedHouses: [HouseBookmark] = [],
         liveStatus: [String: HouseLiveStatus] = [:],
         presence: [String: HouseLivePresence] = [:],
-        clipboardHasURL: Bool = false,
         prefs: PersonalPrefs = .default,
         inviteInput: String = "",
         inviteError: String? = nil
@@ -88,22 +86,9 @@ final class HouseSessionModel {
         model.skipNetworkProbing = true
         model.houseLiveStatus = liveStatus
         model.housePresence = presence
-        model.clipboardHasProbableURL = clipboardHasURL
         model.inviteInput = inviteInput
         model.inviteErrorMessage = inviteError
         return model
-    }
-
-    /// Silently checks if the pasteboard holds a URL without triggering an iOS paste prompt.
-    func checkClipboardSilently() {
-        #if canImport(UIKit)
-        UIPasteboard.general.detectPatterns(for: [.probableWebURL]) { [weak self] result in
-            let hasURL = (try? result.get().contains(.probableWebURL)) ?? false
-            Task { @MainActor [weak self] in
-                self?.clipboardHasProbableURL = hasURL
-            }
-        }
-        #endif
     }
 
     /// Probes `/status` on saved houses so open tables glow emerald before you tap.

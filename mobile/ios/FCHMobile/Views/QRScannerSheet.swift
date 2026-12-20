@@ -285,10 +285,7 @@ private struct CameraQRPreviewView: UIViewControllerRepresentable {
             view.layer.addSublayer(layer)
             previewLayer = layer
 
-            let session = captureSession
-            DispatchQueue.global(qos: .userInitiated).async {
-                session.startRunning()
-            }
+            Self.startCaptureSession(captureSession)
         }
 
         override func viewDidLayoutSubviews() {
@@ -299,7 +296,16 @@ private struct CameraQRPreviewView: UIViewControllerRepresentable {
         override func viewWillDisappear(_ animated: Bool) {
             super.viewWillDisappear(animated)
             setTorch(false)
-            let session = captureSession
+            Self.stopCaptureSession(captureSession)
+        }
+
+        nonisolated private static func startCaptureSession(_ session: AVCaptureSession) {
+            DispatchQueue.global(qos: .userInitiated).async {
+                if !session.isRunning { session.startRunning() }
+            }
+        }
+
+        nonisolated private static func stopCaptureSession(_ session: AVCaptureSession) {
             DispatchQueue.global(qos: .userInitiated).async {
                 if session.isRunning { session.stopRunning() }
             }

@@ -51,7 +51,6 @@ struct HousesHomeView: View {
             #endif
             .task {
                 await session.refreshHouseStatuses()
-                session.checkClipboardSilently()
             }
         }
     }
