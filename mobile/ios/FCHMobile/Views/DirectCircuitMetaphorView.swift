@@ -1,5 +1,17 @@
 import SwiftUI
 
+extension Image {
+    init?(houseAsset name: String) {
+        #if os(iOS)
+        guard let image = UIImage(named: name) else { return nil }
+        self.init(uiImage: image)
+        #else
+        guard let image = NSImage(named: name) else { return nil }
+        self.init(nsImage: image)
+        #endif
+    }
+}
+
 /// Locked Welcome Screen visual metaphor: Host Laptop connected directly via warm brass arcs
 /// to family Phones & iPads, separated by a quiet vertical divider from a dashed Cloud with
 /// an intentionally unplugged power-plug gap ("No Cloud Needed" — zero red error marks).
@@ -79,19 +91,12 @@ struct DirectCircuitMetaphorView: View {
             ctx.fill(Path(ellipseIn: innerOval), with: .color(midFelt))
             ctx.stroke(Path(ellipseIn: innerOval), with: .color(brass.opacity(0.5)), lineWidth: 1.0)
 
-            ctx.drawLayer { lctx in
-                lctx.translateBy(x: lid.midX - 5.5, y: lid.midY)
-                lctx.rotate(by: .degrees(-13))
-                let r = CGRect(x: -7.5, y: -11, width: 15, height: 22)
-                lctx.fill(Path(roundedRect: r, cornerRadius: 2.4), with: .color(Color(red: 118.0 / 255.0, green: 28.0 / 255.0, blue: 34.0 / 255.0)))
-                lctx.stroke(Path(roundedRect: r, cornerRadius: 2.4), with: .color(ivory), lineWidth: 1.1)
-            }
-            ctx.drawLayer { lctx in
-                lctx.translateBy(x: lid.midX + 5.5, y: lid.midY - 1)
-                lctx.rotate(by: .degrees(10))
-                let r = CGRect(x: -7.5, y: -11, width: 15, height: 22)
-                lctx.fill(Path(roundedRect: r, cornerRadius: 2.4), with: .color(ivory))
-                lctx.draw(Text("♥").font(.system(size: 10.5, weight: .bold)).foregroundStyle(crimson), at: .zero)
+            let side = min(46, innerOval.height - 4)
+            let mark = CGRect(x: lid.midX - side / 2, y: lid.midY - side / 2, width: side, height: side)
+            if let cards = Image(houseAsset: "HouseMark") {
+                ctx.draw(cards, in: mark)
+            } else {
+                ctx.draw(Text("♥").font(.title).foregroundStyle(ivory), at: CGPoint(x: lid.midX, y: lid.midY))
             }
 
             var base = Path()

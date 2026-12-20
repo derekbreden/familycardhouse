@@ -3,21 +3,23 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#0d493f">
+  <meta name="theme-color" content="#0a4141">
   <title>Android Beta · Family Card House</title>
   <meta name="description" content="Join the Family Card House Android beta on Google Play.">
   <link rel="canonical" href="https://familycardhouse.com/android-beta">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="stylesheet" href="house.css">
   <script defer src="android-beta.js"></script>
 </head>
 <body>
+  <header class="masthead">
+    <h1><a href="./">
+      <img src="icon.svg" alt="" width="72" height="72">
+      <img src="wordmark.svg" alt="Family Card House" width="156" height="71">
+    </a></h1>
+  </header>
   <main class="beta-page">
-    <header>
-      <img src="icon.svg" width="38" height="38" alt="">
-      <h1><a href="/">Family Card House</a></h1>
-      <span class="preview">Android beta</span>
-    </header>
 
     <section class="beta-wrap" aria-labelledby="beta-heading">
       <div class="beta-intro">
@@ -40,7 +42,7 @@
               placeholder="name@gmail.com"
               required
             >
-            <button type="submit" class="again beta-submit" id="beta-submit">Send to Derek</button>
+            <button type="submit" class="beta-submit" id="beta-submit">Send to Derek</button>
           </form>
           <p id="beta-error" class="beta-error" role="alert" aria-live="polite" hidden></p>
         </div>
@@ -61,7 +63,7 @@
               <div class="beta-step-body">
                 <strong>Join the testers group</strong>
                 <p>Sign in with your Google Play account, tap Join group, then return here.</p>
-                <a class="again beta-btn" href="https://groups.google.com/g/familycardhouse-beta" target="_blank" rel="noopener">Open Google Group ↗</a>
+                <a class="beta-btn" href="https://groups.google.com/g/familycardhouse-beta" target="_blank" rel="noopener">Open Google Group ↗</a>
               </div>
             </li>
             <li>
@@ -69,7 +71,7 @@
               <div class="beta-step-body">
                 <strong>Opt in on Google Play</strong>
                 <p>Tap Become a tester, then download the app. If Play says unavailable, make sure this browser uses the same Google account.</p>
-                <a class="again beta-btn" href="https://play.google.com/apps/testing/com.familycardhouse.android" target="_blank" rel="noopener">Open Google Play ↗</a>
+                <a class="beta-btn" href="https://play.google.com/apps/testing/com.familycardhouse.android" target="_blank" rel="noopener">Open Google Play ↗</a>
               </div>
             </li>
           </ol>

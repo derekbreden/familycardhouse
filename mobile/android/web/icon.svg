@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">
+  <rect width="120" height="120" fill="#0a4141"/>
+  <g id="cards">
+    <g transform="translate(49 64) rotate(-14)">
+      <rect x="-31" y="-43" width="62" height="86" rx="5" fill="#ff533e"/>
+    </g>
+    <g transform="translate(70 56) rotate(13)">
+      <rect x="-31" y="-43" width="62" height="86" rx="5" fill="#fff5df"/>
+      <g fill="#e13b32" fill-rule="evenodd">
+        <path transform="translate(-21 -33) scale(.94)" d="M-7 6.5V4.5H-5.8L-1.2-6.5H1.5L6 4.5H7.2V6.5H.8V4.5H2.6L1.9 2.6H-2.3L-3 4.5H-1.5V6.5ZM-1.6 .7H1.2L-.2-3Z"/>
+        <path transform="rotate(180) translate(-21 -33) scale(.94)" d="M-7 6.5V4.5H-5.8L-1.2-6.5H1.5L6 4.5H7.2V6.5H.8V4.5H2.6L1.9 2.6H-2.3L-3 4.5H-1.5V6.5ZM-1.6 .7H1.2L-.2-3Z"/>
+        <path transform="translate(0 -.8) scale(2.04)" d="M0 12C-2.7 8-12 2.7-12-4.4C-12-11.8-3.9-13.4 0-7.6C3.9-13.4 12-11.8 12-4.4C12 2.7 2.7 8 0 12Z"/>
+      </g>
+      <path fill="#fff5df" d="M-14 0 0-11 14 0H10.4V9H3.6V2H-3.6V9H-10.4V0Z"/>
+    </g>
+  </g>
+</svg>

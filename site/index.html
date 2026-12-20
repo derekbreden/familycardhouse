@@ -3,11 +3,21 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#0d493f">
+  <meta name="theme-color" content="#0a4141">
   <title>Family Card House</title>
-  <meta name="description" content="Get the family together for Pitch, Rolling Green Shuffle, Nerts, Cribbage, Bridge, and Tiles on video. One host buys the house; everybody invited plays free.">
+  <meta name="description" content="Play five-handed Pitch, Rolling Green Shuffle, Nerts, Cribbage, Bridge and Tiles together on video. Guests play free. Try all six games solo in your browser.">
   <link rel="canonical" href="https://familycardhouse.com/">
+  <meta property="og:title" content="Family Card House">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://familycardhouse.com/">
+  <meta property="og:description" content="Play five-handed Pitch and more on video. Stay and talk after the last hand.">
+  <meta property="og:image" content="https://familycardhouse.com/sunday.png">
+  <meta property="og:image:alt" content="The King of Clubs and Queen of Hearts playing cards together at Family Card House">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="stylesheet" href="house.css">
   <link rel="stylesheet" href="home.css">
   <script type="module" src="art.js"></script>
@@ -20,16 +30,17 @@
         <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"><path d="M11 4 3 12l8 8M3 12h18"/></svg>
         Home
       </a>
+      <svg class="mark" viewBox="0 0 120 120" aria-hidden="true"><use href="icon.svg#cards"/></svg>
       <h2 id="solo-title">Play solo</h2>
       <p>Computer players fill the other seats.</p>
       <nav class="shelf" aria-label="Solo games">
         <a href="solo/index.html?game=pitch">
           <span class="art" data-art="pitch"></span>
-          <b>Pitch</b><small>Five-handed · 13 points</small>
+          <b>Pitch</b><small>5 players · 13 points</small>
         </a>
         <a href="solo/index.html?game=rolling_green">
           <span class="art" data-art="wash"></span>
-          <b>Rolling Green Shuffle</b><small>Four decks · Four players</small>
+          <b>Rolling Green Shuffle</b><small>4 players · 4 decks</small>
         </a>
         <a href="solo/index.html?game=nerts">
           <span class="art" data-art="nerts"></span>
@@ -37,11 +48,11 @@
         </a>
         <a href="solo/index.html?game=cribbage">
           <span class="art" data-art="crib"></span>
-          <b>Cribbage</b><small>Two players · First to 121</small>
+          <b>Cribbage</b><small>2 players · First to 121</small>
         </a>
         <a href="solo/index.html?game=bridge">
           <span class="art" data-art="bridge"></span>
-          <b>Bridge</b><small>Chicago · Four players</small>
+          <b>Bridge</b><small>Chicago · 4 players</small>
         </a>
         <a href="solo/index.html?game=tiles">
           <span class="art" data-art="tiles"></span>
@@ -51,48 +62,62 @@
     </section>
 
     <section id="home" class="felt" aria-labelledby="house-name" tabindex="-1">
-      <div class="art" data-art="hand" aria-hidden="true"></div>
-      <h1 id="house-name">Family Card House</h1>
-      <p>Play cards with family over video.</p>
+      <div class="company" aria-hidden="true">
+        <img class="court king" src="illustrations/king.svg" width="360" height="504" alt="">
+        <svg class="mark" viewBox="0 0 120 120"><use href="icon.svg#cards"/></svg>
+        <img class="court queen" src="illustrations/queen.svg" width="360" height="504" alt="">
+      </div>
+      <h1 id="house-name">
+        <img class="name" src="wordmark.svg" alt="Family Card House" width="591" height="270">
+      </h1>
+      <p class="sunday">Play five-handed Pitch and more on video.<br>Stay and talk after the last hand.</p>
       <nav class="entry" aria-label="At the table">
         <a href="#solo">
-          <svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="7.25" r="4.25"/><path d="M3.5 21c0-4 3.8-7 8.5-7s8.5 3 8.5 7"/></svg>
+          <svg aria-hidden="true" viewBox="0 0 32 32">
+            <rect x="2" y="5" width="15" height="21" rx="2" transform="rotate(-14 9 15)"/>
+            <rect x="12" y="4" width="16" height="23" rx="2" transform="rotate(12 20 15)" fill="var(--gold)"/>
+            <path stroke="none" fill="currentColor" d="M19 21C18 19 13 15 17 13Q19 12 20 14Q23 12 25 15Q26 18 19 21Z"/>
+          </svg>
           Play solo
         </a>
-        <a href="#plans">
-          <svg aria-hidden="true" viewBox="0 0 24 24"><rect x="1.5" y="5" width="14" height="14" rx="3"/><path d="m15.5 10 7-4v12l-7-4"/></svg>
-          Host a table
+        <a href="#plans">Hosting &amp; prices
+          <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m5 12 7 7 7-7M12 4v15"/></svg>
         </a>
       </nav>
-      <p class="joining">Invited? <span>Open the link your host sent you.</span></p>
+      <p class="joining"><b>Guests play free.</b> Open the link your host sent you.</p>
     </section>
 
-    <section class="plans" id="plans">
-      <img src="house.svg" alt="" width="125" height="78">
-      <h2>Host a family table</h2>
-      <p>Send your family a link. Everyone you invite plays free and can join on video in their browser. Both options include all six games. You can save a copy of your house and move it between them.</p>
+    <section id="plans" aria-labelledby="hosting-title" tabindex="-1">
+      <h2 id="hosting-title">Host a family table</h2>
+      <p>Send your family a link. Guests join for free in their browser, with video right at the table. All six games are included.</p>
       <div class="choices">
         <article>
+          <svg viewBox="0 0 426 166" aria-hidden="true">
+            <use href="illustrations/hosts.svg#laptop"/>
+            <use href="illustrations/hosts.svg#guests"/>
+            <use href="icon.svg#cards" transform="translate(152.43 43.97) scale(0.7128)"/>
+          </svg>
           <h3>At your house</h3>
           <strong>$20 once</strong>
-          <p>Your Windows laptop or Mac deals the cards and keeps score. Keep it awake while everyone plays.</p>
-          <div class="plan-actions">
-            <button type="button" class="cta" data-checkout-plan="desktop_once">Buy Desktop · $20 once</button>
-            <a class="secondary-link" href="https://github.com/derekbreden/familycardhouse/releases/latest">Windows &amp; Mac releases</a>
-          </div>
+          <p>This app makes your laptop the server. Keep your Windows laptop or Mac awake while everyone plays.</p>
+          <button type="button" data-checkout-plan="desktop_once">Buy the desktop app</button>
+          <p id="checkout-status" role="status" tabindex="-1"></p>
+          <a href="https://github.com/derekbreden/familycardhouse/releases/latest">Windows &amp; Mac downloads</a>
         </article>
         <article>
+          <svg viewBox="0 0 426 166" aria-hidden="true">
+            <use href="illustrations/hosts.svg#cloud"/>
+            <use href="illustrations/hosts.svg#guests"/>
+            <use href="icon.svg#cards" transform="translate(157.38 51.05) scale(0.6237)"/>
+          </svg>
           <h3>We’ll host</h3>
-          <strong>$20 a month</strong>
-          <p>We keep your house open with automatic backups. The family can start a game even when your laptop’s closed — and export home anytime.</p>
-          <div class="plan-actions">
-            <button type="button" class="cta" data-checkout-plan="managed_monthly">Start Hosted House · $20/mo</button>
-            <a class="secondary-link" href="terms.html">Ownership &amp; terms</a>
-          </div>
+          <strong>$20 a month · In development</strong>
+          <p>You can store your house on our server. We’re still working on automatic backups and play with the laptop closed.</p>
+          <button type="button" data-checkout-plan="managed_monthly">Subscribe to hosting</button>
+          <a href="terms.html">Ownership &amp; terms</a>
         </article>
       </div>
-      <p id="checkout-status" class="checkout-status" role="status" aria-live="polite"></p>
-      <p class="last" id="apps">No ads. A free iPhone or Android app will be there for anyone who wants one — bringing their own card size, sort order, and layout to any house they visit.</p>
+      <p id="apps">No ads. You can save a copy of your house and pass it on.<br>Guests don’t need an app. They can also try the <a href="android-beta.html">Android beta</a>.</p>
     </section>
   </main>
   <footer>

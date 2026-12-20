@@ -60,51 +60,23 @@
       align-items: center;
       justify-content: space-between;
       gap: 10px;
-      padding: calc(10px + env(safe-area-inset-top, 0px)) 16px 10px;
-      background: rgba(8, 47, 40, 0.94);
-      backdrop-filter: blur(10px);
+      padding: calc(8px + env(safe-area-inset-top, 0px)) 16px 8px;
+      background: #0a4141;
       border-bottom: 1px solid rgba(225, 189, 120, 0.45);
     }
 
     .brand {
       display: flex;
       align-items: center;
-      gap: 10px;
-    }
-
-    .brand-mark {
-      width: 34px;
-      height: 34px;
-      border-radius: 10px;
-      background: var(--cream);
-      color: var(--red);
-      display: grid;
-      place-items: center;
-      font-size: 19px;
-      font-weight: 700;
-      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.22);
-    }
-
-    .brand-title {
-      font-family: var(--book);
-      font-size: 1.15rem;
-      font-weight: 700;
-      letter-spacing: -0.02em;
-      color: var(--cream);
-    }
-
-    .brand-sub {
-      display: block;
-      font-size: 0.72rem;
-      color: var(--gold);
+      gap: 6px;
     }
 
     .icon-btn {
-      min-height: 38px;
+      min-height: 44px;
       padding: 6px 12px;
       border-radius: 999px;
       border: 1px solid rgba(225, 189, 120, 0.55);
-      background: rgba(13, 73, 63, 0.9);
+      background: var(--felt-deep);
       color: var(--cream);
       font: inherit;
       font-size: 0.85rem;
@@ -120,7 +92,7 @@
     }
 
     .panel-view { display: none; }
-    .panel-view.active { display: grid; gap: 16px; }
+    .panel-view.active { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
 
     .paper-card {
       background: var(--paper);
@@ -558,11 +530,8 @@
 <body>
   <header class="topbar">
     <div class="brand">
-      <div class="brand-mark" aria-hidden="true">♥</div>
-      <div>
-        <div class="brand-title">Family Card House</div>
-        <span class="brand-sub">Six games · One table</span>
-      </div>
+      <img src="icon.svg" width="48" height="48" alt="">
+      <img src="wordmark.svg" width="105" height="48" alt="Family Card House">
     </div>
     <button type="button" class="icon-btn" id="topSetupBtn">My Setup</button>
   </header>

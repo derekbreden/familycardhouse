@@ -3,13 +3,20 @@
   const RELAY_BASE = 'https://fch-relay.derekbreden.workers.dev';
   const RELEASES_BASE = 'https://github.com/derekbreden/familycardhouse/releases/latest/download';
   const statusEl = document.getElementById('checkout-status');
+  if (!statusEl) return;
+
+  function showStatus(...children) {
+    statusEl.replaceChildren(...children);
+    statusEl.focus({ preventScroll: true });
+    statusEl.scrollIntoView({ block: 'center' });
+  }
 
   async function startCheckout(plan, button) {
-    if (!statusEl) return;
     const prev = button.textContent;
     button.disabled = true;
     button.textContent = 'Opening checkout…';
-    statusEl.textContent = '';
+    statusEl.replaceChildren();
+    button.after(statusEl);
     try {
       const res = await fetch(`${RELAY_BASE}/v1/checkout`, {
         method: 'POST',
@@ -25,14 +32,9 @@
         location.href = data.url;
         return;
       }
-      if (data.error === 'stripe_not_configured') {
-        statusEl.textContent =
-          'Checkout is momentarily offline — meanwhile you can inspect the full desktop release on GitHub.';
-      } else {
-        statusEl.textContent = data.message || 'Checkout is momentarily unavailable. Try again shortly.';
-      }
+      showStatus(data.message || 'Checkout is unavailable. Please try again later.');
     } catch {
-      statusEl.textContent = 'Could not reach the checkout service. Check your connection or try GitHub releases below.';
+      showStatus('Couldn’t reach checkout. Check your connection and try again.');
     } finally {
       button.disabled = false;
       button.textContent = prev;
@@ -43,50 +45,53 @@
     btn.addEventListener('click', () => startCheckout(btn.dataset.checkoutPlan, btn));
   }
 
-  function showDownloadLinks(prefix) {
-    if (!statusEl) return;
-    statusEl.replaceChildren();
-    statusEl.append(document.createTextNode(`${prefix} `));
+  function showDownloadLinks() {
     const win = document.createElement('a');
     win.href = `${RELEASES_BASE}/FamilyCardHouse-windows-setup.exe`;
     win.textContent = 'Download for Windows';
-    const sep = document.createTextNode(' · ');
     const mac = document.createElement('a');
     mac.href = `${RELEASES_BASE}/FamilyCardHouse-mac.dmg`;
     mac.textContent = 'Download for Mac';
-    statusEl.append(win, sep, mac);
+    showStatus('Your desktop installers are ready.', win, mac);
   }
 
-  const params = new URLSearchParams(location.search);
-  if (params.get('checkout') === 'success' && statusEl) {
-    const plan = params.get('plan');
-    const sessionId = params.get('session_id');
-    if (plan === 'managed_monthly' && sessionId && sessionId.startsWith('cs_')) {
-      statusEl.textContent = 'Setting up your hosted house…';
-      fetch(`${RELAY_BASE}/v1/managed/create`, {
+  async function setUpHouse(sessionId) {
+    const unconfirmed = 'We couldn’t confirm your house setup. Check your Stripe receipt before paying again.';
+    if (!sessionId?.startsWith('cs_')) return showStatus(unconfirmed);
+    showStatus('Setting up your hosted house…');
+    try {
+      const res = await fetch(`${RELAY_BASE}/v1/managed/create`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ stripe_session_id: sessionId }),
-      })
-        .then((r) => r.json().then((d) => ({ ok: r.ok, d })))
-        .then(({ ok, d }) => {
-          if (ok && d.house_id) {
-            statusEl.textContent = `Your hosted house is ready (${d.house_id}). Save your admin token safely: ${d.admin_token || 'check your house backup'}`;
-            history.replaceState(null, '', '/#plans');
-          } else {
-            statusEl.textContent =
-              'Thank you! Your hosted house is provisioned — check your Stripe receipt for your confirmation ID.';
-          }
-        })
-        .catch(() => {
-          statusEl.textContent =
-            'Thank you! Your hosted house payment succeeded — refresh if your house details did not appear yet.';
-        });
-    } else if (plan === 'managed_monthly') {
-      statusEl.textContent = 'Thank you! Your hosted house is ready.';
-    } else {
-      showDownloadLinks('Thank you! Your signed desktop installers are ready:');
-      history.replaceState(null, '', '/#plans');
+      });
+      const data = await res.json();
+      if (!res.ok || !data.house_id) return showStatus(unconfirmed);
+      const access = data.admin_token
+        ? `Save this private admin token somewhere safe. ${data.admin_token}`
+        : 'Keep your existing admin token.';
+      showStatus(`Your house ID is ${data.house_id}. ${access}`);
+      history.replaceState(null, '', location.pathname + '#plans');
+    } catch {
+      showStatus(unconfirmed);
     }
   }
+
+  const params = new URLSearchParams(location.search);
+  if (params.get('checkout') !== 'success') return;
+  const plan = params.get('plan');
+  const button = Array.from(document.querySelectorAll('[data-checkout-plan]'))
+    .find(btn => btn.dataset.checkoutPlan === plan);
+  if (!button) return;
+
+  window.addEventListener('load', () => {
+    button.after(statusEl);
+    button.hidden = true;
+    if (plan === 'managed_monthly') {
+      setUpHouse(params.get('session_id'));
+    } else {
+      history.replaceState(null, '', location.pathname + '#plans');
+      showDownloadLinks();
+    }
+  });
 })();

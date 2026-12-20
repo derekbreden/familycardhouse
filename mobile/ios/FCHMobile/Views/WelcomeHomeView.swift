@@ -15,6 +15,7 @@ struct WelcomeHomeView: View {
     var body: some View {
         GeometryReader { geo in
             let isLandscapePad = geo.size.width >= 900 && geo.size.width > geo.size.height
+            let titleWidth: CGFloat = geo.size.width >= 600 ? 242 : min(193, geo.size.width / 2)
             ZStack {
                 FeltBackgroundView()
 
@@ -48,7 +49,7 @@ struct WelcomeHomeView: View {
                         Spacer(minLength: 16)
                         HStack(alignment: .center, spacing: 56) {
                             VStack(spacing: 18) {
-                                brandHeader
+                                brandHeader(width: titleWidth)
                                 Button {
                                     HouseHaptics.light()
                                     showHostGuideSheet = true
@@ -77,7 +78,7 @@ struct WelcomeHomeView: View {
                                 if let house = primarySavedHouse {
                                     returningHouseCard(house)
                                 }
-                                brandHeader
+                                brandHeader(width: titleWidth)
                                 Button {
                                     HouseHaptics.light()
                                     showHostGuideSheet = true
@@ -112,12 +113,24 @@ struct WelcomeHomeView: View {
         }
     }
 
-    private var brandHeader: some View {
+    private func brandHeader(width: CGFloat) -> some View {
         VStack(spacing: 7) {
-            Text("Family Card House")
-                .font(.system(size: 32, weight: .bold, design: .serif))
-                .foregroundStyle(HousePalette.textPrimary)
-                .multilineTextAlignment(.center)
+            Group {
+                if let wordmark = Image(houseAsset: "HouseWordmark") {
+                    wordmark
+                        .renderingMode(.original)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: width)
+                        .accessibilityLabel("Family Card House")
+                } else {
+                    Text("Family Card House")
+                        .font(.system(size: 32, weight: .bold, design: .serif))
+                        .foregroundStyle(HousePalette.textPrimary)
+                        .multilineTextAlignment(.center)
+                }
+            }
+            .accessibilityAddTraits(.isHeader)
 
             Text("A family Mac or Windows computer hosts the table.\nEvery phone and iPad joins free.")
                 .font(.body)

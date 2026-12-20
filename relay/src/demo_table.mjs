@@ -5,6 +5,8 @@
 // audio/video layout controls and live `window.__FCH_NATIVE_PREFS__` synchronization.
 // Contains zero external purchase/checkout links or pricing copy.
 
+import icon from "./icon.mjs";
+
 export function renderLiveDemoHtml() {
   return `<!doctype html>
 <html lang="en">
@@ -12,6 +14,7 @@ export function renderLiveDemoHtml() {
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0d493f">
+  <link rel="icon" type="image/svg+xml" href="${icon}">
   <title>Family Card House · Live Demo Table</title>
   <style>
     :root {
@@ -101,17 +104,7 @@ export function renderLiveDemoHtml() {
     }
 
     .brand { display: flex; align-items: center; gap: 10px; }
-    .brand-mark {
-      width: 34px;
-      height: 34px;
-      border-radius: 10px;
-      background: var(--cream);
-      color: var(--red);
-      display: grid;
-      place-items: center;
-      font-size: 19px;
-      font-weight: 700;
-    }
+    .brand-mark { flex: none; border-radius: 22%; }
     .brand-text strong { font-family: var(--book); font-size: 1.12rem; display: block; }
     .badge { font-size: 0.75rem; color: var(--gold); }
     .topbar-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
@@ -525,7 +518,7 @@ export function renderLiveDemoHtml() {
 <body>
   <header class="topbar">
     <div class="brand">
-      <div class="brand-mark" aria-hidden="true">♥</div>
+      <img class="brand-mark" width="38" height="38" src="${icon}" alt="">
       <div class="brand-text">
         <strong>Family Card House · Live Demo Table</strong>
         <span class="badge">Always open · 5 seats · No account needed</span>

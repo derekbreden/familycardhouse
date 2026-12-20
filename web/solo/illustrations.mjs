@@ -3,7 +3,6 @@ import { face, deckDefs, back } from '../../docs/studies/pitch/deck.mjs';
 const card = (rank, suit) => face({face: {rank, suit}});
 const jack = card('jack', 'diamonds'), queen = card('queen', 'hearts');
 const ace = card('ace', 'spades'), three = card('three', 'hearts');
-const seven = card('seven', 'spades');
 const king = card('king', 'clubs');
 const aceRed = card('ace', 'hearts');
 
@@ -36,7 +35,6 @@ function pegboard() {
 }
 
 const art = {
-  hand: fan([ace, three, king, jack, seven, queen], 13),
   pitch: fan([three, jack, aceRed], 18),
   wash: Array.from({ length: 11 }, (_, i) =>
     `<span style="--tilt:${i*360/11}deg">${back}</span>`).join(''),

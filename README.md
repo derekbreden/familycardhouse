@@ -1,4 +1,4 @@
-<p align="center"><img src="site/icon.svg" alt="" width="72"></p>
+<p align="center"><a href="https://familycardhouse.com/"><img src="site/sunday.png" alt="The King of Clubs and Queen of Hearts at Family Card House" width="780"></a></p>
 
 # Family Card House
 
@@ -8,7 +8,7 @@
 
 | At your house · $20 once | We’ll host · $20 a month |
 | --- | --- |
-| **This app makes your laptop the server.** Windows first, Mac too. | We keep the place available when the laptop is closed. |
+| **This app makes your laptop the server.** Windows first, Mac too. | Hosted storage is available. Play with the laptop closed and automatic backups are in development. |
 
 ## What works today
 
@@ -19,6 +19,12 @@
 - **Direct-first networking & automatic Cloudflare fallback (`crates/fch-net`, `relay/`)**: UPnP IGD, NAT-PMP/PCP, Let’s Encrypt IP-address ACME v2 (160-hour auto-renewal), anti-SSRF outside HTTPS probe, blind WebSocket Hibernation relay deployed live on Cloudflare Workers (`fch-relay.derekbreden.workers.dev`), managed cloud house Durable Object with two-way `.fchhouse` migration, Stripe checkout/webhook worker ready for live keys, and `--offline-services` mode proving local/direct operation with company services unreachable.
 - **Desktop & mobile shells**: Tauri v2 Windows/Mac desktop app (`desktop/tauri/`), free iOS companion app (`mobile/ios/`, Swift 6 + XcodeGen), free Android companion app (`mobile/android/`, Capacitor 6), and multi-platform release workflow (`.github/workflows/release.yml`).
 - **Still pending final sign-in / physical hardware**: activating live Stripe secret keys and Cloudflare Realtime TURN scope, final Store submissions (Microsoft Store, Apple App Store, Google Play), observing exact family edge-case rules for Pitch and Rolling Green Shuffle, and final confirmation on the family member’s physical Windows laptop after purchase.
+
+## The house mark
+
+[The ace of hearts](site/icon.svg) and [the lettering](site/wordmark.svg) are the shared artwork. The [two court cards](site/illustrations/) face each other on the home page and the [link preview](site/sunday.png). Keep the ace on the way into the house and leave the playing surface to the players.
+
+After changing the artwork, run `node tools/export-icons.mjs` with Node 22+, npm and librsvg (`rsvg-convert`) to regenerate the platform icons, embedded marks and preview. Use `node tools/export-icons.mjs --check` to compare the outputs without writing them.
 
 ## How we verify the desktop
 
