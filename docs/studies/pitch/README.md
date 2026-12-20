@@ -7,13 +7,36 @@ From the repository root, with Rust and Node installed, run these commands.
 ```sh
 rustup target add wasm32-unknown-unknown
 ./docs/studies/pitch/build.sh
-node --test docs/studies/pitch/deal.test.mjs
-local-url --open docs/studies/pitch/index.html
+node --test docs/studies/pitch/*.test.mjs
+local-url --open docs/studies/pitch/tricks.html
 ```
 
-Any static HTTP server rooted at this directory also works. The build writes the Wasm module under the ignored `target/` folder here.
+Any static HTTP server rooted at the repository root also works. The build writes the Wasm module under the ignored `target/` folder here.
 
-## At the table
+## Who took the three?
+
+[Play or step through deal 42](tricks.html). This table runs the web Pitch renderer against the shared Rust engine. It uses the five-player, 13-point trump-only rule. The illustrations, optional card sound, playback controls and second layout are confined to this study. Add [the stock deck option](tricks.html?stock) to check the live card artwork.
+
+* [Start before the first card](tricks.html?step=0). You bid seven in hearts and called the jack of diamonds. Tap **Play this hand** to choose your own four plays. The other seats follow their own card order, and the engine decides the lead and score.
+* [Stop just before Jo plays](tricks.html?step=4). Advance once. Switch between **By seat** and **In play order** without changing the cards. Scrub to the third trick, when May leads and Grandpa is out.
+* Switch Jo’s first card. Only the order of her three and nine changes in the recording. [The three on trick one](tricks.html?step=18&focus=three) goes to your ace. [The three on trick two](tricks.html?step=18&jo=9&focus=three) goes to May’s queen. The same four tricks go to the same winners. You and Grandpa collect eight or five, scoring +8 or −7.
+* In the score, open either three. The winner has a check. The selected point is marked under the corresponding card. The scorekeeper uses the engine’s actual award recipient, including rules that give low to the player who played it.
+
+### What the comparison measures
+
+Both versions reserve places before anyone plays. On a 1194 × 834 CSS pixel Chrome viewport the row moved your card center by 330 pixels between the second and third tricks. You led the second and played fourth on the third. By seat, all twelve repeat plays landed at the previous location of that player’s card to the nearest pixel. The live web table uses that layout. Review uses play order so readers can follow the sequence left to right.
+
+Distance is a layout measurement. To check comprehension, let a player miss the last card while talking, then ask who took the three, how they know and who leads next. Let them recover unaided. Alternate the order of layouts and the location of the three between players. A confident wrong answer deserves investigation even if every card rendered and every automated check passed.
+
+To reproduce the geometry and interruption checks, run these once in the browser console from a freshly loaded [paused recording](tricks.html). The second check plays both variants on a temporary table with the web deck. It covers duplicate updates, immediate leads, keeping a review open, returning mid-trick, all four closing plays, and opening each scoring card.
+
+```js
+const checks = await import("./check-tricks.mjs")
+checks.compare()
+await checks.interruptions()
+```
+
+## [Bidding and exchange study](index.html)
 
 The opening deal stops with Grandpa high at six. Tap any suit in your hand to try it as trump, then tap it again to return to suit order. Sort hand also works for suits you don't hold. Only a confirmed bid goes to the table.
 
@@ -21,4 +44,4 @@ Pass to see the off-jack and hidden partner. Bid seven and pick diamonds to see 
 
 Pause to replay the bidding, change the pace or start a shuffled game. The score sheet shows who collected each point in the latest hand. Refreshing starts over.
 
-The study uses the engine's current five-player, 13-point rules. It skips the cut. The fixed opening cards and the computer players' decisions are practice examples. The family's own rules still need to be observed.
+The bidding study uses five-player, 13-point Pitch with six cards kept and off-suit play enabled. It skips the cut. The fixed opening cards and the computer players' decisions are practice examples. The family's own rules still need to be observed.

@@ -116,9 +116,9 @@ export async function practice(bytes) {
     if (!seat || view.phase === "hand_summary") return view;
     return move(opponent(ask({ view: seat })), seat);
   }
-  function reset({ seed, replay = false } = {}) {
+  function reset({ seed, replay = false, trumpOnly = false } = {}) {
     fixed = seed === undefined;
-    view = ask({ reset: true, seed });
+    view = ask({ reset: true, seed, trump_only: trumpOnly });
     if (fixed && !replay) while (view.phase === "auction" && !view.active_seats.includes("You")) advance();
     return view;
   }
@@ -126,6 +126,7 @@ export async function practice(bytes) {
     get view() {
       return view;
     },
+    look: (seat) => ask({ view: seat }),
     reset,
     move,
     advance,

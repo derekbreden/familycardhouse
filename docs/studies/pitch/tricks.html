@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <title>Pitch · Deal 42</title>
+    <link rel="stylesheet" href="../../../web/app.css" />
+    <link rel="stylesheet" href="./tricks.css" />
+  </head>
+  <body class="in-game">
+    <header class="strip">
+      <div class="title"><strong>Pitch</strong> <span>Deal 42</span></div>
+      <div class="choice" role="group" aria-label="Where cards land">
+        <button id="seats">By seat</button><button id="row">In play order</button>
+      </div>
+      <button id="sound" aria-label="Card sounds" aria-pressed="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M3 9h4l5-4v14l-5-4H3z" />
+          <path class="muted-path" d="m16 10 5 5m-5 0 5-5" />
+          <path class="live-path" d="M16 9q3 3 0 6m3-9q6 6 0 12" />
+        </svg>
+      </button>
+    </header>
+    <main id="felt" class="game-root" aria-label="Pitch table"><p role="status">Dealing…</p></main>
+    <footer class="strip">
+      <div class="branch" role="group" aria-label="Jo’s first card">
+        <span>Jo’s first card</span>
+        <div class="choice"><button id="three">3♥</button><button id="nine">9♥</button></div>
+      </div>
+      <div id="transport">
+        <button id="back" aria-label="Previous play">
+          <svg viewBox="0 0 24 24"><path d="M6 5v14M18 5l-10 7 10 7z" /></svg>
+        </button>
+        <button id="watch" aria-label="Play recording">
+          <svg viewBox="0 0 24 24"><path id="symbol" d="M6 4 19 12 6 20z" /></svg>
+        </button>
+        <button id="next" aria-label="Next play">
+          <svg viewBox="0 0 24 24"><path d="M18 5v14M6 5l10 7-10 7z" /></svg>
+        </button>
+        <input id="seek" aria-label="Play number" type="range" value="5" min="0" max="18" step="1" />
+        <output id="frame" for="seek"></output>
+      </div>
+      <button id="play">Play this hand</button>
+    </footer>
+    <script type="module" src="./tricks.mjs"></script>
+  </body>
+</html>

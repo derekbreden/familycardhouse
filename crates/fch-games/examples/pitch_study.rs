@@ -7,12 +7,12 @@ use std::cell::RefCell;
 
 const PLAYERS: [&str; 5] = ["You", "Grandpa", "May", "Frank", "Jo"];
 
-fn table(seed: Option<u64>) -> Box<dyn GameEngine> {
+fn table(seed: Option<u64>, trump_only: bool) -> Box<dyn GameEngine> {
     let rules = PitchRules {
         seed: Some(seed.unwrap_or(3333)),
         enable_cut_ritual: false,
         allow_rewind: false,
-        trump_only: false,
+        trump_only,
         ..PitchRules::default()
     };
     let seats = PLAYERS.map(String::from).to_vec();
@@ -60,7 +60,7 @@ fn strengths() -> Value {
 }
 
 thread_local! {
-    static GAME: RefCell<Box<dyn GameEngine>> = RefCell::new(table(None));
+    static GAME: RefCell<Box<dyn GameEngine>> = RefCell::new(table(None, false));
     static BUFFER: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -70,7 +70,7 @@ fn handle(request: Value) -> Value {
     }
     GAME.with_borrow_mut(|game| {
         if request["reset"] == true {
-            *game = table(request["seed"].as_u64());
+            *game = table(request["seed"].as_u64(), request["trump_only"] == true);
         }
         let seat = request["seat"].as_str().unwrap_or("You").to_owned();
         if let Some(action) = request.get("move")
