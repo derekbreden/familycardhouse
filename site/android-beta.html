@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0d493f">
+  <title>Android Beta · Family Card House</title>
+  <meta name="description" content="Join the Family Card House Android beta on Google Play.">
+  <link rel="canonical" href="https://familycardhouse.com/android-beta">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="house.css">
+  <script defer src="android-beta.js"></script>
+</head>
+<body>
+  <main class="beta-page">
+    <header>
+      <img src="icon.svg" width="38" height="38" alt="">
+      <h1><a href="/">Family Card House</a></h1>
+      <span class="preview">Android beta</span>
+    </header>
+
+    <section class="beta-wrap" aria-labelledby="beta-heading">
+      <div class="beta-intro">
+        <h2 id="beta-heading">Get the Android beta</h2>
+        <p class="beta-lead">Google Play requires an invite list while the app is in beta.</p>
+      </div>
+
+      <div class="beta-card">
+        <div id="panel-derek" class="beta-panel">
+          <h3>Have Derek add you</h3>
+          <p class="beta-copy">Derek will add your address to the list and email your Google Play install link.</p>
+          <form id="beta-form" class="beta-form" novalidate>
+            <label class="beta-label" for="beta-email">Google Play email</label>
+            <input
+              id="beta-email"
+              name="email"
+              type="email"
+              autocomplete="email"
+              inputmode="email"
+              placeholder="name@gmail.com"
+              required
+            >
+            <button type="submit" class="again beta-submit" id="beta-submit">Send to Derek</button>
+          </form>
+          <p id="beta-error" class="beta-error" role="alert" aria-live="polite" hidden></p>
+        </div>
+
+        <div id="panel-sent" class="beta-panel" hidden>
+          <h3>Sent to Derek</h3>
+          <p class="beta-copy">Derek has <strong id="beta-sent-email"></strong>. Watch your inbox for his Google Play link, tap <strong>Become a tester</strong>, and install the app.</p>
+          <p class="beta-reset-row">
+            <button type="button" class="beta-inline-link" id="beta-reset">Send a different email</button>
+          </p>
+        </div>
+
+        <div id="panel-group" class="beta-panel" hidden>
+          <h3>Join through Google Groups</h3>
+          <ol class="beta-steps">
+            <li>
+              <span class="beta-step-num" aria-hidden="true">1</span>
+              <div class="beta-step-body">
+                <strong>Join the testers group</strong>
+                <p>Sign in with your Google Play account, tap Join group, then return here.</p>
+                <a class="again beta-btn" href="https://groups.google.com/g/familycardhouse-beta" target="_blank" rel="noopener">Open Google Group ↗</a>
+              </div>
+            </li>
+            <li>
+              <span class="beta-step-num" aria-hidden="true">2</span>
+              <div class="beta-step-body">
+                <strong>Opt in on Google Play</strong>
+                <p>Tap Become a tester, then download the app. If Play says unavailable, make sure this browser uses the same Google account.</p>
+                <a class="again beta-btn" href="https://play.google.com/apps/testing/com.familycardhouse.android" target="_blank" rel="noopener">Open Google Play ↗</a>
+              </div>
+            </li>
+          </ol>
+        </div>
+      </div>
+
+      <p class="beta-alt" id="alt-to-group">
+        <a href="#google-group" id="switch-to-group">Join directly through Google Groups</a>
+      </p>
+      <p class="beta-alt" id="alt-to-derek" hidden>
+        <a href="#add-me" id="switch-to-derek">← Have Derek add me instead</a>
+      </p>
+    </section>
+  </main>
+
+  <footer>
+    <span>Family Card House · <a href="https://derekbreden.com/">Made by Derek</a></span>
+    <a href="terms.html">Terms &amp; ownership</a>
+    <a href="https://github.com/derekbreden/familycardhouse">Follow the work</a>
+    <a href="/-/privacy">Website privacy</a>
+  </footer>
+</body>
+</html>
