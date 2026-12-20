@@ -74,7 +74,7 @@
       }
     },
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEZDMDAwMDAwMDAwMDAwMDEKUldUOEFBQUFBQUFBQVNrSzFackRrU1BZcm9seUhVRmdlME5KQi81Tks4bkx6NWlVT28wRXllajIK",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDZBMDRFMzgzNjU5QzRENDQKUldSRVRaeGxnK01FYXBtR0p4TXpWeVl0bEt6cGNHeGk3SCtwYnJLaVdncnhMVlMwczV1d3lCMFEK",
       "endpoints": [
         "https://github.com/derekbreden/familycardhouse/releases/latest/download/latest.json"
       ],
