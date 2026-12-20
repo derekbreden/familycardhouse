@@ -51,7 +51,7 @@
 		<string>_fch._tcp</string>
 	</array>
 	<key>NSCameraUsageDescription</key>
-	<string>Family Card House uses your camera so everyone at the card table can see each other on video.</string>
+	<string>Family Card House uses your camera to scan your host’s table QR code and so everyone at the card table can see each other on video.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Family Card House uses your microphone so everyone can talk during the game and stay to visit after the last hand.</string>
 	<key>NSLocalNetworkUsageDescription</key>

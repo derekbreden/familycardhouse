@@ -343,4 +343,85 @@ final class FCHMobileCoreTests: XCTestCase {
         )
         XCTAssertEqual(manualRight, sample)
     }
+
+    // MARK: - Full 54-Card 13-Point Pitch Table Engine
+
+    func testPitch17CardTrumpHierarchyIsStrictlyOrdered() {
+        let trump: PlayingSuit = .hearts
+        let expected: [PitchCard] = [
+            .standard(suit: .hearts, rank: 14),
+            .standard(suit: .hearts, rank: 13),
+            .standard(suit: .hearts, rank: 12),
+            .standard(suit: .hearts, rank: 11),
+            .standard(suit: .diamonds, rank: 11), // Off-Jack
+            .highJoker,
+            .lowJoker,
+            .standard(suit: .hearts, rank: 10),
+            .standard(suit: .hearts, rank: 9),
+            .standard(suit: .hearts, rank: 8),
+            .standard(suit: .hearts, rank: 7),
+            .standard(suit: .hearts, rank: 6),
+            .standard(suit: .hearts, rank: 5),
+            .standard(suit: .hearts, rank: 4),
+            .standard(suit: .hearts, rank: 3),
+            .standard(suit: .diamonds, rank: 3), // Off-Three
+            .standard(suit: .hearts, rank: 2),
+        ]
+        let strengths = expected.compactMap { $0.trumpStrength(for: trump) }
+        XCTAssertEqual(strengths, Array((1...17).reversed()))
+        XCTAssertEqual(PitchCard.full54Deck.filter { $0.isTrump(for: trump) }.count, 17)
+    }
+
+    func testPitchOpeningDealPlaysAllSixTricksToThirteenPointSummary() throws {
+        var state = PitchTableState.openingDeal
+        XCTAssertEqual(state.turnSeat, .you)
+        XCTAssertEqual(state.currentTrick.count, 3)
+        XCTAssertEqual(state.yourHand.count, 6)
+
+        var safety = 0
+        while !state.isHandFinished && safety < 80 {
+            safety += 1
+            if state.currentTrick.count == 5 {
+                state = state.collectCompletedTrick()
+            } else if state.turnSeat == .you {
+                let legal = state.legalCards(for: .you)
+                XCTAssertFalse(legal.isEmpty)
+                state = try XCTUnwrap(state.playing(legal[0]))
+            } else {
+                state = try XCTUnwrap(state.playBestAICard())
+            }
+        }
+        XCTAssertTrue(state.isHandFinished)
+        let summary = try XCTUnwrap(state.summary)
+        XCTAssertEqual(state.ourTricksWon + state.theirTricksWon, 6)
+        XCTAssertGreaterThanOrEqual(summary.ourRawPoints + summary.theirRawPoints, 10)
+        XCTAssertLessThanOrEqual(summary.ourRawPoints + summary.theirRawPoints, 13)
+    }
+
+    func testRollingGreenPhysicsStaysInsideCircularFeltArena() {
+        var wash = RollingGreenState.initial(count: 44, seed: 42)
+        XCTAssertEqual(wash.cards.count, 44)
+        XCTAssertEqual(wash.faceUpCount, 0)
+
+        let touched = wash.applyPush(px: 0, py: 0, dx: 0.4, dy: -0.25)
+        XCTAssertGreaterThan(touched, 0)
+        for _ in 0..<60 {
+            wash.step(dt: 1.0 / 60.0)
+        }
+        for card in wash.cards {
+            XCTAssertLessThanOrEqual(hypot(card.x, card.y), RollingGreenState.arenaRadius + 0.001)
+        }
+
+        wash.toggleFlip(cardID: 0)
+        XCTAssertEqual(wash.faceUpCount, 1)
+
+        wash.quickWash(seed: 99)
+        XCTAssertEqual(wash.faceUpCount, 0)
+        XCTAssertEqual(wash.washCount, 1)
+
+        wash.gatherIntoStack()
+        for card in wash.cards {
+            XCTAssertLessThan(hypot(card.x, card.y), 0.05)
+        }
+    }
 }

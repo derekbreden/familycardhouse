@@ -70,7 +70,7 @@ final class HouseWebViewController: NSObject {
         view.uiDelegate = self
         view.allowsBackForwardNavigationGestures = false
         view.isOpaque = false
-        view.backgroundColor = UIColor(red: 13.0 / 255.0, green: 73.0 / 255.0, blue: 63.0 / 255.0, alpha: 1.0)
+        view.backgroundColor = UIColor(red: 7.0 / 255.0, green: 30.0 / 255.0, blue: 24.0 / 255.0, alpha: 1.0)
         view.scrollView.contentInsetAdjustmentBehavior = .automatic
         self.webView = view
 

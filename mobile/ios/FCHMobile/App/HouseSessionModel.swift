@@ -1,7 +1,24 @@
-import AVFoundation
 import Foundation
 import Observation
 import FCHMobileCore
+#if canImport(AVFoundation)
+import AVFoundation
+#endif
+#if canImport(UIKit)
+import UIKit
+#endif
+
+enum HouseLiveStatus: Equatable, Sendable {
+    case checking
+    case online
+    case offline
+}
+
+struct HouseLivePresence: Equatable, Sendable {
+    var status: HouseLiveStatus
+    var activeGame: String? = nil
+    var seatedNames: [String] = []
+}
 
 @MainActor
 @Observable
@@ -17,19 +34,29 @@ final class HouseSessionModel {
                 return
             }
             prefsStore.save(normalized)
+            #if canImport(UIKit)
             webController?.applyPersonalPrefs(normalized)
+            #endif
         }
     }
 
     static let liveDemoURL = URL(string: "https://demo.familycardhouse.com/join/demo")!
 
-    private(set) var savedHouses: [HouseBookmark]
+    var savedHouses: [HouseBookmark]
     private(set) var activeBookmark: HouseBookmark?
+    #if canImport(UIKit)
     private(set) var webController: HouseWebViewController?
+    #endif
+    private var skipNetworkProbing: Bool = false
+    var houseLiveStatus: [String: HouseLiveStatus] = [:]
+    var housePresence: [String: HouseLivePresence] = [:]
+    var clipboardHasProbableURL: Bool = false
     var inviteInput: String = ""
     var inviteErrorMessage: String?
     var showPrefsSheet: Bool = false
     var showHousesSheet: Bool = false
+    var showJoinSheet: Bool = false
+    var showQRScanner: Bool = false
 
     init(
         prefsStore: PersonalPrefsStore = PersonalPrefsStore(),
@@ -42,7 +69,86 @@ final class HouseSessionModel {
         configureCallAudioSession()
     }
 
-    /// Handles Universal Links (`https://familycardhouse.com/join/...`), direct HTTPS/LAN links,
+    /// Preview / snapshot initializer with explicit fixtures and zero disk or network side effects.
+    static func snapshotFixture(
+        savedHouses: [HouseBookmark] = [],
+        liveStatus: [String: HouseLiveStatus] = [:],
+        presence: [String: HouseLivePresence] = [:],
+        clipboardHasURL: Bool = false,
+        prefs: PersonalPrefs = .default,
+        inviteInput: String = "",
+        inviteError: String? = nil
+    ) -> HouseSessionModel {
+        let model = HouseSessionModel(
+            prefsStore: PersonalPrefsStore(defaults: UserDefaults(suiteName: "fch.snapshot.ephemeral") ?? .standard),
+            bookmarkStore: HouseBookmarkStore(defaults: UserDefaults(suiteName: "fch.snapshot.ephemeral") ?? .standard)
+        )
+        model.personalPrefs = prefs
+        model.savedHouses = savedHouses
+        model.skipNetworkProbing = true
+        model.houseLiveStatus = liveStatus
+        model.housePresence = presence
+        model.clipboardHasProbableURL = clipboardHasURL
+        model.inviteInput = inviteInput
+        model.inviteErrorMessage = inviteError
+        return model
+    }
+
+    /// Silently checks if the pasteboard holds a URL without triggering an iOS paste prompt.
+    func checkClipboardSilently() {
+        #if canImport(UIKit)
+        UIPasteboard.general.detectPatterns(for: [.probableWebURL]) { [weak self] result in
+            let hasURL = (try? result.get().contains(.probableWebURL)) ?? false
+            Task { @MainActor [weak self] in
+                self?.clipboardHasProbableURL = hasURL
+            }
+        }
+        #endif
+    }
+
+    /// Probes `/status` on saved houses so open tables glow emerald before you tap.
+    func refreshHouseStatuses() async {
+        guard !skipNetworkProbing else { return }
+        let houses = savedHouses
+        guard !houses.isEmpty else { return }
+        for bookmark in houses {
+            if houseLiveStatus[bookmark.id] == nil {
+                houseLiveStatus[bookmark.id] = .checking
+            }
+        }
+        await withTaskGroup(of: (String, HouseLivePresence).self) { group in
+            for bookmark in houses {
+                guard let statusURL = URL(string: "\(bookmark.origin.displayString)/status") else { continue }
+                let id = bookmark.id
+                group.addTask {
+                    var req = URLRequest(url: statusURL)
+                    req.timeoutInterval = 3.0
+                    req.cachePolicy = .reloadIgnoringLocalCacheData
+                    do {
+                        let (data, resp) = try await URLSession.shared.data(for: req)
+                        guard let http = resp as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                            return (id, HouseLivePresence(status: .offline))
+                        }
+                        if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                            let online = (obj["online"] as? Bool) ?? true
+                            let game = obj["game"] as? String ?? obj["currentGame"] as? String
+                            let players = (obj["players"] as? [String]) ?? (obj["seated"] as? [String]) ?? []
+                            return (id, HouseLivePresence(status: online ? .online : .offline, activeGame: game, seatedNames: players))
+                        }
+                        return (id, HouseLivePresence(status: .online))
+                    } catch {
+                        return (id, HouseLivePresence(status: .offline))
+                    }
+                }
+            }
+            for await (id, presence) in group {
+                houseLiveStatus[id] = presence.status
+                housePresence[id] = presence
+            }
+        }
+    }
+
+    /// Handles Universal Links (`https://<house>.familycardhouse.com/join/...`), direct HTTPS/LAN links,
     /// and `familycardhouse://join?...` custom URLs, taking the guest straight back to their seat.
     func handleIncomingURL(_ url: URL) {
         do {
@@ -75,7 +181,7 @@ final class HouseSessionModel {
         inviteErrorMessage = nil
         do {
             let parsed = try InviteLinkParser.parse(Self.liveDemoURL)
-            openParsedInvite(parsed, displayName: "Live Demo House")
+            openParsedInvite(parsed, displayName: "Sample Table")
         } catch {
             inviteErrorMessage = error.localizedDescription
         }
@@ -91,8 +197,10 @@ final class HouseSessionModel {
     }
 
     func leaveCurrentHouse() {
+        #if canImport(UIKit)
         webController?.tearDown()
         webController = nil
+        #endif
         activeBookmark = nil
     }
 
@@ -103,10 +211,13 @@ final class HouseSessionModel {
         }
         bookmarkStore.remove(id: bookmark.id)
         savedHouses = bookmarkStore.load()
+        houseLiveStatus.removeValue(forKey: bookmark.id)
+        #if canImport(UIKit)
         let identifier = bookmark.dataStoreIdentifier
         Task {
             await HouseWebViewController.purgePersistentDataStore(identifier: identifier)
         }
+        #endif
     }
 
     func renameBookmark(_ bookmark: HouseBookmark, to newName: String) {
@@ -123,6 +234,7 @@ final class HouseSessionModel {
 
     private func activate(bookmark: HouseBookmark, targetURL: URL) {
         configureCallAudioSession()
+        #if canImport(UIKit)
         if activeBookmark?.id == bookmark.id, let existing = webController {
             existing.load(url: targetURL)
             activeBookmark = bookmark
@@ -148,9 +260,13 @@ final class HouseSessionModel {
         webController = controller
         activeBookmark = bookmark
         controller.load(url: targetURL)
+        #else
+        activeBookmark = bookmark
+        #endif
     }
 
     private func configureCallAudioSession() {
+        #if canImport(UIKit) && canImport(AVFoundation)
         let session = AVAudioSession.sharedInstance()
         do {
             #if compiler(>=6.2)
@@ -165,7 +281,8 @@ final class HouseSessionModel {
             )
             try session.setActive(true, options: .notifyOthersOnDeactivation)
         } catch {
-            // Audio session configuration can be deferred on Simulator or when restricted.
+            // Audio session configuration can be deferred when restricted.
         }
+        #endif
     }
 }

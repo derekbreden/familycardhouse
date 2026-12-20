@@ -1,112 +1,159 @@
 import SwiftUI
 import FCHMobileCore
 
-/// Picker for returning to saved houses, opening the live demo table, or joining a new invitation link.
+/// Clean dark-baize house switcher presented while seated inside a live table.
 struct SavedHousesSheet: View {
     @Bindable var session: HouseSessionModel
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
-            List {
-                if session.activeBookmark != nil {
-                    Section {
-                        Button {
-                            session.leaveCurrentHouse()
-                            dismiss()
-                        } label: {
-                            Label("Return to Home & Offline Practice", systemImage: "chevron.backward.circle.fill")
-                                .font(.headline)
-                                .foregroundStyle(HousePalette.felt)
-                        }
-                    }
-                }
+            ZStack {
+                FeltBackgroundView()
 
-                Section("Interactive Demo") {
-                    Button {
-                        session.openDemoHouse()
-                        dismiss()
-                    } label: {
-                        HStack(spacing: 12) {
-                            Image(systemName: "play.circle.fill")
-                                .font(.title2)
-                                .foregroundStyle(HousePalette.felt)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("Try Live Demo Table")
-                                    .font(.headline)
-                                    .foregroundStyle(.primary)
-                                Text("Always-open sample house · all 6 games · no account needed")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                }
-
-                Section("Join with an invite link") {
-                    HStack {
-                        TextField("https://familycardhouse.com/join/...", text: $session.inviteInput)
-                            .keyboardType(.URL)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                        Button("Join") {
-                            session.joinFromInput()
-                            if session.inviteErrorMessage == nil {
-                                dismiss()
-                            }
-                        }
-                        .disabled(session.inviteInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    }
-                    if let error = session.inviteErrorMessage {
-                        Text(error)
-                            .font(.footnote)
-                            .foregroundStyle(HousePalette.red)
-                    }
-                }
-
-                Section("Saved houses") {
-                    if session.savedHouses.isEmpty {
-                        Text("Houses you visit from an invitation link appear here so you can return to your chair in one tap.")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                    } else {
-                        ForEach(session.savedHouses) { bookmark in
+                ScrollView(showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 18) {
+                        if session.activeBookmark != nil {
                             Button {
-                                session.openBookmark(bookmark)
+                                HouseHaptics.light()
+                                session.leaveCurrentHouse()
                                 dismiss()
                             } label: {
-                                HStack {
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        Text(bookmark.name)
-                                            .font(.headline)
-                                            .foregroundStyle(.primary)
-                                        Text(bookmark.origin.displayString)
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                    }
+                                HStack(spacing: 12) {
+                                    Image(systemName: "arrow.uturn.backward.circle.fill")
+                                        .font(.title3)
+                                        .foregroundStyle(HousePalette.brass)
+                                    Text("Leave Table")
+                                        .font(.body.weight(.semibold))
+                                        .foregroundStyle(HousePalette.textPrimary)
                                     Spacer()
-                                    if session.activeBookmark?.id == bookmark.id {
-                                        Image(systemName: "checkmark.circle.fill")
-                                            .foregroundStyle(HousePalette.felt)
+                                }
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 14)
+                            }
+                            .buttonStyle(FeltRaisedButtonStyle())
+                        }
+
+                        if !session.savedHouses.isEmpty {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("YOUR HOUSES")
+                                    .font(.footnote.weight(.semibold))
+                                    .tracking(1.0)
+                                    .foregroundStyle(HousePalette.textMuted)
+                                    .padding(.horizontal, 4)
+
+                                VStack(spacing: 0) {
+                                    ForEach(Array(session.savedHouses.enumerated()), id: \.element.id) { index, bookmark in
+                                        Button {
+                                            HouseHaptics.light()
+                                            session.openBookmark(bookmark)
+                                            dismiss()
+                                        } label: {
+                                            HStack(spacing: 12) {
+                                                VStack(alignment: .leading, spacing: 3) {
+                                                    Text(bookmark.name)
+                                                        .font(.body.weight(.semibold))
+                                                        .foregroundStyle(HousePalette.textPrimary)
+                                                    Text(bookmark.origin.host)
+                                                        .font(.footnote)
+                                                        .foregroundStyle(HousePalette.textMuted)
+                                                }
+                                                Spacer()
+                                                if session.activeBookmark?.id == bookmark.id {
+                                                    Image(systemName: "checkmark.circle.fill")
+                                                        .foregroundStyle(HousePalette.brass)
+                                                } else {
+                                                    Image(systemName: "chevron.right")
+                                                        .font(.footnote.weight(.semibold))
+                                                        .foregroundStyle(HousePalette.textMuted)
+                                                }
+                                            }
+                                            .padding(.horizontal, 16)
+                                            .padding(.vertical, 14)
+                                            .contentShape(Rectangle())
+                                        }
+                                        .buttonStyle(.plain)
+
+                                        if index < session.savedHouses.count - 1 {
+                                            Rectangle()
+                                                .fill(HousePalette.hairline)
+                                                .frame(height: 1)
+                                                .padding(.leading, 16)
+                                        }
                                     }
                                 }
+                                .background(
+                                    RoundedRectangle(cornerRadius: HousePalette.outerRadius, style: .continuous)
+                                        .fill(HousePalette.well.opacity(0.76))
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: HousePalette.outerRadius, style: .continuous)
+                                        .strokeBorder(HousePalette.hairline, lineWidth: 1)
+                                )
                             }
-                            .swipeActions(edge: .trailing, allowsFullSwipe: true) {
-                                Button("Remove", role: .destructive) {
-                                    session.removeBookmark(bookmark)
+                        }
+
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("JOIN ANOTHER TABLE")
+                                .font(.footnote.weight(.semibold))
+                                .tracking(1.0)
+                                .foregroundStyle(HousePalette.textMuted)
+                                .padding(.horizontal, 4)
+
+                            HStack(spacing: 10) {
+                                Button {
+                                    dismiss()
+                                    Task { @MainActor in
+                                        try? await Task.sleep(for: .milliseconds(220))
+                                        session.showQRScanner = true
+                                    }
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        Image(systemName: "qrcode.viewfinder")
+                                            .foregroundStyle(HousePalette.brass)
+                                        Text("Scan QR")
+                                    }
+                                    .font(.subheadline.weight(.semibold))
+                                    .frame(maxWidth: .infinity)
+                                    .frame(height: 48)
                                 }
+                                .buttonStyle(FeltRaisedButtonStyle())
+
+                                Button {
+                                    dismiss()
+                                    Task { @MainActor in
+                                        try? await Task.sleep(for: .milliseconds(220))
+                                        session.showJoinSheet = true
+                                    }
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        Image(systemName: "link")
+                                            .foregroundStyle(HousePalette.brass)
+                                        Text("Invite Link")
+                                    }
+                                    .font(.subheadline.weight(.semibold))
+                                    .frame(maxWidth: .infinity)
+                                    .frame(height: 48)
+                                }
+                                .buttonStyle(FeltRaisedButtonStyle())
                             }
                         }
                     }
+                    .padding(20)
                 }
             }
             .navigationTitle("Houses")
+            #if canImport(UIKit)
             .navigationBarTitleDisplayMode(.inline)
+            #endif
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
+                        .foregroundStyle(HousePalette.brass)
                 }
             }
         }
+        .preferredColorScheme(.dark)
+        .tint(HousePalette.brass)
     }
 }
