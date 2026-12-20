@@ -214,12 +214,19 @@ public enum SoloGameBot {
 
             // Strictly obey Rust validate_discard hierarchy:
             // Bucket 0: non-trump (discard weakest first)
-            // Bucket 1: non-named-point trump (discard weakest trump first)
-            // Bucket 2: named-point trump (discard least valuable first)
+            // Bucket 1: non-point trump (discard weakest trump first)
+            // Bucket 2: point-bearing trump (enforced last resort — 1-pt before 3-pt)
+            let mandatorySet = Set(legal.mandatoryDiscardCardIDs)
             let sortedCandidates = candidates.sorted { a, b in
+                let ma = mandatorySet.contains(a.id) ? 0 : 1
+                let mb = mandatorySet.contains(b.id) ? 0 : 1
+                if ma != mb { return ma < mb }
                 let ba = pitchDiscardBucket(a, trump: trump, mode: mode)
                 let bb = pitchDiscardBucket(b, trump: trump, mode: mode)
                 if ba != bb { return ba < bb }
+                let pa = CardHandOrdering.pitchPointValue(a, trump: trump, pointsMode: mode)
+                let pb = CardHandOrdering.pitchPointValue(b, trump: trump, pointsMode: mode)
+                if pa != pb { return pa < pb }
                 let sa = pitchCardKeepScore(a, trump: trump, mode: mode)
                 let sb = pitchCardKeepScore(b, trump: trump, mode: mode)
                 if sa != sb { return sa < sb }
@@ -227,10 +234,12 @@ public enum SoloGameBot {
             }
 
             let nonTrumpCount = sortedCandidates.filter { !pitchIsTrump($0, trump: trump, mode: mode) }.count
-            // Always discard at least minDiscard; if stock cards remain, also toss extra non-trump
-            // up to maxDiscard to draw fresh replacements.
+            // In trump-only mode minDiscard == maxDiscard == exact required discards;
+            // in all-suits mode toss extra non-trump when stock cards remain.
             let desiredCount: Int
-            if legal.stockAvailableForDiscard > 0 {
+            if state.rules.effectiveTrumpOnly {
+                desiredCount = minDiscard
+            } else if legal.stockAvailableForDiscard > 0 {
                 desiredCount = min(maxDiscard, max(minDiscard, nonTrumpCount))
             } else {
                 desiredCount = minDiscard
@@ -287,20 +296,7 @@ public enum SoloGameBot {
     }
 
     private static func pitchIsNamedPointCard(_ card: WireCard, trump: WireSuit, mode: String) -> Bool {
-        switch card.face {
-        case .joker:
-            return mode != "three"
-        case let .standard(suit, rank):
-            if suit == trump {
-                if mode == "three" { return rank == .jack }
-                return rank == .jack || rank == .ten || rank == .three
-            }
-            if suit == trump.sameColorPartner {
-                if mode == "thirteen" { return rank == .jack || rank == .three }
-                if mode == "ten" { return rank == .jack }
-            }
-            return false
-        }
+        CardHandOrdering.isPitchPointCard(card, trump: trump, pointsMode: mode)
     }
 
     private static func pitchTrumpStrength(_ card: WireCard, trump: WireSuit, mode: String) -> Int? {
@@ -410,6 +406,9 @@ public enum SoloGameBot {
         if !hasStandard(trump, .three) { return "three" }
         if mode == "thirteen" && !hasStandard(offSuit, .three) { return "off_three" }
         if !hasStandard(trump, .two) { return "two" }
+        for (r, k) in [(WireRank.nine, "nine"), (.eight, "eight"), (.seven, "seven"), (.six, "six"), (.five, "five"), (.four, "four")] {
+            if !hasStandard(trump, r) { return k }
+        }
         return "alone"
     }
 

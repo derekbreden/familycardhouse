@@ -1004,6 +1004,57 @@ final class FCHMobileCoreTests: XCTestCase {
         let rgByRank = CardHandOrdering.orderRollingGreenHand(cribCards, mode: .byRank)
         XCTAssertEqual(rgByRank.map(\.card.shortLabel), ["A♠", "2♥", "5♣", "5♦", "10♠", "K♥"])
     }
+
+    func testPitchPointProtectionAndTenSeedTrumpOnlyInvariants() throws {
+        // 2s and Aces of trump are point cards (enforced last resort), while 9/8/4/K/Q are 0-pt trumps.
+        let aceClubs = WireCard(id: 1, face: .standard(suit: .clubs, rank: .ace))
+        let twoClubs = WireCard(id: 2, face: .standard(suit: .clubs, rank: .two))
+        let threeClubs = WireCard(id: 3, face: .standard(suit: .clubs, rank: .three))
+        let offThreeSpades = WireCard(id: 4, face: .standard(suit: .spades, rank: .three))
+        let nineClubs = WireCard(id: 5, face: .standard(suit: .clubs, rank: .nine))
+        let aceDiamonds = WireCard(id: 6, face: .standard(suit: .diamonds, rank: .ace))
+
+        XCTAssertEqual(CardHandOrdering.pitchPointValue(aceClubs, trump: .clubs, pointsMode: "thirteen"), 1)
+        XCTAssertEqual(CardHandOrdering.pitchPointValue(twoClubs, trump: .clubs, pointsMode: "thirteen"), 1)
+        XCTAssertEqual(CardHandOrdering.pitchPointValue(threeClubs, trump: .clubs, pointsMode: "thirteen"), 3)
+        XCTAssertEqual(CardHandOrdering.pitchPointValue(offThreeSpades, trump: .clubs, pointsMode: "thirteen"), 3)
+        XCTAssertEqual(CardHandOrdering.pitchPointValue(nineClubs, trump: .clubs, pointsMode: "thirteen"), 0)
+        XCTAssertEqual(CardHandOrdering.pitchPointValue(aceDiamonds, trump: .clubs, pointsMode: "thirteen"), 0)
+        XCTAssertTrue(CardHandOrdering.isPitchPointCard(twoClubs, trump: .clubs, pointsMode: "thirteen"))
+        XCTAssertFalse(CardHandOrdering.isPitchPointCard(nineClubs, trump: .clubs, pointsMode: "thirteen"))
+
+        // 10 seeds of 5-handed Pitch through Rust FFI + SoloGameBot:
+        // every card legal to play MUST be trump (no wrong trump ever played!), and every hand scores cleanly.
+        let seats = ["You", "Grandpa", "May", "Frank", "Jo"]
+        for seed in UInt64(1)...UInt64(10) {
+            let session = try RustGameSession(kind: .pitch, seatIDs: seats, seed: seed)
+            var reachedSummary = false
+            for _ in 0..<140 {
+                let spec = try session.view(for: nil)
+                if spec.phase == "hand_summary" {
+                    reachedSummary = true
+                    break
+                }
+                let actor = try XCTUnwrap(spec.activeSeats.first)
+                let view = try session.view(for: actor)
+                let state = try XCTUnwrap(view.pitchState())
+                XCTAssertTrue(state.rules.effectiveTrumpOnly)
+
+                if view.phase == "play", let trump = state.trump {
+                    for cardID in state.legal.playableCardIDs {
+                        let card = try XCTUnwrap(state.yourHand.first(where: { $0.id == cardID }))
+                        XCTAssertNotNil(
+                            CardHandOrdering.pitchTrumpStrength(card, trump: trump, pointsMode: state.rules.pointsMode),
+                            "Seed \(seed): wrong trump card \(card.shortLabel) was legal in play!"
+                        )
+                    }
+                }
+                let action = try XCTUnwrap(SoloGameBot.chooseAction(for: actor, kind: .pitch, seatView: view))
+                _ = try session.applyAction(seatID: actor, action: action)
+            }
+            XCTAssertTrue(reachedSummary, "Seed \(seed) failed to complete trump-only hand")
+        }
+    }
 }
 
 // MARK: - Stub URLProtocol for LiveHouseClient Tests

@@ -55,7 +55,7 @@ export async function practice(bytes) {
     const { min_cards, discardable_card_ids } = allowed(view, "discard");
     const priority = (c) => {
       if (!trumps(c, trump)) return (c.id - 1) % 13;
-      const named = c.face.joker || ["jack", "ten", "three"].includes(c.face.rank);
+      const named = c.face.joker || ["ace", "jack", "ten", "three", "two"].includes(c.face.rank);
       return (named ? 100 : 50) - order[trump].indexOf(c.id);
     };
     return your_hand

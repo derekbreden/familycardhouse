@@ -356,7 +356,7 @@ struct TableSeatPod: View {
         var parts: [String] = []
         if let stat, !stat.isEmpty { parts.append(stat) }
         if let cardCount, cardCount > 0, !isSelf, nertsCount == nil {
-            parts.append("\(cardCount) cards")
+            parts.append(cardCount == 1 ? "1 card" : "\(cardCount) cards")
         }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }

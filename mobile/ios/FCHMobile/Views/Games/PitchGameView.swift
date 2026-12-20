@@ -13,11 +13,12 @@ struct PitchGameView: View {
     let presence: TablePresenceContext
     let prefs: PersonalPrefs
     let onAction: (JSONValue) -> Void
+    var initialPartnerStepSuit: WireSuit? = nil
 
     @State private var previewTrump: WireSuit? = nil
-    @State private var selectedTrump: WireSuit = .hearts
-    // Golden — see FOR-GOLDEN/README.md at the repo root for the default ace and Q♦ → Q♥ self-call. Remove this note and the pack after reading.
-    @State private var selectedPartnerRank: String = "ace"
+    @State private var selectedTrump: WireSuit? = nil
+    @State private var partnerStepActive: Bool = false
+    @State private var selectedPartnerRank: String? = nil
     @State private var selectedDiscardIDs: Set<UInt32> = []
     @State private var inspectedCardID: UInt32? = nil
     @State private var showScoreSheet = false
@@ -59,7 +60,8 @@ struct PitchGameView: View {
         switch snapshot.phase {
         case "cut": return "YOUR CUT"
         case "auction": return "YOUR BID"
-        case "choose_trump", "choose_trump_and_partner": return "NAME TRUMP"
+        case "choose_trump", "choose_trump_and_partner":
+            return partnerStepActive ? "PARTNER" : "TRUMP"
         case "exchange": return "DISCARD"
         case "play": return "YOUR TURN"
         default: return "YOUR TURN"
@@ -69,7 +71,7 @@ struct PitchGameView: View {
     private var activeSortTrump: WireSuit? {
         if let declared = state.trump { return declared }
         if (snapshot.phase == "choose_trump" || snapshot.phase == "choose_trump_and_partner") && state.legal.canChooseTrump {
-            return selectedTrump
+            return selectedTrump ?? previewTrump
         }
         return previewTrump
     }
@@ -92,6 +94,10 @@ struct PitchGameView: View {
 
     private var discardableIDSet: Set<UInt32> {
         Set(state.legal.discardableCardIDs)
+    }
+
+    private var mandatoryDiscardIDSet: Set<UInt32> {
+        Set(state.legal.mandatoryDiscardCardIDs)
     }
 
     private var mandatoryKeeperIDs: Set<UInt32> {
@@ -138,6 +144,11 @@ struct PitchGameView: View {
         }
         .onChange(of: snapshot.phase) { _, newPhase in
             inspectedCardID = nil
+            if newPhase == "choose_trump" || newPhase == "choose_trump_and_partner" {
+                selectedTrump = previewTrump
+                partnerStepActive = false
+                selectedPartnerRank = nil
+            }
             if newPhase == "exchange" {
                 autoPrestageOffSuitDiscards()
             } else {
@@ -149,6 +160,9 @@ struct PitchGameView: View {
         }
         .onChange(of: state.handNumber) { _, _ in
             previewTrump = nil
+            selectedTrump = nil
+            partnerStepActive = false
+            selectedPartnerRank = nil
             selectedDiscardIDs.removeAll()
             inspectedCardID = nil
             autoPreselectedHand = -1
@@ -158,7 +172,15 @@ struct PitchGameView: View {
                 autoPrestageOffSuitDiscards()
             }
             if snapshot.phase == "choose_trump" || snapshot.phase == "choose_trump_and_partner" {
-                selectedTrump = strongestSuitInHand()
+                if let initialSuit = initialPartnerStepSuit, state.legal.callPartnerRequired {
+                    selectedTrump = initialSuit
+                    partnerStepActive = true
+                    selectedPartnerRank = nil
+                } else {
+                    selectedTrump = previewTrump
+                    partnerStepActive = false
+                    selectedPartnerRank = nil
+                }
             }
         }
         .sheet(isPresented: $showScoreSheet) {
@@ -380,13 +402,14 @@ struct PitchGameView: View {
         let scoreVal = snapshot.scores[opp] ?? 0
         let count = state.handCounts[opp] ?? 0
         let callout = opponentCallout(for: opp)
+        let statText = (snapshot.phase == "play" && count == 0) ? "\(scoreVal) pts · Out" : "\(scoreVal) pts"
 
         return TableSeatPod(
             name: opp,
             videoState: presence.videoState(for: opp, isActiveTurn: isActive),
             seatID: opp,
             isSelf: false,
-            stat: "\(scoreVal) pts",
+            stat: statText,
             cardCount: snapshot.phase == "cut" ? nil : count,
             isActiveTurn: isActive,
             turnLabel: activeTurnLabel,
@@ -664,119 +687,263 @@ struct PitchGameView: View {
     private func chooseTrumpCenterTray(profile: TableLayoutProfile) -> some View {
         Group {
             if state.legal.canChooseTrump {
-                let partnerCols = Array(repeating: GridItem(.flexible(), spacing: 5), count: profile.isCompact ? 3 : 4)
-                VStack(alignment: .leading, spacing: profile.isCompact ? 8 : 10) {
-                    HStack(spacing: 8) {
-                        Text("Name Trump")
-                            .font(.system(size: profile.isCompact ? 15 : 18, weight: .bold, design: .serif))
-                            .foregroundStyle(HousePalette.textPrimary)
-                        Spacer(minLength: 4)
-                        if let highBid = state.auction.highBid {
-                            SeatCalloutChip(callout: .brass(state.auction.highBidMoon ? "Moon" : "Bid \(highBid)"), compact: profile.isCompact)
-                        }
-                    }
-
-                    HStack(spacing: 6) {
-                        ForEach(WireSuit.allCases, id: \.self) { suit in
-                            let isPicked = selectedTrump == suit
-                            Button {
-                                HouseHaptics.selection()
-                                selectedTrump = suit
-                            } label: {
-                                HStack(spacing: 4) {
-                                    Image(systemName: suit.playingSuit.sfSymbolName)
-                                        .font(.system(size: profile.isCompact ? 13 : 15, weight: .bold))
-                                        .foregroundStyle(
-                                            isPicked
-                                                ? HousePalette.suitColor(for: suit.playingSuit, highContrast: prefs.highContrast)
-                                                : (suit.isRed ? Color(red: 245.0 / 255.0, green: 128.0 / 255.0, blue: 136.0 / 255.0) : HousePalette.textPrimary)
-                                        )
-                                    if !profile.isCompact {
-                                        Text(suit.playingSuit.spokenName.capitalized)
-                                            .font(.subheadline.weight(.bold))
-                                            .foregroundStyle(isPicked ? HousePalette.selectedChipInk : HousePalette.textPrimary)
-                                    }
-                                }
-                                .frame(maxWidth: .infinity)
-                                .frame(height: profile.isCompact ? 36 : 40)
-                                .background(
-                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                        .fill(isPicked ? HousePalette.selectedChipBg : HousePalette.raised)
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                        .strokeBorder(isPicked ? HousePalette.dealerDiscBorder : HousePalette.hairlineStrong, lineWidth: 1)
-                                )
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-
-                    if state.legal.callPartnerRequired {
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text("Call Partner")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(HousePalette.textSecondary)
-
-                            LazyVGrid(columns: partnerCols, spacing: 5) {
-                                ForEach(partnerOptions) { option in
-                                    let picked = selectedPartnerRank == option.rankKey
-                                    Button {
-                                        HouseHaptics.selection()
-                                        selectedPartnerRank = option.rankKey
-                                    } label: {
-                                        Text(option.shortTitle)
-                                            .font(.system(size: profile.isCompact ? 11 : 12, weight: .bold))
-                                            .foregroundStyle(picked ? HousePalette.selectedChipInk : HousePalette.textPrimary)
-                                            .lineLimit(1)
-                                            .minimumScaleFactor(0.8)
-                                            .frame(maxWidth: .infinity)
-                                            .frame(height: profile.isCompact ? 28 : 32)
-                                            .background(
-                                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                                    .fill(picked ? HousePalette.selectedChipBg : HousePalette.raised.opacity(0.85))
-                                            )
-                                            .overlay(
-                                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                                    .strokeBorder(picked ? HousePalette.dealerDiscBorder : HousePalette.hairline, lineWidth: 1)
-                                            )
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                            }
-                        }
-                    }
-
-                    Button {
-                        HouseHaptics.medium()
-                        var payload: [String: JSONValue] = [
-                            "action": "choose_trump",
-                            "suit": .string(selectedTrump.rawValue),
-                        ]
-                        if state.legal.callPartnerRequired {
-                            payload["call_partner_rank"] = .string(selectedPartnerRank)
-                        }
-                        onAction(.object(payload))
-                    } label: {
-                        let suitName = selectedTrump.playingSuit.spokenName.capitalized
-                        Text("Confirm \(selectedTrump.symbol) \(suitName)")
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(IvoryCommitButtonStyle(compact: profile.isCompact))
+                if partnerStepActive, state.legal.callPartnerRequired, let suit = selectedTrump {
+                    callPartnerStepTray(suit: suit, profile: profile)
+                } else {
+                    nameTrumpStepTray(profile: profile)
                 }
-                .padding(profile.isCompact ? 11 : 15)
-                .frame(maxWidth: profile.isCompact ? 280 : 480)
-                .background(HousePalette.chromeBg, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                        .strokeBorder(HousePalette.chromeHairline, lineWidth: 1)
-                )
             } else {
                 Text("\(state.auction.highBidder ?? "Bidder") is naming trump")
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(HousePalette.textSecondary)
             }
         }
+    }
+
+    private func nameTrumpStepTray(profile: TableLayoutProfile) -> some View {
+        VStack(alignment: .leading, spacing: profile.isCompact ? 9 : 11) {
+            HStack(spacing: 8) {
+                Text("Name Trump")
+                    .font(.system(size: profile.isCompact ? 16 : 18, weight: .bold, design: .serif))
+                    .foregroundStyle(HousePalette.textPrimary)
+                Spacer(minLength: 4)
+                if let highBid = state.auction.highBid {
+                    SeatCalloutChip(callout: .brass(state.auction.highBidMoon ? "Moon" : "Bid \(highBid)"), compact: profile.isCompact)
+                }
+            }
+
+            HStack(spacing: 7) {
+                ForEach(WireSuit.allCases, id: \.self) { suit in
+                    let isPicked = selectedTrump == suit
+                    Button {
+                        HouseHaptics.selection()
+                        selectedTrump = suit
+                        selectedPartnerRank = nil
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: suit.playingSuit.sfSymbolName)
+                                .font(.system(size: profile.isCompact ? 15 : 16, weight: .bold))
+                                .foregroundStyle(
+                                    isPicked
+                                        ? HousePalette.suitColor(for: suit.playingSuit, highContrast: prefs.highContrast)
+                                        : (suit.isRed ? Color(red: 245.0 / 255.0, green: 128.0 / 255.0, blue: 136.0 / 255.0) : HousePalette.textPrimary)
+                                )
+                            if !profile.isCompact {
+                                Text(suit.playingSuit.spokenName.capitalized)
+                                    .font(.subheadline.weight(.bold))
+                                    .foregroundStyle(isPicked ? HousePalette.selectedChipInk : HousePalette.textPrimary)
+                            }
+                        }
+                        .frame(maxWidth: .infinity)
+                        .frame(height: profile.isCompact ? 42 : 44)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(isPicked ? HousePalette.selectedChipBg : HousePalette.raised)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(isPicked ? HousePalette.dealerDiscBorder : HousePalette.hairlineStrong, lineWidth: 1)
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Name \(suit.playingSuit.spokenName) as trump")
+                }
+            }
+
+            Button {
+                guard let suit = selectedTrump else { return }
+                HouseHaptics.medium()
+                if state.legal.callPartnerRequired {
+                    selectedPartnerRank = nil
+                    partnerStepActive = true
+                } else {
+                    onAction(.object([
+                        "action": "choose_trump",
+                        "suit": .string(suit.rawValue),
+                    ]))
+                }
+            } label: {
+                let title: String = {
+                    guard let suit = selectedTrump else { return "Choose a Trump Suit" }
+                    let suitName = suit.playingSuit.spokenName.capitalized
+                    if state.legal.callPartnerRequired {
+                        return "Next: Call Partner (\(suit.symbol) \(suitName))"
+                    }
+                    return "Confirm \(suit.symbol) \(suitName)"
+                }()
+                Text(title)
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(IvoryCommitButtonStyle(compact: profile.isCompact))
+            .disabled(selectedTrump == nil)
+            .opacity(selectedTrump == nil ? 0.52 : 1.0)
+        }
+        .padding(profile.isCompact ? 12 : 16)
+        .frame(maxWidth: profile.isCompact ? 340 : 480)
+        .background(HousePalette.chromeBg, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(HousePalette.chromeHairline, lineWidth: 1)
+        )
+    }
+
+    private func callPartnerStepTray(suit: WireSuit, profile: TableLayoutProfile) -> some View {
+        let options = partnerCardOptions(for: suit)
+        let cols = Array(
+            repeating: GridItem(.flexible(), spacing: profile.isCompact ? 5 : 6),
+            count: profile.isCompact ? 5 : 6
+        )
+        let isAlonePicked = selectedPartnerRank == "alone"
+        let pickedCardOption = options.first { $0.rankKey == selectedPartnerRank }
+        let suitName = suit.playingSuit.spokenName.capitalized
+
+        return VStack(alignment: .leading, spacing: profile.isCompact ? 8 : 10) {
+            HStack(spacing: 8) {
+                Button {
+                    HouseHaptics.light()
+                    selectedPartnerRank = nil
+                    partnerStepActive = false
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 11, weight: .bold))
+                        Text("\(suit.symbol) \(suitName)")
+                            .font(.system(size: profile.isCompact ? 11.5 : 12.5, weight: .bold))
+                    }
+                    .foregroundStyle(HousePalette.textSecondary)
+                    .padding(.horizontal, 9)
+                    .frame(height: 28)
+                    .background(HousePalette.raised, in: Capsule(style: .circular))
+                    .overlay(Capsule(style: .circular).strokeBorder(HousePalette.hairlineStrong, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+
+                Text("Call Partner")
+                    .font(.system(size: profile.isCompact ? 15.5 : 18, weight: .bold, design: .serif))
+                    .foregroundStyle(HousePalette.textPrimary)
+
+                Spacer(minLength: 4)
+                if let highBid = state.auction.highBid {
+                    SeatCalloutChip(callout: .brass(state.auction.highBidMoon ? "Moon" : "Bid \(highBid)"), compact: profile.isCompact)
+                }
+            }
+
+            LazyVGrid(columns: cols, spacing: profile.isCompact ? 5 : 6) {
+                ForEach(options) { option in
+                    let picked = selectedPartnerRank == option.rankKey
+                    let held = option.isHeldInHand
+                    Button {
+                        guard !held else {
+                            HouseHaptics.warning()
+                            return
+                        }
+                        HouseHaptics.selection()
+                        selectedPartnerRank = option.rankKey
+                    } label: {
+                        HStack(spacing: 2) {
+                            Text(option.rankText)
+                                .font(.system(size: profile.isCompact ? 12 : 13, weight: .bold))
+                                .foregroundStyle(
+                                    held
+                                        ? HousePalette.textMuted.opacity(0.42)
+                                        : (picked ? HousePalette.selectedChipInk : HousePalette.textPrimary)
+                                )
+                            if let sym = option.suitSymbol {
+                                Text(sym)
+                                    .font(.system(size: profile.isCompact ? 11.5 : 12.5, weight: .bold))
+                                    .foregroundStyle(
+                                        held
+                                            ? HousePalette.textMuted.opacity(0.38)
+                                            : (picked
+                                                ? (option.isRed ? Color(red: 185.0 / 255.0, green: 24.0 / 255.0, blue: 32.0 / 255.0) : HousePalette.selectedChipInk)
+                                                : (option.isRed ? Color(red: 245.0 / 255.0, green: 128.0 / 255.0, blue: 136.0 / 255.0) : HousePalette.textPrimary))
+                                    )
+                            }
+                        }
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                        .frame(maxWidth: .infinity)
+                        .frame(height: profile.isCompact ? 30 : 34)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(
+                                    held
+                                        ? Color.white.opacity(0.03)
+                                        : (picked ? HousePalette.selectedChipBg : HousePalette.raised.opacity(0.9))
+                                )
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(
+                                    held
+                                        ? HousePalette.hairline.opacity(0.45)
+                                        : (picked ? HousePalette.dealerDiscBorder : HousePalette.hairlineStrong),
+                                    lineWidth: 1
+                                )
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(held)
+                    .accessibilityLabel(held ? "\(option.displayLabel), already in your hand" : "Call \(option.displayLabel) as partner")
+                }
+            }
+
+            HStack(spacing: 8) {
+                Button {
+                    HouseHaptics.selection()
+                    selectedPartnerRank = "alone"
+                } label: {
+                    Text("Play Alone")
+                        .font(.system(size: profile.isCompact ? 12.5 : 13.5, weight: .bold))
+                        .foregroundStyle(isAlonePicked ? HousePalette.selectedChipInk : HousePalette.textPrimary)
+                        .padding(.horizontal, profile.isCompact ? 12 : 16)
+                        .frame(height: profile.isCompact ? 38 : 42)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(isAlonePicked ? HousePalette.selectedChipBg : HousePalette.raised)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(isAlonePicked ? HousePalette.dealerDiscBorder : HousePalette.hairlineStrong, lineWidth: 1)
+                        )
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    guard let rank = selectedPartnerRank else { return }
+                    HouseHaptics.medium()
+                    onAction(.object([
+                        "action": "choose_trump",
+                        "suit": .string(suit.rawValue),
+                        "call_partner_rank": .string(rank),
+                    ]))
+                } label: {
+                    let label: String = {
+                        if isAlonePicked {
+                            return "\(suit.symbol) \(suitName) · Play Alone"
+                        }
+                        if let opt = pickedCardOption {
+                            return "\(suit.symbol) \(suitName) · Call \(opt.displayLabel)"
+                        }
+                        return "Pick Card or Play Alone"
+                    }()
+                    Text(label)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                        .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(IvoryCommitButtonStyle(compact: profile.isCompact))
+                .disabled(selectedPartnerRank == nil)
+                .opacity(selectedPartnerRank == nil ? 0.5 : 1.0)
+            }
+        }
+        .padding(profile.isCompact ? 11 : 15)
+        .frame(maxWidth: profile.isCompact ? 356 : 520)
+        .background(HousePalette.chromeBg, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(HousePalette.chromeHairline, lineWidth: 1)
+        )
     }
 
     /// Quiet compact center control during 18-card / 9-card Exchange — the actual cards live privately
@@ -787,7 +954,16 @@ struct PitchGameView: View {
         let remainingAfterDiscard = state.yourHand.count - count
         let canConfirm = state.legal.canDiscard && count >= requiredMinDiscard && count <= requiredMaxDiscard
         let keepTargetVal = state.legal.discardKeepCards ?? state.rules.keepCards
-        let drawCount = max(0, keepTargetVal - remainingAfterDiscard)
+        let drawCount = min(state.stockCount, max(0, state.rules.keepCards - remainingAfterDiscard))
+        let calledInKittyNote: String? = {
+            guard state.goingAlone,
+                  state.auction.highBidder == seatID,
+                  let called = state.calledPartnerLabel,
+                  !called.isEmpty,
+                  called.lowercased() != "going alone"
+            else { return nil }
+            return "\(called) was in the kitty — playing alone"
+        }()
 
         let defaultOffSuit = computeDefaultOffSuitDiscards()
         let differsFromDefault = activeDiscards != defaultOffSuit
@@ -798,7 +974,11 @@ struct PitchGameView: View {
                     Text("Keep \(remainingAfterDiscard) · Discard \(count)")
                         .font(.system(size: profile.isCompact ? 14.5 : 16, weight: .bold).monospacedDigit())
                         .foregroundStyle(HousePalette.textPrimary)
-                    if drawCount > 0 {
+                    if let note = calledInKittyNote {
+                        Text(note)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(HousePalette.brass)
+                    } else if drawCount > 0 {
                         Text("Draw \(drawCount) from kitty (\(state.stockCount) left)")
                             .font(.caption)
                             .foregroundStyle(HousePalette.textSecondary)
@@ -818,8 +998,12 @@ struct PitchGameView: View {
                     } label: {
                         let btnTitle: String = {
                             if count == 0 { return "Keep All \(state.yourHand.count)" }
-                            if drawCount == 0 { return "Confirm \(keepTargetVal)-Card Hand" }
-                            return "Discard \(count) & Draw \(drawCount)"
+                            if drawCount > 0 { return "Discard \(count) & Draw \(drawCount)" }
+                            if remainingAfterDiscard == 0 { return "Discard All (No Trump)" }
+                            if state.rules.effectiveTrumpOnly && remainingAfterDiscard < state.rules.keepCards {
+                                return "Confirm \(remainingAfterDiscard) \(remainingAfterDiscard == 1 ? "Trump" : "Trumps")"
+                            }
+                            return "Confirm \(keepTargetVal)-Card Hand"
                         }()
                         Text(btnTitle)
                             .frame(maxWidth: differsFromDefault ? nil : .infinity)
@@ -953,13 +1137,15 @@ struct PitchGameView: View {
             : max(380, size.width - (profile.isLandscape ? 290 : 230))
         let isExchange = snapshot.phase == "exchange" && state.legal.canDiscard
 
+        let selfStatText = (snapshot.phase == "play" && state.yourHand.isEmpty) ? "\(myScore) pts · Out" : "\(myScore) pts"
+
         return ParlorPlayerDock(
             profile: profile,
             handedness: prefs.handedness,
             selfName: seatID,
             selfVideoState: presence.selfVideoState(isActiveTurn: isMyTurn),
             selfSeatID: seatID,
-            selfStat: "\(myScore) pts",
+            selfStat: selfStatText,
             isDealer: state.dealer == seatID,
             isActiveTurn: isMyTurn,
             turnLabel: myTurnLabel,
@@ -1095,6 +1281,10 @@ struct PitchGameView: View {
             return
         }
         if selectedDiscardIDs.contains(card.id) {
+            if mandatoryDiscardIDSet.contains(card.id) {
+                HouseHaptics.warning()
+                return
+            }
             selectedDiscardIDs.remove(card.id)
         } else if selectedDiscardIDs.count < requiredMaxDiscard {
             selectedDiscardIDs.insert(card.id)
@@ -1105,25 +1295,45 @@ struct PitchGameView: View {
 
     private func computeDefaultOffSuitDiscards() -> Set<UInt32> {
         let discardable = state.yourHand.filter { discardableIDSet.contains($0.id) }
-        let offSuits = discardable.filter {
-            CardHandOrdering.pitchRole($0, trump: state.trump, pointsMode: pointsMode) == .offSuit
-        }
-        let sortedOff = offSuits.sorted { ($0.rank?.numericRank ?? 0) < ($1.rank?.numericRank ?? 0) }
         var picks: [UInt32] = []
-        let targetDiscard = max(requiredMinDiscard, min(requiredMaxDiscard, sortedOff.count))
-        for card in sortedOff.prefix(targetDiscard) {
+        var pickedSet: Set<UInt32> = []
+
+        // 1. Always stage mandatory discards (all off-suits in trump-only mode).
+        for card in discardable where mandatoryDiscardIDSet.contains(card.id) {
             picks.append(card.id)
+            pickedSet.insert(card.id)
         }
-        if picks.count < requiredMinDiscard {
+
+        // 2. Stage remaining off-suit cards (weakest first).
+        let offSuits = discardable
+            .filter {
+                !pickedSet.contains($0.id)
+                    && CardHandOrdering.pitchRole($0, trump: state.trump, pointsMode: pointsMode) == .offSuit
+            }
+            .sorted { ($0.rank?.numericRank ?? 0) < ($1.rank?.numericRank ?? 0) }
+        let targetOff = max(requiredMinDiscard, min(requiredMaxDiscard, picks.count + offSuits.count))
+        for card in offSuits where picks.count < targetOff {
+            picks.append(card.id)
+            pickedSet.insert(card.id)
+        }
+
+        // 3. Stage excess trumps strictly: non-point trumps (K, Q, 9..4) weakest first,
+        //    then point trumps (A, J, Off-J, Jokers, 10, 3, Off-3, 2) ONLY as enforced last resort (1-pt before 3-pt).
+        if picks.count < requiredMinDiscard, let trump = state.trump {
             let remainingTrumps = discardable
-                .filter { !picks.contains($0.id) }
+                .filter { !pickedSet.contains($0.id) }
                 .sorted { lhs, rhs in
-                    let s0 = state.trump.flatMap { CardHandOrdering.pitchTrumpStrength(lhs, trump: $0, pointsMode: pointsMode) } ?? 0
-                    let s1 = state.trump.flatMap { CardHandOrdering.pitchTrumpStrength(rhs, trump: $0, pointsMode: pointsMode) } ?? 0
-                    return s0 < s1
+                    let p0 = CardHandOrdering.pitchPointValue(lhs, trump: trump, pointsMode: pointsMode)
+                    let p1 = CardHandOrdering.pitchPointValue(rhs, trump: trump, pointsMode: pointsMode)
+                    if p0 != p1 { return p0 < p1 }
+                    let s0 = CardHandOrdering.pitchTrumpStrength(lhs, trump: trump, pointsMode: pointsMode) ?? 0
+                    let s1 = CardHandOrdering.pitchTrumpStrength(rhs, trump: trump, pointsMode: pointsMode) ?? 0
+                    if s0 != s1 { return s0 < s1 }
+                    return lhs.id < rhs.id
                 }
             for card in remainingTrumps where picks.count < requiredMinDiscard {
                 picks.append(card.id)
+                pickedSet.insert(card.id)
             }
         }
         return Set(picks)
@@ -1273,33 +1483,77 @@ struct PitchGameView: View {
         }
     }
 
-    private struct PartnerOption: Identifiable {
+    private struct PartnerCardOption: Identifiable {
         let rankKey: String
-        let shortTitle: String
+        let rankText: String
+        let suitSymbol: String?
+        let isRed: Bool
+        let displayLabel: String
+        let isHeldInHand: Bool
         var id: String { rankKey }
     }
 
-    private var partnerOptions: [PartnerOption] {
-        var opts: [PartnerOption] = [
-            PartnerOption(rankKey: "ace", shortTitle: "Ace"),
-            PartnerOption(rankKey: "king", shortTitle: "King"),
-            PartnerOption(rankKey: "queen", shortTitle: "Queen"),
-            PartnerOption(rankKey: "jack", shortTitle: "Jack"),
+    private func partnerCardOptions(for suit: WireSuit) -> [PartnerCardOption] {
+        let offSuit = suit.sameColorPartner
+        let hasStd: (WireSuit, WireRank) -> Bool = { s, r in
+            state.yourHand.contains { $0.suit == s && $0.rank == r }
+        }
+        let hasJoker: (WireJokerKind) -> Bool = { j in
+            state.yourHand.contains { $0.joker == j }
+        }
+
+        func std(_ key: String, _ rankText: String, _ rank: WireRank, suit s: WireSuit? = nil) -> PartnerCardOption {
+            let cardSuit = s ?? suit
+            let cardSym = cardSuit.symbol
+            return PartnerCardOption(
+                rankKey: key,
+                rankText: rankText,
+                suitSymbol: cardSym,
+                isRed: cardSuit.isRed,
+                displayLabel: "\(rankText)\(cardSym)",
+                isHeldInHand: hasStd(cardSuit, rank)
+            )
+        }
+
+        var opts: [PartnerCardOption] = [
+            std("ace", "A", .ace),
+            std("king", "K", .king),
+            std("queen", "Q", .queen),
+            std("jack", "J", .jack),
         ]
         if pointsMode != "three" {
-            let offSym = selectedTrump.sameColorPartner.symbol
-            opts.append(PartnerOption(rankKey: "off_jack", shortTitle: "Off-J \(offSym)"))
-            opts.append(PartnerOption(rankKey: "high_joker", shortTitle: "Hi ★"))
-            opts.append(PartnerOption(rankKey: "low_joker", shortTitle: "Lo ☆"))
+            opts.append(std("off_jack", "J", .jack, suit: offSuit))
+            opts.append(PartnerCardOption(
+                rankKey: "high_joker",
+                rankText: "HI",
+                suitSymbol: "★",
+                isRed: false,
+                displayLabel: "Hi ★",
+                isHeldInHand: hasJoker(.high)
+            ))
+            opts.append(PartnerCardOption(
+                rankKey: "low_joker",
+                rankText: "LO",
+                suitSymbol: "☆",
+                isRed: false,
+                displayLabel: "Lo ☆",
+                isHeldInHand: hasJoker(.low)
+            ))
         }
-        opts.append(PartnerOption(rankKey: "ten", shortTitle: "Ten"))
-        opts.append(PartnerOption(rankKey: "three", shortTitle: "Three"))
+        opts.append(contentsOf: [
+            std("ten", "10", .ten),
+            std("nine", "9", .nine),
+            std("eight", "8", .eight),
+            std("seven", "7", .seven),
+            std("six", "6", .six),
+            std("five", "5", .five),
+            std("four", "4", .four),
+            std("three", "3", .three),
+        ])
         if pointsMode == "thirteen" {
-            let offSym = selectedTrump.sameColorPartner.symbol
-            opts.append(PartnerOption(rankKey: "off_three", shortTitle: "Off-3 \(offSym)"))
+            opts.append(std("off_three", "3", .three, suit: offSuit))
         }
-        opts.append(PartnerOption(rankKey: "two", shortTitle: "Two"))
-        opts.append(PartnerOption(rankKey: "alone", shortTitle: "Alone"))
+        opts.append(std("two", "2", .two))
         return opts
     }
 }

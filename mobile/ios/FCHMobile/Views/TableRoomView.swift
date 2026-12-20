@@ -1126,9 +1126,9 @@ struct QuickRulesContentView: View {
         switch kind {
         case .pitch:
             return [
-                ("Bid out of 13 points", "High (1), Low (1), Jack (1), Off-Jack (1), High Joker (1), Low Joker (1), Ten of Trump (1), Trump 3 (3), and Off-3 (3)."),
-                ("Trump includes Jokers & same-color Jack/3", "If Hearts are trump, the Jack of Diamonds, 3 of Diamonds, and both Jokers count as Hearts trump."),
-                ("Secret partner", "In 5-handed Pitch, the high bidder calls a card. Whoever holds it quietly teams up with the bidder."),
+                ("Bid out of 13 points", "High Ace (1), Low 2 (1), Jack (1), Off-Jack (1), High Joker (1), Low Joker (1), Ten (1), Trump 3 (3), and Off-3 (3). Point cards can only be discarded as an enforced last resort."),
+                ("Trump only", "Off-suit cards are discarded before play; only trump (including Jokers, Off-Jack, and Off-3) may be played. Players out of trump sit out remaining tricks."),
+                ("Secret partner", "In 5-handed Pitch, after naming trump the high bidder chooses a partner card or Play Alone. Whoever holds that card quietly teams up with the bidder."),
                 ("Make your bid or go set", "Take at least as many points as you bid; otherwise you lose your bid amount."),
             ]
         case .rollingGreen:

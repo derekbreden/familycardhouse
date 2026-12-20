@@ -42,6 +42,7 @@ const RULE_SCHEMAS = {
     { key: 'points_mode', label: 'Pitch ruleset', type: 'select', options: [['thirteen', '13-point (54 cards)'], ['ten', '10-point'], ['three', '3-point']] },
     { key: 'target_score', label: 'Play to score', type: 'number', min: 11, max: 100 },
     { key: 'call_partner', label: 'Call your partner (5-handed)', type: 'checkbox' },
+    { key: 'trump_only', label: 'Trump only (discard off-suits, no wrong trump)', type: 'checkbox' },
     { key: 'low_to_captor', label: 'Low goes to whoever captures it', type: 'checkbox' },
     { key: 'enable_cut_ritual', label: 'Offer the cut before each deal', type: 'checkbox' },
   ],

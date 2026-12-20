@@ -12,6 +12,7 @@ fn table(seed: Option<u64>) -> Box<dyn GameEngine> {
         seed: Some(seed.unwrap_or(3333)),
         enable_cut_ritual: false,
         allow_rewind: false,
+        trump_only: false,
         ..PitchRules::default()
     };
     let seats = PLAYERS.map(String::from).to_vec();

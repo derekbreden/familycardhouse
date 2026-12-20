@@ -186,6 +186,46 @@ public enum CardHandOrdering {
         pointsMode.lowercased() == "thirteen"
     }
 
+    /// Point value of `card` in Pitch (`3` for 3/Off-3 in 13-pt or 3 in 10-pt; `1` for A, J, Off-J,
+    /// Jokers, 10, and 2 of trump; `0` for non-point cards). Mirrors `pitch.rs::is_point_trump_card`.
+    public static func pitchPointValue(
+        _ card: WireCard,
+        trump: WireSuit,
+        pointsMode: String = "thirteen"
+    ) -> Int {
+        let mode = pointsMode.lowercased()
+        switch card.face {
+        case .joker:
+            return mode == "three" ? 0 : 1
+        case let .standard(suit, rank) where suit == trump:
+            switch rank {
+            case .three:
+                return mode == "three" ? 0 : 3
+            case .ace, .jack, .two:
+                return 1
+            case .ten:
+                return mode == "three" ? 0 : 1
+            default:
+                return 0
+            }
+        case let .standard(suit, rank) where suit == trump.sameColorPartner:
+            if rank == .jack && mode != "three" { return 1 }
+            if rank == .three && mode == "thirteen" { return 3 }
+            return 0
+        default:
+            return 0
+        }
+    }
+
+    /// Whether `card` is a point-bearing trump card whose discard is an enforced last resort.
+    public static func isPitchPointCard(
+        _ card: WireCard,
+        trump: WireSuit,
+        pointsMode: String = "thirteen"
+    ) -> Bool {
+        pitchPointValue(card, trump: trump, pointsMode: pointsMode) > 0
+    }
+
     /// Strict ruleset-aware trump strength matching `crates/fch-games/src/pitch.rs::trump_strength`:
     /// `A(17) > K(16) > Q(15) > J(14) > Off-J(13) > Hi★(12) > Lo☆(11) > 10(10) > 9(9) > 8(8) > 7(7) > 6(6) > 5(5) > 4(4) > 3(3) > Off-3(2) > 2(1)`.
     public static func pitchTrumpStrength(

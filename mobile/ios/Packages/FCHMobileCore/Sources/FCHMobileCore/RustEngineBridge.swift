@@ -1063,8 +1063,13 @@ public struct PitchRulesWire: Codable, Equatable, Sendable {
     public let callPartner: Bool
     public let revealPartnerImmediately: Bool
     public let enableCutRitual: Bool
+    public let trumpOnly: Bool
     public let awardGamePoint: Bool
     public let allowRewind: Bool
+
+    public var effectiveTrumpOnly: Bool {
+        trumpOnly && pointsMode.lowercased() != "three"
+    }
 
     public enum CodingKeys: String, CodingKey {
         case pointsMode = "points_mode"
@@ -1079,8 +1084,28 @@ public struct PitchRulesWire: Codable, Equatable, Sendable {
         case callPartner = "call_partner"
         case revealPartnerImmediately = "reveal_partner_immediately"
         case enableCutRitual = "enable_cut_ritual"
+        case trumpOnly = "trump_only"
         case awardGamePoint = "award_game_point"
         case allowRewind = "allow_rewind"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        pointsMode = try c.decode(String.self, forKey: .pointsMode)
+        targetScore = try c.decode(Int.self, forKey: .targetScore)
+        dealCards = try c.decode(Int.self, forKey: .dealCards)
+        keepCards = try c.decode(Int.self, forKey: .keepCards)
+        minBid = try c.decode(Int.self, forKey: .minBid)
+        maxBid = try c.decode(Int.self, forKey: .maxBid)
+        allowMoon = try c.decode(Bool.self, forKey: .allowMoon)
+        stickDealer = try c.decode(Bool.self, forKey: .stickDealer)
+        lowToCaptor = try c.decode(Bool.self, forKey: .lowToCaptor)
+        callPartner = try c.decode(Bool.self, forKey: .callPartner)
+        revealPartnerImmediately = try c.decode(Bool.self, forKey: .revealPartnerImmediately)
+        enableCutRitual = try c.decode(Bool.self, forKey: .enableCutRitual)
+        trumpOnly = try c.decodeIfPresent(Bool.self, forKey: .trumpOnly) ?? (pointsMode.lowercased() != "three")
+        awardGamePoint = try c.decode(Bool.self, forKey: .awardGamePoint)
+        allowRewind = try c.decode(Bool.self, forKey: .allowRewind)
     }
 }
 
@@ -1234,6 +1259,7 @@ public struct PitchLegalActions: Equatable, Sendable {
     public var discardKeepCards: Int? = nil
     public var stockAvailableForDiscard: Int = 0
     public var discardableCardIDs: [UInt32] = []
+    public var mandatoryDiscardCardIDs: [UInt32] = []
     public var playableCardIDs: [UInt32] = []
     public var canNextHand: Bool = false
     public var canProposeRewind: Bool = false
@@ -1267,6 +1293,7 @@ public struct PitchLegalActions: Equatable, Sendable {
                 out.discardKeepCards = item["keep_cards"]?.intValue ?? 6
                 out.stockAvailableForDiscard = item["stock_available"]?.intValue ?? 0
                 out.discardableCardIDs = (item["discardable_card_ids"]?.arrayValue ?? []).compactMap(\.uint32Value)
+                out.mandatoryDiscardCardIDs = (item["mandatory_discard_card_ids"]?.arrayValue ?? []).compactMap(\.uint32Value)
             case "play_card":
                 out.playableCardIDs = (item["playable_card_ids"]?.arrayValue ?? []).compactMap(\.uint32Value)
             case "next_hand": out.canNextHand = true

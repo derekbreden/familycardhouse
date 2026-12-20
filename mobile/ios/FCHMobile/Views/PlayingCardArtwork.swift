@@ -335,25 +335,29 @@ struct PlayingCardView: View {
                         .padding(.top, 1)
 
                 case .offThree(let effTrump):
-                    VStack(spacing: 2) {
+                    VStack(spacing: 1.5) {
                         Image(systemName: effTrump.sfSymbolName)
-                            .font(.system(size: max(9, pipSize * 0.56), weight: .black))
+                            .font(.system(size: max(8, pipSize * 0.54), weight: .black))
                             .foregroundStyle(HousePalette.suitColor(for: effTrump, highContrast: prefs.highContrast))
-                        Text("3 PT")
-                            .font(.system(size: max(8.5, rankSize * 0.34), weight: .black, design: .rounded))
+                        Text("3PT")
+                            .font(.system(size: max(6.8, min(9.5, stripWidth * 0.34)), weight: .black, design: .rounded))
+                            .lineLimit(1)
+                            .fixedSize()
                             .foregroundStyle(HousePalette.cardIvory)
-                            .padding(.horizontal, 4)
-                            .padding(.vertical, 1.2)
+                            .padding(.horizontal, 3)
+                            .padding(.vertical, 1)
                             .background(trumpAccentColor, in: Capsule())
                     }
                     .padding(.top, 1.5)
 
                 case .onThree:
-                    Text("3 PT")
-                        .font(.system(size: max(8.5, rankSize * 0.34), weight: .black, design: .rounded))
+                    Text("3PT")
+                        .font(.system(size: max(6.8, min(9.5, stripWidth * 0.34)), weight: .black, design: .rounded))
+                        .lineLimit(1)
+                        .fixedSize()
                         .foregroundStyle(HousePalette.cardIvory)
-                        .padding(.horizontal, 4)
-                        .padding(.vertical, 1.2)
+                        .padding(.horizontal, 3)
+                        .padding(.vertical, 1)
                         .background(trumpAccentColor, in: Capsule())
                         .padding(.top, 2)
 

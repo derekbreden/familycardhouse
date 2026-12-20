@@ -133,6 +133,28 @@ export function isPitchTrumpCard(card, trumpSuit, pointsMode = 'thirteen') {
   return pitchTrumpStrength(card, trumpSuit, pointsMode) !== null;
 }
 
+export function pitchPointValue(card, trumpSuit, pointsMode = 'thirteen') {
+  if (!trumpSuit) return 0;
+  const mode = String(pointsMode || 'thirteen').toLowerCase();
+  const p = cardParts(card);
+  if (p.isJoker) return mode === 'three' ? 0 : 1;
+  if (p.suitKey === trumpSuit) {
+    if (p.rankKey === 'three') return mode === 'three' ? 0 : 3;
+    if (p.rankKey === 'ace' || p.rankKey === 'jack' || p.rankKey === 'two') return 1;
+    if (p.rankKey === 'ten') return mode === 'three' ? 0 : 1;
+    return 0;
+  }
+  if (p.suitKey === sameColorSuit(trumpSuit)) {
+    if (p.rankKey === 'jack' && mode !== 'three') return 1;
+    if (p.rankKey === 'three' && mode === 'thirteen') return 3;
+  }
+  return 0;
+}
+
+export function isPitchPointCard(card, trumpSuit, pointsMode = 'thirteen') {
+  return pitchPointValue(card, trumpSuit, pointsMode) > 0;
+}
+
 export function pitchCardRole(card, trumpSuit, pointsMode = 'thirteen') {
   const mode = String(pointsMode || 'thirteen').toLowerCase();
   const p = cardParts(card);
@@ -694,7 +716,7 @@ export function renderSeatPod(
   const statParts = [];
   if (statText) statParts.push(statText);
   if (cardCount != null && cardCount > 0 && !isSelf && nertsCount == null) {
-    statParts.push(`${cardCount} cards`);
+    statParts.push(cardCount === 1 ? '1 card' : `${cardCount} cards`);
   }
   if (statParts.length) {
     const statEl = document.createElement('span');
