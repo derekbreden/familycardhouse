@@ -1087,6 +1087,250 @@ final class FCHMobileCoreTests: XCTestCase {
             XCTAssertTrue(reachedSummary, "Seed \(seed) failed to complete trump-only hand")
         }
     }
+
+    // MARK: - Tiles Family-Safe Curated Vocabulary, Blank Exchange & Living Table Persistence
+
+    func testCuratedTilesWordsZeroProfanityAnd100PercentENABLE1Valid() throws {
+        let words = SoloGameBot.curatedTilesWords
+        XCTAssertGreaterThan(words.count, 4000, "Curated Tiles vocabulary should remain rich after scrubbing")
+        XCTAssertEqual(Set(words).count, words.count, "Curated Tiles vocabulary must not contain duplicates")
+
+        let forbiddenSamples = [
+            "COCK", "GOOK", "HOMO", "PISS", "PORN", "SHAT", "SHIT", "SLUT",
+            "SPAZ", "SPIC", "TITS", "TURD", "TWAT", "WANK", "WOGS", "YIDS",
+            "SEMEN", "SPERM", "POOF", "POON", "NIPS", "GIMP", "WOPS", "SPIK",
+            "RAPE", "SEX", "ORGY", "MUFF", "PIMP",
+            "OI", "FAB", "SPAM", "TECH", "SOBA", "UDON", "QADI", "ZINE", "ZOUK",
+        ]
+        let wordSet = Set(words)
+        for forbidden in forbiddenSamples {
+            XCTAssertFalse(wordSet.contains(forbidden), "Forbidden/invalid word '\(forbidden)' must not exist in curatedTilesWords")
+        }
+
+        // Verify family-safe filter blocks slurs/profanity while allowing clean words (including Scunthorpe-safe GRAPE).
+        for blocked in ["gook", "spic", "wogs", "yids", "shit", "fuck", "cunt", "twat", "slut", "porn", "wank", "rape"] {
+            XCTAssertFalse(SoloGameBot.isFamilySafeBotWord(blocked), "Filter must block '\(blocked)'")
+        }
+        for allowed in ["QI", "ZA", "GRAPE", "TABLE", "HOUSE", "FAMILY", "CARDS", "TILES"] {
+            XCTAssertTrue(SoloGameBot.isFamilySafeBotWord(allowed), "Filter must allow '\(allowed)'")
+        }
+
+        // Exhaustively verify EVERY word in curatedTilesWords is both family-safe AND valid in Rust ENABLE1 + supplement!
+        var unsafeWords: [String] = []
+        var invalidDictWords: [String] = []
+        for word in words {
+            if !SoloGameBot.isFamilySafeBotWord(word) {
+                unsafeWords.append(word)
+            }
+            if !TilesDictionaryChecker.shared.isValid(word) {
+                invalidDictWords.append(word)
+            }
+        }
+        XCTAssertTrue(unsafeWords.isEmpty, "Found unsafe words in curatedTilesWords: \(unsafeWords)")
+        XCTAssertTrue(invalidDictWords.isEmpty, "Found non-ENABLE1 words in curatedTilesWords: \(invalidDictWords)")
+    }
+
+    func testTilesBotExchangeNeverPrioritizesBlanksOverLetterTiles() throws {
+        // Empty 15x15 board + rack with a 0-pt blank plus C/V tiles (no 2-letter ENABLE1 words use C or V,
+        // forcing chooseTilesAction into the exchange branch).
+        let emptyRow: [JSONValue] = (0..<15).map { col in
+            ["row": 0, "col": .from(col), "bonus": "none", "tile": .null]
+        }
+        let boardRows: [JSONValue] = (0..<15).map { row in
+            .array((0..<15).map { col in
+                ["row": .from(row), "col": .from(col), "bonus": (row == 7 && col == 7) ? "start" : "none", "tile": .null]
+            })
+        }
+        _ = emptyRow
+
+        let stateJSON: JSONValue = [
+            "rules": [
+                "auto_challenge_all_words": true,
+                "free_challenges": true,
+                "extra_high_value_tiles": 0,
+                "extra_q": 0,
+                "extra_z": 0,
+                "extra_x": 0,
+                "allow_custom_house_words": [],
+                "rack_size": 7,
+                "bingo_bonus": 50,
+            ],
+            "seats": ["You", "Grandpa"],
+            "current_turn": "Grandpa",
+            "move_number": 0,
+            "bag_count": 80,
+            "consecutive_passes": 0,
+            "board": .array(boardRows),
+            "rack_counts": ["You": 7, "Grandpa": 5],
+            "my_rack": [
+                ["id": 1, "letter": .null, "points": 0],
+                ["id": 2, "letter": "C", "points": 3],
+                ["id": 3, "letter": "C", "points": 3],
+                ["id": 4, "letter": "V", "points": 4],
+                ["id": 5, "letter": "V", "points": 4],
+            ],
+            "pending_challenge": .null,
+            "last_challenge_lookup": .null,
+            "challenge_history": [],
+            "last_dictionary_check": .null,
+            "endgame_adjustments": [],
+            "score_history": [],
+            "dictionary_word_count": 172835,
+        ]
+        let legalJSON: JSONValue = [
+            "actions": ["play_tiles", "exchange", "pass"],
+            "can_play_tiles": true,
+            "can_exchange": true,
+            "can_pass": true,
+            "can_challenge": false,
+            "can_accept": false,
+            "can_lookup_word": true,
+        ]
+        let snapshot = SeatViewSnapshot(
+            kind: .tiles,
+            version: 1,
+            seat: "Grandpa",
+            phase: "playing",
+            activeSeats: ["Grandpa"],
+            finished: false,
+            scores: ["You": 0, "Grandpa": 0],
+            state: stateJSON,
+            legalActions: legalJSON,
+            summary: "Grandpa's turn."
+        )
+
+        let action = try XCTUnwrap(SoloGameBot.chooseAction(for: "Grandpa", kind: .tiles, seatView: snapshot))
+        XCTAssertEqual(action["action"]?.stringValue, "exchange")
+        let swappedIDs = (action["tile_ids"]?.arrayValue ?? []).compactMap(\.intValue)
+        XCTAssertEqual(swappedIDs.count, 3)
+        XCTAssertFalse(swappedIDs.contains(1), "Tiles AI must never prioritize 0-pt blank tile (id 1) for exchange: \(swappedIDs)")
+    }
+
+    func testLivingTablePersistenceResidueAndNertsBotStuckRecovery() throws {
+        // 1. Rolling Green Shuffle: persistent deck_index across 4 decks + last_wash_push residue.
+        let rgSession = try RustGameSession(kind: .rollingGreen, seatIDs: ["You", "Grandpa", "May", "Frank"], seed: 17)
+        let rgInitial = try XCTUnwrap(try rgSession.view(for: "You").rollingGreenState())
+        let deckIndices = Set(rgInitial.circle.map(\.deckIndex))
+        XCTAssertEqual(deckIndices, Set([0, 1, 2, 3]), "Rolling Green circle must expose persistent deck_index across all 4 decks")
+
+        let rgAfterPush = try rgSession.applyAction(
+            seatID: "You",
+            action: ["action": "push_wash", "x": 0.1, "y": -0.1, "dx": 0.2, "dy": 0.15]
+        )
+        let rgPushedState = try XCTUnwrap(rgAfterPush.view.rollingGreenState())
+        XCTAssertEqual(rgPushedState.lastWashPush?.seatID, "You")
+
+        // 2. Nerts: last_foundation_play arrival residue + bot votes stuck instead of infinite flip_stock.
+        SoloGameBot.resetNertsBotState()
+        let nertsSession = try RustGameSession(kind: .nerts, seatIDs: ["You", "May", "Frank", "Jo"], seed: 29)
+        var sawFoundationResidue = false
+        for step in 0..<120 {
+            let probe = try nertsSession.view(for: "You")
+            if probe.finished || probe.phase != "playing" { break }
+            let actor = nertsSession.seatIDs[step % nertsSession.seatIDs.count]
+            let seatView = try nertsSession.view(for: actor)
+            if let action = SoloGameBot.chooseAction(for: actor, kind: .nerts, seatView: seatView) {
+                let out = try nertsSession.applyAction(seatID: actor, action: action)
+                if let st = out.view.nertsState(), st.lastFoundationPlay != nil {
+                    sawFoundationResidue = true
+                    break
+                }
+            }
+        }
+        XCTAssertTrue(sawFoundationResidue, "Nerts must emit and decode last_foundation_play when a foundation card lands")
+
+        // Verify deadlocked Nerts bot votes stuck after cycling stock instead of flipping forever.
+        SoloGameBot.resetNertsBotState()
+        let deadlockedNertsState: JSONValue = [
+            "round": 1,
+            "rules": ["nerts_pile_size": 13, "target_score": 100, "flip_count": 3],
+            "foundations": [],
+            "last_foundation_play": .null,
+            "players": [
+                [
+                    "seat_id": "May",
+                    "deck_index": 0,
+                    "deck_back": "crimson",
+                    "nerts_count": 10,
+                    "nerts_top": .null,
+                    "work_piles": [[], [], [], []],
+                    "stock_count": 6,
+                    "waste_count": 3,
+                    "waste_top": .null,
+                    "waste_fan": [],
+                    "stuck_voted": false,
+                    "can_call_nerts": false,
+                    "score": 0,
+                ],
+            ],
+            "last_round_summary": .null,
+            "round_history": [],
+            "winners": [],
+            "last_event": "Waiting",
+        ]
+        let deadlockedLegal: JSONValue = [
+            "can_call_nerts": false,
+            "can_flip_stock": true,
+            "can_vote_stuck": true,
+            "next_round": false,
+            "foundation_plays": [],
+            "work_moves": [],
+        ]
+        let deadlockedView = SeatViewSnapshot(
+            kind: .nerts,
+            version: 10,
+            seat: "May",
+            phase: "playing",
+            activeSeats: ["May"],
+            finished: false,
+            scores: ["May": 0],
+            state: deadlockedNertsState,
+            legalActions: deadlockedLegal,
+            summary: ""
+        )
+        var votedStuck = false
+        for _ in 0..<10 {
+            let action = try XCTUnwrap(SoloGameBot.chooseAction(for: "May", kind: .nerts, seatView: deadlockedView))
+            if action["action"]?.stringValue == "vote_stuck" {
+                votedStuck = true
+                break
+            }
+            XCTAssertEqual(action["action"]?.stringValue, "flip_stock")
+        }
+        XCTAssertTrue(votedStuck, "Deadlocked Nerts bot must initiate vote_stuck after cycling stock/waste")
+
+        // 3. Cribbage: last_pegging_sequence & his_heels_event residue decoding from Rust engine.
+        let cribSession = try RustGameSession(kind: .cribbage, seatIDs: ["You", "Grandpa"], seed: 7)
+        var sawPeggingResidue = false
+        for _ in 0..<120 {
+            let spec = try cribSession.view(for: nil)
+            if spec.finished || spec.phase == "show" || spec.phase == "hand_summary" { break }
+            guard let actor = spec.activeSeats.first else { break }
+            let view = try cribSession.view(for: actor)
+            if let st = view.cribbageState(), let seq = st.lastPeggingSequence, !seq.plays.isEmpty {
+                sawPeggingResidue = true
+                break
+            }
+            guard let action = SoloGameBot.chooseAction(for: actor, kind: .cribbage, seatView: view) else { break }
+            let out = try cribSession.applyAction(seatID: actor, action: action)
+            if let st = out.view.cribbageState(), let seq = st.lastPeggingSequence, !seq.plays.isEmpty {
+                sawPeggingResidue = true
+                break
+            }
+        }
+        XCTAssertTrue(sawPeggingResidue, "Cribbage must emit and decode last_pegging_sequence on Go/31/Last Card")
+
+        // Decode his_heels_event wire shape explicitly.
+        let heelsJSON: JSONValue = [
+            "dealer": "Grandpa",
+            "starter": ["id": 11, "deck_index": 0, "face": ["kind": "standard", "suit": "hearts", "rank": "jack"]],
+            "points": 2,
+        ]
+        let decodedHeels = try heelsJSON.decode(CribbageHisHeelsEventWire.self)
+        XCTAssertEqual(decodedHeels.dealer, "Grandpa")
+        XCTAssertEqual(decodedHeels.points, 2)
+        XCTAssertEqual(decodedHeels.starter.rank, .jack)
+    }
 }
 
 // MARK: - Stub URLProtocol for LiveHouseClient Tests

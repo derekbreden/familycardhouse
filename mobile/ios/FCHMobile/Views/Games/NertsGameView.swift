@@ -34,13 +34,8 @@ struct NertsGameView: View {
         state.players.filter { $0.seatID != seatID }
     }
 
-    private func deckStyle(for name: String) -> DeckBackStyle {
-        switch name.lowercased() {
-        case "midnight", "blue", "navy": return .midnight
-        case "pine", "green", "emerald": return .pine
-        case "ochre", "gold", "amber": return .ochre
-        default: return .burgundy
-        }
+    private func deckColor(for name: String) -> Color {
+        HousePalette.deckBackColor(forName: name)
     }
 
     private var showPeekingScore: Bool {
@@ -106,27 +101,9 @@ struct NertsGameView: View {
         let cascadeStep: CGFloat = profile.isCompact ? 22 : (profile.isLandscape ? 26 : 24)
 
         return VStack(spacing: 0) {
-            // Top Opponent Chairs (ZERO turn beacon! Each wears deck swatch + Nerts countdown badge!)
-            HStack(spacing: profile.isCompact ? 14 : 36) {
-                Spacer(minLength: 4)
-                ForEach(opponentBoards) { opp in
-                    TableSeatPod(
-                        name: opp.seatID,
-                        videoState: presence.videoState(for: opp.seatID, isActiveTurn: false),
-                        seatID: opp.seatID,
-                        isSelf: false,
-                        stat: "\(opp.score) pts",
-                        isActiveTurn: false,
-                        nertsCount: opp.nertsCount,
-                        deckSwatch: HousePalette.deckBackColor(for: deckStyle(for: opp.deckBack)),
-                        callout: opp.stuckVoted ? .subtle("Stuck") : nil,
-                        calloutPlacement: .below,
-                        compact: profile.isCompact
-                    )
-                }
-                Spacer(minLength: 4)
-            }
-            .padding(.top, 2)
+            // Top Opponent Chairs (ZERO turn beacon! Each wears distinct 8-deck swatch + Nerts countdown badge!)
+            opponentChairsStrip(profile: profile)
+                .padding(.top, 2)
 
             // Shared Center Ace Foundation Rivers
             sharedFoundationsStrip(profile: profile)
@@ -145,7 +122,7 @@ struct NertsGameView: View {
             .padding(.horizontal, profile.isCompact ? 8 : 20)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
 
-            // Bottom Dock: Symmetric 4:3 Self-Chair (NO Turn Beacon, NO duplicate Nerts badge!) + Stock/Waste + Stuck?/NERTS!
+            // Bottom Dock: Symmetric 4:3 Self-Chair (NO Turn Beacon, NO duplicate Nerts badge!) + Stock/Waste + Stuck?
             ParlorPlayerDock(
                 profile: profile,
                 handedness: prefs.handedness,
@@ -155,34 +132,37 @@ struct NertsGameView: View {
                 selfStat: "\(board.score) pts",
                 isActiveTurn: false,
                 nertsCount: nil,
-                deckSwatch: HousePalette.deckBackColor(for: deckStyle(for: board.deckBack)),
+                deckSwatch: deckColor(for: board.deckBack),
                 utility: {
                     VStack(alignment: prefs.handedness == .left ? .leading : .trailing, spacing: 6) {
-                        if state.legal.canCallNerts || board.canCallNerts {
-                            Button {
-                                HouseHaptics.success()
-                                onAction(["action": "call_nerts"])
-                            } label: {
-                                Label("NERTS!", systemImage: "star.fill")
+                        if board.stuckVoted {
+                            HStack(spacing: 4) {
+                                Image(systemName: "hand.raised.fill")
+                                    .font(.system(size: 10.5, weight: .bold))
+                                Text("Stuck ✓")
+                                    .font(.caption.weight(.semibold))
                             }
-                            .buttonStyle(IvoryCommitButtonStyle(compact: profile.isCompact))
-                        }
-
-                        if state.legal.canVoteStuck {
+                            .foregroundStyle(HousePalette.selectedChipInk)
+                            .padding(.horizontal, 10)
+                            .frame(height: profile.isCompact ? 32 : 34)
+                            .background(HousePalette.selectedChipBg, in: Capsule())
+                            .overlay(Capsule().strokeBorder(HousePalette.dealerDiscBorder, lineWidth: 1))
+                            .accessibilityLabel("Voted stuck")
+                        } else if state.legal.canVoteStuck {
                             Button {
                                 HouseHaptics.light()
                                 onAction(["action": "vote_stuck"])
                             } label: {
                                 HStack(spacing: 4) {
-                                    Image(systemName: board.stuckVoted ? "hand.raised.fill" : "hand.raised")
+                                    Image(systemName: "hand.raised")
                                         .font(.system(size: 10.5, weight: .bold))
-                                    Text(board.stuckVoted ? "Stuck ✓" : "Stuck?")
+                                    Text("Stuck?")
                                         .font(.caption.weight(.semibold))
                                 }
-                                .foregroundStyle(board.stuckVoted ? HousePalette.selectedChipInk : HousePalette.textSecondary)
+                                .foregroundStyle(HousePalette.textSecondary)
                                 .padding(.horizontal, 10)
                                 .frame(height: profile.isCompact ? 32 : 34)
-                                .background(board.stuckVoted ? HousePalette.selectedChipBg : HousePalette.chromeBg, in: Capsule())
+                                .background(HousePalette.chromeBg, in: Capsule())
                                 .overlay(Capsule().strokeBorder(HousePalette.chromeHairline, lineWidth: 1))
                             }
                             .buttonStyle(.plain)
@@ -194,6 +174,40 @@ struct NertsGameView: View {
                 }
             )
             .padding(.bottom, profile.isLandscape ? 10 : (profile.isWide ? 14 : 8))
+        }
+    }
+
+    @ViewBuilder
+    private func opponentChairsStrip(profile: TableLayoutProfile) -> some View {
+        let chairs = HStack(spacing: profile.isCompact ? 14 : (state.players.count > 4 ? 20 : 36)) {
+            ForEach(opponentBoards) { opp in
+                TableSeatPod(
+                    name: opp.seatID,
+                    videoState: presence.videoState(for: opp.seatID, isActiveTurn: false),
+                    seatID: opp.seatID,
+                    isSelf: false,
+                    stat: "\(opp.score) pts",
+                    isActiveTurn: false,
+                    nertsCount: opp.nertsCount,
+                    deckSwatch: deckColor(for: opp.deckBack),
+                    callout: opp.stuckVoted ? .subtle("Stuck") : nil,
+                    calloutPlacement: .below,
+                    compact: profile.isCompact
+                )
+            }
+        }
+
+        if state.players.count > 4 {
+            ScrollView(.horizontal, showsIndicators: false) {
+                chairs
+                    .padding(.horizontal, profile.isWide ? 24 : 12)
+            }
+        } else {
+            HStack(spacing: 0) {
+                Spacer(minLength: 4)
+                chairs
+                Spacer(minLength: 4)
+            }
         }
     }
 
@@ -232,6 +246,8 @@ struct NertsGameView: View {
             ForEach(state.foundations) { pile in
                 let accepts = foundationMove(to: pile.index) != nil
                 if let top = pile.cards.last {
+                    let justLanded = state.lastFoundationPlay?.foundationIndex == pile.index
+                        && state.lastFoundationPlay?.cardID == top.card.id
                     PlayingCardView(
                         card: top.card.toPitchCard(),
                         prefs: prefs,
@@ -240,6 +256,27 @@ struct NertsGameView: View {
                         explicitWidth: cardW,
                         action: accepts ? { playToFoundation(pile.index) } : nil
                     )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: max(5, cardW * 0.10), style: .continuous)
+                            .strokeBorder(
+                                justLanded ? HousePalette.cardLiftRim : Color.clear,
+                                lineWidth: justLanded ? 2.2 : 0
+                            )
+                    )
+                    .shadow(
+                        color: justLanded ? HousePalette.cardLiftRim.opacity(0.45) : .clear,
+                        radius: justLanded ? 5 : 0
+                    )
+                    .overlay(alignment: .topTrailing) {
+                        if justLanded {
+                            Circle()
+                                .fill(deckColor(for: top.deckBack))
+                                .frame(width: 9, height: 9)
+                                .overlay(Circle().strokeBorder(HousePalette.cardIvory, lineWidth: 1.2))
+                                .padding(3)
+                                .allowsHitTesting(false)
+                        }
+                    }
                     .overlay(alignment: .bottomTrailing) {
                         if accepts { dropMark }
                     }
@@ -266,15 +303,15 @@ struct NertsGameView: View {
         let isSelected = selection == .nerts
         return VStack(spacing: 4) {
             if let top = board.nertsTop {
-                let nertsStyle = deckStyle(for: board.deckBack)
+                let backColor = deckColor(for: board.deckBack)
                 ZStack {
                     if board.nertsCount > 2 {
-                        CardBackView(style: nertsStyle, width: cardW)
+                        NertsCardBackView(color: backColor, width: cardW)
                             .offset(x: -3.5, y: 3.5)
                             .allowsHitTesting(false)
                     }
                     if board.nertsCount > 1 {
-                        CardBackView(style: nertsStyle, width: cardW)
+                        NertsCardBackView(color: backColor, width: cardW)
                             .offset(x: -1.8, y: 1.8)
                             .allowsHitTesting(false)
                     }
@@ -290,19 +327,31 @@ struct NertsGameView: View {
                     )
                 }
             } else {
+                let canShout = state.legal.canCallNerts || board.canCallNerts
                 Button {
+                    HouseHaptics.success()
                     onAction(["action": "call_nerts"])
                 } label: {
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .fill(HousePalette.selectedChipBg)
                         .frame(width: cardW, height: cardW * 1.404)
                         .overlay(
-                            Text("NERTS!")
-                                .font(.caption.weight(.black))
-                                .foregroundStyle(HousePalette.selectedChipInk)
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(HousePalette.dealerDiscBorder, lineWidth: 1.2)
                         )
+                        .overlay(
+                            VStack(spacing: 3) {
+                                Image(systemName: "star.fill")
+                                    .font(.system(size: profile.isCompact ? 13 : 16, weight: .bold))
+                                Text("NERTS!")
+                                    .font(.caption.weight(.black))
+                            }
+                            .foregroundStyle(HousePalette.selectedChipInk)
+                        )
+                        .shadow(color: Color.black.opacity(0.32), radius: 5, y: 2)
                 }
                 .buttonStyle(.plain)
+                .disabled(!canShout)
             }
 
             Text("NERTS · \(board.nertsCount)")
@@ -374,7 +423,7 @@ struct NertsGameView: View {
 
     /// Stock Flip Deck + authentic 3-Card Overlapped Horizontal Waste Fan!
     private func stockAndWasteFan(board: NertsPlayerBoardWire, cardW: CGFloat, profile: TableLayoutProfile) -> some View {
-        let style = deckStyle(for: board.deckBack)
+        let backColor = deckColor(for: board.deckBack)
         let fanCards = Array(board.wasteFan.suffix(3))
         let fanStep: CGFloat = profile.isCompact ? 23 : 30
         let fanW = cardW + CGFloat(max(0, fanCards.count - 1)) * fanStep
@@ -388,7 +437,7 @@ struct NertsGameView: View {
             } label: {
                 VStack(spacing: 3) {
                     if board.stockCount > 0 {
-                        CardBackView(style: style, width: cardW)
+                        NertsCardBackView(color: backColor, width: cardW)
                     } else {
                         RoundedRectangle(cornerRadius: 7, style: .continuous)
                             .strokeBorder(HousePalette.chromeHairline, style: StrokeStyle(lineWidth: 1.2, dash: [4, 3]))
@@ -536,7 +585,7 @@ struct NertsGameView: View {
                     marginColumnWidth: 34
                 )
 
-                if state.legal.canNextRound {
+                if state.legal.canNextRound && !snapshot.finished {
                     Button {
                         HouseHaptics.medium()
                         onAction(["action": "next_round"])
@@ -545,14 +594,10 @@ struct NertsGameView: View {
                             .frame(maxWidth: profile.isCompact ? .infinity : 260)
                     }
                     .buttonStyle(IvoryCommitButtonStyle(compact: false))
-                } else if snapshot.finished {
+                } else if snapshot.finished, let restart = menuExtras?.onStartNewGame {
                     Button {
                         HouseHaptics.medium()
-                        if let restart = menuExtras?.onStartNewGame {
-                            restart()
-                        } else {
-                            onAction(["action": "next_round"])
-                        }
+                        restart()
                     } label: {
                         Text("Play Again")
                             .frame(maxWidth: profile.isCompact ? .infinity : 260)
@@ -563,5 +608,71 @@ struct NertsGameView: View {
             .frame(maxWidth: 560)
             .padding(profile.isWide ? 22 : 14)
         }
+    }
+}
+
+/// Engraved card back matching `CardBackView` across all 8 distinct Nerts player deck colors.
+private struct NertsCardBackView: View {
+    let color: Color
+    var width: CGFloat = 58
+
+    private var height: CGFloat { width * 1.404 }
+    private var radius: CGFloat { max(4, width * 0.12) }
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .fill(HousePalette.cardIvory)
+
+            RoundedRectangle(cornerRadius: max(2.5, radius - 2.2), style: .continuous)
+                .fill(
+                    LinearGradient(
+                        colors: [color, color.opacity(0.76)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+                .padding(max(2.2, width * 0.055))
+
+            RoundedRectangle(cornerRadius: max(2, radius - 3.6), style: .continuous)
+                .strokeBorder(HousePalette.cardIvory.opacity(0.55), lineWidth: 0.85)
+                .padding(max(4, width * 0.10))
+
+            Canvas { ctx, size in
+                let inset = max(5, size.width * 0.13)
+                let rect = CGRect(
+                    x: inset,
+                    y: inset,
+                    width: max(4, size.width - inset * 2),
+                    height: max(4, size.height - inset * 2)
+                )
+                let step = max(6, size.width * 0.16)
+                var lattice = Path()
+                var x = rect.minX - rect.height
+                while x < rect.maxX + rect.height {
+                    lattice.move(to: CGPoint(x: x, y: rect.minY))
+                    lattice.addLine(to: CGPoint(x: x + rect.height, y: rect.maxY))
+                    lattice.move(to: CGPoint(x: x + rect.height, y: rect.minY))
+                    lattice.addLine(to: CGPoint(x: x, y: rect.maxY))
+                    x += step
+                }
+                ctx.clip(to: Path(roundedRect: rect, cornerRadius: max(2, radius - 4)))
+                ctx.stroke(lattice, with: .color(HousePalette.cardIvory.opacity(0.24)), lineWidth: 0.65)
+            }
+
+            ZStack {
+                Circle()
+                    .fill(color)
+                    .frame(width: width * 0.34, height: width * 0.34)
+                Circle()
+                    .strokeBorder(HousePalette.cardIvory.opacity(0.72), lineWidth: 0.9)
+                    .frame(width: width * 0.34, height: width * 0.34)
+                Image(systemName: "suit.spade.fill")
+                    .font(.system(size: width * 0.14, weight: .bold))
+                    .foregroundStyle(HousePalette.cardIvory.opacity(0.88))
+            }
+        }
+        .frame(width: width, height: height)
+        .shadow(color: Color.black.opacity(0.32), radius: 3, y: 2)
     }
 }

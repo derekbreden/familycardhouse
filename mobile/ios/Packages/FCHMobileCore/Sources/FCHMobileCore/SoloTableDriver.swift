@@ -661,21 +661,79 @@ public enum SoloGameBot {
 
     // MARK: 3. Nerts AI
 
+    private final class NertsIdleFlipTracker: @unchecked Sendable {
+        private struct Entry {
+            var flips: Int
+            var round: Int
+            var lastFoundationSeq: UInt64
+        }
+
+        private let lock = NSLock()
+        private var entries: [String: Entry] = [:]
+
+        func currentFlips(for seatID: String, round: Int, foundationSeq: UInt64) -> Int {
+            lock.withLock {
+                guard let entry = entries[seatID],
+                      entry.round == round,
+                      entry.lastFoundationSeq == foundationSeq
+                else {
+                    return 0
+                }
+                return entry.flips
+            }
+        }
+
+        func recordFlip(for seatID: String, round: Int, foundationSeq: UInt64) {
+            lock.withLock {
+                if var entry = entries[seatID],
+                   entry.round == round,
+                   entry.lastFoundationSeq == foundationSeq
+                {
+                    entry.flips += 1
+                    entries[seatID] = entry
+                } else {
+                    entries[seatID] = Entry(flips: 1, round: round, lastFoundationSeq: foundationSeq)
+                }
+            }
+        }
+
+        func reset(for seatID: String) {
+            lock.withLock {
+                _ = entries.removeValue(forKey: seatID)
+            }
+        }
+
+        func resetAll() {
+            lock.withLock {
+                entries.removeAll()
+            }
+        }
+    }
+
+    private static let nertsFlipTracker = NertsIdleFlipTracker()
+
+    internal static func resetNertsBotState() {
+        nertsFlipTracker.resetAll()
+    }
+
     private static func chooseNertsAction(seatID: String, view: SeatViewSnapshot) -> JSONValue? {
         guard let state = view.nertsState() else { return nil }
         let legal = state.legal
 
         if view.phase == "round_summary" {
+            nertsFlipTracker.reset(for: seatID)
             return legal.canNextRound ? ["action": "next_round"] : nil
         }
 
         // 1. Immediately call Nerts whenever our pile hits 0!
         if legal.canCallNerts {
+            nertsFlipTracker.reset(for: seatID)
             return ["action": "call_nerts"]
         }
 
         // 2. Always play to a shared foundation first — prioritize Nerts pile, then Aces, then work, then waste.
         if !legal.foundationPlays.isEmpty {
+            nertsFlipTracker.reset(for: seatID)
             let prioritized = legal.foundationPlays.sorted { a, b in
                 nertsFoundationPriority(a) < nertsFoundationPriority(b)
             }
@@ -685,26 +743,26 @@ public enum SoloGameBot {
         // 3. If another player (such as the human!) already voted stuck and we have no foundation play, agree!
         let someoneElseVotedStuck = state.players.contains { $0.seatID != seatID && $0.stuckVoted }
         if someoneElseVotedStuck && legal.canVoteStuck {
+            nertsFlipTracker.reset(for: seatID)
             return ["action": "vote_stuck"]
         }
 
         // 4. Move cards from Nerts pile to work piles to uncover the next Nerts card!
         if let nertsToWork = legal.workMoves.first(where: { $0.source == .nerts }) {
+            nertsFlipTracker.reset(for: seatID)
             return nertsToWork.actionJSON()
         }
 
         // 5. Move waste top to a work column if helpful.
         if let wasteToWork = legal.workMoves.first(where: { $0.source == .waste }) {
+            nertsFlipTracker.reset(for: seatID)
             return wasteToWork.actionJSON()
         }
 
-        // 6. Flip stock to bring new cards into waste.
-        if legal.canFlipStock {
-            return ["action": "flip_stock"]
-        }
-
-        // 7. Only do a work->work move if it moves a whole column onto a non-empty column (freeing an empty slot for Nerts).
-        if let myBoard = state.board(for: seatID), myBoard.nertsCount > 0 {
+        // 6. Move a full work column onto another non-empty work column to free an empty slot for Nerts
+        //    BEFORE flipping stock, so work-freeing moves actually execute.
+        let myBoard = state.board(for: seatID)
+        if let myBoard, myBoard.nertsCount > 0 {
             if let freeingMove = legal.workMoves.first(where: { move in
                 guard case let .work(col, count) = move.source,
                       myBoard.workPiles.indices.contains(col),
@@ -712,14 +770,30 @@ public enum SoloGameBot {
                 else { return false }
                 return count == myBoard.workPiles[col].count && !myBoard.workPiles[move.destCol].isEmpty
             }) {
+                nertsFlipTracker.reset(for: seatID)
                 return freeingMove.actionJSON()
             }
         }
 
-        // 8. Last resort: vote stuck so the table recycles cleanly.
-        if legal.canVoteStuck {
+        // 7. Vote stuck if we cannot flip stock OR we have already cycled through our stock/waste
+        //    with zero board or foundation progress (breaks infinite flip_stock loops).
+        let foundationSeq = state.lastFoundationPlay?.seq ?? 0
+        let idleFlips = nertsFlipTracker.currentFlips(for: seatID, round: state.round, foundationSeq: foundationSeq)
+        let deckCards = (myBoard?.stockCount ?? 0) + (myBoard?.wasteCount ?? 0)
+        let flipCount = max(1, state.rules.flipCount)
+        let cycleThreshold = max(4, Int(ceil(Double(deckCards) / Double(flipCount))) + 1)
+
+        if legal.canVoteStuck && (!legal.canFlipStock || idleFlips >= cycleThreshold) {
+            nertsFlipTracker.reset(for: seatID)
             return ["action": "vote_stuck"]
         }
+
+        // 8. Flip stock to bring new cards into waste.
+        if legal.canFlipStock {
+            nertsFlipTracker.recordFlip(for: seatID, round: state.round, foundationSeq: foundationSeq)
+            return ["action": "flip_stock"]
+        }
+
         return nil
     }
 
@@ -1301,10 +1375,10 @@ public enum SoloGameBot {
             ]
         }
 
-        // 3. Exchange weakest tiles if bag allows, else pass cleanly.
+        // 3. Exchange weakest non-blank tiles if bag allows (never sort 0-point blanks first!).
         if legal.canExchange && !state.myRack.isEmpty {
             let toSwap = state.myRack
-                .sorted { ($0.points, $0.id) < ($1.points, $1.id) }
+                .sorted { ($0.letter == nil ? 1 : 0, $0.points, $0.id) < ($1.letter == nil ? 1 : 0, $1.points, $1.id) }
                 .prefix(min(3, state.myRack.count))
                 .map { JSONValue.from($0.id) }
             return [
@@ -1522,7 +1596,8 @@ public enum SoloGameBot {
                 let li = rack[i].letter?.uppercased() ?? "A"
                 let lj = rack[j].letter?.uppercased() ?? "E"
                 let word = li + lj
-                if TilesDictionaryChecker.shared.isValid(word, customWords: rules.allowCustomHouseWords) {
+                if isFamilySafeBotWord(word),
+                   TilesDictionaryChecker.shared.isValid(word, customWords: rules.allowCustomHouseWords) {
                     let p0 = TilesCandidatePlacement(
                         tileID: rack[i].id, row: 7, col: 7,
                         assignedLetter: li, points: rack[i].points, isBlank: rack[i].isBlank
@@ -1696,7 +1771,7 @@ public enum SoloGameBot {
 
         guard !formedWords.isEmpty else { return nil }
         for (word, _) in formedWords {
-            if !TilesDictionaryChecker.shared.isValid(word, customWords: rules.allowCustomHouseWords) {
+            if !isFamilySafeBotWord(word) || !TilesDictionaryChecker.shared.isValid(word, customWords: rules.allowCustomHouseWords) {
                 return nil
             }
         }
@@ -1728,54 +1803,97 @@ public enum SoloGameBot {
         return sum * wordMult + (placements.count >= rackSize ? bingoBonus : 0)
     }
 
-    // Curated high-utility 2–6 letter English crossword words (all validated against ENABLE1 at play time).
-    private static let curatedTilesWords: [String] = [
+    /// Family-safe filter for Solo AI tile play (human dictionary lookups remain governed by ENABLE1).
+    /// Blocks racial/ethnic/homophobic/ableist slurs, explicit profanity, and crude vulgar terms from
+    /// ever being played by computer tablemates.
+    private static let botBlockedExactWords: Set<String> = [
+        "anal", "anus", "arse", "arsed", "arses", "ass", "asses", "bitch", "bitchy", "boob", "boobs",
+        "booby", "boner", "chink", "chinks", "clit", "clits", "cock", "cocks", "cocky", "coon",
+        "coons", "cox", "crap", "craps", "cunt", "cunts", "damn", "damns", "dago", "dagos", "dick",
+        "dicks", "dicky", "dike", "dikes", "dildo", "dong", "dung", "dyke", "dykes", "fag", "fags",
+        "faggy", "fagot", "fanny", "fart", "farts", "farty", "fuck", "fucks", "fucked", "fucker",
+        "gimp", "gook", "gooks", "hell", "hells", "hick", "homo", "homos", "horny", "hump", "jap",
+        "japs", "jism", "jizz", "kike", "kikes", "kinky", "kraut", "lewd", "lez", "lezzy", "lube",
+        "mick", "micks", "milf", "minge", "muff", "muffs", "nazi", "nazis", "negro", "nigga",
+        "nigger", "nips", "nooky", "nude", "orgy", "paki", "pakis", "peed", "penis", "perv", "pimp",
+        "pimps", "pipi", "piss", "pissed", "pissy", "poof", "poon", "poop", "poops", "poos", "porn",
+        "porno", "porns", "poxy", "prat", "prick", "pube", "pubes", "pubic", "puke", "pupu", "pus",
+        "puss", "pussy", "putz", "queer", "rape", "raped", "raper", "rapes", "raping", "rapist",
+        "rapists", "rectal", "scat", "screw", "semen", "sex", "sexed", "sexes", "sext", "sexy",
+        "shag", "shags", "shat", "shit", "shits", "shitty", "shmo", "sissy", "skag", "skank",
+        "slag", "slags", "slave", "slut", "sluts", "smut", "smuts", "snot", "spank", "spaz",
+        "sperm", "spic", "spick", "spics", "spik", "spiks", "spunk", "suck", "sucks", "suks",
+        "syph", "taint", "tard", "tards", "teat", "teats", "thong", "tit", "titi", "tits", "titty",
+        "turd", "turds", "tush", "twat", "twats", "urine", "vagi", "vomit", "vulva", "wank",
+        "wanks", "wanky", "welch", "wench", "wetback", "whore", "wog", "wogs", "wop", "wops",
+        "wuss", "yid", "yids", "yoni",
+    ]
+
+    private static let botBlockedSubstrings: [String] = [
+        "nigger", "nigga", "faggot", "fuck", "cunt", "chink", "kike", "spick", "wetback", "bitch",
+        "whore", "pussy", "dildo", "penis", "vagina", "clitor", "blowjob", "handjob", "asshole",
+        "shit", "twat", "wank", "slut", "porn", "nazi",
+    ]
+
+    public static func isFamilySafeBotWord(_ word: String) -> Bool {
+        let norm = word.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard norm.count >= 2,
+              norm.unicodeScalars.allSatisfy({ $0.value >= 97 && $0.value <= 122 })
+        else {
+            return false
+        }
+        if botBlockedExactWords.contains(norm) {
+            return false
+        }
+        if botBlockedSubstrings.contains(where: { norm.contains($0) }) {
+            return false
+        }
+        return true
+    }
+
+    // Curated high-utility 2–5 letter family-safe English crossword words (100% ENABLE1 + supplement verified).
+    internal static let curatedTilesWords: [String] = [
         // Standard 2-letter crossword staples
         "AA", "AB", "AD", "AE", "AG", "AH", "AI", "AL", "AM", "AN", "AR", "AS", "AT", "AW", "AX", "AY",
         "BA", "BE", "BI", "BO", "BY", "DA", "DE", "DO", "ED", "EF", "EH", "EL", "EM", "EN", "ER", "ES",
         "ET", "EW", "EX", "FA", "FE", "GI", "GO", "HA", "HE", "HI", "HM", "HO", "ID", "IF", "IN", "IS",
         "IT", "JO", "KA", "KI", "LA", "LI", "LO", "MA", "ME", "MI", "MM", "MO", "MU", "MY", "NA", "NE",
-        "NO", "NU", "OD", "OE", "OF", "OH", "OI", "OK", "OM", "ON", "OP", "OR", "OS", "OW", "OX", "OY",
-        "PA", "PE", "PI", "PO", "QI", "RE", "SH", "SI", "SO", "TA", "TI", "TO", "UH", "UM", "UN", "UP",
-        "US", "UT", "WE", "WO", "XI", "XU", "YA", "YE", "YO", "ZA",
+        "NO", "NU", "OD", "OE", "OF", "OH", "OK", "OM", "ON", "OP", "OR", "OS", "OW", "OX", "OY", "PA",
+        "PE", "PI", "PO", "QI", "RE", "SH", "SI", "SO", "TA", "TI", "TO", "UH", "UM", "UN", "UP", "US",
+        "UT", "WE", "WO", "XI", "XU", "YA", "YE", "YO", "ZA",
         // High-frequency 3-letter words (including Q/Z/X/J/K/V/W helpers)
-        "ACE", "ACT", "ADD", "AGE", "AGO", "AID", "AIM", "AIR", "ALE", "ALL", "AND", "ANT", "ANY", "APE",
-        "APT", "ARC", "ARE", "ARK", "ARM", "ART", "ASH", "ASK", "ATE", "AWE", "AXE", "BAD", "BAG", "BAN",
-        "BAR", "BAT", "BAY", "BED", "BEE", "BEG", "BET", "BIB", "BID", "BIG", "BIN", "BIT", "BOA", "BOB",
-        "BOG", "BOW", "BOX", "BOY", "BUD", "BUG", "BUN", "BUS", "BUT", "BUY", "BYE", "CAB", "CAD", "CAM",
-        "CAN", "CAP", "CAR", "CAT", "COB", "COD", "COG", "COP", "COT", "COW", "COX", "COY", "CRY", "CUB",
-        "CUD", "CUE", "CUP", "CUR", "CUT", "DAB", "DAD", "DAM", "DAY", "DEN", "DEW", "DIB", "DID", "DIE",
-        "DIG", "DIM", "DIN", "DIP", "DOC", "DOE", "DOG", "DON", "DOT", "DRY", "DUB", "DUD", "DUE", "DUG",
-        "DUN", "DYE", "EAR", "EAT", "EBB", "EEL", "EGG", "EGO", "ELF", "ELK", "ELM", "EMU", "END", "ERA",
-        "ERG", "EVE", "EWE", "EYE", "FAB", "FAD", "FAN", "FAR", "FAT", "FAX", "FED", "FEE", "FEN", "FEW",
-        "FEZ", "FIB", "FIG", "FIN", "FIR", "FIT", "FIX", "FLU", "FLY", "FOB", "FOE", "FOG", "FOP", "FOR",
-        "FOX", "FRY", "FUN", "FUR", "GAB", "GAD", "GAG", "GAL", "GAP", "GAS", "GAY", "GEL", "GEM", "GET",
-        "GIG", "GIN", "GNU", "GOB", "GOD", "GOT", "GUM", "GUN", "GUT", "GUY", "GYM", "HAD", "HAG", "HAM",
-        "HAS", "HAT", "HAY", "HEM", "HEN", "HER", "HEW", "HEX", "HEY", "HID", "HIM", "HIP", "HIS", "HIT",
-        "HOB", "HOD", "HOE", "HOG", "HOP", "HOT", "HOW", "HUB", "HUE", "HUG", "HUM", "HUT", "ICE", "ICY",
-        "ILL", "IMP", "INK", "INN", "ION", "IRE", "IRK", "ITS", "IVY", "JAB", "JAG", "JAM", "JAR", "JAW",
-        "JAY", "JET", "JIG", "JOB", "JOG", "JOT", "JOY", "JUG", "JUT", "KEG", "KEN", "KEY", "KID", "KIN",
-        "KIT", "LAB", "LAC", "LAD", "LAG", "LAP", "LAW", "LAX", "LAY", "LEA", "LED", "LEE", "LEG", "LET",
-        "LID", "LIE", "LIP", "LIT", "LOB", "LOG", "LOP", "LOT", "LOW", "LOX", "LUG", "LYE", "MAD", "MAG",
-        "MAN", "MAP", "MAR", "MAT", "MAW", "MAX", "MAY", "MEN", "MET", "MEW", "MID", "MIX", "MOB", "MOD",
-        "MOM", "MOP", "MOW", "MUD", "MUG", "MUM", "NAB", "NAG", "NAP", "NAY", "NET", "NEW", "NIB", "NIL",
-        "NIP", "NIT", "NOB", "NOD", "NOR", "NOT", "NOW", "NUB", "NUN", "NUT", "OAF", "OAK", "OAR", "OAT",
-        "ODD", "ODE", "OFF", "OFT", "OHM", "OIL", "OLD", "ONE", "OPT", "ORB", "ORE", "OUR", "OUT", "OVA",
-        "OWE", "OWL", "OWN", "PAD", "PAL", "PAN", "PAP", "PAR", "PAT", "PAW", "PAX", "PAY", "PEA", "PEG",
-        "PEN", "PEP", "PER", "PET", "PEW", "PIE", "PIG", "PIN", "PIP", "PIT", "PLY", "POD", "POI", "POP",
-        "POT", "POW", "POX", "PRO", "PRY", "PUB", "PUG", "PUN", "PUP", "PUS", "PUT", "QAT", "QIS", "QUA",
-        "RAD", "RAG", "RAM", "RAN", "RAP", "RAT", "RAW", "RAY", "RED", "REF", "REP", "RIB", "RID", "RIG",
-        "RIM", "RIP", "ROB", "ROD", "ROE", "ROT", "ROW", "RUB", "RUE", "RUG", "RUM", "RUN", "RUT", "RYE",
-        "SAC", "SAD", "SAG", "SAP", "SAT", "SAW", "SAX", "SAY", "SEA", "SEE", "SET", "SEW", "SEX", "SHE",
-        "SHY", "SIB", "SIN", "SIP", "SIR", "SIS", "SIT", "SIX", "SKI", "SKY", "SLY", "SOB", "SOD", "SON",
-        "SOP", "SOT", "SOW", "SOX", "SOY", "SPA", "SPY", "STY", "SUB", "SUE", "SUM", "SUN", "SUP", "TAB",
-        "TAD", "TAG", "TAN", "TAP", "TAR", "TAT", "TAX", "TEA", "TED", "TEE", "TEN", "THE", "THY", "TIC",
-        "TIE", "TIN", "TIP", "TOE", "TOG", "TOM", "TON", "TOO", "TOP", "TOT", "TOW", "TOY", "TRY", "TUB",
-        "TUG", "TUN", "TUX", "TWO", "URN", "USE", "VAN", "VAT", "VEE", "VET", "VEX", "VIA", "VIE", "VOW",
-        "WAD", "WAG", "WAN", "WAR", "WAS", "WAX", "WAY", "WEB", "WED", "WEE", "WET", "WHO", "WHY", "WIG",
-        "WIN", "WIT", "WOE", "WOK", "WON", "WOO", "WOW", "WRY", "YAK", "YAM", "YAP", "YAW", "YEA", "YEN",
-        "YEP", "YES", "YET", "YEW", "YIN", "YIP", "YOU", "YOW", "ZAG", "ZAP", "ZAS", "ZAX", "ZED", "ZEE",
-        "ZEN", "ZIG", "ZIN", "ZIP", "ZIT", "ZOO",
+        "ACE", "ACT", "ADD", "AGE", "AGO", "AID", "AIM", "AIR", "ALE", "ALL", "AND", "ANT", "ANY", "APE", "APT", "ARC",
+        "ARE", "ARK", "ARM", "ART", "ASH", "ASK", "ATE", "AWE", "AXE", "BAD", "BAG", "BAN", "BAR", "BAT", "BAY", "BED",
+        "BEE", "BEG", "BET", "BIB", "BID", "BIG", "BIN", "BIT", "BOA", "BOB", "BOG", "BOW", "BOX", "BOY", "BUD", "BUG",
+        "BUN", "BUS", "BUT", "BUY", "BYE", "CAB", "CAD", "CAM", "CAN", "CAP", "CAR", "CAT", "COB", "COD", "COG", "COP",
+        "COT", "COW", "COY", "CRY", "CUB", "CUD", "CUE", "CUP", "CUR", "CUT", "DAB", "DAD", "DAM", "DAY", "DEN", "DEW",
+        "DIB", "DID", "DIE", "DIG", "DIM", "DIN", "DIP", "DOC", "DOE", "DOG", "DON", "DOT", "DRY", "DUB", "DUD", "DUE",
+        "DUG", "DUN", "DYE", "EAR", "EAT", "EBB", "EEL", "EGG", "EGO", "ELF", "ELK", "ELM", "EMU", "END", "ERA", "ERG",
+        "EVE", "EWE", "EYE", "FAD", "FAN", "FAR", "FAT", "FAX", "FED", "FEE", "FEN", "FEW", "FEZ", "FIB", "FIG", "FIN",
+        "FIR", "FIT", "FIX", "FLU", "FLY", "FOB", "FOE", "FOG", "FOP", "FOR", "FOX", "FRY", "FUN", "FUR", "GAB", "GAD",
+        "GAG", "GAL", "GAP", "GAS", "GAY", "GEL", "GEM", "GET", "GIG", "GIN", "GNU", "GOB", "GOD", "GOT", "GUM", "GUN",
+        "GUT", "GUY", "GYM", "HAD", "HAG", "HAM", "HAS", "HAT", "HAY", "HEM", "HEN", "HER", "HEW", "HEX", "HEY", "HID",
+        "HIM", "HIP", "HIS", "HIT", "HOB", "HOD", "HOE", "HOG", "HOP", "HOT", "HOW", "HUB", "HUE", "HUG", "HUM", "HUT",
+        "ICE", "ICY", "ILL", "IMP", "INK", "INN", "ION", "IRE", "IRK", "ITS", "IVY", "JAB", "JAG", "JAM", "JAR", "JAW",
+        "JAY", "JET", "JIG", "JOB", "JOG", "JOT", "JOY", "JUG", "JUT", "KEG", "KEN", "KEY", "KID", "KIN", "KIT", "LAB",
+        "LAC", "LAD", "LAG", "LAP", "LAW", "LAX", "LAY", "LEA", "LED", "LEE", "LEG", "LET", "LID", "LIE", "LIP", "LIT",
+        "LOB", "LOG", "LOP", "LOT", "LOW", "LOX", "LUG", "LYE", "MAD", "MAG", "MAN", "MAP", "MAR", "MAT", "MAW", "MAX",
+        "MAY", "MEN", "MET", "MEW", "MID", "MIX", "MOB", "MOD", "MOM", "MOP", "MOW", "MUD", "MUG", "MUM", "NAB", "NAG",
+        "NAP", "NAY", "NET", "NEW", "NIB", "NIL", "NIP", "NIT", "NOB", "NOD", "NOR", "NOT", "NOW", "NUB", "NUN", "NUT",
+        "OAF", "OAK", "OAR", "OAT", "ODD", "ODE", "OFF", "OFT", "OHM", "OIL", "OLD", "ONE", "OPT", "ORB", "ORE", "OUR",
+        "OUT", "OVA", "OWE", "OWL", "OWN", "PAD", "PAL", "PAN", "PAP", "PAR", "PAT", "PAW", "PAX", "PAY", "PEA", "PEG",
+        "PEN", "PEP", "PER", "PET", "PEW", "PIE", "PIG", "PIN", "PIP", "PIT", "PLY", "POD", "POI", "POP", "POT", "POW",
+        "POX", "PRO", "PRY", "PUB", "PUG", "PUN", "PUP", "PUT", "QAT", "QIS", "QUA", "RAD", "RAG", "RAM", "RAN", "RAP",
+        "RAT", "RAW", "RAY", "RED", "REF", "REP", "RIB", "RID", "RIG", "RIM", "RIP", "ROB", "ROD", "ROE", "ROT", "ROW",
+        "RUB", "RUE", "RUG", "RUM", "RUN", "RUT", "RYE", "SAC", "SAD", "SAG", "SAP", "SAT", "SAW", "SAX", "SAY", "SEA",
+        "SEE", "SET", "SEW", "SHE", "SHY", "SIB", "SIN", "SIP", "SIR", "SIS", "SIT", "SIX", "SKI", "SKY", "SLY", "SOB",
+        "SOD", "SON", "SOP", "SOT", "SOW", "SOX", "SOY", "SPA", "SPY", "STY", "SUB", "SUE", "SUM", "SUN", "SUP", "TAB",
+        "TAD", "TAG", "TAN", "TAP", "TAR", "TAT", "TAX", "TEA", "TED", "TEE", "TEN", "THE", "THY", "TIC", "TIE", "TIN",
+        "TIP", "TOE", "TOG", "TOM", "TON", "TOO", "TOP", "TOT", "TOW", "TOY", "TRY", "TUB", "TUG", "TUN", "TUX", "TWO",
+        "URN", "USE", "VAN", "VAT", "VEE", "VET", "VEX", "VIA", "VIE", "VOW", "WAD", "WAG", "WAN", "WAR", "WAS", "WAX",
+        "WAY", "WEB", "WED", "WEE", "WET", "WHO", "WHY", "WIG", "WIN", "WIT", "WOE", "WOK", "WON", "WOO", "WOW", "WRY",
+        "YAK", "YAM", "YAP", "YAW", "YEA", "YEN", "YEP", "YES", "YET", "YEW", "YIN", "YIP", "YOU", "YOW", "ZAG", "ZAP",
+        "ZAS", "ZAX", "ZED", "ZEE", "ZEN", "ZIG", "ZIN", "ZIP", "ZIT", "ZOO",
         // Common 4–5 letter words
         "ABLE", "ACHE", "ACID", "ACRE", "AGED", "AIDE", "AJAR", "ALSO", "ALTO", "AMID", "ANEW", "APEX",
         "ARCH", "AREA", "ARMY", "ARTS", "ATOM", "AUNT", "AUTO", "AVID", "AWAY", "AXLE", "BABY", "BACK",
@@ -1792,315 +1910,286 @@ public enum SoloGameBot {
         "CAPE", "CARD", "CARE", "CARP", "CART", "CASE", "CASH", "CASK", "CAST", "CAVE", "CELL", "CENT",
         "CHAD", "CHAP", "CHAR", "CHAT", "CHEF", "CHEW", "CHIC", "CHIN", "CHIP", "CHOP", "CHOW", "CHUG",
         "CHUM", "CITE", "CITY", "CLAD", "CLAM", "CLAN", "CLAP", "CLAW", "CLAY", "CLEF", "CLIP", "CLOD",
-        "CLOG", "CLOP", "CLOT", "CLUB", "CLUE", "COAL", "COAT", "COAX", "COCK", "CODE", "COED", "COIF",
-        "COIL", "COIN", "COKE", "COLD", "COLE", "COLT", "COMA", "COMB", "COME", "CONE", "CONK", "COOK",
-        "COOL", "COOP", "COOT", "COPE", "COPY", "CORD", "CORE", "CORK", "CORM", "CORN", "COST", "COSY",
-        "COTE", "COUP", "COVE", "COWL", "COZY", "CRAB", "CRAG", "CRAM", "CRAN", "CRAW", "CREW", "CRIB",
-        "CROP", "CROW", "CRUD", "CRUX", "CUBE", "CUFF", "CULL", "CULT", "CURB", "CURD", "CURE", "CURL",
-        "CURT", "CUSP", "CUTE", "CYST", "DACE", "DADA", "DAFT", "DALE", "DAME", "DAMP", "DARE", "DARK",
-        "DARN", "DART", "DASH", "DATA", "DATE", "DAUB", "DAWN", "DAZE", "DEAD", "DEAF", "DEAL", "DEAN",
-        "DEAR", "DEBT", "DECK", "DEED", "DEEM", "DEEP", "DEER", "DEFT", "DEFY", "DELI", "DELL", "DEMO",
-        "DENT", "DENY", "DESK", "DEWY", "DIAL", "DICE", "DIED", "DIET", "DIME", "DINE", "DING", "DINT",
-        "DIRE", "DIRK", "DIRT", "DISC", "DISH", "DISK", "DIVE", "DOCK", "DODO", "DOER", "DOFF", "DOGE",
-        "DOLE", "DOLL", "DOLT", "DOME", "DONE", "DONG", "DOOM", "DOOR", "DOPE", "DORK", "DORM", "DOSE",
-        "DOTE", "DOTH", "DOUR", "DOVE", "DOWN", "DOZE", "DRAB", "DRAG", "DRAM", "DRAW", "DRAY", "DREG",
-        "DREW", "DRIP", "DROP", "DRUB", "DRUG", "DRUM", "DUAL", "DUCK", "DUCT", "DUDE", "DUEL", "DUET",
-        "DUKE", "DULL", "DULY", "DUMB", "DUMP", "DUNE", "DUNG", "DUNK", "DUPE", "DUSK", "DUST", "DUTY",
-        "DYAD", "DYED", "DYER", "EACH", "EARL", "EARN", "EASE", "EAST", "EASY", "EAVE", "ECHO", "ECRU",
-        "EDDY", "EDGE", "EDGY", "EDIT", "EGAD", "EGIS", "ELSE", "EMIR", "EMIT", "ENVY", "EPIC", "ERGO",
-        "ETCH", "EURO", "EVEN", "EVER", "EVIL", "EXAM", "EXEC", "EXIT", "EXPO", "EYED", "FACE", "FACT",
-        "FADE", "FAIL", "FAIN", "FAIR", "FAKE", "FALL", "FAME", "FANG", "FARE", "FARM", "FARO", "FAST",
-        "FATE", "FAUN", "FAUX", "FAWN", "FAZE", "FEAR", "FEAT", "FEED", "FEEL", "FEET", "FELL", "FELT",
-        "FEND", "FERN", "FEST", "FETA", "FETE", "FEUD", "FIAT", "FIEF", "FIFE", "FILE", "FILL", "FILM",
-        "FIND", "FINE", "FINK", "FIRE", "FIRM", "FISH", "FIST", "FIVE", "FIZZ", "FLAB", "FLAG", "FLAK",
-        "FLAM", "FLAN", "FLAP", "FLAT", "FLAW", "FLAX", "FLAY", "FLEA", "FLED", "FLEE", "FLEW", "FLEX",
-        "FLIP", "FLIT", "FLOE", "FLOG", "FLOP", "FLOW", "FLUB", "FLUE", "FLUX", "FOAL", "FOAM", "FOCI",
-        "FOIL", "FOLD", "FOLK", "FOND", "FONT", "FOOD", "FOOL", "FOOT", "FORD", "FORE", "FORK", "FORM",
-        "FORT", "FOUL", "FOUR", "FOWL", "FRAY", "FREE", "FRET", "FROG", "FROM", "FUEL", "FULL", "FUME",
-        "FUND", "FUNK", "FURL", "FURY", "FUSE", "FUSS", "FUZE", "FUZZ", "GAFF", "GAGE", "GAIN", "GAIT",
-        "GALA", "GALE", "GALL", "GAME", "GAMY", "GANG", "GAPE", "GARB", "GASH", "GASP", "GATE", "GAVE",
-        "GAWK", "GAZE", "GEAR", "GEEK", "GELD", "GELT", "GENE", "GENT", "GERM", "GIBE", "GIFT", "GILD",
-        "GILL", "GILT", "GIMP", "GIRD", "GIRL", "GIRT", "GIST", "GIVE", "GLAD", "GLEE", "GLEN", "GLIB",
-        "GLOB", "GLOM", "GLOP", "GLOW", "GLUE", "GLUM", "GLUT", "GNAT", "GNAW", "GOAD", "GOAL", "GOAT",
-        "GOBS", "GOLD", "GOLF", "GONE", "GONG", "GOOD", "GOOF", "GOOK", "GOON", "GOOP", "GORE", "GORY",
-        "GOSH", "GOTH", "GOUT", "GOWN", "GRAB", "GRAD", "GRAM", "GRAY", "GREW", "GREY", "GRID", "GRIM",
-        "GRIN", "GRIP", "GRIT", "GROG", "GROK", "GROW", "GRUB", "GULF", "GULL", "GULP", "GUNK", "GURU",
-        "GUSH", "GUST", "GUTS", "GUYS", "GYRO", "HACK", "HAIL", "HAIR", "HAKE", "HALE", "HALF", "HALL",
-        "HALO", "HALT", "HAND", "HANG", "HANK", "HARD", "HARE", "HARK", "HARM", "HARP", "HART", "HASH",
-        "HASP", "HAST", "HATE", "HATH", "HAUL", "HAVE", "HAWK", "HAZE", "HAZY", "HEAD", "HEAL", "HEAP",
-        "HEAR", "HEAT", "HECK", "HEED", "HEEL", "HEFT", "HEIR", "HELD", "HELL", "HELM", "HELP", "HEMP",
-        "HERB", "HERD", "HERE", "HERO", "HERS", "HEWN", "HICK", "HIDE", "HIGH", "HIKE", "HILL", "HILT",
-        "HIND", "HINT", "HIRE", "HISS", "HIVE", "HOAX", "HOBO", "HOCK", "HOED", "HOLD", "HOLE", "HOLY",
-        "HOME", "HOMO", "HONE", "HONK", "HOOD", "HOOF", "HOOK", "HOOP", "HOOT", "HOPE", "HOPS", "HORN",
-        "HOSE", "HOST", "HOUR", "HOVE", "HOWL", "HUBS", "HUFF", "HUGE", "HULA", "HULK", "HULL", "HUMP",
-        "HUNG", "HUNK", "HUNT", "HURL", "HURT", "HUSH", "HUSK", "HYMN", "HYPE", "IBEX", "IBIS", "ICED",
-        "ICON", "IDEA", "IDLE", "IDLY", "IDOL", "IFFY", "IGLU", "IKON", "IMAM", "INCH", "INFO", "INKS",
-        "INKY", "INNS", "INTO", "IONS", "IOTA", "IRIS", "IRON", "ISLE", "ITCH", "ITEM", "JABS", "JACK",
-        "JADE", "JAIL", "JAMB", "JAPE", "JARS", "JAWS", "JAYS", "JAZZ", "JEAN", "JEEP", "JEER", "JELL",
-        "JERK", "JEST", "JETS", "JIBE", "JIGS", "JILT", "JINX", "JIVE", "JOBS", "JOCK", "JOEY", "JOGS",
-        "JOHN", "JOIN", "JOKE", "JOKY", "JOLT", "JOSH", "JOTS", "JOWL", "JOYS", "JUDO", "JUGS", "JUJU",
-        "JUKE", "JUMP", "JUNE", "JUNK", "JURY", "JUST", "JUTE", "JUTS", "KALE", "KAMI", "KART", "KEEL",
-        "KEEN", "KEEP", "KEGS", "KELP", "KENO", "KENS", "KEPT", "KERB", "KERN", "KEYS", "KHAN", "KICK",
-        "KIDS", "KILL", "KILN", "KILO", "KILT", "KIND", "KING", "KINK", "KISS", "KITE", "KITH", "KITS",
-        "KIWI", "KNEE", "KNEW", "KNIT", "KNOB", "KNOT", "KNOW", "KOAN", "KOOK", "KUDU", "LACE", "LACK",
-        "LACY", "LADE", "LADY", "LAID", "LAIN", "LAIR", "LAKE", "LAMA", "LAMB", "LAME", "LAMP", "LAND",
-        "LANE", "LANK", "LAPS", "LARD", "LARK", "LASH", "LASS", "LAST", "LATE", "LATH", "LAUD", "LAVA",
-        "LAVE", "LAWN", "LAWS", "LAYS", "LAZE", "LAZY", "LEAD", "LEAF", "LEAK", "LEAN", "LEAP", "LEEK",
-        "LEER", "LEFT", "LEGS", "LEND", "LENS", "LENT", "LESS", "LEST", "LEVY", "LEWD", "LIAR", "LICE",
-        "LICK", "LIDO", "LIDS", "LIED", "LIEN", "LIES", "LIEU", "LIFE", "LIFT", "LIKE", "LILT", "LILY",
-        "LIMA", "LIMB", "LIME", "LIMN", "LIMO", "LIMP", "LIMY", "LINE", "LING", "LINK", "LINT", "LION",
-        "LIPS", "LIRE", "LISP", "LIST", "LITE", "LIVE", "LOAD", "LOAF", "LOAM", "LOAN", "LOBE", "LOBS",
-        "LOCH", "LOCK", "LOCO", "LODE", "LOFT", "LOGE", "LOGO", "LOGS", "LOIN", "LOLL", "LONE", "LONG",
-        "LOOK", "LOOM", "LOON", "LOOP", "LOOT", "LOPE", "LOPS", "LORD", "LORE", "LORN", "LORY", "LOSE",
-        "LOSS", "LOST", "LOTH", "LOTS", "LOUD", "LOUT", "LOVE", "LOWS", "LUAU", "LUBE", "LUCK", "LUGE",
-        "LUGS", "LULL", "LULU", "LUMP", "LUNA", "LUNE", "LUNG", "LURE", "LURK", "LUSH", "LUST", "LUTE",
-        "LUXE", "LYNX", "LYRE", "MACE", "MACH", "MACK", "MADE", "MAGE", "MAGI", "MAID", "MAIL", "MAIM",
-        "MAIN", "MAKE", "MALE", "MALL", "MALT", "MAMA", "MANE", "MANX", "MANY", "MAPS", "MARA", "MARE",
-        "MARK", "MARL", "MARS", "MART", "MASH", "MASK", "MASS", "MAST", "MATE", "MATH", "MATS", "MAUL",
-        "MAWS", "MAXI", "MAYA", "MAYO", "MAZE", "MAZY", "MEAD", "MEAL", "MEAN", "MEAT", "MEEK", "MEET",
-        "MEGA", "MELD", "MELT", "MEMO", "MEND", "MENU", "MEOW", "MERE", "MESA", "MESH", "MESS", "META",
-        "METE", "MEWL", "MEWS", "MICA", "MICE", "MIDI", "MIEN", "MIFF", "MIKE", "MILD", "MILE", "MILK",
-        "MILL", "MIME", "MIND", "MINE", "MING", "MINI", "MINK", "MINT", "MINX", "MIRE", "MIRK", "MIRY",
-        "MISE", "MISO", "MISS", "MIST", "MITE", "MITT", "MOAN", "MOAT", "MOBS", "MOCK", "MODE", "MODS",
-        "MOIL", "MOLD", "MOLE", "MOLL", "MOLT", "MOLY", "MOMS", "MONK", "MONO", "MOOD", "MOOL", "MOON",
-        "MOOR", "MOOT", "MOPE", "MOPS", "MOPY", "MORE", "MORN", "MORT", "MOSS", "MOST", "MOTE", "MOTH",
-        "MOUE", "MOVE", "MOWN", "MOWS", "MOXA", "MUCH", "MUCK", "MUDS", "MUFF", "MUGS", "MULE", "MULL",
-        "MUMM", "MUMP", "MUMS", "MUNG", "MUON", "MURA", "MURK", "MUSE", "MUSH", "MUSK", "MUSS", "MUST",
-        "MUTE", "MUTT", "MYNA", "MYTH", "NABS", "NAGS", "NAIF", "NAIL", "NAME", "NAPA", "NAPE", "NAPS",
-        "NARC", "NARD", "NARK", "NARY", "NAVE", "NAVY", "NAYS", "NEAP", "NEAR", "NEAT", "NEBS", "NECK",
-        "NEED", "NEON", "NERD", "NESS", "NEST", "NETS", "NEWT", "NEXT", "NIBS", "NICE", "NICK", "NIGH",
-        "NINE", "NIPS", "NITE", "NITS", "NIXE", "NOBS", "NOCK", "NODE", "NODS", "NOEL", "NOES", "NOGS",
+        "CLOG", "CLOP", "CLOT", "CLUB", "CLUE", "COAL", "COAT", "COAX", "CODE", "COED", "COIF", "COIL",
+        "COIN", "COKE", "COLD", "COLE", "COLT", "COMA", "COMB", "COME", "CONE", "CONK", "COOK", "COOL",
+        "COOP", "COOT", "COPE", "COPY", "CORD", "CORE", "CORK", "CORM", "CORN", "COST", "COSY", "COTE",
+        "COUP", "COVE", "COWL", "COZY", "CRAB", "CRAG", "CRAM", "CRAW", "CREW", "CRIB", "CROP", "CROW",
+        "CRUD", "CRUX", "CUBE", "CUFF", "CULL", "CULT", "CURB", "CURD", "CURE", "CURL", "CURT", "CUSP",
+        "CUTE", "CYST", "DACE", "DADA", "DAFT", "DALE", "DAME", "DAMP", "DARE", "DARK", "DARN", "DART",
+        "DASH", "DATA", "DATE", "DAUB", "DAWN", "DAZE", "DEAD", "DEAF", "DEAL", "DEAN", "DEAR", "DEBT",
+        "DECK", "DEED", "DEEM", "DEEP", "DEER", "DEFT", "DEFY", "DELI", "DELL", "DEMO", "DENT", "DENY",
+        "DESK", "DEWY", "DIAL", "DICE", "DIED", "DIET", "DIME", "DINE", "DING", "DINT", "DIRE", "DIRK",
+        "DIRT", "DISC", "DISH", "DISK", "DIVE", "DOCK", "DODO", "DOER", "DOFF", "DOGE", "DOLE", "DOLL",
+        "DOLT", "DOME", "DONE", "DOOM", "DOOR", "DOPE", "DORK", "DORM", "DOSE", "DOTE", "DOTH", "DOUR",
+        "DOVE", "DOWN", "DOZE", "DRAB", "DRAG", "DRAM", "DRAW", "DRAY", "DREG", "DREW", "DRIP", "DROP",
+        "DRUB", "DRUG", "DRUM", "DUAL", "DUCK", "DUCT", "DUDE", "DUEL", "DUET", "DUKE", "DULL", "DULY",
+        "DUMB", "DUMP", "DUNE", "DUNK", "DUPE", "DUSK", "DUST", "DUTY", "DYAD", "DYED", "DYER", "EACH",
+        "EARL", "EARN", "EASE", "EAST", "EASY", "EAVE", "ECHO", "ECRU", "EDDY", "EDGE", "EDGY", "EDIT",
+        "EGAD", "EGIS", "ELSE", "EMIR", "EMIT", "ENVY", "EPIC", "ERGO", "ETCH", "EURO", "EVEN", "EVER",
+        "EVIL", "EXAM", "EXEC", "EXIT", "EXPO", "EYED", "FACE", "FACT", "FADE", "FAIL", "FAIN", "FAIR",
+        "FAKE", "FALL", "FAME", "FANG", "FARE", "FARM", "FARO", "FAST", "FATE", "FAUN", "FAUX", "FAWN",
+        "FAZE", "FEAR", "FEAT", "FEED", "FEEL", "FEET", "FELL", "FELT", "FEND", "FERN", "FETA", "FETE",
+        "FEUD", "FIAT", "FIEF", "FIFE", "FILE", "FILL", "FILM", "FIND", "FINE", "FINK", "FIRE", "FIRM",
+        "FISH", "FIST", "FIVE", "FIZZ", "FLAB", "FLAG", "FLAK", "FLAM", "FLAN", "FLAP", "FLAT", "FLAW",
+        "FLAX", "FLAY", "FLEA", "FLED", "FLEE", "FLEW", "FLEX", "FLIP", "FLIT", "FLOE", "FLOG", "FLOP",
+        "FLOW", "FLUB", "FLUE", "FLUX", "FOAL", "FOAM", "FOCI", "FOIL", "FOLD", "FOLK", "FOND", "FONT",
+        "FOOD", "FOOL", "FOOT", "FORD", "FORE", "FORK", "FORM", "FORT", "FOUL", "FOUR", "FOWL", "FRAY",
+        "FREE", "FRET", "FROG", "FROM", "FUEL", "FULL", "FUME", "FUND", "FUNK", "FURL", "FURY", "FUSE",
+        "FUSS", "FUZE", "FUZZ", "GAFF", "GAGE", "GAIN", "GAIT", "GALA", "GALE", "GALL", "GAME", "GAMY",
+        "GANG", "GAPE", "GARB", "GASH", "GASP", "GATE", "GAVE", "GAWK", "GAZE", "GEAR", "GEEK", "GELD",
+        "GELT", "GENE", "GENT", "GERM", "GIBE", "GIFT", "GILD", "GILL", "GILT", "GIRD", "GIRL", "GIRT",
+        "GIST", "GIVE", "GLAD", "GLEE", "GLEN", "GLIB", "GLOB", "GLOM", "GLOP", "GLOW", "GLUE", "GLUM",
+        "GLUT", "GNAT", "GNAW", "GOAD", "GOAL", "GOAT", "GOBS", "GOLD", "GOLF", "GONE", "GONG", "GOOD",
+        "GOOF", "GOON", "GOOP", "GORE", "GORY", "GOSH", "GOUT", "GOWN", "GRAB", "GRAD", "GRAM", "GRAY",
+        "GREW", "GREY", "GRID", "GRIM", "GRIN", "GRIP", "GRIT", "GROG", "GROW", "GRUB", "GULF", "GULL",
+        "GULP", "GUNK", "GURU", "GUSH", "GUST", "GUTS", "GUYS", "GYRO", "HACK", "HAIL", "HAIR", "HAKE",
+        "HALE", "HALF", "HALL", "HALO", "HALT", "HAND", "HANG", "HANK", "HARD", "HARE", "HARK", "HARM",
+        "HARP", "HART", "HASH", "HASP", "HAST", "HATE", "HATH", "HAUL", "HAVE", "HAWK", "HAZE", "HAZY",
+        "HEAD", "HEAL", "HEAP", "HEAR", "HEAT", "HECK", "HEED", "HEEL", "HEFT", "HEIR", "HELD", "HELM",
+        "HELP", "HEMP", "HERB", "HERD", "HERE", "HERO", "HERS", "HEWN", "HIDE", "HIGH", "HIKE", "HILL",
+        "HILT", "HIND", "HINT", "HIRE", "HISS", "HIVE", "HOAX", "HOBO", "HOCK", "HOED", "HOLD", "HOLE",
+        "HOLY", "HOME", "HONE", "HONK", "HOOD", "HOOF", "HOOK", "HOOP", "HOOT", "HOPE", "HOPS", "HORN",
+        "HOSE", "HOST", "HOUR", "HOVE", "HOWL", "HUBS", "HUFF", "HUGE", "HULA", "HULK", "HULL", "HUNG",
+        "HUNK", "HUNT", "HURL", "HURT", "HUSH", "HUSK", "HYMN", "HYPE", "IBEX", "IBIS", "ICED", "ICON",
+        "IDEA", "IDLE", "IDLY", "IDOL", "IFFY", "IGLU", "IKON", "IMAM", "INCH", "INFO", "INKS", "INKY",
+        "INNS", "INTO", "IONS", "IOTA", "IRIS", "IRON", "ISLE", "ITCH", "ITEM", "JABS", "JACK", "JADE",
+        "JAIL", "JAMB", "JAPE", "JARS", "JAWS", "JAYS", "JAZZ", "JEAN", "JEEP", "JEER", "JELL", "JERK",
+        "JEST", "JETS", "JIBE", "JIGS", "JILT", "JINX", "JIVE", "JOBS", "JOCK", "JOEY", "JOGS", "JOHN",
+        "JOIN", "JOKE", "JOKY", "JOLT", "JOSH", "JOTS", "JOWL", "JOYS", "JUDO", "JUGS", "JUJU", "JUKE",
+        "JUMP", "JUNK", "JURY", "JUST", "JUTE", "JUTS", "KALE", "KAMI", "KART", "KEEL", "KEEN", "KEEP",
+        "KEGS", "KELP", "KENO", "KENS", "KEPT", "KERB", "KERN", "KEYS", "KHAN", "KICK", "KIDS", "KILL",
+        "KILN", "KILO", "KILT", "KIND", "KING", "KINK", "KISS", "KITE", "KITH", "KITS", "KIWI", "KNEE",
+        "KNEW", "KNIT", "KNOB", "KNOT", "KNOW", "KOAN", "KOOK", "KUDU", "LACE", "LACK", "LACY", "LADE",
+        "LADY", "LAID", "LAIN", "LAIR", "LAKE", "LAMA", "LAMB", "LAME", "LAMP", "LAND", "LANE", "LANK",
+        "LAPS", "LARD", "LARK", "LASH", "LASS", "LAST", "LATE", "LATH", "LAUD", "LAVA", "LAVE", "LAWN",
+        "LAWS", "LAYS", "LAZE", "LAZY", "LEAD", "LEAF", "LEAK", "LEAN", "LEAP", "LEEK", "LEER", "LEFT",
+        "LEGS", "LEND", "LENS", "LENT", "LESS", "LEST", "LEVY", "LIAR", "LICE", "LICK", "LIDO", "LIDS",
+        "LIED", "LIEN", "LIES", "LIEU", "LIFE", "LIFT", "LIKE", "LILT", "LILY", "LIMA", "LIMB", "LIME",
+        "LIMN", "LIMO", "LIMP", "LIMY", "LINE", "LING", "LINK", "LINT", "LION", "LIPS", "LIRE", "LISP",
+        "LIST", "LITE", "LIVE", "LOAD", "LOAF", "LOAM", "LOAN", "LOBE", "LOBS", "LOCH", "LOCK", "LOCO",
+        "LODE", "LOFT", "LOGE", "LOGO", "LOGS", "LOIN", "LOLL", "LONE", "LONG", "LOOK", "LOOM", "LOON",
+        "LOOP", "LOOT", "LOPE", "LOPS", "LORD", "LORE", "LORN", "LORY", "LOSE", "LOSS", "LOST", "LOTH",
+        "LOTS", "LOUD", "LOUT", "LOVE", "LOWS", "LUAU", "LUCK", "LUGE", "LUGS", "LULL", "LULU", "LUMP",
+        "LUNA", "LUNE", "LUNG", "LURE", "LURK", "LUSH", "LUST", "LUTE", "LUXE", "LYNX", "LYRE", "MACE",
+        "MACH", "MACK", "MADE", "MAGE", "MAGI", "MAID", "MAIL", "MAIM", "MAIN", "MAKE", "MALE", "MALL",
+        "MALT", "MAMA", "MANE", "MANY", "MAPS", "MARE", "MARK", "MARL", "MARS", "MART", "MASH", "MASK",
+        "MASS", "MAST", "MATE", "MATH", "MATS", "MAUL", "MAWS", "MAXI", "MAYA", "MAYO", "MAZE", "MAZY",
+        "MEAD", "MEAL", "MEAN", "MEAT", "MEEK", "MEET", "MELD", "MELT", "MEMO", "MEND", "MENU", "MEOW",
+        "MERE", "MESA", "MESH", "MESS", "META", "METE", "MEWL", "MEWS", "MICA", "MICE", "MIDI", "MIEN",
+        "MIFF", "MIKE", "MILD", "MILE", "MILK", "MILL", "MIME", "MIND", "MINE", "MINI", "MINK", "MINT",
+        "MINX", "MIRE", "MIRK", "MIRY", "MISE", "MISO", "MISS", "MIST", "MITE", "MITT", "MOAN", "MOAT",
+        "MOBS", "MOCK", "MODE", "MODS", "MOIL", "MOLD", "MOLE", "MOLL", "MOLT", "MOLY", "MOMS", "MONK",
+        "MONO", "MOOD", "MOOL", "MOON", "MOOR", "MOOT", "MOPE", "MOPS", "MOPY", "MORE", "MORN", "MORT",
+        "MOSS", "MOST", "MOTE", "MOTH", "MOUE", "MOVE", "MOWN", "MOWS", "MOXA", "MUCH", "MUCK", "MUDS",
+        "MUGS", "MULE", "MULL", "MUMM", "MUMP", "MUMS", "MUON", "MURA", "MURK", "MUSE", "MUSH", "MUSK",
+        "MUSS", "MUST", "MUTE", "MUTT", "MYNA", "MYTH", "NABS", "NAGS", "NAIF", "NAIL", "NAME", "NAPE",
+        "NAPS", "NARC", "NARD", "NARK", "NARY", "NAVE", "NAVY", "NAYS", "NEAP", "NEAR", "NEAT", "NEBS",
+        "NECK", "NEED", "NEON", "NERD", "NESS", "NEST", "NETS", "NEWT", "NEXT", "NIBS", "NICE", "NICK",
+        "NIGH", "NINE", "NITE", "NITS", "NIXE", "NOBS", "NOCK", "NODE", "NODS", "NOEL", "NOES", "NOGS",
         "NOIR", "NOME", "NONE", "NOOK", "NOON", "NOPE", "NORM", "NOSE", "NOSH", "NOSY", "NOTA", "NOTE",
-        "NOUN", "NOUS", "NOVA", "NOWS", "NUBS", "NUDE", "NUKE", "NULL", "NUMB", "NUNS", "NUTS", "OAFS",
-        "OAKS", "OARS", "OAST", "OATH", "OATS", "OBEY", "OBIT", "OBOE", "ODDS", "ODES", "ODOR", "OFFS",
-        "OGLE", "OGRE", "OHMS", "OILS", "OILY", "OINK", "OKAY", "OKRA", "OLDS", "OLEO", "OLIO", "OLLA",
-        "OMEN", "OMIT", "ONCE", "ONES", "ONLY", "ONTO", "ONUS", "ONYX", "OOZE", "OOZY", "OPAL", "OPEN",
-        "OPTS", "OPUS", "ORAL", "ORBS", "ORCA", "ORES", "ORGY", "ORZO", "OTIC", "OTTO", "OUCH", "OURS",
-        "OUST", "OUTS", "OUZO", "OVAL", "OVEN", "OVER", "OVUM", "OWED", "OWES", "OWLS", "OWNS", "OXEN",
-        "OXID", "OYEZ", "PACE", "PACK", "PACT", "PADS", "PAGE", "PAID", "PAIL", "PAIN", "PAIR", "PALE",
-        "PALL", "PALM", "PALP", "PALS", "PANE", "PANG", "PANS", "PANT", "PAPA", "PAPS", "PARA", "PARD",
-        "PARE", "PARK", "PARR", "PARS", "PART", "PASE", "PASH", "PASS", "PAST", "PATE", "PATH", "PATS",
-        "PAVE", "PAWL", "PAWN", "PAWS", "PAYS", "PEAK", "PEAL", "PEAN", "PEAR", "PEAS", "PEAT", "PECK",
-        "PEED", "PEEK", "PEEL", "PEEN", "PEEP", "PEER", "PEGS", "PELT", "PEND", "PENE", "PENS", "PENT",
-        "PEON", "PEPO", "PEPS", "PERE", "PERI", "PERK", "PERM", "PERP", "PERT", "PERV", "PESO", "PEST",
-        "PETS", "PEWS", "PHAT", "PHEW", "PHIZ", "PHON", "PHOT", "PHUT", "PIAL", "PIAN", "PIAS", "PICA",
-        "PICE", "PICK", "PICS", "PIED", "PIER", "PIES", "PIGS", "PIKA", "PIKE", "PIKI", "PILE", "PILI",
-        "PILL", "PILY", "PIMA", "PIMP", "PINA", "PINE", "PING", "PINK", "PINS", "PINT", "PINY", "PION",
-        "PIPE", "PIPI", "PIPS", "PIPY", "PIRN", "PISH", "PISO", "PISS", "PITA", "PITH", "PITS", "PITY",
-        "PIXY", "PLAN", "PLAT", "PLAY", "PLEA", "PLEB", "PLED", "PLEW", "PLEX", "PLIE", "PLOD", "PLOP",
-        "PLOT", "PLOW", "PLOY", "PLUG", "PLUM", "PLUS", "POCK", "POCO", "PODS", "POEM", "POET", "POGY",
-        "POIS", "POKE", "POKY", "POLE", "POLL", "POLO", "POLS", "POLY", "POME", "POMO", "POMP", "POMS",
-        "POND", "PONE", "PONG", "PONS", "PONY", "POOD", "POOF", "POOH", "POOL", "POON", "POOP", "POOR",
-        "POOS", "POPE", "POPS", "PORE", "PORK", "PORN", "PORT", "POSE", "POSH", "POST", "POSY", "POTS",
-        "POUF", "POUR", "POUT", "POWS", "POXY", "PRAM", "PRAO", "PRAT", "PRAU", "PRAY", "PREE", "PREP",
-        "PREX", "PREY", "PREZ", "PRIG", "PRIM", "PROA", "PROB", "PROD", "PROF", "PROG", "PROM", "PROP",
-        "PROS", "PROW", "PSIS", "PSST", "PTUI", "PUBS", "PUCE", "PUCK", "PUDS", "PUFF", "PUGH", "PUGS",
-        "PUJA", "PUKE", "PULA", "PULE", "PULI", "PULK", "PULL", "PULP", "PULS", "PULU", "PULY", "PUMA",
-        "PUMP", "PUNA", "PUNG", "PUNK", "PUNS", "PUNT", "PUNY", "PUPA", "PUPS", "PUPU", "PURE", "PURI",
-        "PURL", "PURR", "PURS", "PUSH", "PUSS", "PUTS", "PUTT", "PUTZ", "PYAS", "PYES", "PYIC", "PYIN",
-        "PYRE", "PYRO", "QADI", "QAID", "QATS", "QOPH", "QUAD", "QUAG", "QUAI", "QUAY", "QUEY", "QUID",
-        "QUIN", "QUIP", "QUIT", "QUIZ", "QUOD", "RACE", "RACK", "RACY", "RADS", "RAFF", "RAFT", "RAGA",
-        "RAGE", "RAGG", "RAGI", "RAGS", "RAIA", "RAID", "RAIL", "RAIN", "RAIS", "RAJA", "RAKE", "RAKI",
-        "RAKU", "RALE", "RAMI", "RAMP", "RAMS", "RAND", "RANG", "RANI", "RANK", "RANT", "RAPE", "RAPS",
-        "RAPT", "RARE", "RASE", "RASH", "RASP", "RATE", "RATH", "RATO", "RATS", "RAVE", "RAWS", "RAYA",
-        "RAYS", "RAZE", "RAZZ", "READ", "REAL", "REAM", "REAP", "REAR", "REBS", "RECK", "RECS", "REDD",
-        "REDE", "REDO", "REDS", "REED", "REEF", "REEK", "REEL", "REES", "REFS", "REFT", "REGS", "REIF",
-        "REIN", "REIS", "RELY", "REMS", "REND", "RENT", "REPO", "REPP", "REPS", "RESH", "REST", "RETE",
-        "RETS", "REVS", "RHEA", "RHOS", "RHUS", "RIAL", "RIAS", "RIBS", "RICE", "RICH", "RICK", "RIDE",
-        "RIDS", "RIFE", "RIFF", "RIFS", "RIFT", "RIGS", "RILE", "RILL", "RIME", "RIMS", "RIMY", "RIND",
-        "RING", "RINK", "RINS", "RIOT", "RIPE", "RIPS", "RISE", "RISK", "RITE", "RITZ", "ROAD", "ROAM",
-        "ROAN", "ROAR", "ROBE", "ROBS", "ROCK", "RODE", "RODS", "ROES", "ROIL", "ROLE", "ROLF", "ROLL",
-        "ROMP", "ROMS", "ROOD", "ROOF", "ROOK", "ROOM", "ROOT", "ROPE", "ROPY", "ROSE", "ROSY", "ROTA",
-        "ROTE", "ROTI", "ROTL", "ROTO", "ROTS", "ROUE", "ROUP", "ROUT", "ROUX", "ROVE", "ROWS", "RUBE",
-        "RUBS", "RUBY", "RUCK", "RUDD", "RUDE", "RUED", "RUER", "RUES", "RUFF", "RUGA", "RUGS", "RUIN",
-        "RULE", "RULY", "RUMP", "RUMS", "RUNE", "RUNG", "RUNS", "RUNT", "RUSE", "RUSH", "RUSK", "RUST",
-        "RUTH", "RUTS", "RYAS", "RYES", "RYKE", "RYND", "RYOT", "SABE", "SABS", "SACK", "SACS", "SADE",
-        "SADI", "SAFE", "SAGA", "SAGE", "SAGO", "SAGS", "SAGY", "SAID", "SAIL", "SAIN", "SAKE", "SAKI",
-        "SALE", "SALL", "SALP", "SALS", "SALT", "SAME", "SAMP", "SAND", "SANE", "SANG", "SANK", "SANS",
-        "SAPS", "SARD", "SARI", "SARK", "SASH", "SASS", "SATE", "SATI", "SAUL", "SAVE", "SAWN", "SAWS",
-        "SAYS", "SCAB", "SCAD", "SCAG", "SCAM", "SCAN", "SCAR", "SCAT", "SCOP", "SCOT", "SCOW", "SCRY",
-        "SCUD", "SCUM", "SCUP", "SCUT", "SEAL", "SEAM", "SEAR", "SEAS", "SEAT", "SECS", "SECT", "SEED",
-        "SEEK", "SEEL", "SEEM", "SEEN", "SEEP", "SEER", "SEES", "SEGO", "SEGS", "SEIF", "SEIS", "SELF",
-        "SELL", "SELS", "SEME", "SEMI", "SEND", "SENE", "SENT", "SEPT", "SERA", "SERE", "SERF", "SERS",
-        "SETA", "SETS", "SETT", "SEWN", "SEWS", "SEXT", "SEXY", "SHAD", "SHAG", "SHAH", "SHAM", "SHAT",
-        "SHAW", "SHAY", "SHEA", "SHED", "SHES", "SHEW", "SHIM", "SHIN", "SHIP", "SHIT", "SHIV", "SHMO",
-        "SHOD", "SHOE", "SHOG", "SHOO", "SHOP", "SHOT", "SHOW", "SHRI", "SHUL", "SHUN", "SHUT", "SHWA",
-        "SIAL", "SIBB", "SIBS", "SICE", "SICK", "SICS", "SIDE", "SIDH", "SIFT", "SIGH", "SIGN", "SIKA",
-        "SIKE", "SILD", "SILK", "SILL", "SILO", "SILT", "SIMA", "SIMP", "SIMS", "SINE", "SING", "SINH",
-        "SINK", "SINS", "SIPE", "SIPS", "SIRE", "SIRS", "SITE", "SITH", "SITS", "SIZE", "SIZY", "SKAG",
-        "SKAS", "SKAT", "SKEE", "SKEG", "SKEP", "SKEW", "SKID", "SKIM", "SKIN", "SKIP", "SKIS", "SKIT",
-        "SKUA", "SLAB", "SLAG", "SLAM", "SLAP", "SLAT", "SLAW", "SLAY", "SLED", "SLEW", "SLID", "SLIM",
-        "SLIP", "SLIT", "SLOB", "SLOE", "SLOG", "SLOP", "SLOT", "SLOW", "SLUB", "SLUE", "SLUG", "SLUM",
-        "SLUR", "SLUT", "SMEW", "SMIT", "SMOG", "SMUG", "SMUT", "SNAG", "SNAP", "SNAW", "SNED", "SNIB",
-        "SNIP", "SNIT", "SNOB", "SNOG", "SNOT", "SNOW", "SNUB", "SNUG", "SNYE", "SOAK", "SOAP", "SOAR",
-        "SOBA", "SOBS", "SOCA", "SOCK", "SODA", "SODS", "SOFA", "SOFT", "SOIL", "SOJA", "SOKE", "SOLA",
-        "SOLD", "SOLE", "SOLI", "SOLO", "SOLS", "SOMA", "SOME", "SOMS", "SONE", "SONG", "SONS", "SOOK",
-        "SOON", "SOOT", "SOPH", "SOPS", "SORA", "SORB", "SORD", "SORE", "SORI", "SORN", "SORT", "SOTH",
-        "SOTS", "SOUK", "SOUL", "SOUP", "SOUR", "SOUS", "SOWN", "SOWS", "SOYA", "SOYS", "SPAE", "SPAM",
-        "SPAN", "SPAR", "SPAS", "SPAT", "SPAY", "SPAZ", "SPEC", "SPED", "SPEW", "SPIC", "SPIK", "SPIN",
-        "SPIT", "SPIV", "SPOT", "SPRY", "SPUD", "SPUE", "SPUN", "SPUR", "SRIS", "STAB", "STAG", "STAR",
-        "STAT", "STAW", "STAY", "STEM", "STEP", "STEW", "STEY", "STIR", "STOA", "STOB", "STOP", "STOT",
-        "STOW", "STUB", "STUD", "STUM", "STUN", "STYE", "SUBA", "SUBS", "SUCH", "SUCK", "SUDS", "SUED",
-        "SUER", "SUES", "SUET", "SUGH", "SUIT", "SUKS", "SULK", "SULU", "SUMO", "SUMP", "SUMS", "SUNG",
-        "SUNK", "SUNN", "SUNS", "SUPE", "SUPS", "SUQS", "SURA", "SURD", "SURE", "SURF", "SUSS", "SWAB",
-        "SWAG", "SWAM", "SWAN", "SWAP", "SWAT", "SWAY", "SWIG", "SWIM", "SWIZ", "SWOB", "SWOP", "SWUM",
-        "SYBO", "SYCE", "SYKE", "SYLI", "SYNC", "SYNE", "SYPH", "TABS", "TABU", "TACE", "TACH", "TACK",
-        "TACO", "TACT", "TADS", "TAEL", "TAGS", "TAHA", "TAIL", "TAIN", "TAKA", "TAKE", "TALA", "TALC",
-        "TALE", "TALI", "TALK", "TALL", "TAME", "TAMP", "TAMS", "TANG", "TANK", "TANS", "TAOS", "TAPA",
-        "TAPE", "TAPS", "TARE", "TARN", "TARO", "TARP", "TARS", "TART", "TASK", "TASS", "TATE", "TATS",
-        "TAUS", "TAUT", "TAVS", "TAWS", "TAXA", "TAXI", "TEAK", "TEAL", "TEAM", "TEAR", "TEAS", "TEAT",
-        "TECH", "TEDS", "TEDY", "TEED", "TEEK", "TEEL", "TEEM", "TEEN", "TEES", "TEFF", "TEGG", "TEGS",
-        "TELA", "TELE", "TELL", "TELS", "TEMP", "TEND", "TENS", "TENT", "TEPA", "TERM", "TERN", "TEST",
-        "TETH", "TETS", "TEWS", "TEXT", "THAE", "THAN", "THAT", "THAW", "THEE", "THEM", "THEN", "THEW",
-        "THEY", "THIN", "THIO", "THIR", "THIS", "THOU", "THRO", "THRU", "THUD", "THUG", "THUS", "TICK",
-        "TICS", "TIDE", "TIDY", "TIED", "TIER", "TIES", "TIFF", "TIGE", "TIGS", "TIKE", "TIKI", "TILE",
-        "TILL", "TILS", "TILT", "TIME", "TINE", "TING", "TINS", "TINT", "TINY", "TIPI", "TIPS", "TIRE",
-        "TIRL", "TIRO", "TITI", "TITS", "TIVY", "TOAD", "TOBY", "TODS", "TODY", "TOEA", "TOED", "TOES",
-        "TOFF", "TOFT", "TOFU", "TOGA", "TOGS", "TOIL", "TOIT", "TOKE", "TOLA", "TOLD", "TOLE", "TOLL",
-        "TOLU", "TOMB", "TOME", "TOMS", "TONE", "TONG", "TONS", "TONY", "TOOK", "TOOL", "TOOM", "TOON",
-        "TOOT", "TOPE", "TOPH", "TOPI", "TOPO", "TOPS", "TORA", "TORC", "TORE", "TORI", "TORN", "TORO",
+        "NOUN", "NOUS", "NOVA", "NOWS", "NUBS", "NUKE", "NULL", "NUMB", "NUNS", "NUTS", "OAFS", "OAKS",
+        "OARS", "OAST", "OATH", "OATS", "OBEY", "OBIT", "OBOE", "ODDS", "ODES", "ODOR", "OFFS", "OGLE",
+        "OGRE", "OHMS", "OILS", "OILY", "OINK", "OKAY", "OKRA", "OLDS", "OLEO", "OLIO", "OLLA", "OMEN",
+        "OMIT", "ONCE", "ONES", "ONLY", "ONTO", "ONUS", "ONYX", "OOZE", "OOZY", "OPAL", "OPEN", "OPTS",
+        "OPUS", "ORAL", "ORBS", "ORCA", "ORES", "ORZO", "OTIC", "OTTO", "OUCH", "OURS", "OUST", "OUTS",
+        "OUZO", "OVAL", "OVEN", "OVER", "OVUM", "OWED", "OWES", "OWLS", "OWNS", "OXEN", "OXID", "OYEZ",
+        "PACE", "PACK", "PACT", "PADS", "PAGE", "PAID", "PAIL", "PAIN", "PAIR", "PALE", "PALL", "PALM",
+        "PALP", "PALS", "PANE", "PANG", "PANS", "PANT", "PAPA", "PAPS", "PARA", "PARD", "PARE", "PARK",
+        "PARR", "PARS", "PART", "PASE", "PASH", "PASS", "PAST", "PATE", "PATH", "PATS", "PAVE", "PAWL",
+        "PAWN", "PAWS", "PAYS", "PEAK", "PEAL", "PEAN", "PEAR", "PEAS", "PEAT", "PECK", "PEEK", "PEEL",
+        "PEEN", "PEEP", "PEER", "PEGS", "PELT", "PEND", "PENS", "PENT", "PEON", "PEPO", "PEPS", "PERI",
+        "PERK", "PERM", "PERT", "PESO", "PEST", "PETS", "PEWS", "PHAT", "PHEW", "PHIZ", "PHON", "PHOT",
+        "PHUT", "PIAL", "PIAN", "PIAS", "PICA", "PICE", "PICK", "PICS", "PIED", "PIER", "PIES", "PIGS",
+        "PIKA", "PIKE", "PIKI", "PILE", "PILI", "PILL", "PILY", "PIMA", "PINA", "PINE", "PING", "PINK",
+        "PINS", "PINT", "PINY", "PION", "PIPE", "PIPS", "PIPY", "PIRN", "PISH", "PISO", "PITA", "PITH",
+        "PITS", "PITY", "PIXY", "PLAN", "PLAT", "PLAY", "PLEA", "PLEB", "PLED", "PLEW", "PLIE", "PLOD",
+        "PLOP", "PLOT", "PLOW", "PLOY", "PLUG", "PLUM", "PLUS", "POCK", "POCO", "PODS", "POEM", "POET",
+        "POGY", "POIS", "POKE", "POKY", "POLE", "POLL", "POLO", "POLS", "POLY", "POME", "POMP", "POMS",
+        "POND", "PONE", "PONG", "PONS", "PONY", "POOD", "POOH", "POOL", "POOR", "POPE", "POPS", "PORE",
+        "PORK", "PORT", "POSE", "POSH", "POST", "POSY", "POTS", "POUF", "POUR", "POUT", "POWS", "PRAM",
+        "PRAO", "PRAU", "PRAY", "PREE", "PREP", "PREX", "PREY", "PREZ", "PRIG", "PRIM", "PROA", "PROD",
+        "PROF", "PROG", "PROM", "PROP", "PROS", "PROW", "PSIS", "PSST", "PUBS", "PUCE", "PUCK", "PUDS",
+        "PUFF", "PUGH", "PUGS", "PUJA", "PULA", "PULE", "PULI", "PULL", "PULP", "PULS", "PUMA", "PUMP",
+        "PUNA", "PUNG", "PUNK", "PUNS", "PUNT", "PUNY", "PUPA", "PUPS", "PURE", "PURI", "PURL", "PURR",
+        "PURS", "PUSH", "PUTS", "PUTT", "PYAS", "PYES", "PYIC", "PYIN", "PYRE", "QAID", "QATS", "QOPH",
+        "QUAD", "QUAG", "QUAI", "QUAY", "QUEY", "QUID", "QUIN", "QUIP", "QUIT", "QUIZ", "QUOD", "RACE",
+        "RACK", "RACY", "RADS", "RAFF", "RAFT", "RAGA", "RAGE", "RAGI", "RAGS", "RAIA", "RAID", "RAIL",
+        "RAIN", "RAJA", "RAKE", "RAKI", "RALE", "RAMI", "RAMP", "RAMS", "RAND", "RANG", "RANI", "RANK",
+        "RANT", "RAPS", "RAPT", "RARE", "RASE", "RASH", "RASP", "RATE", "RATH", "RATO", "RATS", "RAVE",
+        "RAWS", "RAYA", "RAYS", "RAZE", "RAZZ", "READ", "REAL", "REAM", "REAP", "REAR", "REBS", "RECK",
+        "RECS", "REDD", "REDE", "REDO", "REDS", "REED", "REEF", "REEK", "REEL", "REES", "REFS", "REFT",
+        "REGS", "REIF", "REIN", "REIS", "RELY", "REMS", "REND", "RENT", "REPO", "REPP", "REPS", "RESH",
+        "REST", "RETE", "RETS", "REVS", "RHEA", "RHOS", "RHUS", "RIAL", "RIAS", "RIBS", "RICE", "RICH",
+        "RICK", "RIDE", "RIDS", "RIFE", "RIFF", "RIFS", "RIFT", "RIGS", "RILE", "RILL", "RIME", "RIMS",
+        "RIMY", "RIND", "RING", "RINK", "RINS", "RIOT", "RIPE", "RIPS", "RISE", "RISK", "RITE", "RITZ",
+        "ROAD", "ROAM", "ROAN", "ROAR", "ROBE", "ROBS", "ROCK", "RODE", "RODS", "ROES", "ROIL", "ROLE",
+        "ROLF", "ROLL", "ROMP", "ROMS", "ROOD", "ROOF", "ROOK", "ROOM", "ROOT", "ROPE", "ROPY", "ROSE",
+        "ROSY", "ROTA", "ROTE", "ROTI", "ROTL", "ROTO", "ROTS", "ROUE", "ROUP", "ROUT", "ROUX", "ROVE",
+        "ROWS", "RUBE", "RUBS", "RUBY", "RUCK", "RUDD", "RUDE", "RUED", "RUER", "RUES", "RUFF", "RUGA",
+        "RUGS", "RUIN", "RULE", "RULY", "RUMP", "RUMS", "RUNE", "RUNG", "RUNS", "RUNT", "RUSE", "RUSH",
+        "RUSK", "RUST", "RUTH", "RUTS", "RYAS", "RYES", "RYKE", "RYND", "RYOT", "SABE", "SABS", "SACK",
+        "SACS", "SADE", "SADI", "SAFE", "SAGA", "SAGE", "SAGO", "SAGS", "SAGY", "SAID", "SAIL", "SAIN",
+        "SAKE", "SAKI", "SALE", "SALL", "SALP", "SALS", "SALT", "SAME", "SAMP", "SAND", "SANE", "SANG",
+        "SANK", "SANS", "SAPS", "SARD", "SARI", "SARK", "SASH", "SASS", "SATE", "SATI", "SAUL", "SAVE",
+        "SAWN", "SAWS", "SAYS", "SCAB", "SCAD", "SCAG", "SCAM", "SCAN", "SCAR", "SCOP", "SCOT", "SCOW",
+        "SCRY", "SCUD", "SCUM", "SCUP", "SCUT", "SEAL", "SEAM", "SEAR", "SEAS", "SEAT", "SECS", "SECT",
+        "SEED", "SEEK", "SEEL", "SEEM", "SEEN", "SEEP", "SEER", "SEES", "SEGO", "SEGS", "SEIF", "SEIS",
+        "SELF", "SELL", "SELS", "SEME", "SEMI", "SEND", "SENE", "SENT", "SEPT", "SERA", "SERE", "SERF",
+        "SERS", "SETA", "SETS", "SETT", "SEWN", "SEWS", "SHAD", "SHAH", "SHAM", "SHAW", "SHAY", "SHEA",
+        "SHED", "SHES", "SHEW", "SHIM", "SHIN", "SHIP", "SHIV", "SHOD", "SHOE", "SHOG", "SHOO", "SHOP",
+        "SHOT", "SHOW", "SHRI", "SHUL", "SHUN", "SHUT", "SIAL", "SIBB", "SIBS", "SICE", "SICK", "SICS",
+        "SIDE", "SIFT", "SIGH", "SIGN", "SIKE", "SILD", "SILK", "SILL", "SILO", "SILT", "SIMA", "SIMP",
+        "SIMS", "SINE", "SING", "SINH", "SINK", "SINS", "SIPE", "SIPS", "SIRE", "SIRS", "SITE", "SITH",
+        "SITS", "SIZE", "SIZY", "SKAS", "SKAT", "SKEE", "SKEG", "SKEP", "SKEW", "SKID", "SKIM", "SKIN",
+        "SKIP", "SKIS", "SKIT", "SKUA", "SLAB", "SLAM", "SLAP", "SLAT", "SLAW", "SLAY", "SLED", "SLEW",
+        "SLID", "SLIM", "SLIP", "SLIT", "SLOB", "SLOE", "SLOG", "SLOP", "SLOT", "SLOW", "SLUB", "SLUE",
+        "SLUG", "SLUM", "SLUR", "SMEW", "SMIT", "SMOG", "SMUG", "SNAG", "SNAP", "SNAW", "SNED", "SNIB",
+        "SNIP", "SNIT", "SNOB", "SNOG", "SNOW", "SNUB", "SNUG", "SNYE", "SOAK", "SOAP", "SOAR", "SOBS",
+        "SOCK", "SODA", "SODS", "SOFA", "SOFT", "SOIL", "SOJA", "SOKE", "SOLA", "SOLD", "SOLE", "SOLI",
+        "SOLO", "SOLS", "SOMA", "SOME", "SONE", "SONG", "SONS", "SOOK", "SOON", "SOOT", "SOPH", "SOPS",
+        "SORA", "SORB", "SORD", "SORE", "SORI", "SORN", "SORT", "SOTH", "SOTS", "SOUK", "SOUL", "SOUP",
+        "SOUR", "SOUS", "SOWN", "SOWS", "SOYA", "SOYS", "SPAE", "SPAN", "SPAR", "SPAS", "SPAT", "SPAY",
+        "SPEC", "SPED", "SPEW", "SPIN", "SPIT", "SPIV", "SPOT", "SPRY", "SPUD", "SPUE", "SPUN", "SPUR",
+        "SRIS", "STAB", "STAG", "STAR", "STAT", "STAW", "STAY", "STEM", "STEP", "STEW", "STEY", "STIR",
+        "STOA", "STOB", "STOP", "STOW", "STUB", "STUD", "STUM", "STUN", "STYE", "SUBA", "SUBS", "SUCH",
+        "SUDS", "SUED", "SUER", "SUES", "SUET", "SUGH", "SUIT", "SULK", "SULU", "SUMO", "SUMP", "SUMS",
+        "SUNG", "SUNK", "SUNN", "SUNS", "SUPE", "SUPS", "SUQS", "SURA", "SURD", "SURE", "SURF", "SUSS",
+        "SWAB", "SWAG", "SWAM", "SWAN", "SWAP", "SWAT", "SWAY", "SWIG", "SWIM", "SWOB", "SWOP", "SWUM",
+        "SYBO", "SYCE", "SYKE", "SYLI", "SYNC", "SYNE", "TABS", "TABU", "TACE", "TACH", "TACK", "TACO",
+        "TACT", "TADS", "TAEL", "TAGS", "TAIL", "TAIN", "TAKA", "TAKE", "TALA", "TALC", "TALE", "TALI",
+        "TALK", "TALL", "TAME", "TAMP", "TAMS", "TANG", "TANK", "TANS", "TAOS", "TAPA", "TAPE", "TAPS",
+        "TARE", "TARN", "TARO", "TARP", "TARS", "TART", "TASK", "TASS", "TATE", "TATS", "TAUS", "TAUT",
+        "TAVS", "TAWS", "TAXA", "TAXI", "TEAK", "TEAL", "TEAM", "TEAR", "TEAS", "TEDS", "TEED", "TEEL",
+        "TEEM", "TEEN", "TEES", "TEFF", "TEGS", "TELA", "TELE", "TELL", "TELS", "TEMP", "TEND", "TENS",
+        "TENT", "TEPA", "TERM", "TERN", "TEST", "TETH", "TETS", "TEWS", "TEXT", "THAE", "THAN", "THAT",
+        "THAW", "THEE", "THEM", "THEN", "THEW", "THEY", "THIN", "THIO", "THIR", "THIS", "THOU", "THRO",
+        "THRU", "THUD", "THUG", "THUS", "TICK", "TICS", "TIDE", "TIDY", "TIED", "TIER", "TIES", "TIFF",
+        "TIKE", "TIKI", "TILE", "TILL", "TILS", "TILT", "TIME", "TINE", "TING", "TINS", "TINT", "TINY",
+        "TIPI", "TIPS", "TIRE", "TIRL", "TIRO", "TIVY", "TOAD", "TOBY", "TODS", "TODY", "TOEA", "TOED",
+        "TOES", "TOFF", "TOFT", "TOFU", "TOGA", "TOGS", "TOIL", "TOIT", "TOKE", "TOLA", "TOLD", "TOLE",
+        "TOLL", "TOLU", "TOMB", "TOME", "TOMS", "TONE", "TONG", "TONS", "TONY", "TOOK", "TOOL", "TOOM",
+        "TOON", "TOOT", "TOPE", "TOPH", "TOPI", "TOPS", "TORA", "TORC", "TORE", "TORI", "TORN", "TORO",
         "TORR", "TORS", "TORT", "TORY", "TOSH", "TOSS", "TOST", "TOTE", "TOTS", "TOUR", "TOUT", "TOWN",
-        "TOWS", "TOWY", "TOYO", "TOYS", "TRAD", "TRAM", "TRAP", "TRAY", "TREE", "TREF", "TREK", "TRES",
-        "TRET", "TREY", "TRIG", "TRIM", "TRIO", "TRIP", "TROD", "TROG", "TROP", "TROT", "TROW", "TROY",
-        "TRUE", "TRUG", "TSAR", "TSKS", "TUBA", "TUBE", "TUBS", "TUCK", "TUFA", "TUFF", "TUFT", "TUGS",
-        "TUIS", "TULE", "TUMP", "TUNA", "TUNE", "TUNG", "TUNS", "TUPS", "TURD", "TURF", "TURK", "TURN",
-        "TUSH", "TUSK", "TUTS", "TUTU", "TWAE", "TWAS", "TWAT", "TWEE", "TWIG", "TWIN", "TWIT", "TWOS",
-        "TYEE", "TYER", "TYES", "TYIN", "TYKE", "TYNE", "TYPE", "TYPO", "TYPP", "TYPY", "TYRE", "TYRO",
-        "TZAR", "UDON", "UDOS", "UGHS", "UKES", "ULAN", "ULNA", "ULUS", "ULVA", "UMBO", "UMPS", "UNAI",
-        "UNAU", "UNBE", "UNCI", "UNCO", "UNDE", "UNDO", "UNDY", "UNIT", "UNTO", "UPAS", "UPBY", "UPDO",
-        "UPON", "URBS", "URDS", "UREA", "URGE", "URIC", "URNS", "URPS", "URSA", "URUS", "USED", "USER",
-        "USES", "UTAS", "UTES", "UVEA", "VACS", "VAGI", "VAIL", "VAIN", "VAIR", "VALE", "VAMP", "VANE",
-        "VANG", "VANS", "VARA", "VARS", "VARY", "VASA", "VASE", "VAST", "VATS", "VATU", "VAUS", "VAVS",
-        "VAWS", "VEAL", "VEEP", "VEER", "VEES", "VEIL", "VEIN", "VELA", "VELD", "VENA", "VEND", "VENT",
-        "VERA", "VERB", "VERT", "VERY", "VEST", "VETO", "VETS", "VEXT", "VIAL", "VIAS", "VIBE", "VICE",
-        "VIDE", "VIDS", "VIED", "VIER", "VIES", "VIEW", "VIGA", "VIGS", "VILE", "VILL", "VIMS", "VINA",
-        "VINE", "VINO", "VINY", "VIOL", "VIRE", "VIRL", "VISA", "VISE", "VITA", "VIVA", "VIVE", "VOES",
-        "VOID", "VOLE", "VOLT", "VOTE", "VOWS", "VROW", "VUGG", "VUGH", "VUGS", "WABS", "WACK", "WADE",
-        "WADI", "WADS", "WADY", "WAES", "WAFF", "WAFT", "WAGE", "WAGS", "WAIF", "WAIL", "WAIN", "WAIR",
-        "WAIT", "WAKE", "WALE", "WALK", "WALL", "WALY", "WAME", "WAND", "WANE", "WANK", "WANS", "WANT",
-        "WANY", "WAPS", "WARD", "WARE", "WARK", "WARM", "WARN", "WARP", "WARS", "WART", "WARY", "WASH",
-        "WASP", "WAST", "WATS", "WATT", "WAUK", "WAUL", "WAUR", "WAVE", "WAVY", "WAWL", "WAWS", "WAXY",
-        "WAYS", "WEAK", "WEAL", "WEAN", "WEAR", "WEBS", "WEDS", "WEED", "WEEK", "WEEL", "WEEN", "WEEP",
-        "WEER", "WEES", "WEET", "WEFT", "WEIR", "WEKA", "WELD", "WELL", "WELT", "WEND", "WENS", "WENT",
-        "WEPT", "WERE", "WERT", "WEST", "WETS", "WHAM", "WHAP", "WHAT", "WHEE", "WHEN", "WHET", "WHEW",
-        "WHEY", "WHID", "WHIG", "WHIM", "WHIN", "WHIP", "WHIR", "WHIT", "WHIZ", "WHOA", "WHOM", "WHOP",
-        "WHUP", "WHYS", "WICH", "WICK", "WIDE", "WIFE", "WIGS", "WILD", "WILE", "WILL", "WILT", "WILY",
-        "WIMP", "WIND", "WINE", "WING", "WINK", "WINO", "WINS", "WINY", "WIPE", "WIRE", "WIRY", "WISE",
-        "WISH", "WISP", "WISS", "WIST", "WITE", "WITH", "WITS", "WIVE", "WOAD", "WOES", "WOGS", "WOKE",
-        "WOKS", "WOLD", "WOLF", "WOMB", "WONK", "WONS", "WONT", "WOOD", "WOOF", "WOOL", "WOON", "WOOS",
-        "WOPS", "WORD", "WORE", "WORK", "WORM", "WORN", "WORT", "WOST", "WOTS", "WOVE", "WOWS", "WRAP",
-        "WREN", "WRIT", "WUSS", "WYCH", "WYES", "WYLE", "WYND", "WYNN", "WYNS", "WYTE", "XYST", "YACK",
-        "YAFF", "YAGI", "YAGS", "YAHS", "YAKS", "YALD", "YAMS", "YANG", "YANK", "YAPS", "YARD", "YARE",
-        "YARN", "YAUD", "YAUP", "YAWL", "YAWN", "YAWP", "YAWS", "YAYS", "YEAH", "YEAN", "YEAR", "YEAS",
-        "YECH", "YEGG", "YELD", "YELK", "YELL", "YELP", "YENS", "YEPS", "YERK", "YETI", "YETT", "YEUK",
-        "YEWS", "YIDS", "YILL", "YINS", "YIPE", "YIPS", "YIRD", "YIRK", "YIRR", "YITE", "YLEM", "YOBS",
-        "YOCK", "YODE", "YODH", "YODS", "YOGA", "YOGH", "YOGI", "YOKE", "YOKS", "YOLK", "YOND", "YONI",
-        "YORE", "YOUR", "YOUS", "YOWE", "YOWL", "YOWS", "YUAN", "YUCA", "YUCH", "YUCK", "YUGA", "YUKO",
-        "YUKS", "YULE", "YUPS", "YURT", "YUTZ", "YWIS", "ZAGS", "ZANY", "ZAPS", "ZARF", "ZEAL", "ZEBU",
-        "ZEDS", "ZEES", "ZEIN", "ZEKS", "ZELS", "ZEPS", "ZERK", "ZERO", "ZEST", "ZETA", "ZIGS", "ZILL",
-        "ZINC", "ZINE", "ZING", "ZINS", "ZIPS", "ZITI", "ZITS", "ZIZZ", "ZOA", "ZONA", "ZONE", "ZONK",
-        "ZOOM", "ZOON", "ZOOS", "ZORI", "ZOUK", "ZYME",
+        "TOWS", "TOWY", "TOYO", "TOYS", "TRAD", "TRAM", "TRAP", "TRAY", "TREE", "TREF", "TREK", "TRET",
+        "TREY", "TRIG", "TRIM", "TRIO", "TRIP", "TROD", "TROP", "TROT", "TROW", "TROY", "TRUE", "TRUG",
+        "TSAR", "TSKS", "TUBA", "TUBE", "TUBS", "TUCK", "TUFA", "TUFF", "TUFT", "TUGS", "TUIS", "TULE",
+        "TUMP", "TUNA", "TUNE", "TUNG", "TUNS", "TUPS", "TURF", "TURK", "TURN", "TUSK", "TUTS", "TUTU",
+        "TWAE", "TWAS", "TWEE", "TWIG", "TWIN", "TWIT", "TWOS", "TYEE", "TYER", "TYES", "TYKE", "TYNE",
+        "TYPE", "TYPO", "TYPP", "TYPY", "TYRE", "TYRO", "TZAR", "UDOS", "UGHS", "UKES", "ULAN", "ULNA",
+        "ULUS", "ULVA", "UMBO", "UMPS", "UNAI", "UNAU", "UNBE", "UNCI", "UNCO", "UNDE", "UNDO", "UNDY",
+        "UNIT", "UNTO", "UPAS", "UPBY", "UPDO", "UPON", "URBS", "URDS", "UREA", "URGE", "URIC", "URNS",
+        "URSA", "URUS", "USED", "USER", "USES", "UTAS", "UVEA", "VACS", "VAIL", "VAIN", "VAIR", "VALE",
+        "VAMP", "VANE", "VANG", "VANS", "VARA", "VARS", "VARY", "VASA", "VASE", "VAST", "VATS", "VATU",
+        "VAUS", "VAVS", "VAWS", "VEAL", "VEEP", "VEER", "VEES", "VEIL", "VEIN", "VELA", "VELD", "VENA",
+        "VEND", "VENT", "VERA", "VERB", "VERT", "VERY", "VEST", "VETO", "VETS", "VEXT", "VIAL", "VIBE",
+        "VICE", "VIDE", "VIED", "VIER", "VIES", "VIEW", "VIGA", "VIGS", "VILE", "VILL", "VIMS", "VINA",
+        "VINE", "VINO", "VINY", "VIOL", "VIRL", "VISA", "VISE", "VITA", "VIVA", "VIVE", "VOES", "VOID",
+        "VOLE", "VOLT", "VOTE", "VOWS", "VROW", "VUGG", "VUGH", "VUGS", "WABS", "WACK", "WADE", "WADI",
+        "WADS", "WADY", "WAES", "WAFF", "WAFT", "WAGE", "WAGS", "WAIF", "WAIL", "WAIN", "WAIR", "WAIT",
+        "WAKE", "WALE", "WALK", "WALL", "WALY", "WAME", "WAND", "WANE", "WANS", "WANT", "WANY", "WAPS",
+        "WARD", "WARE", "WARK", "WARM", "WARN", "WARP", "WARS", "WART", "WARY", "WASH", "WASP", "WAST",
+        "WATS", "WATT", "WAUK", "WAUL", "WAUR", "WAVE", "WAVY", "WAWL", "WAWS", "WAXY", "WAYS", "WEAK",
+        "WEAL", "WEAN", "WEAR", "WEBS", "WEDS", "WEED", "WEEK", "WEEL", "WEEN", "WEEP", "WEER", "WEES",
+        "WEET", "WEFT", "WEIR", "WEKA", "WELD", "WELL", "WELT", "WEND", "WENS", "WENT", "WEPT", "WERE",
+        "WERT", "WEST", "WETS", "WHAM", "WHAP", "WHAT", "WHEE", "WHEN", "WHET", "WHEW", "WHEY", "WHID",
+        "WHIG", "WHIM", "WHIN", "WHIP", "WHIR", "WHIT", "WHIZ", "WHOA", "WHOM", "WHOP", "WHYS", "WICH",
+        "WICK", "WIDE", "WIFE", "WIGS", "WILD", "WILE", "WILL", "WILT", "WILY", "WIMP", "WIND", "WINE",
+        "WING", "WINK", "WINO", "WINS", "WINY", "WIPE", "WIRE", "WIRY", "WISE", "WISH", "WISP", "WISS",
+        "WIST", "WITE", "WITH", "WITS", "WIVE", "WOAD", "WOES", "WOKE", "WOKS", "WOLD", "WOLF", "WOMB",
+        "WONK", "WONS", "WONT", "WOOD", "WOOF", "WOOL", "WOOS", "WORD", "WORE", "WORK", "WORM", "WORN",
+        "WORT", "WOST", "WOTS", "WOVE", "WOWS", "WRAP", "WREN", "WRIT", "WYCH", "WYES", "WYLE", "WYND",
+        "WYNN", "WYNS", "WYTE", "XYST", "YACK", "YAFF", "YAGI", "YAKS", "YALD", "YAMS", "YANG", "YANK",
+        "YAPS", "YARD", "YARE", "YARN", "YAUD", "YAUP", "YAWL", "YAWN", "YAWP", "YAWS", "YAYS", "YEAH",
+        "YEAN", "YEAR", "YEAS", "YECH", "YEGG", "YELD", "YELK", "YELL", "YELP", "YENS", "YERK", "YETI",
+        "YETT", "YEUK", "YEWS", "YILL", "YINS", "YIPE", "YIPS", "YIRD", "YIRR", "YLEM", "YOBS", "YOCK",
+        "YODH", "YODS", "YOGA", "YOGH", "YOGI", "YOKE", "YOKS", "YOLK", "YOND", "YORE", "YOUR", "YOWE",
+        "YOWL", "YOWS", "YUAN", "YUCA", "YUCH", "YUCK", "YUGA", "YUKS", "YULE", "YUPS", "YURT", "YWIS",
+        "ZAGS", "ZANY", "ZAPS", "ZARF", "ZEAL", "ZEBU", "ZEDS", "ZEES", "ZEIN", "ZEKS", "ZERK", "ZERO",
+        "ZEST", "ZETA", "ZIGS", "ZILL", "ZINC", "ZING", "ZINS", "ZIPS", "ZITI", "ZITS", "ZIZZ", "ZOA",
+        "ZONE", "ZONK", "ZOOM", "ZOON", "ZOOS", "ZORI", "ZYME",
         // Classic 5-letter table favorites
-        "ABOUT", "ABOVE", "AFTER", "AGAIN", "ALONE", "APPLE", "BEACH", "BEGIN", "BLACK", "BOARD",
-        "BRAIN", "BREAD", "BREAK", "BRING", "BROWN", "BUILD", "CARDS", "CHAIR", "CHECK", "CHESS",
-        "CHILD", "CLEAN", "CLEAR", "CLOCK", "CLOSE", "CLOUD", "COAST", "COLOR", "COUNT", "COURT",
-        "CRAFT", "CRANE", "CREAM", "CROWN", "DANCE", "DEALT", "DREAM", "DRINK", "DRIVE", "EAGLE",
-        "EARLY", "EARTH", "EIGHT", "ENJOY", "EVERY", "EXTRA", "FAITH", "FIELD", "FIFTY", "FINAL",
-        "FIRST", "FLAME", "FLASH", "FLOOR", "FOCUS", "FORCE", "FOUND", "FRAME", "FRESH", "FRONT",
-        "FRUIT", "FUNNY", "GHOST", "GIANT", "GIVEN", "GLASS", "GLORY", "GRACE", "GRADE", "GRAIN",
-        "GRAND", "GRANT", "GRAPE", "GRASS", "GREAT", "GREEN", "GROUP", "GUARD", "GUESS", "GUEST",
-        "GUIDE", "HAPPY", "HEART", "HEAVY", "HELLO", "HONEY", "HORSE", "HOTEL", "HOUSE", "HUMAN",
-        "HUMOR", "IDEAL", "IMAGE", "INDEX", "INNER", "INPUT", "IVORY", "JAZZY", "JEWEL", "JOINT",
-        "JOKER", "JOLLY", "JUDGE", "JUICE", "JUMBO", "KAYAK", "KINGS", "KNIFE", "KNOCK", "KNOWN",
-        "LABEL", "LARGE", "LASER", "LATER", "LAUGH", "LAYER", "LEARN", "LEAST", "LEAVE", "LEGAL",
-        "LEMON", "LEVEL", "LIGHT", "LIMIT", "LOCAL", "LOGIC", "LOOSE", "LOVER", "LOWER", "LOYAL",
-        "LUCKY", "LUNCH", "MAGIC", "MAJOR", "MAKER", "MAPLE", "MARCH", "MATCH", "MAYBE", "MAYOR",
-        "MEDAL", "MEDIA", "MERCY", "METAL", "METER", "MIGHT", "MINOR", "MINUS", "MIXED", "MODEL",
-        "MONEY", "MONTH", "MORAL", "MOTOR", "MOUNT", "MOUSE", "MOUTH", "MOVIE", "MUSIC", "NEVER",
-        "NEWLY", "NIGHT", "NOBLE", "NOISE", "NORTH", "NOTED", "NOVEL", "NURSE", "OCEAN", "OFFER",
-        "OFTEN", "OLIVE", "ONION", "OPERA", "ORBIT", "ORDER", "OTHER", "OUGHT", "OUTER", "OWNER",
-        "OXIDE", "OZONE", "PAINT", "PANEL", "PANIC", "PAPER", "PARTY", "PASTA", "PATCH", "PAUSE",
-        "PEACE", "PEACH", "PEARL", "PEDAL", "PENNY", "PERCH", "PHASE", "PHONE", "PHOTO", "PIANO",
-        "PIECE", "PILOT", "PINCH", "PITCH", "PIZZA", "PLACE", "PLAIN", "PLANE", "PLANT", "PLATE",
-        "PLAZA", "PLEAD", "PLUCK", "PLUMB", "PLUMP", "PLUSH", "POINT", "POISE", "POKER", "POLAR",
-        "PORCH", "POUND", "POWER", "PRESS", "PRICE", "PRIDE", "PRIME", "PRINT", "PRIOR", "PRIZE",
-        "PROBE", "PROOF", "PROUD", "PROVE", "PROXY", "PULSE", "PUNCH", "PUPIL", "PUPPY", "PURSE",
-        "QUAIL", "QUAKE", "QUART", "QUEEN", "QUERY", "QUEST", "QUEUE", "QUICK", "QUIET", "QUILL",
-        "QUILT", "QUIRK", "QUITE", "QUOTA", "QUOTE", "RADAR", "RADIO", "RAISE", "RALLY", "RANCH",
-        "RANGE", "RAPID", "RATIO", "REACH", "REACT", "READY", "REALM", "REBEL", "REFER", "REIGN",
-        "RELAX", "RELAY", "RELIC", "REMIT", "RENEW", "REPAY", "REPLY", "RESIN", "RIDER", "RIDGE",
-        "RIFLE", "RIGHT", "RIGID", "RIGOR", "RINSE", "RIPEN", "RISEN", "RISKY", "RIVAL", "RIVER",
-        "ROAST", "ROBIN", "ROBOT", "ROCKY", "RODEO", "ROGER", "ROGUE", "ROOST", "ROUGE", "ROUGH",
-        "ROUND", "ROUTE", "ROVER", "ROWDY", "ROYAL", "RUGBY", "RULER", "RUMBA", "RUMOR", "RURAL",
-        "RUSTY", "SADLY", "SAFER", "SAINT", "SALAD", "SALON", "SALSA", "SALTY", "SALVE", "SALVO",
-        "SANDY", "SANER", "SAPPY", "SASSY", "SATIN", "SATYR", "SAUCE", "SAUCY", "SAUNA", "SAUTE",
-        "SAVOR", "SAVOY", "SAVVY", "SCALD", "SCALE", "SCALP", "SCALY", "SCAMP", "SCANT", "SCARE",
-        "SCARF", "SCARY", "SCENE", "SCENT", "SCION", "SCOFF", "SCOLD", "SCONE", "SCOOP", "SCOPE",
-        "SCORE", "SCORN", "SCOUR", "SCOUT", "SCOWL", "SCRAM", "SCRAP", "SCREE", "SCREW", "SCRUB",
-        "SCRUM", "SCUBA", "SEDAN", "SEEDY", "SEGUE", "SEIZE", "SEMEN", "SENSE", "SEPIA", "SERIF",
-        "SERUM", "SERVE", "SETUP", "SEVEN", "SEVER", "SEWER", "SHACK", "SHADE", "SHADY", "SHAFT",
-        "SHAKE", "SHAKY", "SHALE", "SHALL", "SHALT", "SHAME", "SHANK", "SHAPE", "SHARD", "SHARE",
-        "SHARK", "SHARP", "SHAVE", "SHAWL", "SHEAF", "SHEAR", "SHEEN", "SHEEP", "SHEER", "SHEET",
-        "SHEIK", "SHELF", "SHELL", "SHIED", "SHIFT", "SHINE", "SHINY", "SHIRE", "SHIRK", "SHIRT",
-        "SHOAL", "SHOCK", "SHONE", "SHOOK", "SHOOT", "SHORE", "SHORN", "SHORT", "SHOUT", "SHOVE",
-        "SHOWN", "SHOWY", "SHREW", "SHRUB", "SHRUG", "SHUCK", "SHUNT", "SHUSH", "SHYLY", "SIEGE",
-        "SIEVE", "SIGHT", "SIGMA", "SILKY", "SILLY", "SINCE", "SINEW", "SINGE", "SIREN", "SISSY",
-        "SIXTH", "SIXTY", "SKATE", "SKIER", "SKIFF", "SKILL", "SKIMP", "SKIRT", "SKULK", "SKULL",
-        "SKUNK", "SLACK", "SLAIN", "SLANG", "SLANT", "SLASH", "SLATE", "SLAVE", "SLEEK", "SLEEP",
-        "SLEET", "SLEPT", "SLICE", "SLICK", "SLIDE", "SLIME", "SLIMY", "SLING", "SLINK", "SLOOP",
-        "SLOPE", "SLOSH", "SLOTH", "SLUMP", "SLUNG", "SLUNK", "SLURP", "SLUSH", "SLYLY", "SMACK",
-        "SMALL", "SMART", "SMASH", "SMEAR", "SMELL", "SMELT", "SMILE", "SMIRK", "SMITE", "SMITH",
-        "SMOCK", "SMOKE", "SMOKY", "SMOTE", "SNACK", "SNAFU", "SNAIL", "SNAKE", "SNAKY", "SNARE",
-        "SNARL", "SNEAK", "SNEER", "SNIDE", "SNIFF", "SNIPE", "SNOOP", "SNORE", "SNORT", "SNOUT",
-        "SNOWY", "SNUCK", "SNUFF", "SOAPY", "SOBER", "SOGGY", "SOLAR", "SOLID", "SOLVE", "SONAR",
-        "SONIC", "SOOTH", "SOOTY", "SORRY", "SOUND", "SOUTH", "SOWER", "SPACE", "SPADE", "SPANK",
-        "SPARE", "SPARK", "SPASM", "SPAWN", "SPEAK", "SPEAR", "SPECK", "SPEED", "SPELL", "SPELT",
-        "SPEND", "SPENT", "SPERM", "SPICE", "SPICY", "SPIED", "SPIEL", "SPIKE", "SPIKY", "SPILL",
-        "SPILT", "SPINE", "SPINY", "SPIRE", "SPITE", "SPLAT", "SPLIT", "SPOIL", "SPOKE", "SPOOF",
-        "SPOOK", "SPOOL", "SPOON", "SPORE", "SPORT", "SPOUT", "SPRAY", "SPREE", "SPRIG", "SPUNK",
-        "SPURN", "SPURT", "SQUAD", "SQUAT", "SQUIB", "STACK", "STAFF", "STAGE", "STAID", "STAIN",
-        "STAIR", "STAKE", "STALE", "STALK", "STALL", "STAMP", "STAND", "STANK", "STARE", "STARK",
-        "START", "STASH", "STATE", "STAVE", "STEAD", "STEAK", "STEAL", "STEAM", "STEED", "STEEL",
-        "STEEP", "STEER", "STEIN", "STERN", "STICK", "STIFF", "STILL", "STILT", "STING", "STINK",
-        "STINT", "STOCK", "STOIC", "STOKE", "STOLE", "STOMP", "STONE", "STONY", "STOOD", "STOOL",
-        "STOOP", "STORE", "STORK", "STORM", "STORY", "STOUT", "STOVE", "STRAP", "STRAW", "STRAY",
-        "STRIP", "STRUT", "STUCK", "STUDY", "STUFF", "STUMP", "STUNG", "STUNK", "STUNT", "STYLE",
-        "SUAVE", "SUGAR", "SUING", "SUITE", "SULKY", "SULLY", "SUMAC", "SUNNY", "SUPER", "SURER",
-        "SURGE", "SURLY", "SUSHI", "SWAMI", "SWAMP", "SWARM", "SWASH", "SWATH", "SWEAR", "SWEAT",
-        "SWEEP", "SWEET", "SWELL", "SWEPT", "SWIFT", "SWILL", "SWINE", "SWING", "SWIRL", "SWISH",
-        "SWOON", "SWOOP", "SWORD", "SWORE", "SWORN", "SWUNG", "SYNOD", "SYRUP", "TABBY", "TABLE",
-        "TABOO", "TACIT", "TACKY", "TAFFY", "TAINT", "TAKEN", "TAKER", "TALLY", "TALON", "TAMER",
-        "TANGO", "TANGY", "TAPER", "TAPIR", "TARDY", "TAROT", "TASTE", "TASTY", "TATTY", "TAUNT",
-        "TAWNY", "TEACH", "TEARY", "TEASE", "TEDDY", "TEETH", "TEMPO", "TENET", "TENOR", "TENSE",
-        "TENTH", "TEPEE", "TEPID", "TERRA", "TERSE", "TESTY", "THANK", "THEFT", "THEIR", "THEME",
-        "THERE", "THESE", "THETA", "THICK", "THIEF", "THIGH", "THING", "THINK", "THIRD", "THONG",
-        "THORN", "THOSE", "THREE", "THREW", "THROB", "THROW", "THRUM", "THUMB", "THUMP", "THYME",
-        "TIARA", "TIBIA", "TIDAL", "TIGER", "TIGHT", "TILDE", "TILES", "TIMER", "TIMID", "TIPSY",
-        "TITAN", "TITHE", "TITLE", "TOAST", "TODAY", "TODDY", "TOKEN", "TONAL", "TONGA", "TONIC",
-        "TOOTH", "TOPAZ", "TOPIC", "TORCH", "TORSO", "TORUS", "TOTAL", "TOTEM", "TOUCH", "TOUGH",
-        "TOWEL", "TOWER", "TOXIC", "TOXIN", "TRACE", "TRACK", "TRACT", "TRADE", "TRAIL", "TRAIN",
-        "TRAIT", "TRAMP", "TRASH", "TRAWL", "TREAD", "TREAT", "TREND", "TRIAD", "TRIAL", "TRIBE",
-        "TRICE", "TRICK", "TRIED", "TRIPE", "TRITE", "TROLL", "TROOP", "TROPE", "TROUT", "TROVE",
-        "TRUCE", "TRUCK", "TRUER", "TRULY", "TRUMP", "TRUNK", "TRUSS", "TRUST", "TRUTH", "TRYST",
-        "TUBAL", "TUBER", "TULIP", "TULLE", "TUMOR", "TUNIC", "TURBO", "TUTOR", "TWANG", "TWEAK",
-        "TWEED", "TWEET", "TWICE", "TWINE", "TWIRL", "TWIST", "TWIXT", "TYING", "UDDER", "ULCER",
-        "ULTRA", "UMBRA", "UNCLE", "UNCUT", "UNDER", "UNDID", "UNDUE", "UNFED", "UNFIT", "UNIFY",
-        "UNION", "UNITE", "UNITY", "UNLIT", "UNMET", "UNSET", "UNTIE", "UNTIL", "UNWED", "UNZIP",
-        "UPPER", "UPSET", "URBAN", "URINE", "USAGE", "USHER", "USING", "USUAL", "USURP", "UTILE",
-        "UTTER", "VAGUE", "VALET", "VALID", "VALOR", "VALUE", "VALVE", "VAPID", "VAPOR", "VAULT",
-        "VAUNT", "VEGAN", "VENOM", "VENUE", "VERGE", "VERSE", "VERSO", "VERVE", "VICAR", "VIDEO",
-        "VIGIL", "VIGOR", "VILLA", "VINYL", "VIOLA", "VIPER", "VIRAL", "VIRUS", "VISIT", "VISOR",
-        "VISTA", "VITAL", "VIVID", "VIXEN", "VOCAL", "VODKA", "VOGUE", "VOICE", "VOILA", "VOMIT",
-        "VOTER", "VOUCH", "VOWEL", "VYING", "WACKY", "WAFER", "WAGER", "WAGON", "WAIST", "WAIVE",
-        "WALTZ", "WARTY", "WASTE", "WATCH", "WATER", "WAVER", "WAXEN", "WEARY", "WEAVE", "WEDGE",
-        "WEEDY", "WEIGH", "WEIRD", "WELCH", "WELSH", "WENCH", "WHACK", "WHALE", "WHARF", "WHEAT",
-        "WHEEL", "WHELP", "WHERE", "WHICH", "WHIFF", "WHILE", "WHINE", "WHINY", "WHIRL", "WHISK",
-        "WHITE", "WHOLE", "WHOOP", "WHOSE", "WIDEN", "WIDER", "WIDOW", "WIDTH", "WIELD", "WIGHT",
-        "WILLY", "WIMPY", "WINCE", "WINCH", "WINDY", "WISER", "WISPY", "WITCH", "WITTY", "WOKEN",
-        "WOMAN", "WOMEN", "WOODY", "WOOER", "WOOLY", "WOOZY", "WORDY", "WORLD", "WORRY", "WORSE",
-        "WORST", "WORTH", "WOULD", "WOUND", "WOVEN", "WRACK", "WRATH", "WREAK", "WRECK", "WREST",
-        "WRING", "WRIST", "WRITE", "WRONG", "WROTE", "WRUNG", "WRYLY", "YACHT", "YEARN", "YEAST",
-        "YIELD", "YOUNG", "YOUTH", "ZEBRA", "ZESTY", "ZONAL",
+        "ABOUT", "ABOVE", "AFTER", "AGAIN", "ALONE", "APPLE", "BEACH", "BEGIN", "BLACK", "BOARD", "BRAIN", "BREAD",
+        "BREAK", "BRING", "BROWN", "BUILD", "CARDS", "CHAIR", "CHECK", "CHESS", "CHILD", "CLEAN", "CLEAR", "CLOCK",
+        "CLOSE", "CLOUD", "COAST", "COLOR", "COUNT", "COURT", "CRAFT", "CRANE", "CREAM", "CROWN", "DANCE", "DEALT",
+        "DREAM", "DRINK", "DRIVE", "EAGLE", "EARLY", "EARTH", "EIGHT", "ENJOY", "EVERY", "EXTRA", "FAITH", "FIELD",
+        "FIFTY", "FINAL", "FIRST", "FLAME", "FLASH", "FLOOR", "FOCUS", "FORCE", "FOUND", "FRAME", "FRESH", "FRONT",
+        "FRUIT", "FUNNY", "GHOST", "GIANT", "GIVEN", "GLASS", "GLORY", "GRACE", "GRADE", "GRAIN", "GRAND", "GRANT",
+        "GRAPE", "GRASS", "GREAT", "GREEN", "GROUP", "GUARD", "GUESS", "GUEST", "GUIDE", "HAPPY", "HEART", "HEAVY",
+        "HELLO", "HONEY", "HORSE", "HOTEL", "HOUSE", "HUMAN", "HUMOR", "IDEAL", "IMAGE", "INDEX", "INNER", "INPUT",
+        "IVORY", "JAZZY", "JEWEL", "JOINT", "JOKER", "JOLLY", "JUDGE", "JUICE", "JUMBO", "KAYAK", "KINGS", "KNIFE",
+        "KNOCK", "KNOWN", "LABEL", "LARGE", "LASER", "LATER", "LAUGH", "LAYER", "LEARN", "LEAST", "LEAVE", "LEGAL",
+        "LEMON", "LEVEL", "LIGHT", "LIMIT", "LOCAL", "LOGIC", "LOOSE", "LOVER", "LOWER", "LOYAL", "LUCKY", "LUNCH",
+        "MAGIC", "MAJOR", "MAKER", "MAPLE", "MARCH", "MATCH", "MAYBE", "MAYOR", "MEDAL", "MEDIA", "MERCY", "METAL",
+        "METER", "MIGHT", "MINOR", "MINUS", "MIXED", "MODEL", "MONEY", "MONTH", "MORAL", "MOTOR", "MOUNT", "MOUSE",
+        "MOUTH", "MOVIE", "MUSIC", "NEVER", "NEWLY", "NIGHT", "NOBLE", "NOISE", "NORTH", "NOTED", "NOVEL", "NURSE",
+        "OCEAN", "OFFER", "OFTEN", "OLIVE", "ONION", "OPERA", "ORBIT", "ORDER", "OTHER", "OUGHT", "OUTER", "OWNER",
+        "OXIDE", "OZONE", "PAINT", "PANEL", "PANIC", "PAPER", "PARTY", "PASTA", "PATCH", "PAUSE", "PEACE", "PEACH",
+        "PEARL", "PEDAL", "PENNY", "PERCH", "PHASE", "PHONE", "PHOTO", "PIANO", "PIECE", "PILOT", "PINCH", "PITCH",
+        "PIZZA", "PLACE", "PLAIN", "PLANE", "PLANT", "PLATE", "PLAZA", "PLEAD", "PLUCK", "PLUMB", "PLUMP", "PLUSH",
+        "POINT", "POISE", "POKER", "POLAR", "PORCH", "POUND", "POWER", "PRESS", "PRICE", "PRIDE", "PRIME", "PRINT",
+        "PRIOR", "PRIZE", "PROBE", "PROOF", "PROUD", "PROVE", "PROXY", "PULSE", "PUNCH", "PUPIL", "PUPPY", "PURSE",
+        "QUAIL", "QUAKE", "QUART", "QUEEN", "QUERY", "QUEST", "QUEUE", "QUICK", "QUIET", "QUILL", "QUILT", "QUIRK",
+        "QUITE", "QUOTA", "QUOTE", "RADAR", "RADIO", "RAISE", "RALLY", "RANCH", "RANGE", "RAPID", "RATIO", "REACH",
+        "REACT", "READY", "REALM", "REBEL", "REFER", "REIGN", "RELAX", "RELAY", "RELIC", "REMIT", "RENEW", "REPAY",
+        "REPLY", "RESIN", "RIDER", "RIDGE", "RIFLE", "RIGHT", "RIGID", "RIGOR", "RINSE", "RIPEN", "RISEN", "RISKY",
+        "RIVAL", "RIVER", "ROAST", "ROBIN", "ROBOT", "ROCKY", "RODEO", "ROGER", "ROGUE", "ROOST", "ROUGE", "ROUGH",
+        "ROUND", "ROUTE", "ROVER", "ROWDY", "ROYAL", "RUGBY", "RULER", "RUMBA", "RUMOR", "RURAL", "RUSTY", "SADLY",
+        "SAFER", "SAINT", "SALAD", "SALON", "SALSA", "SALTY", "SALVE", "SALVO", "SANDY", "SANER", "SAPPY", "SASSY",
+        "SATIN", "SATYR", "SAUCE", "SAUCY", "SAUNA", "SAUTE", "SAVOR", "SAVOY", "SAVVY", "SCALD", "SCALE", "SCALP",
+        "SCALY", "SCAMP", "SCANT", "SCARE", "SCARF", "SCARY", "SCENE", "SCENT", "SCION", "SCOFF", "SCOLD", "SCONE",
+        "SCOOP", "SCOPE", "SCORE", "SCORN", "SCOUR", "SCOUT", "SCOWL", "SCRAM", "SCRAP", "SCREE", "SCRUB", "SCRUM",
+        "SCUBA", "SEDAN", "SEEDY", "SEGUE", "SEIZE", "SENSE", "SEPIA", "SERIF", "SERUM", "SERVE", "SETUP", "SEVEN",
+        "SEVER", "SEWER", "SHACK", "SHADE", "SHADY", "SHAFT", "SHAKE", "SHAKY", "SHALE", "SHALL", "SHALT", "SHAME",
+        "SHANK", "SHAPE", "SHARD", "SHARE", "SHARK", "SHARP", "SHAVE", "SHAWL", "SHEAF", "SHEAR", "SHEEN", "SHEEP",
+        "SHEER", "SHEET", "SHEIK", "SHELF", "SHELL", "SHIED", "SHIFT", "SHINE", "SHINY", "SHIRE", "SHIRK", "SHIRT",
+        "SHOAL", "SHOCK", "SHONE", "SHOOK", "SHOOT", "SHORE", "SHORN", "SHORT", "SHOUT", "SHOVE", "SHOWN", "SHOWY",
+        "SHREW", "SHRUB", "SHRUG", "SHUCK", "SHUNT", "SHUSH", "SHYLY", "SIEGE", "SIEVE", "SIGHT", "SIGMA", "SILKY",
+        "SILLY", "SINCE", "SINEW", "SINGE", "SIREN", "SIXTH", "SIXTY", "SKATE", "SKIER", "SKIFF", "SKILL", "SKIMP",
+        "SKIRT", "SKULK", "SKULL", "SKUNK", "SLACK", "SLAIN", "SLANG", "SLANT", "SLASH", "SLATE", "SLEEK", "SLEEP",
+        "SLEET", "SLEPT", "SLICE", "SLICK", "SLIDE", "SLIME", "SLIMY", "SLING", "SLINK", "SLOOP", "SLOPE", "SLOSH",
+        "SLOTH", "SLUMP", "SLUNG", "SLUNK", "SLURP", "SLUSH", "SLYLY", "SMACK", "SMALL", "SMART", "SMASH", "SMEAR",
+        "SMELL", "SMELT", "SMILE", "SMIRK", "SMITE", "SMITH", "SMOCK", "SMOKE", "SMOKY", "SMOTE", "SNACK", "SNAFU",
+        "SNAIL", "SNAKE", "SNAKY", "SNARE", "SNARL", "SNEAK", "SNEER", "SNIDE", "SNIFF", "SNIPE", "SNOOP", "SNORE",
+        "SNORT", "SNOUT", "SNOWY", "SNUCK", "SNUFF", "SOAPY", "SOBER", "SOGGY", "SOLAR", "SOLID", "SOLVE", "SONAR",
+        "SONIC", "SOOTH", "SOOTY", "SORRY", "SOUND", "SOUTH", "SOWER", "SPACE", "SPADE", "SPARE", "SPARK", "SPASM",
+        "SPAWN", "SPEAK", "SPEAR", "SPECK", "SPEED", "SPELL", "SPELT", "SPEND", "SPENT", "SPICE", "SPICY", "SPIED",
+        "SPIEL", "SPIKE", "SPIKY", "SPILL", "SPILT", "SPINE", "SPINY", "SPIRE", "SPITE", "SPLAT", "SPLIT", "SPOIL",
+        "SPOKE", "SPOOF", "SPOOK", "SPOOL", "SPOON", "SPORE", "SPORT", "SPOUT", "SPRAY", "SPREE", "SPRIG", "SPURN",
+        "SPURT", "SQUAD", "SQUAT", "SQUIB", "STACK", "STAFF", "STAGE", "STAID", "STAIN", "STAIR", "STAKE", "STALE",
+        "STALK", "STALL", "STAMP", "STAND", "STANK", "STARE", "STARK", "START", "STASH", "STATE", "STAVE", "STEAD",
+        "STEAK", "STEAL", "STEAM", "STEED", "STEEL", "STEEP", "STEER", "STEIN", "STERN", "STICK", "STIFF", "STILL",
+        "STILT", "STING", "STINK", "STINT", "STOCK", "STOIC", "STOKE", "STOLE", "STOMP", "STONE", "STONY", "STOOD",
+        "STOOL", "STOOP", "STORE", "STORK", "STORM", "STORY", "STOUT", "STOVE", "STRAP", "STRAW", "STRAY", "STRIP",
+        "STRUT", "STUCK", "STUDY", "STUFF", "STUMP", "STUNG", "STUNK", "STUNT", "STYLE", "SUAVE", "SUGAR", "SUING",
+        "SUITE", "SULKY", "SULLY", "SUMAC", "SUNNY", "SUPER", "SURER", "SURGE", "SURLY", "SUSHI", "SWAMI", "SWAMP",
+        "SWARM", "SWASH", "SWATH", "SWEAR", "SWEAT", "SWEEP", "SWEET", "SWELL", "SWEPT", "SWIFT", "SWILL", "SWINE",
+        "SWING", "SWIRL", "SWISH", "SWOON", "SWOOP", "SWORD", "SWORE", "SWORN", "SWUNG", "SYNOD", "SYRUP", "TABBY",
+        "TABLE", "TABOO", "TACIT", "TACKY", "TAFFY", "TAKEN", "TAKER", "TALLY", "TALON", "TAMER", "TANGO", "TANGY",
+        "TAPER", "TAPIR", "TARDY", "TAROT", "TASTE", "TASTY", "TATTY", "TAUNT", "TAWNY", "TEACH", "TEARY", "TEASE",
+        "TEDDY", "TEETH", "TEMPO", "TENET", "TENOR", "TENSE", "TENTH", "TEPEE", "TEPID", "TERRA", "TERSE", "TESTY",
+        "THANK", "THEFT", "THEIR", "THEME", "THERE", "THESE", "THETA", "THICK", "THIEF", "THIGH", "THING", "THINK",
+        "THIRD", "THORN", "THOSE", "THREE", "THREW", "THROB", "THROW", "THRUM", "THUMB", "THUMP", "THYME", "TIARA",
+        "TIBIA", "TIDAL", "TIGER", "TIGHT", "TILDE", "TILES", "TIMER", "TIMID", "TIPSY", "TITAN", "TITHE", "TITLE",
+        "TOAST", "TODAY", "TODDY", "TOKEN", "TONAL", "TONGA", "TONIC", "TOOTH", "TOPAZ", "TOPIC", "TORCH", "TORSO",
+        "TORUS", "TOTAL", "TOTEM", "TOUCH", "TOUGH", "TOWEL", "TOWER", "TOXIC", "TOXIN", "TRACE", "TRACK", "TRACT",
+        "TRADE", "TRAIL", "TRAIN", "TRAIT", "TRAMP", "TRASH", "TRAWL", "TREAD", "TREAT", "TREND", "TRIAD", "TRIAL",
+        "TRIBE", "TRICE", "TRICK", "TRIED", "TRIPE", "TRITE", "TROLL", "TROOP", "TROPE", "TROUT", "TROVE", "TRUCE",
+        "TRUCK", "TRUER", "TRULY", "TRUMP", "TRUNK", "TRUSS", "TRUST", "TRUTH", "TRYST", "TUBAL", "TUBER", "TULIP",
+        "TULLE", "TUMOR", "TUNIC", "TURBO", "TUTOR", "TWANG", "TWEAK", "TWEED", "TWEET", "TWICE", "TWINE", "TWIRL",
+        "TWIST", "TWIXT", "TYING", "UDDER", "ULCER", "ULTRA", "UMBRA", "UNCLE", "UNCUT", "UNDER", "UNDID", "UNDUE",
+        "UNFED", "UNFIT", "UNIFY", "UNION", "UNITE", "UNITY", "UNLIT", "UNMET", "UNSET", "UNTIE", "UNTIL", "UNWED",
+        "UNZIP", "UPPER", "UPSET", "URBAN", "USAGE", "USHER", "USING", "USUAL", "USURP", "UTILE", "UTTER", "VAGUE",
+        "VALET", "VALID", "VALOR", "VALUE", "VALVE", "VAPID", "VAPOR", "VAULT", "VAUNT", "VEGAN", "VENOM", "VENUE",
+        "VERGE", "VERSE", "VERSO", "VERVE", "VICAR", "VIDEO", "VIGIL", "VIGOR", "VILLA", "VINYL", "VIOLA", "VIPER",
+        "VIRAL", "VIRUS", "VISIT", "VISOR", "VISTA", "VITAL", "VIVID", "VIXEN", "VOCAL", "VODKA", "VOGUE", "VOICE",
+        "VOILA", "VOTER", "VOUCH", "VOWEL", "VYING", "WACKY", "WAFER", "WAGER", "WAGON", "WAIST", "WAIVE", "WALTZ",
+        "WARTY", "WASTE", "WATCH", "WATER", "WAVER", "WAXEN", "WEARY", "WEAVE", "WEDGE", "WEEDY", "WEIGH", "WEIRD",
+        "WELSH", "WHACK", "WHALE", "WHARF", "WHEAT", "WHEEL", "WHELP", "WHERE", "WHICH", "WHIFF", "WHILE", "WHINE",
+        "WHINY", "WHIRL", "WHISK", "WHITE", "WHOLE", "WHOOP", "WHOSE", "WIDEN", "WIDER", "WIDOW", "WIDTH", "WIELD",
+        "WIGHT", "WILLY", "WIMPY", "WINCE", "WINCH", "WINDY", "WISER", "WISPY", "WITCH", "WITTY", "WOKEN", "WOMAN",
+        "WOMEN", "WOODY", "WOOER", "WOOLY", "WOOZY", "WORDY", "WORLD", "WORRY", "WORSE", "WORST", "WORTH", "WOULD",
+        "WOUND", "WOVEN", "WRACK", "WRATH", "WREAK", "WRECK", "WREST", "WRING", "WRIST", "WRITE", "WRONG", "WROTE",
+        "WRUNG", "WRYLY", "YACHT", "YEARN", "YEAST", "YIELD", "YOUNG", "YOUTH", "ZEBRA", "ZESTY", "ZONAL",
     ]
 
     private static let curatedWordsByLetter: [String: [String]] = {
@@ -2266,6 +2355,9 @@ public final class SoloTableSession {
 
     /// Starts a fresh match with the same seats and rules.
     public func reset(seed: UInt64? = nil) throws {
+        if kind == .nerts {
+            SoloGameBot.resetNertsBotState()
+        }
         engine.destroy()
         let fresh = try RustGameSession(kind: kind, seatIDs: seatIDs, rules: rules, seed: seed)
         let freshView = try fresh.view(for: humanSeatID)

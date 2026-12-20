@@ -93,11 +93,26 @@ enum HousePalette {
     static let contrastClub = Color(red: 20.0 / 255.0, green: 108.0 / 255.0, blue: 62.0 / 255.0)   // #146C3E
     static let contrastSpade = Color(red: 21.0 / 255.0, green: 25.0 / 255.0, blue: 24.0 / 255.0)    // #151918
 
-    // Deck backs (Rolling Green Shuffle & Nerts)
+    // Deck backs (Rolling Green Shuffle & 2–8 player Nerts)
     static let backBurgundy = Color(red: 122.0 / 255.0, green: 30.0 / 255.0, blue: 38.0 / 255.0)
     static let backMidnight = Color(red: 24.0 / 255.0, green: 52.0 / 255.0, blue: 98.0 / 255.0)
     static let backPine = Color(red: 22.0 / 255.0, green: 82.0 / 255.0, blue: 62.0 / 255.0)
     static let backOchre = Color(red: 138.0 / 255.0, green: 78.0 / 255.0, blue: 24.0 / 255.0)
+    static let backPlum = Color(red: 90.0 / 255.0, green: 35.0 / 255.0, blue: 94.0 / 255.0)
+    static let backTeal = Color(red: 20.0 / 255.0, green: 88.0 / 255.0, blue: 102.0 / 255.0)
+    static let backCopper = Color(red: 140.0 / 255.0, green: 59.0 / 255.0, blue: 32.0 / 255.0)
+    static let backSlate = Color(red: 56.0 / 255.0, green: 72.0 / 255.0, blue: 90.0 / 255.0)
+
+    static let allDeckBackColors: [Color] = [
+        backBurgundy,
+        backMidnight,
+        backPine,
+        backOchre,
+        backPlum,
+        backTeal,
+        backCopper,
+        backSlate,
+    ]
 
     // Concentric Corner Radii
     static let outerRadius: CGFloat = 20
@@ -123,6 +138,33 @@ enum HousePalette {
         case .midnight: return backMidnight
         case .pine: return backPine
         case .ochre: return backOchre
+        }
+    }
+
+    static func deckBackColor(forIndex index: Int) -> Color {
+        allDeckBackColors[abs(index) % allDeckBackColors.count]
+    }
+
+    /// Maps all 8 Rust Nerts deck back themes (`crimson`, `navy`, `forest`, `amber`,
+    /// `plum`, `teal`, `copper`, `slate`) plus legacy aliases to 8 distinct parlor colors.
+    static func deckBackColor(forName name: String) -> Color {
+        switch name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "navy", "midnight", "blue":
+            return backMidnight
+        case "forest", "pine", "green", "emerald":
+            return backPine
+        case "amber", "ochre", "gold":
+            return backOchre
+        case "plum", "purple":
+            return backPlum
+        case "teal", "cyan":
+            return backTeal
+        case "copper", "rust", "bronze":
+            return backCopper
+        case "slate", "steel", "gray", "grey":
+            return backSlate
+        default:
+            return backBurgundy
         }
     }
 }

@@ -1522,6 +1522,7 @@ public struct RollingGreenRulesWire: Codable, Equatable, Sendable {
 
 public struct RollingGreenCircleCardWire: Codable, Equatable, Identifiable, Sendable {
     public let id: UInt32
+    public let deckIndex: UInt8
     public let x: Double
     public let y: Double
     public let angle: Double
@@ -1529,7 +1530,41 @@ public struct RollingGreenCircleCardWire: Codable, Equatable, Identifiable, Send
 
     public enum CodingKeys: String, CodingKey {
         case id, x, y, angle
+        case deckIndex = "deck_index"
         case zOrder = "z_order"
+    }
+
+    public init(id: UInt32, deckIndex: UInt8 = 0, x: Double, y: Double, angle: Double, zOrder: UInt64) {
+        self.id = id
+        self.deckIndex = deckIndex
+        self.x = x
+        self.y = y
+        self.angle = angle
+        self.zOrder = zOrder
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UInt32.self, forKey: .id)
+        deckIndex = try c.decodeIfPresent(UInt8.self, forKey: .deckIndex) ?? 0
+        x = try c.decode(Double.self, forKey: .x)
+        y = try c.decode(Double.self, forKey: .y)
+        angle = try c.decode(Double.self, forKey: .angle)
+        zOrder = try c.decode(UInt64.self, forKey: .zOrder)
+    }
+}
+
+public struct RollingGreenWashPushResidueWire: Codable, Equatable, Sendable {
+    public let seatID: String
+    public let x: Double
+    public let y: Double
+    public let dx: Double
+    public let dy: Double
+    public let seq: UInt64
+
+    public enum CodingKeys: String, CodingKey {
+        case x, y, dx, dy, seq
+        case seatID = "seat_id"
     }
 }
 
@@ -1641,6 +1676,7 @@ public struct RollingGreenSeatState: Codable, Equatable, Sendable {
     public let discardTop: WireCard?
     public let lastRoundSummary: RollingGreenRoundSummaryWire?
     public let roundHistory: [RollingGreenRoundSummaryWire]
+    public let lastWashPush: RollingGreenWashPushResidueWire?
     public let lastEvent: String
     public let revealedHands: [String: [WireCard]]?
     public var legal: RollingGreenLegalActions = .empty
@@ -1657,6 +1693,7 @@ public struct RollingGreenSeatState: Codable, Equatable, Sendable {
         case discardTop = "discard_top"
         case lastRoundSummary = "last_round_summary"
         case roundHistory = "round_history"
+        case lastWashPush = "last_wash_push"
         case lastEvent = "last_event"
         case revealedHands = "revealed_hands"
     }
@@ -1678,6 +1715,7 @@ public struct RollingGreenSeatState: Codable, Equatable, Sendable {
         discardTop = try c.decodeIfPresent(WireCard.self, forKey: .discardTop)
         lastRoundSummary = try c.decodeIfPresent(RollingGreenRoundSummaryWire.self, forKey: .lastRoundSummary)
         roundHistory = try c.decodeIfPresent([RollingGreenRoundSummaryWire].self, forKey: .roundHistory) ?? (lastRoundSummary.map { [$0] } ?? [])
+        lastWashPush = try c.decodeIfPresent(RollingGreenWashPushResidueWire.self, forKey: .lastWashPush)
         lastEvent = try c.decode(String.self, forKey: .lastEvent)
         revealedHands = try c.decodeIfPresent([String: [WireCard]].self, forKey: .revealedHands)
         legal = .empty
@@ -1913,10 +1951,25 @@ public struct NertsLegalActions: Equatable, Sendable {
     }
 }
 
+public struct NertsLastFoundationPlayWire: Codable, Equatable, Sendable {
+    public let foundationIndex: Int
+    public let seatID: String
+    public let cardID: UInt32
+    public let seq: UInt64
+
+    public enum CodingKeys: String, CodingKey {
+        case seq
+        case foundationIndex = "foundation_index"
+        case seatID = "seat_id"
+        case cardID = "card_id"
+    }
+}
+
 public struct NertsSeatState: Codable, Equatable, Sendable {
     public let round: Int
     public let rules: NertsRulesWire
     public let foundations: [NertsFoundationPileWire]
+    public let lastFoundationPlay: NertsLastFoundationPlayWire?
     public let players: [NertsPlayerBoardWire]
     public let lastRoundSummary: NertsRoundSummaryWire?
     public let roundHistory: [NertsRoundSummaryWire]
@@ -1926,6 +1979,7 @@ public struct NertsSeatState: Codable, Equatable, Sendable {
 
     public enum CodingKeys: String, CodingKey {
         case round, rules, foundations, players, winners
+        case lastFoundationPlay = "last_foundation_play"
         case lastRoundSummary = "last_round_summary"
         case roundHistory = "round_history"
         case lastEvent = "last_event"
@@ -1936,6 +1990,7 @@ public struct NertsSeatState: Codable, Equatable, Sendable {
         round = try c.decode(Int.self, forKey: .round)
         rules = try c.decode(NertsRulesWire.self, forKey: .rules)
         foundations = try c.decode([NertsFoundationPileWire].self, forKey: .foundations)
+        lastFoundationPlay = try c.decodeIfPresent(NertsLastFoundationPlayWire.self, forKey: .lastFoundationPlay)
         players = try c.decode([NertsPlayerBoardWire].self, forKey: .players)
         lastRoundSummary = try c.decodeIfPresent(NertsRoundSummaryWire.self, forKey: .lastRoundSummary)
         roundHistory = try c.decodeIfPresent([NertsRoundSummaryWire].self, forKey: .roundHistory) ?? (lastRoundSummary.map { [$0] } ?? [])
@@ -2005,6 +2060,25 @@ public struct CribbagePegPlayRecordWire: Codable, Equatable, Sendable {
         case runningCount = "running_count"
         case pointsScored = "points_scored"
     }
+}
+
+public struct CribbageLastPeggingSequenceWire: Codable, Equatable, Sendable {
+    public let plays: [CribbagePegPlayCardWire]
+    public let count: Int
+    public let winnerSeat: String
+    public let points: Int
+    public let reasons: [String]
+
+    public enum CodingKeys: String, CodingKey {
+        case plays, count, points, reasons
+        case winnerSeat = "winner_seat"
+    }
+}
+
+public struct CribbageHisHeelsEventWire: Codable, Equatable, Sendable {
+    public let dealer: String
+    public let starter: WireCard
+    public let points: Int
 }
 
 public struct CribbageScoreItemWire: Codable, Equatable, Sendable {
@@ -2126,6 +2200,8 @@ public struct CribbageSeatState: Codable, Equatable, Sendable {
     public let runningCount: Int
     public let peggingPile: [CribbagePegPlayCardWire]
     public let peggingLog: [CribbagePegPlayRecordWire]
+    public let lastPeggingSequence: CribbageLastPeggingSequenceWire?
+    public let hisHeelsEvent: CribbageHisHeelsEventWire?
     public let currentShow: CribbageCurrentShowWire?
     public let scoredShows: [CribbageScoredShowWire]
     public let recentPegEvents: [CribbagePegEventWire]
@@ -2144,6 +2220,8 @@ public struct CribbageSeatState: Codable, Equatable, Sendable {
         case runningCount = "running_count"
         case peggingPile = "pegging_pile"
         case peggingLog = "pegging_log"
+        case lastPeggingSequence = "last_pegging_sequence"
+        case hisHeelsEvent = "his_heels_event"
         case currentShow = "current_show"
         case scoredShows = "scored_shows"
         case recentPegEvents = "recent_peg_events"
@@ -2168,6 +2246,8 @@ public struct CribbageSeatState: Codable, Equatable, Sendable {
         runningCount = try c.decode(Int.self, forKey: .runningCount)
         peggingPile = try c.decode([CribbagePegPlayCardWire].self, forKey: .peggingPile)
         peggingLog = try c.decode([CribbagePegPlayRecordWire].self, forKey: .peggingLog)
+        lastPeggingSequence = try c.decodeIfPresent(CribbageLastPeggingSequenceWire.self, forKey: .lastPeggingSequence)
+        hisHeelsEvent = try c.decodeIfPresent(CribbageHisHeelsEventWire.self, forKey: .hisHeelsEvent)
         currentShow = try c.decodeIfPresent(CribbageCurrentShowWire.self, forKey: .currentShow)
         scoredShows = try c.decode([CribbageScoredShowWire].self, forKey: .scoredShows)
         recentPegEvents = try c.decode([CribbagePegEventWire].self, forKey: .recentPegEvents)

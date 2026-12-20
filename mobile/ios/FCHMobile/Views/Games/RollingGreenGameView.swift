@@ -175,13 +175,11 @@ struct RollingGreenGameView: View {
                     let radius = min(cSize.width, cSize.height) * 0.44
                     let cardW: CGFloat = profile.isCompact ? 26 : 36
                     let cardH: CGFloat = cardW * 1.404
-                    let styles: [DeckBackStyle] = [.burgundy, .midnight, .pine, .ochre]
-
-                    for (idx, item) in state.circle.prefix(120).enumerated() {
+                    for item in state.circle.prefix(120) {
                         let px = center.x + CGFloat(item.x / max(0.01, state.arenaRadius)) * radius
                         let py = center.y + CGFloat(item.y / max(0.01, state.arenaRadius)) * radius
                         let rect = CGRect(x: -cardW / 2, y: -cardH / 2, width: cardW, height: cardH)
-                        let backColor = HousePalette.deckBackColor(for: styles[idx % styles.count])
+                        let backColor = HousePalette.deckBackColor(forIndex: Int(item.deckIndex))
 
                         ctx.drawLayer { layer in
                             layer.translateBy(x: px, y: py)

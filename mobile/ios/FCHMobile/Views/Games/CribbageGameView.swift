@@ -57,22 +57,43 @@ struct CribbageGameView: View {
         }
     }
 
+    static func trackPegColor(for index: Int) -> Color {
+        switch index {
+        case 0:
+            return HousePalette.alertCoral
+        case 1:
+            return HousePalette.selectedChipBg
+        case 2:
+            return Color(red: 96.0 / 255.0, green: 165.0 / 255.0, blue: 250.0 / 255.0)
+        default:
+            return HousePalette.liveEmerald
+        }
+    }
+
     private func pegDotColor(for seat: String) -> Color {
         if let idx = state.tracks.firstIndex(where: { $0.members.contains(seat) }) {
-            return idx == 0 ? HousePalette.alertCoral : HousePalette.selectedChipBg
+            return Self.trackPegColor(for: idx)
         }
         return seat == seatID ? HousePalette.alertCoral : HousePalette.selectedChipBg
+    }
+
+    private var showResetKey: String {
+        "\(state.handNumber)|\(snapshot.phase)|\(state.currentShow?.owner ?? "")|\(state.currentShow?.isCrib ?? false)"
     }
 
     var body: some View {
         GeometryReader { geo in
             let profile = TableLayoutProfile(size: geo.size)
             ZStack {
-                switch snapshot.phase {
-                case "hand_summary", "game_over":
+                if snapshot.finished {
                     summaryPhase(profile: profile)
-                default:
-                    activeCribbageTable(size: geo.size, profile: profile)
+                } else {
+                    switch snapshot.phase {
+                    case "hand_summary", "game_over", "finished":
+                        summaryPhase(profile: profile)
+                    default:
+                        activeCribbageTable(size: geo.size, profile: profile)
+                    }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -99,7 +120,7 @@ struct CribbageGameView: View {
             selectedDiscardIDs.removeAll()
             inspectedCardID = nil
         }
-        .onChange(of: state.currentShow?.owner) { _, _ in
+        .onChange(of: showResetKey) { _, _ in
             claimedPoints = 0
         }
     }
@@ -295,6 +316,17 @@ struct CribbageGameView: View {
             Text(state.starter != nil ? "Starter" : "Deck (\(state.deckCount))")
                 .font(.system(size: profile.isCompact ? 11 : 12.5, weight: .bold))
                 .foregroundStyle(HousePalette.textPrimary.opacity(0.92))
+
+            if let heels = state.hisHeelsEvent {
+                let dealerName = TableSeatFormatting.displayName(heels.dealer, selfSeatID: seatID)
+                Text("His Heels +\(heels.points) · \(dealerName)")
+                    .font(.system(size: profile.isCompact ? 9.5 : 10.5, weight: .bold))
+                    .foregroundStyle(HousePalette.selectedChipInk)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2.5)
+                    .background(HousePalette.parchmentChip, in: Capsule())
+                    .lineLimit(1)
+            }
         }
     }
 
@@ -324,10 +356,14 @@ struct CribbageGameView: View {
         let rowSpacing: CGFloat = profile.isCompact ? 10 : 22
         let stockFootprint: CGFloat = profile.isCompact ? 63 : 79
         let dialWidth: CGFloat = profile.isCompact ? 56 : 70
+        let residue = state.peggingPile.isEmpty ? state.lastPeggingSequence : nil
+        let visiblePlays: [CribbagePegPlayCardWire] = !state.peggingPile.isEmpty
+            ? state.peggingPile
+            : (residue?.plays ?? [])
         let availableWidth = max(cardW + 44, tableWidth - (hPadding * 2) - (rowSpacing * 2) - stockFootprint - dialWidth)
         let overlapStep: CGFloat = {
-            if profile.isCompact && state.peggingPile.count >= 6 {
-                let adaptive = (availableWidth - cardW) / CGFloat(max(1, state.peggingPile.count - 1))
+            if profile.isCompact && visiblePlays.count >= 6 {
+                let adaptive = (availableWidth - cardW) / CGFloat(max(1, visiblePlays.count - 1))
                 return min(baseOverlapStep, max(22, adaptive))
             }
             return baseOverlapStep
@@ -337,14 +373,9 @@ struct CribbageGameView: View {
             HStack(alignment: .center, spacing: rowSpacing) {
                 stockDeckWithStarter(profile: profile)
 
-                // Owner-offset played cards stream
+                // Owner-offset played cards stream (holds connected last-sequence residue after 31 / Go until next lead)
                 ZStack(alignment: .leading) {
-                    if state.peggingPile.isEmpty {
-                        Text("Lead any card")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(HousePalette.textMuted.opacity(0.75))
-                            .frame(minWidth: profile.isCompact ? 110 : 180)
-                    } else {
+                    if !state.peggingPile.isEmpty {
                         let count = state.peggingPile.count
                         let streamW = cardW + CGFloat(max(0, count - 1)) * overlapStep
                         ZStack(alignment: .leading) {
@@ -362,6 +393,42 @@ struct CribbageGameView: View {
                             }
                         }
                         .frame(width: streamW, height: cardW * 1.404 + 26, alignment: .leading)
+                    } else if let residue, !residue.plays.isEmpty {
+                        let count = residue.plays.count
+                        let streamW = cardW + CGFloat(max(0, count - 1)) * overlapStep
+                        let who = TableSeatFormatting.displayName(residue.winnerSeat, selfSeatID: seatID)
+                        let detail = residue.reasons.isEmpty
+                            ? "Count \(residue.count)"
+                            : residue.reasons.joined(separator: " · ")
+                        VStack(spacing: 4) {
+                            ZStack(alignment: .leading) {
+                                ForEach(Array(residue.plays.enumerated()), id: \.element.id) { idx, item in
+                                    let isMine = item.seat == seatID
+                                    PlayingCardView(
+                                        card: item.card.toPitchCard(),
+                                        prefs: prefs,
+                                        size: .table,
+                                        explicitWidth: cardW,
+                                        directionalShadowX: -4
+                                    )
+                                    .offset(x: CGFloat(idx) * overlapStep, y: isMine ? 10 : -10)
+                                    .zIndex(Double(idx))
+                                }
+                            }
+                            .frame(width: streamW, height: cardW * 1.404 + 26, alignment: .leading)
+                            .opacity(0.86)
+
+                            Text("\(who) · \(detail)")
+                                .font(.system(size: profile.isCompact ? 10.5 : 11.5, weight: .semibold))
+                                .foregroundStyle(HousePalette.textSecondary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                        }
+                    } else {
+                        Text("Lead any card")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(HousePalette.textMuted.opacity(0.75))
+                            .frame(minWidth: profile.isCompact ? 110 : 180)
                     }
                 }
 
@@ -405,6 +472,19 @@ struct CribbageGameView: View {
         profile: TableLayoutProfile
     ) -> some View {
         let slices = profile.isCompact ? 7 : 11
+        let expectedDeckCount: Int = {
+            if actionName == "cut_starter" {
+                let dealt = state.seats.count * (state.seats.count == 2 ? 6 : 5) + (state.seats.count == 3 ? 1 : 0)
+                return max(1, 52 - dealt)
+            }
+            return 52
+        }()
+        let maxDeckCount = max(1, state.deckCount > 0 ? min(state.deckCount, expectedDeckCount) : expectedDeckCount)
+        let maxCutIndex = max(0, maxDeckCount - 1)
+        let shownCuts = actionName == "cut_for_dealer"
+            ? (!state.currentCuts.isEmpty ? state.currentCuts : state.lastCutResult)
+            : []
+
         return VStack(spacing: 10) {
             VStack(spacing: 2) {
                 Text(title)
@@ -415,9 +495,30 @@ struct CribbageGameView: View {
                     .foregroundStyle(HousePalette.textSecondary)
             }
 
+            if !shownCuts.isEmpty {
+                HStack(spacing: profile.isCompact ? 10 : 16) {
+                    ForEach(Array(shownCuts.enumerated()), id: \.offset) { _, cut in
+                        VStack(spacing: 3) {
+                            PlayingCardView(
+                                card: cut.card.toPitchCard(),
+                                prefs: prefs,
+                                size: .table,
+                                explicitWidth: profile.isCompact ? 42 : 52
+                            )
+                            Text(TableSeatFormatting.displayName(cut.seat, selfSeatID: seatID))
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(HousePalette.textSecondary)
+                        }
+                    }
+                }
+            }
+
             HStack(spacing: profile.isCompact ? -26 : -24) {
                 ForEach(0..<slices, id: \.self) { i in
-                    let idx = (i + 1) * 4
+                    let rawIdx = maxCutIndex == 0
+                        ? 0
+                        : Int(round(Double(i + 1) * Double(maxCutIndex) / Double(slices + 1)))
+                    let idx = min(maxCutIndex, max(0, rawIdx))
                     Button {
                         HouseHaptics.medium()
                         onAction(["action": .string(actionName), "index": .from(idx)])
@@ -563,6 +664,48 @@ struct CribbageGameView: View {
 
             ScrollView(showsIndicators: false) {
                 VStack(spacing: profile.isCompact ? 12 : (profile.isLandscape ? 10 : 14)) {
+                    if snapshot.finished || state.winnerTeam != nil {
+                        let winTrack = state.tracks.first(where: { $0.teamID == state.winnerTeam })
+                        let winnerNames: String = {
+                            guard let members = winTrack?.members, !members.isEmpty else {
+                                return state.winnerTeam ?? "Game Over"
+                            }
+                            return members
+                                .map { TableSeatFormatting.displayName($0, selfSeatID: seatID) }
+                                .joined(separator: " & ")
+                        }()
+                        let losingTracks = state.tracks.filter { $0.teamID != state.winnerTeam }
+                        let skunkText: String? = {
+                            if losingTracks.contains(where: { $0.skunkStatus == "double_skunk" }) {
+                                return "Double Skunk"
+                            }
+                            if losingTracks.contains(where: { $0.skunkStatus == "skunk" }) {
+                                return "Skunk"
+                            }
+                            return nil
+                        }()
+
+                        VStack(spacing: 4) {
+                            Text("\(winnerNames) Won")
+                                .font(.system(size: profile.isCompact ? 20 : 24, weight: .bold, design: .serif))
+                                .foregroundStyle(HousePalette.textPrimary)
+
+                            HStack(spacing: 8) {
+                                Text("Reached \(state.rules.targetScore)")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(HousePalette.textSecondary)
+                                if let skunkText {
+                                    Text(skunkText)
+                                        .font(.caption.weight(.heavy))
+                                        .foregroundStyle(Color.white)
+                                        .padding(.horizontal, 9)
+                                        .padding(.vertical, 3)
+                                        .background(HousePalette.alertCoral, in: Capsule())
+                                }
+                            }
+                        }
+                    }
+
                     tappableWalnutBoard(compact: profile.isCompact)
 
                     // Bare-felt Cribbage hand show — cards rest directly on the green baize (no paper box or rules!)
@@ -618,7 +761,7 @@ struct CribbageGameView: View {
                     }
                     .padding(.horizontal, 4)
 
-                    if state.legal.canNextHand {
+                    if state.legal.canNextHand && !snapshot.finished {
                         Button {
                             HouseHaptics.medium()
                             onAction(["action": "next_hand"])
@@ -628,18 +771,16 @@ struct CribbageGameView: View {
                         }
                         .buttonStyle(IvoryCommitButtonStyle(compact: false))
                     } else if snapshot.finished || state.winnerTeam != nil {
-                        Button {
-                            HouseHaptics.medium()
-                            if let restart = menuExtras?.onStartNewGame {
+                        if let restart = menuExtras?.onStartNewGame {
+                            Button {
+                                HouseHaptics.medium()
                                 restart()
-                            } else {
-                                onAction(["action": "next_hand"])
+                            } label: {
+                                Text("Play Again")
+                                    .frame(maxWidth: profile.isCompact ? .infinity : 260)
                             }
-                        } label: {
-                            Text("Play Again")
-                                .frame(maxWidth: profile.isCompact ? .infinity : 260)
+                            .buttonStyle(IvoryCommitButtonStyle(compact: false))
                         }
-                        .buttonStyle(IvoryCommitButtonStyle(compact: false))
                     }
                 }
                 .frame(maxWidth: 560)
@@ -734,18 +875,26 @@ struct WalnutCribbageBoardView: View {
 
                 GeometryReader { hdrGeo in
                     let w = hdrGeo.size.width
+                    let isShortBoard = boardMax <= 65
+                    let skunkMarkVal = isShortBoard ? 30 : 90
                     let marks: [(Int, String, Color, CGFloat)] = {
                         var list: [(Int, String, Color, CGFloat)] = [
                             (0, "START", HousePalette.parchmentChip.opacity(0.90), startBoxWidth),
                         ]
-                        if boardMax > 45 {
-                            list.append((30, "30", HousePalette.parchmentChip.opacity(0.92), streetBoundaryX(afterStreet: min(streetCount, 6), laneWidth: w)))
-                        }
-                        if boardMax > 75 {
-                            list.append((60, "60", HousePalette.parchmentChip.opacity(0.92), streetBoundaryX(afterStreet: min(streetCount, 12), laneWidth: w)))
-                        }
-                        if boardMax > 105 {
-                            list.append((90, compact ? "90 · S" : "90 · Skunk", Color(red: 1.0, green: 122.0 / 255.0, blue: 114.0 / 255.0), streetBoundaryX(afterStreet: min(streetCount, 18), laneWidth: w)))
+                        if isShortBoard {
+                            list.append((15, "15", HousePalette.parchmentChip.opacity(0.92), streetBoundaryX(afterStreet: min(streetCount, 3), laneWidth: w)))
+                            list.append((30, compact ? "30 · S" : "30 · Skunk", Color(red: 1.0, green: 122.0 / 255.0, blue: 114.0 / 255.0), streetBoundaryX(afterStreet: min(streetCount, 6), laneWidth: w)))
+                            list.append((45, "45", HousePalette.parchmentChip.opacity(0.92), streetBoundaryX(afterStreet: min(streetCount, 9), laneWidth: w)))
+                        } else {
+                            if boardMax > 45 {
+                                list.append((30, "30", HousePalette.parchmentChip.opacity(0.92), streetBoundaryX(afterStreet: min(streetCount, 6), laneWidth: w)))
+                            }
+                            if boardMax > 75 {
+                                list.append((60, "60", HousePalette.parchmentChip.opacity(0.92), streetBoundaryX(afterStreet: min(streetCount, 12), laneWidth: w)))
+                            }
+                            if boardMax > 105 {
+                                list.append((90, compact ? "90 · S" : "90 · Skunk", Color(red: 1.0, green: 122.0 / 255.0, blue: 114.0 / 255.0), streetBoundaryX(afterStreet: min(streetCount, 18), laneWidth: w)))
+                            }
                         }
                         list.append((boardMax, "\(boardMax)", HousePalette.parchmentChip, hasGameHole ? gameHoleX(laneWidth: w) : streetBoundaryX(afterStreet: streetCount, laneWidth: w)))
                         return list
@@ -753,7 +902,7 @@ struct WalnutCribbageBoardView: View {
                     ZStack {
                         ForEach(marks, id: \.0) { val, text, color, rawX in
                             Text(text)
-                                .font(.system(size: compact ? 9.5 : 11, weight: val >= 90 ? .black : .bold).monospacedDigit())
+                                .font(.system(size: compact ? 9.5 : 11, weight: val == skunkMarkVal ? .black : .bold).monospacedDigit())
                                 .foregroundStyle(color)
                                 .fixedSize()
                                 .position(x: min(w - 10, max(16, rawX)), y: 7)
@@ -765,10 +914,10 @@ struct WalnutCribbageBoardView: View {
                 Color.clear.frame(width: scoreColWidth, height: 14)
             }
 
-            // Walnut peg lanes with Start Box + 24 genuine 5-hole streets (120 pinholes + 121 game hole) + 2-peg positions!
+            // Walnut peg lanes with Start Box + 5-hole streets + 2-peg positions (distinct peg color per track!)
             VStack(spacing: compact ? 6 : 8) {
                 ForEach(Array(tracks.enumerated()), id: \.element.id) { idx, track in
-                    let pegColor: Color = idx == 0 ? HousePalette.alertCoral : HousePalette.selectedChipBg
+                    let pegColor: Color = CribbageGameView.trackPegColor(for: idx)
                     HStack(spacing: compact ? 6 : 8) {
                         Text(track.members.joined(separator: "/"))
                             .font(.system(size: compact ? 11 : 12.5, weight: .bold))
@@ -827,11 +976,12 @@ struct WalnutCribbageBoardView: View {
                                         lineWidth: 1.4
                                     )
 
-                                    // 5-hole street dividers at 5, 10, ..., 120
+                                    // 5-hole street dividers at 5, 10, ..., 120 (major ticks at 15s on 61-hole board, 30s on 121-hole)
+                                    let majorStep = boardMax <= 65 ? 15 : 30
                                     for g in 1...streetCount {
                                         let holeVal = g * 5
                                         let x = streetBoundaryX(afterStreet: g, laneWidth: size.width)
-                                        let isMajor = holeVal % 30 == 0
+                                        let isMajor = holeVal % majorStep == 0
                                         var tick = Path()
                                         let halfH: CGFloat = isMajor ? 6.5 : (compact ? 3.8 : 4.6)
                                         tick.move(to: CGPoint(x: x, y: midY - halfH))
