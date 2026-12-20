@@ -64,6 +64,10 @@ struct RollingGreenGameView: View {
         .onChange(of: snapshot.phase) { _, _ in
             selectedCardIDs.removeAll()
         }
+        .onChange(of: state.yourHand.map(\.id)) { _, ids in
+            selectedCardIDs.formIntersection(ids)
+            showEndRoundConfirm = false
+        }
         .confirmationDialog("End This Round?", isPresented: $showEndRoundConfirm, titleVisibility: .visible) {
             Button("Score & End Round", role: .destructive) {
                 onAction(["action": "end_round"])
@@ -246,7 +250,7 @@ struct RollingGreenGameView: View {
     private func playPhase(size: CGSize, profile: TableLayoutProfile) -> some View {
         let fanBudgetWidth: CGFloat = profile.isCompact
             ? size.width - 10
-            : max(380, size.width - (profile.isLandscape ? 290 : 230))
+            : max(200, size.width - 380)
 
         return VStack(spacing: 0) {
             opponentStrip(profile: profile, showTurnBeacon: usesTurnBeacon)
@@ -314,16 +318,10 @@ struct RollingGreenGameView: View {
                         }
                     }
 
-                    // Discard Pile (Tap to draw top OR discard selected card)
                     Button {
-                        if state.legal.discard, selectedCardIDs.count == 1, let chosen = selectedCardIDs.first {
-                            HouseHaptics.medium()
-                            onAction(["action": "discard", "card_id": .from(chosen)])
-                            selectedCardIDs.removeAll()
-                        } else if state.legal.drawFromDiscard {
-                            HouseHaptics.medium()
-                            onAction(["action": "draw_from_discard"])
-                        }
+                        guard state.legal.drawFromDiscard else { return }
+                        HouseHaptics.medium()
+                        onAction(["action": "draw_from_discard"])
                     } label: {
                         VStack(spacing: 4) {
                             if let top = state.discardTop {
@@ -343,12 +341,13 @@ struct RollingGreenGameView: View {
                                             .foregroundStyle(HousePalette.textMuted)
                                     )
                             }
-                            Text("Discard (\(state.discardCount))")
+                            Text(state.legal.drawFromDiscard ? "Draw discard" : "Discard (\(state.discardCount))")
                                 .font(.system(size: 10, weight: .semibold).monospacedDigit())
                                 .foregroundStyle(HousePalette.textSecondary)
                         }
                     }
                     .buttonStyle(.plain)
+                    .disabled(!state.legal.drawFromDiscard)
                 }
 
                 // Active Melds Strip (if any melds are on the felt)
@@ -461,6 +460,7 @@ struct RollingGreenGameView: View {
     @ViewBuilder
     private func playActionButtons(profile: TableLayoutProfile) -> some View {
         let count = selectedCardIDs.count
+        let selected = state.yourHand.first { selectedCardIDs.contains($0.id) }
         HStack(spacing: 8) {
             if state.legal.drawFromCircle && count == 0 {
                 Button("Draw Card") {
@@ -470,10 +470,10 @@ struct RollingGreenGameView: View {
                 .buttonStyle(IvoryCommitButtonStyle(compact: profile.isCompact))
             }
 
-            if state.legal.playToCenter && count == 1, let chosen = selectedCardIDs.first {
-                Button("Play to Center") {
+            if state.legal.playToCenter && count == 1, let selected {
+                Button("Center \(selected.shortLabel)") {
                     HouseHaptics.medium()
-                    onAction(["action": "play_to_center", "card_id": .from(chosen)])
+                    onAction(["action": "play_to_center", "card_id": .from(selected.id)])
                     selectedCardIDs.removeAll()
                 }
                 .buttonStyle(IvoryCommitButtonStyle(compact: profile.isCompact))
@@ -493,10 +493,10 @@ struct RollingGreenGameView: View {
                 .buttonStyle(IvoryCommitButtonStyle(compact: profile.isCompact))
             }
 
-            if state.legal.discard && count == 1, let chosen = selectedCardIDs.first {
-                Button("Discard") {
+            if state.legal.discard && count == 1, let selected {
+                Button("Discard \(selected.shortLabel)") {
                     HouseHaptics.medium()
-                    onAction(["action": "discard", "card_id": .from(chosen)])
+                    onAction(["action": "discard", "card_id": .from(selected.id)])
                     selectedCardIDs.removeAll()
                 }
                 .buttonStyle(FeltRaisedButtonStyle())

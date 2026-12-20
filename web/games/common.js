@@ -461,6 +461,49 @@ export function renderCardEl(
   return node;
 }
 
+export function cardName(card) {
+  const p = cardParts(card);
+  return p.isJoker ? (p.isHighJoker ? 'High Joker' : 'Low Joker') : p.label + p.suit;
+}
+
+// A card always toggles a local choice, even when the turn passes to this seat.
+const raisedCards = new WeakMap();
+
+export function cardChoice(root, view, ctx, cards, playableIds) {
+  const st = view.state;
+  const key = JSON.stringify([view.kind, view.seat, view.phase, st.hand_number ?? st.deal_number]);
+  const previous = ctx.newGame ? null : raisedCards.get(root);
+  const id = previous?.key === key && previous.version <= view.version ? previous.id : null;
+  const selected = cards.find(c => c.id === id);
+  const choice = { key, version: view.version, id: selected?.id ?? null };
+  raisedCards.set(root, choice);
+
+  let button = null;
+  if (playableIds.size) {
+    const ready = selected && playableIds.has(selected.id);
+    button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'btn primary fch-play-card';
+    button.disabled = !ready;
+    button.textContent = ready ? `Play ${cardName(selected)}` : 'Play';
+    button.onclick = () => {
+      if (!ready || button.disabled || raisedCards.get(root) !== choice || !root.contains(button)) return;
+      button.disabled = true;
+      choice.id = null;
+      ctx.sendAction({ action: 'play_card', card_id: selected.id });
+    };
+  }
+  return {
+    button,
+    selectedIds: new Set(selected ? [selected.id] : []),
+    onCardClick(card) {
+      if (raisedCards.get(root) !== choice) return;
+      choice.id = card.id === choice.id ? null : card.id;
+      ctx.rerender();
+    },
+  };
+}
+
 // MARK: - Physical Curved Overlapping Held Hand Fan (`.fch-fan`)
 
 export function renderHeldFan(
@@ -488,24 +531,28 @@ export function renderHeldFan(
   if (isLeft) cls += ' left-handed';
   fan.className = cls;
 
-  const displayItems = isLeft ? [...orderedItems].reverse() : orderedItems;
-  const maxTilt = count >= 10 ? 8.5 : (count >= 7 ? 7.0 : 5.2);
-  const archDrop = count <= 3 ? 3 : 11;
+  const maxTilt = count <= 4 ? 2.5 : 6;
+  const archDrop = count <= 4 ? 1 : 8;
+  fan.style.setProperty('--full-intervals', Math.max(1, count - 1));
+  fan.style.setProperty('--half-intervals', Math.max(1, Math.ceil(count / 2) - 1));
+  const gaps = orderedItems.reduce((n, item) => n + (item.gapBefore === 'trump' ? 2 : item.gapBefore === 'suit' ? 1 : 0), 0);
+  fan.style.setProperty('--gaps', gaps);
+  if (count <= 4) fan.classList.add('short-hand');
 
-  displayItems.forEach((item, idx) => {
+  orderedItems.forEach((item, idx) => {
     const card = item.card || item;
     const t = count > 1 ? (idx / (count - 1)) * 2 - 1 : 0;
     const isSel = selectedIds?.has?.(card.id) || false;
     const isDisc = markedDiscardIds?.has?.(card.id) || false;
     const isPlay = playableIds ? playableIds.has(card.id) : Boolean(onCardClick);
     const isDim = dimNonPlayable && (!playableIds || !isPlay);
-    const angle = isSel ? 0 : (t * maxTilt);
-    const yDrop = isSel ? 0 : (t * t * archDrop);
+    const angle = (isLeft ? -t : t) * maxTilt;
+    const yDrop = t * t * archDrop;
 
     const slot = document.createElement('div');
     slot.className = 'fch-fan-slot';
     if (idx > 0) {
-      const gapKey = isLeft ? (displayItems[idx - 1]?.gapBefore || 'none') : (item.gapBefore || 'none');
+      const gapKey = item.gapBefore;
       if (gapKey === 'trump') slot.classList.add('gap-trump');
       else if (gapKey === 'suit') slot.classList.add('gap-suit');
     }
@@ -513,7 +560,7 @@ export function renderHeldFan(
     if (isDisc) slot.classList.add('is-discard');
     slot.style.setProperty('--fan-angle', `${angle.toFixed(2)}deg`);
     slot.style.setProperty('--fan-drop', `${yDrop.toFixed(1)}px`);
-    slot.style.zIndex = String(isSel ? count + 20 : (isLeft ? count - idx : idx + 1));
+    slot.style.zIndex = String(idx + 1);
 
     const el = renderCardEl(card, {
       displayMode: 'fanSide',
@@ -526,6 +573,8 @@ export function renderHeldFan(
       dimmed: isDim,
       onClick: onCardClick ? () => onCardClick(card) : null,
     });
+    if (onCardClick) el.setAttribute('aria-pressed', String(isSel || isDisc));
+    if (isDisc) el.setAttribute('aria-label', el.getAttribute('aria-label') + ', marked for discard');
     slot.append(el);
     fan.append(slot);
   });
@@ -540,6 +589,7 @@ export function renderBridgeDummyColumns(
   {
     playableIds = null,
     isDeclarerTurn = false,
+    selectedIds = null,
     onCardClick = null,
   } = {},
 ) {
@@ -563,9 +613,11 @@ export function renderBridgeDummyColumns(
       const el = renderCardEl(card, {
         displayMode: 'cascadeTop',
         playable: canPlay,
+        selected: canPlay && selectedIds?.has(card.id),
         dimmed,
         onClick: canPlay && onCardClick ? () => onCardClick(card) : null,
       });
+      if (canPlay) el.setAttribute('aria-pressed', String(selectedIds?.has(card.id) ?? false));
       el.style.setProperty('--stack-idx', String(idx));
       stack.append(el);
     });
@@ -786,6 +838,8 @@ export function renderParlorTable({
 
   const table = document.createElement('div');
   table.className = 'fch-parlor-table' + (extraClass ? ` ${extraClass}` : '');
+
+  table.style.setProperty('--chairs', Math.max(1, Math.min(4, opponents.length)));
 
   if (topSeats.length) {
     const topRow = document.createElement('div');

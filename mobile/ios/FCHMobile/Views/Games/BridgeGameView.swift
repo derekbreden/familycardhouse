@@ -83,10 +83,8 @@ struct BridgeGameView: View {
 
     /// Which physical chair is currently holding the ONE `#F4B942` Turn Beacon.
     private var activeBeaconSeat: String? {
-        if snapshot.phase == "play" {
-            return state.legal.playFromSeat ?? state.turnHandSeat ?? snapshot.activeSeats.first
-        }
-        return snapshot.activeSeats.first
+        if snapshot.phase == "play" { return state.controllingSeat }
+        return snapshot.activeSeats.count == 1 ? snapshot.activeSeats.first : nil
     }
 
     private var isMySelfTurn: Bool {
@@ -111,7 +109,7 @@ struct BridgeGameView: View {
     private var myTurnLabel: String {
         switch snapshot.phase {
         case "auction": return "YOUR BID"
-        case "play": return "YOUR TURN"
+        case "play": return isControllingDummyNow ? "PLAY DUMMY" : "YOUR TURN"
         default: return "YOUR TURN"
         }
     }
@@ -166,6 +164,9 @@ struct BridgeGameView: View {
                 }
             }
         }
+        .onChange(of: state.dealNumber) { _, _ in inspectedCardID = nil }
+        .onChange(of: snapshot.phase) { _, _ in inspectedCardID = nil }
+        .onChange(of: isControllingDummyNow) { _, _ in inspectedCardID = nil }
         .onChange(of: minLegalLevel) { _, newMin in
             if selectedLevel < newMin {
                 selectedLevel = newMin
@@ -254,7 +255,7 @@ struct BridgeGameView: View {
     private func activeBridgeTable(size: CGSize, profile: TableLayoutProfile) -> some View {
         let fanBudgetWidth: CGFloat = profile.isCompact
             ? size.width - 6
-            : max(460, size.width - (profile.isLandscape ? 270 : 210))
+            : max(200, size.width - 380)
 
         return VStack(spacing: 0) {
             // Partner (North) across top + exposed 4-column Dummy if North is Dummy
@@ -274,8 +275,9 @@ struct BridgeGameView: View {
                         profile: profile,
                         playableIDs: Set(state.legal.playableCardIDs),
                         isDeclarerTurn: state.legal.playFromSeat == partnerSeat.seat,
+                        selectedID: inspectedCardID,
                         onCardTap: { card in
-                            onAction(["action": "play_card", "card_id": .from(card.id)])
+                            inspectedCardID = inspectedCardID == card.id ? nil : card.id
                         }
                     )
                 }
@@ -310,7 +312,15 @@ struct BridgeGameView: View {
                 turnLabel: myTurnLabel,
                 selfCallout: seatCallout(for: seatID),
                 utility: {
-                    vulnerabilityCompass(compact: profile.isCompact)
+                    let layout = profile.isCompact ? AnyLayout(HStackLayout(spacing: 10)) : AnyLayout(VStackLayout(spacing: 8))
+                    layout {
+                        vulnerabilityCompass(compact: profile.isCompact)
+                        if snapshot.phase == "play", isMySelfTurn, !state.legal.playableCardIDs.isEmpty {
+                            PlayCardButton(hand: isControllingDummyNow ? (state.dummyHand ?? []) : state.yourHand,
+                                           playableIDs: state.legal.playableCardIDs,
+                                           selection: $inspectedCardID, onAction: onAction)
+                        }
+                    }
                 },
                 fan: {
                     let canPlayOwn = snapshot.phase == "play" && state.legal.playFromSeat == seatID
@@ -322,13 +332,8 @@ struct BridgeGameView: View {
                         playableIDs: canPlayOwn ? Set(state.legal.playableCardIDs) : [],
                         selectedIDs: inspectedCardID.map { [$0] } ?? [],
                         dimNonPlayable: canPlayOwn || isControllingDummyNow,
-                        onCardTap: { card in
-                            if canPlayOwn && state.legal.playableCardIDs.contains(card.id) {
-                                inspectedCardID = nil
-                                onAction(["action": "play_card", "card_id": .from(card.id)])
-                            } else {
-                                inspectedCardID = (inspectedCardID == card.id) ? nil : card.id
-                            }
+                        onCardTap: isControllingDummyNow ? nil : { card in
+                            inspectedCardID = inspectedCardID == card.id ? nil : card.id
                         }
                     )
                 }
@@ -347,7 +352,7 @@ struct BridgeGameView: View {
         let isActive = activeBeaconSeat == pair.seat
         let isDummy = state.contract?.dummy == pair.seat && state.dummyExposed
         let turnLbl: String = {
-            if isDummy && state.controllingSeat == seatID { return "PLAY DUMMY" }
+            if state.dummyExposed, state.turnHandSeat == state.contract?.dummy { return "PLAYS DUMMY" }
             return activeTurnLabel
         }()
         let count = state.handCounts[pair.seat] ?? 0
@@ -412,8 +417,9 @@ struct BridgeGameView: View {
                         profile: profile,
                         playableIDs: Set(state.legal.playableCardIDs),
                         isDeclarerTurn: state.legal.playFromSeat == dummySeat,
+                        selectedID: inspectedCardID,
                         onCardTap: { card in
-                            onAction(["action": "play_card", "card_id": .from(card.id)])
+                            inspectedCardID = inspectedCardID == card.id ? nil : card.id
                         }
                     )
                 }

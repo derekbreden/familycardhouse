@@ -2,6 +2,7 @@ import {
   orderCribbageHand,
   renderCardEl,
   renderHeldFan,
+  cardChoice,
   renderParlorTable,
   renderPlayerDock,
   seatName,
@@ -13,7 +14,6 @@ import {
 } from './common.js';
 
 let selectedCribIds = new Set();
-let inspectedCardId = null;
 let claimedPoints = 0;
 let lastPhaseKey = '';
 
@@ -25,7 +25,7 @@ export function renderCribbage(root, view, ctx) {
   const st = view.state || {};
   const me = view.seat || mySeatId;
   const activeSeats = view.active_seats || [];
-  const myTurn = activeSeats.includes(me);
+  const myTurn = !view.finished && activeSeats.includes(me);
   const handRaw = st.my_hand || st.your_hand || st.hand || [];
   // Strict Ace-Low Ascending Order (`A=1, 2, 3, ..., 10, J, Q, K`)
   const orderedHand = orderCribbageHand(handRaw);
@@ -35,11 +35,10 @@ export function renderCribbage(root, view, ctx) {
   const orderedSeats = st.seats || seats.map((s) => s.id);
   const handCounts = st.hand_counts || {};
 
-  const phaseKey = `${st.hand_number || 0}:${view.phase}`;
-  if (phaseKey !== lastPhaseKey) {
+  const phaseKey = `${me}:${st.hand_number || 0}:${view.phase}`;
+  if (ctx.newGame || phaseKey !== lastPhaseKey) {
     lastPhaseKey = phaseKey;
     selectedCribIds.clear();
-    inspectedCardId = null;
   }
 
   const tracks = Array.isArray(st.tracks) && st.tracks.length
@@ -211,9 +210,7 @@ export function renderCribbage(root, view, ctx) {
     centerEl.append(well);
   } else if (view.phase === 'pegging') {
     const pegRow = document.createElement('div');
-    pegRow.className = 'fch-row';
-    pegRow.style.justifyContent = 'center';
-    pegRow.style.gap = '20px';
+    pegRow.className = 'fch-row crib-peg-row';
 
     // Starter physically ON TOP of Stock Deck!
     const stockSlot = document.createElement('div');
@@ -281,9 +278,7 @@ export function renderCribbage(root, view, ctx) {
 
       if (cur.cards?.length) {
         const row = document.createElement('div');
-        row.className = 'fch-row';
-        row.style.justifyContent = 'center';
-        row.style.gap = '8px';
+        row.className = 'fch-row crib-show-cards';
         for (const item of orderCribbageHand(cur.cards)) {
           row.append(renderCardEl(item.card, { compact: false }));
         }
@@ -406,9 +401,8 @@ export function renderCribbage(root, view, ctx) {
     seatProps: (seat) => {
       const isDealer = st.dealer === seat.id;
       const cribNote = isDealer && st.crib_count > 0 ? `Crib (${st.crib_count})` : '';
-      // During simultaneous discard_to_crib, keep opponent chairs quiet so ONLY your Self-Chair holds the Turn Beacon!
       return {
-        isTurn: view.phase !== 'discard_to_crib' && activeSeats.includes(seat.id),
+        isTurn: !view.finished && activeSeats.length === 1 && activeSeats.includes(seat.id),
         turnLabel,
         isDealer,
         pegDotColor: pegColorFor(seat.id),
@@ -426,26 +420,19 @@ export function renderCribbage(root, view, ctx) {
   const isPeg = view.phase === 'pegging' && myTurn;
   const playableSet = new Set(isDiscard ? handRaw.map((c) => c.id) : (legal.playable_card_ids || []));
 
+  const choice = cardChoice(root, view, ctx, handRaw, isPeg ? playableSet : new Set());
   const fanEl = orderedHand.length
     ? renderHeldFan(orderedHand, {
         prefs,
         playableIds: isDiscard || isPeg ? playableSet : null,
-        selectedIds: isDiscard ? selectedCribIds : (inspectedCardId ? new Set([inspectedCardId]) : null),
+        selectedIds: isDiscard ? selectedCribIds : choice.selectedIds,
         dimNonPlayable: isPeg,
-        onCardClick: (card) => {
-          if (isDiscard) {
-            const need = legal.required_discards || (orderedSeats.length === 2 ? 2 : 1);
-            if (selectedCribIds.has(card.id)) selectedCribIds.delete(card.id);
-            else if (selectedCribIds.size < need) selectedCribIds.add(card.id);
-            rerender();
-          } else if (isPeg && playableSet.has(card.id)) {
-            inspectedCardId = null;
-            sendAction({ action: 'play_card', card_id: card.id });
-          } else {
-            inspectedCardId = inspectedCardId === card.id ? null : card.id;
-            rerender();
-          }
-        },
+        onCardClick: isDiscard ? (card) => {
+          const need = legal.required_discards || (orderedSeats.length === 2 ? 2 : 1);
+          if (selectedCribIds.has(card.id)) selectedCribIds.delete(card.id);
+          else if (selectedCribIds.size < need) selectedCribIds.add(card.id);
+          rerender();
+        } : choice.onCardClick,
       })
     : null;
 
@@ -466,7 +453,7 @@ export function renderCribbage(root, view, ctx) {
     myName: seatName(seats, me),
     video,
     isTurn: myTurn,
-    turnLabel: view.phase === 'discard_to_crib' ? 'TO CRIB' : 'YOUR TURN',
+    turnLabel: view.phase === 'discard_to_crib' ? 'TO CRIB' : view.phase === 'show' ? 'COUNT' : 'YOUR TURN',
     isDealer: st.dealer === me,
     pegDotColor: pegColorFor(me),
     statText: `${scoreFor(me)} / ${target}`,
@@ -474,7 +461,7 @@ export function renderCribbage(root, view, ctx) {
     calloutKind: 'subtle',
     selfCompanionEl,
     fanEl,
-    utilityEl: null,
+    utilityEl: choice.button,
     prefs,
   }));
 }

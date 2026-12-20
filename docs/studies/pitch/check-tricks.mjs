@@ -1,5 +1,5 @@
 // Run on demand from a fresh, paused tricks.html tab. No app hooks or test server.
-import { recording } from "./deal42.mjs";
+import { deal42, recording } from "./deal42.mjs";
 import { renderPitch } from "../../../web/games/pitch.js";
 
 const check = (ok, problem) => {
@@ -62,8 +62,75 @@ export function compare() {
   return result;
 }
 
+// Check the ordinary hand first, before opening any replay or score views.
+async function returnToHand(bytes, handedness) {
+  const { game, play, exchange } = await deal42(bytes, true);
+  const table = document.createElement("section");
+  table.className = "game-root";
+  table.style.cssText = "position:fixed;inset:0;z-index:1000;background:#143d32";
+  document.body.append(table);
+  const one = (selector) => table.querySelector(selector);
+  const sent = [];
+  function draw(view = game.look("Grandpa")) {
+    renderPitch(table, view, {
+      seats: view.state.seats.map((id) => ({ id, name: id === "You" ? "Sam" : id })),
+      mySeatId: view.seat,
+      prefs: { handedness },
+      rerender: draw,
+      sendAction(action) {
+        sent.push(action);
+        game.move(action, "Grandpa");
+      },
+    });
+  }
+  const jack = () => one('[aria-label="J of Diamonds"]');
+  const confirm = () => one(".fch-play-card");
+  function checkHand() {
+    check(table.querySelectorAll(".fch-fan .rk").length === 2, "Missing held card");
+    for (const index of table.querySelectorAll(".fch-fan .rk, .fch-fan .sp")) {
+      const hit = document.elementFromPoint(...center(index));
+      check(hit?.closest("button") === index.closest("button"), "A corner is covered or off screen");
+    }
+  }
+  try {
+    draw(exchange);
+    const marks = table.querySelectorAll(".discard-x");
+    check(marks.length === 14, "Wrong discard count");
+    for (const mark of marks) {
+      const hit = document.elementFromPoint(...center(mark));
+      check(hit?.closest("button") === mark.closest("button"), "A discard mark is covered");
+    }
+    draw();
+    checkHand();
+    const eight = center(one('.fch-fan [aria-label="8 of Hearts"] .rk'));
+    jack().click();
+    draw();
+    checkHand();
+    check(!confirm() && one(".is-turn")?.dataset.seat === "You", "Sam is leading");
+    play();
+    draw();
+    checkHand();
+    check(document.elementFromPoint(...eight)?.closest("button")?.ariaLabel === "8 of Hearts", "Eight moved");
+    check(one(".is-turn")?.dataset.seat === "Grandpa", "Missing handoff");
+    const stale = confirm();
+    check(stale?.textContent === "Play J♦", "Wrong play offered");
+    jack().click();
+    stale.click();
+    check(sent.length === 0 && confirm().disabled, "Lowering a card played it");
+    jack().click();
+    const commit = confirm();
+    commit.click();
+    commit.click();
+    check(sent.length === 1 && sent[0].action === "play_card", "Duplicate or absent play");
+    check(game.look("Grandpa").state.your_hand[0].face.rank === "eight", "Played the wrong card");
+  } finally {
+    table.remove();
+  }
+}
+
 export async function interruptions() {
   const bytes = await (await fetch("./target/pitch_study.wasm")).arrayBuffer();
+  for (const side of ["right", "left"]) await returnToHand(bytes, side);
   const table = document.createElement("section");
   table.className = "game-root";
   document.body.append(table);
@@ -116,7 +183,13 @@ export async function interruptions() {
         source.click();
         const picked = one(".pt-picked");
         check(picked?.dataset.card === String(a.card.id) && picked.dataset.player === a.played_by, a.label);
-        check(one(".pt-book .pt-won").dataset.player === a.won_by, "Wrong winner for " + a.label);
+        const winner = one(".pt-book .pt-won");
+        check(winner.dataset.player === a.won_by, "Wrong winner for " + a.label);
+        const outlined = Array.from(table.querySelectorAll(".pt-book .pt-spot")).filter(
+          (spot) => getComputedStyle(spot.firstElementChild).outlineStyle !== "none",
+        );
+        check(outlined.length === 1 && outlined[0] === winner, "Two meanings for a winner outline");
+        check(picked.querySelector(".pt-credit").textContent.startsWith("+" + a.points + " pt"), "Missing point units");
         credits++;
         one("dialog").close();
         await delay(20);

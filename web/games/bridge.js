@@ -4,6 +4,7 @@ import {
   bridgeDummyColumns,
   renderCardEl,
   renderHeldFan,
+  cardChoice,
   renderBridgeDummyColumns,
   renderParlorTable,
   renderPlayerDock,
@@ -14,7 +15,6 @@ import {
 } from './common.js';
 
 let selectedLevel = 1;
-let inspectedCardId = null;
 
 const STRAINS = [
   ['clubs', '♣', false],
@@ -83,6 +83,7 @@ export function renderBridge(root, view, ctx) {
   const st = view.state || {};
   const me = view.seat || mySeatId;
   const activeSeats = view.active_seats || [];
+  if (ctx.newGame) selectedLevel = 1;
   const contractObj = st.contract || null;
   const trumpStrain = contractObj?.strain && contractObj.strain !== 'notrump' ? contractObj.strain : null;
   const orderedHand = orderBridgeHand(st.your_hand || st.hand || [], { trumpSuit: view.phase === 'play' ? trumpStrain : null });
@@ -93,8 +94,13 @@ export function renderBridge(root, view, ctx) {
   const tricksWon = st.tricks_won || {};
   const declarerSeat = contractObj?.declarer || st.declarer;
   const dummySeat = contractObj?.dummy || st.dummy_seat;
-  const turnHandSeat = (view.phase === 'play' && st.turn_hand_seat) ? st.turn_hand_seat : activeSeats[0];
-  const isMySelfTurn = turnHandSeat === me;
+  const actor = view.phase === 'play' ? st.controlling_seat : activeSeats.length === 1 ? activeSeats[0] : null;
+  const playAction = view.phase === 'play' && actor === me ? getAllowed(view, 'play_card') : null;
+  const fromDummy = st.dummy_exposed && st.turn_hand_seat === dummySeat;
+  const canPlayDummy = fromDummy && playAction?.from_seat === dummySeat;
+  const canPlayOwn = playAction?.from_seat === me;
+  const playableSet = new Set(playAction?.playable_card_ids);
+  const choice = cardChoice(root, view, ctx, canPlayDummy ? st.dummy_hand : (st.your_hand || st.hand || []), playableSet);
   const orderedSeats = st.seats || seats.map((s) => s.id);
   const handCounts = st.hand_counts || {};
 
@@ -166,7 +172,6 @@ export function renderBridge(root, view, ctx) {
     for (const c of cols) {
       const sid = st.compass_seats?.[c];
       const th = document.createElement('th');
-      if (sid && sid === turnHandSeat) th.className = 'is-turn';
       th.textContent = `${COMPASS_SHORT[c]} · ${seatName(seats, sid).split(' ')[0]}`;
       htr.append(th);
     }
@@ -259,15 +264,12 @@ export function renderBridge(root, view, ctx) {
     split.append(bidBox);
     centerEl.append(split);
   } else if (view.phase === 'play') {
-    const playAction = getAllowed(view, 'play_card');
-    const playableSet = new Set(playAction?.playable_card_ids || []);
-    const playFromSeat = playAction?.from_seat;
-
     if (dummyCols.length) {
       centerEl.append(renderBridgeDummyColumns(dummyCols, {
         playableIds: playableSet,
-        isDeclarerTurn: playFromSeat === dummySeat,
-        onCardClick: (card) => sendAction({ action: 'play_card', card_id: card.id }),
+        isDeclarerTurn: canPlayDummy,
+        selectedIds: choice.selectedIds,
+        onCardClick: choice.onCardClick,
       }));
     }
 
@@ -348,7 +350,7 @@ export function renderBridge(root, view, ctx) {
     video,
     centerEl,
     seatProps: (seat) => {
-      const isTurn = turnHandSeat === seat.id;
+      const isTurn = actor === seat.id;
       const isDummy = dummySeat === seat.id && st.dummy_exposed;
       const comp = seatCompass.get(seat.id) || '';
       let calloutText = '';
@@ -361,7 +363,7 @@ export function renderBridge(root, view, ctx) {
       }
       return {
         isTurn,
-        turnLabel: isDummy && st.controlling_seat === me ? 'PLAY DUMMY' : (view.phase === 'auction' ? 'BIDDING' : 'PLAYING'),
+        turnLabel: fromDummy ? 'PLAYS DUMMY' : (view.phase === 'auction' ? 'BIDDING' : 'PLAYING'),
         isDealer: st.dealer === seat.id,
         statText: isDummy ? `${comp} · Dummy` : comp,
         cardCount: isDummy ? null : (handCounts[seat.id] ?? 0),
@@ -372,43 +374,34 @@ export function renderBridge(root, view, ctx) {
   });
   root.append(table);
 
-  // Bottom Player Dock: Symmetric 4:3 Self-Chair + Single-Row 13-Card Void-Aware Fan + Vulnerability Compass
-  const playAction = getAllowed(view, 'play_card');
-  const canPlayOwn = view.phase === 'play' && playAction?.from_seat === me;
-  const isControllingDummyNow = view.phase === 'play' && playAction?.from_seat === dummySeat && dummySeat !== me;
-  const ownPlayableSet = new Set(canPlayOwn ? (playAction?.playable_card_ids || []) : []);
-
   const fanEl = orderedHand.length
     ? renderHeldFan(orderedHand, {
         prefs,
-        playableIds: canPlayOwn ? ownPlayableSet : null,
-        selectedIds: inspectedCardId ? new Set([inspectedCardId]) : null,
-        dimNonPlayable: canPlayOwn || isControllingDummyNow,
-        onCardClick: (card) => {
-          if (canPlayOwn && ownPlayableSet.has(card.id)) {
-            inspectedCardId = null;
-            sendAction({ action: 'play_card', card_id: card.id });
-          } else {
-            inspectedCardId = inspectedCardId === card.id ? null : card.id;
-            rerender();
-          }
-        },
+        playableIds: canPlayOwn ? playableSet : null,
+        selectedIds: choice.selectedIds,
+        dimNonPlayable: canPlayOwn || canPlayDummy,
+        onCardClick: canPlayDummy ? null : choice.onCardClick,
       })
     : null;
+
+  const tools = document.createElement('div');
+  tools.className = 'bridge-tools';
+  tools.append(renderVulnerabilityCompass(st.vulnerability, myCompass));
+  if (choice.button) tools.append(choice.button);
 
   const myCall = view.phase === 'auction' ? lastCallBySeat.get(me) : null;
   root.append(renderPlayerDock({
     mySeatId: me,
     myName: `${seatName(seats, me)} (${myCompass})`,
     video,
-    isTurn: isMySelfTurn,
-    turnLabel: view.phase === 'auction' ? 'YOUR BID' : 'YOUR TURN',
+    isTurn: actor === me,
+    turnLabel: fromDummy ? 'PLAY DUMMY' : view.phase === 'auction' ? 'YOUR BID' : 'YOUR TURN',
     isDealer: st.dealer === me,
     statText: `${orderedHand.length} cards`,
     calloutText: myCall?.text || '',
     calloutKind: myCall?.kind || 'brass',
     fanEl,
-    utilityEl: renderVulnerabilityCompass(st.vulnerability, myCompass),
+    utilityEl: tools,
     prefs,
   }));
 }

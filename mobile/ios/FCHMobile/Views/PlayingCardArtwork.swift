@@ -117,19 +117,13 @@ struct PlayingCardView: View {
     }
 
     var body: some View {
-        if let action, (isPlayable || isMarkedForDiscard) {
+        if let action {
             Button(action: action) {
                 cardBody
             }
             .buttonStyle(TactileCardButtonStyle())
             .accessibilityLabel(card.accessibleName)
-            .accessibilityHint("Tap to select or play this card.")
-        } else if let action {
-            Button(action: action) {
-                cardBody
-            }
-            .buttonStyle(TactileCardButtonStyle())
-            .accessibilityLabel(card.accessibleName)
+            .accessibilityAddTraits(isSelected || isMarkedForDiscard ? .isSelected : [])
         } else {
             cardBody
                 .accessibilityElement(children: .ignore)
@@ -193,8 +187,7 @@ struct PlayingCardView: View {
             if isMarkedForDiscard {
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .fill(HousePalette.well.opacity(0.28))
-                VStack {
-                    Spacer(minLength: 0)
+                VStack(spacing: 0) {
                     HStack {
                         if mirrorIndexRight { Spacer(minLength: 0) }
                         Image(systemName: "xmark.circle.fill")
@@ -202,9 +195,10 @@ struct PlayingCardView: View {
                             .foregroundStyle(HousePalette.alertCoral)
                             .background(Circle().fill(HousePalette.cardIvory).padding(1.5))
                             .padding(.horizontal, max(5, width * 0.06))
-                            .padding(.bottom, max(6, width * 0.07))
+                            .padding(.top, width * 0.65)
                         if !mirrorIndexRight { Spacer(minLength: 0) }
                     }
+                    Spacer(minLength: 0)
                 }
             }
 
@@ -235,7 +229,8 @@ struct PlayingCardView: View {
             x: 0,
             y: 1
         )
-        .offset(y: isSelected ? -20 : (isDimmed ? 9 : (isPlayable ? idlePlayableLift : 0)))
+        .offset(y: displayMode == .cascadeTopStrip ? 0 : (isSelected ? -18 : idlePlayableLift))
+        .offset(x: displayMode == .cascadeTopStrip && isSelected ? -6 : 0)
     }
 
     private var borderColor: Color {
@@ -494,17 +489,29 @@ struct PlayingCardView: View {
     }
 }
 
-// MARK: - Physical Held Hand Fan (`HeldCardFan` — Exact Section 4.1 Geometry)
+struct PlayCardButton: View {
+    let hand: [WireCard]
+    let playableIDs: [UInt32]
+    @Binding var selection: UInt32?
+    let onAction: (JSONValue) -> Void
 
-/// Renders a player's held cards as ONE natural overlapping curved parlor fan (never a wide
-/// flat grid and never a 2-row wall on iPhone!).
-///
-/// Budgets:
-/// - iPad / Desktop: `104×146pt` cards (`step`: 5c=48, 6c=46, 7–9c=42, 10–13c=38).
-/// - iPhone Portrait (`<500pt`): 5–9c = `82×115pt` (`step`: 42 / 38 / 31); 10–13c Bridge = `74×104pt` (`step`: 23–25).
-/// - Natural parting gaps between Trump and Off-Suits (`+16pt` / `+9pt`) and between suits (`+10pt` / `+6pt`).
-/// - Selected card lifts `+20pt` and snaps upright to `0°`.
-/// - Left-handed players automatically get right-over-left stacking + top-right Jumbo index!
+    var body: some View {
+        let card = hand.first { $0.id == selection && playableIDs.contains($0.id) }
+        Button {
+            guard let card, selection == card.id else { return }
+            selection = nil
+            HouseHaptics.medium()
+            onAction(["action": "play_card", "card_id": .from(card.id)])
+        } label: {
+            Text(card.map { "Play \($0.shortLabel)" } ?? "Play")
+                .frame(minWidth: 82, minHeight: 44)
+        }
+        .accessibilityLabel(card.map { "Play \($0.accessibleName)" } ?? "Play")
+        .disabled(card == nil)
+        .buttonStyle(IvoryCommitButtonStyle(compact: true))
+    }
+}
+
 struct HeldCardFan: View {
     let cards: [OrderedHandCard]
     let prefs: PersonalPrefs
@@ -522,196 +529,14 @@ struct HeldCardFan: View {
 
     private var isLeftHanded: Bool { prefs.handedness == .left }
 
-    private struct FanMetrics {
-        let cardWidth: CGFloat
-        let cardHeight: CGFloat
-        let step: CGFloat
-        let suitGap: CGFloat
-        let trumpGap: CGFloat
-        let maxTiltDegrees: Double
-        let archDrop: CGFloat
-        let positions: [CGFloat] // x-center offset from fan left edge
-        let totalWidth: CGFloat
-    }
-
-    private func computeMetrics() -> FanMetrics {
-        let count = max(1, cards.count)
-        let isCompact = profile.isCompact
-
-        let baseWidth: CGFloat
-        let baseStep: CGFloat
-        let baseSuitGap: CGFloat
-        let baseTrumpGap: CGFloat
-        let maxTilt: Double
-
-        if isCompact {
-            if isCompactTier {
-                baseWidth = count > 8 ? 68 : 74
-                baseStep = count > 8 ? 24 : 30
-                baseSuitGap = 5
-                baseTrumpGap = 8
-                maxTilt = 4.5
-            } else if count >= 10 {
-                // 13-card Bridge on iPhone Portrait: ONE single readable fan (~368pt)
-                baseWidth = 74
-                baseStep = count >= 13 ? 23 : 26
-                baseSuitGap = 6
-                baseTrumpGap = 9
-                maxTilt = 7.5
-            } else if count >= 7 {
-                // 9-card Pitch on iPhone Portrait: ONE single readable fan with unmistakable suit parting!
-                baseWidth = 78
-                baseStep = 28
-                baseSuitGap = 10
-                baseTrumpGap = 15
-                maxTilt = 6.5
-            } else if count == 6 {
-                baseWidth = 82
-                baseStep = 36
-                baseSuitGap = 10
-                baseTrumpGap = 16
-                maxTilt = 5.5
-            } else {
-                baseWidth = 82
-                baseStep = 40
-                baseSuitGap = 11
-                baseTrumpGap = 16
-                maxTilt = 5.0
-            }
-        } else {
-            if isCompactTier {
-                baseWidth = profile.isLandscape ? 88 : 80
-                baseStep = count > 9 ? 34 : 40
-                baseSuitGap = 12
-                baseTrumpGap = 18
-                maxTilt = 4.5
-            } else {
-                // iPad / Desktop: authoritative 104×146pt Bicycle/Kem cards in a tight parlor fan
-                baseWidth = profile.isLandscape ? 104 : 96
-                if count >= 10 {
-                    baseStep = profile.isLandscape ? 38 : 34
-                    maxTilt = 8.5
-                } else if count >= 7 {
-                    baseStep = profile.isLandscape ? 42 : 38
-                    maxTilt = 7.0
-                } else if count == 6 {
-                    baseStep = profile.isLandscape ? 46 : 42
-                    maxTilt = 6.0
-                } else {
-                    baseStep = profile.isLandscape ? 48 : 44
-                    maxTilt = 5.0
-                }
-                baseSuitGap = profile.isLandscape ? 16 : 12
-                baseTrumpGap = profile.isLandscape ? 28 : 20
-            }
-        }
-
-        // Compute natural total width with parting gaps (+ clean boundary gap between kept vs discard runs in exchange)
-        let exchangeBoundaryGap: CGFloat = (isCompactTier && !markedDiscardIDs.isEmpty) ? (isCompact ? 6 : 11) : 0
-        var gapSum: CGFloat = 0
-        if cards.count > 1 {
-            for i in 1..<cards.count {
-                let item = cards[i]
-                let prev = cards[i - 1]
-                switch item.gapBefore {
-                case .trumpToOffSuit: gapSum += baseTrumpGap
-                case .suitBoundary: gapSum += baseSuitGap
-                case .none:
-                    if exchangeBoundaryGap > 0 && markedDiscardIDs.contains(prev.card.id) != markedDiscardIDs.contains(item.card.id) {
-                        gapSum += exchangeBoundaryGap
-                    }
-                }
-            }
-        }
-
-        let naturalTotal = baseWidth + CGFloat(count - 1) * baseStep + gapSum
-        let maxBudget = max(220, availableWidth - (isCompact ? 12 : 16))
-        let scale = naturalTotal > maxBudget ? (maxBudget / naturalTotal) : 1.0
-
-        let cardW = baseWidth * (scale < 0.86 ? max(0.84, scale * 1.04) : 1.0)
-        let cardH = cardW * 1.404
-        let suitGap = baseSuitGap * scale
-        let trumpGap = baseTrumpGap * scale
-        let exchGap = exchangeBoundaryGap * scale
-
-        // Recompute exact step so all N cards stay strictly inside `maxBudget`
-        var scaledGapSum: CGFloat = 0
-        if cards.count > 1 {
-            for i in 1..<cards.count {
-                let item = cards[i]
-                let prev = cards[i - 1]
-                switch item.gapBefore {
-                case .trumpToOffSuit: scaledGapSum += trumpGap
-                case .suitBoundary: scaledGapSum += suitGap
-                case .none:
-                    if exchGap > 0 && markedDiscardIDs.contains(prev.card.id) != markedDiscardIDs.contains(item.card.id) {
-                        scaledGapSum += exchGap
-                    }
-                }
-            }
-        }
-        let step: CGFloat
-        if count > 1 {
-            let maxStep = (maxBudget - cardW - scaledGapSum) / CGFloat(count - 1)
-            step = max(18, min(baseStep, maxStep))
-        } else {
-            step = 0
-        }
-
-        var xs: [CGFloat] = []
-        xs.reserveCapacity(count)
-        var cursor = cardW / 2
-        for (i, item) in cards.enumerated() {
-            if i > 0 {
-                cursor += step
-                let prev = cards[i - 1]
-                switch item.gapBefore {
-                case .trumpToOffSuit: cursor += trumpGap
-                case .suitBoundary: cursor += suitGap
-                case .none:
-                    if exchGap > 0 && markedDiscardIDs.contains(prev.card.id) != markedDiscardIDs.contains(item.card.id) {
-                        cursor += exchGap
-                    }
-                }
-            }
-            xs.append(cursor)
-        }
-        let totalW = (xs.last ?? (cardW / 2)) + cardW / 2
-        let archDrop: CGFloat = count <= 3 ? 3 : (isCompact ? 8 : 12)
-
-        return FanMetrics(
-            cardWidth: cardW,
-            cardHeight: cardH,
-            step: step,
-            suitGap: suitGap,
-            trumpGap: trumpGap,
-            maxTiltDegrees: maxTilt,
-            archDrop: archDrop,
-            positions: xs,
-            totalWidth: totalW
-        )
-    }
-
     var body: some View {
-        let m = computeMetrics()
-        let count = cards.count
-        let orderedForDisplay = isLeftHanded ? Array(cards.reversed()) : cards
-        let fanHeight = m.cardHeight + (isCompactTier ? 22 : 34)
-
-        ZStack(alignment: .bottomLeading) {
-            ForEach(Array(orderedForDisplay.enumerated()), id: \.element.id) { idx, item in
-                let t: Double = count > 1 ? (Double(idx) / Double(count - 1)) * 2.0 - 1.0 : 0.0
-                let isSelected = selectedIDs.contains(item.card.id)
+        let layout = HeldHandLayout(gaps: cards.map(\.gapBefore), availableWidth: availableWidth,
+                                    compact: profile.isCompact, tier: isCompactTier, leftHanded: isLeftHanded)
+        ZStack(alignment: .topLeading) {
+            ForEach(Array(cards.enumerated()), id: \.element.id) { idx, item in
+                let position = layout.positions[idx]
                 let isDiscard = markedDiscardIDs.contains(item.card.id)
-                let isPlayable = playableIDs.contains(item.card.id)
-                let isDimmed = dimNonPlayable && !isPlayable
-                let angle = isSelected ? 0.0 : (t * m.maxTiltDegrees)
-                let archY = isSelected ? 0.0 : CGFloat(t * t) * m.archDrop
-                let discardDrop: CGFloat = (isCompactTier && isDiscard) ? (profile.isCompact ? 6 : 9) : 0
-                let xCenter = m.positions[min(idx, m.positions.count - 1)]
-                // Left-handed stacking places earlier (right-side) cards above left neighbors so top-right index stays exposed!
-                let baseZ = isLeftHanded ? Double(count - idx) : Double(idx)
-
+                let isDimmed = dimNonPlayable && !playableIDs.contains(item.card.id)
                 PlayingCardView(
                     card: item.card.toPitchCard(),
                     prefs: prefs,
@@ -721,10 +546,10 @@ struct HeldCardFan: View {
                     trumpSuitForAccent: trumpSuitForAccent,
                     isMandatoryKeeper: mandatoryKeeperIDs.contains(item.card.id),
                     isMarkedForDiscard: isDiscard,
-                    isPlayable: isPlayable || onCardTap != nil,
+                    isPlayable: onCardTap != nil,
                     isDimmed: isDimmed,
-                    isSelected: isSelected,
-                    explicitWidth: m.cardWidth,
+                    isSelected: selectedIDs.contains(item.card.id),
+                    explicitWidth: layout.cardWidth,
                     mirrorIndexRight: isLeftHanded,
                     directionalShadowX: isLeftHanded ? 4.5 : -4.5,
                     action: onCardTap.map { handler in
@@ -734,12 +559,12 @@ struct HeldCardFan: View {
                         }
                     }
                 )
-                .rotationEffect(.degrees(angle), anchor: .bottom)
-                .position(x: xCenter, y: fanHeight - m.cardHeight / 2 - 12 + archY + discardDrop)
-                .zIndex(isSelected ? Double(count + 20) : baseZ)
+                .rotationEffect(.degrees(position.degrees), anchor: .bottom)
+                .position(x: position.x, y: position.y + (isDiscard ? 6 : 0))
+                .zIndex(Double(idx))
             }
         }
-        .frame(width: m.totalWidth, height: fanHeight)
+        .frame(width: layout.width, height: layout.height)
         .animation(.spring(response: 0.24, dampingFraction: 0.80), value: selectedIDs)
         .animation(.spring(response: 0.24, dampingFraction: 0.80), value: markedDiscardIDs)
     }
@@ -753,6 +578,7 @@ struct BridgeDummyColumnsView: View {
     let profile: TableLayoutProfile
     var playableIDs: Set<UInt32> = []
     var isDeclarerTurn: Bool = false
+    var selectedID: UInt32?
     var onCardTap: ((WireCard) -> Void)? = nil
 
     private var cardWidth: CGFloat {
@@ -802,6 +628,7 @@ struct BridgeDummyColumnsView: View {
                                 displayMode: .cascadeTopStrip,
                                 isPlayable: playable,
                                 isDimmed: dimmed,
+                                isSelected: playable && selectedID == card.id,
                                 explicitWidth: cardWidth,
                                 explicitCornerRadius: profile.isCompact ? 6.5 : 8,
                                 action: playable ? { onCardTap?(card) } : nil

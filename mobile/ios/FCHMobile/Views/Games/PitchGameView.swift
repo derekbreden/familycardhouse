@@ -42,7 +42,7 @@ struct PitchGameView: View {
     }
 
     private var isMyTurn: Bool {
-        snapshot.activeSeats.contains(seatID)
+        snapshot.phase != "hand_summary" && !snapshot.finished && snapshot.activeSeats.contains(seatID)
     }
 
     private var activeTurnLabel: String {
@@ -398,7 +398,8 @@ struct PitchGameView: View {
         horizontalCompact: Bool = false
     ) -> some View {
         // During simultaneous exchange, NEVER light all 5 opponent chairs in amber — keep ONE Turn Beacon!
-        let isActive = snapshot.phase != "exchange" && snapshot.activeSeats.contains(opp)
+        let isActive = snapshot.phase != "hand_summary" && !snapshot.finished
+            && snapshot.activeSeats.count == 1 && snapshot.activeSeats.contains(opp)
         let scoreVal = snapshot.scores[opp] ?? 0
         let count = state.handCounts[opp] ?? 0
         let callout = opponentCallout(for: opp)
@@ -1134,7 +1135,7 @@ struct PitchGameView: View {
     private func bottomPlayerDock(size: CGSize, profile: TableLayoutProfile) -> some View {
         let fanBudgetWidth: CGFloat = profile.isCompact
             ? size.width - 8
-            : max(380, size.width - (profile.isLandscape ? 290 : 230))
+            : max(200, size.width - 380)
         let isExchange = snapshot.phase == "exchange" && state.legal.canDiscard
 
         let selfStatText = (snapshot.phase == "play" && state.yourHand.isEmpty) ? "\(myScore) pts · Out" : "\(myScore) pts"
@@ -1151,7 +1152,11 @@ struct PitchGameView: View {
             turnLabel: myTurnLabel,
             selfCallout: selfCallout,
             utility: {
-                EmptyView()
+                if snapshot.phase == "play", isMyTurn, !state.legal.playableCardIDs.isEmpty {
+                    PlayCardButton(hand: state.yourHand,
+                                       playableIDs: state.legal.playableCardIDs,
+                                       selection: $inspectedCardID, onAction: onAction)
+                }
             },
             fan: {
                 if isExchange {
@@ -1171,12 +1176,7 @@ struct PitchGameView: View {
                             selectedIDs: inspectedCardID.map { [$0] } ?? [],
                             dimNonPlayable: snapshot.phase == "play" && isMyTurn,
                             onCardTap: { card in
-                                if snapshot.phase == "play", state.legal.playableCardIDs.contains(card.id) {
-                                    inspectedCardID = nil
-                                    onAction(["action": "play_card", "card_id": .from(card.id)])
-                                } else {
-                                    inspectedCardID = (inspectedCardID == card.id) ? nil : card.id
-                                }
+                                inspectedCardID = inspectedCardID == card.id ? nil : card.id
                             }
                         )
                     }

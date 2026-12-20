@@ -87,11 +87,15 @@ struct TilesGameView: View {
                 }
             }
         }
+        .onChange(of: state.moveNumber) { _, _ in
+            clearDraft()
+        }
+        .onChange(of: snapshot.phase) { _, _ in
+            clearDraft()
+        }
         .onChange(of: state.myRack.map(\.id)) { _, newIDs in
             syncRackOrder(newIDs)
-            staged.removeAll()
-            selectedRackTileID = nil
-            exchangeTileIDs.removeAll()
+            clearDraft()
         }
         .onAppear {
             syncRackOrder(state.myRack.map(\.id))
@@ -262,7 +266,7 @@ struct TilesGameView: View {
     }
 
     private func opponentPod(_ opp: String, direction: BeaconLightDirection, compact: Bool) -> some View {
-        let active = snapshot.activeSeats.contains(opp)
+        let active = snapshot.activeSeats.count == 1 && snapshot.activeSeats.contains(opp)
         return TableSeatPod(
             name: opp,
             videoState: presence.videoState(for: opp, isActiveTurn: active),
@@ -270,7 +274,7 @@ struct TilesGameView: View {
             isSelf: false,
             stat: "\(snapshot.scores[opp] ?? 0) pts · \(state.rackCounts[opp] ?? 7) tiles",
             isActiveTurn: active,
-            turnLabel: "PLAYING",
+            turnLabel: state.pendingChallenge == nil ? "PLAYING" : "REVIEW",
             beaconDirection: direction,
             compact: compact
         )
@@ -357,7 +361,7 @@ struct TilesGameView: View {
             RoundedRectangle(cornerRadius: max(2.5, size * 0.14), style: .continuous)
                 .fill(
                     LinearGradient(
-                        colors: [HousePalette.cardIvory, HousePalette.parchmentChip],
+                        colors: isStaged ? [HousePalette.cardIvory, HousePalette.cardLiftRim] : [HousePalette.cardIvory, HousePalette.parchmentChip],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     )
@@ -386,6 +390,11 @@ struct TilesGameView: View {
                     isStaged ? HousePalette.cardLiftRim : HousePalette.dealerDiscBorder,
                     lineWidth: isStaged ? 1.8 : 0.75
                 )
+            if isStaged {
+                Capsule().fill(HousePalette.well)
+                    .frame(width: size * 0.55, height: 2)
+                    .offset(y: size * 0.4)
+            }
         }
     }
 
@@ -655,6 +664,15 @@ struct TilesGameView: View {
         let kept = rackOrder.filter { ids.contains($0) }
         let added = ids.filter { !kept.contains($0) }
         rackOrder = kept + added
+    }
+
+    private func clearDraft() {
+        staged.removeAll()
+        selectedRackTileID = nil
+        pendingBlankTarget = nil
+        exchangeTileIDs.removeAll()
+        exchangeMode = false
+        showPassConfirm = false
     }
 
     private func shuffleRack() {

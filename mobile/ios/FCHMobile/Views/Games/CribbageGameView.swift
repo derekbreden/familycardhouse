@@ -84,6 +84,10 @@ struct CribbageGameView: View {
             selectedDiscardIDs.removeAll()
             inspectedCardID = nil
         }
+        .onChange(of: state.handNumber) { _, _ in
+            selectedDiscardIDs.removeAll()
+            inspectedCardID = nil
+        }
         .onChange(of: state.currentShow?.owner) { _, _ in
             claimedPoints = 0
         }
@@ -120,7 +124,7 @@ struct CribbageGameView: View {
     private func activeCribbageTable(size: CGSize, profile: TableLayoutProfile) -> some View {
         let fanBudgetWidth: CGFloat = profile.isCompact
             ? size.width - 10
-            : max(380, size.width - (profile.isLandscape ? 290 : 230))
+            : max(200, size.width - 455)
         let dealerIsOpponent = state.dealer != nil && state.dealer != seatID
 
         return VStack(spacing: 0) {
@@ -128,7 +132,7 @@ struct CribbageGameView: View {
             HStack(alignment: .center, spacing: profile.isCompact ? 14 : 24) {
                 Spacer(minLength: 4)
                 ForEach(opponents, id: \.self) { opp in
-                    let isActive = snapshot.phase != "discard_to_crib" && snapshot.activeSeats.contains(opp)
+                    let isActive = snapshot.activeSeats.count == 1 && snapshot.activeSeats.contains(opp)
                     HStack(alignment: .center, spacing: profile.isCompact ? 10 : 16) {
                         TableSeatPod(
                             name: opp,
@@ -186,7 +190,11 @@ struct CribbageGameView: View {
                     ? AnyView(cribPileToken(owner: "Your", compact: profile.isCompact))
                     : nil,
                 utility: {
-                    EmptyView()
+                    if snapshot.phase == "pegging", isMyTurn, !state.legal.playableCardIDs.isEmpty {
+                        PlayCardButton(hand: state.myHand,
+                                       playableIDs: state.legal.playableCardIDs,
+                                       selection: $inspectedCardID, onAction: onAction)
+                    }
                 },
                 fan: {
                     if !orderedHand.isEmpty {
@@ -207,9 +215,6 @@ struct CribbageGameView: View {
                             onCardTap: { card in
                                 if isDiscard {
                                     toggleCribDiscard(card)
-                                } else if isPegPlay && state.legal.playableCardIDs.contains(card.id) {
-                                    inspectedCardID = nil
-                                    onAction(["action": "play_card", "card_id": .from(card.id)])
                                 } else {
                                     inspectedCardID = (inspectedCardID == card.id) ? nil : card.id
                                 }

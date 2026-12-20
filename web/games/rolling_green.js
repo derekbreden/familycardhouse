@@ -1,5 +1,6 @@
 import {
   orderRollingGreenHand,
+  cardName,
   renderCardEl,
   renderHeldFan,
   renderParlorTable,
@@ -29,11 +30,11 @@ export function renderRollingGreen(root, view, ctx) {
   const legal = view.legal_actions || {};
   const orderedSeats = players.length ? players.map((p) => p.seat_id) : seats.map((s) => s.id);
   const activeSeats = view.active_seats || [];
-  const usesTurnBeacon = view.phase !== 'wash' && Boolean(st.rules?.turn_based_play);
+  const usesTurnBeacon = view.phase === 'play' && Boolean(st.rules?.turn_based_play);
   const myTurn = usesTurnBeacon && activeSeats.includes(me);
 
-  const roundKey = `${st.round || 1}:${view.phase}`;
-  if (roundKey !== lastRoundKey) {
+  const roundKey = `${me}:${st.round || 1}:${view.phase}`;
+  if (ctx.newGame || roundKey !== lastRoundKey) {
     lastRoundKey = roundKey;
     selectedCardIds.clear();
     confirmEndRound = false;
@@ -225,7 +226,7 @@ export function renderRollingGreen(root, view, ctx) {
     }
     const discLbl = document.createElement('span');
     discLbl.className = 'muted';
-    discLbl.textContent = `Discard (${st.discard_count || 0})`;
+    discLbl.textContent = legal.draw_from_discard ? 'Draw discard' : `Discard (${st.discard_count || 0})`;
     discSlot.append(discLbl);
     tableRow.append(discSlot);
     centerEl.append(tableRow);
@@ -253,6 +254,7 @@ export function renderRollingGreen(root, view, ctx) {
     actRow.className = 'fch-row';
     actRow.style.justifyContent = 'center';
     const selList = [...selectedCardIds];
+    const chosen = handRaw.find(c => c.id === selList[0]);
     if (legal.draw_from_circle && !selList.length) {
       const b = document.createElement('button');
       b.type = 'button';
@@ -265,7 +267,7 @@ export function renderRollingGreen(root, view, ctx) {
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'btn primary';
-      b.textContent = 'Play to Center';
+      b.textContent = `Center ${cardName(chosen)}`;
       b.onclick = () => { sendAction({ action: 'play_to_center', card_id: selList[0] }); selectedCardIds.clear(); };
       actRow.append(b);
     }
@@ -281,7 +283,7 @@ export function renderRollingGreen(root, view, ctx) {
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'btn';
-      b.textContent = 'Discard';
+      b.textContent = `Discard ${cardName(chosen)}`;
       b.onclick = () => { sendAction({ action: 'discard', card_id: selList[0] }); selectedCardIds.clear(); };
       actRow.append(b);
     }
@@ -289,9 +291,9 @@ export function renderRollingGreen(root, view, ctx) {
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'btn subtle';
-      b.textContent = confirmEndRound ? 'Confirm End Round' : 'End Round';
+      b.textContent = confirmEndRound === view.version ? 'Confirm End Round' : 'End Round';
       b.onclick = () => {
-        if (!confirmEndRound) { confirmEndRound = true; rerender(); return; }
+        if (confirmEndRound !== view.version) { confirmEndRound = view.version; rerender(); return; }
         confirmEndRound = false;
         sendAction({ action: 'end_round' });
       };
@@ -391,6 +393,7 @@ export function renderRollingGreen(root, view, ctx) {
         playableIds: new Set(handRaw.map((c) => c.id)),
         selectedIds: selectedCardIds,
         onCardClick: (card) => {
+          confirmEndRound = false;
           if (selectedCardIds.has(card.id)) selectedCardIds.delete(card.id);
           else selectedCardIds.add(card.id);
           rerender();

@@ -57,6 +57,11 @@ struct NertsGameView: View {
                 }
             }
         }
+        .onChange(of: snapshot.phase) { _, _ in selection = nil }
+        .onChange(of: state.round) { _, _ in selection = nil }
+        .onChange(of: selectedCards) { previous, current in
+            if previous.source == current.source && previous.ids != current.ids { selection = nil }
+        }
         .sheet(isPresented: $showScoreSheet) {
             NertsScoreSheet(state: state, seatID: seatID)
                 .preferredColorScheme(.dark)
@@ -180,13 +185,6 @@ struct NertsGameView: View {
                         Label("NERTS!", systemImage: "star.fill")
                     }
                     .buttonStyle(IvoryCommitButtonStyle(compact: profile.isCompact))
-                } else if let sel = selection, let fPlay = matchingFoundationPlay(for: sel) {
-                    Button("→ Center") {
-                        HouseHaptics.medium()
-                        onAction(fPlay.actionJSON())
-                        selection = nil
-                    }
-                    .buttonStyle(IvoryCommitButtonStyle(compact: profile.isCompact))
                 }
             }
             .padding(.horizontal, profile.isWide ? 24 : 12)
@@ -196,58 +194,71 @@ struct NertsGameView: View {
 
     private func sharedFoundationsStrip(profile: TableLayoutProfile) -> some View {
         let cardW: CGFloat = profile.isCompact ? 50 : (profile.isLandscape ? 66 : 60)
-        let canLaunchNewAce = state.legal.foundationPlays.contains(where: { $0.foundationIndex == nil })
+        let canLaunchNewAce = foundationMove(to: nil) != nil
 
-        return ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: profile.isCompact ? 7 : 11) {
-                // Dedicated "+ Ace" slot whenever an Ace can start a new river
-                Button {
-                    handleNewAceTap()
-                } label: {
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(canLaunchNewAce ? HousePalette.selectedChipBg.opacity(0.16) : HousePalette.chromeBg)
-                        .frame(width: cardW, height: cardW * 1.404)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .strokeBorder(
-                                    canLaunchNewAce ? HousePalette.cardLiftRim : HousePalette.chromeHairline,
-                                    style: StrokeStyle(lineWidth: canLaunchNewAce ? 1.8 : 1, dash: [4, 3])
-                                )
-                        )
-                        .overlay(
-                            VStack(spacing: 2) {
-                                Text("A")
-                                    .font(.system(size: profile.isCompact ? 18 : 22, weight: .heavy, design: .rounded))
-                                Text("NEW")
-                                    .font(.system(size: 8.5, weight: .bold))
-                            }
-                            .foregroundStyle(canLaunchNewAce ? HousePalette.textPrimary : HousePalette.textMuted)
-                        )
-                }
-                .buttonStyle(.plain)
-
-                ForEach(state.foundations) { pile in
-                    let accepts = state.legal.foundationPlays.contains(where: { $0.foundationIndex == pile.index })
-                    Button {
-                        handleFoundationTap(pileIndex: pile.index)
-                    } label: {
-                        if let top = pile.cards.last {
-                            PlayingCardView(
-                                card: top.card.toPitchCard(),
-                                prefs: prefs,
-                                size: .table,
-                                isSelected: false,
-                                isWinnerHighlighted: accepts,
-                                explicitWidth: cardW
+        let river = HStack(spacing: profile.isCompact ? 7 : 11) {
+            // Dedicated "+ Ace" slot whenever an Ace can start a new river
+            Button {
+                playToFoundation(nil)
+            } label: {
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(canLaunchNewAce ? HousePalette.selectedChipBg.opacity(0.16) : HousePalette.chromeBg)
+                    .frame(width: cardW, height: cardW * 1.404)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .strokeBorder(
+                                canLaunchNewAce ? HousePalette.cardLiftRim : HousePalette.chromeHairline,
+                                style: StrokeStyle(lineWidth: canLaunchNewAce ? 1.8 : 1, dash: [4, 3])
                             )
+                    )
+                    .overlay(
+                        VStack(spacing: 2) {
+                            Text("A")
+                                .font(.system(size: profile.isCompact ? 18 : 22, weight: .heavy, design: .rounded))
+                            Text("NEW")
+                                .font(.system(size: 8.5, weight: .bold))
+                        }
+                        .foregroundStyle(canLaunchNewAce ? HousePalette.textPrimary : HousePalette.textMuted)
+                    )
+            }
+            .buttonStyle(.plain)
+            .disabled(!canLaunchNewAce)
+
+            ForEach(state.foundations) { pile in
+                let accepts = foundationMove(to: pile.index) != nil
+                Button {
+                    playToFoundation(pile.index)
+                } label: {
+                    if let top = pile.cards.last {
+                        PlayingCardView(
+                            card: top.card.toPitchCard(),
+                            prefs: prefs,
+                            size: .table,
+                            explicitWidth: cardW
+                        )
+                        .overlay(alignment: .bottomTrailing) {
+                            if accepts { dropMark }
                         }
                     }
-                    .buttonStyle(.plain)
                 }
+                .buttonStyle(.plain)
+                .disabled(!accepts)
             }
-            .padding(.horizontal, profile.isWide ? 24 : 12)
-            .frame(maxWidth: .infinity)
         }
+        .padding(.horizontal, profile.isWide ? 24 : 12)
+        return ViewThatFits(in: .horizontal) {
+            river
+            ScrollView(.horizontal, showsIndicators: false) { river }
+        }
+    }
+
+    private var dropMark: some View {
+        Image(systemName: "arrow.down.circle.fill")
+            .font(.system(size: 22, weight: .bold))
+            .symbolRenderingMode(.palette)
+            .foregroundStyle(.white, HousePalette.well)
+            .padding(3)
+            .allowsHitTesting(false)
     }
 
     private func personalNertsPile(board: NertsPlayerBoardWire, cardW: CGFloat, profile: TableLayoutProfile) -> some View {
@@ -266,7 +277,7 @@ struct NertsGameView: View {
                     isPlayable: true,
                     isSelected: isSelected,
                     explicitWidth: cardW,
-                    action: { handleNertsTap() }
+                    action: { toggle(.nerts) }
                 )
             } else {
                 Button {
@@ -335,11 +346,13 @@ struct NertsGameView: View {
                             displayMode: .cascadeTopStrip,
                             isPlayable: true,
                             isSelected: isSelected,
-                            isWinnerHighlighted: isTop && acceptsDrop,
                             explicitWidth: cardW,
                             explicitCornerRadius: profile.isCompact ? 6.5 : 8,
                             action: { handleWorkTap(col: col, cardIndex: idx, pile: pile) }
                         )
+                        .overlay(alignment: .bottomTrailing) {
+                            if isTop && acceptsDrop { dropMark }
+                        }
                         .offset(y: CGFloat(idx) * step)
                         .zIndex(Double(idx))
                     }
@@ -403,7 +416,7 @@ struct NertsGameView: View {
                                 isSelected: isTop && selection == .waste,
                                 explicitWidth: cardW,
                                 directionalShadowX: -4,
-                                action: isTop ? { handleWasteTap() } : nil
+                                action: isTop ? { toggle(.waste) } : nil
                             )
                             .offset(x: CGFloat(idx) * fanStep)
                             .zIndex(Double(idx))
@@ -421,19 +434,6 @@ struct NertsGameView: View {
 
     // MARK: - Nerts Fast-Tap Interactions
 
-    private func matchingFoundationPlay(for sel: NertsSelection) -> NertsFoundationPlayOption? {
-        switch sel {
-        case .nerts:
-            return state.legal.foundationPlays.first(where: { $0.source == .nerts })
-        case .waste:
-            return state.legal.foundationPlays.first(where: { $0.source == .waste })
-        case .work(let col, let count) where count == 1:
-            return state.legal.foundationPlays.first(where: { $0.source == .work(col) })
-        default:
-            return nil
-        }
-    }
-
     private func matchingWorkMove(from sel: NertsSelection, toCol: Int) -> NertsWorkMoveOption? {
         switch sel {
         case .nerts:
@@ -445,75 +445,44 @@ struct NertsGameView: View {
         }
     }
 
-    private func handleNertsTap() {
-        if selection == .nerts {
-            if let play = state.legal.foundationPlays.first(where: { $0.source == .nerts }) {
-                HouseHaptics.medium()
-                onAction(play.actionJSON())
-            }
-            selection = nil
-            return
-        }
-        // Fast one-tap auto-launch if playable directly to center foundation!
-        if let play = state.legal.foundationPlays.first(where: { $0.source == .nerts }) {
-            HouseHaptics.medium()
-            onAction(play.actionJSON())
-            selection = nil
-        } else {
-            HouseHaptics.selection()
-            selection = .nerts
-        }
+    private struct Pick: Equatable {
+        let source: NertsSelection?
+        let ids: [UInt32]
     }
 
-    private func handleWasteTap() {
-        if selection == .waste {
-            selection = nil
-            return
+    private var selectedCards: Pick {
+        let cards: [WireCard]
+        switch selection {
+        case .nerts: cards = [myBoard?.nertsTop].compactMap { $0 }
+        case .waste: cards = [myBoard?.wasteFan.last].compactMap { $0 }
+        case let .work(col, count):
+            let piles = myBoard?.workPiles ?? []
+            cards = piles.indices.contains(col) ? Array(piles[col].suffix(count)) : []
+        case nil: cards = []
         }
-        if let play = state.legal.foundationPlays.first(where: { $0.source == .waste }) {
-            HouseHaptics.medium()
-            onAction(play.actionJSON())
-            selection = nil
-        } else {
-            HouseHaptics.selection()
-            selection = .waste
-        }
+        return Pick(source: selection, ids: cards.map(\.id))
     }
 
-    private func handleNewAceTap() {
-        if let sel = selection,
-           let play = state.legal.foundationPlays.first(where: { $0.foundationIndex == nil && matchesSource($0.source, sel) })
-        {
-            HouseHaptics.medium()
-            onAction(play.actionJSON())
-            selection = nil
-            return
-        }
-        if let anyAce = state.legal.foundationPlays.first(where: { $0.foundationIndex == nil }) {
-            HouseHaptics.medium()
-            onAction(anyAce.actionJSON())
-            selection = nil
-        }
+    private func toggle(_ source: NertsSelection) {
+        HouseHaptics.selection()
+        selection = selection == source ? nil : source
     }
 
-    private func handleFoundationTap(pileIndex: Int) {
-        if let sel = selection,
-           let play = state.legal.foundationPlays.first(where: { $0.foundationIndex == pileIndex && matchesSource($0.source, sel) })
-        {
-            HouseHaptics.medium()
-            onAction(play.actionJSON())
-            selection = nil
-            return
-        }
-        if let direct = state.legal.foundationPlays.first(where: { $0.foundationIndex == pileIndex }) {
-            HouseHaptics.medium()
-            onAction(direct.actionJSON())
-            selection = nil
-        }
+    private func foundationMove(to index: Int?) -> NertsFoundationPlayOption? {
+        guard let selection else { return nil }
+        return state.legal.foundationPlays.first { $0.foundationIndex == index && matchesSource($0.source, selection) }
+    }
+
+    private func playToFoundation(_ index: Int?) {
+        guard let play = foundationMove(to: index) else { return }
+        selection = nil
+        HouseHaptics.medium()
+        onAction(play.actionJSON())
     }
 
     private func handleWorkTap(col: Int, cardIndex: Int?, pile: [WireCard]) {
-        if let sel = selection, let move = matchingWorkMove(from: sel, toCol: col) {
+        if let sel = selection, cardIndex == pile.indices.last,
+           let move = matchingWorkMove(from: sel, toCol: col) {
             HouseHaptics.medium()
             onAction(move.actionJSON())
             selection = nil
@@ -523,16 +492,7 @@ struct NertsGameView: View {
             selection = nil
             return
         }
-        let count = pile.count - cardIndex
-        if count == 1, let play = state.legal.foundationPlays.first(where: { $0.source == .work(col) }) {
-            HouseHaptics.medium()
-            onAction(play.actionJSON())
-            selection = nil
-            return
-        }
-        HouseHaptics.selection()
-        let nextSel = NertsSelection.work(col: col, count: count)
-        selection = (selection == nextSel) ? nil : nextSel
+        toggle(.work(col: col, count: pile.count - cardIndex))
     }
 
     private func matchesSource(_ source: NertsFoundationSourceWire, _ sel: NertsSelection) -> Bool {

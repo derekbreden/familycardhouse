@@ -645,7 +645,9 @@ function humanizeSummary(text) {
 }
 
 function renderGameView(view) {
-  if (!state.activeView || state.activeView.kind !== view.kind || state.activeView.version !== view.version) {
+  const previous = state.activeView;
+  const newGame = !previous || previous.kind !== view.kind || previous.seat !== view.seat || previous.version > view.version;
+  if (newGame || previous.version !== view.version) {
     el('table-feedback').textContent = '';
   }
   state.activeView = view;
@@ -663,6 +665,7 @@ function renderGameView(view) {
   const root = el('game-root');
   if (renderer) {
     renderer(root, view, {
+      newGame,
       seats: state.house?.seats || [],
       onlineSeatIds: state.house?.online_seat_ids || [],
       mySeatId: view.seat || state.house?.your_seat_id,

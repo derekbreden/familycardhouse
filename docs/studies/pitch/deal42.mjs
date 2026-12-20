@@ -9,6 +9,7 @@ export async function deal42(bytes, nineFirst = false) {
   for (const seat of ["May", "Frank", "Jo"]) game.move({ action: "pass" }, seat);
   game.move({ action: "bid", amount: 7 });
   game.move({ action: "choose_trump", suit: "hearts", call_partner_rank: "off_jack" });
+  const exchange = game.look("You");
   for (const seat of ["Grandpa", "May", "Frank", "Jo", "You"]) {
     game.move({ action: "discard", card_ids: game.discards(game.look(seat)) }, seat);
   }
@@ -31,7 +32,7 @@ export async function deal42(bytes, nineFirst = false) {
     if (!card) throw new Error(`No legal play for ${seat}`);
     return game.move({ action: "play_card", card_id: card.id }, seat);
   }
-  return { game, play };
+  return { game, play, exchange };
 }
 
 export async function recording(bytes, nineFirst) {

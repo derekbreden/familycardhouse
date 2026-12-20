@@ -58,7 +58,7 @@ function styleSeats(view) {
   const cards = orderPitchHand(view.state.your_hand, { trumpSuit: view.state.trump });
   felt.querySelectorAll(".fch-fan-slot button").forEach((el, i) => {
     el.innerHTML = face(cards[i].card);
-    el.disabled = view.active_seats[0] !== "You";
+    el.disabled = !game;
   });
 }
 
@@ -107,6 +107,7 @@ function draw(seek = false) {
     trickFace: stock ? undefined : paper,
     holdResult: frozen,
     seek,
+    newGame: seek,
     onCardLand: land,
     nextHandLabel: "Replay this deal",
     sendAction(action) {

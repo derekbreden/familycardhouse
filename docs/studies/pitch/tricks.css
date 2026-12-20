@@ -61,9 +61,8 @@ footer.strip {
 #felt .fch-callout { font-size: 14px; }
 #felt .fch-self-chair .fch-callout { display: none; }
 #felt .fch-player-dock { align-items: center; min-height: 0; padding-block: 0; }
-#felt .fch-fan { min-height: 0; padding: 5px 0 14px; }
-#felt .fch-fan-slot + .fch-fan-slot { margin-left: clamp(-45px,-3vw,-18px); }
-#felt .fch-fan button:has(.paper) { width: clamp(82px,12vh,140px); overflow: hidden; border: none; }
+#felt .fch-fan { --paper: clamp(82px,12vh,140px); }
+#felt .fch-fan button:has(.paper) { overflow: hidden; border: none; }
 #felt .fch-fan button:disabled { cursor: default; transform: none; }
 #felt .fch-fan button:has(.paper)::before { display: none; }
 .stock, .fch-fan button:has(.paper) {
@@ -97,8 +96,7 @@ footer.strip {
   #felt .fch-seat-stat { font-size: 11px; }
   #felt .fch-seat-pod .fch-callout { font-size: 12px; }
   #felt .fch-player-dock { min-height: 112px; padding: 4px; }
-  #felt .fch-fan button:has(.paper) { width: min(20vw,102px); }
-  #felt .fch-fan-slot + .fch-fan-slot { margin-left: -5vw; }
+  #felt .fch-fan { --paper: min(20vw,102px); }
 }
 #felt .fch-self-chair .fch-seat-name { font-size: 13px; }
 @media (min-width: 641px) {
@@ -109,16 +107,19 @@ footer.strip {
   #felt .fch-perimeter-top { gap: min(16vw,205px); }
 }
 @media (max-width: 640px) {
-  #felt .fch-player-dock { grid-template: "self fan" auto / auto 1fr; padding: 2px 0; min-height: max(112px,calc(28vw + 19px)); }
+  #felt .fch-player-dock { padding: 2px 0; min-height: max(112px,calc(28vw + 19px)); }
+  #felt .fch-player-dock:not(:has(.fch-play-card)) { grid-template: "self fan" auto / auto 1fr; }
+  #felt .fch-player-dock .fch-dock-utility:empty { display: none; }
   #felt .fch-seat-video-frame { width: 61px; height: 48px; }
   #felt .fch-seat-video-inner { font-size: 18px; }
-  #felt .fch-fan { padding: 5px 0 8px; }
+  #felt .fch-fan { padding-block: 15px 8px; }
   #felt .fch-context-bar .muted { display: none; }
   #felt .fch-context-bar span { font-size: 12px; }
   #felt .fch-context-bar > span:first-child { flex-basis: 100%; justify-content: center; }
   #felt .fch-context-bar { justify-content: center; gap: 1px 12px; min-height: 65px; }
   #felt .fch-seat-stat { max-width: 22vw; white-space: normal; }
-  #felt .fch-arena-center { padding-top: 11px; }
+  #felt .fch-arena-center { padding-top: 4px; }
+  #felt:has(.fch-play-card) .pt-field { --w: min(17.2cqw, 6.8vh); }
   footer.strip { margin-top: 4px; }
   #felt:has(.pt-receipt) .fch-player-dock { display: none; }
   #felt:has(.pt-receipt) .fch-perimeter-top { padding-bottom: 24px; }

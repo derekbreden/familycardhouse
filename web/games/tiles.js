@@ -24,16 +24,22 @@ export function renderTiles(root, view, ctx) {
   const onlineSet = new Set(onlineSeatIds || seats.map((s) => s.id));
   const orderedIds = st.seats || seats.map((s) => s.id);
 
-  const moveKey = `${st.move_number || 0}:${view.phase}`;
-  if (moveKey !== lastMoveKey) {
+  const moveKey = JSON.stringify([me, st.move_number, view.phase, st.current_turn]);
+  if (ctx.newGame) {
+    rackOrderIds = [];
+    zoomed = false;
+  }
+  if (ctx.newGame || moveKey !== lastMoveKey) {
     lastMoveKey = moveKey;
+    pendingPlacements = [];
+    selectedTileId = null;
     confirmPass = false;
     blankPickTarget = null;
   }
 
   const rackIds = new Set(rack.map((t) => t.id));
   pendingPlacements = pendingPlacements.filter((p) => rackIds.has(p.tile_id));
-  if (selectedTileId && !rackIds.has(selectedTileId)) selectedTileId = null;
+  if (selectedTileId != null && !rackIds.has(selectedTileId)) selectedTileId = null;
 
   // Maintain user shuffle order cleanly
   rackOrderIds = rackOrderIds.filter((id) => rackIds.has(id));
@@ -57,7 +63,7 @@ export function renderTiles(root, view, ctx) {
   boardHead.className = 'fch-row';
   boardHead.style.justifyContent = 'space-between';
   boardHead.style.marginBottom = '8px';
-  boardHead.innerHTML = `<span class="muted" style="font-weight:700">Bag: ${st.bag_count ?? 0} tiles · Move ${st.move_number ?? 0}</span>`;
+  boardHead.innerHTML = `<span class="muted">${st.bag_count ?? 0} left · Move ${st.move_number ?? 0}</span>`;
 
   const buildTilesPad = () => {
     const maxScore = Math.max(...orderedIds.map((sid) => view.scores?.[sid] ?? 0), 0);
@@ -153,8 +159,11 @@ export function renderTiles(root, view, ctx) {
         const ch = (pend.assigned_letter || pend.letter || '').toUpperCase();
         cell.className = cls;
         cell.innerHTML = `${escapeHtml(ch)}${pend.letter && pend.points > 0 ? `<span class="pts">${pend.points}</span>` : ''}`;
-        cell.title = 'Click to recall tile';
+        cell.title = 'Recall tile';
+        cell.setAttribute('aria-label', `Recall ${ch} to rack`);
         cell.onclick = () => {
+          confirmPass = false;
+          selectedTileId = pend.tile_id;
           pendingPlacements = pendingPlacements.filter((p) => !(p.row === r && p.col === c));
           rerender();
         };
@@ -163,7 +172,8 @@ export function renderTiles(root, view, ctx) {
         const bLabels = { start: '★', dl: '2L', tl: '3L', dw: '2W', tw: '3W' };
         cell.textContent = (r === 7 && c === 7) ? '★' : (bLabels[bonus.toLowerCase()] || '');
         cell.onclick = () => {
-          if (!myTurn || !selectedTileId) return;
+          if (!myTurn || selectedTileId == null) return;
+          confirmPass = false;
           const tile = rack.find((t) => t.id === selectedTileId);
           if (!tile) return;
           if (!tile.letter) {
@@ -195,16 +205,15 @@ export function renderTiles(root, view, ctx) {
 
   const chairsPanel = document.createElement('div');
   chairsPanel.className = 'fch-panel';
-  chairsPanel.style.padding = '12px';
   const chairsRow = document.createElement('div');
   chairsRow.className = 'tiles-chairs-grid';
   for (const sid of orderedIds) {
     const seat = (seats || []).find((s) => s.id === sid) || { id: sid, name: sid };
-    const isTurn = activeSeats.includes(sid) && !view.finished;
+    const isTurn = activeSeats.includes(sid) && !view.finished && (activeSeats.length === 1 || sid === me);
     chairsRow.append(renderSeatPod(seat, {
       isSelf: sid === me,
       isTurn,
-      turnLabel: sid === me ? 'YOUR TURN' : 'PLAYING',
+      turnLabel: st.pending_challenge ? 'REVIEW' : sid === me ? 'YOUR TURN' : 'PLAYING',
       isOnline: onlineSet.has(sid),
       mediaState: video?.getSeatMediaState?.(sid),
       statText: `${view.scores?.[sid] ?? 0} pts · ${rackCounts[sid] ?? 0}t`,
@@ -291,7 +300,9 @@ export function renderTiles(root, view, ctx) {
     } else {
       piece.setAttribute('aria-label', 'Blank tile (0 points)');
     }
+    piece.setAttribute('aria-pressed', String(selectedTileId === tile.id));
     piece.onclick = () => {
+      confirmPass = false;
       selectedTileId = selectedTileId === tile.id ? null : tile.id;
       rerender();
     };
@@ -309,6 +320,7 @@ export function renderTiles(root, view, ctx) {
   shuffleBtn.className = 'btn subtle';
   shuffleBtn.textContent = 'Shuffle';
   shuffleBtn.onclick = () => {
+    confirmPass = false;
     for (let i = rackOrderIds.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
       [rackOrderIds[i], rackOrderIds[j]] = [rackOrderIds[j], rackOrderIds[i]];
@@ -322,14 +334,14 @@ export function renderTiles(root, view, ctx) {
     recallBtn.type = 'button';
     recallBtn.className = 'btn subtle';
     recallBtn.textContent = 'Recall';
-    recallBtn.onclick = () => { pendingPlacements = []; rerender(); };
+    recallBtn.onclick = () => { confirmPass = false; pendingPlacements = []; rerender(); };
     actRow.append(recallBtn);
   }
 
   const playBtn = document.createElement('button');
   playBtn.type = 'button';
   playBtn.className = 'btn primary';
-  playBtn.disabled = !myTurn || !pendingPlacements.length;
+  playBtn.disabled = !myTurn || !legal.can_play_tiles || !pendingPlacements.length;
   playBtn.textContent = 'Play Word';
   playBtn.onclick = () => {
     const placements = pendingPlacements.map((p) => {

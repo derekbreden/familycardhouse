@@ -9,7 +9,13 @@ import {
   escapeHtml,
 } from './common.js';
 
-let selectedSource = null;
+const picks = new WeakMap();
+
+function sameSource(a, b) {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  return a.work != null && a.work === b.work && (a.count ?? 1) === (b.count ?? 1);
+}
 
 const DECK_SWATCH = {
   burgundy: '#7a1e26',
@@ -33,6 +39,33 @@ export function renderNerts(root, view, ctx) {
   const players = st.players || [];
   const myBoard = players.find((p) => p.seat_id === me);
   const foundations = st.foundations || [];
+  const legal = view.legal_actions || {};
+  const key = JSON.stringify([me, view.phase, st.round]);
+  const held = source => {
+    if (source === 'nerts') return myBoard?.nerts_top;
+    if (source === 'waste') return myBoard?.waste_top;
+    return myBoard?.work_piles?.[source.work]?.at(-source.count);
+  };
+  const pick = ctx.newGame ? null : picks.get(root);
+  const selectedSource = pick?.key === key && held(pick.source)?.id === pick.id ? pick.source : null;
+  if (!selectedSource) picks.delete(root);
+
+  function choose(source) {
+    const card = held(source);
+    if (card && !sameSource(source, selectedSource)) picks.set(root, { key, source, id: card.id });
+    else picks.delete(root);
+    rerender();
+  }
+
+  function move(option) {
+    if (!option || !selectedSource || picks.get(root) !== pick) return;
+    picks.delete(root);
+    const action = option.dest_col == null ? 'play_to_foundation' : 'move_work';
+    sendAction({ action, ...option });
+  }
+
+  const foundationMove = index => legal.foundation_plays?.find(option =>
+    option.foundation_index === index && sameSource(option.source, selectedSource));
   const orderedIds = players.length ? players.map((p) => p.seat_id) : seats.map((s) => s.id);
   const { opponents } = seatsClockwiseFrom(seats, orderedIds, me);
   const onlineSet = new Set(onlineSeatIds || seats.map((s) => s.id));
@@ -112,7 +145,7 @@ export function renderNerts(root, view, ctx) {
       next.className = 'btn primary';
       next.style.width = '100%';
       next.textContent = 'Deal Next Round';
-      next.onclick = () => { selectedSource = null; sendAction({ action: 'next_round' }); };
+      next.onclick = () => { picks.delete(root); sendAction({ action: 'next_round' }); };
       wrap.append(next);
     }
     root.append(wrap);
@@ -163,28 +196,24 @@ export function renderNerts(root, view, ctx) {
 
   const newAce = document.createElement('button');
   newAce.type = 'button';
-  newAce.className = selectedSource ? 'btn primary' : 'btn subtle';
-  newAce.disabled = !selectedSource;
+  const ace = foundationMove(null);
+  newAce.className = ace ? 'btn primary' : 'btn subtle';
+  newAce.disabled = !ace;
   newAce.textContent = '+ Start Ace';
-  newAce.onclick = () => {
-    if (!selectedSource) return;
-    sendAction({ action: 'play_to_foundation', source: selectedSource, foundation_index: null });
-    selectedSource = null;
-  };
+  newAce.onclick = () => move(ace);
   riverRow.append(newAce);
 
   for (const pile of foundations) {
     const top = pile.cards?.[pile.cards.length - 1]?.card;
     if (!top) continue;
-    riverRow.append(renderCardEl(top, {
+    const option = foundationMove(pile.index);
+    const card = renderCardEl(top, {
       compact: true,
-      playable: Boolean(selectedSource),
-      onClick: () => {
-        if (!selectedSource) return;
-        sendAction({ action: 'play_to_foundation', source: selectedSource, foundation_index: pile.index });
-        selectedSource = null;
-      },
-    }));
+      playable: Boolean(option),
+      onClick: option ? () => move(option) : null,
+    });
+    if (option) card.classList.add('accepts-card');
+    riverRow.append(card);
   }
   aceTray.append(riverRow);
   root.append(aceTray);
@@ -205,10 +234,7 @@ export function renderNerts(root, view, ctx) {
       compact: true,
       playable: true,
       selected: isSel,
-      onClick: () => {
-        selectedSource = isSel ? null : 'nerts';
-        rerender();
-      },
+      onClick: () => choose('nerts'),
     }));
   } else {
     const callBtn = document.createElement('button');
@@ -227,17 +253,17 @@ export function renderNerts(root, view, ctx) {
     col.className = 'nerts-work-col';
     col.innerHTML = `<span class="muted">Col ${colIdx + 1}</span>`;
 
+    const drop = legal.work_moves?.find(option =>
+      option.dest_col === colIdx && sameSource(option.source, selectedSource));
     if (!pile.length) {
       const empty = document.createElement('button');
       empty.type = 'button';
       empty.className = 'fch-card cascade-top dimmed';
       empty.style.background = 'var(--chrome-bg)';
       empty.style.border = '1px dashed var(--chrome-hairline)';
-      empty.onclick = () => {
-        if (!selectedSource) return;
-        sendAction({ action: 'move_work', source: selectedSource, dest_col: colIdx });
-        selectedSource = null;
-      };
+      empty.disabled = !drop;
+      if (drop) empty.classList.add('accepts-card');
+      empty.onclick = () => move(drop);
       col.append(empty);
     } else {
       const stack = document.createElement('div');
@@ -247,20 +273,16 @@ export function renderNerts(root, view, ctx) {
         const isSel = typeof selectedSource === 'object'
           && selectedSource?.work === colIdx
           && cardIdx >= pile.length - (selectedSource.count || 1);
-        stack.append(renderCardEl(card, {
+        const source = { work: colIdx, count: countFromHere };
+        const target = drop && countFromHere === 1;
+        const face = renderCardEl(card, {
           displayMode: 'cascadeTop',
           playable: true,
           selected: isSel,
-          onClick: () => {
-            if (selectedSource && !(typeof selectedSource === 'object' && selectedSource.work === colIdx)) {
-              sendAction({ action: 'move_work', source: selectedSource, dest_col: colIdx });
-              selectedSource = null;
-              return;
-            }
-            selectedSource = isSel ? null : { work: colIdx, count: countFromHere };
-            rerender();
-          },
-        }));
+          onClick: () => target ? move(drop) : choose(source),
+        });
+        if (target) face.classList.add('accepts-card');
+        stack.append(face);
       });
       col.append(stack);
     }
@@ -299,8 +321,8 @@ export function renderNerts(root, view, ctx) {
     back: true,
     compact: true,
     deckBack: myDeckKey,
-    playable: true,
-    onClick: () => { selectedSource = null; sendAction({ action: 'flip_stock' }); },
+    playable: legal.can_flip_stock,
+    onClick: legal.can_flip_stock ? () => { picks.delete(root); sendAction({ action: 'flip_stock' }); } : null,
   }));
   const stLbl = document.createElement('span');
   stLbl.className = 'muted';
@@ -326,10 +348,7 @@ export function renderNerts(root, view, ctx) {
         compact: true,
         playable: isTop,
         selected: isTop && selectedSource === 'waste',
-        onClick: isTop ? () => {
-          selectedSource = selectedSource === 'waste' ? null : 'waste';
-          rerender();
-        } : null,
+        onClick: isTop ? () => choose('waste') : null,
       }));
     });
   }

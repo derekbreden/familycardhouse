@@ -10,6 +10,7 @@ import {
   pitchPointValue,
   renderCardEl,
   renderHeldFan,
+  cardChoice,
   renderParlorTable,
   renderPlayerDock,
   seatsClockwiseFrom,
@@ -25,7 +26,6 @@ let previewTrumpSuit = null;
 let chosenSuit = null;
 let partnerStepActive = false;
 let chosenPartnerRank = null;
-let inspectedCardId = null;
 let lastHandVersionKey = '';
 
 function getAllowedAction(view, name) {
@@ -132,10 +132,10 @@ export function renderPitch(root, view, ctx) {
   const rules = st.rules || {};
   const pointsMode = rules.points_mode || 'thirteen';
 
-  const handKey = `${st.hand_number || 0}:${view.phase}`;
-  if (handKey !== lastHandVersionKey) {
+  const handKey = `${me}:${st.hand_number || 0}:${view.phase}`;
+  if (ctx.newGame) previewTrumpSuit = null;
+  if (ctx.newGame || handKey !== lastHandVersionKey) {
     lastHandVersionKey = handKey;
-    inspectedCardId = null;
     if (view.phase === 'choose_trump' || view.phase === 'choose_trump_and_partner') {
       chosenSuit = previewTrumpSuit;
       partnerStepActive = false;
@@ -692,8 +692,7 @@ export function renderPitch(root, view, ctx) {
     video,
     centerEl,
     seatProps: (seat) => {
-      // During simultaneous exchange, NEVER light all 5 opponent chairs in amber!
-      const isTurn = !scoring && view.phase !== 'exchange' && activeSeats.includes(seat.id);
+      const isTurn = !scoring && activeSeats.length === 1 && activeSeats.includes(seat.id);
       let calloutText = '';
       let calloutKind = 'brass';
       if (view.phase === 'auction') {
@@ -730,7 +729,9 @@ export function renderPitch(root, view, ctx) {
 
   // Bottom Player Dock: Symmetric 4:3 Self-Chair + Tight Central Jumbo Fan / 2-Tier Exchange
   let fanEl = null;
-  let utilityEl = null;
+  const playableSet = new Set(view.phase === 'play' && myTurn
+    ? getAllowedAction(view, 'play_card')?.playable_card_ids : []);
+  const choice = cardChoice(root, view, ctx, handRaw, playableSet);
   let previewBarEl = null;
 
   if (view.phase === 'auction') {
@@ -803,23 +804,13 @@ export function renderPitch(root, view, ctx) {
     }
     fanEl = twoTier;
   } else if (orderedHand.length) {
-    const playAction = getAllowedAction(view, 'play_card');
-    const playableSet = new Set(playAction?.playable_card_ids || []);
     const renderedFan = renderHeldFan(orderedHand, {
       prefs,
       trumpSuitForAccent: activeSortTrump,
       playableIds: view.phase === 'play' ? playableSet : null,
-      selectedIds: inspectedCardId ? new Set([inspectedCardId]) : null,
+      selectedIds: choice.selectedIds,
       dimNonPlayable: view.phase === 'play' && myTurn,
-      onCardClick: (card) => {
-        if (view.phase === 'play' && playableSet.has(card.id)) {
-          inspectedCardId = null;
-          sendAction({ action: 'play_card', card_id: card.id });
-        } else {
-          inspectedCardId = inspectedCardId === card.id ? null : card.id;
-          rerender();
-        }
-      },
+      onCardClick: choice.onCardClick,
     });
     if (previewBarEl) {
       const stack = document.createElement('div');
@@ -854,7 +845,7 @@ export function renderPitch(root, view, ctx) {
     calloutText: selfCalloutText,
     calloutKind: selfCalloutKind,
     fanEl,
-    utilityEl,
+    utilityEl: choice.button,
     prefs,
   }));
   tricks.mount(centerEl);
@@ -893,7 +884,7 @@ function pitchTricks(root, view, ctx) {
     pitchTables.delete(root);
     return { mount() {} };
   }
-  const previous = prior?.handKey === handKey && !ctx.seek ? prior : null;
+  const previous = prior?.handKey === handKey && !ctx.seek && !ctx.newGame ? prior : null;
   const history = s.completed_tricks ?? (s.last_trick ? [s.last_trick] : []);
   const current = s.current_trick || [];
   const last = history.at(-1);
@@ -949,7 +940,7 @@ function pitchTricks(root, view, ctx) {
       for (const a of earned) {
         const note = `${a.label} · ${a.points}${a.won_by !== winner ? ' to ' + name(a.won_by) : ''}`;
         const credit = trickNode('small', 'pt-credit');
-        credit.append(trickNode('span', '', a.label + ' · '), String(a.points));
+        credit.textContent = `+${a.points} ${a.points === 1 ? 'pt' : 'pts'}`;
         if (a.won_by !== winner) credit.append(' to ' + name(a.won_by));
         el.append(credit);
         el.setAttribute('aria-label', el.getAttribute('aria-label') + ', ' + note);
@@ -1056,7 +1047,6 @@ function pitchTricks(root, view, ctx) {
   function mount(center) {
     const content = Array.from(center.childNodes);
     const hand = orderPitchHand(s.your_hand, {trumpSuit: s.trump, pointsMode: s.rules?.points_mode});
-    if (ctx.prefs?.handedness === 'left') hand.reverse();
     root.querySelectorAll('.fch-fan-slot').forEach((slot, i) => snapshot.hand.set(hand[i]?.card.id, slot));
     if (last) {
       const bar = root.querySelector('.fch-context-bar') || center;
