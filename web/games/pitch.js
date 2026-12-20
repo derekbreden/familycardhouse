@@ -12,6 +12,7 @@ import {
   renderHeldFan,
   renderParlorTable,
   renderPlayerDock,
+  seatsClockwiseFrom,
   seatName,
   escapeHtml,
 } from './common.js';
@@ -118,9 +119,9 @@ export function renderPitch(root, view, ctx) {
   const st = view.state || {};
   const me = view.seat || mySeatId;
   const activeSeats = view.active_seats || [];
-  const myTurn = activeSeats.includes(me);
+  const scoring = view.phase === 'hand_summary' || view.phase === 'game_over';
+  const myTurn = !scoring && activeSeats.includes(me);
   const handRaw = st.your_hand || st.hand || [];
-  const trick = st.current_trick || st.trick || [];
   const auc = st.auction || {};
   const scores = view.scores || {};
   const handCounts = st.hand_counts || {};
@@ -171,6 +172,7 @@ export function renderPitch(root, view, ctx) {
     }
   }
 
+  const tricks = pitchTricks(root, view, ctx);
   root.replaceChildren();
 
   // Quiet top status context strip (NO gold borders!)
@@ -517,30 +519,7 @@ export function renderPitch(root, view, ctx) {
       wait.textContent = 'Waiting for other players to discard';
       centerEl.append(wait);
     }
-  } else if (view.phase === 'play') {
-    const arena = document.createElement('div');
-    arena.className = 'fch-trick-arena';
-    if (!trick.length) {
-      arena.innerHTML = `<span class="fch-felt-label">Trick ${st.trick_number || 1}</span>`;
-    } else {
-      for (const play of trick) {
-        const slot = document.createElement('div');
-        slot.className = 'fch-trick-slot';
-        const role = pitchCardRole(play.card, st.trump, pointsMode);
-        slot.append(renderCardEl(play.card, {
-          compact: true,
-          pitchRole: role,
-          trumpSuitForAccent: st.trump,
-        }));
-        const who = document.createElement('span');
-        who.className = 'fch-trick-who';
-        who.textContent = play.seat === me ? 'You' : seatName(seats, play.seat);
-        slot.append(who);
-        arena.append(slot);
-      }
-    }
-    centerEl.append(arena);
-  } else if (view.phase === 'hand_summary' || view.phase === 'game_over') {
+  } else if (scoring) {
     const ledger = st.last_ledger;
     const well = document.createElement('div');
     well.className = 'fch-panel bid-well';
@@ -610,7 +589,7 @@ export function renderPitch(root, view, ctx) {
     centerEl,
     seatProps: (seat) => {
       // During simultaneous exchange, NEVER light all 5 opponent chairs in amber!
-      const isTurn = view.phase !== 'exchange' && activeSeats.includes(seat.id);
+      const isTurn = !scoring && view.phase !== 'exchange' && activeSeats.includes(seat.id);
       let calloutText = '';
       let calloutKind = 'brass';
       if (view.phase === 'auction') {
@@ -774,4 +753,274 @@ export function renderPitch(root, view, ctx) {
     utilityEl,
     prefs,
   }));
+  tricks.mount(centerEl);
+}
+
+// A closing play moves straight from the player's hand into completed_tricks.
+// Keep the public result on the felt independently of the host's next turn.
+const pitchTables = new WeakMap();
+
+const trickKey = t => t && [t.number, ...t.plays.map(p => p.card.id)].join('/');
+const playKey = p => p && p.card.id;
+
+function trickNode(tag, cls, text) {
+  const el = document.createElement(tag);
+  el.className = cls;
+  if (text != null) el.textContent = text;
+  return el;
+}
+
+function trickButton(label, action, cls = '') {
+  const b = trickNode('button', 'pt-btn ' + cls, label);
+  b.type = 'button';
+  b.onclick = action;
+  return b;
+}
+
+function pitchTricks(root, view, ctx) {
+  const s = view.state;
+  const me = view.seat || ctx.mySeatId;
+  const handKey = JSON.stringify([me, s.seats, s.hand_number, s.dealer]);
+  const inPlay = view.phase === 'play';
+  const scoring = ['hand_summary', 'game_over'].includes(view.phase);
+  const prior = pitchTables.get(root);
+  if (prior) clearTimeout(prior.timer);
+  if (!inPlay && !scoring) {
+    pitchTables.delete(root);
+    return { mount() {} };
+  }
+  const previous = prior?.handKey === handKey && !ctx.seek ? prior : null;
+  const history = s.completed_tricks ?? (s.last_trick ? [s.last_trick] : []);
+  const current = s.current_trick || [];
+  const last = history.at(-1);
+  const key = trickKey(last);
+  const now = performance.now();
+  // A card already led to the next trick always takes precedence.
+  const fresh = previous && last && last.number > previous.number && !current.length;
+  const arriving = (fresh ? last.plays : current).at(-1);
+  const handSource = arriving?.seat === me && previous?.hand.get(arriving.card.id)?.getBoundingClientRect();
+  const holdUntil = current.length ? 0 : fresh ? now + 1900 : previous?.key === key ? previous.holdUntil : 0;
+  const snapshot = {
+    handKey, key, number: last?.number || 0, holdUntil,
+    review: previous?.review, current: current.map(playKey), hand: new Map(),
+  };
+  pitchTables.set(root, snapshot);
+  const name = seat => seat === me ? 'You' : seatName(ctx.seats, seat);
+  const { opponents } = seatsClockwiseFrom(ctx.seats, s.seats, me);
+  const order = [me, ...opponents.map(o => o.id)];
+  const motion = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const ledger = scoring ? s.last_ledger : null;
+  const awards = ledger?.awards || [];
+  const row = ctx.trickLayout === 'row';
+  const describe = card => {
+    const p = cardParts(card);
+    return p.isJoker ? (p.isHighJoker ? 'High joker' : 'Low joker') : p.label + p.suit;
+  };
+
+  function spot(play, i, winner, review) {
+    const el = trickNode('div', 'pt-spot');
+    el.dataset.player = play.seat;
+    el.dataset.card = play.card.id;
+    const who = name(play.seat);
+    const won = winner === play.seat;
+    const role = pitchCardRole(play.card, s.trump, s.rules?.points_mode);
+    const paper = ctx.trickFace?.(play.card) || renderCardEl(play.card, {
+      compact: true, pitchRole: role, trumpSuitForAccent: s.trump,
+    });
+    const flags = [i === 0 && 'led', won && 'won'].filter(Boolean);
+    el.setAttribute('role', 'img');
+    el.setAttribute('aria-label', [who, describe(play.card), ...flags].join(', '));
+    const tag = trickNode('span', 'pt-owner', who);
+    tag.title = who;
+    if (won) {
+      el.classList.add('pt-won');
+      tag.textContent = '✓ ' + who;
+    }
+    if (i === 0) el.classList.add('pt-led');
+    el.append(paper, tag);
+    if (review) {
+      const credit = awards.filter(a => a.card?.id === play.card.id && a.won_by);
+      for (const a of credit) {
+        const note = `${a.label} · ${a.points}${a.won_by !== winner ? ' to ' + name(a.won_by) : ''}`;
+        el.append(trickNode('small', 'pt-credit', note));
+        el.setAttribute('aria-label', el.getAttribute('aria-label') + ', ' + note);
+      }
+    }
+    return el;
+  }
+
+  const trickFor = card => card && history.find(t => t.plays.some(p => p.card.id === card.id));
+  function openBook(number, selected, source = opener) {
+    const book = document.createElement('dialog');
+    book.className = 'pt-book';
+    book.setAttribute('aria-label', 'Tricks this hand');
+    const close = trickButton('Done', () => book.close());
+    const header = trickNode('div', 'pt-book-head');
+    header.append(trickNode('h2', '', 'Hand ' + s.hand_number), close);
+    const pages = trickNode('div', 'pt-pages');
+    const detail = trickNode('div', 'pt-detail');
+    detail.setAttribute('aria-live', 'polite');
+    const left = trickNode('div', 'pt-overview');
+    const tally = trickNode('div', 'pt-tally');
+    function read(t, cardId) {
+      snapshot.review = { number: t.number, cardId };
+      for (const b of pages.children) b.setAttribute('aria-pressed', String(b.value === String(t.number)));
+      for (const b of tally.querySelectorAll('button')) {
+        b.setAttribute('aria-pressed', String(cardId != null && b.value === String(cardId)));
+      }
+      const line = trickNode('div', 'pt-line');
+      t.plays.forEach((p, i) => {
+        const el = spot(p, i, t.winner, true);
+        if (p.card.id === cardId) el.classList.add('pt-picked');
+        line.append(el);
+      });
+      const winner = `${name(t.winner)} won trick ${t.number}`;
+      detail.replaceChildren(trickNode('h3', '', winner), line);
+      const next = history.find(n => n.number === t.number + 1)?.plays[0]?.seat
+        ?? current[0]?.seat ?? (inPlay ? view.active_seats[0] : null);
+      if (next && next !== t.winner) detail.append(trickNode('p', 'pt-next', name(next) + (next === me ? ' lead next' : ' leads next')));
+    }
+    history.forEach(t => {
+      const button = trickButton(String(t.number), () => read(t));
+      button.value = t.number;
+      button.setAttribute('aria-label', `Trick ${t.number}, won by ${name(t.winner)}`);
+      pages.append(button);
+    });
+    left.append(pages, detail);
+    book.append(header, left);
+    if (ledger) {
+      const total = ledger.bidding_team_points;
+      const delta = ledger.score_deltas?.[ledger.high_bidder];
+      const team = [ledger.high_bidder, ledger.partner].filter(Boolean).map(name).join(' & ');
+      const contract = ledger.bid_moon ? 'Moon' : 'Bid ' + ledger.bid_amount;
+      const result = ledger.bid_made ? 'Made' : 'Set';
+      const summary = trickNode('div', 'pt-contract');
+      summary.append(trickNode('span', '', team + '  ·  ' + contract),
+        trickNode('b', '', `${total} points  ·  ${result}${delta == null ? '' : '  ' + (delta >= 0 ? '+' : '−') + Math.abs(delta)}`));
+      left.append(summary);
+      tally.append(trickNode('b', '', `Bidders ${total}  ·  Defenders ${ledger.defending_team_points}`));
+      for (const a of awards) {
+        const found = trickFor(a.card);
+        const text = a.card && !cardParts(a.card).isJoker ? `${a.label} ${describe(a.card)}` : a.label;
+        const item = found ? trickButton('', () => {
+          read(found, a.card.id);
+          if (detail.getBoundingClientRect().top < book.getBoundingClientRect().top) {
+            book.scrollTop = 0;
+            pages.querySelector('[aria-pressed=true]')?.focus({preventScroll: true});
+          }
+        }, 'pt-award') : trickNode('div', 'pt-award');
+        if (found) item.value = a.card.id;
+        item.append(trickNode('span', '', text),
+          trickNode('span', '', a.won_by ? name(a.won_by) : 'Unclaimed'),
+          trickNode('b', '', a.won_by ? '+' + a.points : '–'),
+          trickNode('span', '', found ? `Trick ${found.number} ›` : ''));
+        tally.append(item);
+      }
+      book.append(tally);
+    }
+    read(history.find(t => t.number === number) || last, selected);
+    book.onclose = () => {
+      snapshot.review = null;
+      book.remove();
+      if (source.isConnected) source.focus({preventScroll: true});
+    };
+    book.onclick = e => {
+      if (e.target !== book) return;
+      const b = book.getBoundingClientRect();
+      if (e.clientX < b.left || e.clientX > b.right || e.clientY < b.top || e.clientY > b.bottom) book.close();
+    };
+    root.append(book);
+    book.showModal();
+  }
+
+  const opener = trickButton(scoring ? 'Review points' : `Tricks · ${history.length}`, () => openBook(last.number), 'pt-open');
+  opener.setAttribute('aria-haspopup', 'dialog');
+  function seatOffset(el, seat, source) {
+    const pod = Array.from(root.querySelectorAll('.fch-seat-pod')).find(p => p.dataset.seat === seat);
+    const target = source || (pod?.querySelector('.fch-seat-video-frame') || pod || root).getBoundingClientRect();
+    const box = el.getBoundingClientRect();
+    const x = target.left + target.width / 2 - box.left - box.width / 2;
+    const y = target.top + target.height / 2 - box.top - box.height / 2;
+    return `translate(${x}px, ${y}px)`;
+  }
+
+  function mount(center) {
+    const content = Array.from(center.childNodes);
+    const hand = orderPitchHand(s.your_hand, {trumpSuit: s.trump, pointsMode: s.rules?.points_mode});
+    if (ctx.prefs?.handedness === 'left') hand.reverse();
+    root.querySelectorAll('.fch-fan-slot').forEach((slot, i) => snapshot.hand.set(hand[i]?.card.id, slot));
+    if (last) {
+      const bar = root.querySelector('.fch-context-bar') || center;
+      bar.append(opener);
+      if (snapshot.review) openBook(snapshot.review.number, snapshot.review.cardId);
+    }
+    const stage = trickNode('div', 'pt-stage');
+    stage.setAttribute('aria-live', 'polite');
+    function show(plays, won, entering) {
+      const field = trickNode('div', 'pt-field' + (row ? ' pt-row' : ''));
+      field.dataset.count = order.length;
+      const number = won ? last.number : s.trick_number;
+      field.setAttribute('aria-label', 'Trick ' + number);
+      field.setAttribute('role', 'group');
+      if (row && plays.length) {
+        const waiting = won ? [] : order.filter(id => s.hand_counts[id] && !plays.some(p => p.seat === id));
+        field.style.gridTemplateColumns = `repeat(${plays.length + waiting.length}, var(--w))`;
+      }
+      if (!plays.length) field.append(trickNode('span', 'pt-empty', 'Trick ' + number));
+      plays.forEach((p, i) => {
+        const el = spot(p, i, won ? last.winner : null, false);
+        el.dataset.place = order.indexOf(p.seat);
+        field.append(el);
+      });
+      stage.replaceChildren(field);
+      if (won) {
+        const win = trickNode('strong', 'pt-result', `${name(last.winner)} won trick ${number}`);
+        stage.append(win);
+      }
+      center.replaceChildren(stage);
+      if (entering && plays.length) {
+        const el = field.lastElementChild;
+        ctx.onCardLand?.();
+        if (motion) el.animate([
+          { transform: seatOffset(el, plays.at(-1).seat, handSource) + (handSource ? '' : ' scale(.48)') + ' rotate(-12deg)', opacity: .3 },
+          { transform: 'none', opacity: 1 },
+        ], { duration: 270, easing: 'cubic-bezier(.18,.75,.29,1)' });
+      }
+    }
+    function resume() {
+      if (!stage.isConnected || pitchTables.get(root) !== snapshot) return;
+      snapshot.holdUntil = 0;
+      if (inPlay) show(current, false, current.length > 0);
+      else center.replaceChildren(...content);
+    }
+    if (last && (ctx.holdResult || holdUntil > now)) {
+      show(last.plays, true, fresh);
+      if (ctx.holdResult) return;
+      snapshot.timer = setTimeout(() => {
+        if (!stage.isConnected || !motion || row) return resume();
+        stage.querySelectorAll('.pt-spot').forEach(el => {
+          el.animate([{transform: 'none'}, {transform: seatOffset(el, last.winner) + ' scale(.35)', opacity: 0}],
+            {duration: 320, easing: 'ease-in', fill: 'forwards'});
+        });
+        snapshot.timer = setTimeout(resume, 320);
+      }, holdUntil - now);
+    } else if (inPlay) {
+      show(current, false, previous && !previous.current.includes(playKey(current.at(-1))));
+    }
+  }
+  function linkAwards(slip) {
+    for (const chip of slip.querySelectorAll('.pitch-point-chip[data-card]')) {
+      const award = awards.find(a => a.card?.id === Number(chip.dataset.card));
+      const t = trickFor(award?.card);
+      if (!t) continue;
+      const button = trickButton('', () => openBook(t.number, award.card.id, button));
+      button.className = chip.className;
+      button.dataset.card = chip.dataset.card;
+      button.setAttribute('aria-haspopup', 'dialog');
+      button.setAttribute('aria-label', `${describe(award.card)}, ${award.points} points, review trick ${t.number}`);
+      button.append(...chip.childNodes);
+      chip.replaceWith(button);
+    }
+  }
+  return {mount, linkAwards};
 }
