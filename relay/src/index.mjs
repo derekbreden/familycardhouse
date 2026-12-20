@@ -36,6 +36,27 @@ const MAX_BETA_EMAIL_LEN = 254;
 const MAX_BETA_REQUESTS = 2000;
 const ANDROID_BETA_DO_KEY = "$internal:android-beta-requests";
 
+export const APPLE_ROOT_CA_G3_SHA256 =
+  "63343abfb89a6a03ebb57e9b3f5fa7be7c4f5c756f3017b3a8c488c3653e9179";
+const DEFAULT_APPLE_BUNDLE_ID = "com.familycardhouse.ios";
+const DEFAULT_APPLE_CLOUD_PRODUCT_ID = "com.familycardhouse.ios.cloud_house.monthly";
+const DEFAULT_GOOGLE_PACKAGE_NAME = "com.familycardhouse.android";
+const DEFAULT_GOOGLE_CLOUD_PRODUCT_ID = "fch_cloud_house_monthly";
+const MAX_JWS_BYTES = 64 * 1024;
+const MAX_RTDN_BODY_BYTES = 128 * 1024;
+const OID_EC_PUBLIC_KEY = "1.2.840.10045.2.1";
+const OID_BASIC_CONSTRAINTS = "2.5.29.19";
+const EC_CURVE_BY_OID = {
+  "1.2.840.10045.3.1.7": { namedCurve: "P-256", coordLen: 32 },
+  "1.3.132.0.34": { namedCurve: "P-384", coordLen: 48 },
+  "1.3.132.0.35": { namedCurve: "P-521", coordLen: 66 },
+};
+const ECDSA_HASH_BY_OID = {
+  "1.2.840.10045.4.3.2": "SHA-256",
+  "1.2.840.10045.4.3.3": "SHA-384",
+  "1.2.840.10045.4.3.4": "SHA-512",
+};
+
 export const KIND_OPEN = 0x01;
 export const KIND_DATA = 0x02;
 export const KIND_CLOSE = 0x03;
@@ -144,6 +165,47 @@ function base64ToBytes(b64) {
   return out;
 }
 
+function bytesToBase64Url(bytes) {
+  return bytesToBase64(bytes).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+
+function base64UrlToBytes(b64u) {
+  if (typeof b64u !== "string" || !/^[A-Za-z0-9_-]+$/.test(b64u)) {
+    return null;
+  }
+  const padLen = (4 - (b64u.length % 4)) % 4;
+  if (padLen === 3) return null;
+  const b64 = b64u.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat(padLen);
+  try {
+    return base64ToBytes(b64);
+  } catch {
+    return null;
+  }
+}
+
+function decodeStandardBase64(raw) {
+  if (typeof raw !== "string") return null;
+  const cleaned = raw.replace(/\s+/g, "");
+  if (!cleaned || !/^[A-Za-z0-9+/]+={0,2}$/.test(cleaned)) return null;
+  const padLen = (4 - (cleaned.length % 4)) % 4;
+  if (padLen === 3) return null;
+  try {
+    return base64ToBytes(cleaned + "=".repeat(padLen));
+  } catch {
+    return null;
+  }
+}
+
+function bytesEqual(a, b) {
+  if (!(a instanceof Uint8Array) || !(b instanceof Uint8Array)) return false;
+  if (a.byteLength !== b.byteLength) return false;
+  let diff = 0;
+  for (let i = 0; i < a.byteLength; i++) {
+    diff |= a[i] ^ b[i];
+  }
+  return diff === 0;
+}
+
 function jsonResponse(body, status = 200, extraHeaders = {}) {
   return new Response(JSON.stringify(body), {
     status,
@@ -176,6 +238,12 @@ function getNowSec(env) {
   return typeof env?.__TEST_NOW_SEC === "number"
     ? env.__TEST_NOW_SEC
     : Math.floor(Date.now() / 1000);
+}
+
+function getNowMs(env) {
+  return typeof env?.__TEST_NOW_SEC === "number"
+    ? env.__TEST_NOW_SEC * 1000
+    : Date.now();
 }
 
 export function constantTimeEqual(a, b) {
@@ -1099,7 +1167,10 @@ async function provisionManagedHouse(env, origin, opts) {
         invite_code: inviteCode,
         stripe_customer_id: opts.stripeCustomerId || null,
         stripe_subscription_id: opts.stripeSubscriptionId || null,
+        billing_provider: opts.billingProvider || "stripe",
+        external_subscription_id: opts.externalSubscriptionId || opts.stripeSubscriptionId || null,
         idempotent: Boolean(opts.idempotent),
+        recover_admin: Boolean(opts.recoverAdmin),
         bundle: bundlePayload,
       }),
     }),
@@ -1111,6 +1182,8 @@ async function provisionManagedHouse(env, origin, opts) {
   }
 
   const wsOrigin = origin.replace(/^http/i, "ws");
+  const effectiveInviteCode = initData.invite_code || inviteCode;
+  const includeCredentials = !initData.already_existed || Boolean(initData.admin_rotated);
   return {
     ok: true,
     status: initData.already_existed ? 200 : 201,
@@ -1119,13 +1192,13 @@ async function provisionManagedHouse(env, origin, opts) {
       house_id: houseId,
       name: initData.name || houseName,
       already_existed: Boolean(initData.already_existed),
-      ...(initData.already_existed
-        ? {}
-        : {
+      ...(includeCredentials
+        ? {
             admin_token: adminToken,
-            invite_code: inviteCode,
-            invite_link: `${origin}/v1/managed/${houseId}/ws?invite=${inviteCode}`,
-          }),
+            invite_code: effectiveInviteCode,
+            invite_link: `${origin}/v1/managed/${houseId}/ws?invite=${effectiveInviteCode}`,
+          }
+        : {}),
       ws_url: `${wsOrigin}/v1/managed/${houseId}/ws`,
       bundle_url: `${origin}/v1/managed/${houseId}/bundle`,
     },
@@ -1549,6 +1622,1109 @@ async function handleStripeWebhook(request, url, env) {
 }
 
 // ---------------------------------------------------------------------------
+// Apple StoreKit 2 (JWS ES256 + X.509 DER Chain) & App Store Server Notifications v2
+// ---------------------------------------------------------------------------
+
+function readDerNode(bytes, offset, limit = bytes.length) {
+  if (offset >= limit) return null;
+  const tag = bytes[offset];
+  let pos = offset + 1;
+  if ((tag & 0x1f) === 0x1f) {
+    let count = 0;
+    while (pos < limit && count < 4) {
+      const b = bytes[pos++];
+      count++;
+      if ((b & 0x80) === 0) break;
+      if (count === 4) return null;
+    }
+  }
+  if (pos >= limit) return null;
+  const lenByte = bytes[pos++];
+  let contentLen = 0;
+  if (lenByte < 0x80) {
+    contentLen = lenByte;
+  } else {
+    const numOctets = lenByte & 0x7f;
+    if (numOctets === 0 || numOctets > 4) return null;
+    if (pos + numOctets > limit) return null;
+    if (bytes[pos] === 0x00) return null;
+    for (let i = 0; i < numOctets; i++) {
+      contentLen = (contentLen << 8) | bytes[pos++];
+    }
+    if (contentLen < 0x80) return null;
+  }
+  const contentStart = pos;
+  const end = contentStart + contentLen;
+  if (end > limit) return null;
+  return {
+    tag,
+    start: offset,
+    contentStart,
+    contentLen,
+    end,
+    raw: bytes.subarray(offset, end),
+    content: bytes.subarray(contentStart, end),
+  };
+}
+
+function readDerChildren(bytes, node) {
+  const children = [];
+  let pos = node.contentStart;
+  while (pos < node.end) {
+    const child = readDerNode(bytes, pos, node.end);
+    if (!child) return null;
+    children.push(child);
+    pos = child.end;
+  }
+  return children;
+}
+
+function decodeOid(bytes) {
+  if (!bytes || bytes.length === 0) return null;
+  const b0 = bytes[0];
+  let arcs;
+  if (b0 < 40) {
+    arcs = [0, b0];
+  } else if (b0 < 80) {
+    arcs = [1, b0 - 40];
+  } else {
+    arcs = [2, b0 - 80];
+  }
+  let val = 0;
+  let inArc = false;
+  for (let i = 1; i < bytes.length; i++) {
+    const b = bytes[i];
+    if (!inArc && b === 0x80) return null; // Reject overlong VLQ
+    inArc = true;
+    if (val > 0x00ffffff) return null;
+    val = (val << 7) | (b & 0x7f);
+    if ((b & 0x80) === 0) {
+      arcs.push(val);
+      val = 0;
+      inArc = false;
+    }
+  }
+  if (inArc) return null;
+  return arcs.join(".");
+}
+
+function parseX509Time(node) {
+  if (!node || (node.tag !== 0x17 && node.tag !== 0x18)) return null;
+  const str = textDecoder.decode(node.content);
+  if (node.tag === 0x17) {
+    const m = str.match(/^(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})Z$/);
+    if (!m) return null;
+    const yy = Number(m[1]);
+    const year = yy >= 50 ? 1900 + yy : 2000 + yy;
+    const mon = Number(m[2]);
+    const day = Number(m[3]);
+    const hr = Number(m[4]);
+    const min = Number(m[5]);
+    const sec = Number(m[6]);
+    if (mon < 1 || mon > 12 || day < 1 || day > 31 || hr > 23 || min > 59 || sec > 59) return null;
+    return Date.UTC(year, mon - 1, day, hr, min, sec);
+  }
+  const m = str.match(/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})Z$/);
+  if (!m) return null;
+  const year = Number(m[1]);
+  const mon = Number(m[2]);
+  const day = Number(m[3]);
+  const hr = Number(m[4]);
+  const min = Number(m[5]);
+  const sec = Number(m[6]);
+  if (mon < 1 || mon > 12 || day < 1 || day > 31 || hr > 23 || min > 59 || sec > 59) return null;
+  return Date.UTC(year, mon - 1, day, hr, min, sec);
+}
+
+function derEcdsaSigToP1363(derBytes, coordLen) {
+  const seq = readDerNode(derBytes, 0, derBytes.length);
+  if (!seq || seq.tag !== 0x30 || seq.end !== derBytes.length) return null;
+  const children = readDerChildren(derBytes, seq);
+  if (!children || children.length !== 2) return null;
+
+  const out = new Uint8Array(coordLen * 2);
+  for (let i = 0; i < 2; i++) {
+    const intNode = children[i];
+    if (intNode.tag !== 0x02) return null;
+    let val = intNode.content;
+    if (val.length === 0) return null;
+    if ((val[0] & 0x80) !== 0) return null; // Negative integer invalid
+    if (val.length > 1 && val[0] === 0x00) {
+      if ((val[1] & 0x80) === 0) return null; // Non-canonical leading zero
+      val = val.subarray(1);
+    }
+    if (val.length === 0 || val.length > coordLen) return null;
+    if (val.every((b) => b === 0)) return null;
+    out.set(val, i * coordLen + (coordLen - val.length));
+  }
+  return out;
+}
+
+export function parseX509Certificate(derBytes) {
+  if (!(derBytes instanceof Uint8Array) || derBytes.byteLength === 0) return null;
+  const root = readDerNode(derBytes, 0, derBytes.length);
+  if (!root || root.tag !== 0x30 || root.end !== derBytes.length) return null;
+  const top = readDerChildren(derBytes, root);
+  if (!top || top.length !== 3) return null;
+
+  const [tbsNode, sigAlgNode, sigValNode] = top;
+  if (tbsNode.tag !== 0x30 || sigAlgNode.tag !== 0x30 || sigValNode.tag !== 0x03) return null;
+  if (sigValNode.content.length < 2 || sigValNode.content[0] !== 0x00) return null;
+  const signatureDer = sigValNode.content.subarray(1);
+
+  const sigAlgChildren = readDerChildren(derBytes, sigAlgNode);
+  if (!sigAlgChildren || sigAlgChildren.length < 1 || sigAlgChildren[0].tag !== 0x06) return null;
+  const signatureAlgorithmOid = decodeOid(sigAlgChildren[0].content);
+  const signatureHash = signatureAlgorithmOid ? ECDSA_HASH_BY_OID[signatureAlgorithmOid] || null : null;
+  if (!signatureAlgorithmOid || !signatureHash) return null;
+
+  const tbsChildren = readDerChildren(derBytes, tbsNode);
+  if (!tbsChildren || tbsChildren.length < 6) return null;
+  let idx = 0;
+  if (tbsChildren[0].tag === 0xa0) {
+    idx = 1;
+  }
+  if (tbsChildren.length < idx + 6) return null;
+
+  const serialNode = tbsChildren[idx];
+  const innerSigAlgNode = tbsChildren[idx + 1];
+  const issuerNode = tbsChildren[idx + 2];
+  const validityNode = tbsChildren[idx + 3];
+  const subjectNode = tbsChildren[idx + 4];
+  const spkiNode = tbsChildren[idx + 5];
+
+  if (
+    serialNode.tag !== 0x02 ||
+    innerSigAlgNode.tag !== 0x30 ||
+    issuerNode.tag !== 0x30 ||
+    validityNode.tag !== 0x30 ||
+    subjectNode.tag !== 0x30 ||
+    spkiNode.tag !== 0x30
+  ) {
+    return null;
+  }
+
+  const innerSigChildren = readDerChildren(derBytes, innerSigAlgNode);
+  if (!innerSigChildren || innerSigChildren.length < 1 || innerSigChildren[0].tag !== 0x06) {
+    return null;
+  }
+  const innerSigOid = decodeOid(innerSigChildren[0].content);
+  if (innerSigOid !== signatureAlgorithmOid) return null;
+
+  const validityChildren = readDerChildren(derBytes, validityNode);
+  if (!validityChildren || validityChildren.length !== 2) return null;
+  const notBeforeMs = parseX509Time(validityChildren[0]);
+  const notAfterMs = parseX509Time(validityChildren[1]);
+  if (notBeforeMs === null || notAfterMs === null || notAfterMs < notBeforeMs) return null;
+
+  const spkiChildren = readDerChildren(derBytes, spkiNode);
+  if (
+    !spkiChildren ||
+    spkiChildren.length !== 2 ||
+    spkiChildren[0].tag !== 0x30 ||
+    spkiChildren[1].tag !== 0x03
+  ) {
+    return null;
+  }
+  const spkiAlgChildren = readDerChildren(derBytes, spkiChildren[0]);
+  if (
+    !spkiAlgChildren ||
+    spkiAlgChildren.length < 2 ||
+    spkiAlgChildren[0].tag !== 0x06 ||
+    spkiAlgChildren[1].tag !== 0x06
+  ) {
+    return null;
+  }
+  const keyAlgOid = decodeOid(spkiAlgChildren[0].content);
+  if (keyAlgOid !== OID_EC_PUBLIC_KEY) return null;
+  const curveOid = decodeOid(spkiAlgChildren[1].content);
+  const curveInfo = curveOid ? EC_CURVE_BY_OID[curveOid] || null : null;
+  if (!curveInfo) return null;
+
+  let hasBasicConstraints = false;
+  let isCa = false;
+  for (let i = idx + 6; i < tbsChildren.length; i++) {
+    if (tbsChildren[i].tag !== 0xa3) continue;
+    const extWrapper = readDerChildren(derBytes, tbsChildren[i]);
+    if (!extWrapper || extWrapper.length !== 1 || extWrapper[0].tag !== 0x30) return null;
+    const extList = readDerChildren(derBytes, extWrapper[0]);
+    if (!extList) return null;
+    for (const ext of extList) {
+      if (ext.tag !== 0x30) return null;
+      const extParts = readDerChildren(derBytes, ext);
+      if (!extParts || extParts.length < 2 || extParts[0].tag !== 0x06) return null;
+      const extOid = decodeOid(extParts[0].content);
+      if (extOid === OID_BASIC_CONSTRAINTS) {
+        const extVal = extParts[extParts.length - 1];
+        if (extVal.tag !== 0x04) return null;
+        const bcSeq = readDerNode(extVal.content, 0, extVal.content.length);
+        if (!bcSeq || bcSeq.tag !== 0x30 || bcSeq.end !== extVal.content.length) return null;
+        const bcChildren = readDerChildren(extVal.content, bcSeq);
+        if (!bcChildren) return null;
+        hasBasicConstraints = true;
+        if (bcChildren.length > 0 && bcChildren[0].tag === 0x01) {
+          isCa = bcChildren[0].content.length === 1 && bcChildren[0].content[0] !== 0x00;
+        }
+      }
+    }
+  }
+
+  return {
+    raw: derBytes,
+    tbsDer: tbsNode.raw,
+    issuerDer: issuerNode.raw,
+    subjectDer: subjectNode.raw,
+    notBeforeMs,
+    notAfterMs,
+    spkiDer: spkiNode.raw,
+    namedCurve: curveInfo.namedCurve,
+    coordLen: curveInfo.coordLen,
+    signatureAlgorithmOid,
+    signatureHash,
+    signatureDer,
+    hasBasicConstraints,
+    isCa,
+  };
+}
+
+function getTrustedAppleRootPins(env) {
+  const pins = new Set([APPLE_ROOT_CA_G3_SHA256]);
+  if (env?.APPLE_ALLOW_TEST_ROOT === "true" && typeof env?.APPLE_TRUSTED_ROOT_SHA256 === "string") {
+    for (const rawPin of env.APPLE_TRUSTED_ROOT_SHA256.split(",")) {
+      const cleaned = rawPin.trim().toLowerCase().replace(/:/g, "");
+      if (SHA256_HEX_RE.test(cleaned)) {
+        pins.add(cleaned);
+      }
+    }
+  }
+  return pins;
+}
+
+export async function verifyAppleJws(jws, env) {
+  if (typeof jws !== "string" || jws.length === 0 || jws.length > MAX_JWS_BYTES) {
+    return { ok: false, status: 401, error: "invalid_jws" };
+  }
+  const parts = jws.split(".");
+  if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) {
+    return { ok: false, status: 401, error: "invalid_jws" };
+  }
+  const [headerB64u, payloadB64u, sigB64u] = parts;
+  const headerBytes = base64UrlToBytes(headerB64u);
+  const payloadBytes = base64UrlToBytes(payloadB64u);
+  const sigBytes = base64UrlToBytes(sigB64u);
+  if (!headerBytes || !payloadBytes || !sigBytes) {
+    return { ok: false, status: 401, error: "invalid_jws" };
+  }
+
+  let header;
+  let payload;
+  try {
+    header = JSON.parse(fatalTextDecoder.decode(headerBytes));
+    payload = JSON.parse(fatalTextDecoder.decode(payloadBytes));
+  } catch {
+    return { ok: false, status: 401, error: "invalid_jws_json" };
+  }
+
+  if (
+    !header ||
+    typeof header !== "object" ||
+    Array.isArray(header) ||
+    !payload ||
+    typeof payload !== "object" ||
+    Array.isArray(payload)
+  ) {
+    return { ok: false, status: 401, error: "invalid_jws_json" };
+  }
+
+  if (header.alg !== "ES256") {
+    return { ok: false, status: 401, error: "unsupported_jws_alg" };
+  }
+  if (!Array.isArray(header.x5c) || header.x5c.length < 2 || header.x5c.length > 5) {
+    return { ok: false, status: 401, error: "invalid_jws_x5c" };
+  }
+  if (sigBytes.byteLength !== 64) {
+    return { ok: false, status: 401, error: "invalid_jws_signature" };
+  }
+
+  const certs = [];
+  for (const rawCert of header.x5c) {
+    const der = decodeStandardBase64(rawCert);
+    if (!der) {
+      return { ok: false, status: 401, error: "invalid_jws_certificate" };
+    }
+    const parsed = parseX509Certificate(der);
+    if (!parsed) {
+      return { ok: false, status: 401, error: "invalid_jws_certificate" };
+    }
+    certs.push(parsed);
+  }
+
+  // Root pin verification
+  const rootCert = certs[certs.length - 1];
+  const rootSha256 = await sha256Hex(rootCert.raw);
+  const trustedPins = getTrustedAppleRootPins(env);
+  let rootPinned = false;
+  for (const pin of trustedPins) {
+    if (constantTimeEqual(rootSha256, pin)) {
+      rootPinned = true;
+      break;
+    }
+  }
+  if (!rootPinned) {
+    return { ok: false, status: 401, error: "untrusted_root_certificate" };
+  }
+
+  // Certificate validity window & CA constraints
+  const nowMs = getNowMs(env);
+  if (certs[0].hasBasicConstraints && certs[0].isCa) {
+    return { ok: false, status: 401, error: "invalid_leaf_certificate" };
+  }
+  for (let i = 0; i < certs.length; i++) {
+    const cert = certs[i];
+    if (nowMs < cert.notBeforeMs || nowMs > cert.notAfterMs) {
+      return { ok: false, status: 401, error: "expired_certificate" };
+    }
+    if (i >= 1 && !cert.isCa) {
+      return { ok: false, status: 401, error: "invalid_ca_certificate" };
+    }
+  }
+
+  // Import SPKI public keys for every certificate in the chain
+  const pubKeys = [];
+  for (const cert of certs) {
+    try {
+      const key = await crypto.subtle.importKey(
+        "spki",
+        cert.spkiDer,
+        { name: "ECDSA", namedCurve: cert.namedCurve },
+        false,
+        ["verify"],
+      );
+      pubKeys.push(key);
+    } catch {
+      return { ok: false, status: 401, error: "invalid_certificate_key" };
+    }
+  }
+
+  // Verify issuer/subject linkage & cryptographic signatures along the chain
+  for (let i = 0; i < certs.length - 1; i++) {
+    const subject = certs[i];
+    const issuer = certs[i + 1];
+    if (!bytesEqual(subject.issuerDer, issuer.subjectDer)) {
+      return { ok: false, status: 401, error: "certificate_chain_mismatch" };
+    }
+    const p1363Sig = derEcdsaSigToP1363(subject.signatureDer, issuer.coordLen);
+    if (!p1363Sig) {
+      return { ok: false, status: 401, error: "invalid_certificate_signature" };
+    }
+    const validLink = await crypto.subtle.verify(
+      { name: "ECDSA", hash: subject.signatureHash },
+      pubKeys[i + 1],
+      p1363Sig,
+      subject.tbsDer,
+    );
+    if (!validLink) {
+      return { ok: false, status: 401, error: "invalid_certificate_signature" };
+    }
+  }
+
+  // Verify root self-signature
+  if (!bytesEqual(rootCert.issuerDer, rootCert.subjectDer)) {
+    return { ok: false, status: 401, error: "invalid_root_certificate" };
+  }
+  const rootSigP1363 = derEcdsaSigToP1363(rootCert.signatureDer, rootCert.coordLen);
+  if (!rootSigP1363) {
+    return { ok: false, status: 401, error: "invalid_root_certificate" };
+  }
+  const rootValid = await crypto.subtle.verify(
+    { name: "ECDSA", hash: rootCert.signatureHash },
+    pubKeys[pubKeys.length - 1],
+    rootSigP1363,
+    rootCert.tbsDer,
+  );
+  if (!rootValid) {
+    return { ok: false, status: 401, error: "invalid_root_certificate" };
+  }
+
+  // Verify JWS ES256 signature against leaf P-256 public key
+  if (certs[0].namedCurve !== "P-256") {
+    return { ok: false, status: 401, error: "invalid_leaf_certificate" };
+  }
+  const signingInput = textEncoder.encode(`${headerB64u}.${payloadB64u}`);
+  const jwsValid = await crypto.subtle.verify(
+    { name: "ECDSA", hash: "SHA-256" },
+    pubKeys[0],
+    sigBytes,
+    signingInput,
+  );
+  if (!jwsValid) {
+    return { ok: false, status: 401, error: "invalid_jws_signature" };
+  }
+
+  return { ok: true, header, payload, rootSha256 };
+}
+
+export async function deriveAppleHouseId(originalTransactionId) {
+  const hash = await sha256Hex(`apple:${originalTransactionId}`);
+  return `fch_ap_${hash.slice(0, 16)}`;
+}
+
+export async function deriveGoogleHouseId(purchaseToken) {
+  const hash = await sha256Hex(`google:${purchaseToken}`);
+  return `fch_gp_${hash.slice(0, 16)}`;
+}
+
+function mapAppleNotificationStatus(notificationType, subtype) {
+  switch (notificationType) {
+    case "SUBSCRIBED":
+    case "DID_RENEW":
+    case "OFFER_REDEEMED":
+    case "RENEWAL_EXTENDED":
+    case "REFUND_REVERSED":
+      return "active";
+    case "DID_FAIL_TO_RENEW":
+      return "past_due";
+    case "EXPIRED":
+    case "GRACE_PERIOD_EXPIRED":
+    case "REVOKE":
+    case "REFUND":
+      return "canceled";
+    case "DID_CHANGE_RENEWAL_STATUS":
+      if (subtype === "AUTO_RENEW_DISABLED") return "ending";
+      if (subtype === "AUTO_RENEW_ENABLED") return "active";
+      return null;
+    default:
+      return null;
+  }
+}
+
+async function handleAppleProvision(request, url, env) {
+  if (request.method !== "POST") {
+    return jsonResponse({ ok: false, error: "method_not_allowed" }, 405);
+  }
+  if (!env?.MANAGED_HOUSE) {
+    return jsonResponse({ ok: false, error: "storage_unavailable" }, 503);
+  }
+
+  const parsed = await readJsonBody(request, MAX_BUNDLE_BYTES);
+  if (parsed.error) {
+    return jsonResponse({ ok: false, error: parsed.error }, parsed.status);
+  }
+  const body = parsed.data;
+
+  if (typeof body.signed_transaction !== "string" || !body.signed_transaction.trim()) {
+    return jsonResponse({ ok: false, error: "missing_signed_transaction" }, 400);
+  }
+
+  const verified = await verifyAppleJws(body.signed_transaction.trim(), env);
+  if (!verified.ok) {
+    return jsonResponse({ ok: false, error: verified.error }, verified.status);
+  }
+
+  const tx = verified.payload;
+  const expectedBundleId = env?.APPLE_BUNDLE_ID || DEFAULT_APPLE_BUNDLE_ID;
+  const expectedProductId = env?.APPLE_CLOUD_PRODUCT_ID || DEFAULT_APPLE_CLOUD_PRODUCT_ID;
+
+  if (tx.bundleId !== expectedBundleId) {
+    return jsonResponse({ ok: false, error: "invalid_bundle_id" }, 403);
+  }
+  if (tx.productId !== expectedProductId) {
+    return jsonResponse({ ok: false, error: "invalid_product_id" }, 403);
+  }
+
+  if (tx.environment === "Xcode" && env?.APPLE_ALLOW_TEST_ROOT !== "true") {
+    return jsonResponse({ ok: false, error: "xcode_environment_not_allowed" }, 403);
+  }
+  if (
+    tx.environment === "Sandbox" &&
+    (env?.APPLE_ALLOW_SANDBOX === "false" || body.allow_sandbox === false)
+  ) {
+    return jsonResponse({ ok: false, error: "sandbox_not_allowed" }, 403);
+  }
+
+  const origTxId =
+    typeof tx.originalTransactionId === "string" ? tx.originalTransactionId.trim() : "";
+  if (!origTxId) {
+    return jsonResponse({ ok: false, error: "missing_original_transaction_id" }, 403);
+  }
+
+  if (tx.revocationDate !== undefined && tx.revocationDate !== null) {
+    return jsonResponse({ ok: false, error: "transaction_revoked" }, 403);
+  }
+
+  const nowMs = getNowMs(env);
+  if (
+    typeof tx.expiresDate !== "number" ||
+    !Number.isFinite(tx.expiresDate) ||
+    tx.expiresDate <= nowMs
+  ) {
+    return jsonResponse({ ok: false, error: "subscription_expired" }, 403);
+  }
+
+  const houseId = await deriveAppleHouseId(origTxId);
+  const provisioned = await provisionManagedHouse(env, url.origin, {
+    houseId,
+    name: body.name,
+    hostName: body.host_name,
+    bundle: body.bundle || null,
+    billingProvider: "apple",
+    externalSubscriptionId: origTxId,
+    idempotent: true,
+    recoverAdmin: true,
+  });
+
+  if (!provisioned.ok) {
+    return jsonResponse({ ok: false, error: provisioned.error }, provisioned.status);
+  }
+
+  return jsonResponse(
+    {
+      ...provisioned.data,
+      expires_at_ms: Math.floor(tx.expiresDate),
+    },
+    provisioned.status,
+  );
+}
+
+async function handleAppleNotifications(request, env) {
+  if (request.method !== "POST") {
+    return jsonResponse({ ok: false, error: "method_not_allowed" }, 405);
+  }
+  if (!env?.MANAGED_HOUSE) {
+    return jsonResponse({ ok: false, error: "storage_unavailable" }, 503);
+  }
+
+  const parsed = await readJsonBody(request, 256 * 1024);
+  if (parsed.error) {
+    return jsonResponse({ ok: false, error: parsed.error }, parsed.status);
+  }
+  const body = parsed.data;
+
+  if (typeof body.signedPayload !== "string" || !body.signedPayload.trim()) {
+    return jsonResponse({ ok: false, error: "missing_signed_payload" }, 400);
+  }
+
+  const outer = await verifyAppleJws(body.signedPayload.trim(), env);
+  if (!outer.ok) {
+    return jsonResponse({ ok: false, error: outer.error }, outer.status);
+  }
+
+  const notif = outer.payload;
+  const notificationType = typeof notif.notificationType === "string" ? notif.notificationType : "";
+  const subtype = typeof notif.subtype === "string" ? notif.subtype : null;
+  const data = notif.data;
+
+  if (!notificationType) {
+    return jsonResponse({ ok: false, error: "invalid_apple_notification" }, 400);
+  }
+
+  const expectedBundleId = env?.APPLE_BUNDLE_ID || DEFAULT_APPLE_BUNDLE_ID;
+  const expectedProductId = env?.APPLE_CLOUD_PRODUCT_ID || DEFAULT_APPLE_CLOUD_PRODUCT_ID;
+
+  if (data && typeof data === "object" && data.bundleId && data.bundleId !== expectedBundleId) {
+    return jsonResponse({ ok: false, error: "invalid_bundle_id" }, 403);
+  }
+
+  if (notificationType === "TEST" && !data?.signedTransactionInfo) {
+    return jsonResponse({ ok: true, notification_type: "TEST", ignored: true });
+  }
+
+  if (
+    !data ||
+    typeof data !== "object" ||
+    typeof data.signedTransactionInfo !== "string" ||
+    !data.signedTransactionInfo.trim()
+  ) {
+    return jsonResponse({ ok: false, error: "missing_signed_transaction_info" }, 400);
+  }
+
+  const inner = await verifyAppleJws(data.signedTransactionInfo.trim(), env);
+  if (!inner.ok) {
+    return jsonResponse({ ok: false, error: inner.error }, inner.status);
+  }
+
+  const tx = inner.payload;
+  if (tx.bundleId !== expectedBundleId) {
+    return jsonResponse({ ok: false, error: "invalid_bundle_id" }, 403);
+  }
+  if (tx.productId !== expectedProductId) {
+    return jsonResponse({ ok: false, error: "invalid_product_id" }, 403);
+  }
+
+  const origTxId =
+    typeof tx.originalTransactionId === "string" ? tx.originalTransactionId.trim() : "";
+  if (!origTxId) {
+    return jsonResponse({ ok: false, error: "missing_original_transaction_id" }, 400);
+  }
+
+  const houseId = await deriveAppleHouseId(origTxId);
+  const status = mapAppleNotificationStatus(notificationType, subtype);
+  if (!status) {
+    return jsonResponse({
+      ok: true,
+      house_id: houseId,
+      notification_type: notificationType,
+      ignored: true,
+    });
+  }
+
+  const stub = env.MANAGED_HOUSE.get(env.MANAGED_HOUSE.idFromName(houseId));
+  const statusRes = await stub.fetch(
+    new Request("https://internal.fch/internal/subscription-status", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        status,
+        billing_provider: "apple",
+        external_subscription_id: origTxId,
+      }),
+    }),
+  );
+
+  if (statusRes.status === 404) {
+    return jsonResponse({
+      ok: true,
+      house_id: houseId,
+      status,
+      house_found: false,
+    });
+  }
+
+  if (!statusRes.ok) {
+    return jsonResponse({ ok: false, error: "status_update_failed" }, statusRes.status);
+  }
+
+  return jsonResponse({
+    ok: true,
+    house_id: houseId,
+    status,
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Google Play Billing (OAuth2 RS256 + subscriptionsv2.get) & RTDN Pub/Sub
+// ---------------------------------------------------------------------------
+
+function pemToDerBytes(pem) {
+  if (typeof pem !== "string") return null;
+  const cleaned = pem
+    .replace(/-----BEGIN [^-]+-----/g, "")
+    .replace(/-----END [^-]+-----/g, "")
+    .replace(/\s+/g, "");
+  return decodeStandardBase64(cleaned);
+}
+
+async function getGoogleAccessToken(serviceAccount, env) {
+  const tokenUri = serviceAccount.token_uri || "https://oauth2.googleapis.com/token";
+  if (!validateHttpsUrl(tokenUri, "")) {
+    return { ok: false, status: 503, error: "invalid_google_service_account" };
+  }
+  const pkcs8Der = pemToDerBytes(serviceAccount.private_key);
+  if (!pkcs8Der || typeof serviceAccount.client_email !== "string" || !serviceAccount.client_email) {
+    return { ok: false, status: 503, error: "invalid_google_service_account" };
+  }
+
+  let privateKey;
+  try {
+    privateKey = await crypto.subtle.importKey(
+      "pkcs8",
+      pkcs8Der,
+      { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
+      false,
+      ["sign"],
+    );
+  } catch {
+    return { ok: false, status: 503, error: "invalid_google_service_account" };
+  }
+
+  const nowSec = getNowSec(env);
+  const headerB64u = bytesToBase64Url(textEncoder.encode(JSON.stringify({ alg: "RS256", typ: "JWT" })));
+  const claimsB64u = bytesToBase64Url(
+    textEncoder.encode(
+      JSON.stringify({
+        iss: serviceAccount.client_email,
+        scope: "https://www.googleapis.com/auth/androidpublisher",
+        aud: tokenUri,
+        iat: nowSec,
+        exp: nowSec + 3600,
+      }),
+    ),
+  );
+  const signingInput = textEncoder.encode(`${headerB64u}.${claimsB64u}`);
+  const sigBuf = await crypto.subtle.sign({ name: "RSASSA-PKCS1-v1_5" }, privateKey, signingInput);
+  const assertion = `${headerB64u}.${claimsB64u}.${bytesToBase64Url(new Uint8Array(sigBuf))}`;
+
+  const fetcher = getFetcher(env);
+  let res;
+  try {
+    res = await fetcher(tokenUri, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({
+        grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
+        assertion,
+      }).toString(),
+    });
+  } catch {
+    return { ok: false, status: 502, error: "google_oauth_network_error" };
+  }
+
+  let data = null;
+  try {
+    data = await res.json();
+  } catch {
+    data = null;
+  }
+
+  if (!res.ok || typeof data?.access_token !== "string" || !data.access_token) {
+    return { ok: false, status: 502, error: "google_oauth_error" };
+  }
+  return { ok: true, accessToken: data.access_token };
+}
+
+async function verifyGooglePurchase(purchaseToken, subscriptionId, packageName, env) {
+  const nowMs = getNowMs(env);
+
+  if (typeof env?.__TEST_VERIFY_GOOGLE_PURCHASE === "function") {
+    return env.__TEST_VERIFY_GOOGLE_PURCHASE({ purchaseToken, subscriptionId, packageName, nowMs });
+  }
+
+  if (typeof env?.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON === "string" && env.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON.trim()) {
+    let serviceAccount;
+    try {
+      serviceAccount = JSON.parse(env.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON);
+    } catch {
+      return { ok: false, status: 503, error: "invalid_google_service_account" };
+    }
+    const tokenRes = await getGoogleAccessToken(serviceAccount, env);
+    if (!tokenRes.ok) return tokenRes;
+
+    const apiUrl = `https://androidpublisher.googleapis.com/androidpublisher/v3/applications/${encodeURIComponent(packageName)}/purchases/subscriptionsv2/tokens/${encodeURIComponent(purchaseToken)}`;
+    const fetcher = getFetcher(env);
+    let res;
+    try {
+      res = await fetcher(apiUrl, {
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${tokenRes.accessToken}`,
+          Accept: "application/json",
+        },
+      });
+    } catch {
+      return { ok: false, status: 502, error: "google_play_network_error" };
+    }
+
+    if (res.status === 400 || res.status === 404) {
+      return { ok: false, status: 401, error: "invalid_purchase_token" };
+    }
+    if (res.status === 410) {
+      return { ok: false, status: 403, error: "subscription_expired" };
+    }
+
+    let data = null;
+    try {
+      data = await res.json();
+    } catch {
+      data = null;
+    }
+    if (!res.ok || !data || typeof data !== "object") {
+      return { ok: false, status: 502, error: "google_play_api_error" };
+    }
+
+    const lineItems = Array.isArray(data.lineItems) ? data.lineItems : [];
+    const matchedItem = lineItems.find((item) => item && item.productId === subscriptionId);
+    if (!matchedItem) {
+      return { ok: false, status: 403, error: "invalid_product_id" };
+    }
+
+    const expiryStr = matchedItem?.expiryTime || null;
+    const expiresAtMs = typeof expiryStr === "string" ? Date.parse(expiryStr) : NaN;
+    const state = data.subscriptionState || "";
+
+    if (state === "SUBSCRIPTION_STATE_EXPIRED") {
+      return { ok: false, status: 403, error: "subscription_expired" };
+    }
+    if (
+      state !== "SUBSCRIPTION_STATE_ACTIVE" &&
+      state !== "SUBSCRIPTION_STATE_IN_GRACE_PERIOD" &&
+      state !== "SUBSCRIPTION_STATE_CANCELED"
+    ) {
+      return { ok: false, status: 403, error: "subscription_not_active" };
+    }
+    if (!Number.isFinite(expiresAtMs) || expiresAtMs <= nowMs) {
+      return { ok: false, status: 403, error: "subscription_expired" };
+    }
+
+    return { ok: true, expiresAtMs: Math.floor(expiresAtMs), state };
+  }
+
+  if (typeof env?.GOOGLE_PLAY_TEST_TOKEN_SECRET === "string" && env.GOOGLE_PLAY_TEST_TOKEN_SECRET) {
+    const parts = purchaseToken.split(".");
+    if (parts.length !== 3 || parts[0] !== "test" || !parts[1] || !SHA256_HEX_RE.test(parts[2])) {
+      return { ok: false, status: 401, error: "invalid_purchase_token" };
+    }
+    const expectedSig = await hmacSha256Hex(env.GOOGLE_PLAY_TEST_TOKEN_SECRET, parts[1]);
+    if (!constantTimeEqual(expectedSig, parts[2].toLowerCase())) {
+      return { ok: false, status: 401, error: "invalid_purchase_token" };
+    }
+    const payloadBytes = base64UrlToBytes(parts[1]);
+    if (!payloadBytes) {
+      return { ok: false, status: 401, error: "invalid_purchase_token" };
+    }
+    let claims;
+    try {
+      claims = JSON.parse(fatalTextDecoder.decode(payloadBytes));
+    } catch {
+      return { ok: false, status: 401, error: "invalid_purchase_token" };
+    }
+    if (!claims || typeof claims !== "object") {
+      return { ok: false, status: 401, error: "invalid_purchase_token" };
+    }
+    if (claims.package_name && claims.package_name !== packageName) {
+      return { ok: false, status: 403, error: "invalid_package_name" };
+    }
+    if (claims.product_id && claims.product_id !== subscriptionId) {
+      return { ok: false, status: 403, error: "invalid_product_id" };
+    }
+    if (claims.revoked) {
+      return { ok: false, status: 403, error: "subscription_revoked" };
+    }
+    if (claims.state && claims.state !== "SUBSCRIPTION_STATE_ACTIVE" && claims.state !== "SUBSCRIPTION_STATE_IN_GRACE_PERIOD") {
+      return { ok: false, status: 403, error: "subscription_not_active" };
+    }
+    if (
+      typeof claims.expires_at_ms !== "number" ||
+      !Number.isFinite(claims.expires_at_ms) ||
+      claims.expires_at_ms <= nowMs
+    ) {
+      return { ok: false, status: 403, error: "subscription_expired" };
+    }
+    return {
+      ok: true,
+      expiresAtMs: Math.floor(claims.expires_at_ms),
+      state: claims.state || "SUBSCRIPTION_STATE_ACTIVE",
+    };
+  }
+
+  return { ok: false, status: 503, error: "google_play_billing_not_configured" };
+}
+
+async function handleGoogleProvision(request, url, env) {
+  if (request.method !== "POST") {
+    return jsonResponse({ ok: false, error: "method_not_allowed" }, 405);
+  }
+  if (!env?.MANAGED_HOUSE) {
+    return jsonResponse({ ok: false, error: "storage_unavailable" }, 503);
+  }
+  if (
+    !(typeof env?.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON === "string" && env.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON.trim()) &&
+    !(typeof env?.GOOGLE_PLAY_TEST_TOKEN_SECRET === "string" && env.GOOGLE_PLAY_TEST_TOKEN_SECRET) &&
+    typeof env?.__TEST_VERIFY_GOOGLE_PURCHASE !== "function"
+  ) {
+    return jsonResponse({ ok: false, error: "google_play_billing_not_configured" }, 503);
+  }
+
+  const parsed = await readJsonBody(request, MAX_BUNDLE_BYTES);
+  if (parsed.error) {
+    return jsonResponse({ ok: false, error: parsed.error }, parsed.status);
+  }
+  const body = parsed.data;
+
+  const purchaseToken =
+    typeof body.purchase_token === "string" ? body.purchase_token.trim() : "";
+  if (!purchaseToken) {
+    return jsonResponse({ ok: false, error: "missing_purchase_token" }, 400);
+  }
+  if (purchaseToken.length < 8 || purchaseToken.length > 2048 || /\s/.test(purchaseToken)) {
+    return jsonResponse({ ok: false, error: "invalid_purchase_token" }, 400);
+  }
+
+  const expectedProductId = env?.GOOGLE_CLOUD_PRODUCT_ID || DEFAULT_GOOGLE_CLOUD_PRODUCT_ID;
+  const expectedPackageName = env?.GOOGLE_PACKAGE_NAME || DEFAULT_GOOGLE_PACKAGE_NAME;
+
+  const subscriptionId =
+    typeof body.subscription_id === "string" ? body.subscription_id.trim() : "";
+  if (!subscriptionId) {
+    return jsonResponse({ ok: false, error: "missing_subscription_id" }, 400);
+  }
+  if (subscriptionId !== expectedProductId) {
+    return jsonResponse({ ok: false, error: "invalid_product_id" }, 403);
+  }
+
+  const packageName =
+    typeof body.package_name === "string" && body.package_name.trim()
+      ? body.package_name.trim()
+      : expectedPackageName;
+  if (packageName !== expectedPackageName) {
+    return jsonResponse({ ok: false, error: "invalid_package_name" }, 403);
+  }
+
+  const verified = await verifyGooglePurchase(purchaseToken, subscriptionId, packageName, env);
+  if (!verified.ok) {
+    return jsonResponse({ ok: false, error: verified.error }, verified.status);
+  }
+
+  const houseId = await deriveGoogleHouseId(purchaseToken);
+  const provisioned = await provisionManagedHouse(env, url.origin, {
+    houseId,
+    name: body.name,
+    hostName: body.host_name,
+    bundle: body.bundle || null,
+    billingProvider: "google",
+    externalSubscriptionId: purchaseToken,
+    idempotent: true,
+    recoverAdmin: true,
+  });
+
+  if (!provisioned.ok) {
+    return jsonResponse({ ok: false, error: provisioned.error }, provisioned.status);
+  }
+
+  return jsonResponse(
+    {
+      ...provisioned.data,
+      expires_at_ms: verified.expiresAtMs,
+    },
+    provisioned.status,
+  );
+}
+
+function mapGoogleRtdnStatus(notificationType) {
+  switch (notificationType) {
+    case 1: // SUBSCRIPTION_RECOVERED
+    case 2: // SUBSCRIPTION_RENEWED
+    case 4: // SUBSCRIPTION_PURCHASED
+    case 7: // SUBSCRIPTION_RESTARTED
+      return "active";
+    case 3: // SUBSCRIPTION_CANCELED
+    case 12: // SUBSCRIPTION_REVOKED
+    case 13: // SUBSCRIPTION_EXPIRED
+      return "canceled";
+    case 5: // SUBSCRIPTION_ON_HOLD
+    case 6: // SUBSCRIPTION_IN_GRACE_PERIOD
+      return "past_due";
+    default:
+      return null;
+  }
+}
+
+async function handleGoogleRtdn(request, url, env) {
+  if (request.method !== "POST") {
+    return jsonResponse({ ok: false, error: "method_not_allowed" }, 405);
+  }
+  if (!env?.MANAGED_HOUSE) {
+    return jsonResponse({ ok: false, error: "storage_unavailable" }, 503);
+  }
+
+  const expectedToken = env?.GOOGLE_RTDN_TOKEN || "";
+  if (expectedToken) {
+    const provided = extractBearerToken(request) || url.searchParams.get("token") || "";
+    if (!provided) {
+      return jsonResponse({ ok: false, error: "missing_auth" }, 401);
+    }
+    if (!constantTimeEqual(provided, expectedToken)) {
+      return jsonResponse({ ok: false, error: "forbidden" }, 403);
+    }
+  }
+
+  const parsed = await readJsonBody(request, MAX_RTDN_BODY_BYTES);
+  if (parsed.error) {
+    return jsonResponse({ ok: false, error: parsed.error }, parsed.status);
+  }
+  const body = parsed.data;
+  const rawData = body.message?.data;
+  if (typeof rawData !== "string" || !rawData.trim()) {
+    return jsonResponse({ ok: false, error: "invalid_pubsub_message" }, 400);
+  }
+
+  const decodedBytes =
+    decodeStandardBase64(rawData) || base64UrlToBytes(rawData.trim());
+  if (!decodedBytes) {
+    return jsonResponse({ ok: false, error: "invalid_rtdn_payload" }, 400);
+  }
+
+  let notification;
+  try {
+    notification = JSON.parse(fatalTextDecoder.decode(decodedBytes));
+  } catch {
+    return jsonResponse({ ok: false, error: "invalid_rtdn_payload" }, 400);
+  }
+
+  if (!notification || typeof notification !== "object" || Array.isArray(notification)) {
+    return jsonResponse({ ok: false, error: "invalid_rtdn_payload" }, 400);
+  }
+
+  const expectedPackageName = env?.GOOGLE_PACKAGE_NAME || DEFAULT_GOOGLE_PACKAGE_NAME;
+  const expectedProductId = env?.GOOGLE_CLOUD_PRODUCT_ID || DEFAULT_GOOGLE_CLOUD_PRODUCT_ID;
+
+  if (notification.packageName && notification.packageName !== expectedPackageName) {
+    return jsonResponse({ ok: false, error: "invalid_package_name" }, 403);
+  }
+
+  if (notification.testNotification && !notification.subscriptionNotification) {
+    return jsonResponse({ ok: true, ignored: true, test: true });
+  }
+
+  const subNotif = notification.subscriptionNotification;
+  if (!subNotif || typeof subNotif !== "object") {
+    return jsonResponse({ ok: true, ignored: true });
+  }
+
+  if (subNotif.subscriptionId && subNotif.subscriptionId !== expectedProductId) {
+    return jsonResponse({ ok: false, error: "invalid_product_id" }, 403);
+  }
+
+  const purchaseToken =
+    typeof subNotif.purchaseToken === "string" ? subNotif.purchaseToken.trim() : "";
+  if (!purchaseToken) {
+    return jsonResponse({ ok: false, error: "missing_purchase_token" }, 400);
+  }
+
+  const houseId = await deriveGoogleHouseId(purchaseToken);
+  const status = mapGoogleRtdnStatus(subNotif.notificationType);
+  if (!status) {
+    return jsonResponse({
+      ok: true,
+      house_id: houseId,
+      notification_type: subNotif.notificationType,
+      ignored: true,
+    });
+  }
+
+  const stub = env.MANAGED_HOUSE.get(env.MANAGED_HOUSE.idFromName(houseId));
+  const statusRes = await stub.fetch(
+    new Request("https://internal.fch/internal/subscription-status", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        status,
+        billing_provider: "google",
+        external_subscription_id: purchaseToken,
+      }),
+    }),
+  );
+
+  if (statusRes.status === 404) {
+    return jsonResponse({
+      ok: true,
+      house_id: houseId,
+      status,
+      house_found: false,
+    });
+  }
+
+  if (!statusRes.ok) {
+    return jsonResponse({ ok: false, error: "status_update_failed" }, statusRes.status);
+  }
+
+  return jsonResponse({
+    ok: true,
+    house_id: houseId,
+    status,
+  });
+}
+
+// ---------------------------------------------------------------------------
 // Android closed beta tester request queue (stored in singleton DO SQLite)
 // ---------------------------------------------------------------------------
 
@@ -1956,6 +3132,22 @@ export default {
 
     if (url.pathname === "/v1/managed/create") {
       return handleManagedCreate(request, url, env);
+    }
+
+    if (url.pathname === "/v1/managed/apple/provision") {
+      return handleAppleProvision(request, url, env);
+    }
+
+    if (url.pathname === "/v1/apple/notifications") {
+      return handleAppleNotifications(request, env);
+    }
+
+    if (url.pathname === "/v1/managed/google/provision") {
+      return handleGoogleProvision(request, url, env);
+    }
+
+    if (url.pathname === "/v1/google/rtdn") {
+      return handleGoogleRtdn(request, url, env);
     }
 
     if (url.pathname === "/v1/checkout") {
@@ -2661,10 +3853,32 @@ export class ManagedHouseRoom {
         status TEXT NOT NULL DEFAULT 'active',
         stripe_customer_id TEXT,
         stripe_subscription_id TEXT,
+        billing_provider TEXT DEFAULT 'stripe',
+        external_subscription_id TEXT,
         created_at_ms INTEGER NOT NULL,
         updated_at_ms INTEGER NOT NULL
       )
     `);
+    const metaCols = new Set(
+      sql
+        .exec("PRAGMA table_info(house_meta)")
+        .toArray()
+        .map((r) => r.name),
+    );
+    if (!metaCols.has("billing_provider")) {
+      try {
+        sql.exec("ALTER TABLE house_meta ADD COLUMN billing_provider TEXT DEFAULT 'stripe'");
+      } catch {
+        // Column may have been added concurrently.
+      }
+    }
+    if (!metaCols.has("external_subscription_id")) {
+      try {
+        sql.exec("ALTER TABLE house_meta ADD COLUMN external_subscription_id TEXT");
+      } catch {
+        // Column may have been added concurrently.
+      }
+    }
     sql.exec(`
       CREATE TABLE IF NOT EXISTS house_bundle (
         id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -2845,8 +4059,42 @@ export class ManagedHouseRoom {
     this._ensureSchema();
     const body = await request.json();
     const existing = this._getMeta();
+    const billingProvider = body.billing_provider || "stripe";
+    const externalSubId = body.external_subscription_id || body.stripe_subscription_id || null;
+
     if (existing) {
       if (body.idempotent) {
+        if (body.recover_admin) {
+          const existingProvider = existing.billing_provider || "stripe";
+          const existingExtId = existing.external_subscription_id || "";
+          if (
+            existingProvider !== billingProvider ||
+            !externalSubId ||
+            !existingExtId ||
+            !constantTimeEqual(existingExtId, externalSubId)
+          ) {
+            return jsonResponse({ ok: false, error: "subscription_mismatch" }, 409);
+          }
+          const nowMs = Date.now();
+          this.state.storage.sql.exec(
+            `UPDATE house_meta
+             SET admin_token_hash = ?,
+                 status = 'active',
+                 updated_at_ms = ?
+             WHERE id = 1`,
+            body.admin_token_hash,
+            nowMs,
+          );
+          return jsonResponse({
+            ok: true,
+            already_existed: true,
+            admin_rotated: true,
+            house_id: existing.house_id,
+            name: existing.name,
+            invite_code: existing.invite_code,
+            status: "active",
+          });
+        }
         return jsonResponse({
           ok: true,
           already_existed: true,
@@ -2863,14 +4111,17 @@ export class ManagedHouseRoom {
     sql.exec(
       `INSERT INTO house_meta (
         id, house_id, name, admin_token_hash, invite_code, status,
-        stripe_customer_id, stripe_subscription_id, created_at_ms, updated_at_ms
-      ) VALUES (1, ?, ?, ?, ?, 'active', ?, ?, ?, ?)`,
+        stripe_customer_id, stripe_subscription_id, billing_provider, external_subscription_id,
+        created_at_ms, updated_at_ms
+      ) VALUES (1, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?)`,
       body.house_id,
       body.name,
       body.admin_token_hash,
       body.invite_code,
       body.stripe_customer_id || null,
       body.stripe_subscription_id || null,
+      billingProvider,
+      externalSubId,
       nowMs,
       nowMs,
     );
@@ -2892,6 +4143,7 @@ export class ManagedHouseRoom {
         already_existed: false,
         house_id: body.house_id,
         name: body.name,
+        invite_code: body.invite_code,
         status: "active",
       },
       201,
@@ -2910,11 +4162,15 @@ export class ManagedHouseRoom {
        SET status = ?,
            stripe_customer_id = COALESCE(?, stripe_customer_id),
            stripe_subscription_id = COALESCE(?, stripe_subscription_id),
+           billing_provider = COALESCE(?, billing_provider),
+           external_subscription_id = COALESCE(?, external_subscription_id),
            updated_at_ms = ?
        WHERE id = 1`,
       body.status || meta.status,
       body.stripe_customer_id || null,
       body.stripe_subscription_id || null,
+      body.billing_provider || null,
+      body.external_subscription_id || null,
       nowMs,
     );
     return jsonResponse({ ok: true, house_id: meta.house_id, status: body.status || meta.status });
@@ -3100,7 +4356,7 @@ export class ManagedHouseRoom {
     if (!meta) {
       return jsonResponse({ ok: false, error: "house_not_found" }, 404);
     }
-    if (meta.status === "canceled") {
+    if (meta.status === "canceled" || meta.status === "expired" || meta.status === "revoked") {
       return jsonResponse({ ok: false, error: "house_inactive" }, 403);
     }
 

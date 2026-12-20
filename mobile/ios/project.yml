@@ -23,6 +23,9 @@ targets:
         excludes:
           - Resources/Info.plist
           - Resources/FamilyCardHouse.entitlements
+          - Resources/FamilyCardHouse.storekit
+      - path: FCHMobile/Resources/FamilyCardHouse.storekit
+        buildPhase: none
     dependencies:
       - package: FCHMobileCore
         product: FCHMobileCore
@@ -47,6 +50,7 @@ targets:
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: T5WDQ2QJCS
     scheme:
+      storeKitConfiguration: FCHMobile/Resources/FamilyCardHouse.storekit
       testTargets:
         - FamilyCardHouseTests
 

@@ -147,6 +147,11 @@ public struct PendingAdmissionItem: Codable, Equatable, Identifiable, Sendable {
     public let id: String
     public let guestName: String
 
+    public init(id: String, guestName: String) {
+        self.id = id
+        self.guestName = guestName
+    }
+
     public enum CodingKeys: String, CodingKey {
         case id
         case guestName = "guest_name"

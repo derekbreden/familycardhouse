@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0b251e">
+  <meta name="theme-color" content="#0a4141">
   <title>Family Card House</title>
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="solo/table.css">
@@ -13,53 +13,148 @@
   <script type="module" src="generated/art.js"></script>
   <script type="module" src="invites.js"></script>
 </head>
-<body class="companion">
-  <header class="welcome">
-    <h1><img src="icon.svg" width="34" height="34" alt="">Family Card House</h1>
-    <button type="button" class="plain" id="my-deck" aria-haspopup="dialog" disabled>My Deck</button>
+<body class="companion" data-view="home">
+  <header class="companion-bar">
+    <button type="button" class="nav-back" id="nav-back" hidden>
+      <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24">
+        <path d="M15 5 8 12l7 7" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <span>Home</span>
+    </button>
+    <button type="button" class="nav-action" id="my-deck" aria-haspopup="dialog" disabled>My Deck</button>
   </header>
-  <main>
-    <section id="solo" aria-labelledby="solo-heading">
+
+  <main class="companion-stage">
+    <section id="home" class="view view-home" aria-labelledby="home-title">
+      <div id="returning-house" class="returning-house" hidden></div>
+
+      <div class="home-hero">
+        <svg class="brand-mark" viewBox="0 0 120 120" aria-hidden="true">
+          <use href="icon.svg#cards"/>
+        </svg>
+        <h1 id="home-title" class="brand-wordmark">
+          <img src="wordmark.svg" alt="Family Card House" width="591" height="270">
+        </h1>
+      </div>
+
+      <button type="button" id="open-play" class="play-cta">
+        <span class="play-cta-title">Play</span>
+        <span class="play-cta-sub">All 6 games · Free offline</span>
+      </button>
+
+      <p class="bridge-line">One host opens it · Everyone else plays free</p>
+
+      <div class="host-split">
+        <div class="host-local">
+          <svg class="host-art" viewBox="0 0 426 166" aria-hidden="true">
+            <use href="generated/hosts.svg#laptop-felt"/>
+            <use href="generated/hosts.svg#guests"/>
+            <use href="icon.svg#cards" transform="translate(152.43 43.97) scale(0.7128)"/>
+          </svg>
+          <strong class="host-title">At your house</strong>
+          <span class="host-sub">Mac or Windows</span>
+          <span class="host-note">Laptop is the server<br>Keep it awake</span>
+        </div>
+
+        <button type="button" id="open-cloud" class="host-cloud">
+          <svg class="host-art" viewBox="0 0 426 166" aria-hidden="true">
+            <use href="generated/hosts.svg#cloud"/>
+            <use href="generated/hosts.svg#guests"/>
+            <use href="icon.svg#cards" transform="translate(157.38 51.05) scale(0.6237)"/>
+          </svg>
+          <strong class="host-title">Always-on house</strong>
+          <span class="host-price">$20 / month</span>
+          <span class="host-note">Play even when<br>your laptop is closed</span>
+        </button>
+      </div>
+
+      <div class="home-footer">
+        <button type="button" id="open-join" class="join-trigger">
+          Already invited? <span>Join a table</span>
+        </button>
+      </div>
+    </section>
+
+    <section id="solo" class="view view-play" aria-labelledby="solo-heading" hidden>
       <div class="shelf-heading">
-        <h2 id="solo-heading">Play solo</h2>
-        <button class="plain" id="house-rules" type="button" aria-haspopup="dialog" disabled>House Rules</button>
+        <div class="shelf-heading-row">
+          <h2 id="solo-heading">Play solo</h2>
+          <button class="nav-action" id="house-rules" type="button" aria-haspopup="dialog" disabled>House Rules</button>
+        </div>
+        <p class="shelf-sub">Computer players fill the other seats.</p>
       </div>
       <nav class="games" aria-label="Solo games">
         <a href="solo/index.html?game=pitch">
           <span class="art" data-art="pitch"></span>
-          <span>Pitch<small>5 players · To 52</small></span>
+          <b>Pitch</b>
+          <small>5 players · To 52</small>
         </a>
         <a href="solo/index.html?game=rolling_green">
           <span class="art" data-art="wash"></span>
-          <span>Rolling Green Shuffle<small>4 decks · 7 cards each</small></span>
+          <b>Rolling Green Shuffle</b>
+          <small>4 decks · 7 cards each</small>
         </a>
         <a href="solo/index.html?game=nerts">
           <span class="art" data-art="nerts"></span>
-          <span>Nerts<small>13-card pile · To 100</small></span>
+          <b>Nerts</b>
+          <small>13-card pile · To 100</small>
         </a>
         <a href="solo/index.html?game=cribbage">
           <span class="art" data-art="crib"></span>
-          <span>Cribbage<small>121 holes · Automatic</small></span>
+          <b>Cribbage</b>
+          <small>121 holes · Automatic</small>
         </a>
         <a href="solo/index.html?game=bridge">
           <span class="art" data-art="bridge"></span>
-          <span>Bridge<small>Chicago · 4 players</small></span>
+          <b>Bridge</b>
+          <small>Chicago · 4 players</small>
         </a>
         <a href="solo/index.html?game=tiles">
           <span class="art" data-art="tiles"></span>
-          <span>Tiles<small>Two-player crossword</small></span>
+          <b>Tiles</b>
+          <small>Two-player crossword</small>
         </a>
       </nav>
     </section>
-    <section class="family" aria-labelledby="family-heading">
-      <h2 id="family-heading">Join family</h2>
-      <div id="saved-houses"></div>
-      <form id="join-form">
-        <input id="invite" type="url" inputmode="url" autocomplete="off" required aria-label="Invite link" placeholder="Paste an invite link">
-        <button type="submit" class="btn primary" disabled>Join</button>
-      </form>
-      <p id="error" role="alert"></p>
-      <button type="button" class="plain" id="demo" disabled data-link="https://demo.familycardhouse.com/join/demo">Try Live Demo Table</button>
+
+    <section id="cloud" class="view view-cloud" aria-labelledby="cloud-heading" hidden>
+      <article class="cloud-card">
+        <svg class="cloud-art" viewBox="0 0 426 166" aria-hidden="true">
+          <use href="generated/hosts.svg#cloud"/>
+          <use href="generated/hosts.svg#guests"/>
+          <use href="icon.svg#cards" transform="translate(157.38 51.05) scale(0.6237)"/>
+        </svg>
+        <h2 id="cloud-heading">Always-on house</h2>
+        <p class="cloud-price">$20 / month</p>
+        <ul class="cloud-points">
+          <li>Play even when your laptop is closed</li>
+          <li>Always open for Sunday games</li>
+          <li>Same link · Guests still play free</li>
+        </ul>
+        <p class="cloud-billing">Renews monthly until canceled · Cancel anytime in Google Play Subscriptions</p>
+        <button type="button" id="subscribe-cloud" class="cloud-subscribe" data-product-id="fch_cloud_house_monthly">
+          Subscribe · $20 / month
+        </button>
+        <div id="cloud-status" class="cloud-status" role="status" aria-live="polite"></div>
+      </article>
+      <p class="cloud-legal">
+        <a href="https://familycardhouse.com/terms" target="_blank" rel="noopener">Terms</a>
+        <span aria-hidden="true">·</span>
+        <a href="https://familycardhouse.com/privacy" target="_blank" rel="noopener">Privacy</a>
+      </p>
+    </section>
+
+    <section id="join" class="view view-join" aria-labelledby="family-heading" hidden>
+      <div class="join-panel">
+        <h2 id="family-heading">Join a table</h2>
+        <p class="join-sub">Guests play free. Paste the invite link your host sent you.</p>
+        <div id="saved-houses" class="saved-houses"></div>
+        <form id="join-form" class="join-form-row">
+          <input id="invite" type="url" inputmode="url" autocomplete="off" required aria-label="Invite link" placeholder="Paste an invite link">
+          <button type="submit" class="join-submit" disabled>Join</button>
+        </form>
+        <p id="error" class="join-error" role="alert"></p>
+      </div>
     </section>
   </main>
 </body>

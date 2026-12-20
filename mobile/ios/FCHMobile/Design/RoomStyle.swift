@@ -94,6 +94,7 @@ struct RoomSheet<Content: View>: View {
     let title: String
     var action = "Done"
     var canFinish = true
+    var scrollable = true
     var onFinish: (() -> Void)? = nil
     var secondaryAction: String? = nil
     var onSecondary: (() -> Void)? = nil
@@ -129,16 +130,24 @@ struct RoomSheet<Content: View>: View {
             .padding(.horizontal, 22)
             .frame(maxWidth: 600)
             RoomLine()
-            ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    content()
+            let sheetBody = VStack(alignment: .leading, spacing: 0) {
+                content()
+            }
+            .padding(.horizontal, 22)
+            .padding(.bottom, 28)
+            .frame(maxWidth: 600)
+            .frame(maxWidth: .infinity)
+
+            if scrollable {
+                ScrollView {
+                    sheetBody
                 }
-                .padding(.horizontal, 22)
-                .padding(.bottom, 28)
-                .frame(maxWidth: 600)
-                .frame(maxWidth: .infinity)
+            } else {
+                sheetBody
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Room.sheet.ignoresSafeArea())
         .foregroundStyle(Room.ink)
         .roomAppearance()

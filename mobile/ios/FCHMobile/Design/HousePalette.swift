@@ -18,6 +18,28 @@ enum HousePalette {
     static let baizeMid = Color(red: 18.0 / 255.0, green: 59.0 / 255.0, blue: 42.0 / 255.0)        // #123B2A
     static let baizeEdge = Color(red: 11.0 / 255.0, green: 36.0 / 255.0, blue: 26.0 / 255.0)       // #0B241A
 
+    // MARK: - First-Sight Brand Felt & Warm Cream Tokens
+    static let brandFeltGlow = Color(red: 17.0 / 255.0, green: 85.0 / 255.0, blue: 77.0 / 255.0)   // #11554D
+    static let brandFelt = Color(red: 10.0 / 255.0, green: 65.0 / 255.0, blue: 65.0 / 255.0)       // #0A4141
+    static let brandFeltDeep = Color(red: 8.0 / 255.0, green: 36.0 / 255.0, blue: 29.0 / 255.0)    // #08241D
+    static let brandCreamCard = Color(red: 255.0 / 255.0, green: 250.0 / 255.0, blue: 240.0 / 255.0) // #FFFAF0
+    static let brandCreamText = Color(red: 255.0 / 255.0, green: 245.0 / 255.0, blue: 223.0 / 255.0) // #FFF5DF
+    static let brandPlayGold = Color(red: 255.0 / 255.0, green: 201.0 / 255.0, blue: 90.0 / 255.0) // #FFC95A
+    static let brandPlayGoldEdge = Color(red: 217.0 / 255.0, green: 157.0 / 255.0, blue: 43.0 / 255.0) // #D99D2B
+    static let brandWarmGold = Color(red: 225.0 / 255.0, green: 189.0 / 255.0, blue: 120.0 / 255.0) // #E1BD78
+    static let brandArcCream = Color(red: 205.0 / 255.0, green: 135.0 / 255.0, blue: 35.0 / 255.0) // #CD8723
+    static let brandCrimson = Color(red: 181.0 / 255.0, green: 55.0 / 255.0, blue: 52.0 / 255.0)   // #B53734
+    static let brandHeartRed = Color(red: 220.0 / 255.0, green: 60.0 / 255.0, blue: 45.0 / 255.0)  // #DC3C2D
+    static let brandSageDevice = Color(red: 130.0 / 255.0, green: 182.0 / 255.0, blue: 170.0 / 255.0) // #82B6AA
+    static let brandScreenFelt = Color(red: 18.0 / 255.0, green: 90.0 / 255.0, blue: 84.0 / 255.0) // #125A54
+    static let brandInk = Color(red: 9.0 / 255.0, green: 47.0 / 255.0, blue: 53.0 / 255.0)         // #092F35
+    static let brandPlaySubInk = Color(red: 29.0 / 255.0, green: 68.0 / 255.0, blue: 63.0 / 255.0) // #1D443F
+    static let brandBridgeText = Color(red: 211.0 / 255.0, green: 230.0 / 255.0, blue: 225.0 / 255.0) // #D3E6E1
+    static let brandSageText = Color(red: 195.0 / 255.0, green: 222.0 / 255.0, blue: 215.0 / 255.0) // #C3DED7
+    static let brandCardBody = Color(red: 44.0 / 255.0, green: 73.0 / 255.0, blue: 69.0 / 255.0)   // #2C4945
+    static let brandCardSubtle = Color(red: 58.0 / 255.0, green: 87.0 / 255.0, blue: 83.0 / 255.0) // #3A5753
+    static let brandDisclosure = Color(red: 91.0 / 255.0, green: 117.0 / 255.0, blue: 112.0 / 255.0) // #5B7570
+
     /// Recessed smoked-baize well for action trays, floating chrome pills, and sheets.
     static let well = Color(red: 8.0 / 255.0, green: 22.0 / 255.0, blue: 16.0 / 255.0)              // #081610
     static let chromeBg = Color(red: 8.0 / 255.0, green: 22.0 / 255.0, blue: 16.0 / 255.0).opacity(0.62)

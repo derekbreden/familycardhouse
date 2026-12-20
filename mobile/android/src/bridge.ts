@@ -25,6 +25,10 @@ import {
 } from "./prefs.js";
 
 export const BRIDGE_VERSION = 1;
+export const CLOUD_HOUSE_PRODUCT_ID = "fch_cloud_house_monthly";
+export const DEFAULT_MANAGED_PROVISION_URL =
+  "https://fch-relay.derekbreden.workers.dev/v1/managed/google/provision";
+export const ANDROID_PACKAGE_NAME = "com.familycardhouse.android";
 
 export interface AppUrlOpenEvent {
   url: string;
@@ -36,6 +40,28 @@ export interface AppPluginLike {
     listenerFunc: (event: AppUrlOpenEvent) => void,
   ): Promise<{ remove: () => Promise<void> }>;
   getLaunchUrl?: () => Promise<{ url?: string } | undefined>;
+}
+
+export interface PlayBillingPurchaseResult {
+  purchaseToken?: string;
+  orderId?: string;
+  packageName?: string;
+  productId?: string;
+  cancelled?: boolean;
+}
+
+export interface PlayBillingPluginLike {
+  purchaseSubscription(options: {
+    productId: string;
+  }): Promise<PlayBillingPurchaseResult>;
+}
+
+export interface CloudHouseSubscribeResult {
+  status: "provisioned" | "cancelled" | "unavailable" | "error";
+  message: string;
+  houseId?: string;
+  inviteUrl?: string;
+  adminToken?: string;
 }
 
 export interface PlatformInfo {
@@ -56,6 +82,7 @@ export interface FchNativeBridge {
   listSavedHouses(): Promise<HouseBookmark[]>;
   openInviteLink(rawUrl: string, name?: string): Promise<{ invite: ParsedInviteLink; bookmark: HouseBookmark }>;
   removeSavedHouse(bookmarkId: string): Promise<HouseBookmark[]>;
+  subscribeCloudHouse(options?: { productId?: string }): Promise<CloudHouseSubscribeResult>;
   dispose(): Promise<void>;
 }
 
@@ -75,6 +102,9 @@ export interface BridgeWindowLike {
 export interface AndroidBridgeDependencies {
   storage: KeyValueStorageAdapter;
   app?: AppPluginLike;
+  billing?: PlayBillingPluginLike;
+  provisionUrl?: string;
+  fetchImpl?: typeof fetch;
   appVersion?: string;
   onNavigateToHouse?: (invite: ParsedInviteLink, bookmark: HouseBookmark) => void;
   onInvalidDeepLink?: (rawUrl: string, error: Error) => void;
@@ -196,6 +226,119 @@ export async function installFchAndroidBridge(
 
     async removeSavedHouse(bookmarkId: string): Promise<HouseBookmark[]> {
       return removeSavedHouse(deps.storage, bookmarkId);
+    },
+
+    async subscribeCloudHouse(options?: { productId?: string }): Promise<CloudHouseSubscribeResult> {
+      const productId = options?.productId ?? CLOUD_HOUSE_PRODUCT_ID;
+      if (!deps.billing || typeof deps.billing.purchaseSubscription !== "function") {
+        return {
+          status: "unavailable",
+          message:
+            "Google Play subscriptions open once Always-on house is active in Google Play. Play all six games offline right now, or join a family invite link for free.",
+        };
+      }
+
+      let purchase: PlayBillingPurchaseResult;
+      try {
+        purchase = await deps.billing.purchaseSubscription({ productId });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        if (/cancel/i.test(msg)) {
+          return {
+            status: "cancelled",
+            message: "Subscription canceled. No charge was made.",
+          };
+        }
+        return {
+          status: "error",
+          message: msg || "Google Play could not start your subscription. Try again in a moment.",
+        };
+      }
+
+      if (purchase?.cancelled) {
+        return {
+          status: "cancelled",
+          message: "Subscription canceled. No charge was made.",
+        };
+      }
+
+      if (!purchase?.purchaseToken) {
+        return {
+          status: "error",
+          message:
+            "Google Play did not return a purchase token. Check Google Play Subscriptions before trying again.",
+        };
+      }
+
+      const fetchFn = deps.fetchImpl ?? globalThis.fetch;
+      if (typeof fetchFn !== "function") {
+        return {
+          status: "error",
+          message: "Network setup is unavailable on this device. Try again when online.",
+        };
+      }
+
+      const provisionUrl = deps.provisionUrl ?? DEFAULT_MANAGED_PROVISION_URL;
+      const resolvedProductId = purchase.productId ?? productId;
+      try {
+        const res = await fetchFn(provisionUrl, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            subscription_id: resolvedProductId,
+            purchase_token: purchase.purchaseToken,
+            package_name: purchase.packageName ?? ANDROID_PACKAGE_NAME,
+            order_id: purchase.orderId ?? null,
+          }),
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          house_id?: string;
+          invite_url?: string;
+          invite_link?: string;
+          invite_code?: string;
+          admin_token?: string;
+          name?: string;
+          message?: string;
+        };
+        if (res.ok && data.house_id) {
+          const inviteUrl =
+            typeof data.invite_url === "string"
+              ? data.invite_url
+              : typeof data.invite_link === "string"
+                ? data.invite_link
+                : undefined;
+          if (inviteUrl) {
+            try {
+              const invite = parseInviteLink(inviteUrl);
+              await recordHouseVisit(deps.storage, invite, {
+                name: typeof data.name === "string" ? data.name : "Always-on house",
+                visitedAt: now(),
+              });
+            } catch {
+              // Provision succeeded even if the returned invite URL cannot be bookmarked locally.
+            }
+          }
+          return {
+            status: "provisioned",
+            houseId: String(data.house_id),
+            inviteUrl,
+            adminToken: typeof data.admin_token === "string" ? data.admin_token : undefined,
+            message: "Your Always-on house is ready.",
+          };
+        }
+        return {
+          status: "error",
+          message:
+            (typeof data.message === "string" && data.message) ||
+            "Couldn’t finish setting up your Always-on house. Your Google Play receipt is safe — try again in a moment.",
+        };
+      } catch {
+        return {
+          status: "error",
+          message:
+            "Couldn’t reach the server to finish setting up your house. Check your connection and try again.",
+        };
+      }
     },
 
     async dispose(): Promise<void> {

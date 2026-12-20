@@ -9,6 +9,15 @@ for (const name of ['bridge.js', 'invite.js', 'prefs.js']) {
 for (const name of ['art.js', 'shelf-art.css']) {
   await copyFile('../../site/' + name, 'web/generated/' + name);
 }
+const hostsSvg = await readFile('../../site/illustrations/hosts.svg', 'utf8');
+const laptopGroup = hostsSvg.match(/<g id="laptop">[\s\S]*?<\/g>\s*(?=<g id="cloud">)/)?.[0] || '';
+const laptopFelt = laptopGroup
+  .replace('id="laptop"', 'id="laptop-felt"')
+  .replace('#cd8723', '#e1bd78');
+await writeFile(
+  'web/generated/hosts.svg',
+  laptopFelt ? hostsSvg.replace('</defs>', `    ${laptopFelt.trim()}\n  </defs>`) : hostsSvg,
+);
 for (const name of ['table.js', 'table.css', 'solo.wasm']) {
   await copyFile('../../site/solo/' + name, 'web/solo/' + name);
 }

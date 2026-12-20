@@ -26,7 +26,17 @@ struct HouseLivePresence: Equatable, Sendable {
 enum AppRoute: Hashable {
     case gameShelf
     case joinTable
+    case alwaysOnHouse
     case table
+}
+
+/// Deterministic snapshot presets for Simulator/macOS SwiftUI verification and App Store renders.
+enum AppSnapshotFixture: String, CaseIterable, Sendable {
+    case coldLaunch
+    case returningLaunch
+    case atYourHouseShot
+    case alwaysOnDetail
+    case hostedHouseAdmin
 }
 
 /// Native live house doorway flow (replaces legacy WebView doorway).
@@ -53,6 +63,9 @@ final class LiveHouseRoomState {
     var houseName: String
     var yourSeatID: String?
     var isAdmin: Bool = false
+    var isCloudHosted: Bool = false
+    var hostedHouseID: String?
+    var bundleURL: URL?
     var inviteURL: URL?
     var pending: [PendingAdmissionItem] = []
     var askFirst = false
@@ -149,6 +162,12 @@ final class HouseSessionModel {
     // Live native WebRTC family video & voice manager (wired to host signal channel)
     let videoManager = LiveVideoManager()
 
+    // StoreKit 2 Always-on house subscription & relay provisioning manager
+    let cloudSubscriptions: CloudSubscriptionManager
+
+    // Optional deterministic snapshot override for full-screen Store/Admin verification renders
+    var activeSnapshotOverride: AppSnapshotFixture? = nil
+
     // Active table (either offline solo Rust engine OR live family house over WebSocket)
     private(set) var activeTable: ActiveTableMode?
 
@@ -166,7 +185,8 @@ final class HouseSessionModel {
         prefsStore: PersonalPrefsStore = PersonalPrefsStore(),
         bookmarkStore: HouseBookmarkStore = HouseBookmarkStore(),
         liveClient: LiveHouseClient = LiveHouseClient(),
-        liveConnection: LiveHouseConnection = LiveHouseConnection()
+        liveConnection: LiveHouseConnection = LiveHouseConnection(),
+        cloudSubscriptions: CloudSubscriptionManager = CloudSubscriptionManager()
     ) {
         self.defaults = defaults
         self.soloRules = defaults.data(forKey: Self.soloRulesKey)
@@ -175,6 +195,7 @@ final class HouseSessionModel {
         self.bookmarkStore = bookmarkStore
         self.liveClient = liveClient
         self.liveConnection = liveConnection
+        self.cloudSubscriptions = cloudSubscriptions
         self.personalPrefs = prefsStore.load()
 
         // Cleanly strip any legacy demo.familycardhouse.com bookmark from earlier builds so
@@ -205,15 +226,23 @@ final class HouseSessionModel {
         inviteError: String? = nil,
         doorway: DoorwayContext? = nil,
         soloSession: SoloTableSession? = nil,
-        liveRoom: LiveHouseRoomState? = nil
+        liveRoom: LiveHouseRoomState? = nil,
+        hostedHouse: HostedHouseRecord? = nil,
+        snapshotOverride: AppSnapshotFixture? = nil
     ) -> HouseSessionModel {
         let suite = UserDefaults(suiteName: "fch.snapshot.ephemeral.\(UUID().uuidString)") ?? .standard
+        let subscriptions = CloudSubscriptionManager(
+            keychainStore: HostedHouseKeychainStore(tokenStore: InMemoryTokenStore()),
+            skipStoreKit: true,
+            initialHostedHouse: hostedHouse
+        )
         let model = HouseSessionModel(
             defaults: suite,
             prefsStore: PersonalPrefsStore(defaults: suite),
             bookmarkStore: HouseBookmarkStore(defaults: suite),
             liveClient: LiveHouseClient(tokenStore: InMemoryTokenStore()),
-            liveConnection: LiveHouseConnection()
+            liveConnection: LiveHouseConnection(),
+            cloudSubscriptions: subscriptions
         )
         model.personalPrefs = prefs
         model.savedHouses = savedHouses
@@ -223,12 +252,94 @@ final class HouseSessionModel {
         model.inviteInput = inviteInput
         model.inviteErrorMessage = inviteError
         model.doorway = doorway
+        model.activeSnapshotOverride = snapshotOverride
         if let liveRoom {
             model.activeTable = .live(liveRoom)
         } else if let soloSession {
             model.activeTable = .solo(soloSession)
         }
         return model
+    }
+
+    static func snapshotFixture(_ preset: AppSnapshotFixture) -> HouseSessionModel {
+        switch preset {
+        case .coldLaunch:
+            return snapshotFixture()
+
+        case .returningLaunch:
+            let bookmark = HouseBookmark(
+                id: "https://sunday.familycardhouse.com",
+                name: "Sunday Table",
+                origin: HouseOrigin(scheme: "https", host: "sunday.familycardhouse.com", port: 443),
+                housePath: "",
+                lastInviteCode: "sun2026"
+            )
+            return snapshotFixture(
+                savedHouses: [bookmark],
+                liveStatus: [bookmark.id: .online],
+                presence: [
+                    bookmark.id: HouseLivePresence(
+                        status: .online,
+                        houseName: "Sunday Table",
+                        activeGame: nil,
+                        seatedNames: ["Grandpa", "Grandma", "Sarah"]
+                    ),
+                ]
+            )
+
+        case .atYourHouseShot:
+            return snapshotFixture(snapshotOverride: .atYourHouseShot)
+
+        case .alwaysOnDetail:
+            let model = snapshotFixture(snapshotOverride: .alwaysOnDetail)
+            model.navigationPath = [.alwaysOnHouse]
+            return model
+
+        case .hostedHouseAdmin:
+            let record = HostedHouseRecord(
+                houseID: "fch_sunday77",
+                houseName: "Sunday House",
+                adminToken: "snapshot-admin-token",
+                inviteLink: "https://familycardhouse.com/h/fch_sunday77/join/sunday77",
+                wsURL: "wss://relay.familycardhouse.com/v1/managed/fch_sunday77/ws",
+                bundleURL: "https://relay.familycardhouse.com/v1/managed/fch_sunday77/bundle",
+                productID: CloudSubscriptionManager.productID,
+                originalTransactionID: "2000000123456",
+                provisionedAt: Date(timeIntervalSince1970: 1_766_268_000)
+            )
+            let room = LiveHouseRoomState(
+                bookmark: record.makeBookmark(),
+                audioEnabled: true,
+                videoEnabled: true
+            )
+            room.houseName = record.houseName
+            room.yourSeatID = "seat_host"
+            room.isAdmin = true
+            room.isCloudHosted = true
+            room.hostedHouseID = record.houseID
+            room.bundleURL = record.bundleURLObject
+            room.inviteURL = record.inviteURLObject
+            room.askFirst = true
+            room.connectionMode = "managed_cloud"
+            room.connectionState = .connected
+            room.seats = [
+                PublicSeatWire(id: "seat_host", name: "Sarah (You)", role: .host),
+                PublicSeatWire(id: "seat_grandpa", name: "Grandpa", role: .player),
+                PublicSeatWire(id: "seat_grandma", name: "Grandma", role: .player),
+                PublicSeatWire(id: "seat_tom", name: "Tom", role: .player),
+            ]
+            room.onlineSeatIDs = ["seat_host", "seat_grandpa", "seat_grandma", "seat_tom"]
+            room.pending = [
+                PendingAdmissionItem(id: "knock_bob", guestName: "Uncle Bob"),
+            ]
+            let model = snapshotFixture(
+                liveRoom: room,
+                hostedHouse: record,
+                snapshotOverride: .hostedHouseAdmin
+            )
+            model.navigationPath = [.table]
+            return model
+        }
     }
 
     // MARK: - Navigation Helpers
@@ -247,6 +358,93 @@ final class HouseSessionModel {
     func openJoinTable() {
         if navigationPath.last != .joinTable {
             navigationPath.append(.joinTable)
+        }
+    }
+
+    func openAlwaysOnDetail() {
+        if navigationPath.last != .alwaysOnHouse {
+            navigationPath.append(.alwaysOnHouse)
+        }
+    }
+
+    // MARK: - Always-On Cloud House (StoreKit 2 + Relay Provisioning)
+
+    func subscribeToAlwaysOnHouse() async {
+        let hostName = humanDisplayName == "You" ? "Host" : humanDisplayName
+        if let record = await cloudSubscriptions.purchase(houseName: "Sunday House", hostName: hostName) {
+            await openProvisionedCloudHouse(record)
+        }
+    }
+
+    func restoreAlwaysOnHouse() async {
+        let hostName = humanDisplayName == "You" ? "Host" : humanDisplayName
+        if let record = await cloudSubscriptions.restorePurchases(houseName: "Sunday House", hostName: hostName) {
+            await openProvisionedCloudHouse(record)
+        }
+    }
+
+    func openHostedCloudHouse() {
+        guard let record = cloudSubscriptions.activeHostedHouse else {
+            openAlwaysOnDetail()
+            return
+        }
+        Task { [weak self] in
+            await self?.openProvisionedCloudHouse(record)
+        }
+    }
+
+    func openProvisionedCloudHouse(_ record: HostedHouseRecord) async {
+        let origin = record.resolvedOrigin
+        let housePath = record.resolvedHousePath
+        try? liveClient.saveToken(record.adminToken, for: origin, housePath: housePath)
+        let bookmark = record.makeBookmark()
+
+        let wantsExternal = personalPrefs.videoLayout == .externalCall
+        let wantsAudioOnly = personalPrefs.videoLayout == .audioOnly
+        let room = LiveHouseRoomState(
+            bookmark: bookmark,
+            audioEnabled: !wantsExternal && personalPrefs.autoJoinAudio,
+            videoEnabled: !wantsExternal && !wantsAudioOnly && personalPrefs.autoJoinCamera
+        )
+        room.inExternalCall = wantsExternal
+        room.houseName = record.houseName
+        room.yourSeatID = "seat_host"
+        room.isAdmin = true
+        room.isCloudHosted = true
+        room.hostedHouseID = record.houseID
+        room.bundleURL = record.bundleURLObject
+        room.inviteURL = record.inviteURLObject
+        room.connectionMode = "managed_cloud"
+        room.seats = [
+            PublicSeatWire(id: "seat_host", name: humanDisplayName, role: .host),
+        ]
+        room.onlineSeatIDs = ["seat_host"]
+
+        activeTable = .live(room)
+        if navigationPath.last == .alwaysOnHouse {
+            navigationPath.removeLast()
+        }
+        if navigationPath.last != .table {
+            navigationPath.append(.table)
+        }
+
+        guard !skipNetworkProbing else {
+            room.connectionState = .connected
+            return
+        }
+
+        // Attempt live WebSocket sync with the provisioned ManagedHouseRoom
+        let stream = await liveConnection.connect(
+            origin: origin,
+            housePath: housePath,
+            token: record.adminToken
+        )
+        liveEventTask?.cancel()
+        liveEventTask = Task { @MainActor [weak self, weak room] in
+            for await event in stream {
+                guard !Task.isCancelled, let self, let room else { break }
+                self.handleLiveEvent(event, for: room)
+            }
         }
     }
 

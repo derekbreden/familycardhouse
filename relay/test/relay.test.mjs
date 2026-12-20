@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { X509Certificate } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import worker, {
   RelayRoom,
@@ -20,6 +21,11 @@ import worker, {
   verifyLicenseReceipt,
   computeBundleSha256,
   isPublicIpAddress,
+  APPLE_ROOT_CA_G3_SHA256,
+  parseX509Certificate,
+  verifyAppleJws,
+  deriveAppleHouseId,
+  deriveGoogleHouseId,
 } from "../src/index.mjs";
 
 const NativeResponse = globalThis.Response;
@@ -2155,4 +2161,1198 @@ test("Android beta request queue validates email, deduplicates, enforces admin a
   assert.equal(addedJson.count, 1);
   assert.equal(addedJson.requests[0].status, "added");
   assert.ok(addedJson.requests[0].added_at_ms > 0);
+});
+
+// ===========================================================================
+// 8. Apple StoreKit 2 (Real X.509/ES256 JWS), App Store Notifications v2,
+//    Google Play Billing (OAuth2 RS256 + Test Secret + RTDN), & SQLite Migration
+// ===========================================================================
+
+function testBytesToBase64(bytes) {
+  return Buffer.from(bytes).toString("base64");
+}
+
+function testBytesToBase64Url(bytes) {
+  return Buffer.from(bytes)
+    .toString("base64")
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/g, "");
+}
+
+function derEncodeLen(len) {
+  if (len < 0x80) return Uint8Array.from([len]);
+  const bytes = [];
+  let n = len;
+  while (n > 0) {
+    bytes.unshift(n & 0xff);
+    n >>>= 8;
+  }
+  return Uint8Array.from([0x80 | bytes.length, ...bytes]);
+}
+
+function derConcat(...chunks) {
+  const total = chunks.reduce((acc, c) => acc + c.length, 0);
+  const out = new Uint8Array(total);
+  let off = 0;
+  for (const c of chunks) {
+    out.set(c, off);
+    off += c.length;
+  }
+  return out;
+}
+
+function derTlv(tag, content) {
+  const bytes = content instanceof Uint8Array ? content : Uint8Array.from(content);
+  return derConcat(Uint8Array.from([tag]), derEncodeLen(bytes.length), bytes);
+}
+
+function derSeq(...items) {
+  return derTlv(0x30, derConcat(...items));
+}
+
+function derSet(...items) {
+  return derTlv(0x31, derConcat(...items));
+}
+
+function derInt(rawBytes) {
+  let start = 0;
+  while (start < rawBytes.length - 1 && rawBytes[start] === 0x00) start++;
+  const trimmed = rawBytes.subarray(start);
+  const prefixed = (trimmed[0] & 0x80) !== 0 ? derConcat(Uint8Array.from([0x00]), trimmed) : trimmed;
+  return derTlv(0x02, prefixed);
+}
+
+function derOid(oidStr) {
+  const arcs = oidStr.split(".").map(Number);
+  const out = [arcs[0] * 40 + arcs[1]];
+  for (let i = 2; i < arcs.length; i++) {
+    let v = arcs[i];
+    if (v === 0) {
+      out.push(0);
+      continue;
+    }
+    const enc = [];
+    enc.unshift(v & 0x7f);
+    v >>>= 7;
+    while (v > 0) {
+      enc.unshift((v & 0x7f) | 0x80);
+      v >>>= 7;
+    }
+    out.push(...enc);
+  }
+  return derTlv(0x06, Uint8Array.from(out));
+}
+
+function derBitString(bytes) {
+  return derTlv(0x03, derConcat(Uint8Array.from([0x00]), bytes));
+}
+
+function derUtcTime(date) {
+  const pad = (n) => String(n).padStart(2, "0");
+  const yy = String(date.getUTCFullYear()).slice(-2);
+  const s = `${yy}${pad(date.getUTCMonth() + 1)}${pad(date.getUTCDate())}${pad(date.getUTCHours())}${pad(date.getUTCMinutes())}${pad(date.getUTCSeconds())}Z`;
+  return derTlv(0x17, textEncoder.encode(s));
+}
+
+function derName(cn, org = "Family Card House Test") {
+  return derSeq(
+    derSet(derSeq(derOid("2.5.4.10"), derTlv(0x0c, textEncoder.encode(org)))),
+    derSet(derSeq(derOid("2.5.4.3"), derTlv(0x0c, textEncoder.encode(cn)))),
+  );
+}
+
+function p1363ToDerEcdsaSig(p1363Bytes) {
+  const half = p1363Bytes.byteLength / 2;
+  const r = p1363Bytes.subarray(0, half);
+  const s = p1363Bytes.subarray(half);
+  return derSeq(derInt(r), derInt(s));
+}
+
+async function generateTestX509Cert({
+  subjectCn,
+  issuerCn,
+  subjectPublicKey,
+  issuerPrivateKey,
+  issuerHash = "SHA-256",
+  serial = 1,
+  notBeforeMs,
+  notAfterMs,
+  isCa = false,
+  includeBasicConstraints = true,
+}) {
+  const sigAlgOid =
+    issuerHash === "SHA-384"
+      ? "1.2.840.10045.4.3.3"
+      : issuerHash === "SHA-512"
+        ? "1.2.840.10045.4.3.4"
+        : "1.2.840.10045.4.3.2";
+  const sigAlg = derSeq(derOid(sigAlgOid));
+  const spkiDer = new Uint8Array(await crypto.subtle.exportKey("spki", subjectPublicKey));
+
+  const tbsParts = [
+    derTlv(0xa0, derInt(Uint8Array.from([2]))), // v3
+    derInt(Uint8Array.from([serial & 0xff || 1])),
+    sigAlg,
+    derName(issuerCn),
+    derSeq(derUtcTime(new Date(notBeforeMs)), derUtcTime(new Date(notAfterMs))),
+    derName(subjectCn),
+    spkiDer,
+  ];
+
+  if (includeBasicConstraints) {
+    const bcValue = isCa ? derSeq(derTlv(0x01, Uint8Array.from([0xff]))) : derSeq();
+    const bcExt = derSeq(
+      derOid("2.5.29.19"),
+      derTlv(0x01, Uint8Array.from([0xff])), // critical: true
+      derTlv(0x04, bcValue),
+    );
+    tbsParts.push(derTlv(0xa3, derSeq(bcExt)));
+  }
+
+  const tbsDer = derSeq(...tbsParts);
+  const rawSig = new Uint8Array(
+    await crypto.subtle.sign({ name: "ECDSA", hash: issuerHash }, issuerPrivateKey, tbsDer),
+  );
+  const derSig = p1363ToDerEcdsaSig(rawSig);
+  return derSeq(tbsDer, sigAlg, derBitString(derSig));
+}
+
+async function createTestApplePki({ nowMs = Date.now(), threeTier = true, leafNotAfterMs = null } = {}) {
+  const notBeforeMs = nowMs - 60_000;
+  const notAfterMs = nowMs + 365 * 24 * 3600 * 1000;
+
+  // Root uses P-384 / SHA-384 when threeTier (mirroring real Apple Root CA - G3!), or P-256 for 2-tier
+  const rootCurve = threeTier ? "P-384" : "P-256";
+  const rootHash = threeTier ? "SHA-384" : "SHA-256";
+  const rootPair = await crypto.subtle.generateKey(
+    { name: "ECDSA", namedCurve: rootCurve },
+    true,
+    ["sign", "verify"],
+  );
+  const rootDer = await generateTestX509Cert({
+    subjectCn: "FCH Test Apple Root CA - G3",
+    issuerCn: "FCH Test Apple Root CA - G3",
+    subjectPublicKey: rootPair.publicKey,
+    issuerPrivateKey: rootPair.privateKey,
+    issuerHash: rootHash,
+    serial: 1,
+    notBeforeMs,
+    notAfterMs,
+    isCa: true,
+  });
+
+  const leafPair = await crypto.subtle.generateKey(
+    { name: "ECDSA", namedCurve: "P-256" },
+    true,
+    ["sign", "verify"],
+  );
+
+  let x5cDer;
+  let intermPair = null;
+  if (threeTier) {
+    intermPair = await crypto.subtle.generateKey(
+      { name: "ECDSA", namedCurve: "P-256" },
+      true,
+      ["sign", "verify"],
+    );
+    const intermDer = await generateTestX509Cert({
+      subjectCn: "FCH Test WWDR Intermediate G6",
+      issuerCn: "FCH Test Apple Root CA - G3",
+      subjectPublicKey: intermPair.publicKey,
+      issuerPrivateKey: rootPair.privateKey,
+      issuerHash: rootHash,
+      serial: 2,
+      notBeforeMs,
+      notAfterMs,
+      isCa: true,
+    });
+    const leafDer = await generateTestX509Cert({
+      subjectCn: "FCH Test App Store Leaf",
+      issuerCn: "FCH Test WWDR Intermediate G6",
+      subjectPublicKey: leafPair.publicKey,
+      issuerPrivateKey: intermPair.privateKey,
+      issuerHash: "SHA-256",
+      serial: 3,
+      notBeforeMs,
+      notAfterMs: leafNotAfterMs ?? notAfterMs,
+      isCa: false,
+    });
+    x5cDer = [leafDer, intermDer, rootDer];
+  } else {
+    const leafDer = await generateTestX509Cert({
+      subjectCn: "FCH Test App Store Leaf",
+      issuerCn: "FCH Test Apple Root CA - G3",
+      subjectPublicKey: leafPair.publicKey,
+      issuerPrivateKey: rootPair.privateKey,
+      issuerHash: rootHash,
+      serial: 2,
+      notBeforeMs,
+      notAfterMs: leafNotAfterMs ?? notAfterMs,
+      isCa: false,
+    });
+    x5cDer = [leafDer, rootDer];
+  }
+
+  const rootDigest = await crypto.subtle.digest("SHA-256", rootDer);
+  const rootSha256 = Buffer.from(rootDigest).toString("hex");
+
+  return {
+    rootPair,
+    intermPair,
+    leafPair,
+    x5cDer,
+    x5cB64: x5cDer.map(testBytesToBase64),
+    rootSha256,
+  };
+}
+
+async function signAppleTestJws(payload, leafPrivateKey, x5cB64, headerOverrides = {}) {
+  const header = { alg: "ES256", x5c: x5cB64, ...headerOverrides };
+  const headerB64u = testBytesToBase64Url(textEncoder.encode(JSON.stringify(header)));
+  const payloadB64u = testBytesToBase64Url(textEncoder.encode(JSON.stringify(payload)));
+  const signingInput = textEncoder.encode(`${headerB64u}.${payloadB64u}`);
+  const sig = new Uint8Array(
+    await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, leafPrivateKey, signingInput),
+  );
+  return `${headerB64u}.${payloadB64u}.${testBytesToBase64Url(sig)}`;
+}
+
+async function signGoogleTestToken(payload, secret) {
+  const payloadB64u = testBytesToBase64Url(textEncoder.encode(JSON.stringify(payload)));
+  const key = await crypto.subtle.importKey(
+    "raw",
+    textEncoder.encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key, textEncoder.encode(payloadB64u)));
+  return `test.${payloadB64u}.${Buffer.from(sig).toString("hex")}`;
+}
+
+test("ManagedHouseRoom: idempotent SQLite schema migration preserves legacy Stripe houses and bundle export after cancel", async () => {
+  const harness = createHarness();
+  const legacyHouseId = "fch_legacy0123456789abcdef";
+  const adminToken = "legacy_admin_secret_token_1234567890";
+  const adminHash = Buffer.from(
+    await crypto.subtle.digest("SHA-256", textEncoder.encode(adminToken)),
+  ).toString("hex");
+
+  // Pre-seed a DO with the original v1 house_meta schema (no billing_provider or external_subscription_id)
+  const state = new MockDurableObjectState({ forbidStorage: false });
+  const sql = state.storage.sql;
+  sql.exec(`
+    CREATE TABLE house_meta (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      house_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      admin_token_hash TEXT NOT NULL,
+      invite_code TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'active',
+      stripe_customer_id TEXT,
+      stripe_subscription_id TEXT,
+      created_at_ms INTEGER NOT NULL,
+      updated_at_ms INTEGER NOT NULL
+    )
+  `);
+  sql.exec(`
+    CREATE TABLE house_bundle (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      format TEXT NOT NULL,
+      sha256 TEXT NOT NULL,
+      house_json TEXT NOT NULL,
+      exported_at_ms INTEGER NOT NULL,
+      updated_at_ms INTEGER NOT NULL
+    )
+  `);
+  const legacyHouse = {
+    schema_version: 1,
+    id: legacyHouseId,
+    name: "Legacy Sunday Table",
+    seats: [{ id: "seat_1", name: "Grandma", role: "host", active: true }],
+    history: [{ id: "h1", summary: "Grandma won 52-40" }],
+  };
+  const legacyJson = JSON.stringify(legacyHouse);
+  const legacySha = await computeBundleSha256(legacyHouse);
+  sql.exec(
+    `INSERT INTO house_meta (id, house_id, name, admin_token_hash, invite_code, status, stripe_customer_id, stripe_subscription_id, created_at_ms, updated_at_ms)
+     VALUES (1, ?, 'Legacy Sunday Table', ?, 'inv_legacy', 'active', 'cus_leg1', 'sub_leg1', 1700000000000, 1700000000000)`,
+    legacyHouseId,
+    adminHash,
+  );
+  sql.exec(
+    `INSERT INTO house_bundle (id, format, sha256, house_json, exported_at_ms, updated_at_ms)
+     VALUES (1, 'family-card-house-bundle-v1', ?, ?, 1700000000000, 1700000000000)`,
+    legacySha,
+    legacyJson,
+  );
+
+  const room = new ManagedHouseRoom(state, harness.env);
+  state.attachRoom(room);
+  harness.managedRooms.set(legacyHouseId, { state, room });
+
+  // Running room triggers idempotent ALTER TABLE migration without losing data
+  const exportBefore = await worker.fetch(
+    new Request(`https://relay.familycardhouse.com/v1/managed/${legacyHouseId}/bundle`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    }),
+    harness.env,
+  );
+  assert.equal(exportBefore.status, 200);
+  const bundleBefore = await exportBefore.json();
+  assert.equal(bundleBefore.sha256, legacySha);
+  assert.equal(bundleBefore.house.name, "Legacy Sunday Table");
+
+  const migratedRow = sql.exec("SELECT * FROM house_meta WHERE id = 1").one();
+  assert.equal(migratedRow.billing_provider, "stripe");
+  assert.equal(migratedRow.stripe_subscription_id, "sub_leg1");
+  assert.equal(migratedRow.external_subscription_id, null);
+
+  // Transition house to canceled -> WS blocked, but .fchhouse export STILL works
+  const stub = harness.env.MANAGED_HOUSE.get(legacyHouseId);
+  await stub.fetch(
+    new Request("https://internal.fch/internal/subscription-status", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ status: "canceled" }),
+    }),
+  );
+
+  const wsBlocked = await worker.fetch(
+    wsRequest(`/v1/managed/${legacyHouseId}/ws`, { Authorization: `Bearer ${adminToken}` }),
+    harness.env,
+  );
+  assert.equal(wsBlocked.status, 403);
+  assert.equal((await wsBlocked.json()).error, "house_inactive");
+
+  const exportAfterCancel = await worker.fetch(
+    new Request(`https://relay.familycardhouse.com/v1/managed/${legacyHouseId}/bundle`, {
+      headers: { Authorization: `Bearer ${adminToken}` },
+    }),
+    harness.env,
+  );
+  assert.equal(exportAfterCancel.status, 200);
+  assert.deepEqual((await exportAfterCancel.json()).house, legacyHouse);
+});
+
+test("Apple StoreKit 2: real ES256 JWS + X.509 P-384/P-256 cert chain verification, provisioning, Restore Purchases admin recovery, and rejection cases", async () => {
+  const nowSec = 1790000000;
+  const nowMs = nowSec * 1000;
+  const pki3 = await createTestApplePki({ nowMs, threeTier: true });
+  const pki2 = await createTestApplePki({ nowMs, threeTier: false });
+
+  // Double-check our generated 3-tier cert chain against Node/OpenSSL's X509Certificate!
+  const leafX509 = new X509Certificate(pki3.x5cDer[0]);
+  const intermX509 = new X509Certificate(pki3.x5cDer[1]);
+  const rootX509 = new X509Certificate(pki3.x5cDer[2]);
+  assert.equal(leafX509.verify(intermX509.publicKey), true);
+  assert.equal(intermX509.verify(rootX509.publicKey), true);
+  assert.equal(rootX509.verify(rootX509.publicKey), true);
+
+  // Confirm pure-JS parser extracts curves & CA flags accurately
+  const parsedLeaf = parseX509Certificate(pki3.x5cDer[0]);
+  const parsedRoot = parseX509Certificate(pki3.x5cDer[2]);
+  assert.equal(parsedLeaf.namedCurve, "P-256");
+  assert.equal(parsedLeaf.isCa, false);
+  assert.equal(parsedRoot.namedCurve, "P-384");
+  assert.equal(parsedRoot.isCa, true);
+  assert.equal(
+    APPLE_ROOT_CA_G3_SHA256,
+    "63343abfb89a6a03ebb57e9b3f5fa7be7c4f5c756f3017b3a8c488c3653e9179",
+  );
+
+  const harness = createHarness({
+    APPLE_ALLOW_TEST_ROOT: "true",
+    APPLE_TRUSTED_ROOT_SHA256: `${pki3.rootSha256},${pki2.rootSha256}`,
+    __TEST_NOW_SEC: nowSec,
+  });
+  const { env } = harness;
+
+  const origTxId = "1000000987654321";
+  const expiresDate = nowMs + 30 * 24 * 3600 * 1000;
+  const validPayload = {
+    transactionId: "2000000111222333",
+    originalTransactionId: origTxId,
+    bundleId: "com.familycardhouse.ios",
+    productId: "com.familycardhouse.ios.cloud_house.monthly",
+    purchaseDate: nowMs - 1000,
+    expiresDate,
+    environment: "Production",
+  };
+  const validJws = await signAppleTestJws(validPayload, pki3.leafPair.privateKey, pki3.x5cB64);
+
+  // 1) Without APPLE_ALLOW_TEST_ROOT="true", test root MUST be rejected 401
+  const { env: strictEnv } = createHarness({
+    APPLE_TRUSTED_ROOT_SHA256: pki3.rootSha256,
+    __TEST_NOW_SEC: nowSec,
+  });
+  const untrustedRes = await worker.fetch(
+    new Request("https://relay.familycardhouse.com/v1/managed/apple/provision", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ signed_transaction: validJws }),
+    }),
+    strictEnv,
+  );
+  assert.equal(untrustedRes.status, 401);
+  assert.equal((await untrustedRes.json()).error, "untrusted_root_certificate");
+
+  // 2) Valid 3-tier provision creates deterministic cloud house
+  const provRes = await worker.fetch(
+    new Request("https://relay.familycardhouse.com/v1/managed/apple/provision", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        signed_transaction: validJws,
+        name: "Grandpa's iPad Table",
+        host_name: "Grandpa",
+      }),
+    }),
+    env,
+  );
+  assert.equal(provRes.status, 201);
+  const provBody = await provRes.json();
+  const expectedHouseId = await deriveAppleHouseId(origTxId);
+  assert.equal(provBody.ok, true);
+  assert.equal(provBody.house_id, expectedHouseId);
+  assert.match(provBody.house_id, /^fch_ap_[0-9a-f]{16}$/);
+  assert.equal(provBody.name, "Grandpa's iPad Table");
+  assert.equal(provBody.already_existed, false);
+  assert.ok(provBody.admin_token.length >= 32);
+  assert.ok(provBody.invite_code.length >= 16);
+  assert.ok(provBody.invite_link.includes(provBody.invite_code));
+  assert.equal(provBody.ws_url, `wss://relay.familycardhouse.com/v1/managed/${expectedHouseId}/ws`);
+  assert.equal(
+    provBody.bundle_url,
+    `https://relay.familycardhouse.com/v1/managed/${expectedHouseId}/bundle`,
+  );
+  assert.equal(provBody.expires_at_ms, expiresDate);
+
+  // Confirm SQLite billing metadata persisted cleanly
+  const metaRow = harness.managedRooms
+    .get(expectedHouseId)
+    .state.storage.sql.exec("SELECT * FROM house_meta WHERE id = 1")
+    .one();
+  assert.equal(metaRow.billing_provider, "apple");
+  assert.equal(metaRow.external_subscription_id, origTxId);
+
+  // 3) Idempotent Restore Purchases (using 2-tier cert chain too) returns same house & rotates admin_token
+  const restoreJws = await signAppleTestJws(
+    { ...validPayload, transactionId: "2000000111222444" },
+    pki2.leafPair.privateKey,
+    pki2.x5cB64,
+  );
+  const restoreRes = await worker.fetch(
+    new Request("https://relay.familycardhouse.com/v1/managed/apple/provision", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        signed_transaction: restoreJws,
+        name: "Should Not Overwrite Existing Name",
+      }),
+    }),
+    env,
+  );
+  assert.equal(restoreRes.status, 200);
+  const restoreBody = await restoreRes.json();
+  assert.equal(restoreBody.ok, true);
+  assert.equal(restoreBody.house_id, expectedHouseId);
+  assert.equal(restoreBody.already_existed, true);
+  assert.equal(restoreBody.name, "Grandpa's iPad Table");
+  assert.equal(restoreBody.invite_code, provBody.invite_code);
+  assert.equal(restoreBody.invite_link, provBody.invite_link);
+  assert.ok(restoreBody.admin_token);
+  assert.notEqual(restoreBody.admin_token, provBody.admin_token);
+
+  // Old admin_token rejected 403; new admin_token exports bundle 200
+  const oldTokRes = await worker.fetch(
+    new Request(provBody.bundle_url, {
+      headers: { Authorization: `Bearer ${provBody.admin_token}` },
+    }),
+    env,
+  );
+  assert.equal(oldTokRes.status, 403);
+
+  const newTokRes = await worker.fetch(
+    new Request(provBody.bundle_url, {
+      headers: { Authorization: `Bearer ${restoreBody.admin_token}` },
+    }),
+    env,
+  );
+  assert.equal(newTokRes.status, 200);
+  assert.equal((await newTokRes.json()).house.name, "Grandpa's iPad Table");
+
+  // 4) Expired transaction rejected 403
+  const expiredJws = await signAppleTestJws(
+    { ...validPayload, expiresDate: nowMs - 1000 },
+    pki3.leafPair.privateKey,
+    pki3.x5cB64,
+  );
+  const expiredRes = await worker.fetch(
+    new Request("https://relay.familycardhouse.com/v1/managed/apple/provision", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ signed_transaction: expiredJws }),
+    }),
+    env,
+  );
+  assert.equal(expiredRes.status, 403);
+  assert.equal((await expiredRes.json()).error, "subscription_expired");
+
+  // 5) Revoked transaction rejected 403
+  const revokedJws = await signAppleTestJws(
+    { ...validPayload, revocationDate: nowMs - 500, revocationReason: 1 },
+    pki3.leafPair.privateKey,
+    pki3.x5cB64,
+  );
+  const revokedRes = await worker.fetch(
+    new Request("https://relay.familycardhouse.com/v1/managed/apple/provision", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ signed_transaction: revokedJws }),
+    }),
+    env,
+  );
+  assert.equal(revokedRes.status, 403);
+  assert.equal((await revokedRes.json()).error, "transaction_revoked");
+
+  // 6) Tampered JWS payload/signature rejected 401
+  const [hdr, pl, sig] = validJws.split(".");
+  const tamperedPayload = testBytesToBase64Url(
+    textEncoder.encode(JSON.stringify({ ...validPayload, originalTransactionId: "9999999" })),
+  );
+  const tamperedRes = await worker.fetch(
+    new Request("https://relay.familycardhouse.com/v1/managed/apple/provision", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ signed_transaction: `${hdr}.${tamperedPayload}.${sig}` }),
+    }),
+    env,
+  );
+  assert.equal(tamperedRes.status, 401);
+  assert.equal((await tamperedRes.json()).error, "invalid_jws_signature");
+
+  // Tampered signature byte rejected 401
+  const badSig = (sig[0] === "A" ? "B" : "A") + sig.slice(1);
+  const badSigCheck = await verifyAppleJws(`${hdr}.${pl}.${badSig}`, env);
+  assert.equal(badSigCheck.ok, false);
+  assert.equal(badSigCheck.error, "invalid_jws_signature");
+
+  // 7) Wrong bundleId and wrong productId rejected 403
+  const badBundleJws = await signAppleTestJws(
+    { ...validPayload, bundleId: "com.evil.otherapp" },
+    pki3.leafPair.privateKey,
+    pki3.x5cB64,
+  );
+  const badBundleRes = await worker.fetch(
+    new Request("https://relay.familycardhouse.com/v1/managed/apple/provision", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ signed_transaction: badBundleJws }),
+    }),
+    env,
+  );
+  assert.equal(badBundleRes.status, 403);
+  assert.equal((await badBundleRes.json()).error, "invalid_bundle_id");
+
+  const badProductJws = await signAppleTestJws(
+    { ...validPayload, productId: "com.familycardhouse.ios.other_sku" },
+    pki3.leafPair.privateKey,
+    pki3.x5cB64,
+  );
+  const badProductRes = await worker.fetch(
+    new Request("https://relay.familycardhouse.com/v1/managed/apple/provision", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ signed_transaction: badProductJws }),
+    }),
+    env,
+  );
+  assert.equal(badProductRes.status, 403);
+  assert.equal((await badProductRes.json()).error, "invalid_product_id");
+
+  // 8) Broken chain (rogue leaf signed by rogue key paired with trusted root) rejected 401
+  const roguePki = await createTestApplePki({ nowMs, threeTier: false });
+  const forgedChainJws = await signAppleTestJws(
+    validPayload,
+    roguePki.leafPair.privateKey,
+    [roguePki.x5cB64[0], pki2.x5cB64[1]],
+  );
+  const forgedChainCheck = await verifyAppleJws(forgedChainJws, env);
+  assert.equal(forgedChainCheck.ok, false);
+  assert.equal(forgedChainCheck.status, 401);
+
+  // 9) Expired leaf certificate rejected 401
+  const expiredCertPki = await createTestApplePki({
+    nowMs: nowMs - 10_000_000,
+    threeTier: false,
+    leafNotAfterMs: nowMs - 1000,
+  });
+  const expiredCertEnv = createHarness({
+    APPLE_ALLOW_TEST_ROOT: "true",
+    APPLE_TRUSTED_ROOT_SHA256: expiredCertPki.rootSha256,
+    __TEST_NOW_SEC: nowSec,
+  }).env;
+  const expiredCertJws = await signAppleTestJws(
+    validPayload,
+    expiredCertPki.leafPair.privateKey,
+    expiredCertPki.x5cB64,
+  );
+  const expiredCertCheck = await verifyAppleJws(expiredCertJws, expiredCertEnv);
+  assert.equal(expiredCertCheck.ok, false);
+  assert.equal(expiredCertCheck.error, "expired_certificate");
+
+  // 10) Non-CA end-entity cert cannot act as intermediate CA
+  const fakeIntermDer = await generateTestX509Cert({
+    subjectCn: "FCH Fake Non-CA Interm",
+    issuerCn: "FCH Test Apple Root CA - G3",
+    subjectPublicKey: pki3.intermPair.publicKey,
+    issuerPrivateKey: pki3.rootPair.privateKey,
+    issuerHash: "SHA-384",
+    serial: 9,
+    notBeforeMs: nowMs - 60_000,
+    notAfterMs: nowMs + 86_400_000,
+    isCa: false,
+    includeBasicConstraints: false,
+  });
+  const fakeLeafDer = await generateTestX509Cert({
+    subjectCn: "FCH Fake Leaf",
+    issuerCn: "FCH Fake Non-CA Interm",
+    subjectPublicKey: pki3.leafPair.publicKey,
+    issuerPrivateKey: pki3.intermPair.privateKey,
+    issuerHash: "SHA-256",
+    serial: 10,
+    notBeforeMs: nowMs - 60_000,
+    notAfterMs: nowMs + 86_400_000,
+    isCa: false,
+  });
+  const nonCaJws = await signAppleTestJws(validPayload, pki3.leafPair.privateKey, [
+    testBytesToBase64(fakeLeafDer),
+    testBytesToBase64(fakeIntermDer),
+    pki3.x5cB64[2],
+  ]);
+  const nonCaCheck = await verifyAppleJws(nonCaJws, env);
+  assert.equal(nonCaCheck.ok, false);
+  assert.equal(nonCaCheck.error, "invalid_ca_certificate");
+
+  // 11) Sandbox allowed by default (Apple App Review sends Sandbox receipts), rejected when opted out
+  const sandboxJws = await signAppleTestJws(
+    { ...validPayload, originalTransactionId: "1000000999888777", environment: "Sandbox" },
+    pki3.leafPair.privateKey,
+    pki3.x5cB64,
+  );
+  const sandboxDenied = await worker.fetch(
+    new Request("https://relay.familycardhouse.com/v1/managed/apple/provision", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ signed_transaction: sandboxJws, allow_sandbox: false }),
+    }),
+    env,
+  );
+  assert.equal(sandboxDenied.status, 403);
+  assert.equal((await sandboxDenied.json()).error, "sandbox_not_allowed");
+
+  const sandboxAllowed = await worker.fetch(
+    new Request("https://relay.familycardhouse.com/v1/managed/apple/provision", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ signed_transaction: sandboxJws, allow_sandbox: true }),
+    }),
+    env,
+  );
+  assert.equal(sandboxAllowed.status, 201);
+});
+
+test("Apple App Store Server Notifications v2: DID_FAIL_TO_RENEW -> DID_RENEW -> EXPIRED -> SUBSCRIBED -> REVOKE while .fchhouse bundle stays downloadable", async () => {
+  const nowSec = 1790000000;
+  const nowMs = nowSec * 1000;
+  const pki = await createTestApplePki({ nowMs, threeTier: true });
+  const harness = createHarness({
+    APPLE_ALLOW_TEST_ROOT: "true",
+    APPLE_TRUSTED_ROOT_SHA256: pki.rootSha256,
+    __TEST_NOW_SEC: nowSec,
+  });
+  const { env } = harness;
+
+  const origTxId = "1000000555444333";
+  const txPayload = {
+    transactionId: "2000000555444333",
+    originalTransactionId: origTxId,
+    bundleId: "com.familycardhouse.ios",
+    productId: "com.familycardhouse.ios.cloud_house.monthly",
+    purchaseDate: nowMs - 1000,
+    expiresDate: nowMs + 30 * 24 * 3600 * 1000,
+    environment: "Production",
+  };
+  const txJws = await signAppleTestJws(txPayload, pki.leafPair.privateKey, pki.x5cB64);
+
+  // Provision house first
+  const prov = await (
+    await worker.fetch(
+      new Request("https://relay.familycardhouse.com/v1/managed/apple/provision", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ signed_transaction: txJws, name: "Sunday Pitch Club" }),
+      }),
+      env,
+    )
+  ).json();
+  const houseId = prov.house_id;
+  const adminToken = prov.admin_token;
+
+  const sendNotif = async (notificationType, subtype = undefined, innerTxJws = txJws) => {
+    const outerPayload = {
+      notificationType,
+      ...(subtype ? { subtype } : {}),
+      data: {
+        bundleId: "com.familycardhouse.ios",
+        environment: "Production",
+        signedTransactionInfo: innerTxJws,
+      },
+    };
+    const signedPayload = await signAppleTestJws(outerPayload, pki.leafPair.privateKey, pki.x5cB64);
+    return worker.fetch(
+      new Request("https://relay.familycardhouse.com/v1/apple/notifications", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ signedPayload }),
+      }),
+      env,
+    );
+  };
+
+  // Tampered nested signedTransactionInfo must be rejected 401
+  const [txH, txP, txS] = txJws.split(".");
+  const tamperedInnerJws = `${txH}.${txP}.${txS[0] === "A" ? "B" : "A"}${txS.slice(1)}`;
+  const badInner = await sendNotif("DID_RENEW", undefined, tamperedInnerJws);
+  assert.equal(badInner.status, 401);
+  assert.equal((await badInner.json()).error, "invalid_jws_signature");
+
+  // Tampered outer signedPayload must be rejected 401
+  const validOuter = await signAppleTestJws(
+    { notificationType: "DID_RENEW", data: { signedTransactionInfo: txJws } },
+    pki.leafPair.privateKey,
+    pki.x5cB64,
+  );
+  const [oH, oP, oS] = validOuter.split(".");
+  const badOuterRes = await worker.fetch(
+    new Request("https://relay.familycardhouse.com/v1/apple/notifications", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        signedPayload: `${oH}.${oP}.${oS[0] === "A" ? "B" : "A"}${oS.slice(1)}`,
+      }),
+    }),
+    env,
+  );
+  assert.equal(badOuterRes.status, 401);
+  assert.equal((await badOuterRes.json()).error, "invalid_jws_signature");
+
+  // 1) DID_FAIL_TO_RENEW (GRACE_PERIOD) -> past_due (WS still allowed during grace period)
+  const graceRes = await sendNotif("DID_FAIL_TO_RENEW", "GRACE_PERIOD");
+  assert.equal(graceRes.status, 200);
+  assert.deepEqual(await graceRes.json(), { ok: true, house_id: houseId, status: "past_due" });
+  const wsGrace = await worker.fetch(
+    wsRequest(`/v1/managed/${houseId}/ws`, { Authorization: `Bearer ${adminToken}` }),
+    env,
+  );
+  assert.equal(wsGrace.status, 101);
+  wsGrace.webSocket.close(1000, "done");
+
+  // 2) DID_RENEW -> active
+  const renewRes = await sendNotif("DID_RENEW");
+  assert.equal(renewRes.status, 200);
+  assert.deepEqual(await renewRes.json(), { ok: true, house_id: houseId, status: "active" });
+
+  // 3) EXPIRED -> canceled (WS blocked 403, .fchhouse bundle STILL downloadable!)
+  const expRes = await sendNotif("EXPIRED");
+  assert.equal(expRes.status, 200);
+  assert.deepEqual(await expRes.json(), { ok: true, house_id: houseId, status: "canceled" });
+
+  const wsExpired = await worker.fetch(
+    wsRequest(`/v1/managed/${houseId}/ws`, { Authorization: `Bearer ${adminToken}` }),
+    env,
+  );
+  assert.equal(wsExpired.status, 403);
+  assert.equal((await wsExpired.json()).error, "house_inactive");
+
+  const bundleAfterExpire = await worker.fetch(
+    new Request(prov.bundle_url, { headers: { Authorization: `Bearer ${adminToken}` } }),
+    env,
+  );
+  assert.equal(bundleAfterExpire.status, 200);
+  assert.equal((await bundleAfterExpire.json()).house.name, "Sunday Pitch Club");
+
+  // 4) SUBSCRIBED / OFFER_REDEEMED / RENEWAL_EXTENDED -> active
+  for (const activeType of ["SUBSCRIBED", "OFFER_REDEEMED", "RENEWAL_EXTENDED"]) {
+    const r = await sendNotif(activeType);
+    assert.equal(r.status, 200);
+    assert.deepEqual(await r.json(), { ok: true, house_id: houseId, status: "active" });
+  }
+  const wsActive = await worker.fetch(
+    wsRequest(`/v1/managed/${houseId}/ws`, { Authorization: `Bearer ${adminToken}` }),
+    env,
+  );
+  assert.equal(wsActive.status, 101);
+  wsActive.webSocket.close(1000, "done");
+
+  // 5) REVOKE -> canceled (WS blocked 403, .fchhouse bundle STILL downloadable!)
+  const revokeRes = await sendNotif("REVOKE");
+  assert.equal(revokeRes.status, 200);
+  assert.deepEqual(await revokeRes.json(), { ok: true, house_id: houseId, status: "canceled" });
+
+  const wsRevoked = await worker.fetch(
+    wsRequest(`/v1/managed/${houseId}/ws`, { Authorization: `Bearer ${adminToken}` }),
+    env,
+  );
+  assert.equal(wsRevoked.status, 403);
+
+  const bundleAfterRevoke = await worker.fetch(
+    new Request(prov.bundle_url, { headers: { Authorization: `Bearer ${adminToken}` } }),
+    env,
+  );
+  assert.equal(bundleAfterRevoke.status, 200);
+  const revokedBundle = await bundleAfterRevoke.json();
+  assert.equal(revokedBundle.house.name, "Sunday Pitch Club");
+  assert.equal(revokedBundle.sha256, await computeBundleSha256(revokedBundle.house));
+
+  // 6) REFUND & GRACE_PERIOD_EXPIRED -> canceled
+  for (const cancelType of ["REFUND", "GRACE_PERIOD_EXPIRED"]) {
+    const r = await sendNotif(cancelType);
+    assert.equal(r.status, 200);
+    assert.deepEqual(await r.json(), { ok: true, house_id: houseId, status: "canceled" });
+  }
+});
+
+test("Google Play Billing: unconfigured 503, real OAuth2 RS256 + subscriptionsv2.get, test-secret restore, and RTDN lifecycle", async () => {
+  const nowSec = 1790000000;
+  const nowMs = nowSec * 1000;
+  const futureExpiryIso = new Date(nowMs + 30 * 24 * 3600 * 1000).toISOString();
+
+  // 1) Fails closed with 503 when unconfigured
+  const { env: unconfEnv } = createHarness();
+  const unconfRes = await worker.fetch(
+    new Request("https://relay.familycardhouse.com/v1/managed/google/provision", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        purchase_token: "gp_tok_unconfigured_123456",
+        subscription_id: "fch_cloud_house_monthly",
+      }),
+    }),
+    unconfEnv,
+  );
+  assert.equal(unconfRes.status, 503);
+  assert.equal((await unconfRes.json()).error, "google_play_billing_not_configured");
+
+  // 2) Production OAuth2 RS256 JWT + Google Play subscriptionsv2.get end-to-end verification
+  const rsaPair = await crypto.subtle.generateKey(
+    {
+      name: "RSASSA-PKCS1-v1_5",
+      modulusLength: 2048,
+      publicExponent: new Uint8Array([1, 0, 1]),
+      hash: "SHA-256",
+    },
+    true,
+    ["sign", "verify"],
+  );
+  const pkcs8Buf = new Uint8Array(await crypto.subtle.exportKey("pkcs8", rsaPair.privateKey));
+  const pem = `-----BEGIN PRIVATE KEY-----\n${testBytesToBase64(pkcs8Buf)}\n-----END PRIVATE KEY-----`;
+  const serviceAccountJson = JSON.stringify({
+    client_email: "fch-play@fch-prod.iam.gserviceaccount.com",
+    private_key: pem,
+    token_uri: "https://oauth2.googleapis.com/token",
+  });
+
+  let verifiedJwtAssertion = false;
+  const prodPurchaseToken = "gpa_live_purchase_token_abcdef0123456789";
+  const oauthHarness = createHarness({
+    GOOGLE_PLAY_SERVICE_ACCOUNT_JSON: serviceAccountJson,
+    GOOGLE_RTDN_TOKEN: "rtdn_shared_secret_999",
+    __TEST_NOW_SEC: nowSec,
+    __TEST_FETCH: async (url, init) => {
+      if (url === "https://oauth2.googleapis.com/token") {
+        const params = new URLSearchParams(init.body);
+        assert.equal(params.get("grant_type"), "urn:ietf:params:oauth:grant-type:jwt-bearer");
+        const assertion = params.get("assertion");
+        const [h, p, s] = assertion.split(".");
+        const sigBytes = Buffer.from(s.replace(/-/g, "+").replace(/_/g, "/"), "base64");
+        const ok = await crypto.subtle.verify(
+          { name: "RSASSA-PKCS1-v1_5" },
+          rsaPair.publicKey,
+          sigBytes,
+          textEncoder.encode(`${h}.${p}`),
+        );
+        assert.equal(ok, true, "OAuth2 RS256 JWT signature must verify against service account key");
+        const claims = JSON.parse(Buffer.from(p, "base64url").toString("utf8"));
+        assert.equal(claims.iss, "fch-play@fch-prod.iam.gserviceaccount.com");
+        assert.equal(claims.scope, "https://www.googleapis.com/auth/androidpublisher");
+        verifiedJwtAssertion = true;
+        return new Response(JSON.stringify({ access_token: "ya29.mock_access_token" }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.includes(`/purchases/subscriptionsv2/tokens/${prodPurchaseToken}`)) {
+        assert.equal(init.headers.Authorization, "Bearer ya29.mock_access_token");
+        return new Response(
+          JSON.stringify({
+            subscriptionState: "SUBSCRIPTION_STATE_ACTIVE",
+            lineItems: [
+              {
+                productId: "fch_cloud_house_monthly",
+                expiryTime: futureExpiryIso,
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      if (url.includes("/purchases/subscriptionsv2/tokens/gpa_expired_token_0001")) {
+        return new Response(
+          JSON.stringify({
+            subscriptionState: "SUBSCRIPTION_STATE_EXPIRED",
+            lineItems: [
+              {
+                productId: "fch_cloud_house_monthly",
+                expiryTime: new Date(nowMs - 60_000).toISOString(),
+              },
+            ],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({ error: { code: 404 } }), { status: 404 });
+    },
+  });
+
+  const gpRes = await worker.fetch(
+    new Request("https://relay.familycardhouse.com/v1/managed/google/provision", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        purchase_token: prodPurchaseToken,
+        subscription_id: "fch_cloud_house_monthly",
+        package_name: "com.familycardhouse.android",
+        name: "Android Family Table",
+        host_name: "Uncle Bob",
+      }),
+    }),
+    oauthHarness.env,
+  );
+  assert.equal(gpRes.status, 201);
+  assert.equal(verifiedJwtAssertion, true);
+  const gpBody = await gpRes.json();
+  const expectedGpHouseId = await deriveGoogleHouseId(prodPurchaseToken);
+  assert.equal(gpBody.ok, true);
+  assert.equal(gpBody.house_id, expectedGpHouseId);
+  assert.match(gpBody.house_id, /^fch_gp_[0-9a-f]{16}$/);
+  assert.equal(gpBody.already_existed, false);
+  assert.equal(gpBody.expires_at_ms, Date.parse(futureExpiryIso));
+
+  const gpMeta = oauthHarness.managedRooms
+    .get(expectedGpHouseId)
+    .state.storage.sql.exec("SELECT * FROM house_meta WHERE id = 1")
+    .one();
+  assert.equal(gpMeta.billing_provider, "google");
+  assert.equal(gpMeta.external_subscription_id, prodPurchaseToken);
+
+  // Expired Google purchase rejected 403; wrong product/package rejected 403
+  const gpExp = await worker.fetch(
+    new Request("https://relay.familycardhouse.com/v1/managed/google/provision", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        purchase_token: "gpa_expired_token_0001",
+        subscription_id: "fch_cloud_house_monthly",
+      }),
+    }),
+    oauthHarness.env,
+  );
+  assert.equal(gpExp.status, 403);
+  assert.equal((await gpExp.json()).error, "subscription_expired");
+
+  const gpWrongSku = await worker.fetch(
+    new Request("https://relay.familycardhouse.com/v1/managed/google/provision", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        purchase_token: prodPurchaseToken,
+        subscription_id: "wrong_sku",
+      }),
+    }),
+    oauthHarness.env,
+  );
+  assert.equal(gpWrongSku.status, 403);
+  assert.equal((await gpWrongSku.json()).error, "invalid_product_id");
+
+  const gpWrongPkg = await worker.fetch(
+    new Request("https://relay.familycardhouse.com/v1/managed/google/provision", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        purchase_token: prodPurchaseToken,
+        subscription_id: "fch_cloud_house_monthly",
+        package_name: "com.evil.clone",
+      }),
+    }),
+    oauthHarness.env,
+  );
+  assert.equal(gpWrongPkg.status, 403);
+  assert.equal((await gpWrongPkg.json()).error, "invalid_package_name");
+
+  // 3) RTDN Pub/Sub push auth & lifecycle transitions (1/2/4/7 active, 5/6 past_due, 3/12/13 canceled)
+  const makeRtdnReq = (notificationType, { tokenQuery = false, bearer = "rtdn_shared_secret_999" } = {}) => {
+    const rtdnPayload = {
+      version: "1.0",
+      packageName: "com.familycardhouse.android",
+      eventTimeMillis: String(nowMs),
+      subscriptionNotification: {
+        version: "1.0",
+        notificationType,
+        purchaseToken: prodPurchaseToken,
+        subscriptionId: "fch_cloud_house_monthly",
+      },
+    };
+    const dataB64 = Buffer.from(JSON.stringify(rtdnPayload)).toString("base64");
+    const urlStr = tokenQuery
+      ? `https://relay.familycardhouse.com/v1/google/rtdn?token=${encodeURIComponent(bearer || "")}`
+      : "https://relay.familycardhouse.com/v1/google/rtdn";
+    const headers = { "Content-Type": "application/json" };
+    if (!tokenQuery && bearer) headers.Authorization = `Bearer ${bearer}`;
+    return new Request(urlStr, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ message: { data: dataB64, messageId: "msg_1" } }),
+    });
+  };
+
+  // Missing / wrong RTDN token rejected 401 / 403
+  assert.equal((await worker.fetch(makeRtdnReq(2, { bearer: "" }), oauthHarness.env)).status, 401);
+  assert.equal(
+    (await worker.fetch(makeRtdnReq(2, { bearer: "wrong_token" }), oauthHarness.env)).status,
+    403,
+  );
+
+  // 6 (GRACE_PERIOD) & 5 (ON_HOLD) -> past_due
+  for (const nt of [6, 5]) {
+    const r = await worker.fetch(makeRtdnReq(nt, { tokenQuery: nt === 6 }), oauthHarness.env);
+    assert.equal(r.status, 200);
+    assert.deepEqual(await r.json(), { ok: true, house_id: expectedGpHouseId, status: "past_due" });
+  }
+
+  // 1/2/4/7 -> active
+  for (const nt of [1, 2, 4, 7]) {
+    const r = await worker.fetch(makeRtdnReq(nt), oauthHarness.env);
+    assert.equal(r.status, 200);
+    assert.deepEqual(await r.json(), { ok: true, house_id: expectedGpHouseId, status: "active" });
+  }
+
+  // 3 (CANCELED), 12 (REVOKED), 13 (EXPIRED) -> canceled (WS blocked, bundle STILL downloadable!)
+  for (const nt of [3, 12, 13]) {
+    const r = await worker.fetch(makeRtdnReq(nt), oauthHarness.env);
+    assert.equal(r.status, 200);
+    assert.deepEqual(await r.json(), { ok: true, house_id: expectedGpHouseId, status: "canceled" });
+  }
+  const gpWsBlocked = await worker.fetch(
+    wsRequest(`/v1/managed/${expectedGpHouseId}/ws`, {
+      Authorization: `Bearer ${gpBody.admin_token}`,
+    }),
+    oauthHarness.env,
+  );
+  assert.equal(gpWsBlocked.status, 403);
+  assert.equal((await gpWsBlocked.json()).error, "house_inactive");
+
+  const gpBundleAfterCancel = await worker.fetch(
+    new Request(gpBody.bundle_url, {
+      headers: { Authorization: `Bearer ${gpBody.admin_token}` },
+    }),
+    oauthHarness.env,
+  );
+  assert.equal(gpBundleAfterCancel.status, 200);
+  assert.equal((await gpBundleAfterCancel.json()).house.name, "Android Family Table");
+
+  // 4) GOOGLE_PLAY_TEST_TOKEN_SECRET mode: create, idempotent restore admin recovery, tamper reject
+  const testSecret = "gp_test_hmac_secret_2026";
+  const testHarness = createHarness({
+    GOOGLE_PLAY_TEST_TOKEN_SECRET: testSecret,
+    __TEST_NOW_SEC: nowSec,
+  });
+  const testToken = await signGoogleTestToken(
+    {
+      token_id: "sub_android_family_01",
+      product_id: "fch_cloud_house_monthly",
+      package_name: "com.familycardhouse.android",
+      expires_at_ms: nowMs + 86_400_000,
+    },
+    testSecret,
+  );
+
+  const t1 = await worker.fetch(
+    new Request("https://relay.familycardhouse.com/v1/managed/google/provision", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        purchase_token: testToken,
+        subscription_id: "fch_cloud_house_monthly",
+        name: "Pixel Table",
+      }),
+    }),
+    testHarness.env,
+  );
+  assert.equal(t1.status, 201);
+  const t1Body = await t1.json();
+  assert.equal(t1Body.already_existed, false);
+
+  // Restore recovers fresh admin_token and invalidates previous admin_token
+  const t2 = await worker.fetch(
+    new Request("https://relay.familycardhouse.com/v1/managed/google/provision", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        purchase_token: testToken,
+        subscription_id: "fch_cloud_house_monthly",
+      }),
+    }),
+    testHarness.env,
+  );
+  assert.equal(t2.status, 200);
+  const t2Body = await t2.json();
+  assert.equal(t2Body.house_id, t1Body.house_id);
+  assert.equal(t2Body.already_existed, true);
+  assert.notEqual(t2Body.admin_token, t1Body.admin_token);
+  assert.equal(t2Body.invite_code, t1Body.invite_code);
+
+  const oldGpTok = await worker.fetch(
+    new Request(t1Body.bundle_url, {
+      headers: { Authorization: `Bearer ${t1Body.admin_token}` },
+    }),
+    testHarness.env,
+  );
+  assert.equal(oldGpTok.status, 403);
+
+  const newGpTok = await worker.fetch(
+    new Request(t1Body.bundle_url, {
+      headers: { Authorization: `Bearer ${t2Body.admin_token}` },
+    }),
+    testHarness.env,
+  );
+  assert.equal(newGpTok.status, 200);
+
+  // Tampered test token rejected 401
+  const tamperedGp = `${testToken.slice(0, -1)}${testToken.endsWith("a") ? "b" : "a"}`;
+  const tamperGpRes = await worker.fetch(
+    new Request("https://relay.familycardhouse.com/v1/managed/google/provision", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        purchase_token: tamperedGp,
+        subscription_id: "fch_cloud_house_monthly",
+      }),
+    }),
+    testHarness.env,
+  );
+  assert.equal(tamperGpRes.status, 401);
+  assert.equal((await tamperGpRes.json()).error, "invalid_purchase_token");
 });

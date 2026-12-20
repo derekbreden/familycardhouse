@@ -1,6 +1,6 @@
 import { installFchAndroidBridge } from './generated/bridge.js';
 
-const { App, Preferences } = window.Capacitor?.Plugins || {};
+const { App, Preferences, PlayBilling, FchPlayBilling } = window.Capacitor?.Plugins || {};
 const table = document.getElementById('menu');
 
 const storage = {
@@ -18,8 +18,14 @@ const storage = {
   },
 };
 
+const rawBilling = PlayBilling || FchPlayBilling;
+const billing = rawBilling && typeof rawBilling.purchaseSubscription === 'function'
+  ? rawBilling
+  : undefined;
+
 window.fchNativeReady = installFchAndroidBridge(window, {
   storage,
+  billing,
   app: App && {
     addListener: (...args) => App.addListener(...args),
     async getLaunchUrl() {
@@ -33,9 +39,14 @@ window.fchNativeReady = installFchAndroidBridge(window, {
     else location.assign(invite.destinationURL);
   },
   onInvalidDeepLink(_, error) {
+    if (!table && location.hash !== '#join') {
+      location.hash = '#join';
+    }
     const status = document.getElementById(table ? 'table-feedback' : 'error');
-    status.textContent = error.message;
-    status.scrollIntoView({ block: 'nearest' });
+    if (status) {
+      status.textContent = error.message;
+      status.scrollIntoView({ block: 'nearest' });
+    }
   },
 });
 
@@ -43,5 +54,6 @@ App?.addListener('backButton', () => {
   const dialog = [...document.querySelectorAll('dialog[open]')].at(-1);
   if (dialog) dialog.close();
   else if (table) table.click();
+  else if (location.hash && location.hash !== '#home') location.hash = '#home';
   else App.minimizeApp();
 });

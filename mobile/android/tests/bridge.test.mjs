@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   BRIDGE_VERSION,
+  CLOUD_HOUSE_PRODUCT_ID,
   DEFAULT_PERSONAL_PREFS,
   InviteLinkError,
   createMemoryStorageAdapter,
@@ -244,7 +245,7 @@ test("installFchAndroidBridge injects window.__FCH_NATIVE_PREFS__, handles App L
   await bridge.dispose();
 });
 
-test("demo.familycardhouse.com invite parses cleanly and bundled web/index.html meets companion review standards", async () => {
+test("bundled web/index.html matches the 4-path cold launch and Google Play review standards", async () => {
   const storage = createMemoryStorageAdapter();
   const demoInvite = parseInviteLink("https://demo.familycardhouse.com/join/demo");
   assert.equal(demoInvite.sourceKind, "app_link");
@@ -262,16 +263,35 @@ test("demo.familycardhouse.com invite parses cleanly and bundled web/index.html 
   assert.ok(table.includes('href="../index.html#solo"'));
   assert.ok(!table.includes('href="../index.html"'));
   assert.ok(WebAssembly.validate(readFileSync(new URL("../web/solo/solo.wasm", import.meta.url))));
-  assert.ok(html.includes("https://demo.familycardhouse.com/join/demo"));
-  assert.ok(html.includes("Try Live Demo Table"));
+
+  const hostsSvg = readFileSync(new URL("../web/generated/hosts.svg", import.meta.url), "utf8");
+  assert.ok(hostsSvg.includes('id="laptop"'));
+  assert.ok(hostsSvg.includes('id="laptop-felt"'));
+  assert.ok(hostsSvg.includes('id="cloud"'));
+  assert.ok(hostsSvg.includes('id="guests"'));
+
+  // 4-path cold launch copy & structural parity
+  assert.ok(html.includes("All 6 games · Free offline"));
+  assert.ok(html.includes("One host opens it · Everyone else plays free"));
+  assert.match(html, /<div class="host-local">[\s\S]*?At your house[\s\S]*?Mac or Windows[\s\S]*?<\/div>/);
+  assert.match(html, /<button[^>]*id="open-cloud"[^>]*>[\s\S]*?Always-on house[\s\S]*?\$20 \/ month[\s\S]*?<\/button>/);
+  assert.ok(html.includes("Already invited?"));
+  assert.ok(html.includes("Join a table"));
+  assert.ok(html.includes("Cancel anytime in Google Play Subscriptions"));
+  assert.ok(html.includes("Subscribe · $20 / month"));
+  assert.ok(html.includes(CLOUD_HOUSE_PRODUCT_ID));
+
+  // No external demo button dependency for Play Store review
+  assert.equal(html.includes("Try Live Demo Table"), false);
+  assert.equal(html.includes("demo.familycardhouse.com"), false);
+
   for (const game of ["Pitch", "Rolling Green Shuffle", "Nerts", "Cribbage", "Bridge", "Tiles"]) {
     assert.ok(html.includes(game), `expected offline web/index.html to mention ${game}`);
   }
-  // Zero external pricing/checkout links or disallowed wording inside the Android companion bundle
+  // Zero external web checkout links or disallowed wording inside the Android companion bundle
   for (const forbidden of [
     "stripe",
     "checkout",
-    "$20",
     "self-hosted",
     "chips",
   ]) {
@@ -281,4 +301,79 @@ test("demo.familycardhouse.com invite parses cleanly and bundled web/index.html 
       `unexpected forbidden term "${forbidden}" in web/index.html`,
     );
   }
+});
+
+test("subscribeCloudHouse handles unavailable preview, cancellation, and Google Play provisioning", async () => {
+  const storage = createMemoryStorageAdapter();
+  const baseWindow = {
+    matchMedia: () => ({ matches: true }),
+    document: { documentElement: { setAttribute() {} } },
+  };
+
+  // Plain browser preview / pre-SKU build returns honest unavailable status without throwing.
+  const previewBridge = await installFchAndroidBridge({ ...baseWindow }, { storage });
+  const unavailable = await previewBridge.subscribeCloudHouse();
+  assert.equal(unavailable.status, "unavailable");
+  assert.match(unavailable.message, /Google Play/i);
+
+  // User cancels in Google Play Billing sheet.
+  const cancelBridge = await installFchAndroidBridge(
+    { ...baseWindow },
+    {
+      storage,
+      billing: {
+        async purchaseSubscription() {
+          return { cancelled: true };
+        },
+      },
+    },
+  );
+  const cancelled = await cancelBridge.subscribeCloudHouse();
+  assert.equal(cancelled.status, "cancelled");
+
+  // Successful Play Billing token posts to /v1/managed/google/provision and bookmarks the new house.
+  const calls = [];
+  const liveBridge = await installFchAndroidBridge(
+    { ...baseWindow },
+    {
+      storage,
+      now: () => new Date("2026-12-20T22:00:00.000Z"),
+      billing: {
+        async purchaseSubscription({ productId }) {
+          assert.equal(productId, CLOUD_HOUSE_PRODUCT_ID);
+          return {
+            purchaseToken: "play_tok_abc123",
+            orderId: "GPA.1234-5678-9012-34567",
+            packageName: "com.familycardhouse.android",
+            productId,
+          };
+        },
+      },
+      async fetchImpl(url, init) {
+        calls.push({ url, init });
+        return new Response(
+          JSON.stringify({
+            house_id: "fch_cloud_42",
+            invite_url: "https://familycardhouse.com/h/fch_cloud_42/join/sunday1234",
+            name: "Sunday Table",
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      },
+    },
+  );
+
+  const provisioned = await liveBridge.subscribeCloudHouse();
+  assert.equal(provisioned.status, "provisioned");
+  assert.equal(provisioned.houseId, "fch_cloud_42");
+  assert.equal(calls.length, 1);
+  assert.match(String(calls[0].url), /\/v1\/managed\/google\/provision$/);
+  const payload = JSON.parse(String(calls[0].init.body));
+  assert.equal(payload.subscription_id, CLOUD_HOUSE_PRODUCT_ID);
+  assert.equal(payload.purchase_token, "play_tok_abc123");
+  assert.equal(payload.package_name, "com.familycardhouse.android");
+
+  const saved = await liveBridge.listSavedHouses();
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].name, "Sunday Table");
 });

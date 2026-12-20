@@ -1,0 +1,122 @@
+{
+  "appPolicies" : {
+    "eula" : "",
+    "policies" : [
+      {
+        "locale" : "en_US",
+        "policyText" : "",
+        "policyURL" : "https://familycardhouse.com/-/privacy"
+      }
+    ]
+  },
+  "identifier" : "FCHStoreKitConfigV3",
+  "nonRenewingSubscriptions" : [
+
+  ],
+  "products" : [
+
+  ],
+  "settings" : {
+    "_applicationInternalID" : "6740000001",
+    "_developerTeamID" : "T5WDQ2QJCS",
+    "_failTransactionsEnabled" : false,
+    "_lastSynchronizedDate" : 787800000.0,
+    "_locale" : "en_US",
+    "_storefront" : "USA",
+    "_storeKitErrors" : [
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "Load Products"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "Purchase"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "Verification"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "App Store Sync"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "Subscription Status"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "App Transaction"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "Manage Subscriptions Sheet"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "Refund Request Sheet"
+      },
+      {
+        "current" : null,
+        "enabled" : false,
+        "name" : "Offer Code Redeem Sheet"
+      }
+    ]
+  },
+  "subscriptionGroups" : [
+    {
+      "id" : "FCH_CLOUD_GROUP",
+      "localizations" : [
+        {
+          "customAppName" : "Family Card House",
+          "description" : "Always-on family card house hosting.",
+          "displayName" : "Family Card House",
+          "locale" : "en_US"
+        }
+      ],
+      "name" : "Family Card House",
+      "subscriptions" : [
+        {
+          "adHocOffers" : [
+
+          ],
+          "codeOffers" : [
+
+          ],
+          "displayPrice" : "20.00",
+          "familyShareable" : false,
+          "groupNumber" : 1,
+          "internalID" : "FCH_CLOUD_MONTHLY_01",
+          "introductoryOffer" : null,
+          "localizations" : [
+            {
+              "description" : "Play even when your laptop is closed. Always open for Sunday games; guests still play free.",
+              "displayName" : "Always-on house",
+              "locale" : "en_US"
+            }
+          ],
+          "productID" : "com.familycardhouse.ios.cloud_house.monthly",
+          "recurringSubscriptionPeriod" : "P1M",
+          "referenceName" : "Always-on house",
+          "subscriptionGroupID" : "FCH_CLOUD_GROUP",
+          "type" : "RecurringSubscription",
+          "winbackOffers" : [
+
+          ]
+        }
+      ]
+    }
+  ],
+  "version" : {
+    "major" : 3,
+    "minor" : 0
+  }
+}

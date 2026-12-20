@@ -217,7 +217,7 @@ struct PitchGameView: View {
                                     ? Color(red: 245.0 / 255.0, green: 124.0 / 255.0, blue: 132.0 / 255.0)
                                     : HousePalette.textPrimary
                             )
-                        Text(trump.playingSuit.spokenName.capitalized)
+                        Text("\(trump.playingSuit.spokenName.capitalized) trump")
                             .font(.system(size: profile.isCompact ? 12.5 : 14, weight: .bold))
                             .foregroundStyle(HousePalette.textPrimary)
                     }

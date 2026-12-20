@@ -1,43 +1,56 @@
 import SwiftUI
 
+enum FeltStyle: Sendable {
+    /// Active tabletop baize (`#194E38` → `#123B2A` → `#0B241A`).
+    case parlor
+    /// First-Sight house doorway & hosting baize (`#11554D` → `#0A4141` → `#08241D`).
+    case house
+}
+
 /// Full-bleed radial parlor-lamp baize ground: the entire viewport IS the card table
 /// (no floating inner rounded box, no dark bottom card gutter).
-/// Center `#194E38` at `(50%, 44%)` → Mid `#123B2A` at `54%` → Edge `#0B241A` at `100%`,
-/// overlaid with quiet non-repeating brushed wool fiber grain.
+/// Overlaid with quiet non-repeating brushed wool fiber grain.
 struct FeltBackgroundView: View {
+    var style: FeltStyle = .parlor
+
     var body: some View {
         GeometryReader { geo in
             let maxSpan = max(geo.size.width, geo.size.height)
+            let stops: [Gradient.Stop] = switch style {
+            case .parlor:
+                [
+                    .init(color: HousePalette.baizeCenter, location: 0.0),
+                    .init(color: HousePalette.baizeMid, location: 0.54),
+                    .init(color: HousePalette.baizeEdge, location: 1.0),
+                ]
+            case .house:
+                [
+                    .init(color: HousePalette.brandFeltGlow, location: 0.0),
+                    .init(color: HousePalette.brandFelt, location: 0.58),
+                    .init(color: HousePalette.brandFeltDeep, location: 1.0),
+                ]
+            }
+            let centerPoint = style == .house ? UnitPoint(x: 0.5, y: 0.24) : UnitPoint(x: 0.5, y: 0.44)
             ZStack {
                 RadialGradient(
-                    gradient: Gradient(stops: [
-                        .init(color: HousePalette.baizeCenter, location: 0.0),
-                        .init(color: HousePalette.baizeMid, location: 0.54),
-                        .init(color: HousePalette.baizeEdge, location: 1.0),
-                    ]),
-                    center: UnitPoint(x: 0.5, y: 0.44),
+                    gradient: Gradient(stops: stops),
+                    center: centerPoint,
                     startRadius: 12,
-                    endRadius: maxSpan * 0.72
+                    endRadius: maxSpan * 0.78
                 )
 
                 // Soft overhead parlor-lamp pool & brushed wool felt micro-grain
                 Canvas(opaque: false, rendersAsynchronously: true) { ctx, size in
-                    let lampRect = CGRect(
-                        x: size.width * 0.08,
-                        y: size.height * 0.06,
-                        width: size.width * 0.84,
-                        height: size.height * 0.72
-                    )
                     ctx.fill(
-                        Path(ellipseIn: lampRect),
+                        Path(CGRect(origin: .zero, size: size)),
                         with: .radialGradient(
                             Gradient(colors: [
                                 Color(red: 244.0 / 255.0, green: 224.0 / 255.0, blue: 178.0 / 255.0).opacity(0.045),
                                 .clear,
                             ]),
-                            center: CGPoint(x: size.width * 0.5, y: size.height * 0.42),
+                            center: CGPoint(x: size.width * 0.5, y: size.height * 0.40),
                             startRadius: 12,
-                            endRadius: max(size.width, size.height) * 0.52
+                            endRadius: min(size.width, size.height) * 0.62
                         )
                     )
 

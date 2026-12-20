@@ -1,132 +1,410 @@
 import SwiftUI
 import FCHMobileCore
 
+/// First-Sight Cold Launch & Returning Family Home screen:
+/// - Full-bleed green baize felt (`#0A4141` / `#08241D`), Ace-of-Hearts mark + cream wordmark
+/// - Path A: Warm-gold `Play` button (`All 6 games · Free offline`)
+/// - Bridge: `One host opens it · Everyone else plays free`
+/// - Paths B & C figure-ground contrast at 100% opacity:
+///   - Left: borderless `At your house` directly on felt (NOT a button, zero background/price/CTA)
+///   - Right: elevated warm-cream `Always-on house` card button (`$20 / month` StoreKit 2)
+/// - Path D: quiet bottom `Already invited? Join a table` link
+/// - Returning live card appears ONLY when a saved family table or active Always-on house exists.
 struct WelcomeHomeView: View {
     @Bindable var session: HouseSessionModel
-    @State private var showHostGuideSheet = false
 
     private var primarySavedHouse: HouseBookmark? {
         session.savedHouses.first(where: { session.houseLiveStatus[$0.id] == .online })
             ?? session.savedHouses.first
     }
 
+    private var activeHostedHouse: HostedHouseRecord? {
+        session.cloudSubscriptions.activeHostedHouse
+    }
+
+    private var hasReturningBanner: Bool {
+        activeHostedHouse != nil || primarySavedHouse != nil
+    }
+
     var body: some View {
         GeometryReader { geo in
-            let landscape = geo.size.width > 800 && geo.size.width > geo.size.height
-            ScrollView {
-                VStack(spacing: 0) {
-                    Button {
-                        session.showPrefsSheet = true
-                    } label: {
-                        Label("My Deck", systemImage: "slider.horizontal.3")
-                            .font(.body.weight(.medium))
-                            .foregroundStyle(Room.accent)
-                            .frame(minHeight: 48)
-                    }
-                    .buttonStyle(.plain)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-                    .padding(.horizontal, 24)
+            let isWideLandscape = geo.size.width > 820 && geo.size.width > geo.size.height
+            let isTablet = geo.size.width >= 680
+            let pageContent = VStack(spacing: 0) {
+                topUtilityRow
+                    .padding(.horizontal, isTablet ? 28 : 20)
                     .padding(.top, 8)
-                    Spacer(minLength: 12)
-                    let layout = landscape
-                        ? AnyLayout(HStackLayout(spacing: 62))
-                        : AnyLayout(VStackLayout(spacing: 22))
-                    layout {
-                        VStack(spacing: 14) {
-                            if let mark = Image(houseAsset: "HouseWordmark") {
-                                mark.renderingMode(.template).resizable().scaledToFit()
-                                    .frame(width: landscape ? 225 : 197)
-                                    .accessibilityLabel("Family Card House")
-                            } else {
-                                Text("Family Card House")
-                                    .font(.system(.largeTitle, design: .serif, weight: .bold))
-                            }
-                            DeckPreview(prefs: session.personalPrefs)
-                        }
-                        .frame(maxWidth: 384)
-                        VStack(spacing: 12) {
-                            if let house = primarySavedHouse {
-                                RoomRow(title: house.name, detail: status(house), symbol: "house") {
-                                    session.openSavedBookmark(house)
-                                }
-                                RoomLine().padding(.bottom, 10)
-                            }
-                            Button("Play solo") {
-                                HouseHaptics.light()
-                                session.openGameShelf()
-                            }
-                            .buttonStyle(RoomButton(expanded: true))
-                            Button {
-                                HouseHaptics.light()
-                                session.openJoinTable()
-                            } label: {
-                                Text("Join a family table")
-                                    .font(.body.weight(.semibold))
-                                    .foregroundStyle(Room.accent)
-                                    .frame(maxWidth: .infinity, minHeight: 48)
-                                    .background(Room.accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
-                            }
-                            .buttonStyle(.plain)
-                            Button { showHostGuideSheet = true } label: {
-                                Text("How to host a table")
-                                    .font(.subheadline.weight(.medium))
-                                    .foregroundStyle(Room.accent)
-                                    .frame(minHeight: 44)
-                            }
-                            .buttonStyle(.plain)
-                        }
-                        .frame(maxWidth: 360)
-                    }
-                    .padding(.horizontal, 24)
-                    Spacer(minLength: 40)
+
+                if isWideLandscape {
+                    landscapeLayout(availableHeight: max(420, geo.size.height - 64))
+                } else {
+                    portraitLayout(isTablet: isTablet, availableHeight: max(540, geo.size.height - 60))
                 }
-                .frame(minHeight: geo.size.height)
             }
-            .scrollBounceBehavior(.basedOnSize)
+            .frame(minHeight: geo.size.height)
+            .frame(maxWidth: .infinity)
+
+            ViewThatFits(in: .vertical) {
+                pageContent
+                ScrollView {
+                    pageContent
+                }
+                .scrollBounceBehavior(.basedOnSize)
+            }
         }
-        .background(Room.ground.ignoresSafeArea())
-        .foregroundStyle(Room.ink)
+        .background(FeltBackgroundView(style: .house))
         #if os(iOS)
         .toolbar(.hidden, for: .navigationBar)
         #endif
         .task { await session.refreshHouseStatuses() }
-        .sheet(isPresented: $showHostGuideSheet) { HostTableGuideSheet() }
     }
 
-    private func status(_ house: HouseBookmark) -> String {
-        switch session.houseLiveStatus[house.id] ?? .checking {
-        case .checking: return "Checking the table…"
+    // MARK: - Top Right Calm My Deck Pill
+
+    private var topUtilityRow: some View {
+        HStack {
+            Spacer()
+            Button {
+                HouseHaptics.light()
+                session.showPrefsSheet = true
+            } label: {
+                Label("My Deck", systemImage: "slider.horizontal.3")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(HousePalette.brandCreamText.opacity(0.92))
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 40)
+                    .background(HousePalette.well.opacity(0.42), in: Capsule(style: .circular))
+                    .overlay(
+                        Capsule(style: .circular)
+                            .strokeBorder(HousePalette.brandCreamText.opacity(0.16), lineWidth: 1)
+                    )
+            }
+            .buttonStyle(.plain)
+            .frame(minHeight: 44)
+        }
+    }
+
+    // MARK: - Portrait Composition (iPhone & iPad Portrait)
+
+    private func portraitLayout(isTablet: Bool, availableHeight: CGFloat) -> some View {
+        let contentMaxWidth: CGFloat = isTablet ? 480 : 390
+        return VStack(spacing: 0) {
+            if hasReturningBanner {
+                returningBannerView
+                    .padding(.top, 4)
+                    .padding(.bottom, 12)
+            }
+
+            Spacer(minLength: hasReturningBanner ? 4 : 8)
+
+            brandHeader(isTablet: isTablet)
+                .padding(.bottom, isTablet ? 26 : 20)
+
+            playPrimaryButton(isTablet: isTablet)
+                .padding(.bottom, isTablet ? 22 : 18)
+
+            bridgeLine(isTablet: isTablet)
+                .padding(.bottom, isTablet ? 20 : 14)
+
+            hostContrastRow(isTablet: isTablet)
+
+            joinLinkFooter(isTablet: isTablet)
+                .padding(.top, isTablet ? 20 : 18)
+                .padding(.bottom, 16)
+
+            Spacer(minLength: 12)
+        }
+        .padding(.horizontal, isTablet ? 28 : 20)
+        .frame(maxWidth: contentMaxWidth)
+        .frame(minHeight: availableHeight)
+    }
+
+    // MARK: - iPad Landscape Balanced Two-Column Composition
+
+    private func landscapeLayout(availableHeight: CGFloat) -> some View {
+        HStack(alignment: .center, spacing: 48) {
+            VStack(spacing: 22) {
+                brandHeader(isTablet: true)
+                playPrimaryButton(isTablet: true)
+            }
+            .frame(maxWidth: 380)
+
+            VStack(spacing: 16) {
+                if hasReturningBanner {
+                    returningBannerView
+                }
+                bridgeLine(isTablet: true)
+                hostContrastRow(isTablet: true)
+                joinLinkFooter(isTablet: true)
+                    .padding(.top, 4)
+            }
+            .frame(maxWidth: 460)
+        }
+        .padding(.horizontal, 40)
+        .frame(maxWidth: 960)
+        .frame(minHeight: availableHeight)
+    }
+
+    // MARK: - Returning Organizer or Returning Guest Card (Absent on Cold Launch)
+
+    @ViewBuilder
+    private var returningBannerView: some View {
+        if let hosted = activeHostedHouse {
+            returningCard(
+                title: hosted.houseName,
+                subtitle: "Always open",
+                cta: "Open House",
+                isLive: true
+            ) {
+                HouseHaptics.light()
+                session.openHostedCloudHouse()
+            }
+        } else if let house = primarySavedHouse {
+            let live = session.houseLiveStatus[house.id] ?? .checking
+            returningCard(
+                title: house.name,
+                subtitle: returningStatusText(for: house, status: live),
+                cta: "Sit Down",
+                isLive: live == .online
+            ) {
+                HouseHaptics.light()
+                session.openSavedBookmark(house)
+            }
+        }
+    }
+
+    private func returningCard(
+        title: String,
+        subtitle: String,
+        cta: String,
+        isLive: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Circle()
+                    .fill(isLive ? HousePalette.liveEmerald : HousePalette.brandWarmGold.opacity(0.65))
+                    .frame(width: 9, height: 9)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(HousePalette.brandCreamText)
+                        .lineLimit(1)
+                    Text(subtitle)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(HousePalette.brandSageText)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 8)
+
+                HStack(spacing: 4) {
+                    Text(cta)
+                        .font(.system(size: 14, weight: .bold))
+                    Image(systemName: "arrow.right")
+                        .font(.system(size: 12.5, weight: .bold))
+                }
+                .foregroundStyle(HousePalette.brandInk)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 8)
+                .background(HousePalette.brandPlayGold, in: Capsule(style: .circular))
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .background(HousePalette.well.opacity(0.62), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(HousePalette.brandCreamText.opacity(0.18), lineWidth: 1)
+            )
+        }
+        .buttonStyle(FirstSightPressButtonStyle())
+    }
+
+    private func returningStatusText(for house: HouseBookmark, status: HouseLiveStatus) -> String {
+        switch status {
+        case .checking:
+            return "Checking the table…"
         case .online:
             if let game = session.housePresence[house.id]?.activeGame {
-                return "\(game.shortTitle) in progress · Return to table"
+                return "\(game.shortTitle) in progress"
             }
-            return "Table open · Sit down"
-        case .offline: return "Table closed"
+            return "Open now"
+        case .offline:
+            return "Table closed"
         }
     }
-}
 
-struct HostTableGuideSheet: View {
-    var body: some View {
-        RoomSheet(title: "Hosting") {
-            DirectCircuitMetaphorView()
+    // MARK: - Brand Header (Ace-of-Hearts HouseMark + Cream Wordmark)
+
+    private func brandHeader(isTablet: Bool) -> some View {
+        VStack(spacing: isTablet ? 8 : 6) {
+            HouseAceMarkView()
+                .frame(width: isTablet ? 78 : 66, height: isTablet ? 78 : 66)
+
+            HouseWordmarkView(color: HousePalette.brandCreamText)
+                .frame(width: isTablet ? 250 : 210)
+        }
+    }
+
+    // MARK: - Path A: Prominent Warm-Gold Play Button
+
+    private func playPrimaryButton(isTablet: Bool) -> some View {
+        Button {
+            HouseHaptics.light()
+            session.openGameShelf()
+        } label: {
+            VStack(spacing: 3) {
+                Text("Play")
+                    .font(.system(size: isTablet ? 26 : 23, weight: .heavy))
+                    .foregroundStyle(HousePalette.brandInk)
+
+                Text("All 6 games · Free offline")
+                    .font(.system(size: isTablet ? 14.5 : 13.5, weight: .semibold))
+                    .foregroundStyle(HousePalette.brandPlaySubInk)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, isTablet ? 18 : 15)
+            .background(
+                ZStack(alignment: .bottom) {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(HousePalette.brandPlayGold)
+                    Rectangle()
+                        .fill(HousePalette.brandPlayGoldEdge)
+                        .frame(height: 5)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .shadow(color: Color.black.opacity(0.24), radius: 10, y: 4)
+            )
+        }
+        .buttonStyle(FirstSightPressButtonStyle())
+    }
+
+    // MARK: - Bridge Line
+
+    private func bridgeLine(isTablet: Bool) -> some View {
+        Text("One host opens it · Everyone else plays free")
+            .font(.system(size: isTablet ? 15 : 13.5, weight: .semibold))
+            .foregroundStyle(HousePalette.brandBridgeText)
+            .multilineTextAlignment(.center)
+            .lineLimit(2)
+            .minimumScaleFactor(0.88)
+    }
+
+    // MARK: - Paths B & C: Side-by-Side Figure-Ground Contrast (100% Opacity)
+
+    private func hostContrastRow(isTablet: Bool) -> some View {
+        let artworkHeight: CGFloat = isTablet ? 72 : 58
+        let titleSize: CGFloat = isTablet ? 17 : 15.5
+        let accentSize: CGFloat = isTablet ? 15 : 13.5
+        let priceSize: CGFloat = isTablet ? 16 : 14.5
+        let detailSize: CGFloat = isTablet ? 13.5 : 12
+
+        return HStack(alignment: .top, spacing: isTablet ? 16 : 10) {
+            // LEFT (Path B): NOT A BUTTON — pure figure-ground contrast directly on felt.
+            // Zero card background, zero border, zero price, zero CTA button, 100% opacity.
+            VStack(spacing: 0) {
+                HostOptionArtworkView(kind: .laptop, onDarkFelt: true)
+                    .frame(height: artworkHeight)
+                    .padding(.bottom, 12)
+
+                Text("At your house")
+                    .font(.system(size: titleSize, weight: .heavy))
+                    .foregroundStyle(HousePalette.brandCreamText)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+
+                Text("Mac or Windows")
+                    .font(.system(size: accentSize, weight: .bold))
+                    .foregroundStyle(HousePalette.brandWarmGold)
+                    .padding(.top, 5)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+
+                VStack(spacing: 2) {
+                    Text("Laptop is the server")
+                    Text("Keep it awake")
+                }
+                .font(.system(size: detailSize, weight: .medium))
+                .foregroundStyle(HousePalette.brandSageText)
+                .multilineTextAlignment(.center)
+                .padding(.top, 6)
+            }
+            .padding(.horizontal, 6)
+            .padding(.vertical, 16)
+            .frame(maxWidth: .infinity)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("At your house. Mac or Windows. Laptop is the server. Keep it awake.")
+
+            // RIGHT (Path C): IS A BUTTON — elevated warm cream card at 100% opacity.
+            Button {
+                HouseHaptics.light()
+                if activeHostedHouse != nil {
+                    session.openHostedCloudHouse()
+                } else {
+                    session.openAlwaysOnDetail()
+                }
+            } label: {
+                VStack(spacing: 0) {
+                    HostOptionArtworkView(kind: .cloud, onDarkFelt: false)
+                        .frame(height: artworkHeight)
+                        .padding(.bottom, 12)
+
+                    Text("Always-on house")
+                        .font(.system(size: titleSize, weight: .heavy))
+                        .foregroundStyle(HousePalette.brandInk)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+
+                    Text(session.cloudSubscriptions.displayPrice)
+                        .font(.system(size: priceSize, weight: .heavy))
+                        .foregroundStyle(HousePalette.brandCrimson)
+                        .padding(.top, 5)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+
+                    VStack(spacing: 2) {
+                        Text("Play even when")
+                        Text("your laptop is closed")
+                    }
+                    .font(.system(size: detailSize, weight: .medium))
+                    .foregroundStyle(HousePalette.brandCardSubtle)
+                    .multilineTextAlignment(.center)
+                    .padding(.top, 6)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 16)
                 .frame(maxWidth: .infinity)
-                .background(HousePalette.baizeMid, in: RoundedRectangle(cornerRadius: 16))
-                .padding(.top, 22)
-            step("Open the house", "The host app makes your Mac or Windows computer the server. Keep it awake while everyone plays.")
-            RoomLine()
-            step("Invite the family", "Open The House to share a link. Anyone nearby can scan the QR code from your screen.")
-            RoomLine()
-            step("Deal everyone in", "Guests can join free on a phone, tablet or browser. If you’ve asked people to knock first, let them in before dealing.")
+                .background(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(HousePalette.brandCreamCard)
+                        .shadow(color: Color.black.opacity(0.24), radius: 12, y: 4)
+                )
+            }
+            .buttonStyle(FirstSightPressButtonStyle())
+            .accessibilityHint("Opens Always-on house details and subscription")
         }
     }
 
-    private func step(_ title: String, _ body: String) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            Text(title).font(.system(.title3, design: .serif, weight: .semibold))
-            Text(body).font(.body).foregroundStyle(Room.muted)
+    // MARK: - Path D: Subtle Join Link
+
+    private func joinLinkFooter(isTablet: Bool) -> some View {
+        Button {
+            HouseHaptics.light()
+            session.openJoinTable()
+        } label: {
+            (
+                Text("Already invited? ")
+                    .foregroundStyle(HousePalette.brandBridgeText)
+                + Text("Join a table")
+                    .fontWeight(.bold)
+                    .underline()
+                    .foregroundStyle(HousePalette.brandCreamText)
+            )
+            .font(.system(size: isTablet ? 16 : 14.5, weight: .medium))
+            .frame(minHeight: 48)
+            .padding(.horizontal, 12)
         }
-        .fixedSize(horizontal: false, vertical: true)
-        .padding(.vertical, 18)
+        .buttonStyle(.plain)
     }
 }

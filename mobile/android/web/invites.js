@@ -3,18 +3,113 @@ import { confirmChoice } from './generated/art.js';
 const $ = id => document.getElementById(id);
 const bridge = await window.fchNativeReady;
 
+const VIEWS = {
+  home: $('home'),
+  solo: $('solo'),
+  cloud: $('cloud'),
+  join: $('join'),
+};
+
+function currentViewFromHash() {
+  const key = location.hash.replace(/^#/, '');
+  return key && key in VIEWS ? key : 'home';
+}
+
+function renderView(name) {
+  const active = name in VIEWS ? name : 'home';
+  document.body.dataset.view = active;
+  for (const [key, section] of Object.entries(VIEWS)) {
+    section.hidden = key !== active;
+  }
+  const back = $('nav-back');
+  back.hidden = active === 'home';
+  window.scrollTo(0, 0);
+}
+
+function navigateTo(view) {
+  const nextHash = view === 'home' ? '#home' : '#' + view;
+  if (location.hash !== nextHash) {
+    location.hash = nextHash;
+  } else {
+    renderView(view);
+  }
+}
+
+function houseDestinationURL(house) {
+  const code = house.lastInviteCode;
+  const seat = house.seatFragment ? '#' + house.seatFragment : '';
+  return house.destinationURL || house.origin.displayString + house.housePath + '/join/' + code + seat;
+}
+
 async function join(url, name) {
   $('error').textContent = '';
   try {
     await bridge.openInviteLink(url, name);
   } catch (error) {
+    if (document.body.dataset.view !== 'join') {
+      navigateTo('join');
+    }
     $('error').textContent = error.name === 'InviteLinkError'
       ? 'Use the full invite link your host sent you.' : error.message;
   }
 }
 
+function renderReturningHouse(houses) {
+  const container = $('returning-house');
+  container.replaceChildren();
+  if (!houses.length) {
+    container.hidden = true;
+    return;
+  }
+  const latest = houses[0];
+  const card = document.createElement('button');
+  card.type = 'button';
+  card.className = 'returning-card';
+  card.onclick = () => join(houseDestinationURL(latest), latest.name);
+
+  const meta = document.createElement('span');
+  meta.className = 'returning-meta';
+
+  const dot = document.createElement('span');
+  dot.className = 'returning-dot';
+  dot.setAttribute('aria-hidden', 'true');
+
+  const text = document.createElement('span');
+  text.className = 'returning-text';
+
+  const title = document.createElement('span');
+  title.className = 'returning-name';
+  title.textContent = latest.name;
+
+  const sub = document.createElement('span');
+  sub.className = 'returning-sub';
+  sub.textContent = 'Return to family table';
+
+  text.append(title, sub);
+  meta.append(dot, text);
+
+  const chevron = document.createElement('span');
+  chevron.className = 'returning-chevron';
+  chevron.setAttribute('aria-hidden', 'true');
+  chevron.textContent = '›';
+
+  card.append(meta, chevron);
+  container.append(card);
+  container.hidden = false;
+}
+
 function showHouses(houses) {
-  $('saved-houses').replaceChildren();
+  renderReturningHouse(houses);
+
+  const list = $('saved-houses');
+  list.replaceChildren();
+  if (!houses.length) return;
+
+  const heading = document.createElement('p');
+  heading.className = 'saved-heading';
+  heading.textContent = 'Saved tables';
+  list.append(heading);
+
   for (const house of houses) {
     const row = document.createElement('div');
     row.className = 'saved';
@@ -22,29 +117,87 @@ function showHouses(houses) {
     visit.type = 'button';
     visit.className = 'plain';
     visit.textContent = house.name;
-    const code = house.lastInviteCode;
-    const seat = house.seatFragment ? '#' + house.seatFragment : '';
-    const url = house.destinationURL || house.origin.displayString + house.housePath + '/join/' + code + seat;
-    visit.onclick = () => join(url, house.name);
+    visit.onclick = () => join(houseDestinationURL(house), house.name);
+
     const remove = document.createElement('button');
     remove.type = 'button';
     remove.className = 'plain danger';
     remove.textContent = 'Remove';
     remove.onclick = async () => {
       if (await confirmChoice({
-        title: 'Remove shortcut?', action: 'Remove shortcut', danger: true,
+        title: 'Remove shortcut?',
+        action: 'Remove shortcut',
+        danger: true,
         message: 'You can return to ' + house.name + ' with an invite link.',
-      })) showHouses(await bridge.removeSavedHouse(house.id));
+      })) {
+        showHouses(await bridge.removeSavedHouse(house.id));
+      }
     };
     row.append(visit, remove);
-    $('saved-houses').append(row);
+    list.append(row);
   }
 }
+
+async function handleCloudSubscribe() {
+  const button = $('subscribe-cloud');
+  const status = $('cloud-status');
+  const productId = button.dataset.productId || 'fch_cloud_house_monthly';
+  const originalLabel = button.textContent;
+
+  button.disabled = true;
+  button.textContent = 'Connecting to Google Play…';
+  status.className = 'cloud-status';
+  status.replaceChildren();
+
+  try {
+    const result = await window.fchNative?.subscribeCloudHouse?.({ productId });
+    if (!result) {
+      status.textContent =
+        'Google Play subscriptions open once Always-on house is active in Google Play. Play all six games offline right now, or join a family invite link for free.';
+      return;
+    }
+
+    if (result.status === 'error') {
+      status.classList.add('is-error');
+    }
+
+    const msg = document.createElement('span');
+    msg.textContent = result.message;
+    status.append(msg);
+
+    if (result.status === 'provisioned') {
+      showHouses(await bridge.listSavedHouses());
+      if (result.inviteUrl) {
+        const openBtn = document.createElement('button');
+        openBtn.type = 'button';
+        openBtn.className = 'cloud-open-house';
+        openBtn.textContent = 'Open your house';
+        openBtn.onclick = () => join(result.inviteUrl, 'Always-on house');
+        status.append(openBtn);
+      }
+    }
+  } catch (error) {
+    status.classList.add('is-error');
+    status.textContent = error?.message || 'Couldn’t start Google Play subscription.';
+  } finally {
+    button.disabled = false;
+    button.textContent = originalLabel;
+  }
+}
+
+$('open-play').onclick = () => navigateTo('solo');
+$('open-cloud').onclick = () => navigateTo('cloud');
+$('open-join').onclick = () => navigateTo('join');
+$('nav-back').onclick = () => navigateTo('home');
+$('subscribe-cloud').onclick = () => void handleCloudSubscribe();
 
 $('join-form').onsubmit = event => {
   event.preventDefault();
   join($('invite').value);
 };
-$('demo').onclick = () => join($('demo').dataset.link);
-$('demo').disabled = $('join-form').querySelector('button').disabled = false;
+
+$('join-form').querySelector('button').disabled = false;
+
+window.addEventListener('hashchange', () => renderView(currentViewFromHash()));
+renderView(currentViewFromHash());
 showHouses(await bridge.listSavedHouses());

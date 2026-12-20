@@ -268,6 +268,33 @@ struct TableRoomView: View {
                 Text(room.houseName).font(.system(.largeTitle, design: .serif, weight: .semibold))
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.vertical, 16)
+                if room.isAdmin && room.isCloudHosted {
+                    HStack(spacing: 10) {
+                        if let link = room.inviteURL ?? session.cloudSubscriptions.activeHostedHouse?.inviteURLObject {
+                            ShareLink(
+                                item: link,
+                                subject: Text(room.houseName),
+                                message: Text("Pull up a chair at \(room.houseName):")
+                            ) {
+                                Label("Text invite link", systemImage: "message.fill")
+                            }
+                            .buttonStyle(RoomButton(expanded: true))
+                        }
+                        Button {
+                            HouseHaptics.light()
+                            showHouse = true
+                        } label: {
+                            Label("QR & House", systemImage: "qrcode")
+                                .font(.body.weight(.semibold))
+                                .foregroundStyle(Room.accent)
+                                .padding(.horizontal, 14)
+                                .frame(minHeight: 46)
+                                .background(Room.accent.opacity(0.09), in: RoundedRectangle(cornerRadius: 12))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.bottom, 14)
+                }
                 RoomLine()
                 RoomPicker(title: "Game", choices: GameKind.allCases, selection: Binding(
                     get: { kind }, set: { selectedGame = $0 }

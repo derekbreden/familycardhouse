@@ -105,4 +105,162 @@ final class FCHMobileTests: XCTestCase {
             XCTAssertEqual(game.view.state["score_history"]?[0]?["written_total"]?.intValue, total)
         }
     }
+
+    func testCloudSubscriptionConstantsAndKeychainStoreRoundTrip() throws {
+        XCTAssertEqual(CloudSubscriptionManager.productID, "com.familycardhouse.ios.cloud_house.monthly")
+        XCTAssertEqual(CloudSubscriptionManager.fallbackDisplayPrice, "$20 / month")
+
+        let memory = InMemoryTokenStore()
+        let store = HostedHouseKeychainStore(tokenStore: memory)
+        XCTAssertNil(store.load())
+
+        let record = HostedHouseRecord(
+            houseID: "fch_sunday42",
+            houseName: "Sunday House",
+            adminToken: "admin-secret-42",
+            inviteLink: "https://familycardhouse.com/h/fch_sunday42/join/abc12345",
+            wsURL: "wss://relay.familycardhouse.com/v1/managed/fch_sunday42/ws",
+            bundleURL: "https://relay.familycardhouse.com/v1/managed/fch_sunday42/bundle",
+            productID: CloudSubscriptionManager.productID,
+            originalTransactionID: "2000000999888",
+            provisionedAt: Date(timeIntervalSince1970: 1_766_268_000)
+        )
+        try store.save(record)
+        let loaded = try XCTUnwrap(store.load())
+        XCTAssertEqual(loaded, record)
+        XCTAssertEqual(loaded.resolvedOrigin, HouseOrigin(scheme: "https", host: "relay.familycardhouse.com", port: 443))
+        XCTAssertEqual(loaded.resolvedHousePath, "/v1/managed/fch_sunday42")
+        XCTAssertEqual(loaded.makeBookmark().name, "Sunday House")
+
+        try store.clear()
+        XCTAssertNil(store.load())
+    }
+
+    func testCloudSubscriptionProvisioningPersistsCredentials() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockProvisionURLProtocol.self]
+        let session = URLSession(configuration: config)
+        let memory = InMemoryTokenStore()
+        let store = HostedHouseKeychainStore(tokenStore: memory)
+
+        MockProvisionURLProtocol.handler = { request in
+            XCTAssertEqual(request.httpMethod, "POST")
+            XCTAssertEqual(request.url?.path, "/v1/managed/apple/provision")
+            let body: [String: Any] = [
+                "ok": true,
+                "house_id": "fch_apple99",
+                "name": "Bredensteiner Sunday House",
+                "admin_token": "tok_live_99",
+                "invite_link": "https://familycardhouse.com/h/fch_apple99/join/invite99",
+                "ws_url": "wss://relay.familycardhouse.com/v1/managed/fch_apple99/ws",
+                "bundle_url": "https://relay.familycardhouse.com/v1/managed/fch_apple99/bundle",
+                "already_existed": false,
+            ]
+            let data = try JSONSerialization.data(withJSONObject: body)
+            let response = HTTPURLResponse(
+                url: request.url!,
+                statusCode: 201,
+                httpVersion: nil,
+                headerFields: ["Content-Type": "application/json"]
+            )!
+            return (response, data)
+        }
+        defer { MockProvisionURLProtocol.handler = nil }
+
+        let manager = CloudSubscriptionManager(
+            keychainStore: store,
+            provisionBaseURL: URL(string: "https://relay.test.familycardhouse.com")!,
+            urlSession: session,
+            skipStoreKit: true
+        )
+        XCTAssertFalse(manager.isSubscribed)
+        XCTAssertEqual(manager.displayPrice, "$20 / month")
+
+        let record = try await manager.provisionHouse(
+            jwsRepresentation: "header.payload.sig",
+            originalTransactionID: "9000123456",
+            houseName: "Sunday House",
+            hostName: "Sarah"
+        )
+        XCTAssertEqual(record.houseID, "fch_apple99")
+        XCTAssertEqual(record.adminToken, "tok_live_99")
+        XCTAssertEqual(record.inviteLink, "https://familycardhouse.com/h/fch_apple99/join/invite99")
+        XCTAssertTrue(manager.isSubscribed)
+        XCTAssertEqual(store.load(), record)
+    }
+
+    func testSnapshotFixturesCoverAllFiveFirstSightAndAdminStates() throws {
+        let cold = HouseSessionModel.snapshotFixture(.coldLaunch)
+        XCTAssertTrue(cold.savedHouses.isEmpty)
+        XCTAssertNil(cold.cloudSubscriptions.activeHostedHouse)
+        XCTAssertNil(cold.activeSnapshotOverride)
+
+        let returning = HouseSessionModel.snapshotFixture(.returningLaunch)
+        XCTAssertEqual(returning.savedHouses.first?.name, "Sunday Table")
+        XCTAssertEqual(returning.houseLiveStatus[try XCTUnwrap(returning.savedHouses.first?.id)], .online)
+
+        let contrast = HouseSessionModel.snapshotFixture(.atYourHouseShot)
+        XCTAssertEqual(contrast.activeSnapshotOverride, .atYourHouseShot)
+
+        let alwaysOn = HouseSessionModel.snapshotFixture(.alwaysOnDetail)
+        XCTAssertEqual(alwaysOn.activeSnapshotOverride, .alwaysOnDetail)
+        XCTAssertEqual(alwaysOn.navigationPath, [.alwaysOnHouse])
+        XCTAssertEqual(alwaysOn.cloudSubscriptions.displayPrice, "$20 / month")
+
+        let admin = HouseSessionModel.snapshotFixture(.hostedHouseAdmin)
+        XCTAssertEqual(admin.activeSnapshotOverride, .hostedHouseAdmin)
+        XCTAssertTrue(admin.cloudSubscriptions.isSubscribed)
+        guard case .live(let room) = admin.activeTable else {
+            XCTFail("Expected live room for hostedHouseAdmin fixture")
+            return
+        }
+        XCTAssertTrue(room.isAdmin)
+        XCTAssertTrue(room.isCloudHosted)
+        XCTAssertEqual(room.seats.count, 4)
+        XCTAssertEqual(room.pending.count, 1)
+        let inviteURL = try XCTUnwrap(room.inviteURL)
+        XCTAssertNotNil(HouseSheet.qrImage(for: inviteURL))
+
+        for preset in AppSnapshotFixture.allCases {
+            _ = SnapshotFixtureView(preset: preset)
+        }
+    }
+
+    func testSVGPathBuilderParsesHostArtworkAndMarkPaths() {
+        let laptopArcs = SVGPathBuilder.path("M118 85C75 85 97 126 55 126M276 85C321 85 309 125 347 125")
+        XCTAssertFalse(laptopArcs.boundingRect.isEmpty)
+
+        let cloudOuter = SVGPathBuilder.path(
+            "M-54-21C-99-21-96-80-62-80C-59-99-44-107-30-105C-10-144 54-136 57-90C95-88 104-21 53-21Z"
+        )
+        XCTAssertFalse(cloudOuter.boundingRect.isEmpty)
+
+        let houseCutout = SVGPathBuilder.path("M-14 0 0-11 14 0H10.4V9H3.6V2H-3.6V9H-10.4V0Z")
+        XCTAssertEqual(houseCutout.boundingRect.width, 28, accuracy: 0.5)
+        XCTAssertEqual(houseCutout.boundingRect.height, 20, accuracy: 0.5)
+    }
+}
+
+private final class MockProvisionURLProtocol: URLProtocol, @unchecked Sendable {
+    nonisolated(unsafe) static var handler: ((URLRequest) throws -> (HTTPURLResponse, Data))?
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        guard let handler = Self.handler else {
+            client?.urlProtocol(self, didFailWithError: URLError(.unknown))
+            return
+        }
+        do {
+            let (response, data) = try handler(request)
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: data)
+            client?.urlProtocolDidFinishLoading(self)
+        } catch {
+            client?.urlProtocol(self, didFailWithError: error)
+        }
+    }
+
+    override func stopLoading() {}
 }

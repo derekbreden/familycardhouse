@@ -2,7 +2,21 @@ import SwiftUI
 
 @main
 struct FCHMobileApp: App {
-    @State private var session = HouseSessionModel()
+    @State private var session: HouseSessionModel
+
+    init() {
+        let args = ProcessInfo.processInfo.arguments
+        if let idx = args.firstIndex(of: "-fch-snapshot"),
+           idx + 1 < args.count,
+           let preset = AppSnapshotFixture(rawValue: args[idx + 1])
+        {
+            _session = State(initialValue: HouseSessionModel.snapshotFixture(preset))
+        } else {
+            let liveSession = HouseSessionModel()
+            liveSession.cloudSubscriptions.start()
+            _session = State(initialValue: liveSession)
+        }
+    }
 
     var body: some Scene {
         WindowGroup {

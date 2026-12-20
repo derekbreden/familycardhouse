@@ -8,8 +8,12 @@ Zero-dependency Cloudflare Worker + SQLite Durable Objects service powering:
    - `GET /v1/status/:house_id` -> `{ online: boolean }`
 2. **Strict caller-IP HTTPS reachability probe** (`POST /v1/probe`) — verifies whether the caller's own `CF-Connecting-IP` answers `https://<ip>:<port>/.well-known/fch-probe/<nonce>` with `{ service: "family-card-house", nonce }`. Never accepts user-supplied hostnames or non-public IPs.
 3. **WebRTC ICE / TURN broker** (`GET /v1/ice`) — always returns free STUN servers and appends 4-hour Cloudflare Realtime TURN credentials when `CF_TURN_TOKEN_ID` and `CF_TURN_API_TOKEN` secrets are set.
-4. **Managed `$20/month` cloud house (`ManagedHouseRoom`, SQLite Durable Object)** — always-on house state with lossless two-way `.fchhouse` bundle migration:
+4. **Managed `$20/month` cloud house (`ManagedHouseRoom`, SQLite Durable Object)** — always-on house state with lossless two-way `.fchhouse` bundle migration (bundle export remains downloadable even after subscription cancellation):
    - `POST /v1/managed/create` (provision auth or Stripe entitlement)
+   - `POST /v1/managed/apple/provision` (Apple StoreKit 2 JWS `ES256` + X.509 Apple Root CA - G3 chain verification; idempotent Restore Purchases with admin-token recovery)
+   - `POST /v1/apple/notifications` (App Store Server Notifications v2 JWS lifecycle sync)
+   - `POST /v1/managed/google/provision` (Google Play Billing `subscriptionsv2.get` via OAuth2 RS256 service account; idempotent restore with admin-token recovery)
+   - `POST /v1/google/rtdn` (Google Play Real-Time Developer Notifications Pub/Sub lifecycle sync)
    - `GET /v1/managed/:house_id/bundle` (admin Bearer auth)
    - `PUT /v1/managed/:house_id/bundle` (admin Bearer auth, validates format + SHA-256)
    - `WS /v1/managed/:house_id/ws` (hibernatable presence, WebRTC signaling, and house messaging)
@@ -47,3 +51,6 @@ Configure via `wrangler secret put <NAME>`:
 - `PROVISION_SECRET` — bearer secret for `POST /v1/managed/create`
 - `STRIPE_SECRET_KEY` (`sk_test_...` or `sk_live_...`), `STRIPE_WEBHOOK_SECRET`, `STRIPE_LIVEMODE` (`"true"` or `"false"`)
 - `LICENSE_SIGNING_SECRET` — HMAC secret or P-256 ECDSA private JWK for offline-verifiable desktop license receipts
+- `APPLE_BUNDLE_ID`, `APPLE_CLOUD_PRODUCT_ID` — optional overrides for StoreKit 2 bundle/product validation (defaults: `com.familycardhouse.ios`, `com.familycardhouse.ios.cloud_house.monthly`)
+- `APPLE_ALLOW_TEST_ROOT`, `APPLE_TRUSTED_ROOT_SHA256` — optional test/Xcode StoreKit root pin override (production pins Apple Root CA - G3 exclusively)
+- `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON`, `GOOGLE_RTDN_TOKEN`, `GOOGLE_PACKAGE_NAME`, `GOOGLE_CLOUD_PRODUCT_ID` — Google Play Developer API v3 service account credentials and Pub/Sub RTDN verification token (defaults: `com.familycardhouse.android`, `fch_cloud_house_monthly`)
