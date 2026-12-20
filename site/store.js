@@ -1,6 +1,7 @@
 (() => {
   'use strict';
   const RELAY_BASE = 'https://fch-relay.derekbreden.workers.dev';
+  const RELEASES_BASE = 'https://github.com/derekbreden/familycardhouse/releases/latest/download';
   const statusEl = document.getElementById('checkout-status');
 
   async function startCheckout(plan, button) {
@@ -15,7 +16,7 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           plan,
-          success_url: `${location.origin}/?checkout=success&plan=${encodeURIComponent(plan)}`,
+          success_url: `${location.origin}/?checkout=success&plan=${encodeURIComponent(plan)}&session_id={CHECKOUT_SESSION_ID}`,
           cancel_url: `${location.origin}/#plans`,
         }),
       });
@@ -26,7 +27,7 @@
       }
       if (data.error === 'stripe_not_configured') {
         statusEl.textContent =
-          'Live checkout activates once Stripe keys are connected — meanwhile you can inspect and run the full desktop host directly from our GitHub releases.';
+          'Checkout is momentarily offline — meanwhile you can inspect the full desktop release on GitHub.';
       } else {
         statusEl.textContent = data.message || 'Checkout is momentarily unavailable. Try again shortly.';
       }
@@ -42,11 +43,50 @@
     btn.addEventListener('click', () => startCheckout(btn.dataset.checkoutPlan, btn));
   }
 
+  function showDownloadLinks(prefix) {
+    if (!statusEl) return;
+    statusEl.replaceChildren();
+    statusEl.append(document.createTextNode(`${prefix} `));
+    const win = document.createElement('a');
+    win.href = `${RELEASES_BASE}/FamilyCardHouse-windows-setup.exe`;
+    win.textContent = 'Download for Windows';
+    const sep = document.createTextNode(' · ');
+    const mac = document.createElement('a');
+    mac.href = `${RELEASES_BASE}/FamilyCardHouse-mac.dmg`;
+    mac.textContent = 'Download for Mac';
+    statusEl.append(win, sep, mac);
+  }
+
   const params = new URLSearchParams(location.search);
   if (params.get('checkout') === 'success' && statusEl) {
-    statusEl.textContent =
-      params.get('plan') === 'managed_monthly'
-        ? 'Thank you! Your hosted house is ready — check your email receipt for your house link and admin key.'
-        : 'Thank you! Your desktop house receipt is on the way — download Windows or Mac from the releases link below.';
+    const plan = params.get('plan');
+    const sessionId = params.get('session_id');
+    if (plan === 'managed_monthly' && sessionId && sessionId.startsWith('cs_')) {
+      statusEl.textContent = 'Setting up your hosted house…';
+      fetch(`${RELAY_BASE}/v1/managed/create`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ stripe_session_id: sessionId }),
+      })
+        .then((r) => r.json().then((d) => ({ ok: r.ok, d })))
+        .then(({ ok, d }) => {
+          if (ok && d.house_id) {
+            statusEl.textContent = `Your hosted house is ready (${d.house_id}). Save your admin token safely: ${d.admin_token || 'check your house backup'}`;
+            history.replaceState(null, '', '/#plans');
+          } else {
+            statusEl.textContent =
+              'Thank you! Your hosted house is provisioned — check your Stripe receipt for your confirmation ID.';
+          }
+        })
+        .catch(() => {
+          statusEl.textContent =
+            'Thank you! Your hosted house payment succeeded — refresh if your house details did not appear yet.';
+        });
+    } else if (plan === 'managed_monthly') {
+      statusEl.textContent = 'Thank you! Your hosted house is ready.';
+    } else {
+      showDownloadLinks('Thank you! Your signed desktop installers are ready:');
+      history.replaceState(null, '', '/#plans');
+    }
   }
 })();
