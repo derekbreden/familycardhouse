@@ -1330,6 +1330,7 @@ public struct PitchSeatState: Codable, Equatable, Sendable {
     public let lastTrick: PitchCompletedTrickWire?
     public let tricksWon: [String: Int]
     public let lastLedger: PitchHandLedgerWire?
+    public let ledgerHistory: [PitchHandLedgerWire]
     public let winner: String?
     public let pendingRewind: PitchRewindProposalWire?
     public let canRewind: Bool
@@ -1354,8 +1355,41 @@ public struct PitchSeatState: Codable, Equatable, Sendable {
         case lastTrick = "last_trick"
         case tricksWon = "tricks_won"
         case lastLedger = "last_ledger"
+        case ledgerHistory = "ledger_history"
         case pendingRewind = "pending_rewind"
         case canRewind = "can_rewind"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        handNumber = try c.decode(Int.self, forKey: .handNumber)
+        seats = try c.decode([String].self, forKey: .seats)
+        dealer = try c.decode(String.self, forKey: .dealer)
+        cutter = try c.decode(String.self, forKey: .cutter)
+        rules = try c.decode(PitchRulesWire.self, forKey: .rules)
+        yourHand = try c.decodeIfPresent([WireCard].self, forKey: .yourHand) ?? []
+        handCounts = try c.decode([String: Int].self, forKey: .handCounts)
+        stockCount = try c.decode(Int.self, forKey: .stockCount)
+        discardCount = try c.decode(Int.self, forKey: .discardCount)
+        auction = try c.decode(PitchAuctionWire.self, forKey: .auction)
+        trump = try c.decodeIfPresent(WireSuit.self, forKey: .trump)
+        calledPartnerLabel = try c.decodeIfPresent(String.self, forKey: .calledPartnerLabel)
+        partnerRevealed = try c.decode(Bool.self, forKey: .partnerRevealed)
+        partnerSeat = try c.decodeIfPresent(String.self, forKey: .partnerSeat)
+        youArePartner = try c.decode(Bool.self, forKey: .youArePartner)
+        goingAlone = try c.decode(Bool.self, forKey: .goingAlone)
+        exchangeDone = try c.decode([String: Bool].self, forKey: .exchangeDone)
+        trickNumber = try c.decode(Int.self, forKey: .trickNumber)
+        currentTrick = try c.decode([PitchTrickPlayWire].self, forKey: .currentTrick)
+        lastTrick = try c.decodeIfPresent(PitchCompletedTrickWire.self, forKey: .lastTrick)
+        tricksWon = try c.decode([String: Int].self, forKey: .tricksWon)
+        lastLedger = try c.decodeIfPresent(PitchHandLedgerWire.self, forKey: .lastLedger)
+        ledgerHistory = try c.decodeIfPresent([PitchHandLedgerWire].self, forKey: .ledgerHistory) ?? (lastLedger.map { [$0] } ?? [])
+        winner = try c.decodeIfPresent(String.self, forKey: .winner)
+        pendingRewind = try c.decodeIfPresent(PitchRewindProposalWire.self, forKey: .pendingRewind)
+        canRewind = try c.decode(Bool.self, forKey: .canRewind)
+        chatter = try c.decode([String].self, forKey: .chatter)
+        legal = .empty
     }
 }
 
@@ -1499,6 +1533,7 @@ public struct RollingGreenSeatState: Codable, Equatable, Sendable {
     public let discardCount: Int
     public let discardTop: WireCard?
     public let lastRoundSummary: RollingGreenRoundSummaryWire?
+    public let roundHistory: [RollingGreenRoundSummaryWire]
     public let lastEvent: String
     public let revealedHands: [String: [WireCard]]?
     public var legal: RollingGreenLegalActions = .empty
@@ -1514,8 +1549,31 @@ public struct RollingGreenSeatState: Codable, Equatable, Sendable {
         case discardCount = "discard_count"
         case discardTop = "discard_top"
         case lastRoundSummary = "last_round_summary"
+        case roundHistory = "round_history"
         case lastEvent = "last_event"
         case revealedHands = "revealed_hands"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        round = try c.decode(Int.self, forKey: .round)
+        rules = try c.decode(RollingGreenRulesWire.self, forKey: .rules)
+        arenaRadius = try c.decode(Double.self, forKey: .arenaRadius)
+        washEnergy = try c.decode(Int.self, forKey: .washEnergy)
+        washEnergyTarget = try c.decode(Int.self, forKey: .washEnergyTarget)
+        circleCount = try c.decode(Int.self, forKey: .circleCount)
+        circle = try c.decode([RollingGreenCircleCardWire].self, forKey: .circle)
+        players = try c.decode([RollingGreenPlayerWire].self, forKey: .players)
+        yourHand = try c.decodeIfPresent([WireCard].self, forKey: .yourHand) ?? []
+        melds = try c.decode([RollingGreenMeldWire].self, forKey: .melds)
+        centerCards = try c.decode([RollingGreenCenterCardWire].self, forKey: .centerCards)
+        discardCount = try c.decode(Int.self, forKey: .discardCount)
+        discardTop = try c.decodeIfPresent(WireCard.self, forKey: .discardTop)
+        lastRoundSummary = try c.decodeIfPresent(RollingGreenRoundSummaryWire.self, forKey: .lastRoundSummary)
+        roundHistory = try c.decodeIfPresent([RollingGreenRoundSummaryWire].self, forKey: .roundHistory) ?? (lastRoundSummary.map { [$0] } ?? [])
+        lastEvent = try c.decode(String.self, forKey: .lastEvent)
+        revealedHands = try c.decodeIfPresent([String: [WireCard]].self, forKey: .revealedHands)
+        legal = .empty
     }
 }
 
@@ -1754,6 +1812,7 @@ public struct NertsSeatState: Codable, Equatable, Sendable {
     public let foundations: [NertsFoundationPileWire]
     public let players: [NertsPlayerBoardWire]
     public let lastRoundSummary: NertsRoundSummaryWire?
+    public let roundHistory: [NertsRoundSummaryWire]
     public let winners: [String]
     public let lastEvent: String
     public var legal: NertsLegalActions = .empty
@@ -1761,7 +1820,21 @@ public struct NertsSeatState: Codable, Equatable, Sendable {
     public enum CodingKeys: String, CodingKey {
         case round, rules, foundations, players, winners
         case lastRoundSummary = "last_round_summary"
+        case roundHistory = "round_history"
         case lastEvent = "last_event"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        round = try c.decode(Int.self, forKey: .round)
+        rules = try c.decode(NertsRulesWire.self, forKey: .rules)
+        foundations = try c.decode([NertsFoundationPileWire].self, forKey: .foundations)
+        players = try c.decode([NertsPlayerBoardWire].self, forKey: .players)
+        lastRoundSummary = try c.decodeIfPresent(NertsRoundSummaryWire.self, forKey: .lastRoundSummary)
+        roundHistory = try c.decodeIfPresent([NertsRoundSummaryWire].self, forKey: .roundHistory) ?? (lastRoundSummary.map { [$0] } ?? [])
+        winners = try c.decode([String].self, forKey: .winners)
+        lastEvent = try c.decode(String.self, forKey: .lastEvent)
+        legal = .empty
     }
 
     public func board(for seatID: String) -> NertsPlayerBoardWire? {
@@ -2365,6 +2438,7 @@ public struct BridgeSeatState: Codable, Equatable, Sendable {
     public let tricksWon: BridgeTricksWonWire
     public let rubber: BridgeRubberTrackWire
     public let lastBreakdown: BridgeScoreBreakdownWire?
+    public let dealHistory: [BridgeScoreBreakdownWire]
     public let pendingClaim: BridgeClaimProposalWire?
     public let pendingUndo: BridgeUndoProposalWire?
     public let canUndo: Bool
@@ -2387,9 +2461,42 @@ public struct BridgeSeatState: Codable, Equatable, Sendable {
         case lastTrick = "last_trick"
         case tricksWon = "tricks_won"
         case lastBreakdown = "last_breakdown"
+        case dealHistory = "deal_history"
         case pendingClaim = "pending_claim"
         case pendingUndo = "pending_undo"
         case canUndo = "can_undo"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        dealNumber = try c.decode(Int.self, forKey: .dealNumber)
+        seats = try c.decode([String].self, forKey: .seats)
+        compassSeats = try c.decode([String: String].self, forKey: .compassSeats)
+        partnerships = try c.decode([String: [String]].self, forKey: .partnerships)
+        dealer = try c.decode(String.self, forKey: .dealer)
+        vulnerability = try c.decode(BridgeVulnerabilityWire.self, forKey: .vulnerability)
+        rules = try c.decode(BridgeRulesWire.self, forKey: .rules)
+        yourHand = try c.decodeIfPresent([WireCard].self, forKey: .yourHand) ?? []
+        yourCompass = try c.decodeIfPresent(String.self, forKey: .yourCompass)
+        handCounts = try c.decode([String: Int].self, forKey: .handCounts)
+        auction = try c.decode(BridgeAuctionWire.self, forKey: .auction)
+        contract = try c.decodeIfPresent(BridgeContractWire.self, forKey: .contract)
+        dummyExposed = try c.decode(Bool.self, forKey: .dummyExposed)
+        dummyHand = try c.decodeIfPresent([WireCard].self, forKey: .dummyHand)
+        turnHandSeat = try c.decodeIfPresent(String.self, forKey: .turnHandSeat)
+        controllingSeat = try c.decodeIfPresent(String.self, forKey: .controllingSeat)
+        trickNumber = try c.decode(Int.self, forKey: .trickNumber)
+        currentTrick = try c.decode([BridgeTrickPlayWire].self, forKey: .currentTrick)
+        lastTrick = try c.decodeIfPresent(BridgeCompletedTrickWire.self, forKey: .lastTrick)
+        tricksWon = try c.decode(BridgeTricksWonWire.self, forKey: .tricksWon)
+        rubber = try c.decode(BridgeRubberTrackWire.self, forKey: .rubber)
+        lastBreakdown = try c.decodeIfPresent(BridgeScoreBreakdownWire.self, forKey: .lastBreakdown)
+        dealHistory = try c.decodeIfPresent([BridgeScoreBreakdownWire].self, forKey: .dealHistory) ?? (lastBreakdown.map { [$0] } ?? [])
+        pendingClaim = try c.decodeIfPresent(BridgeClaimProposalWire.self, forKey: .pendingClaim)
+        pendingUndo = try c.decodeIfPresent(BridgeUndoProposalWire.self, forKey: .pendingUndo)
+        canUndo = try c.decode(Bool.self, forKey: .canUndo)
+        chatter = try c.decode([String].self, forKey: .chatter)
+        legal = .empty
     }
 }
 
@@ -2549,6 +2656,35 @@ public struct TilesEndgameAdjustmentWire: Codable, Equatable, Sendable {
     }
 }
 
+public struct TilesScoreEntryWire: Codable, Equatable, Sendable {
+    public let moveNumber: UInt64
+    public let seat: String
+    public let words: [String]
+    public let points: Int
+    public let cumulativeScore: Int
+    public let cumulativeScores: [String: Int]
+    public let isEndgame: Bool
+
+    public enum CodingKeys: String, CodingKey {
+        case seat, words, points
+        case moveNumber = "move_number"
+        case cumulativeScore = "cumulative_score"
+        case cumulativeScores = "cumulative_scores"
+        case isEndgame = "is_endgame"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        moveNumber = try c.decode(UInt64.self, forKey: .moveNumber)
+        seat = try c.decode(String.self, forKey: .seat)
+        words = try c.decode([String].self, forKey: .words)
+        points = try c.decode(Int.self, forKey: .points)
+        cumulativeScore = try c.decode(Int.self, forKey: .cumulativeScore)
+        cumulativeScores = try c.decode([String: Int].self, forKey: .cumulativeScores)
+        isEndgame = try c.decodeIfPresent(Bool.self, forKey: .isEndgame) ?? false
+    }
+}
+
 public struct TilesLegalActions: Equatable, Sendable {
     public var actions: [String] = []
     public var canPlayTiles: Bool = false
@@ -2588,6 +2724,7 @@ public struct TilesSeatState: Codable, Equatable, Sendable {
     public let challengeHistory: [TilesChallengeLookupWire]
     public let lastDictionaryCheck: TilesDictionaryCheckWire?
     public let endgameAdjustments: [TilesEndgameAdjustmentWire]
+    public let scoreHistory: [TilesScoreEntryWire]
     public let dictionaryWordCount: Int
     public var legal: TilesLegalActions = .empty
 
@@ -2604,6 +2741,7 @@ public struct TilesSeatState: Codable, Equatable, Sendable {
         case challengeHistory = "challenge_history"
         case lastDictionaryCheck = "last_dictionary_check"
         case endgameAdjustments = "endgame_adjustments"
+        case scoreHistory = "score_history"
         case dictionaryWordCount = "dictionary_word_count"
     }
 
@@ -2623,6 +2761,7 @@ public struct TilesSeatState: Codable, Equatable, Sendable {
         challengeHistory = try c.decode([TilesChallengeLookupWire].self, forKey: .challengeHistory)
         lastDictionaryCheck = try c.decodeIfPresent(TilesDictionaryCheckWire.self, forKey: .lastDictionaryCheck)
         endgameAdjustments = try c.decode([TilesEndgameAdjustmentWire].self, forKey: .endgameAdjustments)
+        scoreHistory = try c.decodeIfPresent([TilesScoreEntryWire].self, forKey: .scoreHistory) ?? []
         dictionaryWordCount = try c.decode(Int.self, forKey: .dictionaryWordCount)
         legal = .empty
     }

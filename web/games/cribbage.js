@@ -5,6 +5,10 @@ import {
   renderParlorTable,
   renderPlayerDock,
   seatName,
+  cleanSeatLabel,
+  possessiveSeatLabel,
+  renderPaperScorePad,
+  openPaperPadOverlay,
   escapeHtml,
 } from './common.js';
 
@@ -65,6 +69,57 @@ export function renderCribbage(root, view, ctx) {
   };
 
   root.replaceChildren();
+
+  const ctxBar = document.createElement('div');
+  ctxBar.className = 'fch-context-bar';
+  ctxBar.innerHTML = `<span class="muted" style="font-weight:700">Hand ${st.hand_number || 1}</span>`;
+  const pegLogBtn = document.createElement('button');
+  pegLogBtn.type = 'button';
+  pegLogBtn.className = 'pill';
+  pegLogBtn.textContent = 'Peg Tally';
+  pegLogBtn.onclick = () => {
+    const rawTracks = st.tracks || [];
+    const columns = rawTracks.map((t) => ({
+      id: t.team_id,
+      title: (t.members || []).map((sid) => cleanSeatLabel(seats, sid, me)).join(' / '),
+      isSelf: (t.members || []).includes(me),
+      isWinner: st.winner_team === t.team_id,
+    }));
+    const events = st.recent_peg_events || [];
+    const lastIdxByTeam = new Map();
+    events.forEach((ev, idx) => lastIdxByTeam.set(ev.team_id, idx));
+    const rows = events.map((ev, idx) => {
+      let note = String(ev.reason || '').replace(/\s*\(?(?:claimed\s*)?\+\d+\)?$/, '');
+      const apIdx = note.indexOf("'s ");
+      if (apIdx >= 0) {
+        const tail = note.slice(apIdx + 3);
+        note = tail.charAt(0).toUpperCase() + tail.slice(1);
+      }
+      return {
+        marginLabel: String(idx + 1),
+        cells: {
+          [ev.team_id]: {
+            cumulative: ev.to_score,
+            delta: ev.points,
+            note,
+            isCrossedOff: lastIdxByTeam.get(ev.team_id) !== idx,
+            isWinnerScore: st.winner_team === ev.team_id && lastIdxByTeam.get(ev.team_id) === idx,
+          },
+        },
+      };
+    });
+    openPaperPadOverlay(renderPaperScorePad({
+      title: 'Cribbage Peg Tally',
+      subtitle: `Hand ${st.hand_number || 1}`,
+      targetLabel: `to ${target}`,
+      columns,
+      rows,
+      emptyPrompt: 'Pegging and Show points will be recorded here.',
+      showSpareLines: !st.winner_team,
+    }));
+  };
+  ctxBar.append(pegLogBtn);
+  root.append(ctxBar);
 
   // 2-Peg Leapfrog Walnut 121-Hole Board grouped into 5-Hole Streets (`30 / 60 / 90 S / 121`)
   const board = document.createElement('div');
@@ -210,23 +265,38 @@ export function renderCribbage(root, view, ctx) {
       centerEl.append(goBtn);
     }
   } else if (view.phase === 'show') {
-    const well = document.createElement('div');
-    well.className = 'fch-panel bid-well';
-    well.style.textAlign = 'center';
+    const stage = document.createElement('div');
+    stage.style.display = 'flex';
+    stage.style.flexDirection = 'column';
+    stage.style.alignItems = 'center';
+    stage.style.gap = '10px';
     const cur = st.current_show;
     if (cur) {
-      const ownerLabel = `${cur.owner === me ? 'Your' : `${seatName(seats, cur.owner)}'s`} ${cur.is_crib ? 'Crib' : 'Hand'}`;
-      well.innerHTML = `<h3 style="margin-bottom:8px">${escapeHtml(ownerLabel)}</h3>`;
+      const ownerLabel = possessiveSeatLabel(seats, cur.owner, me, cur.is_crib ? 'Crib' : 'Hand');
+      const h = document.createElement('h3');
+      h.style.margin = '0';
+      h.style.fontFamily = 'ui-serif, Georgia, serif';
+      h.textContent = ownerLabel;
+      stage.append(h);
+
       if (cur.cards?.length) {
         const row = document.createElement('div');
         row.className = 'fch-row';
         row.style.justifyContent = 'center';
-        row.style.marginBottom = '10px';
+        row.style.gap = '8px';
         for (const item of orderCribbageHand(cur.cards)) {
-          row.append(renderCardEl(item.card, { compact: true }));
+          row.append(renderCardEl(item.card, { compact: false }));
         }
-        if (st.starter) row.append(renderCardEl(st.starter, { compact: true }));
-        well.append(row);
+        if (st.starter) {
+          const sep = document.createElement('div');
+          sep.style.width = '1px';
+          sep.style.height = '62px';
+          sep.style.background = 'rgba(245, 239, 228, 0.28)';
+          sep.style.margin = '0 4px';
+          row.append(sep);
+          row.append(renderCardEl(st.starter, { compact: false }));
+        }
+        stage.append(row);
       }
     }
     if (legal.can_claim_count) {
@@ -246,7 +316,7 @@ export function renderCribbage(root, view, ctx) {
       btn.textContent = 'Claim Points';
       btn.onclick = () => sendAction({ action: 'claim_count', points: claimedPoints });
       row.append(inp, btn);
-      well.append(row);
+      stage.append(row);
     } else if (legal.can_accept_count || legal.can_muggins) {
       const row = document.createElement('div');
       row.className = 'fch-row';
@@ -267,37 +337,55 @@ export function renderCribbage(root, view, ctx) {
         mug.onclick = () => sendAction({ action: 'muggins' });
         row.append(mug);
       }
-      well.append(row);
+      stage.append(row);
     } else if (legal.can_advance_show) {
       const adv = document.createElement('button');
       adv.type = 'button';
       adv.className = 'btn primary';
-      adv.textContent = 'Count Hand';
+      adv.textContent = cur ? `Count ${possessiveSeatLabel(seats, cur.owner, me, cur.is_crib ? 'Crib' : 'Hand')}` : 'Count Hand';
       adv.onclick = () => sendAction({ action: 'advance_show' });
-      well.append(adv);
+      stage.append(adv);
     }
-    centerEl.append(well);
+    centerEl.append(stage);
   } else if (view.phase === 'hand_summary' || view.phase === 'game_over') {
-    const well = document.createElement('div');
-    well.className = 'fch-panel bid-well';
-    well.innerHTML = '<h3>Hand Complete</h3>';
+    const slip = document.createElement('div');
+    slip.className = 'crib-show-slip';
+    slip.innerHTML = `
+      <div class="paper-pad-head">
+        <span class="paper-pad-title">HAND ${st.hand_number || 1} SHOW</span>
+        <span class="paper-pad-sub">Cribbage Count</span>
+      </div>
+    `;
     for (const sc of st.scored_shows || []) {
-      const line = document.createElement('div');
-      line.style.marginTop = '6px';
-      line.innerHTML = `<strong>${escapeHtml(seatName(seats, sc.owner))}'s ${sc.is_crib ? 'Crib' : 'Hand'}</strong>: +${sc.awarded_points}`;
-      well.append(line);
+      const row = document.createElement('div');
+      row.className = 'crib-show-row';
+      const lbl = possessiveSeatLabel(seats, sc.owner, me, sc.is_crib ? 'Crib' : 'Hand');
+      row.innerHTML = `<div class="crib-show-row-head"><span>${escapeHtml(lbl)}</span><strong>${sc.awarded_points}</strong></div>`;
+      if (sc.cards?.length) {
+        const cardsRow = document.createElement('div');
+        cardsRow.className = 'fch-row';
+        for (const item of orderCribbageHand(sc.cards)) {
+          cardsRow.append(renderCardEl(item.card, { compact: true }));
+        }
+        if (sc.starter) cardsRow.append(renderCardEl(sc.starter, { compact: true }));
+        row.append(cardsRow);
+      }
+      const bd = document.createElement('div');
+      bd.className = 'crib-show-breakdown';
+      bd.textContent = sc.score?.breakdown?.length ? sc.score.breakdown.join(' · ') : 'Nineteen (0 points)';
+      row.append(bd);
+      slip.append(row);
     }
+    centerEl.append(slip);
     if (legal.can_next_hand) {
       const next = document.createElement('button');
       next.type = 'button';
       next.className = 'btn primary';
-      next.style.width = '100%';
-      next.style.marginTop = '12px';
+      next.style.width = 'min(560px, 100%)';
       next.textContent = 'Deal Next Hand';
       next.onclick = () => sendAction({ action: 'next_hand' });
-      well.append(next);
+      centerEl.append(next);
     }
-    centerEl.append(well);
   }
 
   const turnLabel = {

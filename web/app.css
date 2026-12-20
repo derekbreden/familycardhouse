@@ -1014,7 +1014,365 @@ body.in-game .workspace { width: 100%; max-width: 1240px; margin: 0 auto; paddin
 .tile-piece.selected { transform: translateY(-7px); box-shadow: 0 0 0 2.4px var(--card-lift), 0 6px 12px rgba(0, 0, 0, 0.4); }
 .tile-piece .pts { position: absolute; right: 4px; bottom: 2px; font: 700 9px/1 system-ui, sans-serif; opacity: 0.72; }
 
-/* Summary Tables */
+/* Physical Tabletop Paper Score Pads (Warm Archival Cream Paper Laid on Green Baize) */
+.paper-pad {
+  width: 100%;
+  max-width: 580px;
+  border-radius: 12px;
+  overflow: hidden;
+  background: linear-gradient(180deg, #faf6ea 0%, #f2ebda 100%);
+  border: 1.2px solid #d6cab0;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.44);
+  color: #1f1a16;
+  font-family: ui-serif, Georgia, 'Times New Roman', serif;
+}
+.paper-pad-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 14px;
+  background: #1a3e2d;
+  color: rgba(250, 246, 234, 0.95);
+}
+.paper-pad-title {
+  font: 900 11.5px/1.2 ui-serif, Georgia, serif;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+.paper-pad-sub {
+  font: 600 11px/1.2 system-ui, -apple-system, sans-serif;
+  color: rgba(250, 246, 234, 0.78);
+}
+.paper-pad-table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+.paper-pad-table thead th {
+  padding: 9px 4px;
+  text-align: center;
+  color: #27201a;
+  font: 700 14.5px/1.15 ui-serif, Georgia, serif;
+  border-bottom: 3px double rgba(62, 54, 46, 0.78);
+  border-left: 1px solid rgba(196, 186, 164, 0.72);
+  vertical-align: bottom;
+}
+.paper-pad-table thead th.margin-col {
+  width: 44px;
+  border-left: none;
+  border-right: 1px solid rgba(212, 150, 144, 0.56);
+  color: rgba(112, 103, 92, 0.75);
+  font-size: 11px;
+}
+.paper-pad-table thead th.self-col,
+.paper-pad-table tbody td.self-col {
+  background: rgba(236, 225, 196, 0.45);
+}
+.paper-col-sub {
+  display: block;
+  margin-top: 2px;
+  font: 500 9.5px/1.1 system-ui, -apple-system, sans-serif;
+  color: #70675c;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.paper-pad-table tbody td {
+  padding: 8px 3px;
+  text-align: center;
+  border-bottom: 1px solid rgba(186, 202, 216, 0.70);
+  border-left: 1px solid rgba(196, 186, 164, 0.70);
+  vertical-align: middle;
+}
+.paper-pad-table tbody td.margin-col {
+  width: 44px;
+  border-left: none;
+  border-right: 1px solid rgba(212, 150, 144, 0.56);
+  font: 600 11px/1.15 system-ui, -apple-system, sans-serif;
+  color: #70675c;
+  font-variant-numeric: tabular-nums;
+}
+.paper-margin-note {
+  display: block;
+  margin-top: 2px;
+  font-size: 10px;
+  font-weight: 700;
+}
+.paper-margin-note.red { color: #b22428; }
+.paper-cell-note {
+  display: block;
+  margin-bottom: 2px;
+  font: 600 9.5px/1.1 system-ui, -apple-system, sans-serif;
+  letter-spacing: 0.03em;
+  color: rgba(112, 103, 92, 0.88);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.paper-cell-main {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+}
+.paper-score-num {
+  position: relative;
+  display: inline-block;
+  padding: 1px 4px;
+  font: 800 21px/1.1 ui-rounded, system-ui, -apple-system, sans-serif;
+  font-variant-numeric: tabular-nums;
+  color: #1f1a16;
+}
+.paper-score-num.crossed {
+  font-size: 17px;
+  font-weight: 500;
+  color: #70675c;
+}
+.paper-score-num.winner {
+  padding: 4px 10px;
+}
+.paper-slash-svg {
+  position: absolute;
+  inset: -2px -3px;
+  width: calc(100% + 6px);
+  height: calc(100% + 4px);
+  pointer-events: none;
+  overflow: visible;
+}
+.paper-winner-svg {
+  position: absolute;
+  inset: -3px -5px;
+  width: calc(100% + 10px);
+  height: calc(100% + 6px);
+  pointer-events: none;
+  overflow: visible;
+}
+.paper-delta-ring {
+  display: inline-block;
+  font: 500 9.5px/1 ui-rounded, system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  color: rgba(112, 126, 140, 0.80);
+  border: 0.85px solid rgba(144, 158, 172, 0.52);
+  border-radius: 999px;
+  padding: 1.5px 4.5px;
+  transform: translateY(-4px);
+}
+.paper-delta-ring.neg {
+  color: rgba(156, 96, 92, 0.76);
+  border-color: rgba(176, 118, 114, 0.46);
+}
+.paper-spare-row td { height: 24px; padding: 0; }
+.paper-empty-note {
+  padding: 12px 14px;
+  text-align: center;
+  font-style: italic;
+  font-size: 12.5px;
+  color: #70675c;
+}
+
+/* Pitch Summary Side-by-Side Layout + Compact Hand Tally Slip */
+.paper-summary-grid {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: flex-start;
+  gap: 16px;
+  width: 100%;
+  max-width: 920px;
+}
+.paper-summary-side {
+  width: min(320px, 100%);
+  display: grid;
+  gap: 12px;
+}
+.pitch-tally-slip {
+  border-radius: 12px;
+  padding: 12px 14px;
+  background: linear-gradient(180deg, #faf6ea 0%, #f2ebda 100%);
+  border: 1.1px solid #d6cab0;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.34);
+  color: #1f1a16;
+}
+.pitch-tally-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid rgba(186, 202, 216, 0.75);
+}
+.pitch-tally-head h4 {
+  margin: 0;
+  font: 700 17px/1.15 ui-serif, Georgia, serif;
+  color: #1f1a16;
+}
+.pitch-tally-head h4.set { color: #b22428; }
+.pitch-tally-cols {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  padding-top: 9px;
+}
+.pitch-tally-col + .pitch-tally-col {
+  border-left: 1px solid rgba(196, 186, 164, 0.72);
+  padding-left: 12px;
+}
+.pitch-tally-col-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font: 700 11px/1.2 system-ui, sans-serif;
+  color: #70675c;
+  margin-bottom: 6px;
+}
+.pitch-tally-col-head strong {
+  font-size: 14px;
+  color: #1f1a16;
+}
+.pitch-tally-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.pitch-point-chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 2px;
+  padding: 3px 6px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.78);
+  border: 0.9px solid #d6cab0;
+  font: 700 12px/1.1 system-ui, sans-serif;
+  color: #1f1a16;
+}
+.pitch-point-chip.red { color: #b22428; }
+.pitch-point-chip small { font-weight: 600; font-size: 10px; color: #70675c; }
+
+/* Bridge T-Pad (WE | THEY, Above / Below the Line) */
+.bridge-tpad-cols {
+  display: grid;
+  grid-template-columns: 1fr 2px 1fr;
+}
+.bridge-tpad-vrule { background: rgba(62, 54, 46, 0.78); }
+.bridge-tpad-hdr {
+  text-align: center;
+  padding: 9px 6px;
+}
+.bridge-tpad-hdr.we { background: rgba(236, 225, 196, 0.45); }
+.bridge-tpad-hdr strong {
+  display: block;
+  font: 900 17px/1.1 ui-serif, Georgia, serif;
+  letter-spacing: 0.08em;
+}
+.bridge-tpad-hdr span {
+  font: 500 10.5px/1.2 system-ui, sans-serif;
+  color: #70675c;
+}
+.bridge-tpad-zone { position: relative; }
+.bridge-tpad-zone-lbl {
+  position: absolute;
+  left: 8px;
+  top: 4px;
+  font: 700 8.5px/1 system-ui, sans-serif;
+  letter-spacing: 0.08em;
+  color: rgba(112, 103, 92, 0.60);
+  pointer-events: none;
+}
+.bridge-tpad-above-col {
+  min-height: 82px;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 4px;
+  padding: 18px 6px 8px;
+}
+.bridge-tpad-above-col.we,
+.bridge-tpad-below-cell.we,
+.bridge-tpad-total-cell.we { background: rgba(236, 225, 196, 0.45); }
+.bridge-tpad-hline { height: 2.2px; background: rgba(62, 54, 46, 0.80); }
+.bridge-tpad-gameline { height: 1.8px; background: rgba(62, 54, 46, 0.76); }
+.bridge-tpad-below-cell {
+  min-height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 7px 6px;
+  border-bottom: 1px solid rgba(186, 202, 216, 0.68);
+}
+.bridge-tpad-entry-pts {
+  font: 700 17px/1.1 ui-rounded, system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  color: #1f1a16;
+}
+.bridge-tpad-entry-tag {
+  font: 600 10px/1.1 system-ui, sans-serif;
+  color: rgba(112, 126, 140, 0.82);
+}
+.bridge-tpad-total-cell {
+  padding: 10px 6px;
+  text-align: center;
+  border-top: 3px double rgba(62, 54, 46, 0.78);
+}
+
+/* Tabletop Paper Pad Modal Overlay */
+.paper-pad-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: grid;
+  place-items: center;
+  padding: 18px;
+  background: rgba(5, 16, 11, 0.74);
+  backdrop-filter: blur(4px);
+}
+.paper-pad-modal {
+  width: min(620px, 95vw);
+  max-height: 90vh;
+  overflow-y: auto;
+  display: grid;
+  gap: 12px;
+}
+.paper-pad-modal-top {
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* Cribbage Paper Counting Slip */
+.crib-show-slip {
+  width: 100%;
+  max-width: 560px;
+  border-radius: 12px;
+  overflow: hidden;
+  background: linear-gradient(180deg, #faf6ea 0%, #f2ebda 100%);
+  border: 1.2px solid #d6cab0;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.42);
+  color: #1f1a16;
+}
+.crib-show-row {
+  padding: 12px 14px;
+  border-bottom: 1px solid rgba(186, 202, 216, 0.72);
+  display: grid;
+  gap: 8px;
+}
+.crib-show-row:last-child { border-bottom: none; }
+.crib-show-row-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font: 700 15.5px/1.2 ui-serif, Georgia, serif;
+}
+.crib-show-row-head strong {
+  font: 900 20px/1 ui-rounded, system-ui, sans-serif;
+}
+.crib-show-breakdown {
+  font: 500 12px/1.35 ui-serif, Georgia, serif;
+  color: #70675c;
+}
+
+/* Summary Tables (Legacy fallback) */
 .ledger-table { width: 100%; border-collapse: collapse; font-size: .88rem; }
 .ledger-table th { text-align: left; font-size: .74rem; text-transform: uppercase; letter-spacing: .06em; color: var(--text-muted); padding: 6px 4px; border-bottom: 1px solid var(--hairline); }
 .ledger-table td { padding: 6px 4px; border-bottom: 1px solid rgba(245, 239, 228, 0.10); font-variant-numeric: tabular-nums; }

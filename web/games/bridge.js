@@ -8,6 +8,8 @@ import {
   renderParlorTable,
   renderPlayerDock,
   seatName,
+  renderBridgeTPad,
+  openPaperPadOverlay,
   escapeHtml,
 } from './common.js';
 
@@ -127,6 +129,18 @@ export function renderBridge(root, view, ctx) {
       <span>Tricks NS ${tricksWon.ns ?? tricksWon.NS ?? 0} / EW ${tricksWon.ew ?? tricksWon.EW ?? 0}</span>
     `;
   }
+  const scorePadBtn = document.createElement('button');
+  scorePadBtn.type = 'button';
+  scorePadBtn.className = 'pill';
+  scorePadBtn.textContent = 'Score Pad';
+  scorePadBtn.onclick = () => openPaperPadOverlay(renderBridgeTPad({
+    state: st,
+    scores: view.scores || {},
+    seats,
+    mySeatId: me,
+    isFinished: Boolean(view.finished),
+  }));
+  ctxBar.append(scorePadBtn);
   root.append(ctxBar);
 
   const centerEl = document.createElement('div');
@@ -276,23 +290,41 @@ export function renderBridge(root, view, ctx) {
     centerEl.append(arena);
   } else if (view.phase === 'hand_summary' || view.phase === 'game_over') {
     const bd = st.last_breakdown;
-    const well = document.createElement('div');
-    well.className = 'fch-panel bid-well';
-    well.innerHTML = `
-      <h3>${bd?.passed_out ? 'Passed Out' : `${escapeHtml(contractText)} · ${bd?.made ? 'Made' : `Down ${bd?.undertricks ?? 0}`}`}</h3>
-      <div class="muted" style="margin-top:6px">NS ${bd?.ns_delta ?? 0} · EW ${bd?.ew_delta ?? 0}</div>
-    `;
+    const wrap = document.createElement('div');
+    wrap.style.width = '100%';
+    wrap.style.maxWidth = '500px';
+    wrap.style.display = 'grid';
+    wrap.style.gap = '12px';
+    wrap.style.justifyItems = 'center';
+
+    if (bd) {
+      const hdr = document.createElement('div');
+      hdr.style.textAlign = 'center';
+      hdr.innerHTML = `
+        <h3 style="margin:0;font-family:ui-serif,Georgia,serif">${bd.passed_out ? `Deal ${bd.deal_number} · Passed Out` : `Deal ${bd.deal_number} · ${escapeHtml(contractText)} ${bd.made ? 'Made' : `Down ${bd.undertricks ?? 0}`}`}</h3>
+        ${!bd.passed_out ? `<div class="muted" style="font-size:.82rem;margin-top:3px">Declarer won ${bd.declarer_tricks} of 13 tricks</div>` : ''}
+      `;
+      wrap.append(hdr);
+    }
+
+    wrap.append(renderBridgeTPad({
+      state: st,
+      scores: view.scores || {},
+      seats,
+      mySeatId: me,
+      isFinished: Boolean(view.finished),
+    }));
+
     if (getAllowed(view, 'next_hand')) {
       const next = document.createElement('button');
       next.type = 'button';
       next.className = 'btn primary';
       next.style.width = '100%';
-      next.style.marginTop = '12px';
       next.textContent = 'Deal Next Deal';
       next.onclick = () => sendAction({ action: 'next_hand' });
-      well.append(next);
+      wrap.append(next);
     }
-    centerEl.append(well);
+    centerEl.append(wrap);
   }
 
   const lastCallBySeat = new Map();

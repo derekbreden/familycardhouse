@@ -320,6 +320,18 @@ pub struct EndgameRackAdjustment {
     pub score_delta: i32,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TilesScoreEntry {
+    pub move_number: u64,
+    pub seat: SeatId,
+    pub words: Vec<String>,
+    pub points: i32,
+    pub cumulative_score: i32,
+    pub cumulative_scores: BTreeMap<SeatId, i32>,
+    #[serde(default)]
+    pub is_endgame: bool,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 enum TilesAction {
@@ -354,6 +366,8 @@ pub struct TilesEngine {
     challenge_history: Vec<LastChallengeLookup>,
     last_dictionary_check: Option<DictionaryLookupEntry>,
     endgame_adjustments: Vec<EndgameRackAdjustment>,
+    #[serde(default)]
+    score_history: Vec<TilesScoreEntry>,
     skipped_seats: HashSet<SeatId>,
     finished: bool,
     last_summary: String,
@@ -429,6 +443,7 @@ impl TilesEngine {
             challenge_history: Vec::new(),
             last_dictionary_check: None,
             endgame_adjustments: Vec::new(),
+            score_history: Vec::new(),
             skipped_seats: HashSet::new(),
             finished: false,
             last_summary: format!("Tiles ready. {first_seat} plays first across the center star."),
@@ -539,10 +554,22 @@ impl TilesEngine {
                 *score += delta;
             }
             self.endgame_adjustments.push(EndgameRackAdjustment {
-                seat,
+                seat: seat.clone(),
                 remaining_points: rem,
                 score_delta: delta,
             });
+            if delta != 0 {
+                let cum = self.scores.get(&seat).copied().unwrap_or(0);
+                self.score_history.push(TilesScoreEntry {
+                    move_number: self.move_number,
+                    seat,
+                    words: vec![if delta > 0 { "Rack bonus".into() } else { "Left on rack".into() }],
+                    points: delta,
+                    cumulative_score: cum,
+                    cumulative_scores: self.scores.clone(),
+                    is_endgame: true,
+                });
+            }
         }
 
         let best = self.scores.values().copied().max().unwrap_or(0);
@@ -654,6 +681,16 @@ impl TilesEngine {
             self.consecutive_passes = 0;
 
             let word_names: Vec<&str> = lookup_words.iter().map(|w| w.word.as_str()).collect();
+            let cum_after = self.scores.get(&seat).copied().unwrap_or(0);
+            self.score_history.push(TilesScoreEntry {
+                move_number: self.move_number,
+                seat: seat.clone(),
+                words: word_names.iter().map(|w| (*w).to_string()).collect(),
+                points: validated.total_points,
+                cumulative_score: cum_after,
+                cumulative_scores: self.scores.clone(),
+                is_endgame: false,
+            });
             let lookup = LastChallengeLookup {
                 move_number: self.move_number,
                 played_by: seat.clone(),
@@ -704,6 +741,16 @@ impl TilesEngine {
         let would_end_game = rack_empty && self.bag.is_empty();
 
         let word_names: Vec<String> = validated.words.iter().map(|w| w.word.clone()).collect();
+        let cum_after = self.scores.get(&seat).copied().unwrap_or(0);
+        self.score_history.push(TilesScoreEntry {
+            move_number: self.move_number,
+            seat: seat.clone(),
+            words: word_names.clone(),
+            points: validated.total_points,
+            cumulative_score: cum_after,
+            cumulative_scores: self.scores.clone(),
+            is_endgame: false,
+        });
         self.pending_challenge = Some(PendingChallenge {
             move_number: self.move_number,
             played_by: seat.clone(),
@@ -798,9 +845,16 @@ impl TilesEngine {
                 }
             }
 
-            // 3. Deduct the provisional score.
+            // 3. Deduct the provisional score and remove the provisional score-pad entry.
             if let Some(score) = self.scores.get_mut(&pending.played_by) {
                 *score -= pending.total_points;
+            }
+            if let Some(pos) = self
+                .score_history
+                .iter()
+                .rposition(|e| !e.is_endgame && e.move_number == pending.move_number && e.seat == pending.played_by)
+            {
+                self.score_history.remove(pos);
             }
             self.consecutive_passes = pending.previous_consecutive_passes;
 
@@ -1596,6 +1650,7 @@ impl GameEngine for TilesEngine {
             "challenge_history": self.challenge_history,
             "last_dictionary_check": self.last_dictionary_check,
             "endgame_adjustments": self.endgame_adjustments,
+            "score_history": self.score_history,
             "dictionary_word_count": dictionary_word_count(),
         });
 

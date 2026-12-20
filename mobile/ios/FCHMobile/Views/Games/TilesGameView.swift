@@ -31,6 +31,7 @@ struct TilesGameView: View {
     @State private var showPassConfirm = false
     @State private var showLookupSheet = false
     @State private var showScoreSheet = false
+    @State private var showBoardAfterFinish = false
     @State private var lookupWordInput: String = ""
 
     private var opponents: [String] {
@@ -77,7 +78,9 @@ struct TilesGameView: View {
                         .padding(.bottom, 4)
                 }
 
-                if profile.isLandscape {
+                if snapshot.finished && !showBoardAfterFinish {
+                    tilesFinishedPadView(profile: profile)
+                } else if profile.isLandscape {
                     landscapeLayout(size: geo.size, profile: profile)
                 } else {
                     portraitLayout(size: geo.size, profile: profile)
@@ -107,7 +110,7 @@ struct TilesGameView: View {
                 .preferredColorScheme(.dark)
         }
         .sheet(isPresented: $showScoreSheet) {
-            TilesScoreSheet(state: state, scores: snapshot.scores, seatID: seatID)
+            TilesScoreSheet(state: state, scores: snapshot.scores, seatID: seatID, isFinished: snapshot.finished)
                 .preferredColorScheme(.dark)
         }
         .sheet(isPresented: Binding(
@@ -698,13 +701,61 @@ struct TilesGameView: View {
         }
     }
 
+    private func tilesFinishedPadView(profile: TableLayoutProfile) -> some View {
+        let built = MultiRoundPadBuilders.tilesWordPad(state: state, scores: snapshot.scores, seatID: seatID, isFinished: true)
+        return ScrollView(showsIndicators: false) {
+            VStack(spacing: 14) {
+                Text("Tiles Match Complete")
+                    .font(.system(size: profile.isCompact ? 20 : 24, weight: .bold, design: .serif))
+                    .foregroundStyle(HousePalette.textPrimary)
+
+                PaperScorePadView(
+                    title: "Tiles Score Pad",
+                    subtitle: "Word Tally",
+                    columns: built.columns,
+                    rows: built.rows,
+                    emptyPrompt: "No words played.",
+                    compact: profile.isCompact,
+                    showSpareLines: false,
+                    marginColumnWidth: 36
+                )
+
+                Button("Inspect Final Board") {
+                    HouseHaptics.light()
+                    showBoardAfterFinish = true
+                }
+                .buttonStyle(FeltRaisedButtonStyle())
+            }
+            .frame(maxWidth: 560)
+            .padding(profile.isWide ? 22 : 14)
+        }
+    }
+
     private var dictionaryLookupSheet: some View {
-        NavigationStack {
-            ZStack {
-                FeltBackgroundView()
+        TabletopPaperSheet(onDismiss: { showLookupSheet = false }) {
+            VStack(spacing: 0) {
+                HStack {
+                    Text("TABLE DICTIONARY")
+                        .font(.system(size: 11, weight: .black, design: .serif))
+                        .tracking(1.5)
+                        .foregroundStyle(ScorePadPalette.paperTop.opacity(0.95))
+                    Spacer()
+                    Text("ENABLE1")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(ScorePadPalette.paperTop.opacity(0.80))
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(ScorePadPalette.headerBinding)
+
                 VStack(spacing: 14) {
-                    TextField("Check a word (ENABLE1)", text: $lookupWordInput)
-                        .textFieldStyle(.roundedBorder)
+                    TextField("Enter a word to check", text: $lookupWordInput)
+                        .font(.system(size: 17, weight: .semibold, design: .serif))
+                        .foregroundStyle(ScorePadPalette.inkPrimary)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 10)
+                        .background(Color.white.opacity(0.85), in: RoundedRectangle(cornerRadius: 8))
+                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(ScorePadPalette.paperEdge, lineWidth: 1))
                         .autocorrectionDisabled()
                         #if os(iOS)
                         .textInputAutocapitalization(.characters)
@@ -720,28 +771,31 @@ struct TilesGameView: View {
                     .buttonStyle(IvoryCommitButtonStyle(compact: false))
 
                     if let check = state.lastDictionaryCheck {
+                        Rectangle().fill(ScorePadPalette.horizontalRule).frame(height: 0.85)
                         HStack {
                             Text(check.word.uppercased())
-                                .font(.headline)
-                                .foregroundStyle(HousePalette.textPrimary)
+                                .font(.system(size: 19, weight: .black, design: .serif))
+                                .foregroundStyle(ScorePadPalette.inkPrimary)
                             Spacer()
-                            Text(check.valid ? "Valid" : "Not in Dictionary")
-                                .font(.subheadline.weight(.bold))
-                                .foregroundStyle(check.valid ? HousePalette.liveEmerald : HousePalette.alertCoral)
+                            Text(check.valid ? "Valid Word" : "Not Listed")
+                                .font(.system(size: 14, weight: .bold))
+                                .foregroundStyle(check.valid ? ScorePadPalette.headerBinding : ScorePadPalette.suitCrimson)
                         }
-                        .padding()
-                        .background(HousePalette.chromeBg, in: RoundedRectangle(cornerRadius: 12))
+                        .padding(.top, 2)
                     }
-                    Spacer()
                 }
-                .padding()
+                .padding(16)
             }
-            .navigationTitle("Dictionary Lookup")
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { showLookupSheet = false }
-                }
-            }
+            .background(
+                LinearGradient(
+                    colors: [ScorePadPalette.paperTop, ScorePadPalette.paperBottom],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(ScorePadPalette.paperEdge, lineWidth: 1.2))
+            .shadow(color: Color.black.opacity(0.40), radius: 14, y: 6)
         }
     }
 }
@@ -750,36 +804,22 @@ private struct TilesScoreSheet: View {
     let state: TilesSeatState
     let scores: [String: Int]
     let seatID: String
+    let isFinished: Bool
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
-            ZStack {
-                FeltBackgroundView()
-                VStack(spacing: 10) {
-                    ForEach(state.seats, id: \.self) { s in
-                        HStack {
-                            Text(s == seatID ? "\(s) (You)" : s)
-                                .font(.headline)
-                                .foregroundStyle(HousePalette.textPrimary)
-                            Spacer()
-                            Text("\(scores[s] ?? 0) pts")
-                                .font(.headline.monospacedDigit())
-                                .foregroundStyle(HousePalette.textSecondary)
-                        }
-                        .padding(14)
-                        .background(HousePalette.chromeBg, in: RoundedRectangle(cornerRadius: 12))
-                    }
-                    Spacer()
-                }
-                .padding()
-            }
-            .navigationTitle("Tiles Scores")
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
-                }
-            }
+        let built = MultiRoundPadBuilders.tilesWordPad(state: state, scores: scores, seatID: seatID, isFinished: isFinished)
+        TabletopPaperSheet(onDismiss: { dismiss() }) {
+            PaperScorePadView(
+                title: "Tiles Score Pad",
+                subtitle: "Word Tally",
+                columns: built.columns,
+                rows: built.rows,
+                emptyPrompt: "Each word and running total will appear here as you play.",
+                compact: false,
+                showSpareLines: !isFinished,
+                marginColumnWidth: 36
+            )
         }
     }
 }

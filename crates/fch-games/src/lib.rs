@@ -107,3 +107,84 @@ pub fn restore_game(kind: GameKind, snapshot: Value) -> Result<Box<dyn GameEngin
         GameKind::Bridge => bridge::restore(snapshot),
     }
 }
+
+#[cfg(test)]
+mod history_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn multi_round_score_histories_accumulate_and_survive_restore() {
+        // 1. Rolling Green Shuffle: 2 rounds accumulate in `round_history`
+        let rg_seats: Vec<SeatId> = vec!["You".into(), "Grandpa".into()];
+        let mut rg = create_game(GameKind::RollingGreen, rg_seats.clone(), None).unwrap();
+        for expected_rounds in 1..=2 {
+            rg.apply_action("You".into(), None, json!({"action": "quick_wash"})).unwrap();
+            rg.apply_action("You".into(), None, json!({"action": "start_deal"})).unwrap();
+            rg.apply_action("You".into(), None, json!({"action": "end_round"})).unwrap();
+            let v = rg.view_for(Some("You".into()));
+            assert_eq!(v.state["round_history"].as_array().unwrap().len(), expected_rounds);
+            let restored = restore_game(GameKind::RollingGreen, rg.snapshot()).unwrap();
+            assert_eq!(
+                restored.view_for(Some("You".into())).state["round_history"].as_array().unwrap().len(),
+                expected_rounds
+            );
+            if expected_rounds == 1 {
+                rg.apply_action("You".into(), None, json!({"action": "next_wash"})).unwrap();
+            }
+        }
+
+        // 2. Bridge: 2 passed-out deals accumulate in `deal_history`
+        let br_seats: Vec<SeatId> = vec!["North".into(), "East".into(), "South".into(), "West".into()];
+        let mut br = create_game(GameKind::Bridge, br_seats, None).unwrap();
+        for expected_deals in 1..=2 {
+            for _ in 0..4 {
+                let actor = br.view_for(None).active_seats[0].clone();
+                br.apply_action(actor, None, json!({"action": "pass"})).unwrap();
+            }
+            let v = br.view_for(Some("South".into()));
+            assert_eq!(v.state["deal_history"].as_array().unwrap().len(), expected_deals);
+            let restored = restore_game(GameKind::Bridge, br.snapshot()).unwrap();
+            assert_eq!(
+                restored.view_for(Some("South".into())).state["deal_history"].as_array().unwrap().len(),
+                expected_deals
+            );
+            if expected_deals == 1 {
+                br.apply_action("South".into(), None, json!({"action": "next_hand"})).unwrap();
+            }
+        }
+
+        // 3. Cribbage VerifiedAuto exposes active Show slot cards on table while keeping future slots hidden
+        let crib_seats: Vec<SeatId> = vec!["You".into(), "Grandpa".into()];
+        let mut crib = create_game(GameKind::Cribbage, crib_seats.clone(), None).unwrap();
+        for _ in 0..80 {
+            let v = crib.view_for(None);
+            if v.phase == "show" {
+                let cards = v.state["current_show"]["cards"].as_array().expect("active show cards visible");
+                assert_eq!(cards.len(), 4);
+                break;
+            }
+            let actor = v.active_seats[0].clone();
+            let pv = crib.view_for(Some(actor.clone()));
+            let act = match pv.phase.as_str() {
+                "cut_for_dealer" => json!({"action": "cut_for_dealer", "index": 10}),
+                "discard_to_crib" => {
+                    let req = pv.legal_actions["required_discards"].as_u64().unwrap() as usize;
+                    let ids: Vec<u64> = pv.state["my_hand"].as_array().unwrap().iter().take(req).map(|c| c["id"].as_u64().unwrap()).collect();
+                    json!({"action": "discard_to_crib", "card_ids": ids})
+                }
+                "cut_starter" => json!({"action": "cut_starter", "index": 12}),
+                "pegging" => {
+                    let playable = pv.legal_actions["playable_card_ids"].as_array().unwrap();
+                    if let Some(first) = playable.first() {
+                        json!({"action": "play_card", "card_id": first.as_u64().unwrap()})
+                    } else {
+                        json!({"action": "go"})
+                    }
+                }
+                _ => break,
+            };
+            crib.apply_action(actor, None, act).unwrap();
+        }
+    }
+}

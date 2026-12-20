@@ -14,6 +14,9 @@ import {
   renderPlayerDock,
   seatsClockwiseFrom,
   seatName,
+  cleanSeatLabel,
+  renderPaperScorePad,
+  openPaperPadOverlay,
   escapeHtml,
 } from './common.js';
 
@@ -198,12 +201,132 @@ export function renderPitch(root, view, ctx) {
       `<span>${escapeHtml(labeled).replace(/([♥♦])/g, '<strong style="color:#f47c86">$1</strong>')}${st.you_are_partner ? ' · You!' : ''}</span>`,
     );
   }
+  const buildPitchPad = () => {
+    const seatList = st.seats || seats.map((s) => s.id);
+    const isFixedTeams = !st.rules?.call_partner && (seatList.length === 4 || seatList.length === 6);
+    let columns = [];
+    let teamMembers = {};
+    if (isFixedTeams) {
+      const teamA = seatList.filter((_, i) => i % 2 === 0);
+      const teamB = seatList.filter((_, i) => i % 2 === 1);
+      const selfInA = teamA.includes(me);
+      const we = selfInA ? teamA : teamB;
+      const they = selfInA ? teamB : teamA;
+      columns = [
+        { id: 'we', title: 'We', subtitle: we.map((s) => cleanSeatLabel(seats, s, me)).join(' · '), isSelf: true, isWinner: Boolean(st.winner && we.includes(st.winner)) },
+        { id: 'they', title: 'They', subtitle: they.map((s) => cleanSeatLabel(seats, s, me)).join(' · '), isSelf: false, isWinner: Boolean(st.winner && they.includes(st.winner)) },
+      ];
+      teamMembers = { we, they };
+    } else {
+      columns = seatList.map((sid) => ({
+        id: sid,
+        title: cleanSeatLabel(seats, sid, me),
+        isSelf: sid === me,
+        isWinner: st.winner === sid,
+      }));
+      for (const sid of seatList) teamMembers[sid] = [sid];
+    }
+
+    const history = (st.ledger_history && st.ledger_history.length)
+      ? st.ledger_history
+      : (st.last_ledger ? [st.last_ledger] : []);
+    const lastIdx = history.length - 1;
+    const rows = history.map((ledger, idx) => {
+      const isLatest = idx === lastIdx;
+      const sym = SUIT_SYMBOLS[ledger.trump] || '';
+      const isRed = ledger.trump === 'hearts' || ledger.trump === 'diamonds';
+      const bidTag = `${sym}${ledger.bid_moon ? 'M' : ledger.bid_amount}${ledger.bid_made ? '' : '✕'}`;
+      const cells = {};
+      for (const col of columns) {
+        const rep = teamMembers[col.id]?.[0];
+        if (!rep) continue;
+        cells[col.id] = {
+          cumulative: ledger.cumulative_scores?.[rep] ?? scores[rep] ?? 0,
+          delta: ledger.score_deltas?.[rep] ?? 0,
+          isCrossedOff: !isLatest,
+          isWinnerScore: isLatest && col.isWinner,
+        };
+      }
+      return {
+        marginLabel: String(ledger.hand_number ?? (idx + 1)),
+        marginNote: bidTag,
+        marginNoteIsRed: isRed,
+        cells,
+      };
+    });
+
+    const modeLabel = st.rules?.points_mode === 'thirteen' ? '13-Point' : (st.rules?.points_mode === 'ten' ? '10-Point' : '3-Point');
+    return renderPaperScorePad({
+      title: 'Pitch Score Pad',
+      subtitle: modeLabel,
+      targetLabel: `to ${st.rules?.target_score ?? 52}`,
+      columns,
+      rows,
+      showSpareLines: !st.winner,
+    });
+  };
+
+  const buildPitchTallySlip = (ledger) => {
+    if (!ledger) return null;
+    const slip = document.createElement('div');
+    slip.className = 'pitch-tally-slip';
+    const sym = SUIT_SYMBOLS[ledger.trump] || '';
+    const isRedTrump = ledger.trump === 'hearts' || ledger.trump === 'diamonds';
+    const awards = ledger.awards || [];
+    const biddingAwards = awards.filter((a) => a.team === 'bidding' || (!a.team && (a.won_by === ledger.high_bidder || a.won_by === ledger.partner)));
+    const defendingAwards = awards.filter((a) => !(a.team === 'bidding' || (!a.team && (a.won_by === ledger.high_bidder || a.won_by === ledger.partner))));
+
+    const renderChips = (list) => {
+      if (!list.length) return '<span style="font-style:italic;font-size:11px;color:#70675c">None</span>';
+      return list.map((a) => {
+        const p = a.card ? cardParts(a.card) : null;
+        const lbl = p ? (p.isJoker ? (p.isHighJoker ? 'Hi★' : 'Lo☆') : `${p.label}${p.suit}`) : a.label;
+        const red = p?.red;
+        const pts = a.points > 1 ? `<small>(${a.points})</small>` : '';
+        return `<span data-card="${Number(a.card?.id)}" class="pitch-point-chip${red ? ' red' : ''}">${escapeHtml(lbl)}${pts}</span>`;
+      }).join('');
+    };
+
+    slip.innerHTML = `
+      <div class="pitch-tally-head">
+        <h4 class="${ledger.bid_made ? '' : 'set'}">${ledger.bid_made ? 'Bid Made' : 'Set'}</h4>
+        <span style="font:600 12px/1.2 system-ui,sans-serif;color:#70675c">
+          <strong style="color:${isRedTrump ? '#b22428' : '#1f1a16'}">${sym}</strong>
+          ${ledger.bid_moon ? 'Moon' : `Bid ${ledger.bid_amount}`} · ${escapeHtml(cleanSeatLabel(seats, ledger.high_bidder, me))}
+        </span>
+      </div>
+      <div class="pitch-tally-cols">
+        <div class="pitch-tally-col">
+          <div class="pitch-tally-col-head"><span>Bidding Side</span><strong>${ledger.bidding_team_points}</strong></div>
+          <div class="pitch-tally-chips">${renderChips(biddingAwards)}</div>
+        </div>
+        <div class="pitch-tally-col">
+          <div class="pitch-tally-col-head"><span>Defending</span><strong>${ledger.defending_team_points}</strong></div>
+          <div class="pitch-tally-chips">${renderChips(defendingAwards)}</div>
+        </div>
+      </div>
+    `;
+    if (scoring) tricks.linkAwards(slip);
+    return slip;
+  };
+
+  const bar = document.createElement('div');
+  bar.className = 'fch-context-bar';
   if (ctxParts.length) {
-    const bar = document.createElement('div');
-    bar.className = 'fch-context-bar';
-    bar.innerHTML = ctxParts.join('<span class="muted">·</span>');
-    root.append(bar);
+    const meta = document.createElement('span');
+    meta.style.display = 'inline-flex';
+    meta.style.alignItems = 'center';
+    meta.style.gap = '6px';
+    meta.innerHTML = ctxParts.join('<span class="muted">·</span>');
+    bar.append(meta);
   }
+  const scoreBtn = document.createElement('button');
+  scoreBtn.type = 'button';
+  scoreBtn.className = 'pill';
+  scoreBtn.textContent = `Score ${scores[me] ?? 0}`;
+  scoreBtn.onclick = () => openPaperPadOverlay([buildPitchPad(), buildPitchTallySlip(st.last_ledger)]);
+  bar.append(scoreBtn);
+  root.append(bar);
 
   // Center Felt Stage
   const centerEl = document.createElement('div');
@@ -521,56 +644,26 @@ export function renderPitch(root, view, ctx) {
     }
   } else if (scoring) {
     const ledger = st.last_ledger;
-    const well = document.createElement('div');
-    well.className = 'fch-panel bid-well';
-    if (ledger) {
-      well.innerHTML = `
-        <div class="bid-well-head">
-          <h3>${ledger.bid_made ? 'Bid Made' : 'Set'}</h3>
-          <span class="fch-callout brass">${SUIT_SYMBOLS[ledger.trump] || ''} ${ledger.bid_moon ? 'Moon' : `Bid ${ledger.bid_amount}`} · ${escapeHtml(seatName(seats, ledger.high_bidder))}</span>
-        </div>
-        <div class="muted" style="margin-bottom:8px">Bidding side ${ledger.bidding_team_points} · Defending ${ledger.defending_team_points}</div>
-      `;
-      const tbl = document.createElement('table');
-      tbl.className = 'ledger-table';
-      tbl.innerHTML = '<thead><tr><th>Seat</th><th class="num">Hand</th><th class="num">Total</th></tr></thead><tbody></tbody>';
-      const tbody = tbl.querySelector('tbody');
-      for (const sid of st.seats || seats.map((s) => s.id)) {
-        const delta = ledger.score_deltas?.[sid] ?? 0;
-        const tot = ledger.cumulative_scores?.[sid] ?? scores[sid] ?? 0;
-        const tr = document.createElement('tr');
-        if (sid === me) tr.className = 'is-me';
-        tr.innerHTML = `
-          <td>${escapeHtml(seatName(seats, sid))}</td>
-          <td class="num ${delta >= 0 ? 'pos' : 'neg'}">${delta >= 0 ? `+${delta}` : delta}</td>
-          <td class="num">${tot}</td>
-        `;
-        tbody.append(tr);
-      }
-      const receipt = document.createElement('div');
-      receipt.className = 'pt-receipt';
-      for (const a of ledger.awards || []) {
-        if (!a.card || !a.won_by) continue;
-        const p = cardParts(a.card);
-        const chip = trickNode('span', 'pitch-point-chip' + (p.red ? ' red' : ''), p.label + p.suit);
-        chip.dataset.card = a.card.id;
-        if (a.points > 1) chip.append(trickNode('small', '', '+' + a.points));
-        receipt.append(chip);
-      }
-      tricks.linkAwards(receipt);
-      well.append(tbl, receipt);
-    }
+    const grid = document.createElement('div');
+    grid.className = 'paper-summary-grid';
+    grid.append(buildPitchPad());
+
+    const side = document.createElement('div');
+    side.className = 'paper-summary-side';
+    const tally = buildPitchTallySlip(ledger);
+    if (tally) side.append(tally);
+
     if (getAllowedAction(view, 'next_hand')) {
       const next = document.createElement('button');
       next.type = 'button';
       next.className = 'btn primary';
       next.style.width = '100%';
-      next.style.marginTop = '12px';
       next.textContent = ctx.nextHandLabel || 'Deal Next Hand';
       next.onclick = () => sendAction({ action: 'next_hand' });
-      well.append(next);
+      side.append(next);
     }
-    centerEl.append(well);
+    if (side.childNodes.length) grid.append(side);
+    centerEl.append(grid);
   }
 
   const phaseTurnLabel = {

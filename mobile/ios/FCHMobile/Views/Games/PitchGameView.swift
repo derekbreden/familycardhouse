@@ -189,7 +189,7 @@ struct PitchGameView: View {
         }
         .sheet(isPresented: $showLastTrickSheet) {
             if let last = state.lastTrick {
-                PitchLastTrickSheet(trick: last, prefs: prefs)
+                PitchLastTrickSheet(trick: last, seats: state.seats, seatID: seatID, prefs: prefs)
                     .preferredColorScheme(.dark)
             }
         }
@@ -1397,89 +1397,82 @@ struct PitchGameView: View {
     }
 
     private func summaryPhase(size: CGSize, profile: TableLayoutProfile) -> some View {
-        ScrollView(showsIndicators: false) {
-            VStack(spacing: 14) {
-                if let ledger = state.lastLedger {
-                    VStack(alignment: .leading, spacing: 10) {
-                        HStack {
-                            Text(ledger.bidMade ? "Bid Made" : "Set")
-                                .font(.system(size: 24, weight: .bold, design: .serif))
-                                .foregroundStyle(HousePalette.textPrimary)
-                            Spacer()
-                            SeatCalloutChip(
-                                callout: .brass("\(ledger.trump.symbol) \(ledger.bidMoon ? "Moon" : "Bid \(ledger.bidAmount)") · \(ledger.highBidder)"),
-                                compact: false
-                            )
-                        }
+        let built = PitchScorePadBuilder.rows(for: state, seatID: seatID)
+        let isSideBySide = profile.isLandscape && size.width >= 760
 
-                        Text("Bidding side \(ledger.biddingTeamPoints) · Defending side \(ledger.defendingTeamPoints)")
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(HousePalette.textSecondary)
-
-                        Divider().overlay(HousePalette.hairline)
-
-                        ForEach(Array(ledger.awards.enumerated()), id: \.offset) { _, award in
-                            HStack(spacing: 8) {
-                                Text(award.label)
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(HousePalette.textPrimary)
-                                if let card = award.card {
-                                    Text(card.shortLabel)
-                                        .font(.caption.weight(.bold))
-                                        .foregroundStyle(HousePalette.textSecondary)
-                                }
-                                Spacer()
-                                if let wonBy = award.wonBy {
-                                    Text(wonBy)
-                                        .font(.caption)
-                                        .foregroundStyle(HousePalette.textSecondary)
-                                }
-                                Text("+\(award.points)")
-                                    .font(.subheadline.weight(.bold).monospacedDigit())
-                                    .foregroundStyle(HousePalette.liveEmerald)
-                            }
-                        }
-
-                        Divider().overlay(HousePalette.hairline)
-
-                        ForEach(state.seats, id: \.self) { s in
-                            let total = ledger.cumulativeScores[s] ?? (snapshot.scores[s] ?? 0)
-                            let delta = ledger.scoreDeltas[s] ?? 0
-                            HStack {
-                                Text(s == seatID ? "\(s) (You)" : s)
-                                    .font(.subheadline.weight(s == seatID ? .bold : .medium))
-                                    .foregroundStyle(HousePalette.textPrimary)
-                                Spacer()
-                                if delta != 0 {
-                                    Text(delta > 0 ? "+\(delta)" : "\(delta)")
-                                        .font(.caption.weight(.bold).monospacedDigit())
-                                        .foregroundStyle(delta > 0 ? HousePalette.liveEmerald : HousePalette.alertCoral)
-                                }
-                                Text("\(total)")
-                                    .font(.subheadline.weight(.bold).monospacedDigit())
-                                    .foregroundStyle(HousePalette.textPrimary)
-                                    .frame(width: 44, alignment: .trailing)
-                            }
-                        }
-                    }
-                    .padding(18)
-                    .background(HousePalette.chromeBg, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(HousePalette.chromeHairline, lineWidth: 1))
+        return ScrollView(showsIndicators: false) {
+            VStack(spacing: profile.isCompact ? 12 : 16) {
+                if let winner = state.winner {
+                    let winnerName = TableSeatFormatting.displayName(winner, selfSeatID: seatID)
+                    Text(winner == seatID ? "You Win the Game!" : "\(winnerName) Wins the Game")
+                        .font(.system(size: profile.isCompact ? 22 : 26, weight: .bold, design: .serif))
+                        .foregroundStyle(HousePalette.textPrimary)
+                        .padding(.top, 2)
                 }
 
-                if state.legal.canNextHand {
-                    Button {
-                        HouseHaptics.medium()
-                        onAction(["action": "next_hand"])
-                    } label: {
-                        Text("Deal Next Hand")
-                            .frame(maxWidth: .infinity)
+                if isSideBySide {
+                    HStack(alignment: .top, spacing: 18) {
+                        PaperScorePadView(
+                            title: "Pitch Score Pad",
+                            subtitle: state.rules.pointsMode == "thirteen" ? "13-Point" : (state.rules.pointsMode == "ten" ? "10-Point" : "3-Point"),
+                            columns: built.columns,
+                            rows: built.rows,
+                            targetLabel: "to \(state.rules.targetScore)",
+                            compact: false,
+                            showSpareLines: state.winner == nil
+                        )
+                        .frame(maxWidth: 560)
+
+                        VStack(spacing: 12) {
+                            if let ledger = state.lastLedger {
+                                PitchHandTallySlipView(ledger: ledger, seatID: seatID, compact: false)
+                            }
+                            if state.legal.canNextHand {
+                                Button {
+                                    HouseHaptics.medium()
+                                    onAction(["action": "next_hand"])
+                                } label: {
+                                    Text("Deal Next Hand")
+                                        .frame(maxWidth: .infinity)
+                                }
+                                .buttonStyle(IvoryCommitButtonStyle(compact: false))
+                            }
+                        }
+                        .frame(width: 320)
                     }
-                    .buttonStyle(IvoryCommitButtonStyle(compact: false))
+                    .frame(maxWidth: 920)
+                } else {
+                    VStack(spacing: 14) {
+                        PaperScorePadView(
+                            title: "Pitch Score Pad",
+                            subtitle: state.rules.pointsMode == "thirteen" ? "13-Point" : (state.rules.pointsMode == "ten" ? "10-Point" : "3-Point"),
+                            columns: built.columns,
+                            rows: built.rows,
+                            targetLabel: "to \(state.rules.targetScore)",
+                            compact: profile.isCompact,
+                            showSpareLines: state.winner == nil
+                        )
+
+                        if let ledger = state.lastLedger {
+                            PitchHandTallySlipView(ledger: ledger, seatID: seatID, compact: profile.isCompact)
+                        }
+
+                        if state.legal.canNextHand {
+                            Button {
+                                HouseHaptics.medium()
+                                onAction(["action": "next_hand"])
+                            } label: {
+                                Text("Deal Next Hand")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(IvoryCommitButtonStyle(compact: false))
+                        }
+                    }
+                    .frame(maxWidth: 560)
                 }
             }
-            .frame(maxWidth: 520)
-            .padding(profile.isWide ? 24 : 14)
+            .frame(maxWidth: .infinity)
+            .padding(profile.isWide ? 22 : 12)
         }
     }
 
@@ -1558,7 +1551,7 @@ struct PitchGameView: View {
     }
 }
 
-// MARK: - Supporting Pitch Sheets
+// MARK: - Supporting Pitch Sheets (Real Paper Score Pad & Tabletop Last Trick Flip-Over)
 
 private struct PitchScoreboardSheet: View {
     let state: PitchSeatState
@@ -1567,35 +1560,21 @@ private struct PitchScoreboardSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
-            ZStack {
-                FeltBackgroundView()
-                ScrollView {
-                    VStack(spacing: 12) {
-                        ForEach(state.seats, id: \.self) { s in
-                            HStack {
-                                if state.dealer == s {
-                                    DealerPuckView(size: 18)
-                                }
-                                Text(s == seatID ? "\(s) (You)" : s)
-                                    .font(.headline)
-                                    .foregroundStyle(HousePalette.textPrimary)
-                                Spacer()
-                                Text("\(scores[s] ?? 0) / \(state.rules.targetScore)")
-                                    .font(.headline.monospacedDigit())
-                                    .foregroundStyle(HousePalette.textSecondary)
-                            }
-                            .padding(14)
-                            .background(HousePalette.chromeBg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        }
-                    }
-                    .padding()
-                }
-            }
-            .navigationTitle("Pitch Scores")
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
+        let built = PitchScorePadBuilder.rows(for: state, seatID: seatID)
+        TabletopPaperSheet(onDismiss: { dismiss() }) {
+            VStack(spacing: 14) {
+                PaperScorePadView(
+                    title: "Pitch Score Pad",
+                    subtitle: state.rules.pointsMode == "thirteen" ? "13-Point" : (state.rules.pointsMode == "ten" ? "10-Point" : "3-Point"),
+                    columns: built.columns,
+                    rows: built.rows,
+                    targetLabel: "to \(state.rules.targetScore)",
+                    compact: false,
+                    showSpareLines: state.winner == nil
+                )
+
+                if let ledger = state.lastLedger {
+                    PitchHandTallySlipView(ledger: ledger, seatID: seatID, compact: false)
                 }
             }
         }
@@ -1604,43 +1583,69 @@ private struct PitchScoreboardSheet: View {
 
 private struct PitchLastTrickSheet: View {
     let trick: PitchCompletedTrickWire
+    let seats: [String]
+    let seatID: String
     let prefs: PersonalPrefs
     @Environment(\.dismiss) private var dismiss
 
+    private func orderedSeatsFromSelf() -> [String] {
+        guard let idx = seats.firstIndex(of: seatID) else { return seats }
+        return Array(seats[idx...]) + Array(seats[..<idx])
+    }
+
     var body: some View {
-        NavigationStack {
-            ZStack {
-                FeltBackgroundView()
-                VStack(spacing: 16) {
-                    Text("Trick \(trick.number) · Won by \(trick.winner)")
-                        .font(.headline)
+        let ring = orderedSeatsFromSelf()
+        let winnerName = TableSeatFormatting.displayName(trick.winner, selfSeatID: seatID)
+
+        TabletopPaperSheet(closeTitle: "Back to Hand", onDismiss: { dismiss() }) {
+            VStack(spacing: 18) {
+                VStack(spacing: 4) {
+                    Text("Last Trick · #\(trick.number)")
+                        .font(.system(size: 20, weight: .bold, design: .serif))
                         .foregroundStyle(HousePalette.textPrimary)
-                    HStack(spacing: 10) {
-                        ForEach(trick.plays) { play in
-                            VStack(spacing: 4) {
-                                PlayingCardView(
-                                    card: play.card.toPitchCard(),
-                                    prefs: prefs,
-                                    size: .table,
-                                    isWinnerHighlighted: play.seat == trick.winner,
-                                    explicitWidth: 66
-                                )
-                                Text(play.seat)
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(HousePalette.textSecondary)
-                            }
+                    Text("Won by \(winnerName)")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(HousePalette.textSecondary)
+                }
+
+                // Spatial tabletop trick flip-over laid directly on the felt in seat geometry
+                ZStack {
+                    Circle()
+                        .fill(HousePalette.well.opacity(0.42))
+                        .overlay(Circle().strokeBorder(HousePalette.hairlineStrong, lineWidth: 1.2))
+                        .frame(width: 280, height: 280)
+
+                    ForEach(Array(trick.plays.enumerated()), id: \.element.id) { idx, play in
+                        let seatPos = ring.firstIndex(of: play.seat) ?? idx
+                        let total = max(1, ring.count)
+                        // Seat 0 (You) at bottom (90°), moving clockwise around the felt
+                        let angle = Double.pi / 2.0 + (Double(seatPos) / Double(total)) * Double.pi * 2.0
+                        let radius: CGFloat = 92
+                        let x = cos(angle) * radius
+                        let y = sin(angle) * radius
+                        let isWin = play.seat == trick.winner
+
+                        VStack(spacing: 4) {
+                            PlayingCardView(
+                                card: play.card.toPitchCard(),
+                                prefs: prefs,
+                                size: .table,
+                                isWinnerHighlighted: isWin,
+                                explicitWidth: 64
+                            )
+                            Text(TableSeatFormatting.displayName(play.seat, selfSeatID: seatID))
+                                .font(.caption2.weight(isWin ? .bold : .semibold))
+                                .foregroundStyle(isWin ? HousePalette.parchmentChip : HousePalette.textSecondary)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(HousePalette.well.opacity(0.75), in: Capsule())
                         }
+                        .offset(x: x, y: y)
                     }
-                    Spacer()
                 }
-                .padding()
+                .frame(height: 320)
             }
-            .navigationTitle("Last Trick")
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
-                }
-            }
+            .padding(.top, 10)
         }
     }
 }

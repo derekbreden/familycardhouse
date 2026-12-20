@@ -298,6 +298,8 @@ pub struct NertsEngine {
     players: Vec<PlayerBoard>,
     foundations: Vec<FoundationPile>,
     last_round_summary: Option<NertsRoundSummary>,
+    #[serde(default)]
+    round_history: Vec<NertsRoundSummary>,
     winners: Vec<SeatId>,
     last_event: String,
 }
@@ -330,6 +332,7 @@ impl NertsEngine {
             players: Vec::new(),
             foundations: Vec::new(),
             last_round_summary: None,
+            round_history: Vec::new(),
             winners: Vec::new(),
             last_event: "Round 1 dealt — play simultaneously!".to_string(),
         };
@@ -743,12 +746,14 @@ impl NertsEngine {
         };
 
         self.winners = winners.clone();
-        self.last_round_summary = Some(NertsRoundSummary {
+        let summary = NertsRoundSummary {
             round: self.round,
             caller_seat: caller_seat.clone(),
             seat_scores,
             winners: winners.clone(),
-        });
+        };
+        self.round_history.push(summary.clone());
+        self.last_round_summary = Some(summary);
         self.phase = NertsPhase::RoundSummary;
 
         if self.match_finished {
@@ -1092,6 +1097,7 @@ impl GameEngine for NertsEngine {
                 "foundations": foundations_view,
                 "players": players_view,
                 "last_round_summary": self.last_round_summary,
+                "round_history": self.round_history,
                 "winners": self.winners,
                 "last_event": self.last_event,
             }),

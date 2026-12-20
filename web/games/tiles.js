@@ -1,4 +1,4 @@
-import { renderSeatPod, seatName, escapeHtml } from './common.js';
+import { renderSeatPod, seatName, cleanSeatLabel, renderPaperScorePad, openPaperPadOverlay, escapeHtml } from './common.js';
 
 let rackOrderIds = [];
 let selectedTileId = null;
@@ -59,13 +59,69 @@ export function renderTiles(root, view, ctx) {
   boardHead.style.marginBottom = '8px';
   boardHead.innerHTML = `<span class="muted" style="font-weight:700">Bag: ${st.bag_count ?? 0} tiles · Move ${st.move_number ?? 0}</span>`;
 
+  const buildTilesPad = () => {
+    const maxScore = Math.max(...orderedIds.map((sid) => view.scores?.[sid] ?? 0), 0);
+    const winnerSet = new Set(view.finished ? orderedIds.filter((sid) => (view.scores?.[sid] ?? 0) === maxScore) : []);
+    const columns = orderedIds.map((sid) => ({
+      id: sid,
+      title: cleanSeatLabel(seats, sid, me),
+      isSelf: sid === me,
+      isWinner: winnerSet.has(sid),
+    }));
+    const perSeat = new Map(orderedIds.map((sid) => [sid, []]));
+    for (const entry of st.score_history || []) {
+      if (!perSeat.has(entry.seat)) perSeat.set(entry.seat, []);
+      perSeat.get(entry.seat).push(entry);
+    }
+    const maxTurns = Math.max(...orderedIds.map((sid) => perSeat.get(sid)?.length || 0), 0);
+    const rows = [];
+    for (let t = 0; t < maxTurns; t++) {
+      const cells = {};
+      let allEnd = true;
+      for (const sid of orderedIds) {
+        const list = perSeat.get(sid) || [];
+        if (t >= list.length) continue;
+        const entry = list[t];
+        if (!entry.is_endgame) allEnd = false;
+        const isLatest = t === list.length - 1;
+        cells[sid] = {
+          cumulative: entry.cumulative_score,
+          delta: entry.points,
+          note: (entry.words && entry.words[0]) || '',
+          isCrossedOff: !isLatest,
+          isWinnerScore: Boolean(view.finished && isLatest && winnerSet.has(sid)),
+        };
+      }
+      rows.push({
+        marginLabel: allEnd && Object.keys(cells).length ? 'End' : String(t + 1),
+        cells,
+      });
+    }
+    return renderPaperScorePad({
+      title: 'Tiles Score Pad',
+      subtitle: 'Word Tally',
+      columns,
+      rows,
+      emptyPrompt: 'Each word and running total will appear here as you play.',
+      showSpareLines: !view.finished,
+    });
+  };
+
+  const headBtns = document.createElement('div');
+  headBtns.className = 'fch-row';
+  const padBtn = document.createElement('button');
+  padBtn.type = 'button';
+  padBtn.className = 'pill';
+  padBtn.textContent = 'Score Pad';
+  padBtn.onclick = () => openPaperPadOverlay(buildTilesPad());
   const zoomBtn = document.createElement('button');
   zoomBtn.type = 'button';
   zoomBtn.className = 'pill';
   zoomBtn.setAttribute('aria-pressed', String(zoomed));
   zoomBtn.textContent = zoomed ? 'Reset Zoom' : 'Zoom In';
   zoomBtn.onclick = () => { zoomed = !zoomed; rerender(); };
-  boardHead.append(zoomBtn);
+  headBtns.append(padBtn, zoomBtn);
+  boardHead.append(headBtns);
   boardWrap.append(boardHead);
 
   const boardEl = document.createElement('div');
@@ -333,6 +389,10 @@ export function renderTiles(root, view, ctx) {
       dictPanel.append(res);
     }
     sidebar.append(dictPanel);
+  }
+
+  if (view.finished) {
+    sidebar.append(buildTilesPad());
   }
 
   layout.append(sidebar);

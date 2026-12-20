@@ -88,7 +88,7 @@ struct CribbageGameView: View {
             claimedPoints = 0
         }
         .sheet(isPresented: $showScoreSheet) {
-            CribbagePegHistorySheet(state: state)
+            CribbagePegHistorySheet(state: state, seatID: seatID)
                 .preferredColorScheme(.dark)
         }
     }
@@ -423,33 +423,35 @@ struct CribbageGameView: View {
     }
 
     private func showCountingStage(profile: TableLayoutProfile) -> some View {
-        VStack(spacing: 10) {
+        let cardW: CGFloat = profile.isCompact ? 56 : 74
+        return VStack(spacing: profile.isCompact ? 10 : 14) {
             if let show = state.currentShow {
-                let title = "\(show.owner == seatID ? "Your" : "\(show.owner)'s") \(show.isCrib ? "Crib" : "Hand")"
+                let title = TableSeatFormatting.possessive(show.owner, selfSeatID: seatID, noun: show.isCrib ? "Crib" : "Hand")
                 Text(title)
                     .font(.system(size: profile.isCompact ? 16 : 19, weight: .bold, design: .serif))
                     .foregroundStyle(HousePalette.textPrimary)
 
-                if let cards = show.cards {
-                    let ordered = CardHandOrdering.orderCribbageHand(cards)
-                    HStack(spacing: profile.isCompact ? 6 : 10) {
-                        ForEach(ordered) { item in
-                            PlayingCardView(
-                                card: item.card.toPitchCard(),
-                                prefs: prefs,
-                                size: .table,
-                                explicitWidth: profile.isCompact ? 56 : 72
-                            )
+                // Lay the 4 active show cards + Starter directly on the green baize (like a real Cribbage table!)
+                HStack(alignment: .center, spacing: profile.isCompact ? 6 : 10) {
+                    if let cards = show.cards, !cards.isEmpty {
+                        let ordered = CardHandOrdering.orderCribbageHand(cards)
+                        HStack(spacing: profile.isCompact ? 5 : 8) {
+                            ForEach(ordered) { item in
+                                PlayingCardView(
+                                    card: item.card.toPitchCard(),
+                                    prefs: prefs,
+                                    size: .table,
+                                    explicitWidth: cardW
+                                )
+                            }
                         }
-                        if let starter = state.starter {
-                            Divider().frame(height: 54).overlay(HousePalette.hairlineStrong)
-                            PlayingCardView(
-                                card: starter.toPitchCard(),
-                                prefs: prefs,
-                                size: .table,
-                                explicitWidth: profile.isCompact ? 56 : 72
-                            )
-                        }
+                    }
+                    if state.starter != nil {
+                        Rectangle()
+                            .fill(HousePalette.hairlineStrong)
+                            .frame(width: 1, height: cardW * 1.1)
+                            .padding(.horizontal, 2)
+                        stockDeckWithStarter(profile: profile)
                     }
                 }
 
@@ -497,10 +499,22 @@ struct CribbageGameView: View {
                 }
                 .buttonStyle(IvoryCommitButtonStyle(compact: profile.isCompact))
             }
+
+            if !state.scoredShows.isEmpty {
+                HStack(spacing: 10) {
+                    ForEach(Array(state.scoredShows.enumerated()), id: \.offset) { _, scored in
+                        let lbl = TableSeatFormatting.possessive(scored.owner, selfSeatID: seatID, noun: scored.isCrib ? "Crib" : "Hand")
+                        Text("\(lbl): \(scored.awardedPoints)")
+                            .font(.caption.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(ScorePadPalette.inkPrimary)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(ScorePadPalette.paperTop.opacity(0.92), in: Capsule())
+                    }
+                }
+            }
         }
-        .padding(profile.isCompact ? 12 : 16)
-        .background(HousePalette.chromeBg, in: RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(HousePalette.chromeHairline, lineWidth: 1))
+        .padding(.horizontal, 12)
     }
 
     private func toggleCribDiscard(_ card: WireCard) {
@@ -519,26 +533,77 @@ struct CribbageGameView: View {
             VStack(spacing: 14) {
                 WalnutCribbageBoardView(tracks: state.tracks, targetScore: state.rules.targetScore, compact: profile.isCompact)
 
-                ForEach(Array(state.scoredShows.enumerated()), id: \.offset) { _, scored in
-                    VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text("\(scored.owner)'s \(scored.isCrib ? "Crib" : "Hand")")
-                                .font(.headline)
-                                .foregroundStyle(HousePalette.textPrimary)
-                            Spacer()
-                            Text("+\(scored.awardedPoints)")
-                                .font(.headline.monospacedDigit())
-                                .foregroundStyle(HousePalette.liveEmerald)
-                        }
-                        if !scored.score.breakdown.isEmpty {
-                            Text(scored.score.breakdown.joined(separator: " · "))
-                                .font(.caption)
-                                .foregroundStyle(HousePalette.textSecondary)
+                // Warm-cream tabletop Cribbage counting slip (actual cards + human-readable breakdown!)
+                VStack(spacing: 0) {
+                    HStack {
+                        Text("HAND \(state.handNumber) SHOW")
+                            .font(.system(size: 11, weight: .black, design: .serif))
+                            .tracking(1.4)
+                            .foregroundStyle(ScorePadPalette.paperTop.opacity(0.95))
+                        Spacer()
+                        if let starter = state.starter {
+                            Text("Cut \(starter.shortLabel)")
+                                .font(.system(size: 11.5, weight: .bold))
+                                .foregroundStyle(ScorePadPalette.paperTop.opacity(0.88))
                         }
                     }
-                    .padding(14)
-                    .background(HousePalette.chromeBg, in: RoundedRectangle(cornerRadius: 12))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(ScorePadPalette.headerBinding)
+
+                    ForEach(Array(state.scoredShows.enumerated()), id: \.offset) { idx, scored in
+                        if idx > 0 {
+                            Rectangle().fill(ScorePadPalette.horizontalRule).frame(height: 0.85)
+                        }
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack(alignment: .firstTextBaseline) {
+                                Text(TableSeatFormatting.possessive(scored.owner, selfSeatID: seatID, noun: scored.isCrib ? "Crib" : "Hand"))
+                                    .font(.system(size: 16, weight: .bold, design: .serif))
+                                    .foregroundStyle(ScorePadPalette.inkPrimary)
+                                Spacer()
+                                Text("\(scored.awardedPoints)")
+                                    .font(.system(size: 21, weight: .black, design: .rounded).monospacedDigit())
+                                    .foregroundStyle(ScorePadPalette.inkPrimary)
+                            }
+
+                            HStack(spacing: 5) {
+                                ForEach(CardHandOrdering.orderCribbageHand(scored.cards)) { item in
+                                    PlayingCardView(
+                                        card: item.card.toPitchCard(),
+                                        prefs: prefs,
+                                        size: .table,
+                                        explicitWidth: profile.isCompact ? 42 : 48
+                                    )
+                                }
+                                Rectangle()
+                                    .fill(ScorePadPalette.verticalRule)
+                                    .frame(width: 1, height: 42)
+                                    .padding(.horizontal, 3)
+                                PlayingCardView(
+                                    card: scored.starter.toPitchCard(),
+                                    prefs: prefs,
+                                    size: .table,
+                                    explicitWidth: profile.isCompact ? 42 : 48
+                                )
+                            }
+
+                            Text(scored.score.breakdown.isEmpty ? "Nineteen (0 points)" : scored.score.breakdown.joined(separator: " · "))
+                                .font(.system(size: 12, weight: .medium, design: .serif))
+                                .foregroundStyle(ScorePadPalette.inkMuted)
+                        }
+                        .padding(14)
+                    }
                 }
+                .background(
+                    LinearGradient(
+                        colors: [ScorePadPalette.paperTop, ScorePadPalette.paperBottom],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(ScorePadPalette.paperEdge, lineWidth: 1.2))
+                .shadow(color: Color.black.opacity(0.38), radius: 12, y: 5)
 
                 if state.legal.canNextHand {
                     Button {
@@ -551,8 +616,8 @@ struct CribbageGameView: View {
                     .buttonStyle(IvoryCommitButtonStyle(compact: false))
                 }
             }
-            .frame(maxWidth: 520)
-            .padding(profile.isWide ? 24 : 14)
+            .frame(maxWidth: 560)
+            .padding(profile.isWide ? 22 : 14)
         }
     }
 }
@@ -743,39 +808,25 @@ struct WalnutCribbageBoardView: View {
 
 private struct CribbagePegHistorySheet: View {
     let state: CribbageSeatState
+    let seatID: String
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
-            ZStack {
-                FeltBackgroundView()
-                ScrollView {
-                    VStack(spacing: 8) {
-                        ForEach(Array(state.recentPegEvents.reversed().enumerated()), id: \.offset) { _, ev in
-                            HStack {
-                                Text(ev.seat)
-                                    .font(.subheadline.weight(.bold))
-                                    .foregroundStyle(HousePalette.textPrimary)
-                                Text(ev.reason)
-                                    .font(.caption)
-                                    .foregroundStyle(HousePalette.textSecondary)
-                                Spacer()
-                                Text("+\(ev.points) (\(ev.toScore))")
-                                    .font(.subheadline.weight(.bold).monospacedDigit())
-                                    .foregroundStyle(HousePalette.liveEmerald)
-                            }
-                            .padding(12)
-                            .background(HousePalette.chromeBg, in: RoundedRectangle(cornerRadius: 10))
-                        }
-                    }
-                    .padding()
-                }
-            }
-            .navigationTitle("Peg Log")
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
-                }
+        let built = MultiRoundPadBuilders.cribbagePegPad(state: state, seatID: seatID)
+        TabletopPaperSheet(onDismiss: { dismiss() }) {
+            VStack(spacing: 14) {
+                WalnutCribbageBoardView(tracks: state.tracks, targetScore: state.rules.targetScore, compact: false)
+                PaperScorePadView(
+                    title: "Cribbage Peg Tally",
+                    subtitle: "Hand \(state.handNumber)",
+                    columns: built.columns,
+                    rows: built.rows,
+                    targetLabel: "to \(state.rules.targetScore)",
+                    emptyPrompt: "Pegging and Show points will be recorded here.",
+                    compact: false,
+                    showSpareLines: state.winnerTeam == nil,
+                    marginColumnWidth: 34
+                )
             }
         }
     }

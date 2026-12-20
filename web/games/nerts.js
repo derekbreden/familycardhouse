@@ -3,6 +3,9 @@ import {
   renderSeatPod,
   seatsClockwiseFrom,
   seatName,
+  cleanSeatLabel,
+  renderPaperScorePad,
+  openPaperPadOverlay,
   escapeHtml,
 } from './common.js';
 
@@ -58,22 +61,61 @@ export function renderNerts(root, view, ctx) {
     root.append(topRow);
   }
 
+  const buildNertsPad = () => {
+    const winnerSet = new Set(st.winners || []);
+    const columns = players.map((p) => ({
+      id: p.seat_id,
+      title: cleanSeatLabel(seats, p.seat_id, me),
+      isSelf: p.seat_id === me,
+      isWinner: winnerSet.has(p.seat_id),
+    }));
+    const history = (st.round_history && st.round_history.length)
+      ? st.round_history
+      : (st.last_round_summary ? [st.last_round_summary] : []);
+    const lastIdx = history.length - 1;
+    const rows = history.map((r, idx) => {
+      const isLatest = idx === lastIdx;
+      const cells = {};
+      for (const s of r.seat_scores || []) {
+        cells[s.seat_id] = {
+          cumulative: s.cumulative_score,
+          delta: s.round_delta,
+          note: s.seat_id === r.caller_seat ? '★ Nerts' : '',
+          isCrossedOff: !isLatest,
+          isWinnerScore: isLatest && winnerSet.has(s.seat_id),
+        };
+      }
+      return { marginLabel: String(r.round ?? (idx + 1)), cells };
+    });
+    return renderPaperScorePad({
+      title: 'Nerts Score Pad',
+      subtitle: `Round ${st.round || 1}`,
+      targetLabel: `to ${st.rules?.target_score ?? 100}`,
+      columns,
+      rows,
+      emptyPrompt: 'Scores will be tallied here when someone calls Nerts.',
+      showSpareLines: !view.finished,
+    });
+  };
+
   if (view.phase === 'round_summary' || view.finished) {
-    const well = document.createElement('div');
-    well.className = 'fch-panel bid-well';
-    well.style.margin = '12px auto';
-    well.innerHTML = `<h3>${view.finished ? 'Match Complete' : `Round ${st.round || 1} Complete`}</h3>`;
+    const wrap = document.createElement('div');
+    wrap.style.width = 'min(560px, 100%)';
+    wrap.style.margin = '12px auto';
+    wrap.style.display = 'grid';
+    wrap.style.gap = '12px';
+    wrap.style.justifyItems = 'center';
+    wrap.append(buildNertsPad());
     if (!view.finished) {
       const next = document.createElement('button');
       next.type = 'button';
       next.className = 'btn primary';
       next.style.width = '100%';
-      next.style.marginTop = '12px';
       next.textContent = 'Deal Next Round';
       next.onclick = () => { selectedSource = null; sendAction({ action: 'next_round' }); };
-      well.append(next);
+      wrap.append(next);
     }
-    root.append(well);
+    root.append(wrap);
     return;
   }
 
@@ -106,6 +148,12 @@ export function renderNerts(root, view, ctx) {
       headRight.append(callBtn);
     }
   }
+  const padBtn = document.createElement('button');
+  padBtn.type = 'button';
+  padBtn.className = 'pill';
+  padBtn.textContent = 'Score Pad';
+  padBtn.onclick = () => openPaperPadOverlay(buildNertsPad());
+  headRight.append(padBtn);
   head.append(headRight);
   aceTray.append(head);
 

@@ -551,8 +551,8 @@ impl CribbageEngine {
             to_score: new,
             reason: reason_str,
         });
-        if self.recent_peg_events.len() > 24 {
-            let drain = self.recent_peg_events.len() - 24;
+        if self.recent_peg_events.len() > 64 {
+            let drain = self.recent_peg_events.len() - 64;
             self.recent_peg_events.drain(0..drain);
         }
 
@@ -1848,15 +1848,11 @@ impl GameEngine for CribbageEngine {
             .map(|(i, s)| (s.clone(), self.hands[i].len()))
             .collect();
 
-        // Only reveal current Show slot cards publicly in `count_aloud` (so opponents can count!)
-        // and reveal already-scored hands/crib via `scored_shows`. Never leak uncounted hands or crib!
+        // Reveal the active Show slot's cards on the table as each hand/crib is counted,
+        // while keeping future uncounted hands and the crib hidden until their turn!
         let current_show_view = if self.phase == Phase::Show {
             let slot = &self.show_queue[self.show_cursor];
-            let cards = if self.rules.scoring_mode == ScoringMode::CountAloud {
-                Some(self.cards_for_slot(slot))
-            } else {
-                None
-            };
+            let cards = Some(self.cards_for_slot(slot));
             Some(json!({
                 "owner": self.seats[slot.owner_index],
                 "is_crib": slot.is_crib,

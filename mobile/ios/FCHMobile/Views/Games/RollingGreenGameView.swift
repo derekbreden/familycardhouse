@@ -527,29 +527,26 @@ struct RollingGreenGameView: View {
     }
 
     private func summaryPhase(profile: TableLayoutProfile) -> some View {
-        ScrollView(showsIndicators: false) {
+        let built = MultiRoundPadBuilders.rollingGreenPad(state: state, seatID: seatID, isFinished: snapshot.finished)
+        return ScrollView(showsIndicators: false) {
             VStack(spacing: 14) {
                 if let summary = state.lastRoundSummary {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("Round \(summary.round) Complete")
-                            .font(.system(size: 22, weight: .bold, design: .serif))
-                            .foregroundStyle(HousePalette.textPrimary)
-                        ForEach(state.players) { p in
-                            HStack {
-                                Text(p.seatID == seatID ? "\(p.seatID) (You)" : p.seatID)
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(HousePalette.textPrimary)
-                                Spacer()
-                                Text("\(summary.cumulativeScores[p.seatID] ?? p.score) pts")
-                                    .font(.subheadline.weight(.bold).monospacedDigit())
-                                    .foregroundStyle(HousePalette.textSecondary)
-                            }
-                        }
-                    }
-                    .padding(18)
-                    .background(HousePalette.chromeBg, in: RoundedRectangle(cornerRadius: 16))
-                    .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(HousePalette.chromeHairline, lineWidth: 1))
+                    Text(snapshot.finished ? "Rolling Green Complete" : "Round \(summary.round) Complete")
+                        .font(.system(size: profile.isCompact ? 20 : 24, weight: .bold, design: .serif))
+                        .foregroundStyle(HousePalette.textPrimary)
                 }
+
+                PaperScorePadView(
+                    title: "Rolling Green Score Pad",
+                    subtitle: "Round \(state.round)",
+                    columns: built.columns,
+                    rows: built.rows,
+                    targetLabel: state.rules.targetScore.map { "to \($0)" },
+                    emptyPrompt: "Scores will be tallied here after Round 1.",
+                    compact: profile.isCompact,
+                    showSpareLines: !snapshot.finished,
+                    marginColumnWidth: 34
+                )
 
                 if state.legal.nextWash {
                     Button {
@@ -562,8 +559,8 @@ struct RollingGreenGameView: View {
                     .buttonStyle(IvoryCommitButtonStyle(compact: false))
                 }
             }
-            .frame(maxWidth: 480)
-            .padding(20)
+            .frame(maxWidth: 560)
+            .padding(profile.isWide ? 22 : 14)
         }
     }
 }
@@ -574,33 +571,19 @@ private struct RollingGreenScoreSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
-            ZStack {
-                FeltBackgroundView()
-                VStack(spacing: 10) {
-                    ForEach(state.players) { p in
-                        HStack {
-                            Text(p.seatID == seatID ? "\(p.seatID) (You)" : p.seatID)
-                                .font(.headline)
-                                .foregroundStyle(HousePalette.textPrimary)
-                            Spacer()
-                            Text("\(p.score) pts")
-                                .font(.headline.monospacedDigit())
-                                .foregroundStyle(HousePalette.textSecondary)
-                        }
-                        .padding(14)
-                        .background(HousePalette.chromeBg, in: RoundedRectangle(cornerRadius: 12))
-                    }
-                    Spacer()
-                }
-                .padding()
-            }
-            .navigationTitle("Rolling Green Scores")
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
-                }
-            }
+        let built = MultiRoundPadBuilders.rollingGreenPad(state: state, seatID: seatID, isFinished: false)
+        TabletopPaperSheet(onDismiss: { dismiss() }) {
+            PaperScorePadView(
+                title: "Rolling Green Score Pad",
+                subtitle: "Round \(state.round)",
+                columns: built.columns,
+                rows: built.rows,
+                targetLabel: state.rules.targetScore.map { "to \($0)" },
+                emptyPrompt: "Scores will be tallied here after Round 1.",
+                compact: false,
+                showSpareLines: true,
+                marginColumnWidth: 34
+            )
         }
     }
 }

@@ -369,6 +369,8 @@ struct BridgeCheckpoint {
     rubber: RubberTrack,
     scores: BTreeMap<String, i32>,
     last_breakdown: Option<ScoreBreakdown>,
+    #[serde(default)]
+    deal_history: Vec<ScoreBreakdown>,
     finished: bool,
     chatter: Vec<String>,
 }
@@ -399,6 +401,8 @@ pub struct BridgeEngine {
     rubber: RubberTrack,
     scores: BTreeMap<String, i32>,
     last_breakdown: Option<ScoreBreakdown>,
+    #[serde(default)]
+    deal_history: Vec<ScoreBreakdown>,
     finished: bool,
     chatter: Vec<String>,
     pending_claim: Option<ClaimProposal>,
@@ -696,6 +700,7 @@ impl BridgeEngine {
             rubber: RubberTrack::default(),
             scores,
             last_breakdown: None,
+            deal_history: Vec::new(),
             finished: false,
             chatter: Vec::new(),
             pending_claim: None,
@@ -818,6 +823,7 @@ impl BridgeEngine {
             rubber: self.rubber.clone(),
             scores: self.scores.clone(),
             last_breakdown: self.last_breakdown.clone(),
+            deal_history: self.deal_history.clone(),
             finished: self.finished,
             chatter: self.chatter.clone(),
         }
@@ -854,6 +860,7 @@ impl BridgeEngine {
         self.rubber = cp.rubber;
         self.scores = cp.scores;
         self.last_breakdown = cp.last_breakdown;
+        self.deal_history = cp.deal_history;
         self.finished = cp.finished;
         self.chatter = cp.chatter;
     }
@@ -1086,6 +1093,7 @@ impl BridgeEngine {
                 awarded_to.as_str()
             )
         });
+        self.deal_history.push(breakdown.clone());
         self.last_breakdown = Some(breakdown);
         self.pending_claim = None;
         self.phase = BridgePhase::HandSummary;
@@ -1506,6 +1514,7 @@ impl GameEngine for BridgeEngine {
                         ew_delta: 0,
                         cumulative_scores: self.scores.clone(),
                     };
+                    self.deal_history.push(breakdown.clone());
                     self.last_breakdown = Some(breakdown);
                     self.phase = BridgePhase::HandSummary;
                     self.push_chatter("All four players passed — deal passed out.");
@@ -1872,6 +1881,7 @@ impl GameEngine for BridgeEngine {
             },
             "rubber": self.rubber,
             "last_breakdown": self.last_breakdown,
+            "deal_history": self.deal_history,
             "pending_claim": self.pending_claim,
             "pending_undo": self.pending_undo,
             "can_undo": self.rules.allow_undo_agreement && !self.undo_stack.is_empty() && !self.finished,

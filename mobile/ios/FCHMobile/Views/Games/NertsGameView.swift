@@ -544,33 +544,27 @@ struct NertsGameView: View {
     }
 
     private func summaryPhase(profile: TableLayoutProfile) -> some View {
-        ScrollView(showsIndicators: false) {
+        let built = MultiRoundPadBuilders.nertsPad(state: state, seatID: seatID)
+        return ScrollView(showsIndicators: false) {
             VStack(spacing: 14) {
                 if let summary = state.lastRoundSummary {
-                    VStack(alignment: .leading, spacing: 10) {
-                        Text("Round \(summary.round) · \(summary.callerSeat) called Nerts!")
-                            .font(.system(size: 20, weight: .bold, design: .serif))
-                            .foregroundStyle(HousePalette.textPrimary)
-                        ForEach(summary.seatScores, id: \.seatID) { row in
-                            HStack {
-                                Text(row.seatID == seatID ? "\(row.seatID) (You)" : row.seatID)
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(HousePalette.textPrimary)
-                                Spacer()
-                                Text("+\(row.foundationCards) / -\(row.remainingNerts * 2)")
-                                    .font(.caption.monospacedDigit())
-                                    .foregroundStyle(HousePalette.textSecondary)
-                                Text("\(row.cumulativeScore)")
-                                    .font(.subheadline.weight(.bold).monospacedDigit())
-                                    .foregroundStyle(HousePalette.textPrimary)
-                                    .frame(width: 44, alignment: .trailing)
-                            }
-                        }
-                    }
-                    .padding(18)
-                    .background(HousePalette.chromeBg, in: RoundedRectangle(cornerRadius: 16))
-                    .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(HousePalette.chromeHairline, lineWidth: 1))
+                    let caller = TableSeatFormatting.displayName(summary.callerSeat, selfSeatID: seatID)
+                    Text(snapshot.finished ? "Nerts Match Complete" : "\(caller) Called Nerts!")
+                        .font(.system(size: profile.isCompact ? 20 : 24, weight: .bold, design: .serif))
+                        .foregroundStyle(HousePalette.textPrimary)
                 }
+
+                PaperScorePadView(
+                    title: "Nerts Score Pad",
+                    subtitle: "Round \(state.round)",
+                    columns: built.columns,
+                    rows: built.rows,
+                    targetLabel: "to \(state.rules.targetScore)",
+                    emptyPrompt: "Scores will be tallied here when someone calls Nerts.",
+                    compact: profile.isCompact,
+                    showSpareLines: !snapshot.finished,
+                    marginColumnWidth: 34
+                )
 
                 if state.legal.canNextRound {
                     Button {
@@ -583,8 +577,8 @@ struct NertsGameView: View {
                     .buttonStyle(IvoryCommitButtonStyle(compact: false))
                 }
             }
-            .frame(maxWidth: 480)
-            .padding(20)
+            .frame(maxWidth: 560)
+            .padding(profile.isWide ? 22 : 14)
         }
     }
 }
@@ -595,33 +589,19 @@ private struct NertsScoreSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
-            ZStack {
-                FeltBackgroundView()
-                VStack(spacing: 10) {
-                    ForEach(state.players) { p in
-                        HStack {
-                            Text(p.seatID == seatID ? "\(p.seatID) (You)" : p.seatID)
-                                .font(.headline)
-                                .foregroundStyle(HousePalette.textPrimary)
-                            Spacer()
-                            Text("\(p.score) / \(state.rules.targetScore)")
-                                .font(.headline.monospacedDigit())
-                                .foregroundStyle(HousePalette.textSecondary)
-                        }
-                        .padding(14)
-                        .background(HousePalette.chromeBg, in: RoundedRectangle(cornerRadius: 12))
-                    }
-                    Spacer()
-                }
-                .padding()
-            }
-            .navigationTitle("Nerts Scores")
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
-                }
-            }
+        let built = MultiRoundPadBuilders.nertsPad(state: state, seatID: seatID)
+        TabletopPaperSheet(onDismiss: { dismiss() }) {
+            PaperScorePadView(
+                title: "Nerts Score Pad",
+                subtitle: "Round \(state.round)",
+                columns: built.columns,
+                rows: built.rows,
+                targetLabel: "to \(state.rules.targetScore)",
+                emptyPrompt: "Scores will be tallied here after Round 1.",
+                compact: false,
+                showSpareLines: state.winners.isEmpty,
+                marginColumnWidth: 34
+            )
         }
     }
 }

@@ -125,8 +125,8 @@ struct BridgeGameView: View {
     }
 
     private var mySideScoreText: String {
-        let ns = snapshot.scores[state.compassSeats["N"] ?? "North"] ?? 0
-        let ew = snapshot.scores[state.compassSeats["E"] ?? "East"] ?? 0
+        let ns = snapshot.scores["NS"] ?? (state.rubber.nsBelowTotal + state.rubber.nsAboveTotal)
+        let ew = snapshot.scores["EW"] ?? (state.rubber.ewBelowTotal + state.rubber.ewAboveTotal)
         return "Score NS \(ns) · EW \(ew)"
     }
 
@@ -175,11 +175,11 @@ struct BridgeGameView: View {
             selectedLevel = max(1, minLegalLevel)
         }
         .sheet(isPresented: $showScoreSheet) {
-            BridgeScoreSheet(state: state, scores: snapshot.scores)
+            BridgeScoreSheet(state: state, scores: snapshot.scores, seatID: seatID, isFinished: snapshot.finished)
                 .preferredColorScheme(.dark)
         }
         .sheet(isPresented: $showAuctionSheet) {
-            BridgeAuctionHistorySheet(history: state.auction.history)
+            BridgeAuctionHistorySheet(history: state.auction.history, compassSeats: state.compassSeats, seatID: seatID)
                 .preferredColorScheme(.dark)
         }
     }
@@ -705,23 +705,28 @@ struct BridgeGameView: View {
         ScrollView(showsIndicators: false) {
             VStack(spacing: 14) {
                 if let breakdown = state.lastBreakdown {
-                    VStack(alignment: .leading, spacing: 10) {
-                        let headline = breakdown.passedOut
-                            ? "Passed Out"
-                            : "\(breakdown.contract?.label ?? "Contract") · \(breakdown.made ? "Made" : "Down \(breakdown.undertricks)")"
+                    let headline = breakdown.passedOut
+                        ? "Deal \(breakdown.dealNumber) · Passed Out"
+                        : "Deal \(breakdown.dealNumber) · \(breakdown.contract?.label ?? "Contract") \(breakdown.made ? "Made" : "Down \(breakdown.undertricks)")"
+                    VStack(spacing: 3) {
                         Text(headline)
-                            .font(.system(size: 20, weight: .bold, design: .serif))
+                            .font(.system(size: profile.isCompact ? 19 : 22, weight: .bold, design: .serif))
                             .foregroundStyle(HousePalette.textPrimary)
-
-                        Text("NS \(breakdown.nsDelta >= 0 ? "+\(breakdown.nsDelta)" : "\(breakdown.nsDelta)") · EW \(breakdown.ewDelta >= 0 ? "+\(breakdown.ewDelta)" : "\(breakdown.ewDelta)")")
-                            .font(.subheadline.weight(.semibold).monospacedDigit())
-                            .foregroundStyle(HousePalette.textSecondary)
+                        if !breakdown.passedOut {
+                            Text("Declarer won \(breakdown.declarerTricks) of 13 tricks")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(HousePalette.textSecondary)
+                        }
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(18)
-                    .background(HousePalette.chromeBg, in: RoundedRectangle(cornerRadius: 16))
-                    .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(HousePalette.chromeHairline, lineWidth: 1))
                 }
+
+                BridgePaperTPadView(
+                    state: state,
+                    scores: snapshot.scores,
+                    seatID: seatID,
+                    isFinished: snapshot.finished,
+                    compact: profile.isCompact
+                )
 
                 if state.legal.canNextHand {
                     Button {
@@ -735,7 +740,7 @@ struct BridgeGameView: View {
                 }
             }
             .frame(maxWidth: 500)
-            .padding(20)
+            .padding(profile.isWide ? 22 : 14)
         }
     }
 }
@@ -743,82 +748,37 @@ struct BridgeGameView: View {
 private struct BridgeScoreSheet: View {
     let state: BridgeSeatState
     let scores: [String: Int]
+    let seatID: String
+    let isFinished: Bool
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
-            ZStack {
-                FeltBackgroundView()
-                VStack(spacing: 14) {
-                    HStack {
-                        Text("North / South")
-                            .font(.headline)
-                            .foregroundStyle(HousePalette.textPrimary)
-                        Spacer()
-                        Text("\(scores[state.compassSeats["N"] ?? "North"] ?? 0)")
-                            .font(.title3.weight(.bold).monospacedDigit())
-                            .foregroundStyle(HousePalette.textPrimary)
-                    }
-                    .padding()
-                    .background(HousePalette.chromeBg, in: RoundedRectangle(cornerRadius: 12))
-
-                    HStack {
-                        Text("East / West")
-                            .font(.headline)
-                            .foregroundStyle(HousePalette.textPrimary)
-                        Spacer()
-                        Text("\(scores[state.compassSeats["E"] ?? "East"] ?? 0)")
-                            .font(.title3.weight(.bold).monospacedDigit())
-                            .foregroundStyle(HousePalette.textPrimary)
-                    }
-                    .padding()
-                    .background(HousePalette.chromeBg, in: RoundedRectangle(cornerRadius: 12))
-                    Spacer()
-                }
-                .padding()
-            }
-            .navigationTitle("Bridge Score")
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
-                }
-            }
+        TabletopPaperSheet(onDismiss: { dismiss() }) {
+            BridgePaperTPadView(
+                state: state,
+                scores: scores,
+                seatID: seatID,
+                isFinished: isFinished,
+                compact: false
+            )
         }
     }
 }
 
 private struct BridgeAuctionHistorySheet: View {
     let history: [BridgeAuctionRecordWire]
+    let compassSeats: [String: String]
+    let seatID: String
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
-            ZStack {
-                FeltBackgroundView()
-                ScrollView {
-                    VStack(spacing: 8) {
-                        ForEach(Array(history.enumerated()), id: \.offset) { _, entry in
-                            HStack {
-                                Text("\(entry.seat) (\(entry.compass))")
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(HousePalette.textPrimary)
-                                Spacer()
-                                SeatCalloutChip(callout: entry.call == .pass ? .subtle("Pass") : .brass(entry.call.label))
-                            }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 9)
-                            .background(HousePalette.chromeBg, in: RoundedRectangle(cornerRadius: 10))
-                        }
-                    }
-                    .padding()
-                }
-            }
-            .navigationTitle("Auction History")
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
-                }
-            }
+        TabletopPaperSheet(onDismiss: { dismiss() }) {
+            BridgeCompassAuctionPadView(
+                history: history,
+                compassSeats: compassSeats,
+                seatID: seatID,
+                compact: false
+            )
         }
     }
 }

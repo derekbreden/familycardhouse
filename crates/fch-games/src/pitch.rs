@@ -342,6 +342,8 @@ struct PitchCheckpoint {
     completed_tricks: Vec<CompletedTrick>,
     scores: BTreeMap<SeatId, i32>,
     last_ledger: Option<HandLedger>,
+    #[serde(default)]
+    ledger_history: Vec<HandLedger>,
     finished: bool,
     winner: Option<SeatId>,
     chatter: Vec<String>,
@@ -376,6 +378,8 @@ pub struct PitchEngine {
     completed_tricks: Vec<CompletedTrick>,
     scores: BTreeMap<SeatId, i32>,
     last_ledger: Option<HandLedger>,
+    #[serde(default)]
+    ledger_history: Vec<HandLedger>,
     finished: bool,
     winner: Option<SeatId>,
     chatter: Vec<String>,
@@ -648,6 +652,7 @@ impl PitchEngine {
             completed_tricks: Vec::new(),
             scores,
             last_ledger: None,
+            ledger_history: Vec::new(),
             finished: false,
             winner: None,
             chatter: Vec::new(),
@@ -750,6 +755,7 @@ impl PitchEngine {
             completed_tricks: self.completed_tricks.clone(),
             scores: self.scores.clone(),
             last_ledger: self.last_ledger.clone(),
+            ledger_history: self.ledger_history.clone(),
             finished: self.finished,
             winner: self.winner.clone(),
             chatter: self.chatter.clone(),
@@ -790,6 +796,7 @@ impl PitchEngine {
         self.completed_tricks = cp.completed_tricks;
         self.scores = cp.scores;
         self.last_ledger = cp.last_ledger;
+        self.ledger_history = cp.ledger_history;
         self.finished = cp.finished;
         self.winner = cp.winner;
         self.chatter = cp.chatter;
@@ -2291,6 +2298,7 @@ impl GameEngine for PitchEngine {
             "completed_tricks": self.completed_tricks,
             "tricks_won": tricks_won,
             "last_ledger": self.last_ledger,
+            "ledger_history": self.ledger_history,
             "winner": self.winner,
             "pending_rewind": self.pending_rewind,
             "can_rewind": self.rules.allow_rewind && !self.rewind_stack.is_empty() && !self.finished,
@@ -2338,6 +2346,7 @@ impl PitchEngine {
             )
         };
         self.push_chatter(summary_line);
+        self.ledger_history.push(ledger.clone());
         self.last_ledger = Some(ledger);
         self.phase = PitchPhase::HandSummary;
         self.turn_idx = self.dealer_idx;

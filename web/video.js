@@ -183,7 +183,8 @@ export class VideoHangout {
     }
 
     this.joined = true;
-    this.ensureTile(this.mySeatId || 'self', `${this.myName} (You)`, this.localStream, true);
+    const selfLabel = (this.myName || '').trim().toLowerCase() === 'you' ? 'You' : `${this.myName} (You)`;
+    this.ensureTile(this.mySeatId || 'self', selfLabel, this.localStream, true);
     await this.populateAudioOutputs();
     this.sendMediaState({
       audio_enabled: this.audioEnabled,

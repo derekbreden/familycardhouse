@@ -237,6 +237,8 @@ pub struct RollingGreenEngine {
     center_cards: Vec<CenterPlayCard>,
     discard_pile: Vec<Card>,
     last_round_summary: Option<RoundScoreSummary>,
+    #[serde(default)]
+    round_history: Vec<RoundScoreSummary>,
     last_event: String,
 }
 
@@ -285,6 +287,7 @@ impl RollingGreenEngine {
             center_cards: Vec::new(),
             discard_pile: Vec::new(),
             last_round_summary: None,
+            round_history: Vec::new(),
             last_event: format!(
                 "Round 1 wash ready — {} face-down cards in the green circle.",
                 rules.total_cards()
@@ -836,13 +839,15 @@ impl RollingGreenEngine {
             }
         }
 
-        self.last_round_summary = Some(RoundScoreSummary {
+        let summary = RoundScoreSummary {
             round: self.round,
             ended_by: ended_by.clone(),
             went_out_seat: went_out_seat.clone(),
             round_scores,
             cumulative_scores: self.scores.clone(),
-        });
+        };
+        self.round_history.push(summary.clone());
+        self.last_round_summary = Some(summary);
         self.phase = RollingGreenPhase::RoundSummary;
 
         if let Some(out_seat) = went_out_seat {
@@ -1180,6 +1185,7 @@ impl GameEngine for RollingGreenEngine {
             "discard_count": self.discard_pile.len(),
             "discard_top": self.discard_pile.last().copied(),
             "last_round_summary": self.last_round_summary,
+            "round_history": self.round_history,
             "last_event": self.last_event,
         });
 

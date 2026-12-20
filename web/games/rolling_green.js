@@ -5,6 +5,9 @@ import {
   renderParlorTable,
   renderPlayerDock,
   seatName,
+  cleanSeatLabel,
+  renderPaperScorePad,
+  openPaperPadOverlay,
   escapeHtml,
 } from './common.js';
 
@@ -43,6 +46,43 @@ export function renderRollingGreen(root, view, ctx) {
   const playerMap = new Map(players.map((p) => [p.seat_id, p]));
   root.replaceChildren();
 
+  const buildRGPad = () => {
+    const maxScore = Math.max(...players.map((p) => p.score ?? 0), 0);
+    const winnerSet = new Set(view.finished ? players.filter((p) => (p.score ?? 0) === maxScore).map((p) => p.seat_id) : []);
+    const columns = players.map((p) => ({
+      id: p.seat_id,
+      title: cleanSeatLabel(seats, p.seat_id, me),
+      isSelf: p.seat_id === me,
+      isWinner: winnerSet.has(p.seat_id),
+    }));
+    const history = (st.round_history && st.round_history.length)
+      ? st.round_history
+      : (st.last_round_summary ? [st.last_round_summary] : []);
+    const lastIdx = history.length - 1;
+    const rows = history.map((r, idx) => {
+      const isLatest = idx === lastIdx;
+      const cells = {};
+      for (const p of players) {
+        cells[p.seat_id] = {
+          cumulative: r.cumulative_scores?.[p.seat_id] ?? p.score ?? 0,
+          delta: r.round_scores?.[p.seat_id] ?? 0,
+          note: r.went_out_seat === p.seat_id ? 'Out' : '',
+          isCrossedOff: !isLatest,
+          isWinnerScore: isLatest && winnerSet.has(p.seat_id),
+        };
+      }
+      return { marginLabel: String(r.round ?? (idx + 1)), cells };
+    });
+    return renderPaperScorePad({
+      title: 'Rolling Green Score Pad',
+      subtitle: `Round ${st.round || 1}`,
+      targetLabel: st.rules?.target_score ? `to ${st.rules.target_score}` : '',
+      columns,
+      rows,
+      showSpareLines: !view.finished,
+    });
+  };
+
   const ctxBar = document.createElement('div');
   ctxBar.className = 'fch-context-bar';
   ctxBar.innerHTML = `
@@ -51,6 +91,12 @@ export function renderRollingGreen(root, view, ctx) {
     <span>${circle.length} cards in circle</span>
     ${st.discard_count ? `<span class="muted">·</span><span>Discard ${st.discard_count}</span>` : ''}
   `;
+  const padBtn = document.createElement('button');
+  padBtn.type = 'button';
+  padBtn.className = 'pill';
+  padBtn.textContent = 'Score Pad';
+  padBtn.onclick = () => openPaperPadOverlay(buildRGPad());
+  ctxBar.append(padBtn);
   root.append(ctxBar);
 
   const centerEl = document.createElement('div');
@@ -253,20 +299,55 @@ export function renderRollingGreen(root, view, ctx) {
     }
     if (actRow.childNodes.length) centerEl.append(actRow);
   } else {
-    const well = document.createElement('div');
-    well.className = 'fch-panel bid-well';
-    well.innerHTML = `<h3>Round ${st.round || 1} Complete</h3>`;
+    const maxScore = Math.max(...players.map((p) => p.score ?? 0), 0);
+    const winnerSet = new Set(view.finished ? players.filter((p) => (p.score ?? 0) === maxScore).map((p) => p.seat_id) : []);
+    const columns = players.map((p) => ({
+      id: p.seat_id,
+      title: cleanSeatLabel(seats, p.seat_id, me),
+      isSelf: p.seat_id === me,
+      isWinner: winnerSet.has(p.seat_id),
+    }));
+    const history = (st.round_history && st.round_history.length)
+      ? st.round_history
+      : (st.last_round_summary ? [st.last_round_summary] : []);
+    const lastIdx = history.length - 1;
+    const rows = history.map((r, idx) => {
+      const isLatest = idx === lastIdx;
+      const cells = {};
+      for (const p of players) {
+        cells[p.seat_id] = {
+          cumulative: r.cumulative_scores?.[p.seat_id] ?? p.score ?? 0,
+          delta: r.round_scores?.[p.seat_id] ?? 0,
+          note: r.went_out_seat === p.seat_id ? 'Out' : '',
+          isCrossedOff: !isLatest,
+          isWinnerScore: isLatest && winnerSet.has(p.seat_id),
+        };
+      }
+      return { marginLabel: String(r.round ?? (idx + 1)), cells };
+    });
+
+    const wrap = document.createElement('div');
+    wrap.style.width = 'min(560px, 100%)';
+    wrap.style.display = 'grid';
+    wrap.style.gap = '12px';
+    wrap.append(renderPaperScorePad({
+      title: 'Rolling Green Score Pad',
+      subtitle: `Round ${st.round || 1}`,
+      targetLabel: st.rules?.target_score ? `to ${st.rules.target_score}` : '',
+      columns,
+      rows,
+      showSpareLines: !view.finished,
+    }));
     if (legal.next_wash) {
       const next = document.createElement('button');
       next.type = 'button';
       next.className = 'btn primary';
       next.style.width = '100%';
-      next.style.marginTop = '12px';
       next.textContent = 'Wash Next Round';
       next.onclick = () => sendAction({ action: 'next_wash' });
-      well.append(next);
+      wrap.append(next);
     }
-    centerEl.append(well);
+    centerEl.append(wrap);
   }
 
   const table = renderParlorTable({
