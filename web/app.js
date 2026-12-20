@@ -1,3 +1,4 @@
+import { createProgressiveRulesController } from './rules-ui.js';
 import { VideoHangout } from './video.js';
 import { renderSeatPod } from './games/common.js';
 import { renderPitch } from './games/pitch.js';
@@ -16,39 +17,7 @@ const RENDERERS = {
   bridge: renderBridge,
 };
 
-const RULE_SCHEMAS = {
-  pitch: [
-    { key: 'points_mode', label: 'Pitch ruleset', type: 'select', options: [['thirteen', '13-point (54 cards)'], ['ten', '10-point'], ['three', '3-point']] },
-    { key: 'target_score', label: 'Play to score', type: 'number', min: 11, max: 100 },
-    { key: 'call_partner', label: 'Call your partner (5-handed)', type: 'checkbox' },
-    { key: 'trump_only', label: 'Trump only (discard off-suits, no wrong trump)', type: 'checkbox' },
-    { key: 'first_joker_high', label: 'First joker played is high (equal jokers)', type: 'checkbox' },
-    { key: 'low_to_captor', label: 'Low goes to captor (off = two takes itself)', type: 'checkbox' },
-    { key: 'must_bid_to_win', label: 'Must bid and make it to win', type: 'checkbox' },
-    { key: 'auto_discard', label: 'Auto-discard when no choice to make', type: 'checkbox' },
-    { key: 'enable_cut_ritual', label: 'Offer the cut before each deal', type: 'checkbox' },
-  ],
-  tiles: [
-    { key: 'auto_challenge_all_words', label: 'Look up every submitted word for both players', type: 'checkbox' },
-    { key: 'free_challenges', label: 'Free challenges (wrong word loses turn)', type: 'checkbox' },
-    { key: 'extra_high_value_tiles', label: 'Extra Q, Z & X tiles in the bag', type: 'select', options: [[0, 'Standard bag'], [1, '+1 extra Q, Z, X'], [2, '+2 extra Q, Z, X']] },
-  ],
-  nerts: [
-    { key: 'nerts_pile_size', label: 'Nerts pile size', type: 'select', options: [[13, '13 cards (classic)'], [10, '10 cards (faster)']] },
-    { key: 'target_score', label: 'Match target score', type: 'number', min: 25, max: 250 },
-  ],
-  rolling_green: [
-    { key: 'deck_count', label: 'Decks in the green circle', type: 'select', options: [[4, '4 decks (216 cards)'], [5, '5 decks'], [6, '6 decks']] },
-    { key: 'hand_size', label: 'Cards per hand', type: 'number', min: 4, max: 13 },
-  ],
-  cribbage: [
-    { key: 'target_score', label: 'Track length', type: 'select', options: [[121, '121 holes (full)'], [61, '61 holes (short)']] },
-    { key: 'scoring_mode', label: 'Hand counting', type: 'select', options: [['verified_auto', 'Automatic with breakdown'], ['count_aloud', 'Count aloud (with Muggins)']] },
-  ],
-  bridge: [
-    { key: 'scoring_mode', label: 'Scoring', type: 'select', options: [['chicago', 'Chicago (4-deal)'], ['rubber', 'Rubber Bridge']] },
-  ],
-};
+let rulesController = null;
 
 const PREFS_KEY = 'fch_personal_prefs_v1';
 const TOKEN_KEY = 'fch_seat_token_v1';
@@ -552,65 +521,17 @@ function selectGameCard(kind) {
   const meta = state.catalog[idx];
   const saved = state.house?.saved_rules?.[kind] || {};
   const isHost = Boolean(state.house?.is_admin);
+  const seatedCount = Math.max(0, (state.house?.seats || []).length);
 
   el('rules-panel').classList.remove('hidden');
-  el('rules-game-title').textContent = `${meta?.name || kind} · House rules`;
-  el('btn-save-rules').classList.toggle('hidden', !isHost);
-  el('btn-start-game').disabled = !isHost;
-  el('btn-start-game').textContent = isHost ? `Deal ${meta?.name || kind}` : 'Waiting for host to deal';
-
-  const fields = el('rules-fields');
-  fields.replaceChildren();
-  for (const spec of RULE_SCHEMAS[kind] || []) {
-    const label = document.createElement('label');
-    if (spec.type === 'checkbox') {
-      label.className = 'check-field';
-      const input = document.createElement('input');
-      input.type = 'checkbox';
-      input.dataset.ruleKey = spec.key;
-      input.checked = saved[spec.key] ?? true;
-      input.disabled = !isHost;
-      label.append(input, document.createTextNode(spec.label));
-    } else if (spec.type === 'select') {
-      label.textContent = spec.label;
-      const sel = document.createElement('select');
-      sel.dataset.ruleKey = spec.key;
-      sel.disabled = !isHost;
-      for (const [val, text] of spec.options) {
-        const opt = document.createElement('option');
-        opt.value = String(val);
-        opt.textContent = text;
-        if (String(saved[spec.key]) === String(val)) opt.selected = true;
-        sel.append(opt);
-      }
-      label.append(sel);
-    } else {
-      label.textContent = spec.label;
-      const input = document.createElement('input');
-      input.type = 'number';
-      input.dataset.ruleKey = spec.key;
-      input.disabled = !isHost;
-      if (spec.min !== undefined) input.min = spec.min;
-      if (spec.max !== undefined) input.max = spec.max;
-      input.value = saved[spec.key] ?? spec.min ?? 52;
-      label.append(input);
-    }
-    fields.append(label);
-  }
-}
-
-function readRulesForm() {
-  const rules = { ...(state.house?.saved_rules?.[state.selectedGame] || {}) };
-  for (const input of el('rules-fields').querySelectorAll('[data-rule-key]')) {
-    const key = input.dataset.ruleKey;
-    if (input.type === 'checkbox') rules[key] = input.checked;
-    else if (input.type === 'number') rules[key] = Number(input.value);
-    else {
-      const n = Number(input.value);
-      rules[key] = Number.isNaN(n) || input.value === '' ? input.value : n;
-    }
-  }
-  return rules;
+  el('rules-game-title').textContent = meta?.name || kind;
+  rulesController?.setGame({
+    kind,
+    name: meta?.name || kind,
+    savedRules: saved,
+    isHost,
+    seatCount: seatedCount || (kind === 'pitch' ? 5 : 4),
+  });
 }
 
 function humanizeSummary(text) {
@@ -734,31 +655,37 @@ function bindControls() {
     savePrefs({ video_layout: next });
   };
 
-  el('btn-save-rules').onclick = async () => {
-    const rules = readRulesForm();
-    await fetch(`/api/admin/rules/${state.selectedGame}`, {
-      method: 'PUT',
-      headers: authHeaders(),
-      body: JSON.stringify(rules),
-    });
-    await loadHouseState();
-  };
-
-  el('btn-start-game').onclick = async () => {
-    const rules = readRulesForm();
-    const res = await fetch('/api/game/start', {
-      method: 'POST',
-      headers: authHeaders(),
-      body: JSON.stringify({ game: state.selectedGame, rules }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      alert(data.error || 'Need enough seated players to start this game.');
-    } else if (data.view) {
-      state.viewingLobby = false;
-      renderGameView(data.view);
-    }
-  };
+  rulesController = createProgressiveRulesController({
+    summaryEl: el('rules-summary'),
+    toggleBtn: el('btn-toggle-rules'),
+    drawerEl: el('rules-drawer'),
+    fieldsEl: el('rules-fields'),
+    saveBtn: el('btn-save-rules'),
+    startBtn: el('btn-start-game'),
+    includePreview: false,
+    onSave: async (kind, rules) => {
+      await fetch(`/api/admin/rules/${kind}`, {
+        method: 'PUT',
+        headers: authHeaders(),
+        body: JSON.stringify(rules),
+      });
+      await loadHouseState();
+    },
+    onStart: async (kind, rules) => {
+      const res = await fetch('/api/game/start', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({ game: kind, rules }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        alert(data.error || 'Need enough seated players to start this game.');
+      } else if (data.view) {
+        state.viewingLobby = false;
+        renderGameView(data.view);
+      }
+    },
+  });
 
   el('btn-invite').onclick = async () => {
     const url = state.house?.invite_url;

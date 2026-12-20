@@ -318,6 +318,7 @@ pub fn router(host: SharedHost) -> Router {
         .route("/join/{code}", get(serve_index))
         .route("/app.css", get(|| asset("text/css", include_str!("../../../web/app.css"))))
         .route("/app.js", get(|| asset("text/javascript", include_str!("../../../web/app.js"))))
+        .route("/rules-ui.js", get(|| asset("text/javascript", include_str!("../../../web/rules-ui.js"))))
         .route("/video.js", get(|| asset("text/javascript", include_str!("../../../web/video.js"))))
         .route("/icon.svg", get(|| asset("image/svg+xml", include_str!("../../../site/icon.svg"))))
         .route("/games/common.js", get(|| asset("text/javascript", include_str!("../../../web/games/common.js"))))

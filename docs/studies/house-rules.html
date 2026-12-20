@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>House Rules · Progressive Disclosure Study — Family Card House</title>
+  <link rel="stylesheet" href="../../web/app.css">
+  <style>
+    body {
+      padding: 20px 14px 44px;
+      display: flex;
+      justify-content: center;
+      overflow-x: hidden;
+    }
+    html[data-theme="light"], html[data-theme="light"] body {
+      background: #efe7d8;
+      color: #1a241f;
+    }
+    .study-wrap {
+      width: min(920px, 100%);
+      max-width: 100%;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .study-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    .study-head h1 { font-size: 1.55rem; }
+    .study-head p { margin: 4px 0 0; font-size: .9rem; color: var(--text-2); }
+    html[data-theme="light"] .study-head h1 { color: #15211b; }
+    html[data-theme="light"] .study-head p { color: #47584f; }
+
+    .study-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      justify-content: space-between;
+      padding: 10px 12px;
+      border-radius: 12px;
+      border: 1px solid var(--hairline);
+      background: rgba(8, 22, 16, 0.42);
+    }
+    html[data-theme="light"] .study-bar {
+      background: #f8f3e9;
+      border-color: #d6c8b0;
+    }
+    .study-pills { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .study-pill {
+      appearance: none;
+      border: 1px solid var(--hairline-strong);
+      background: transparent;
+      color: var(--text-2);
+      font: inherit;
+      font-size: .8rem;
+      font-weight: 600;
+      padding: 5px 10px;
+      border-radius: 999px;
+      cursor: pointer;
+    }
+    .study-pill.is-on {
+      background: var(--selected-bg);
+      color: var(--selected-ink);
+      border-color: var(--selected-bg);
+    }
+    html[data-theme="light"] .study-pill {
+      border-color: #c8baa2;
+      color: #36473e;
+    }
+    html[data-theme="light"] .study-pill.is-on {
+      background: #174934;
+      color: #fbf7ef;
+      border-color: #174934;
+    }
+
+    .study-toast {
+      font-size: .84rem;
+      font-weight: 600;
+      color: var(--emerald);
+      min-height: 1.3em;
+    }
+    html[data-theme="light"] .study-toast { color: #166534; }
+  </style>
+</head>
+<body>
+  <main class="study-wrap">
+    <header class="study-head">
+      <div>
+        <h1>House Rules · Three-Tier Progressive Disclosure</h1>
+        <p>Zero-config deal strip at Sunday start · calm House rules when reached for · contextual variations with inline table visuals.</p>
+      </div>
+      <div class="study-pills" id="theme-pills" role="group" aria-label="Theme">
+        <button type="button" class="study-pill is-on" data-theme-btn="dark">Dark parlor</button>
+        <button type="button" class="study-pill" data-theme-btn="light">Light card room</button>
+      </div>
+    </header>
+
+    <section class="study-bar" aria-label="Study controls">
+      <div class="study-pills" id="game-pills" role="group" aria-label="Game">
+        <button type="button" class="study-pill is-on" data-game="pitch" data-seats="5">Pitch (5-handed)</button>
+        <button type="button" class="study-pill" data-game="pitch" data-seats="4">Pitch (4-handed)</button>
+        <button type="button" class="study-pill" data-game="tiles" data-seats="2">Tiles</button>
+        <button type="button" class="study-pill" data-game="nerts" data-seats="4">Nerts</button>
+        <button type="button" class="study-pill" data-game="cribbage" data-seats="2">Cribbage</button>
+        <button type="button" class="study-pill" data-game="bridge" data-seats="4">Bridge</button>
+        <button type="button" class="study-pill" data-game="rolling_green" data-seats="4">Rolling Green</button>
+      </div>
+      <div class="study-pills" id="tier-pills" role="group" aria-label="Disclosure tier">
+        <button type="button" class="study-pill" data-tier="1">Tier 1 · Sunday deal</button>
+        <button type="button" class="study-pill" data-tier="2">Tier 2 · House rules</button>
+        <button type="button" class="study-pill is-on" data-tier="3">Tier 3 · Variations</button>
+      </div>
+    </section>
+
+    <div id="rules-panel" class="rules-panel">
+      <div class="rules-deal-strip">
+        <div class="rules-deal-meta">
+          <div class="rules-title-row">
+            <h3 id="rules-game-title">Pitch</h3>
+            <button id="btn-toggle-rules" type="button" class="ru-drawer-toggle" aria-expanded="false">House rules <span class="ru-caret" aria-hidden="true">▸</span></button>
+          </div>
+          <p id="rules-summary" class="muted rules-summary-line"></p>
+        </div>
+        <div class="rules-actions">
+          <button id="btn-save-rules" type="button" class="btn subtle hidden">Saved with house</button>
+          <button id="btn-start-game" type="button" class="btn primary">Deal Pitch</button>
+        </div>
+      </div>
+      <div id="rules-drawer" class="rules-drawer hidden">
+        <div id="rules-fields" class="rules-fields"></div>
+      </div>
+    </div>
+
+    <p id="study-toast" class="study-toast" role="status" aria-live="polite"></p>
+  </main>
+
+  <script type="module">
+    import { createProgressiveRulesController } from '../../web/rules-ui.js';
+
+    const NAMES = {
+      pitch: 'Pitch',
+      tiles: 'Tiles',
+      nerts: 'Nerts',
+      cribbage: 'Cribbage',
+      bridge: 'Bridge',
+      rolling_green: 'Rolling Green Shuffle',
+    };
+
+    const params = new URLSearchParams(location.search);
+    let currentGame = params.get('game') || 'pitch';
+    let currentSeats = Number(params.get('seats') || (currentGame === 'pitch' ? 5 : (currentGame === 'tiles' || currentGame === 'cribbage' ? 2 : 4)));
+    let currentTier = Number(params.get('tier') || 3);
+    const savedByGame = {};
+    if (params.get('extra_tiles')) {
+      savedByGame.tiles = { ...(savedByGame.tiles || {}), extra_high_value_tiles: Number(params.get('extra_tiles')) };
+    }
+    if (params.get('count_aloud') === '1') {
+      savedByGame.tiles = { ...(savedByGame.tiles || {}), manual_count_aloud: true };
+    }
+    if (params.get('call_joker') === '1') {
+      savedByGame.pitch = { ...(savedByGame.pitch || {}), allow_call_joker: true };
+    }
+
+    const toastEl = document.getElementById('study-toast');
+    const titleEl = document.getElementById('rules-game-title');
+
+    const ctrl = createProgressiveRulesController({
+      summaryEl: document.getElementById('rules-summary'),
+      toggleBtn: document.getElementById('btn-toggle-rules'),
+      drawerEl: document.getElementById('rules-drawer'),
+      fieldsEl: document.getElementById('rules-fields'),
+      saveBtn: document.getElementById('btn-save-rules'),
+      startBtn: document.getElementById('btn-start-game'),
+      includePreview: true,
+      onSave: async (kind, rules) => {
+        savedByGame[kind] = rules;
+        toastEl.textContent = `Saved ${NAMES[kind]} rules for this house.`;
+      },
+      onStart: async (kind, rules) => {
+        toastEl.textContent = `Dealing ${NAMES[kind]} (${currentSeats} seated) — payload ready: ${JSON.stringify(rules)}`;
+      },
+    });
+
+    function setTheme(mode) {
+      document.documentElement.dataset.theme = mode;
+      for (const b of document.querySelectorAll('[data-theme-btn]')) {
+        b.classList.toggle('is-on', b.dataset.themeBtn === mode);
+      }
+    }
+
+    function selectScenario(game, seats, tier = currentTier) {
+      currentGame = game;
+      currentSeats = seats;
+      currentTier = tier;
+      titleEl.textContent = game === 'pitch' ? `Pitch · ${seats} seated` : (NAMES[game] || game);
+      ctrl.setGame({
+        kind: game,
+        name: NAMES[game] || game,
+        savedRules: savedByGame[game] || {},
+        isHost: true,
+        seatCount: seats,
+        keepOpen: true,
+      });
+      ctrl.setOpen(tier >= 2, tier >= 3);
+
+      for (const b of document.querySelectorAll('[data-game]')) {
+        b.classList.toggle('is-on', b.dataset.game === game && Number(b.dataset.seats) === seats);
+      }
+      for (const b of document.querySelectorAll('[data-tier]')) {
+        b.classList.toggle('is-on', Number(b.dataset.tier) === tier);
+      }
+      toastEl.textContent = '';
+    }
+
+    for (const b of document.querySelectorAll('[data-theme-btn]')) {
+      b.onclick = () => setTheme(b.dataset.themeBtn);
+    }
+    for (const b of document.querySelectorAll('[data-game]')) {
+      b.onclick = () => selectScenario(b.dataset.game, Number(b.dataset.seats), currentTier);
+    }
+    for (const b of document.querySelectorAll('[data-tier]')) {
+      b.onclick = () => selectScenario(currentGame, currentSeats, Number(b.dataset.tier));
+    }
+
+    setTheme(params.get('theme') === 'light' ? 'light' : 'dark');
+    selectScenario(currentGame, currentSeats, currentTier);
+  </script>
+</body>
+</html>

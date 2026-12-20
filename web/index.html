@@ -124,14 +124,21 @@
         <div id="game-grid" class="game-grid" aria-label="Choose a game"></div>
 
         <div id="rules-panel" class="rules-panel hidden">
-          <div class="rules-panel-head">
-            <h3 id="rules-game-title">House rules</h3>
-            <span class="muted">Saved with your house so next time takes one click.</span>
+          <div class="rules-deal-strip">
+            <div class="rules-deal-meta">
+              <div class="rules-title-row">
+                <h3 id="rules-game-title">Pitch</h3>
+                <button id="btn-toggle-rules" type="button" class="ru-drawer-toggle" aria-expanded="false">House rules <span class="ru-caret" aria-hidden="true">▸</span></button>
+              </div>
+              <p id="rules-summary" class="muted rules-summary-line"></p>
+            </div>
+            <div class="rules-actions">
+              <button id="btn-save-rules" type="button" class="btn subtle hidden">Saved with house</button>
+              <button id="btn-start-game" type="button" class="btn primary">Deal Pitch</button>
+            </div>
           </div>
-          <div id="rules-fields" class="rules-fields"></div>
-          <div class="rules-actions">
-            <button id="btn-save-rules" type="button" class="btn subtle">Save house rules</button>
-            <button id="btn-start-game" type="button" class="btn primary">Deal / Start game</button>
+          <div id="rules-drawer" class="rules-drawer hidden">
+            <div id="rules-fields" class="rules-fields"></div>
           </div>
         </div>
       </section>

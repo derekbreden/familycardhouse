@@ -99,3 +99,13 @@ This family also plays with extra high-scoring letters: extra Q, Z and X tiles g
 Lay out its board and set its tile counts and values ourselves. **Tiles** is our own crossword tile game, not a copy of another. Find out which dictionary settles a challenge, how many extra tiles go in, whether a move with several words is checked as a whole, how the game ends and how tiles left on a rack count. A word list shipped with the game needs a license that allows it. Two players every week make a second real group to test with, alongside Sunday Pitch.
 
 The first Rust example uses simple ranks because each rank appears only once there. It is disposable as a deck representation. When generalizing, use physical card or tile identity, face, location, visibility and permission separately. Keep rule variation in the house and choices like sort order, handedness, contrast and index size with the person.
+
+### Progressive disclosure of house rules & five-game audit
+
+House rules across all six games follow a **three-tier progressive disclosure** pattern implemented in [`web/rules-ui.js`](../web/rules-ui.js) and demonstrated in [`docs/studies/house-rules.html`](studies/house-rules.html):
+
+1. **Tier 1 — Zero-config deal strip:** saved house rules collapse to a quiet one-line summary beside the deal/start button so returning Sundays take one click.
+2. **Tier 2 — Calm *House rules* sheet:** 1–3 everyday choices in plain affirmative wording with explicit defaults (never inverted toggles or fallback corruption).
+3. **Tier 3 — Contextual *House variations* with inline visuals:** surfaced only when applicable to the active game and seat count (for example, 5-handed Pitch *Allow calling a Joker* with the two-joker free-agent dilemma diagram, Tiles *Extra Q, Z & X tiles in the bag*, and Tiles *Count scores aloud on the shared pad*).
+
+Verified rule bugs, table-physics findings, and open family rule questions for Rolling Green Shuffle, Nerts, Cribbage, Bridge, and Tiles are recorded in [`bars/ux/game-audits.md`](../bars/ux/game-audits.md).

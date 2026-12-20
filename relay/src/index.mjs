@@ -105,6 +105,7 @@ const GUEST_API_METHODS = new Map([
 const STATIC_WEB_ASSETS = new Set([
   "/app.css",
   "/app.js",
+  "/rules-ui.js",
   "/video.js",
   "/icon.svg",
   "/games/common.js",
