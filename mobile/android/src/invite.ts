@@ -393,7 +393,11 @@ export async function recordHouseVisit(
   const id = `${invite.origin.displayString}${invite.housePath}`;
   const prior = existing.find((item) => item.id === id);
   const defaultName =
-    invite.origin.host === DEFAULT_APP_LINK_HOST ? "Family Card House" : invite.origin.host;
+    invite.origin.host === "demo.familycardhouse.com"
+      ? "Live Demo House"
+      : invite.origin.host === DEFAULT_APP_LINK_HOST
+        ? "Family Card House"
+        : invite.origin.host;
   const resolvedName = options.name?.trim() || prior?.name || defaultName;
 
   const updated: HouseBookmark = {

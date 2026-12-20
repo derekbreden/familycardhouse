@@ -1,7 +1,7 @@
 import SwiftUI
 import FCHMobileCore
 
-/// Picker for returning to saved houses or joining a new invitation link.
+/// Picker for returning to saved houses, opening the live demo table, or joining a new invitation link.
 struct SavedHousesSheet: View {
     @Bindable var session: HouseSessionModel
     @Environment(\.dismiss) private var dismiss
@@ -9,6 +9,40 @@ struct SavedHousesSheet: View {
     var body: some View {
         NavigationStack {
             List {
+                if session.activeBookmark != nil {
+                    Section {
+                        Button {
+                            session.leaveCurrentHouse()
+                            dismiss()
+                        } label: {
+                            Label("Return to Home & Offline Practice", systemImage: "chevron.backward.circle.fill")
+                                .font(.headline)
+                                .foregroundStyle(HousePalette.felt)
+                        }
+                    }
+                }
+
+                Section("Interactive Demo") {
+                    Button {
+                        session.openDemoHouse()
+                        dismiss()
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "play.circle.fill")
+                                .font(.title2)
+                                .foregroundStyle(HousePalette.felt)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Try Live Demo Table")
+                                    .font(.headline)
+                                    .foregroundStyle(.primary)
+                                Text("Always-open sample house · all 6 games · no account needed")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+
                 Section("Join with an invite link") {
                     HStack {
                         TextField("https://familycardhouse.com/join/...", text: $session.inviteInput)

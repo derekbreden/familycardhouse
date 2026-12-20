@@ -1586,3 +1586,150 @@ test("ManagedHouseRoom: create via Stripe session entitlement + ping/game_action
     wasClean: true,
   });
 });
+
+// ===========================================================================
+// 7. Live Demo Table (demo.familycardhouse.com & /v1/demo), Universal/App Links,
+//    and Clean Wildcard House Subdomain Routing
+// ===========================================================================
+
+test("demo.familycardhouse.com and /v1/demo serve interactive 6-game table with native prefs and zero purchase links", async () => {
+  const { env } = createHarness();
+
+  const demoJoin = await worker.fetch(
+    new Request("https://demo.familycardhouse.com/join/demo"),
+    env,
+  );
+  assert.equal(demoJoin.status, 200);
+  assert.match(demoJoin.headers.get("Content-Type") || "", /^text\/html/i);
+  assert.equal(demoJoin.headers.get("Cache-Control"), "no-store");
+  const html = await demoJoin.text();
+
+  assert.ok(html.includes("Live Demo Table"));
+  assert.ok(html.includes("window.__FCH_NATIVE_PREFS__"));
+  assert.ok(html.includes("fch:native-prefs"));
+  for (const game of ["Pitch", "Rolling Green Shuffle", "Nerts", "Cribbage", "Bridge", "Tiles"]) {
+    assert.ok(html.includes(game), `expected demo table to include ${game}`);
+  }
+  // Ensure Apple 3.1.1 & repo privacy compliance: zero purchase links, Stripe mentions, or forbidden terms
+  const lower = html.toLowerCase();
+  for (const forbidden of [
+    "https://familycardhouse.com/",
+    "stripe",
+    "checkout",
+    "$20",
+    "self-hosted",
+    "chips",
+  ]) {
+    assert.equal(
+      lower.includes(forbidden),
+      false,
+      `unexpected forbidden text "${forbidden}" in demo table HTML`,
+    );
+  }
+
+  // Root path and /v1/demo fallback return the same interactive demo table
+  const demoRoot = await worker.fetch(new Request("https://demo.familycardhouse.com/"), env);
+  assert.equal(demoRoot.status, 200);
+  assert.equal(await demoRoot.text(), html);
+
+  const fallbackDemo = await worker.fetch(
+    new Request("https://fch-relay.derekbreden.workers.dev/v1/demo"),
+    env,
+  );
+  assert.equal(fallbackDemo.status, 200);
+  assert.equal(await fallbackDemo.text(), html);
+
+  // HEAD returns 200 empty body; POST returns 405
+  const demoHead = await worker.fetch(
+    new Request("https://demo.familycardhouse.com/join/demo", { method: "HEAD" }),
+    env,
+  );
+  assert.equal(demoHead.status, 200);
+  assert.equal(await demoHead.text(), "");
+
+  const demoPost = await worker.fetch(
+    new Request("https://demo.familycardhouse.com/join/demo", { method: "POST" }),
+    env,
+  );
+  assert.equal(demoPost.status, 405);
+
+  // Status reports always online demo
+  const demoStatus = await worker.fetch(
+    new Request("https://demo.familycardhouse.com/status"),
+    env,
+  );
+  assert.equal(demoStatus.status, 200);
+  assert.deepEqual(await demoStatus.json(), { online: true, demo: true });
+});
+
+test("Universal Links (/.well-known/apple-app-site-association) and Android App Links (/.well-known/assetlinks.json)", async () => {
+  const { env } = createHarness();
+
+  for (const host of ["relay.familycardhouse.com", "demo.familycardhouse.com"]) {
+    const aasaRes = await worker.fetch(
+      new Request(`https://${host}/.well-known/apple-app-site-association`),
+      env,
+    );
+    assert.equal(aasaRes.status, 200);
+    const aasa = await aasaRes.json();
+    assert.deepEqual(aasa.applinks.details[0].appIDs, ["T5WDQ2QJCS.com.familycardhouse.ios"]);
+    assert.deepEqual(aasa.applinks.details[0].components, [
+      { "/": "/join/*" },
+      { "/": "/h/*" },
+    ]);
+  }
+
+  const assetRes = await worker.fetch(
+    new Request("https://demo.familycardhouse.com/.well-known/assetlinks.json"),
+    env,
+  );
+  assert.equal(assetRes.status, 200);
+  const assets = await assetRes.json();
+  assert.equal(assets[0].target.package_name, "com.familycardhouse.android");
+  assert.equal(assets[0].target.sha256_cert_fingerprints.length, 1);
+});
+
+test("Wildcard house subdomain routes doorway cleanly without external pricing links, plus /status and /ws", async () => {
+  const { env } = createHarness();
+  const subHost = "fch-0123456789abcdef01234567.familycardhouse.com";
+
+  // Offline doorway and status
+  const statusOffline = await worker.fetch(new Request(`https://${subHost}/status`), env);
+  assert.equal(statusOffline.status, 200);
+  assert.deepEqual(await statusOffline.json(), { online: false });
+
+  const doorOffline = await worker.fetch(new Request(`https://${subHost}/join/sunday01`), env);
+  assert.equal(doorOffline.status, 200);
+  const offlineHtml = await doorOffline.text();
+  assert.ok(offlineHtml.includes("Host laptop is currently offline"));
+  assert.ok(offlineHtml.includes(subHost));
+  assert.equal(offlineHtml.includes("https://familycardhouse.com/"), false);
+  assert.equal(offlineHtml.toLowerCase().includes("stripe"), false);
+
+  // Non-upgrade /ws returns 426
+  const badWs = await worker.fetch(new Request(`https://${subHost}/ws`), env);
+  assert.equal(badWs.status, 426);
+
+  // Connect host via /v1/host/:id -> subdomain /status flips online and /ws connects client
+  const host = (
+    await worker.fetch(
+      wsRequest(`/v1/host/${VALID_HOUSE_ID}`, { Authorization: "Bearer wildcard_secret" }),
+      env,
+    )
+  ).webSocket;
+
+  const statusOnline = await worker.fetch(new Request(`https://${subHost}/status`), env);
+  assert.deepEqual(await statusOnline.json(), { online: true });
+
+  const doorOnline = await worker.fetch(new Request(`https://${subHost}/join/sunday01`), env);
+  assert.ok((await doorOnline.text()).includes("House is open right now"));
+
+  const clientRes = await worker.fetch(
+    new Request(`https://${subHost}/ws`, { headers: { Upgrade: "websocket" } }),
+    env,
+  );
+  assert.equal(clientRes.status, 101);
+  assert.equal(clientRes.webSocket.readyState, 1);
+
+  host.close(1000, "done");
+});

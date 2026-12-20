@@ -10,51 +10,205 @@
       --ink: #153e36;
       --felt: #0d493f;
       --felt-glow: #175b4f;
+      --felt-deep: #082f28;
       --paper: #faf6e9;
+      --card-surface: #fffbef;
       --cream: #fff5d7;
       --red: #aa342c;
       --gold: #e1bd78;
+      --edge: #d4c9af;
+      --muted: #4b6962;
+      --heart: #aa342c;
+      --diamond: #aa342c;
+      --club: #153e36;
+      --spade: #153e36;
+      --card-scale: 1.08;
       --book: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
-      font: 17px/1.5 system-ui, -apple-system, sans-serif;
+      font: 16px/1.45 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     }
+
+    :root[data-index-size="standard"] { --card-scale: 0.96; }
+    :root[data-index-size="large"] { --card-scale: 1.1; }
+    :root[data-index-size="extra_large"] { --card-scale: 1.24; }
+    :root[data-high-contrast="true"] {
+      --card-surface: #ffffff;
+      --heart: #b71c1c;
+      --diamond: #0d47a1;
+      --club: #1b5e20;
+      --spade: #0d1114;
+    }
+
     * { box-sizing: border-box; }
-    body {
+    html, body {
       margin: 0;
       min-height: 100dvh;
+      color: var(--cream);
+      background: radial-gradient(ellipse at 50% 12%, var(--felt-glow), transparent 68%), var(--felt);
+    }
+
+    body {
+      display: flex;
+      flex-direction: column;
+      padding-bottom: calc(74px + env(safe-area-inset-bottom, 0px));
+    }
+
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: calc(10px + env(safe-area-inset-top, 0px)) 16px 10px;
+      background: rgba(8, 47, 40, 0.94);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid rgba(225, 189, 120, 0.45);
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .brand-mark {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      background: var(--cream);
+      color: var(--red);
       display: grid;
       place-items: center;
-      padding: 20px;
-      color: var(--cream);
-      background: radial-gradient(ellipse at 50% 35%, var(--felt-glow), transparent 72%), var(--felt);
+      font-size: 19px;
+      font-weight: 700;
+      box-shadow: 0 2px 6px rgba(0, 0, 0, 0.22);
     }
+
+    .brand-title {
+      font-family: var(--book);
+      font-size: 1.15rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      color: var(--cream);
+    }
+
+    .brand-sub {
+      display: block;
+      font-size: 0.72rem;
+      color: var(--gold);
+    }
+
+    .icon-btn {
+      min-height: 38px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      border: 1px solid rgba(225, 189, 120, 0.55);
+      background: rgba(13, 73, 63, 0.9);
+      color: var(--cream);
+      font: inherit;
+      font-size: 0.85rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
     main {
-      width: min(460px, 100%);
-      padding: 28px 24px;
-      border-radius: 24px;
+      width: min(720px, 100%);
+      margin: 0 auto;
+      padding: 16px;
+      flex: 1;
+    }
+
+    .panel-view { display: none; }
+    .panel-view.active { display: grid; gap: 16px; }
+
+    .paper-card {
       background: var(--paper);
       color: var(--ink);
-      box-shadow: 0 16px 32px rgba(4, 24, 20, 0.34);
+      border-radius: 20px;
+      padding: 20px;
+      box-shadow: 0 12px 28px rgba(4, 24, 20, 0.28);
+      border: 1px solid rgba(225, 189, 120, 0.5);
     }
-    h1 {
-      margin: 0 0 8px;
+
+    .paper-card.featured {
+      border: 2px solid var(--gold);
+    }
+
+    .felt-card {
+      background: radial-gradient(ellipse at 50% 35%, var(--felt-glow), var(--felt-deep));
+      color: var(--cream);
+      border-radius: 20px;
+      padding: 18px;
+      border: 1.5px solid rgba(225, 189, 120, 0.55);
+      box-shadow: 0 12px 28px rgba(4, 24, 20, 0.34);
+    }
+
+    h1, h2, h3 {
+      margin: 0;
       font-family: var(--book);
-      font-size: 1.85rem;
-      line-height: 1.1;
-      letter-spacing: -0.04em;
+      letter-spacing: -0.03em;
+      line-height: 1.15;
     }
-    p { margin: 0 0 16px; font-size: 0.96rem; }
-    label { display: block; font-weight: 650; margin-bottom: 6px; font-size: 0.9rem; }
-    input {
-      width: 100%;
-      padding: 12px 14px;
-      border-radius: 12px;
-      border: 1px solid #c9bea5;
-      font: inherit;
+
+    h1 { font-size: 1.65rem; }
+    h2 { font-size: 1.25rem; }
+    h3 { font-size: 1.08rem; }
+
+    p { margin: 8px 0 0; font-size: 0.94rem; }
+    .muted { color: var(--muted); font-size: 0.86rem; }
+    .felt-muted { color: rgba(255, 245, 215, 0.84); font-size: 0.86rem; }
+
+    .pill-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
       margin-bottom: 12px;
     }
-    button {
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 11px;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      font-weight: 700;
+      background: rgba(8, 47, 40, 0.88);
+      color: var(--cream);
+      border: 1px solid rgba(225, 189, 120, 0.6);
+    }
+
+    .pill.gold {
+      background: var(--gold);
+      color: var(--ink);
+      border-color: var(--gold);
+    }
+
+    label {
+      display: block;
+      font-weight: 650;
+      margin-bottom: 6px;
+      font-size: 0.88rem;
+    }
+
+    input[type="url"], input[type="text"], select {
+      width: 100%;
+      padding: 11px 13px;
+      border-radius: 12px;
+      border: 1px solid #c9bea5;
+      background: #fff;
+      color: var(--ink);
+      font: inherit;
+      margin-bottom: 10px;
+    }
+
+    .btn {
       width: 100%;
       min-height: 46px;
+      padding: 10px 16px;
       border: 0;
       border-radius: 999px;
       background: var(--felt);
@@ -62,37 +216,1065 @@
       font: inherit;
       font-weight: 650;
       cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      touch-action: manipulation;
     }
-    .error { color: var(--red); font-size: 0.88rem; margin-top: 8px; min-height: 1.2em; }
+
+    .btn:active { transform: translateY(1px); }
+    .btn.gold { background: var(--gold); color: var(--ink); }
+    .btn.outline {
+      background: transparent;
+      color: var(--felt);
+      border: 1.5px solid var(--felt);
+    }
+    .btn.outline-light {
+      background: transparent;
+      color: var(--cream);
+      border: 1.5px solid rgba(255, 245, 215, 0.65);
+    }
+    .btn.danger {
+      background: transparent;
+      color: var(--red);
+      border: 1px solid rgba(170, 52, 44, 0.45);
+    }
+
+    .btn-row {
+      display: grid;
+      gap: 10px;
+      margin-top: 14px;
+    }
+
+    .error {
+      color: var(--red);
+      font-size: 0.86rem;
+      font-weight: 600;
+      min-height: 1.2em;
+      margin-top: 6px;
+    }
+
+    /* Saved houses */
+    .house-list {
+      display: grid;
+      gap: 10px;
+      margin-top: 12px;
+    }
+
+    .house-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 12px 14px;
+      border-radius: 14px;
+      background: #fff;
+      border: 1px solid var(--edge);
+    }
+
+    .house-open {
+      background: transparent;
+      border: 0;
+      padding: 0;
+      text-align: left;
+      flex: 1;
+      color: var(--ink);
+      cursor: pointer;
+      font: inherit;
+    }
+
+    .house-open strong { display: block; font-size: 0.98rem; }
+    .house-open span { display: block; font-size: 0.78rem; color: var(--muted); }
+
+    .house-del {
+      border: 0;
+      background: rgba(170, 52, 44, 0.12);
+      color: var(--red);
+      border-radius: 999px;
+      padding: 6px 10px;
+      font-size: 0.78rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+
+    /* Pitch practice table & live playing cards */
+    .opponents-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+
+    @media (min-width: 560px) {
+      .opponents-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    }
+
+    .seat-box {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+      padding: 10px 6px;
+      border-radius: 14px;
+      background: rgba(0, 0, 0, 0.18);
+    }
+
+    .seat-label {
+      font-size: 0.78rem;
+      font-weight: 700;
+      color: var(--cream);
+      display: flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .partner-tag {
+      font-size: 0.66rem;
+      padding: 1px 6px;
+      border-radius: 999px;
+      background: var(--gold);
+      color: var(--ink);
+      font-weight: 700;
+    }
+
+    .slot-empty {
+      width: calc(56px * var(--card-scale));
+      height: calc(78px * var(--card-scale));
+      border-radius: 9px;
+      border: 1.5px dashed rgba(225, 189, 120, 0.5);
+      display: grid;
+      place-items: center;
+      font-size: 0.72rem;
+      color: rgba(255, 245, 215, 0.65);
+    }
+
+    .card-face {
+      position: relative;
+      width: calc(64px * var(--card-scale));
+      height: calc(90px * var(--card-scale));
+      border-radius: 10px;
+      border: 1.5px solid rgba(225, 189, 120, 0.6);
+      background: var(--card-surface);
+      display: grid;
+      place-items: center;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.28);
+      font-family: var(--book);
+      user-select: none;
+      padding: 0;
+    }
+
+    .card-face.compact {
+      width: calc(54px * var(--card-scale));
+      height: calc(76px * var(--card-scale));
+      border-radius: 9px;
+    }
+
+    .card-face.playable {
+      cursor: pointer;
+      border: 2px solid var(--gold);
+      transition: transform 120ms ease, box-shadow 120ms ease;
+    }
+
+    .card-face.playable:hover,
+    .card-face.playable:focus-visible {
+      transform: translateY(-6px);
+      box-shadow: 0 0 0 2.5px var(--gold), 0 10px 18px rgba(0, 0, 0, 0.36);
+      outline: none;
+    }
+
+    :root[data-high-contrast="true"] .card-face {
+      border-width: 2px;
+      border-color: currentColor;
+    }
+
+    .suit-hearts { color: var(--heart); }
+    .suit-diamonds { color: var(--diamond); }
+    .suit-clubs { color: var(--club); }
+    .suit-spades { color: var(--spade); }
+
+    .card-corner {
+      position: absolute;
+      font-size: calc(0.88rem * var(--card-scale));
+      font-weight: 700;
+      line-height: 0.92;
+      text-align: center;
+    }
+    .card-corner.tl { top: 5px; left: 6px; }
+    .card-corner.br { bottom: 5px; right: 6px; transform: rotate(180deg); }
+    .card-corner small { display: block; font-size: 0.78em; }
+    .card-pip { font-size: calc(1.55rem * var(--card-scale)); line-height: 1; }
+    .card-face.compact .card-corner { font-size: calc(0.76rem * var(--card-scale)); }
+    .card-face.compact .card-pip { font-size: calc(1.25rem * var(--card-scale)); }
+
+    .status-box {
+      text-align: center;
+      padding: 12px 14px;
+      border-radius: 14px;
+      background: rgba(8, 47, 40, 0.8);
+      border: 1px solid rgba(225, 189, 120, 0.35);
+      margin-bottom: 12px;
+    }
+
+    .recap-list {
+      display: grid;
+      gap: 6px;
+      margin-bottom: 12px;
+    }
+
+    .recap-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 7px 11px;
+      border-radius: 10px;
+      background: rgba(8, 47, 40, 0.88);
+      font-size: 0.8rem;
+    }
+
+    .hand-row {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 12px;
+      padding: 8px 0;
+    }
+
+    .preview-strip {
+      display: flex;
+      flex-wrap: nowrap;
+      overflow-x: auto;
+      gap: 8px;
+      padding: 10px;
+      border-radius: 14px;
+      background: var(--felt);
+      border: 1px solid rgba(225, 189, 120, 0.55);
+      margin-top: 10px;
+    }
+
+    .preview-strip .card-face { flex: 0 0 auto; }
+
+    /* Six Games Guide */
+    .games-grid {
+      display: grid;
+      gap: 12px;
+    }
+
+    @media (min-width: 600px) {
+      .games-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+
+    .game-card {
+      background: var(--paper);
+      color: var(--ink);
+      border-radius: 18px;
+      padding: 16px;
+      border: 1px solid rgba(225, 189, 120, 0.5);
+      box-shadow: 0 8px 20px rgba(4, 24, 20, 0.22);
+    }
+
+    .game-meta {
+      font-size: 0.74rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--red);
+      margin-top: 3px;
+    }
+
+    .game-card ul {
+      margin: 10px 0 0;
+      padding-left: 18px;
+      font-size: 0.85rem;
+      color: var(--muted);
+    }
+
+    .game-card li + li { margin-top: 4px; }
+
+    /* Setup form */
+    .prefs-grid {
+      display: grid;
+      gap: 10px;
+      margin-top: 12px;
+    }
+
+    .check-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 12px;
+      border-radius: 12px;
+      background: #fff;
+      border: 1px solid var(--edge);
+      font-weight: 600;
+      font-size: 0.9rem;
+      margin: 0;
+    }
+
+    .check-row input {
+      width: 20px;
+      height: 20px;
+      accent-color: var(--felt);
+      margin: 0;
+    }
+
+    /* Bottom navigation bar */
+    .tabbar {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      z-index: 30;
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      background: rgba(8, 47, 40, 0.97);
+      backdrop-filter: blur(12px);
+      border-top: 1px solid rgba(225, 189, 120, 0.45);
+      padding-bottom: env(safe-area-inset-bottom, 0px);
+    }
+
+    .tab-btn {
+      min-height: 58px;
+      border: 0;
+      background: transparent;
+      color: rgba(255, 245, 215, 0.68);
+      font: inherit;
+      font-size: 0.75rem;
+      font-weight: 650;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 3px;
+      cursor: pointer;
+    }
+
+    .tab-btn .ico { font-size: 1.15rem; line-height: 1; }
+    .tab-btn.active { color: var(--gold); }
   </style>
 </head>
 <body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">♥</div>
+      <div>
+        <div class="brand-title">Family Card House</div>
+        <span class="brand-sub">Six games · One table</span>
+      </div>
+    </div>
+    <button type="button" class="icon-btn" id="topSetupBtn">My Setup</button>
+  </header>
+
   <main>
-    <h1>Family Card House</h1>
-    <p>Tap a family invitation link to sit right down. Your personal card preferences stay on this phone across every house you visit.</p>
-    <form id="joinForm">
-      <label for="inviteInput">Invite link</label>
-      <input id="inviteInput" type="url" placeholder="https://familycardhouse.com/join/..." autocomplete="off" required>
-      <button type="submit">Sit Down at This House</button>
-      <div class="error" id="errorBox" role="alert"></div>
-    </form>
+    <!-- TAB 1: TABLE / JOIN -->
+    <section id="tab-table" class="panel-view active" aria-label="Join a table">
+      <div class="paper-card featured">
+        <h2>Try Live Demo Table</h2>
+        <p>Sit down right now with zero account or invitation link needed. Explore all six games, test your personal card layout, and preview the video table live.</p>
+        <div class="btn-row">
+          <button type="button" class="btn" id="demoBtn">Try Live Demo Table</button>
+          <button type="button" class="btn outline" id="quickPracticeBtn">Practice 2-Trick Pitch Offline</button>
+        </div>
+      </div>
+
+      <div class="paper-card">
+        <h2>Join with an invite link</h2>
+        <p class="muted">Tap or paste a family invitation link to sit right down. Your personal card preferences stay on this phone across every house you visit.</p>
+        <form id="joinForm" style="margin-top:12px">
+          <label for="inviteInput">Invite link</label>
+          <input id="inviteInput" type="url" placeholder="https://familycardhouse.com/join/..." autocomplete="off" required>
+          <button type="submit" class="btn">Sit Down at This House</button>
+          <div class="error" id="errorBox" role="alert"></div>
+        </form>
+      </div>
+
+      <div class="paper-card" id="savedHousesCard">
+        <h2>Saved houses</h2>
+        <p class="muted" id="savedHousesEmpty">Houses you visit from an invitation link appear here so you can return to your chair in one tap.</p>
+        <div class="house-list" id="savedHousesList"></div>
+      </div>
+    </section>
+
+    <!-- TAB 2: OFFLINE PITCH PRACTICE -->
+    <section id="tab-practice" class="panel-view" aria-label="Offline Pitch practice">
+      <div class="felt-card">
+        <div class="pill-row">
+          <span class="pill">♥ Hearts are trump</span>
+          <span class="pill gold">Works 100% Offline</span>
+        </div>
+
+        <div class="opponents-grid" id="practiceOpponents"></div>
+
+        <div class="status-box" role="status" aria-live="polite">
+          <h2 id="practiceHeadline">Grandpa called the Ace. You’re his partner.</h2>
+          <p class="felt-muted" id="practicePrompt">Can you win both tricks together? Highest heart wins.</p>
+        </div>
+
+        <div class="recap-list" id="practiceRecap"></div>
+
+        <div class="hand-row" id="practiceHand"></div>
+
+        <div class="btn-row" id="practiceActions" style="margin-top:10px"></div>
+      </div>
+
+      <div class="paper-card">
+        <div class="pill-row" style="margin-bottom:4px">
+          <div>
+            <h3>Your card setup (live)</h3>
+            <div class="muted" id="practiceSetupSummary">Right-handed · Large · Trump first</div>
+          </div>
+          <button type="button" class="btn outline" id="practiceOpenSetupBtn" style="width:auto;min-height:38px;padding:6px 14px;font-size:0.85rem">Try Your Setup</button>
+        </div>
+        <div class="preview-strip" id="practiceStylePreview" aria-label="Live card style preview"></div>
+        <p class="muted" style="margin-top:10px">Change handedness, card size, sort order, or 4-color high contrast in Setup — both your practice hand and every house you visit respond immediately.</p>
+      </div>
+    </section>
+
+    <!-- TAB 3: SIX GAMES GUIDE -->
+    <section id="tab-games" class="panel-view" aria-label="Six house games guide">
+      <div class="felt-card">
+        <h1>Six games around one table</h1>
+        <p class="felt-muted">Every house remembers its own rules, seats, and score sheet while your personal card size, handedness, and contrast travel on your device.</p>
+      </div>
+
+      <div class="games-grid" id="gamesGrid"></div>
+
+      <div class="felt-card">
+        <div class="btn-row" style="margin-top:0">
+          <button type="button" class="btn gold" id="gamesDemoBtn">Try All Six Games in Live Demo Table</button>
+          <button type="button" class="btn outline-light" id="gamesPracticeBtn">Practice 2-Trick Pitch Offline</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 4: PERSONAL SETUP -->
+    <section id="tab-setup" class="panel-view" aria-label="Personal setup">
+      <div class="paper-card">
+        <h2>Live card preview (Hearts trump)</h2>
+        <p class="muted">Saved on this device only — follows you across every house without changing anyone’s house rules.</p>
+        <div class="preview-strip" id="setupLivePreview" aria-label="Live multi-suit card preview"></div>
+
+        <div class="prefs-grid">
+          <div>
+            <label for="prefDisplayName">Your name at the table</label>
+            <input id="prefDisplayName" type="text" maxlength="32" placeholder="e.g. Sam">
+          </div>
+
+          <div>
+            <label for="prefHandedness">Handedness</label>
+            <select id="prefHandedness">
+              <option value="right">Right-handed</option>
+              <option value="left">Left-handed (reverses card fan)</option>
+            </select>
+          </div>
+
+          <div>
+            <label for="prefCardSort">Card sort order</label>
+            <select id="prefCardSort">
+              <option value="trump_first">Trump first</option>
+              <option value="suit_then_rank">Suit, then rank</option>
+              <option value="rank_then_suit">Rank, then suit</option>
+              <option value="manual">Manual</option>
+            </select>
+          </div>
+
+          <div>
+            <label for="prefIndexSize">Card index size</label>
+            <select id="prefIndexSize">
+              <option value="standard">Standard</option>
+              <option value="large">Large</option>
+              <option value="extra_large">Extra large</option>
+            </select>
+          </div>
+
+          <label class="check-row">
+            <span>High-contrast 4-color suits</span>
+            <input id="prefHighContrast" type="checkbox">
+          </label>
+
+          <div>
+            <label for="prefVideoLayout">Family video layout</label>
+            <select id="prefVideoLayout">
+              <option value="top_strip">Top strip</option>
+              <option value="side_dock">Side dock</option>
+              <option value="floating_tiles">Floating tiles</option>
+              <option value="audio_only">Audio only</option>
+              <option value="external_call">External call</option>
+            </select>
+          </div>
+
+          <label class="check-row">
+            <span>Join with microphone on</span>
+            <input id="prefAutoAudio" type="checkbox">
+          </label>
+
+          <label class="check-row">
+            <span>Join with camera on</span>
+            <input id="prefAutoCamera" type="checkbox">
+          </label>
+
+          <label class="check-row">
+            <span>Prefer lower video bandwidth</span>
+            <input id="prefLowBw" type="checkbox">
+          </label>
+
+          <button type="button" class="btn danger" id="resetPrefsBtn">Reset to defaults</button>
+        </div>
+      </div>
+    </section>
   </main>
+
+  <nav class="tabbar" aria-label="Main navigation">
+    <button type="button" class="tab-btn active" data-tab="table"><span class="ico" aria-hidden="true">⌂</span><span>Table</span></button>
+    <button type="button" class="tab-btn" data-tab="practice"><span class="ico" aria-hidden="true">♥</span><span>Practice</span></button>
+    <button type="button" class="tab-btn" data-tab="games"><span class="ico" aria-hidden="true">▦</span><span>Games</span></button>
+    <button type="button" class="tab-btn" data-tab="setup"><span class="ico" aria-hidden="true">⚙</span><span>Setup</span></button>
+  </nav>
+
   <script>
-    document.getElementById("joinForm").addEventListener("submit", async function (event) {
-      event.preventDefault();
-      var input = document.getElementById("inviteInput").value.trim();
-      var errorBox = document.getElementById("errorBox");
-      errorBox.textContent = "";
-      try {
-        if (window.fchNative && typeof window.fchNative.openInviteLink === "function") {
-          await window.fchNative.openInviteLink(input);
-        } else {
-          window.location.assign(input);
+    (function () {
+      "use strict";
+
+      var DEMO_URL = "https://demo.familycardhouse.com/join/demo";
+      var PREFS_KEY = "com.familycardhouse.android.personal_prefs.v1";
+      var HOUSES_KEY = "com.familycardhouse.android.saved_houses.v1";
+
+      var DEFAULT_PREFS = {
+        display_name: "",
+        handedness: "right",
+        card_sort: "trump_first",
+        index_size: "large",
+        high_contrast: false,
+        video_layout: "top_strip",
+        auto_join_audio: true,
+        auto_join_camera: true,
+        prefer_low_bandwidth: false
+      };
+
+      var SUIT_SYMBOL = { hearts: "♥", diamonds: "♦", clubs: "♣", spades: "♠" };
+      var SUIT_ORDER = { spades: 1, hearts: 2, clubs: 3, diamonds: 4 };
+      var SAMPLE_HAND = [
+        { suit: "clubs", rank: 11 },
+        { suit: "hearts", rank: 14 },
+        { suit: "diamonds", rank: 13 },
+        { suit: "spades", rank: 10 },
+        { suit: "hearts", rank: 4 }
+      ];
+
+      var SIX_GAMES = [
+        {
+          title: "Pitch",
+          players: "4–6 players · 5-handed default",
+          summary: "13-point 54-card Pitch (plus 10-point and 3-point house rules) with called partner, optional deck cut, and saved table setup.",
+          points: [
+            "Auction from 5 to 13 or Shoot the Moon",
+            "Hidden called partner and house-chosen scoring points",
+            "High, Low, Jack, Off-Jack, both Jokers, Ten, and both Threes"
+          ]
+        },
+        {
+          title: "Rolling Green Shuffle",
+          players: "2–8 players",
+          summary: "Four or more decks face down in a rough green circle — everyone pushes the wash around together by hand between deals.",
+          points: [
+            "Shared circular felt wash arena everyone can reach",
+            "Distinct card identities across multiple decks",
+            "Push cards by hand together or tap Quick Wash"
+          ]
+        },
+        {
+          title: "Nerts",
+          players: "2–8 players · 4 typical",
+          summary: "Real-time multiplayer solitaire where every player races with their own shuffled 52-card deck onto shared Ace rivers.",
+          points: [
+            "Personal Nerts pile, 4-column tableau, and 3-card flip waste",
+            "Simultaneous shared Ace foundations with zero turn lock",
+            "+1 per foundation card, −2 per remaining Nerts card"
+          ]
+        },
+        {
+          title: "Cribbage",
+          players: "2–4 players",
+          summary: "Cut for starter, discard to the crib, peg along a phone-readable 121-hole track, and count aloud or check automatically.",
+          points: [
+            "High-legibility pegging lanes built for phones",
+            "Full pegging to 31 with Go, pairs, runs, and fifteens",
+            "Optional manual count aloud with Muggins"
+          ]
+        },
+        {
+          title: "Bridge",
+          players: "4 players · 2 partnerships",
+          summary: "Four-player partnerships with Rubber or Chicago scoring, full auction, opening lead, and clean exposed dummy controls.",
+          points: [
+            "Clean separation between viewing dummy and declarer play",
+            "Full contract auction from 1♣ through 7NT",
+            "Smooth reconnect on either side of the dummy reveal"
+          ]
+        },
+        {
+          title: "Tiles",
+          players: "2–4 players",
+          summary: "Crossword tile game with video in one window, zero live word pre-check, free challenges with shared lookup, and optional extra Q, Z & X tiles.",
+          points: [
+            "Place any word without premature red/green spoilers",
+            "Free challenges show the dictionary lookup to both players",
+            "Optional extra Q, Z, and X tiles in the house bag"
+          ]
         }
-      } catch (err) {
-        errorBox.textContent = err && err.message ? err.message : String(err);
+      ];
+
+      var prefs = Object.assign({}, DEFAULT_PREFS);
+      var savedHouses = [];
+      var pitchState = initialPitchState();
+
+      function rankLabel(r) {
+        return r === 14 ? "A" : r === 13 ? "K" : r === 12 ? "Q" : r === 11 ? "J" : String(r);
       }
-    });
+
+      function spokenCard(c) {
+        var r = c.rank === 14 ? "Ace" : c.rank === 13 ? "King" : c.rank === 12 ? "Queen" : c.rank === 11 ? "Jack" : String(c.rank);
+        return r + " of " + c.suit;
+      }
+
+      function orderCards(cards, p, trump) {
+        var list = cards.slice();
+        if (p.card_sort === "trump_first") {
+          list.sort(function (a, b) {
+            var pa = a.suit === trump ? 0 : SUIT_ORDER[a.suit];
+            var pb = b.suit === trump ? 0 : SUIT_ORDER[b.suit];
+            return pa !== pb ? pa - pb : b.rank - a.rank;
+          });
+        } else if (p.card_sort === "suit_then_rank") {
+          list.sort(function (a, b) {
+            var pa = SUIT_ORDER[a.suit];
+            var pb = SUIT_ORDER[b.suit];
+            return pa !== pb ? pa - pb : b.rank - a.rank;
+          });
+        } else if (p.card_sort === "rank_then_suit") {
+          list.sort(function (a, b) {
+            if (b.rank !== a.rank) return b.rank - a.rank;
+            var pa = a.suit === trump ? 0 : SUIT_ORDER[a.suit];
+            var pb = b.suit === trump ? 0 : SUIT_ORDER[b.suit];
+            return pa - pb;
+          });
+        }
+        if (p.handedness === "left") list.reverse();
+        return list;
+      }
+
+      function makeCardEl(card, opts) {
+        opts = opts || {};
+        var el = document.createElement(opts.playable ? "button" : "div");
+        if (opts.playable) el.type = "button";
+        el.className = "card-face suit-" + card.suit + (opts.compact ? " compact" : "") + (opts.playable ? " playable" : "");
+        el.setAttribute("aria-label", (opts.playable ? "Play " : "") + spokenCard(card));
+        var rl = rankLabel(card.rank);
+        var sym = SUIT_SYMBOL[card.suit];
+        el.innerHTML =
+          '<span class="card-corner tl">' + rl + '<small>' + sym + '</small></span>' +
+          '<span class="card-pip" aria-hidden="true">' + sym + '</span>' +
+          '<span class="card-corner br" aria-hidden="true">' + rl + '<small>' + sym + '</small></span>';
+        if (opts.playable && opts.onClick) el.addEventListener("click", opts.onClick);
+        return el;
+      }
+
+      // ---- Personal preferences persistence ----
+      function applyPrefsToDom() {
+        var root = document.documentElement;
+        root.setAttribute("data-handedness", prefs.handedness);
+        root.setAttribute("data-index-size", prefs.index_size);
+        root.setAttribute("data-high-contrast", prefs.high_contrast ? "true" : "false");
+        window.__FCH_NATIVE_PREFS__ = Object.freeze(Object.assign({}, prefs));
+
+        document.getElementById("prefDisplayName").value = prefs.display_name || "";
+        document.getElementById("prefHandedness").value = prefs.handedness;
+        document.getElementById("prefCardSort").value = prefs.card_sort;
+        document.getElementById("prefIndexSize").value = prefs.index_size;
+        document.getElementById("prefHighContrast").checked = Boolean(prefs.high_contrast);
+        document.getElementById("prefVideoLayout").value = prefs.video_layout;
+        document.getElementById("prefAutoAudio").checked = Boolean(prefs.auto_join_audio);
+        document.getElementById("prefAutoCamera").checked = Boolean(prefs.auto_join_camera);
+        document.getElementById("prefLowBw").checked = Boolean(prefs.prefer_low_bandwidth);
+
+        var sortLabels = {
+          trump_first: "Trump first",
+          suit_then_rank: "Suit, then rank",
+          rank_then_suit: "Rank, then suit",
+          manual: "Manual"
+        };
+        var sizeLabels = { standard: "Standard", large: "Large", extra_large: "Extra large" };
+        document.getElementById("practiceSetupSummary").textContent =
+          (prefs.handedness === "left" ? "Left-handed" : "Right-handed") +
+          " · " + (sizeLabels[prefs.index_size] || "Large") +
+          " · " + (sortLabels[prefs.card_sort] || "Trump first") +
+          (prefs.high_contrast ? " · 4-Color" : "");
+
+        renderPreviews();
+        renderPitch();
+      }
+
+      async function loadPrefs() {
+        try {
+          if (window.fchNative && typeof window.fchNative.getPersonalPrefs === "function") {
+            prefs = Object.assign({}, DEFAULT_PREFS, await window.fchNative.getPersonalPrefs());
+          } else {
+            var raw = localStorage.getItem(PREFS_KEY);
+            if (raw) prefs = Object.assign({}, DEFAULT_PREFS, JSON.parse(raw));
+          }
+        } catch (_e) {
+          prefs = Object.assign({}, DEFAULT_PREFS);
+        }
+        applyPrefsToDom();
+      }
+
+      async function savePrefs(partial) {
+        prefs = Object.assign({}, prefs, partial);
+        try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch (_e) {}
+        if (window.fchNative && typeof window.fchNative.savePersonalPrefs === "function") {
+          try { prefs = Object.assign({}, DEFAULT_PREFS, await window.fchNative.savePersonalPrefs(prefs)); } catch (_e) {}
+        }
+        applyPrefsToDom();
+      }
+
+      function renderPreviews() {
+        var ordered = orderCards(SAMPLE_HAND, prefs, "hearts");
+        ["practiceStylePreview", "setupLivePreview"].forEach(function (id) {
+          var box = document.getElementById(id);
+          box.replaceChildren();
+          ordered.forEach(function (c) { box.appendChild(makeCardEl(c, { compact: true })); });
+        });
+      }
+
+      // ---- Saved houses ----
+      async function loadHouses() {
+        try {
+          if (window.fchNative && typeof window.fchNative.listSavedHouses === "function") {
+            savedHouses = await window.fchNative.listSavedHouses();
+          } else {
+            var raw = localStorage.getItem(HOUSES_KEY);
+            savedHouses = raw ? JSON.parse(raw) : [];
+          }
+        } catch (_e) {
+          savedHouses = [];
+        }
+        renderSavedHouses();
+      }
+
+      function saveLocalHouse(urlStr, label) {
+        try {
+          var parsed = new URL(urlStr);
+          var id = parsed.origin + parsed.pathname.replace(/\/join\/.*$/, "");
+          var name = label || (parsed.hostname === "demo.familycardhouse.com" ? "Live Demo House" : parsed.hostname);
+          var entry = {
+            id: id,
+            name: name,
+            origin: { displayString: parsed.origin },
+            destinationURL: urlStr,
+            lastVisitedAt: new Date().toISOString()
+          };
+          savedHouses = [entry].concat(savedHouses.filter(function (h) { return h.id !== id; }));
+          localStorage.setItem(HOUSES_KEY, JSON.stringify(savedHouses));
+        } catch (_e) {}
+      }
+
+      async function removeHouse(id) {
+        if (window.fchNative && typeof window.fchNative.removeSavedHouse === "function") {
+          try { savedHouses = await window.fchNative.removeSavedHouse(id); } catch (_e) {}
+        } else {
+          savedHouses = savedHouses.filter(function (h) { return h.id !== id; });
+          try { localStorage.setItem(HOUSES_KEY, JSON.stringify(savedHouses)); } catch (_e) {}
+        }
+        renderSavedHouses();
+      }
+
+      function renderSavedHouses() {
+        var list = document.getElementById("savedHousesList");
+        var empty = document.getElementById("savedHousesEmpty");
+        list.replaceChildren();
+        empty.style.display = savedHouses.length ? "none" : "block";
+        savedHouses.forEach(function (h) {
+          var row = document.createElement("div");
+          row.className = "house-item";
+          var openBtn = document.createElement("button");
+          openBtn.type = "button";
+          openBtn.className = "house-open";
+          var target = h.destinationURL || ((h.origin && h.origin.displayString ? h.origin.displayString : "") + (h.housePath || "") + (h.lastInviteCode ? "/join/" + h.lastInviteCode : "/"));
+          openBtn.innerHTML = "<strong></strong><span></span>";
+          openBtn.querySelector("strong").textContent = h.name || "Saved House";
+          openBtn.querySelector("span").textContent = (h.origin && h.origin.displayString) || target;
+          openBtn.addEventListener("click", function () { openInvite(target, h.name); });
+
+          var delBtn = document.createElement("button");
+          delBtn.type = "button";
+          delBtn.className = "house-del";
+          delBtn.textContent = "Remove";
+          delBtn.addEventListener("click", function () { removeHouse(h.id); });
+
+          row.append(openBtn, delBtn);
+          list.appendChild(row);
+        });
+      }
+
+      async function openInvite(rawUrl, friendlyName) {
+        var errorBox = document.getElementById("errorBox");
+        errorBox.textContent = "";
+        try {
+          if (window.fchNative && typeof window.fchNative.openInviteLink === "function") {
+            await window.fchNative.openInviteLink(rawUrl, friendlyName);
+            return;
+          }
+          var parsed = new URL(rawUrl);
+          if (parsed.protocol !== "https:" && parsed.protocol !== "http:" && parsed.protocol !== "familycardhouse:") {
+            throw new Error("Unsupported invite link scheme.");
+          }
+          saveLocalHouse(parsed.toString(), friendlyName);
+          renderSavedHouses();
+          window.location.assign(parsed.toString());
+        } catch (err) {
+          errorBox.textContent = err && err.message ? err.message : String(err);
+        }
+      }
+
+      // ---- Offline 2-trick Pitch engine ----
+      function initialPitchState() {
+        return {
+          phase: "trick1",
+          table: [
+            { seat: "Grandpa", partner: true, card: { suit: "hearts", rank: 13 } },
+            { seat: "May", partner: false, card: { suit: "hearts", rank: 10 } },
+            { seat: "Frank", partner: false, card: { suit: "hearts", rank: 8 } },
+            { seat: "Jo", partner: false, card: { suit: "hearts", rank: 6 } }
+          ],
+          hand: [
+            { suit: "hearts", rank: 14 },
+            { suit: "hearts", rank: 4 }
+          ],
+          recaps: []
+        };
+      }
+
+      function playPitchCard(rank) {
+        var you = (prefs.display_name || "").trim() || "You";
+        if (pitchState.phase === "trick1") {
+          if (rank === 4) {
+            pitchState = {
+              phase: "trick2_grandpa",
+              table: [
+                { seat: "Grandpa", partner: true, card: { suit: "hearts", rank: 9 } },
+                { seat: "May", partner: false, card: { suit: "hearts", rank: 5 } },
+                { seat: "Frank", partner: false, card: { suit: "hearts", rank: 12 } },
+                { seat: "Jo", partner: false, card: { suit: "hearts", rank: 7 } }
+              ],
+              hand: [{ suit: "hearts", rank: 14 }],
+              recaps: [{ trick: 1, ranks: "K♥ 10♥ 8♥ 6♥ 4♥", winner: "Grandpa", team: true }]
+            };
+          } else {
+            pitchState = {
+              phase: "trick2_you",
+              table: [
+                { seat: "Grandpa", partner: true, card: null },
+                { seat: "May", partner: false, card: null },
+                { seat: "Frank", partner: false, card: null },
+                { seat: "Jo", partner: false, card: null }
+              ],
+              hand: [{ suit: "hearts", rank: 4 }],
+              recaps: [{ trick: 1, ranks: "K♥ 10♥ 8♥ 6♥ A♥", winner: you, team: true }]
+            };
+          }
+        } else if (pitchState.phase === "trick2_grandpa" && rank === 14) {
+          pitchState = {
+            phase: "won_both",
+            table: pitchState.table,
+            hand: [],
+            recaps: pitchState.recaps.concat([{ trick: 2, ranks: "9♥ 5♥ Q♥ 7♥ A♥", winner: you, team: true }])
+          };
+        } else if (pitchState.phase === "trick2_you" && rank === 4) {
+          pitchState = {
+            phase: "split",
+            table: [
+              { seat: "Grandpa", partner: true, card: { suit: "hearts", rank: 9 } },
+              { seat: "May", partner: false, card: { suit: "hearts", rank: 5 } },
+              { seat: "Frank", partner: false, card: { suit: "hearts", rank: 12 } },
+              { seat: "Jo", partner: false, card: { suit: "hearts", rank: 7 } }
+            ],
+            hand: [],
+            recaps: pitchState.recaps.concat([{ trick: 2, ranks: "4♥ 9♥ 5♥ Q♥ 7♥", winner: "Frank", team: false }])
+          };
+        }
+        renderPitch();
+      }
+
+      function renderPitch() {
+        var oppBox = document.getElementById("practiceOpponents");
+        oppBox.replaceChildren();
+        pitchState.table.forEach(function (entry) {
+          var box = document.createElement("div");
+          box.className = "seat-box";
+          var lbl = document.createElement("div");
+          lbl.className = "seat-label";
+          lbl.textContent = entry.seat;
+          if (entry.partner) {
+            var tag = document.createElement("span");
+            tag.className = "partner-tag";
+            tag.textContent = "Partner";
+            lbl.appendChild(tag);
+          }
+          box.appendChild(lbl);
+          if (entry.card) {
+            box.appendChild(makeCardEl(entry.card, { compact: true }));
+          } else {
+            var slot = document.createElement("div");
+            slot.className = "slot-empty";
+            slot.textContent = "Waiting";
+            box.appendChild(slot);
+          }
+          oppBox.appendChild(box);
+        });
+
+        var headline = document.getElementById("practiceHeadline");
+        var prompt = document.getElementById("practicePrompt");
+        if (pitchState.phase === "trick1") {
+          headline.textContent = "Grandpa called the Ace. You’re his partner.";
+          prompt.textContent = "Can you win both tricks together? Hearts are trump — highest heart wins.";
+        } else if (pitchState.phase === "trick2_grandpa") {
+          headline.textContent = "Grandpa took the first trick.";
+          prompt.textContent = "Grandpa led 9♥ and Frank’s Queen is high. Your play.";
+        } else if (pitchState.phase === "trick2_you") {
+          headline.textContent = "You took the first trick.";
+          prompt.textContent = "You lead the last trick. Only the 4♥ is left.";
+        } else if (pitchState.phase === "won_both") {
+          headline.textContent = "You got both tricks!";
+          prompt.textContent = "You let Grandpa’s King stand on trick one, and your Ace took the last trick.";
+        } else {
+          headline.textContent = "One trick each.";
+          prompt.textContent = "Your Ace beat your partner’s King, so Frank’s Queen took the last trick.";
+        }
+
+        var recapBox = document.getElementById("practiceRecap");
+        recapBox.replaceChildren();
+        pitchState.recaps.forEach(function (r) {
+          var row = document.createElement("div");
+          row.className = "recap-row";
+          row.innerHTML =
+            '<strong style="color:var(--gold)">Trick ' + r.trick + '</strong>' +
+            '<span>' + r.ranks + '</span>' +
+            '<span class="pill' + (r.team ? '' : ' gold') + '" style="padding:2px 8px">' + r.winner + ' won</span>';
+          recapBox.appendChild(row);
+        });
+
+        var handBox = document.getElementById("practiceHand");
+        var actionsBox = document.getElementById("practiceActions");
+        handBox.replaceChildren();
+        actionsBox.replaceChildren();
+
+        if (pitchState.hand.length > 0) {
+          orderCards(pitchState.hand, prefs, "hearts").forEach(function (c) {
+            handBox.appendChild(makeCardEl(c, {
+              playable: true,
+              onClick: function () { playPitchCard(c.rank); }
+            }));
+          });
+        } else {
+          var again = document.createElement("button");
+          again.type = "button";
+          again.className = "btn gold";
+          again.textContent = pitchState.phase === "won_both" ? "Deal Again" : "Try the Other Card";
+          again.addEventListener("click", function () {
+            pitchState = initialPitchState();
+            renderPitch();
+          });
+          actionsBox.appendChild(again);
+        }
+      }
+
+      // ---- Six Games Guide ----
+      function renderGamesGuide() {
+        var grid = document.getElementById("gamesGrid");
+        grid.replaceChildren();
+        SIX_GAMES.forEach(function (g) {
+          var card = document.createElement("article");
+          card.className = "game-card";
+          var title = document.createElement("h3");
+          title.textContent = g.title;
+          var meta = document.createElement("div");
+          meta.className = "game-meta";
+          meta.textContent = g.players;
+          var p = document.createElement("p");
+          p.textContent = g.summary;
+          var ul = document.createElement("ul");
+          g.points.forEach(function (pt) {
+            var li = document.createElement("li");
+            li.textContent = pt;
+            ul.appendChild(li);
+          });
+          card.append(title, meta, p, ul);
+          grid.appendChild(card);
+        });
+      }
+
+      // ---- Tabs ----
+      function selectTab(name) {
+        document.querySelectorAll(".panel-view").forEach(function (el) {
+          el.classList.toggle("active", el.id === "tab-" + name);
+        });
+        document.querySelectorAll(".tab-btn").forEach(function (btn) {
+          btn.classList.toggle("active", btn.getAttribute("data-tab") === name);
+        });
+        window.scrollTo({ top: 0, behavior: "instant" });
+      }
+
+      document.querySelectorAll(".tab-btn").forEach(function (btn) {
+        btn.addEventListener("click", function () { selectTab(btn.getAttribute("data-tab")); });
+      });
+
+      document.getElementById("topSetupBtn").addEventListener("click", function () { selectTab("setup"); });
+      document.getElementById("quickPracticeBtn").addEventListener("click", function () { selectTab("practice"); });
+      document.getElementById("gamesPracticeBtn").addEventListener("click", function () { selectTab("practice"); });
+      document.getElementById("practiceOpenSetupBtn").addEventListener("click", function () { selectTab("setup"); });
+
+      document.getElementById("demoBtn").addEventListener("click", function () { openInvite(DEMO_URL, "Live Demo House"); });
+      document.getElementById("gamesDemoBtn").addEventListener("click", function () { openInvite(DEMO_URL, "Live Demo House"); });
+
+      document.getElementById("joinForm").addEventListener("submit", function (event) {
+        event.preventDefault();
+        var input = document.getElementById("inviteInput").value.trim();
+        openInvite(input);
+      });
+
+      // Setup listeners
+      document.getElementById("prefDisplayName").addEventListener("input", function (e) { savePrefs({ display_name: e.target.value.slice(0, 32) }); });
+      document.getElementById("prefHandedness").addEventListener("change", function (e) { savePrefs({ handedness: e.target.value }); });
+      document.getElementById("prefCardSort").addEventListener("change", function (e) { savePrefs({ card_sort: e.target.value }); });
+      document.getElementById("prefIndexSize").addEventListener("change", function (e) { savePrefs({ index_size: e.target.value }); });
+      document.getElementById("prefHighContrast").addEventListener("change", function (e) { savePrefs({ high_contrast: e.target.checked }); });
+      document.getElementById("prefVideoLayout").addEventListener("change", function (e) { savePrefs({ video_layout: e.target.value }); });
+      document.getElementById("prefAutoAudio").addEventListener("change", function (e) { savePrefs({ auto_join_audio: e.target.checked }); });
+      document.getElementById("prefAutoCamera").addEventListener("change", function (e) { savePrefs({ auto_join_camera: e.target.checked }); });
+      document.getElementById("prefLowBw").addEventListener("change", function (e) { savePrefs({ prefer_low_bandwidth: e.target.checked }); });
+      document.getElementById("resetPrefsBtn").addEventListener("click", async function () {
+        if (window.fchNative && typeof window.fchNative.resetPersonalPrefs === "function") {
+          try { prefs = Object.assign({}, DEFAULT_PREFS, await window.fchNative.resetPersonalPrefs()); } catch (_e) {}
+        } else {
+          prefs = Object.assign({}, DEFAULT_PREFS);
+          try { localStorage.removeItem(PREFS_KEY); } catch (_e) {}
+        }
+        applyPrefsToDom();
+      });
+
+      window.addEventListener("fch:native-prefs", function (ev) {
+        if (ev && ev.detail) {
+          prefs = Object.assign({}, DEFAULT_PREFS, ev.detail);
+          applyPrefsToDom();
+        }
+      });
+
+      renderGamesGuide();
+      loadPrefs();
+      loadHouses();
+    })();
   </script>
 </body>
 </html>

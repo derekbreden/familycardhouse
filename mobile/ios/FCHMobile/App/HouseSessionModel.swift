@@ -21,6 +21,8 @@ final class HouseSessionModel {
         }
     }
 
+    static let liveDemoURL = URL(string: "https://demo.familycardhouse.com/join/demo")!
+
     private(set) var savedHouses: [HouseBookmark]
     private(set) var activeBookmark: HouseBookmark?
     private(set) var webController: HouseWebViewController?
@@ -62,11 +64,21 @@ final class HouseSessionModel {
         }
     }
 
-    func openParsedInvite(_ parsed: ParsedInviteLink) {
+    func openParsedInvite(_ parsed: ParsedInviteLink, displayName: String? = nil) {
         inviteErrorMessage = nil
-        let bookmark = bookmarkStore.recordVisit(from: parsed)
+        let bookmark = bookmarkStore.recordVisit(from: parsed, name: displayName)
         savedHouses = bookmarkStore.load()
         activate(bookmark: bookmark, targetURL: parsed.destinationURL)
+    }
+
+    func openDemoHouse() {
+        inviteErrorMessage = nil
+        do {
+            let parsed = try InviteLinkParser.parse(Self.liveDemoURL)
+            openParsedInvite(parsed, displayName: "Live Demo House")
+        } catch {
+            inviteErrorMessage = error.localizedDescription
+        }
     }
 
     func openBookmark(_ bookmark: HouseBookmark) {

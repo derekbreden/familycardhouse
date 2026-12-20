@@ -1,15 +1,22 @@
 import SwiftUI
 import FCHMobileCore
 
+enum CompanionTab: Hashable {
+    case table
+    case practice
+    case games
+}
+
 struct RootHouseView: View {
     @Bindable var session: HouseSessionModel
+    @State private var selectedTab: CompanionTab = .table
 
     var body: some View {
         Group {
             if let bookmark = session.activeBookmark, let controller = session.webController {
                 activeHouseView(bookmark: bookmark, controller: controller)
             } else {
-                welcomeLobbyView
+                companionTabView
             }
         }
         .sheet(isPresented: $session.showPrefsSheet) {
@@ -20,7 +27,32 @@ struct RootHouseView: View {
         }
     }
 
-    private var welcomeLobbyView: some View {
+    private var companionTabView: some View {
+        TabView(selection: $selectedTab) {
+            joinTableTab
+                .tabItem {
+                    Label("Table", systemImage: "house.fill")
+                }
+                .tag(CompanionTab.table)
+
+            PracticePitchView(session: session)
+                .tabItem {
+                    Label("Practice", systemImage: "suit.heart.fill")
+                }
+                .tag(CompanionTab.practice)
+
+            SixGamesGuideSheet(session: session) {
+                selectedTab = .practice
+            }
+            .tabItem {
+                Label("Games", systemImage: "rectangle.grid.2x2.fill")
+            }
+            .tag(CompanionTab.games)
+        }
+        .tint(HousePalette.felt)
+    }
+
+    private var joinTableTab: some View {
         NavigationStack {
             ZStack {
                 LinearGradient(
@@ -31,26 +63,75 @@ struct RootHouseView: View {
                 .ignoresSafeArea()
 
                 ScrollView {
-                    VStack(spacing: 24) {
+                    VStack(spacing: 20) {
                         VStack(spacing: 10) {
                             Image(systemName: "suit.heart.fill")
-                                .font(.system(size: 40))
+                                .font(.system(size: 38))
                                 .foregroundStyle(HousePalette.red)
-                                .padding(16)
-                                .background(HousePalette.cream, in: RoundedRectangle(cornerRadius: 18))
+                                .padding(15)
+                                .background(HousePalette.cream, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                                .accessibilityHidden(true)
 
                             Text("Family Card House")
                                 .font(.system(.largeTitle, design: .serif, weight: .bold))
                                 .foregroundStyle(HousePalette.cream)
+                                .multilineTextAlignment(.center)
 
-                            Text("Tap a family invitation link to sit right down. Your card preferences stay with you across every house.")
+                            Text("Tap a family invitation link to sit right down — or explore all six games immediately in the Live Demo Table.")
                                 .font(.subheadline)
                                 .multilineTextAlignment(.center)
-                                .foregroundStyle(HousePalette.cream.opacity(0.88))
-                                .frame(maxWidth: 420)
+                                .foregroundStyle(HousePalette.cream.opacity(0.9))
+                                .frame(maxWidth: 440)
                         }
-                        .padding(.top, 24)
+                        .padding(.top, 16)
 
+                        // Prominent one-tap Live Demo Table card (works with zero login or host laptop)
+                        VStack(alignment: .leading, spacing: 12) {
+                            HStack(spacing: 8) {
+                                Image(systemName: "sparkles")
+                                    .foregroundStyle(HousePalette.felt)
+                                Text("No invitation link handy?")
+                                    .font(.headline)
+                                    .foregroundStyle(HousePalette.ink)
+                            }
+
+                            Text("Sit down right now at our always-open sample table to try Pitch, Rolling Green Shuffle, Nerts, Cribbage, Bridge, and Tiles — with your card setup synced live.")
+                                .font(.subheadline)
+                                .foregroundStyle(HousePalette.ink.opacity(0.84))
+                                .fixedSize(horizontal: false, vertical: true)
+
+                            Button {
+                                session.openDemoHouse()
+                            } label: {
+                                Label("Try Live Demo Table", systemImage: "play.circle.fill")
+                                    .font(.headline)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 12)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(HousePalette.felt)
+                            .foregroundStyle(HousePalette.cream)
+
+                            Button {
+                                selectedTab = .practice
+                            } label: {
+                                Label("Or Practice 2-Trick Pitch Offline", systemImage: "suit.heart.fill")
+                                    .font(.subheadline.weight(.semibold))
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 6)
+                            }
+                            .buttonStyle(.bordered)
+                            .tint(HousePalette.felt)
+                        }
+                        .padding(20)
+                        .background(HousePalette.paper, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                                .strokeBorder(HousePalette.gold, lineWidth: 1.5)
+                        )
+                        .frame(maxWidth: 520)
+
+                        // Join with an invite link card
                         VStack(alignment: .leading, spacing: 12) {
                             Text("Join with an invite link")
                                 .font(.headline)
@@ -83,7 +164,7 @@ struct RootHouseView: View {
                             .disabled(session.inviteInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         }
                         .padding(20)
-                        .background(HousePalette.paper, in: RoundedRectangle(cornerRadius: 20))
+                        .background(HousePalette.paper, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                         .frame(maxWidth: 520)
 
                         if !session.savedHouses.isEmpty {
@@ -110,13 +191,13 @@ struct RootHouseView: View {
                                                 .foregroundStyle(HousePalette.ink.opacity(0.5))
                                         }
                                         .padding(14)
-                                        .background(Color.white.opacity(0.82), in: RoundedRectangle(cornerRadius: 14))
+                                        .background(Color.white.opacity(0.86), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                                     }
                                     .buttonStyle(.plain)
                                 }
                             }
                             .padding(20)
-                            .background(HousePalette.paper, in: RoundedRectangle(cornerRadius: 20))
+                            .background(HousePalette.paper, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                             .frame(maxWidth: 520)
                         }
                     }
@@ -124,13 +205,17 @@ struct RootHouseView: View {
                     .padding(.bottom, 32)
                 }
             }
+            .navigationTitle("Table")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(HousePalette.felt, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
+            .toolbarColorScheme(.dark, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         session.showPrefsSheet = true
                     } label: {
                         Label("Preferences", systemImage: "slider.horizontal.3")
-                            .foregroundStyle(HousePalette.cream)
                     }
                 }
             }
@@ -181,12 +266,12 @@ struct RootHouseView: View {
                                 Button("Try Again") { controller.reload() }
                                     .buttonStyle(.borderedProminent)
                                     .tint(HousePalette.felt)
-                                Button("Switch House") { session.showHousesSheet = true }
+                                Button("Back to Lobby") { session.leaveCurrentHouse() }
                                     .buttonStyle(.bordered)
                             }
                         }
                         .padding(24)
-                        .background(HousePalette.paper, in: RoundedRectangle(cornerRadius: 20))
+                        .background(HousePalette.paper, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                         .padding(24)
                     }
                 }
@@ -197,7 +282,12 @@ struct RootHouseView: View {
             .toolbarBackground(.visible, for: .navigationBar)
             .toolbarColorScheme(.dark, for: .navigationBar)
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
+                ToolbarItemGroup(placement: .topBarLeading) {
+                    Button {
+                        session.leaveCurrentHouse()
+                    } label: {
+                        Label("Home", systemImage: "chevron.backward")
+                    }
                     Button {
                         session.showHousesSheet = true
                     } label: {

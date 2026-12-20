@@ -7,6 +7,8 @@
 //   - ManagedHouseRoom: SQLite-backed $20/month managed cloud house with lossless .fchhouse
 //                       bundle import/export and hibernatable room messaging & WebRTC signaling.
 
+import { renderLiveDemoHtml } from "./demo_table.mjs";
+
 const HOUSE_ID_RE = /^[A-Za-z0-9_-]{16,64}$/;
 const NONCE_RE = /^[0-9a-f]{16,128}$/i;
 const STRIPE_SESSION_ID_RE = /^cs_[A-Za-z0-9_]+$/;
@@ -1516,12 +1518,86 @@ export default {
       ]);
     }
 
+    const hostLower = url.hostname.toLowerCase();
+
+    // Always-on zero-account Live Demo Table at https://demo.familycardhouse.com/ (and /join/*)
+    // plus fallback route /v1/demo on the workers.dev endpoint.
+    const isDemoHost = hostLower === "demo.familycardhouse.com";
+    const isDemoApiPath = url.pathname === "/v1/demo" || url.pathname.startsWith("/v1/demo/");
+    if (isDemoHost && (url.pathname === "/status" || url.pathname === "/api/status")) {
+      if (request.method !== "GET" && request.method !== "HEAD") {
+        return jsonResponse({ ok: false, error: "method_not_allowed" }, 405);
+      }
+      if (request.method === "HEAD") {
+        return emptyResponse(200);
+      }
+      return jsonResponse({ online: true, demo: true }, 200);
+    }
+    if ((isDemoHost && !url.pathname.startsWith("/v1/")) || isDemoApiPath) {
+      if (request.method !== "GET" && request.method !== "HEAD") {
+        return jsonResponse({ ok: false, error: "method_not_allowed" }, 405);
+      }
+      return new Response(request.method === "HEAD" ? null : renderLiveDemoHtml(), {
+        status: 200,
+        headers: {
+          "Content-Type": "text/html; charset=utf-8",
+          "Cache-Control": "no-store",
+        },
+      });
+    }
+
+    // Direct zero-redirect signed release mirror for Microsoft Store Win32 & direct links:
+    // https://downloads.familycardhouse.com/v0.2.0/FamilyCardHouse-windows-setup.exe
+    if (hostLower === "downloads.familycardhouse.com") {
+      if (request.method !== "GET" && request.method !== "HEAD") {
+        return jsonResponse({ ok: false, error: "method_not_allowed" }, 405);
+      }
+      const dlMatch = url.pathname.match(
+        /^\/(v[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?)\/((?:FamilyCardHouse|family-card-house)-[A-Za-z0-9._-]+|latest\.json|SHA256SUMS\.txt)$/,
+      );
+      if (!dlMatch) {
+        return jsonResponse({ ok: false, error: "not_found" }, 404);
+      }
+      const [, tag, filename] = dlMatch;
+      const upstreamUrl = `https://github.com/derekbreden/familycardhouse/releases/download/${tag}/${filename}`;
+      const fetcher = getFetcher(env);
+      const upstreamHeaders = new Headers({ "User-Agent": "FamilyCardHouse-ReleaseMirror/0.2" });
+      const range = request.headers.get("Range");
+      if (range) upstreamHeaders.set("Range", range);
+      const upstream = await fetcher(upstreamUrl, {
+        method: request.method,
+        headers: upstreamHeaders,
+        redirect: "follow",
+      });
+      if (!upstream.ok && upstream.status !== 206) {
+        return jsonResponse({ ok: false, error: "asset_not_found" }, upstream.status === 404 ? 404 : 502);
+      }
+      const outHeaders = new Headers();
+      outHeaders.set(
+        "Content-Type",
+        filename.endsWith(".json")
+          ? "application/json; charset=utf-8"
+          : filename.endsWith(".txt")
+            ? "text/plain; charset=utf-8"
+            : "application/octet-stream",
+      );
+      for (const h of ["content-length", "content-range", "accept-ranges", "etag", "last-modified"]) {
+        const v = upstream.headers.get(h);
+        if (v) outHeaders.set(h, v);
+      }
+      outHeaders.set("Content-Disposition", `attachment; filename="${filename}"`);
+      outHeaders.set("Cache-Control", "public, max-age=86400");
+      return new Response(request.method === "HEAD" ? null : upstream.body, {
+        status: upstream.status,
+        headers: outHeaders,
+      });
+    }
+
     // Wildcard house subdomain routing: https://<house-label>.familycardhouse.com/...
     // Provides per-house browser origin isolation (localStorage, camera/mic permissions)
     // and clean human invite links while preserving all /v1/* relay API routes.
-    const hostLower = url.hostname.toLowerCase();
     const subMatch = hostLower.match(/^([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)\.familycardhouse\.com$/);
-    const RESERVED_SUBS = new Set(["www", "relay", "api", "status", "mail", "docs", "cdn"]);
+    const RESERVED_SUBS = new Set(["www", "relay", "api", "status", "mail", "docs", "cdn", "demo", "downloads"]);
     if (subMatch && !RESERVED_SUBS.has(subMatch[1]) && !url.pathname.startsWith("/v1/")) {
       const rawLabel = subMatch[1];
       const normalizedHouseId = rawLabel.startsWith("fch-")
@@ -1546,13 +1622,14 @@ export default {
         }
         if (url.pathname === "/" || url.pathname.startsWith("/join/")) {
           // Preview-crawler safe landing page: GET never seats a player or touches host state.
+          // Neutral same-origin doorway with zero external purchase or pricing links.
           const statusRes = await stub.fetch(
             new Request(`https://${hostLower}/v1/status/${normalizedHouseId}`),
           );
           const statusData = await statusRes.json().catch(() => ({ online: false }));
           const online = Boolean(statusData.online);
           const safeHost = hostLower.replace(/[^a-z0-9.-]/g, "");
-          const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Family Card House · Invitation</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0d493f;color:#f7f0e2;font:16px/1.5 -apple-system,BlinkMacSystemFont,sans-serif;padding:24px}.card{max-width:440px;width:100%;background:#f8f2e4;color:#102a24;border-radius:18px;padding:26px;border:2px solid #c99d4e;box-shadow:0 16px 40px #0005}h1{font:700 24px/1.2 Georgia,serif;margin:0 0 10px}p{margin:0 0 14px;color:#384b45}.pill{display:inline-block;padding:4px 10px;border-radius:999px;font-size:13px;font-weight:700;background:${online ? "#daf5e6;color:#12603b" : "#f5e8cc;color:#6e4b12"};margin-bottom:14px}a.btn{display:inline-block;padding:11px 18px;border-radius:10px;background:#0d493f;color:#f8f2e4;text-decoration:none;font-weight:700}</style></head><body><main class="card"><span class="pill">${online ? "House is open right now" : "Host laptop is currently offline"}</span><h1>Family Card House</h1><p>You’ve been invited to <strong>${safeHost}</strong>. No account is needed — guests play free in the browser or with the free iPhone or Android app.</p><p>${online ? "Open this invite in the Family Card House app or wait a moment as your host’s table connects." : "Ask your host to open Family Card House on their laptop, then refresh this link."}</p><a class="btn" href="https://familycardhouse.com/">About Family Card House</a></main></body></html>`;
+          const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Family Card House · Invitation</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0d493f;color:#f7f0e2;font:16px/1.5 -apple-system,BlinkMacSystemFont,sans-serif;padding:24px}.card{max-width:440px;width:100%;background:#f8f2e4;color:#102a24;border-radius:18px;padding:26px;border:2px solid #c99d4e;box-shadow:0 16px 40px #0005}h1{font:700 24px/1.2 Georgia,serif;margin:0 0 10px}p{margin:0 0 14px;color:#384b45}.pill{display:inline-block;padding:4px 10px;border-radius:999px;font-size:13px;font-weight:700;background:${online ? "#daf5e6;color:#12603b" : "#f5e8cc;color:#6e4b12"};margin-bottom:14px}button.btn{display:inline-block;padding:11px 18px;border:0;border-radius:10px;background:#0d493f;color:#f8f2e4;font:inherit;font-weight:700;cursor:pointer}</style></head><body><main class="card"><span class="pill">${online ? "House is open right now" : "Host laptop is currently offline"}</span><h1>Family Card House</h1><p>You’ve been invited to <strong>${safeHost}</strong>. No account is needed — guests join right in the browser or with the free iPhone or Android companion app.</p><p>${online ? "Your host’s table is open. Refresh if the card table does not finish loading in a moment." : "Ask your host to open Family Card House on their laptop, then tap Check Again below."}</p><button type="button" class="btn" onclick="location.reload()">Check Again</button></main></body></html>`;
           return new Response(html, {
             status: 200,
             headers: {

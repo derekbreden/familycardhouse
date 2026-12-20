@@ -22,4 +22,25 @@ final class FCHMobileTests: XCTestCase {
         XCTAssertEqual(model.activeBookmark?.seatFragment, "seat=north")
         XCTAssertNotNil(model.webController)
     }
+
+    func testSessionModelOpensLiveDemoHouse() {
+        let suiteName = "com.familycardhouse.app.tests.demo.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let model = HouseSessionModel(
+            prefsStore: PersonalPrefsStore(defaults: defaults),
+            bookmarkStore: HouseBookmarkStore(defaults: defaults)
+        )
+        model.openDemoHouse()
+
+        XCTAssertNil(model.inviteErrorMessage)
+        XCTAssertEqual(model.activeBookmark?.name, "Live Demo House")
+        XCTAssertEqual(model.activeBookmark?.origin.displayString, "https://demo.familycardhouse.com")
+        XCTAssertNotNil(model.webController)
+
+        model.leaveCurrentHouse()
+        XCTAssertNil(model.activeBookmark)
+        XCTAssertNil(model.webController)
+    }
 }

@@ -228,6 +228,9 @@ public final class HouseBookmarkStore: @unchecked Sendable {
     }
 
     private func defaultDisplayName(for invite: ParsedInviteLink) -> String {
+        if invite.origin.host == "demo.familycardhouse.com" {
+            return "Live Demo House"
+        }
         if invite.origin.host == "familycardhouse.com" {
             if !invite.housePath.isEmpty {
                 let tail = invite.housePath.split(separator: "/").last.map(String.init) ?? ""

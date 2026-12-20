@@ -259,4 +259,88 @@ final class FCHMobileCoreTests: XCTestCase {
         XCTAssertFalse(js.contains("</script>"))
         XCTAssertTrue(js.contains("<\\/script>"))
     }
+
+    // MARK: - Live Demo Link & Offline Practice Pitch
+
+    func testParsesDemoHouseUniversalLinkWithFriendlyDefaultName() throws {
+        let suiteName = "com.familycardhouse.tests.demo.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let parsed = try InviteLinkParser.parse("https://demo.familycardhouse.com/join/demo")
+        XCTAssertEqual(parsed.sourceKind, .universalLink)
+        XCTAssertEqual(parsed.origin.displayString, "https://demo.familycardhouse.com")
+        XCTAssertEqual(parsed.inviteCode, "demo")
+
+        let store = HouseBookmarkStore(defaults: defaults)
+        let bookmark = store.recordVisit(from: parsed)
+        XCTAssertEqual(bookmark.name, "Live Demo House")
+    }
+
+    func testOfflinePracticePitchWinningAndSplitBranches() throws {
+        let start = PracticePitchState.initial
+        XCTAssertEqual(start.phase, .trickOneChoice)
+        XCTAssertEqual(start.tablePlays.count, 4)
+        XCTAssertEqual(start.yourHand, [PracticePitchState.aceOfHearts, PracticePitchState.fourOfHearts])
+
+        // Branch 1: Duck with 4♥ -> Grandpa's K♥ takes trick 1, then A♥ takes trick 2 (2-0 win)
+        let afterDuck = try XCTUnwrap(start.playing(PracticePitchState.fourOfHearts))
+        XCTAssertEqual(afterDuck.phase, .trickTwoAfterGrandpaWon)
+        XCTAssertEqual(afterDuck.completedTricks.first?.winner, .grandpa)
+        XCTAssertEqual(afterDuck.yourHand, [PracticePitchState.aceOfHearts])
+        XCTAssertEqual(afterDuck.playedCard(for: .frank), PracticeCard(suit: .hearts, rank: 12))
+
+        let wonBoth = try XCTUnwrap(afterDuck.playing(PracticePitchState.aceOfHearts))
+        XCTAssertEqual(wonBoth.phase, .completeWonBoth)
+        XCTAssertTrue(wonBoth.isFinished)
+        XCTAssertTrue(wonBoth.partnershipWonBoth)
+        XCTAssertEqual(wonBoth.completedTricks.map(\.winner), [.grandpa, .you])
+        XCTAssertNil(wonBoth.playing(PracticePitchState.aceOfHearts))
+
+        // Branch 2: Overtake with A♥ -> You win trick 1, lead 4♥, Frank's Q♥ takes trick 2 (1-1 split)
+        let afterOvertake = try XCTUnwrap(start.playing(PracticePitchState.aceOfHearts))
+        XCTAssertEqual(afterOvertake.phase, .trickTwoAfterYouWon)
+        XCTAssertEqual(afterOvertake.completedTricks.first?.winner, .you)
+        XCTAssertEqual(afterOvertake.tablePlays.count, 0)
+        XCTAssertEqual(afterOvertake.yourHand, [PracticePitchState.fourOfHearts])
+
+        let split = try XCTUnwrap(afterOvertake.playing(PracticePitchState.fourOfHearts))
+        XCTAssertEqual(split.phase, .completeSplit)
+        XCTAssertTrue(split.isFinished)
+        XCTAssertFalse(split.partnershipWonBoth)
+        XCTAssertEqual(split.completedTricks.map(\.winner), [.you, .frank])
+    }
+
+    func testPracticeCardOrderingFollowsHandednessAndCardSort() {
+        let sample = PracticeCard.stylePreviewSample
+
+        let trumpRight = PracticeCard.orderedHand(
+            sample,
+            prefs: PersonalPrefs(handedness: .right, cardSort: .trumpFirst),
+            trump: .hearts
+        )
+        XCTAssertEqual(trumpRight.first, PracticeCard(suit: .hearts, rank: 14))
+        XCTAssertEqual(trumpRight[1], PracticeCard(suit: .hearts, rank: 4))
+
+        let trumpLeft = PracticeCard.orderedHand(
+            sample,
+            prefs: PersonalPrefs(handedness: .left, cardSort: .trumpFirst),
+            trump: .hearts
+        )
+        XCTAssertEqual(trumpLeft, Array(trumpRight.reversed()))
+
+        let byRank = PracticeCard.orderedHand(
+            sample,
+            prefs: PersonalPrefs(handedness: .right, cardSort: .rankThenSuit),
+            trump: .hearts
+        )
+        XCTAssertEqual(byRank.map(\.rank), [14, 13, 11, 10, 4])
+
+        let manualRight = PracticeCard.orderedHand(
+            sample,
+            prefs: PersonalPrefs(handedness: .right, cardSort: .manual),
+            trump: .hearts
+        )
+        XCTAssertEqual(manualRight, sample)
+    }
 }

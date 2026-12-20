@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   BRIDGE_VERSION,
@@ -11,6 +12,7 @@ import {
   loadPersonalPrefs,
   normalizePersonalPrefs,
   parseInviteLink,
+  recordHouseVisit,
   savePersonalPrefs,
 } from "../dist/index.js";
 
@@ -228,4 +230,36 @@ test("installFchAndroidBridge injects window.__FCH_NATIVE_PREFS__, handles App L
   assert.equal(invalidLinks.length, 1);
 
   await bridge.dispose();
+});
+
+test("demo.familycardhouse.com invite parses cleanly and bundled web/index.html meets companion review standards", async () => {
+  const storage = createMemoryStorageAdapter();
+  const demoInvite = parseInviteLink("https://demo.familycardhouse.com/join/demo");
+  assert.equal(demoInvite.sourceKind, "app_link");
+  assert.equal(demoInvite.origin.displayString, "https://demo.familycardhouse.com");
+  assert.equal(demoInvite.inviteCode, "demo");
+
+  const bookmark = await recordHouseVisit(storage, demoInvite);
+  assert.equal(bookmark.name, "Live Demo House");
+
+  const html = readFileSync(new URL("../web/index.html", import.meta.url), "utf8");
+  assert.ok(html.includes("https://demo.familycardhouse.com/join/demo"));
+  assert.ok(html.includes("Try Live Demo Table"));
+  for (const game of ["Pitch", "Rolling Green Shuffle", "Nerts", "Cribbage", "Bridge", "Tiles"]) {
+    assert.ok(html.includes(game), `expected offline web/index.html to mention ${game}`);
+  }
+  // Zero external pricing/checkout links or disallowed wording inside the Android companion bundle
+  for (const forbidden of [
+    "stripe",
+    "checkout",
+    "$20",
+    "self-hosted",
+    "chips",
+  ]) {
+    assert.equal(
+      html.toLowerCase().includes(forbidden),
+      false,
+      `unexpected forbidden term "${forbidden}" in web/index.html`,
+    );
+  }
 });
