@@ -181,7 +181,8 @@ final class HouseSessionModel {
         inviteInput: String = "",
         inviteError: String? = nil,
         doorway: DoorwayContext? = nil,
-        soloSession: SoloTableSession? = nil
+        soloSession: SoloTableSession? = nil,
+        liveRoom: LiveHouseRoomState? = nil
     ) -> HouseSessionModel {
         let suite = UserDefaults(suiteName: "fch.snapshot.ephemeral.\(UUID().uuidString)") ?? .standard
         let model = HouseSessionModel(
@@ -198,7 +199,9 @@ final class HouseSessionModel {
         model.inviteInput = inviteInput
         model.inviteErrorMessage = inviteError
         model.doorway = doorway
-        if let soloSession {
+        if let liveRoom {
+            model.activeTable = .live(liveRoom)
+        } else if let soloSession {
             model.activeTable = .solo(soloSession)
         }
         return model
@@ -315,6 +318,14 @@ final class HouseSessionModel {
         if navigationPath.last == .table {
             navigationPath.removeLast()
         }
+    }
+
+    func leaveTableAndOpenJoin() {
+        aiLoopTask?.cancel()
+        aiLoopTask = nil
+        stopLiveRoomTasks()
+        activeTable = nil
+        navigationPath = [.joinTable]
     }
 
     private func scheduleSoloAILoop(for solo: SoloTableSession) {

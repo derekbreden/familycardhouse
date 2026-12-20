@@ -2,13 +2,15 @@ import SwiftUI
 import FCHMobileCore
 
 /// 100%-native SwiftUI 15×15 Tiles (crossword) table for Family Card House.
-/// Features an interactive pinch-zoomable & pannable bonus board, tactile wooden 7-tile rack,
-/// blank-tile A–Z letter picker, shared dictionary lookup sheet, and free challenge banner.
+/// Seats opponents around the board with small video presence frames, a two-column
+/// iPad Landscape tabletop layout, interactive pinch-zoom & pan bonus grid, tactile
+/// wooden 7-tile rack with shuffle, blank-tile A–Z picker, and shared word lookup.
 struct TilesGameView: View {
     let snapshot: SeatViewSnapshot
     let state: TilesSeatState
     let seatID: String
     let isSolo: Bool
+    var presence: TablePresenceContext = .solo
     let prefs: PersonalPrefs
     let onAction: (JSONValue) -> Void
 
@@ -32,6 +34,7 @@ struct TilesGameView: View {
 
     @State private var stagedPlacements: [StagedTilePlacement] = []
     @State private var selectedRackTileID: UInt32? = nil
+    @State private var rackOrder: [UInt32] = []
     @State private var isExchangeMode: Bool = false
     @State private var selectedExchangeIDs: Set<UInt32> = []
     @State private var blankPickerTarget: BlankPickerTarget? = nil
@@ -51,6 +54,18 @@ struct TilesGameView: View {
         !snapshot.finished && state.currentTurn == seatID && state.legal.canPlayTiles
     }
 
+    private var myScore: Int {
+        snapshot.scores[seatID] ?? 0
+    }
+
+    private var opponentSeats: [String] {
+        guard !state.seats.isEmpty else { return [] }
+        if let idx = state.seats.firstIndex(of: seatID) {
+            return (1..<state.seats.count).map { state.seats[(idx + $0) % state.seats.count] }
+        }
+        return state.seats.filter { $0 != seatID }
+    }
+
     private var stagedByCoord: [Int: StagedTilePlacement] {
         var map: [Int: StagedTilePlacement] = [:]
         map.reserveCapacity(stagedPlacements.count)
@@ -64,8 +79,24 @@ struct TilesGameView: View {
         Set(stagedPlacements.map(\.tileID))
     }
 
+    private var orderedRackTiles: [TilesRackTileWire] {
+        let byID = Dictionary(uniqueKeysWithValues: state.myRack.map { ($0.id, $0) })
+        var result: [TilesRackTileWire] = []
+        result.reserveCapacity(state.myRack.count)
+        var seen: Set<UInt32> = []
+        for id in rackOrder {
+            if let tile = byID[id], seen.insert(id).inserted {
+                result.append(tile)
+            }
+        }
+        for tile in state.myRack where seen.insert(tile.id).inserted {
+            result.append(tile)
+        }
+        return result
+    }
+
     private var availableRackTiles: [TilesRackTileWire] {
-        state.myRack.filter { !stagedTileIDs.contains($0.id) }
+        orderedRackTiles.filter { !stagedTileIDs.contains($0.id) }
     }
 
     private var isBoardEmpty: Bool {
@@ -77,12 +108,20 @@ struct TilesGameView: View {
         return true
     }
 
+    private var isCenterStarUncovered: Bool {
+        isBoardEmpty && stagedByCoord[7 * 15 + 7] == nil
+    }
+
     private var effectiveZoom: CGFloat {
         min(2.6, max(1.0, zoomScale * gestureMagnification))
     }
 
     private var isZoomedIn: Bool {
         zoomScale > 1.05
+    }
+
+    private var isFinished: Bool {
+        snapshot.finished || snapshot.phase == "finished"
     }
 
     private func displayName(for seat: String) -> String {
@@ -93,40 +132,15 @@ struct TilesGameView: View {
 
     var body: some View {
         GeometryReader { geo in
-            let isWide = geo.size.width >= 600
-            VStack(spacing: isWide ? 10 : 7) {
-                topScoreAndUtilityStrip(isWide: isWide)
+            let profile = TableLayoutProfile(size: geo.size)
 
-                if let pending = state.pendingChallenge,
-                   state.legal.canAccept || state.legal.canChallenge
-                {
-                    pendingChallengeBanner(pending)
-                }
-
-                if let check = state.lastDictionaryCheck {
-                    dictionaryCheckBanner(check)
-                } else if let lookup = state.lastChallengeLookup,
-                          state.pendingChallenge == nil,
-                          !snapshot.finished
-                {
-                    lastPlayLookupBanner(lookup)
-                }
-
-                // Center Interactive 15×15 Bonus Board
-                boardStage(isWide: isWide)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                // Bottom Wooden Rack + Actions (or Finished Endgame Summary)
-                if snapshot.finished || snapshot.phase == "finished" {
-                    endgameSummaryCard(isWide: isWide)
+            Group {
+                if profile.isLandscape {
+                    landscapeTwoColumnLayout(profile: profile)
                 } else {
-                    bottomRackAndActionPanel(isWide: isWide)
+                    portraitStackedLayout(profile: profile)
                 }
             }
-            .padding(.horizontal, isWide ? 20 : 10)
-            .padding(.top, 2)
-            .padding(.bottom, isWide ? 20 : 18)
-            .frame(maxWidth: isWide ? 780 : .infinity, maxHeight: .infinity)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .onChange(of: state.moveNumber) { _, _ in
@@ -142,6 +156,10 @@ struct TilesGameView: View {
                 selectedRackTileID = nil
             }
             selectedExchangeIDs = selectedExchangeIDs.intersection(rackIDs)
+            rackOrder.removeAll { !rackIDs.contains($0) }
+            for tile in newRack where !rackOrder.contains(tile.id) {
+                rackOrder.append(tile.id)
+            }
         }
         .sheet(item: $blankPickerTarget) { target in
             blankLetterPickerSheet(target: target)
@@ -155,150 +173,293 @@ struct TilesGameView: View {
         }
     }
 
-    // MARK: - Top Compact Score & Utility Strip
+    // MARK: - iPad Landscape Two-Column Tabletop Layout (1194×834)
 
-    private func topScoreAndUtilityStrip(isWide: Bool) -> some View {
-        VStack(spacing: 6) {
-            // Row 1: Scores + Bag Count
-            HStack(spacing: 6) {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(state.seats, id: \.self) { seat in
-                            let score = snapshot.scores[seat] ?? 0
-                            let isTurn = (!snapshot.finished && state.currentTurn == seat)
-                            let isMe = (seat == seatID)
+    private func landscapeTwoColumnLayout(profile: TableLayoutProfile) -> some View {
+        HStack(spacing: 16) {
+            // Left/Center: Full-Height 15×15 Interactive Bonus Board Framed in Parlor Felt
+            ZStack {
+                TableFeltRim(cornerRadius: 28)
+                boardStage(profile: profile)
+                    .padding(10)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                            HStack(spacing: 5) {
-                                Circle()
-                                    .fill(isTurn ? HousePalette.brass : HousePalette.textMuted.opacity(0.35))
-                                    .frame(width: 7, height: 7)
+            // Right Column (~332pt): Seated Opponents · Utility & Banners · Rack & Actions
+            VStack(spacing: 12) {
+                // Top: Seated Opponents + Compact You Score & Bag Count Pills
+                VStack(spacing: 10) {
+                    opponentSeatStrip(
+                        compact: opponentSeats.count > 2,
+                        horizontalCompact: opponentSeats.count > 2
+                    )
 
-                                if isSolo && !isMe {
-                                    Image(systemName: "cpu")
-                                        .font(.system(size: 9.5, weight: .semibold))
-                                        .foregroundStyle(HousePalette.textMuted)
-                                }
-
-                                Text(displayName(for: seat))
-                                    .font(.system(size: isWide ? 14 : 12.5, weight: .semibold))
-                                    .foregroundStyle(isMe ? HousePalette.textPrimary : HousePalette.textSecondary)
-                                    .lineLimit(1)
-
-                                Text("\(score)")
-                                    .font(.system(size: isWide ? 16 : 14.5, weight: .bold, design: .serif).monospacedDigit())
-                                    .foregroundStyle(isTurn ? HousePalette.brass : HousePalette.textPrimary)
-                            }
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 5)
-                            .background(
-                                Capsule().fill(isTurn ? HousePalette.raised.opacity(0.88) : HousePalette.well.opacity(0.76))
-                            )
-                            .overlay(
-                                Capsule().strokeBorder(
-                                    isTurn ? HousePalette.brass.opacity(0.65) : HousePalette.hairline,
-                                    lineWidth: 1
-                                )
-                            )
-                        }
+                    HStack(spacing: 8) {
+                        selfScorePill(compact: false)
+                        bagCountPill(compact: false)
                     }
                 }
+                .padding(12)
+                .frame(maxWidth: .infinity)
+                .background(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(HousePalette.well.opacity(0.66))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(HousePalette.hairline, lineWidth: 1)
+                )
 
-                // Bag count pill
-                HStack(spacing: 4) {
-                    Image(systemName: "bag.fill")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(HousePalette.brass)
-                    Text("\(state.bagCount) left in bag")
-                        .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(HousePalette.textSecondary)
-                        .lineLimit(1)
-                }
-                .padding(.horizontal, 9)
-                .padding(.vertical, 5)
-                .background(HousePalette.well.opacity(0.80), in: Capsule())
-                .overlay(Capsule().strokeBorder(HousePalette.hairline, lineWidth: 1))
-            }
+                // Middle: Utility Controls + Any Active Challenge / Dictionary Check Banner
+                VStack(spacing: 8) {
+                    HStack(spacing: 8) {
+                        zoomTogglePill(expand: true)
+                        lookupWordPill(expand: true)
+                    }
 
-            // Row 2: Compact Controls (Turn status · Fit/2× Zoom · Look Up)
-            HStack(spacing: 8) {
-                HStack(spacing: 5) {
-                    Image(systemName: snapshot.finished ? "flag.checkered" : (isMyTurn ? "sparkles" : "clock"))
-                        .font(.system(size: 10.5, weight: .bold))
-                        .foregroundStyle(isMyTurn ? HousePalette.brass : HousePalette.textMuted)
-                    Text(
-                        snapshot.finished
-                            ? "Game Complete"
-                            : (isMyTurn ? "Your Turn" : "\(displayName(for: state.currentTurn ?? "Opponent"))’s Turn")
-                    )
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(isMyTurn ? HousePalette.brass : HousePalette.textSecondary)
-                    .lineLimit(1)
+                    activeStatusBanners
                 }
 
                 Spacer(minLength: 4)
 
-                // 1-Tap Fit / 2× Zoom Toggle
-                Button {
-                    HouseHaptics.light()
-                    withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
-                        if isZoomedIn {
-                            zoomScale = 1.0
-                            panOffset = .zero
-                        } else {
-                            zoomScale = 2.0
-                        }
+                // Bottom: Tactile Wooden 7-Tile Rack + Cleanly Stacked Action Buttons
+                if isFinished {
+                    endgameSummaryCard(profile: profile)
+                } else {
+                    VStack(spacing: 10) {
+                        rackStatusHeader(compact: false)
+                        woodenRackRail(maxTileWidth: 44, height: 64, gap: 4)
+                        landscapeStackedActions
                     }
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: isZoomedIn ? "minus.magnifyingglass" : "plus.magnifyingglass")
-                            .font(.system(size: 11, weight: .bold))
-                        Text(isZoomedIn ? "Fit" : "2× Zoom")
-                            .font(.caption.weight(.semibold))
-                    }
-                    .foregroundStyle(isZoomedIn ? HousePalette.brassInk : HousePalette.textPrimary)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
+                    .padding(12)
                     .background(
-                        isZoomedIn ? HousePalette.brass : HousePalette.well.opacity(0.82),
-                        in: Capsule()
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .fill(HousePalette.well.opacity(0.62))
                     )
                     .overlay(
-                        Capsule().strokeBorder(isZoomedIn ? Color.clear : HousePalette.hairlineStrong, lineWidth: 1)
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .strokeBorder(HousePalette.hairline, lineWidth: 1)
                     )
                 }
-                .buttonStyle(.plain)
+            }
+            .frame(width: 332)
+            .frame(maxHeight: .infinity)
+        }
+        .padding(.horizontal, 18)
+        .padding(.top, 2)
+        .padding(.bottom, 12)
+        .frame(maxWidth: 1180, maxHeight: .infinity)
+    }
 
-                // Shared Dictionary Look Up Pill
-                Button {
-                    HouseHaptics.light()
-                    lookupInput = ""
-                    showLookupSheet = true
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "magnifyingglass")
-                            .font(.system(size: 11, weight: .bold))
-                        Text("Look Up")
-                            .font(.caption.weight(.semibold))
-                    }
-                    .foregroundStyle(state.legal.canLookupWord ? HousePalette.brass : HousePalette.disabledInk)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(HousePalette.well.opacity(0.82), in: Capsule())
-                    .overlay(
-                        Capsule().strokeBorder(
-                            state.legal.canLookupWord ? HousePalette.brass.opacity(0.42) : HousePalette.hairline,
-                            lineWidth: 1
-                        )
+    // MARK: - iPhone Portrait (393×852) & iPad Portrait (834×1194) Layout
+
+    private func portraitStackedLayout(profile: TableLayoutProfile) -> some View {
+        VStack(spacing: profile.isWide ? 10 : 7) {
+            portraitTopBar(profile: profile)
+
+            activeStatusBanners
+
+            // Center: Full-Width Crisp Square 15×15 Bonus Board hugged tightly by Parlor Felt Rim
+            boardStage(profile: profile)
+                .padding(profile.isWide ? 10 : 6)
+                .background(TableFeltRim(cornerRadius: profile.isWide ? 24 : 16))
+                .aspectRatio(1, contentMode: .fit)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            // Bottom: Wooden 7-Tile Rack + Clean Action Row (or Endgame Summary)
+            if isFinished {
+                endgameSummaryCard(profile: profile)
+            } else {
+                VStack(spacing: profile.isWide ? 9 : 6) {
+                    rackStatusHeader(compact: profile.isCompact)
+                    woodenRackRail(
+                        maxTileWidth: profile.isWide ? 56 : 47,
+                        height: profile.isWide ? 74 : 62,
+                        gap: profile.isWide ? 8 : 5
                     )
+                    portraitActionRow(profile: profile)
                 }
-                .buttonStyle(.plain)
-                .disabled(!state.legal.canLookupWord)
+            }
+        }
+        .padding(.horizontal, profile.isWide ? 20 : 8)
+        .padding(.top, 2)
+        .padding(.bottom, profile.isWide ? 18 : 12)
+        .frame(maxWidth: profile.isWide ? 780 : .infinity, maxHeight: .infinity)
+    }
+
+    @ViewBuilder
+    private func portraitTopBar(profile: TableLayoutProfile) -> some View {
+        let splitRows = profile.isCompact && opponentSeats.count >= 3
+
+        if splitRows {
+            VStack(spacing: 6) {
+                opponentSeatStrip(compact: true, horizontalCompact: true)
+
+                HStack(spacing: 6) {
+                    selfScorePill(compact: true)
+                    bagCountPill(compact: true)
+                    Spacer(minLength: 2)
+                    zoomTogglePill(expand: false)
+                    lookupWordPill(expand: false)
+                }
+            }
+        } else {
+            HStack(alignment: .center, spacing: profile.isWide ? 14 : 8) {
+                opponentSeatStrip(
+                    compact: profile.isCompact,
+                    horizontalCompact: profile.isCompact && opponentSeats.count > 1
+                )
+
+                Spacer(minLength: 4)
+
+                VStack(alignment: .trailing, spacing: 6) {
+                    HStack(spacing: 6) {
+                        selfScorePill(compact: profile.isCompact)
+                        bagCountPill(compact: profile.isCompact)
+                    }
+                    HStack(spacing: 6) {
+                        zoomTogglePill(expand: false)
+                        lookupWordPill(expand: false)
+                    }
+                }
             }
             .padding(.horizontal, 2)
         }
     }
 
-    // MARK: - Contextual Banners (Dictionary Check, Auto-Lookup, Pending Challenge)
+    // MARK: - Seated Opponent Pods & Utility Pills
+
+    private func opponentSeatStrip(compact: Bool, horizontalCompact: Bool) -> some View {
+        HStack(spacing: compact ? 8 : 14) {
+            ForEach(opponentSeats, id: \.self) { opp in
+                let score = snapshot.scores[opp] ?? 0
+                let isTurn = !isFinished && state.currentTurn == opp
+                TableSeatPod(
+                    name: displayName(for: opp),
+                    videoState: presence.videoState(for: opp, isActiveTurn: isTurn),
+                    stat: "\(score) pts",
+                    isActiveTurn: isTurn,
+                    compact: compact,
+                    horizontalCompact: horizontalCompact
+                )
+            }
+        }
+    }
+
+    private func selfScorePill(compact: Bool) -> some View {
+        // Quiet borderless score readout (distinct from tappable 2x Zoom / Look Up buttons below)
+        HStack(spacing: 5) {
+            Circle()
+                .fill(isMyTurn ? HousePalette.brass : HousePalette.textMuted.opacity(0.45))
+                .frame(width: 7, height: 7)
+            Text("You: \(myScore)\(compact ? "" : " pts")")
+                .font(.system(size: compact ? 13 : 14, weight: .bold).monospacedDigit())
+                .foregroundStyle(isMyTurn ? HousePalette.brass : HousePalette.textPrimary)
+                .lineLimit(1)
+                .fixedSize()
+        }
+        .padding(.horizontal, 4)
+        .padding(.vertical, 3)
+    }
+
+    private func bagCountPill(compact: Bool) -> some View {
+        // Quiet borderless bag counter
+        HStack(spacing: 4) {
+            Image(systemName: "bag.fill")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(HousePalette.brass.opacity(0.85))
+            Text("\(state.bagCount) in bag")
+                .font(.system(size: compact ? 12 : 13, weight: .semibold).monospacedDigit())
+                .foregroundStyle(HousePalette.textSecondary)
+                .lineLimit(1)
+                .fixedSize()
+        }
+        .padding(.horizontal, 4)
+        .padding(.vertical, 3)
+    }
+
+    private func zoomTogglePill(expand: Bool) -> some View {
+        Button {
+            HouseHaptics.light()
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                if isZoomedIn {
+                    zoomScale = 1.0
+                    panOffset = .zero
+                } else {
+                    zoomScale = 2.0
+                }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: isZoomedIn ? "minus.magnifyingglass" : "plus.magnifyingglass")
+                    .font(.system(size: 11, weight: .bold))
+                Text(isZoomedIn ? "Fit" : "2× Zoom")
+                    .font(.caption.weight(.semibold))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(isZoomedIn ? HousePalette.brassInk : HousePalette.textPrimary)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .frame(maxWidth: expand ? .infinity : nil)
+            .background(
+                isZoomedIn ? HousePalette.brass : HousePalette.well.opacity(0.84),
+                in: Capsule()
+            )
+            .overlay(
+                Capsule().strokeBorder(isZoomedIn ? Color.clear : HousePalette.hairlineStrong, lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func lookupWordPill(expand: Bool) -> some View {
+        Button {
+            HouseHaptics.light()
+            lookupInput = ""
+            showLookupSheet = true
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 11, weight: .bold))
+                Text("Look Up")
+                    .font(.caption.weight(.semibold))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(state.legal.canLookupWord ? HousePalette.brass : HousePalette.disabledInk)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .frame(maxWidth: expand ? .infinity : nil)
+            .background(HousePalette.well.opacity(0.84), in: Capsule())
+            .overlay(
+                Capsule().strokeBorder(
+                    state.legal.canLookupWord ? HousePalette.brass.opacity(0.45) : HousePalette.hairline,
+                    lineWidth: 1
+                )
+            )
+        }
+        .buttonStyle(.plain)
+        .disabled(!state.legal.canLookupWord)
+    }
+
+    // MARK: - Contextual Banners (Pending Challenge, Dictionary Check, Last Play)
+
+    @ViewBuilder
+    private var activeStatusBanners: some View {
+        if let pending = state.pendingChallenge,
+           state.legal.canAccept || state.legal.canChallenge
+        {
+            pendingChallengeBanner(pending)
+        }
+
+        if let check = state.lastDictionaryCheck {
+            dictionaryCheckBanner(check)
+        } else if let lookup = state.lastChallengeLookup,
+                  state.pendingChallenge == nil,
+                  !isFinished
+        {
+            lastPlayLookupBanner(lookup)
+        }
+    }
 
     private func dictionaryCheckBanner(_ check: TilesDictionaryCheckWire) -> some View {
         HStack(spacing: 7) {
@@ -306,7 +467,7 @@ struct TilesGameView: View {
                 .font(.subheadline.weight(.bold))
                 .foregroundStyle(check.valid ? HousePalette.liveEmerald : HousePalette.alertCoral)
 
-            Text("Dictionary: ‘\(check.word)’ — \(check.valid ? "Valid word" : "Not in dictionary")")
+            Text("‘\(check.word)’ — \(check.valid ? "Valid" : "Not in dictionary")")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(HousePalette.textPrimary)
                 .lineLimit(1)
@@ -339,10 +500,10 @@ struct TilesGameView: View {
         let label: String = {
             if invalid {
                 let bad = lookup.words.filter { !$0.valid }.map(\.word).joined(separator: ", ")
-                return "\(displayName(for: lookup.playedBy))’s play returned — not in dictionary (\(bad.isEmpty ? wordsSummary : bad))"
+                return "\(displayName(for: lookup.playedBy))’s play returned (\(bad.isEmpty ? wordsSummary : bad))"
             }
             let bingo = lookup.bingoBonus > 0 ? " · Bingo!" : ""
-            return "\(displayName(for: lookup.playedBy)) played \(wordsSummary) (+\(lookup.totalPoints) pts\(bingo))"
+            return "\(displayName(for: lookup.playedBy)): \(wordsSummary) (+\(lookup.totalPoints)\(bingo))"
         }()
 
         return HStack(spacing: 6) {
@@ -360,7 +521,7 @@ struct TilesGameView: View {
         .padding(.vertical, 5)
         .background(
             RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(invalid ? HousePalette.backBurgundy.opacity(0.75) : HousePalette.well.opacity(0.70))
+                .fill(invalid ? HousePalette.backBurgundy.opacity(0.75) : HousePalette.well.opacity(0.72))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 9, style: .continuous)
@@ -422,10 +583,10 @@ struct TilesGameView: View {
 
     // MARK: - Interactive Pinch-Zoomable & Pannable 15×15 Bonus Board
 
-    private func boardStage(isWide: Bool) -> some View {
+    private func boardStage(profile: TableLayoutProfile) -> some View {
         GeometryReader { geo in
             let side = max(180, min(geo.size.width, geo.size.height))
-            let frameInset: CGFloat = 5
+            let frameInset: CGFloat = profile.isWide ? 6 : 4.5
             let innerSide = max(150, side - frameInset * 2)
             let cellSize = innerSide / 15.0
             let scale = effectiveZoom
@@ -437,7 +598,7 @@ struct TilesGameView: View {
 
             ZStack {
                 // Carved walnut outer board surround
-                RoundedRectangle(cornerRadius: isWide ? 14 : 11, style: .continuous)
+                RoundedRectangle(cornerRadius: profile.isWide ? 14 : 10, style: .continuous)
                     .fill(
                         LinearGradient(
                             colors: [
@@ -449,8 +610,8 @@ struct TilesGameView: View {
                         )
                     )
                     .overlay(
-                        RoundedRectangle(cornerRadius: isWide ? 14 : 11, style: .continuous)
-                            .strokeBorder(HousePalette.brass.opacity(0.40), lineWidth: 1.1)
+                        RoundedRectangle(cornerRadius: profile.isWide ? 14 : 10, style: .continuous)
+                            .strokeBorder(HousePalette.brass.opacity(0.42), lineWidth: 1.1)
                     )
                     .shadow(color: .black.opacity(0.45), radius: 8, y: 4)
 
@@ -461,7 +622,7 @@ struct TilesGameView: View {
                     .offset(clampedOffset)
                     .frame(width: innerSide, height: innerSide)
                     .clipped()
-                    .clipShape(RoundedRectangle(cornerRadius: isWide ? 9 : 7, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: profile.isWide ? 9 : 6.5, style: .continuous))
                     .simultaneousGesture(
                         MagnificationGesture()
                             .onChanged { value in
@@ -513,7 +674,7 @@ struct TilesGameView: View {
     private func boardGrid(cellSize: CGFloat) -> some View {
         let stagedMap = stagedByCoord
         let hasSelectedTile = (selectedRackTileID != nil && isMyTurn && !isExchangeMode)
-        let highlightCenterStar = isBoardEmpty && stagedMap[7 * 15 + 7] == nil && isMyTurn
+        let highlightCenterStar = isCenterStarUncovered && isMyTurn
 
         return VStack(spacing: 0) {
             ForEach(0..<15, id: \.self) { r in
@@ -525,6 +686,7 @@ struct TilesGameView: View {
                         let bonus = cell?.bonus ?? .none
                         let placed = cell?.tile
                         let staged = stagedMap[r * 15 + c]
+                        let isStarHighlight = highlightCenterStar && r == 7 && c == 7
 
                         TilesBoardSquareView(
                             bonus: bonus,
@@ -534,9 +696,10 @@ struct TilesGameView: View {
                             stagedIsBlank: staged?.isBlank ?? false,
                             isLatestMoveTile: (placed != nil && state.moveNumber > 0 && placed?.moveNumber == state.moveNumber),
                             isTargetReady: hasSelectedTile && placed == nil && staged == nil,
-                            pulseStar: highlightCenterStar && r == 7 && c == 7,
+                            pulseStar: isStarHighlight,
                             cellSize: cellSize
                         )
+                        .zIndex(isStarHighlight ? 2 : 0)
                         .contentShape(Rectangle())
                         .onTapGesture {
                             handleBoardSquareTap(row: r, col: c, placed: placed, staged: staged)
@@ -554,7 +717,7 @@ struct TilesGameView: View {
         placed: TilesPlacedTileWire?,
         staged: StagedTilePlacement?
     ) {
-        // 1. Tapping a staged draft tile immediately recalls it to your rack!
+        // 1. Tapping a staged draft tile immediately recalls it to your rack
         if let staged {
             HouseHaptics.light()
             stagedPlacements.removeAll { $0.tileID == staged.tileID }
@@ -562,7 +725,7 @@ struct TilesGameView: View {
             return
         }
 
-        // 2. Empty square + selected rack tile -> place it (or ask A-Z for blank)!
+        // 2. Empty square + selected rack tile -> place it (or open A-Z picker for blank)
         guard placed == nil,
               isMyTurn,
               !isExchangeMode,
@@ -591,61 +754,70 @@ struct TilesGameView: View {
         }
     }
 
-    // MARK: - Bottom Wooden 7-Tile Rack + Contextual Actions
+    // MARK: - Quiet Rack Status Header & Tactile Wooden 7-Tile Rack
 
-    private func bottomRackAndActionPanel(isWide: Bool) -> some View {
-        let cueText: String = {
+    @ViewBuilder
+    private func rackStatusHeader(compact: Bool) -> some View {
+        HStack(spacing: 8) {
             if isExchangeMode {
-                return "Tap tiles below to swap with the bag (\(selectedExchangeIDs.count) selected)."
-            }
-            if !stagedPlacements.isEmpty {
-                return "Tap Play Word to submit, or tap any glowing tile on the board to recall it."
-            }
-            if selectedRackTileID != nil {
-                return isBoardEmpty
-                    ? "Now tap an empty board square (opening word must cover ★)."
-                    : "Now tap an empty board square to place your tile."
-            }
-            if isMyTurn {
-                return isBoardEmpty
-                    ? "Tap a tile, then a board square (start on ★ · all words must be valid)."
-                    : "Tap a tile, then a board square · Every new word across or down must be valid."
-            }
-            if state.pendingChallenge != nil {
-                return "Review the play above — Accept or Challenge."
-            }
-            return "Waiting for \(displayName(for: state.currentTurn ?? "opponent"))…"
-        }()
+                HStack(spacing: 5) {
+                    Image(systemName: "arrow.triangle.2.circlepath")
+                        .font(.system(size: 10.5, weight: .bold))
+                    Text("Pick tiles to trade · ends turn")
+                        .font(.system(size: compact ? 11 : 12, weight: .semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.84)
+                }
+                .foregroundStyle(HousePalette.brass)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 3.5)
+                .background(HousePalette.brassSoft, in: Capsule())
+                .overlay(Capsule().strokeBorder(HousePalette.brass.opacity(0.45), lineWidth: 1))
 
-        return VStack(spacing: isWide ? 10 : 7) {
-            // Plain 1-line contextual cue
-            Text(cueText)
-                .font(.caption.weight(.medium))
-                .foregroundStyle(
-                    (selectedRackTileID != nil || !stagedPlacements.isEmpty || isExchangeMode)
-                        ? HousePalette.brass
-                        : HousePalette.textSecondary
-                )
-                .lineLimit(1)
-                .minimumScaleFactor(0.78)
-                .frame(maxWidth: .infinity)
+                Spacer(minLength: 0)
+            } else {
+                // Quiet seat turn badge
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(isMyTurn ? HousePalette.brass : HousePalette.textMuted.opacity(0.45))
+                        .frame(width: 6.5, height: 6.5)
+                    Text(
+                        isMyTurn
+                            ? "Your Turn"
+                            : "\(displayName(for: state.currentTurn ?? "Opponent"))’s Turn"
+                    )
+                    .font(.system(size: compact ? 11.5 : 12.5, weight: .bold))
+                    .foregroundStyle(isMyTurn ? HousePalette.brass : HousePalette.textSecondary)
+                    .lineLimit(1)
+                }
 
-            // Warm Walnut Wooden Rack Rail
-            woodenRackRail(isWide: isWide)
+                Spacer(minLength: 4)
 
-            // Single Row of Clear Contextual Actions
-            actionRow
+                // Tiny quiet 2–3 word cue ONLY when a rack tile is actively lifted
+                if selectedRackTileID != nil && isMyTurn {
+                    Text(isCenterStarUncovered ? "Place on ★" : "Tap a square")
+                        .font(.system(size: compact ? 11 : 12, weight: .semibold))
+                        .foregroundStyle(HousePalette.brass)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 2.5)
+                        .background(HousePalette.brassSoft, in: Capsule())
+                        .overlay(Capsule().strokeBorder(HousePalette.brass.opacity(0.42), lineWidth: 0.9))
+                } else if !stagedPlacements.isEmpty {
+                    Text("\(stagedPlacements.count) staged")
+                        .font(.system(size: compact ? 11 : 12, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(HousePalette.textSecondary)
+                }
+            }
         }
+        .padding(.horizontal, 2)
     }
 
-    private func woodenRackRail(isWide: Bool) -> some View {
+    private func woodenRackRail(maxTileWidth: CGFloat, height: CGFloat, gap: CGFloat) -> some View {
         let slotCount = max(state.rules.rackSize, state.myRack.count, 7)
 
         return GeometryReader { geo in
-            let availW = max(200, geo.size.width - 20)
-            let gap: CGFloat = isWide ? 8 : 5
-            let maxTileW: CGFloat = isWide ? 56 : 47
-            let tileW = min(maxTileW, (availW - gap * CGFloat(max(1, slotCount - 1))) / CGFloat(max(1, slotCount)))
+            let availW = max(180, geo.size.width - 16)
+            let tileW = min(maxTileWidth, (availW - gap * CGFloat(max(1, slotCount - 1))) / CGFloat(max(1, slotCount)))
             let tileH = tileW * 1.12
 
             ZStack(alignment: .bottom) {
@@ -668,7 +840,7 @@ struct TilesGameView: View {
                     )
                     .shadow(color: .black.opacity(0.45), radius: 6, y: 3)
 
-                // Rack tiles (unplaced tiles stay cleanly laid out)
+                // Rack tiles (unplaced tiles stay cleanly laid out in user's order)
                 HStack(spacing: gap) {
                     ForEach(availableRackTiles) { tile in
                         let isSelectedForPlay = (!isExchangeMode && selectedRackTileID == tile.id)
@@ -692,7 +864,7 @@ struct TilesGameView: View {
                         .animation(.spring(response: 0.22, dampingFraction: 0.76), value: isLifted)
                     }
 
-                    // Show soft empty wooden slot rests for staged tiles so the rack rail feels grounded
+                    // Soft empty wooden slot rests for staged tiles so the rack rail feels grounded
                     let missing = max(0, min(slotCount, state.myRack.count) - availableRackTiles.count)
                     ForEach(0..<missing, id: \.self) { _ in
                         RoundedRectangle(cornerRadius: 7, style: .continuous)
@@ -704,11 +876,11 @@ struct TilesGameView: View {
                             )
                     }
                 }
-                .padding(.bottom, 7)
+                .padding(.bottom, 6)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
         }
-        .frame(height: isWide ? 76 : 66)
+        .frame(height: height)
     }
 
     private func handleRackTileTap(_ tile: TilesRackTileWire) {
@@ -730,39 +902,26 @@ struct TilesGameView: View {
         }
     }
 
-    @ViewBuilder
-    private var actionRow: some View {
-        if isExchangeMode {
-            HStack(spacing: 8) {
-                Button {
-                    HouseHaptics.light()
-                    isExchangeMode = false
-                    selectedExchangeIDs = []
-                } label: {
-                    Text("Cancel")
-                        .font(.subheadline.weight(.semibold))
-                        .frame(maxWidth: .infinity)
-                        .frame(minHeight: 44)
-                }
-                .buttonStyle(FeltRaisedButtonStyle())
+    private func shuffleAvailableRack() {
+        let availIDs = availableRackTiles.map(\.id)
+        guard availIDs.count > 1 else { return }
+        HouseHaptics.light()
+        var shuffled = availIDs.shuffled()
+        if shuffled == availIDs, shuffled.count > 1 {
+            shuffled.swapAt(0, shuffled.count - 1)
+        }
+        let stagedIDs = orderedRackTiles.map(\.id).filter { stagedTileIDs.contains($0) }
+        withAnimation(.spring(response: 0.24, dampingFraction: 0.78)) {
+            rackOrder = shuffled + stagedIDs
+        }
+    }
 
-                Button {
-                    guard !selectedExchangeIDs.isEmpty else { return }
-                    HouseHaptics.medium()
-                    // Preserve rack order for deterministic payload
-                    let ids = state.myRack.filter { selectedExchangeIDs.contains($0.id) }.map(\.id)
-                    isExchangeMode = false
-                    selectedExchangeIDs = []
-                    onAction([
-                        "action": "exchange",
-                        "tile_ids": .array(ids.map { .from($0) }),
-                    ])
-                } label: {
-                    Text("Swap \(selectedExchangeIDs.count) \(selectedExchangeIDs.count == 1 ? "Tile" : "Tiles")")
-                }
-                .buttonStyle(CompactBrassButtonStyle())
-                .disabled(selectedExchangeIDs.isEmpty)
-            }
+    // MARK: - Action Controls (Portrait Row & Landscape Stacked Deck)
+
+    @ViewBuilder
+    private func portraitActionRow(profile: TableLayoutProfile) -> some View {
+        if isExchangeMode {
+            exchangeActionRow
         } else if !stagedPlacements.isEmpty {
             HStack(spacing: 8) {
                 Button {
@@ -775,10 +934,29 @@ struct TilesGameView: View {
                         Text("Recall")
                     }
                     .font(.subheadline.weight(.semibold))
-                    .frame(maxWidth: .infinity)
+                    .frame(minWidth: profile.isWide ? 110 : 88)
                     .frame(minHeight: 44)
+                    .padding(.horizontal, 10)
                 }
                 .buttonStyle(FeltRaisedButtonStyle())
+
+                Button {
+                    shuffleAvailableRack()
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "shuffle")
+                        if profile.isWide {
+                            Text("Shuffle")
+                        }
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .frame(minWidth: profile.isWide ? 104 : 46)
+                    .frame(minHeight: 44)
+                    .padding(.horizontal, profile.isWide ? 10 : 8)
+                }
+                .buttonStyle(FeltRaisedButtonStyle())
+                .disabled(availableRackTiles.count < 2)
+                .accessibilityLabel("Shuffle rack")
 
                 Button {
                     submitStagedWord()
@@ -791,8 +969,22 @@ struct TilesGameView: View {
                 .buttonStyle(CompactBrassButtonStyle())
                 .disabled(!state.legal.canPlayTiles)
             }
-        } else if state.legal.canExchange || state.legal.canPass {
+        } else {
             HStack(spacing: 8) {
+                Button {
+                    shuffleAvailableRack()
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "shuffle")
+                        Text("Shuffle")
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .frame(maxWidth: .infinity)
+                    .frame(minHeight: 44)
+                }
+                .buttonStyle(FeltRaisedButtonStyle())
+                .disabled(availableRackTiles.count < 2)
+
                 if state.legal.canExchange {
                     Button {
                         HouseHaptics.light()
@@ -802,7 +994,7 @@ struct TilesGameView: View {
                     } label: {
                         HStack(spacing: 5) {
                             Image(systemName: "arrow.triangle.2.circlepath")
-                            Text("Swap (Ends Turn)")
+                            Text("Swap")
                         }
                         .font(.subheadline.weight(.semibold))
                         .frame(maxWidth: .infinity)
@@ -818,7 +1010,7 @@ struct TilesGameView: View {
                     } label: {
                         HStack(spacing: 5) {
                             Image(systemName: "forward.end.fill")
-                            Text("Pass Turn")
+                            Text("Pass")
                         }
                         .font(.subheadline.weight(.semibold))
                         .frame(maxWidth: .infinity)
@@ -827,6 +1019,132 @@ struct TilesGameView: View {
                     .buttonStyle(FeltRaisedButtonStyle())
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private var landscapeStackedActions: some View {
+        if isExchangeMode {
+            exchangeActionRow
+        } else {
+            VStack(spacing: 8) {
+                // Primary Action: Play Word
+                Button {
+                    submitStagedWord()
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: "checkmark.circle.fill")
+                        Text("Play Word")
+                    }
+                }
+                .buttonStyle(CompactBrassButtonStyle())
+                .disabled(stagedPlacements.isEmpty || !state.legal.canPlayTiles)
+
+                // Rack Tools Row: Recall + Shuffle
+                HStack(spacing: 8) {
+                    Button {
+                        HouseHaptics.light()
+                        stagedPlacements = []
+                        selectedRackTileID = nil
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "arrow.uturn.backward")
+                            Text("Recall")
+                        }
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .frame(minHeight: 40)
+                    }
+                    .buttonStyle(FeltRaisedButtonStyle())
+                    .disabled(stagedPlacements.isEmpty)
+
+                    Button {
+                        shuffleAvailableRack()
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "shuffle")
+                            Text("Shuffle")
+                        }
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity)
+                        .frame(minHeight: 40)
+                    }
+                    .buttonStyle(FeltRaisedButtonStyle())
+                    .disabled(availableRackTiles.count < 2)
+                }
+
+                // Turn Alternatives Row: Swap + Pass
+                if state.legal.canExchange || state.legal.canPass {
+                    HStack(spacing: 8) {
+                        if state.legal.canExchange {
+                            Button {
+                                HouseHaptics.light()
+                                stagedPlacements = []
+                                selectedRackTileID = nil
+                                selectedExchangeIDs = []
+                                isExchangeMode = true
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Image(systemName: "arrow.triangle.2.circlepath")
+                                    Text("Swap")
+                                }
+                                .font(.subheadline.weight(.semibold))
+                                .frame(maxWidth: .infinity)
+                                .frame(minHeight: 40)
+                            }
+                            .buttonStyle(FeltRaisedButtonStyle())
+                        }
+
+                        if state.legal.canPass {
+                            Button {
+                                HouseHaptics.medium()
+                                onAction(["action": "pass"])
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Image(systemName: "forward.end.fill")
+                                    Text("Pass")
+                                }
+                                .font(.subheadline.weight(.semibold))
+                                .frame(maxWidth: .infinity)
+                                .frame(minHeight: 40)
+                            }
+                            .buttonStyle(FeltRaisedButtonStyle())
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var exchangeActionRow: some View {
+        HStack(spacing: 8) {
+            Button {
+                HouseHaptics.light()
+                isExchangeMode = false
+                selectedExchangeIDs = []
+            } label: {
+                Text("Cancel")
+                    .font(.subheadline.weight(.semibold))
+                    .frame(maxWidth: .infinity)
+                    .frame(minHeight: 44)
+            }
+            .buttonStyle(FeltRaisedButtonStyle())
+
+            Button {
+                guard !selectedExchangeIDs.isEmpty else { return }
+                HouseHaptics.medium()
+                let ids = orderedRackTiles.filter { selectedExchangeIDs.contains($0.id) }.map(\.id)
+                isExchangeMode = false
+                selectedExchangeIDs = []
+                onAction([
+                    "action": "exchange",
+                    "tile_ids": .array(ids.map { .from($0) }),
+                ])
+            } label: {
+                Text("Swap \(selectedExchangeIDs.count) \(selectedExchangeIDs.count == 1 ? "Tile" : "Tiles")")
+            }
+            .buttonStyle(CompactBrassButtonStyle())
+            .disabled(selectedExchangeIDs.isEmpty)
         }
     }
 
@@ -852,7 +1170,7 @@ struct TilesGameView: View {
 
     // MARK: - Endgame Summary Card
 
-    private func endgameSummaryCard(isWide: Bool) -> some View {
+    private func endgameSummaryCard(profile: TableLayoutProfile) -> some View {
         let sortedSeats = state.seats.sorted {
             (snapshot.scores[$0] ?? 0) > (snapshot.scores[$1] ?? 0)
         }
@@ -874,7 +1192,7 @@ struct TilesGameView: View {
                     .font(.headline)
                     .foregroundStyle(HousePalette.brass)
                 Text(winnerHeadline)
-                    .font(.system(size: isWide ? 22 : 19, weight: .bold, design: .serif))
+                    .font(.system(size: profile.isWide ? 22 : 19, weight: .bold, design: .serif))
                     .foregroundStyle(HousePalette.textPrimary)
                 Spacer()
                 Text("Final Scores")
@@ -891,7 +1209,7 @@ struct TilesGameView: View {
                             Text(displayName(for: adj.seat))
                                 .font(.caption.weight(.bold))
                                 .foregroundStyle(adj.seat == seatID ? HousePalette.brass : HousePalette.textPrimary)
-                            Text("(\(adj.remainingPoints) left on rack · \(deltaText))")
+                            Text("(\(adj.remainingPoints) left · \(deltaText))")
                                 .font(.caption2)
                                 .foregroundStyle(HousePalette.textMuted)
                                 .lineLimit(1)
@@ -902,7 +1220,7 @@ struct TilesGameView: View {
                         }
                     }
                 }
-            } else {
+            } else if !snapshot.summary.isEmpty {
                 Text(snapshot.summary)
                     .font(.caption)
                     .foregroundStyle(HousePalette.textSecondary)
@@ -934,10 +1252,9 @@ struct TilesGameView: View {
                         Text("Assign Blank Tile")
                             .font(.system(size: 24, weight: .bold, design: .serif))
                             .foregroundStyle(HousePalette.textPrimary)
-                        Text("Pick any letter A–Z. Blank tiles score 0 points and appear in brass ink.")
+                        Text("Choose A–Z · 0 pts")
                             .font(.subheadline)
                             .foregroundStyle(HousePalette.textSecondary)
-                            .multilineTextAlignment(.center)
                     }
                     .padding(.top, 8)
 
@@ -1019,7 +1336,7 @@ struct TilesGameView: View {
                         Text("Shared Dictionary")
                             .font(.system(size: 24, weight: .bold, design: .serif))
                             .foregroundStyle(HousePalette.textPrimary)
-                        Text("Look up any word in the table’s \(state.dictionaryWordCount.formatted())-word list. Everyone at the table sees the check.")
+                        Text("\(state.dictionaryWordCount.formatted())-word table dictionary · visible to all seats")
                             .font(.subheadline)
                             .foregroundStyle(HousePalette.textSecondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -1153,13 +1470,22 @@ private struct TilesBoardSquareView: View {
                         .lineLimit(1)
                 }
 
+                // Gentle warm brass highlight ring on the opening center ★ square
                 if pulseStar {
-                    RoundedRectangle(cornerRadius: 2.5, style: .continuous)
-                        .strokeBorder(HousePalette.brass, lineWidth: 1.5)
-                        .padding(0.8)
+                    let ringR = max(2.5, cellSize * 0.14)
+                    ZStack {
+                        RoundedRectangle(cornerRadius: ringR, style: .continuous)
+                            .fill(HousePalette.brass.opacity(0.24))
+                        RoundedRectangle(cornerRadius: ringR, style: .continuous)
+                            .strokeBorder(HousePalette.brass, lineWidth: max(1.8, cellSize * 0.08))
+                        RoundedRectangle(cornerRadius: ringR + 1.5, style: .continuous)
+                            .stroke(HousePalette.brass.opacity(0.50), lineWidth: 1.2)
+                            .padding(-1.5)
+                    }
+                    .shadow(color: HousePalette.brass.opacity(0.72), radius: max(4, cellSize * 0.20))
                 } else if isTargetReady {
                     RoundedRectangle(cornerRadius: 1.5, style: .continuous)
-                        .strokeBorder(HousePalette.brass.opacity(0.24), lineWidth: 0.6)
+                        .strokeBorder(HousePalette.brass.opacity(0.26), lineWidth: 0.65)
                         .padding(0.5)
                 }
             }

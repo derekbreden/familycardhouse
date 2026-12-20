@@ -2,13 +2,15 @@ import SwiftUI
 import FCHMobileCore
 
 /// Native SwiftUI game table for Rolling Green Shuffle (4–8 decks mixed face-down in a felt circle).
-/// Supports communal finger-swirl mixing (`wash`), flexible card play/melds/center claims (`play`),
-/// and round scoring breakdown (`round_summary`), calibrated for iPhone and iPad.
+/// Seats players physically around the circular mixing felt and parlor table rim with small
+/// video windows, a built-in brass rim mixing gauge, and responsive layouts across
+/// iPhone Portrait, iPad Portrait, and iPad Landscape.
 struct RollingGreenGameView: View {
     let snapshot: SeatViewSnapshot
     let state: RollingGreenSeatState
     let seatID: String
     let isSolo: Bool
+    var presence: TablePresenceContext = .solo
     let prefs: PersonalPrefs
     let onAction: (JSONValue) -> Void
 
@@ -20,17 +22,31 @@ struct RollingGreenGameView: View {
 
     private static let pushThrottleInterval: TimeInterval = 1.0 / 12.0
 
+    /// Clockwise opponents starting immediately to the left of `seatID`.
+    private var orderedOpponents: [RollingGreenPlayerWire] {
+        guard let selfIndex = state.players.firstIndex(where: { $0.seatID == seatID }) else {
+            return state.players.filter { $0.seatID != seatID }
+        }
+        let after = state.players[(selfIndex + 1)...]
+        let before = state.players[..<selfIndex]
+        return Array(after) + Array(before)
+    }
+
+    private var selfPlayer: RollingGreenPlayerWire? {
+        state.players.first(where: { $0.seatID == seatID })
+    }
+
     var body: some View {
         GeometryReader { geo in
-            let isWide = geo.size.width >= 620
+            let profile = TableLayoutProfile(size: geo.size)
             Group {
                 switch snapshot.phase {
                 case "wash":
-                    washStage(size: geo.size, isWide: isWide)
+                    washStage(size: geo.size, profile: profile)
                 case "round_summary":
-                    roundSummaryStage(isWide: isWide)
+                    roundSummaryStage(profile: profile)
                 default:
-                    playStage(size: geo.size, isWide: isWide)
+                    playStage(size: geo.size, profile: profile)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -57,176 +73,223 @@ struct RollingGreenGameView: View {
 
     // MARK: - Phase 1: Communal Circular Mixing Table ("wash")
 
-    private func washStage(size: CGSize, isWide: Bool) -> some View {
+    private func washStage(size: CGSize, profile: TableLayoutProfile) -> some View {
         let target = max(1, state.washEnergyTarget)
         let progress = min(1.0, Double(state.washEnergy) / Double(target))
-        let pct = Int((progress * 100.0).rounded())
         let isWellMixed = state.washEnergy >= state.washEnergyTarget
+        let opponents = orderedOpponents
 
-        // Reserve space for top guided prompt, player strip, and bottom buttons so circle never clips.
-        let reservedVertical: CGFloat = isWide ? 250 : 228
-        let horizontalPad: CGFloat = isWide ? 56 : 24
-        let maxCircleSize: CGFloat = isWide ? 560 : 352
+        return Group {
+            if profile.isCompact {
+                compactWashStage(
+                    size: size,
+                    opponents: opponents,
+                    progress: progress,
+                    isWellMixed: isWellMixed
+                )
+            } else {
+                wideWashStage(
+                    size: size,
+                    profile: profile,
+                    opponents: opponents,
+                    progress: progress,
+                    isWellMixed: isWellMixed
+                )
+            }
+        }
+    }
+
+    private func compactWashStage(
+        size: CGSize,
+        opponents: [RollingGreenPlayerWire],
+        progress: Double,
+        isWellMixed: Bool
+    ) -> some View {
+        let reservedVertical: CGFloat = 212
         let arenaDiameter = max(
             210,
-            min(maxCircleSize, min(size.width - horizontalPad * 2, size.height - reservedVertical))
+            min(358, min(size.width - 24, size.height - reservedVertical))
         )
 
-        return VStack(spacing: isWide ? 14 : 10) {
-            // Guided step prompt + mixing progress pill
-            washHeaderCard(pct: pct, progress: progress, isWellMixed: isWellMixed, isWide: isWide)
-                .padding(.horizontal, isWide ? 28 : 14)
-
-            // Subtle player mixing strip
-            washPlayerStrip(isWide: isWide)
+        return VStack(spacing: 8) {
+            if !opponents.isEmpty {
+                compactOpponentArc(
+                    opponents: opponents,
+                    isWashPhase: true,
+                    isWellMixed: isWellMixed
+                )
+                .padding(.top, 2)
+                .padding(.horizontal, 12)
+            }
 
             Spacer(minLength: 2)
 
-            // Interactive brushed-felt circular mixing table
-            circularMixingArena(diameter: arenaDiameter)
-                .frame(width: arenaDiameter, height: arenaDiameter)
+            circularMixingArena(
+                diameter: arenaDiameter,
+                progress: progress,
+                isWellMixed: isWellMixed
+            )
+            .frame(width: arenaDiameter, height: arenaDiameter)
+            .padding(.bottom, 7)
 
-            Spacer(minLength: 2)
+            Spacer(minLength: 4)
 
-            // Bottom unmistakable Quick Mix + Deal Hands controls
-            washBottomBar(isWellMixed: isWellMixed, isWide: isWide)
-                .padding(.horizontal, isWide ? 28 : 14)
-                .padding(.bottom, isWide ? 18 : 12)
+            VStack(spacing: 8) {
+                SelfSeatAnchorRow(
+                    label: displayName(for: seatID),
+                    roleTag: nil,
+                    trailingText: washSelfTrailingText,
+                    compact: true
+                )
+
+                washBottomBar(isWellMixed: isWellMixed, profile: .compactPortrait)
+            }
+            .padding(.horizontal, 14)
+            .padding(.bottom, 12)
         }
-        .frame(maxWidth: isWide ? 760 : .infinity)
     }
 
-    private func washHeaderCard(pct: Int, progress: Double, isWellMixed: Bool, isWide: Bool) -> some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(
-                    isWellMixed
-                        ? "Step 2: Tap Deal Hands when ready"
-                        : "Step 1: Drag across the circle to mix all \(state.rules.deckCount) decks"
-                )
-                    .font(.system(size: isWide ? 17 : 14.5, weight: .semibold))
-                    .foregroundStyle(HousePalette.textPrimary)
-                    .fixedSize(horizontal: false, vertical: true)
+    private func wideWashStage(
+        size: CGSize,
+        profile: TableLayoutProfile,
+        opponents: [RollingGreenPlayerWire],
+        progress: Double,
+        isWellMixed: Bool
+    ) -> some View {
+        let slots = wideSeatSlots(from: opponents)
+        let hasTop = !slots.top.isEmpty
+        let hasSides = slots.left != nil || slots.right != nil
 
-                Text(
-                    isWellMixed
-                        ? "Keep swirling to mix more, or deal now (\(state.circleCount) cards)."
-                        : "Round \(state.round) · \(state.circleCount) face-down cards on the felt"
-                )
-                    .font(.caption)
-                    .foregroundStyle(HousePalette.textSecondary)
-                    .monospacedDigit()
-            }
-
-            Spacer(minLength: 6)
-
-            // Visual mixing progress pill
-            VStack(alignment: .trailing, spacing: 4) {
-                HStack(spacing: 5) {
-                    Image(systemName: isWellMixed ? "checkmark.circle.fill" : "hand.draw.fill")
-                        .font(.caption.weight(.bold))
-                    Text(isWellMixed ? "Ready to deal!" : "\(pct)% mixed")
-                        .font(.caption.weight(.bold))
-                        .monospacedDigit()
-                        .lineLimit(1)
-                }
-                .foregroundStyle(isWellMixed ? HousePalette.brassInk : HousePalette.brass)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(
-                    Capsule().fill(isWellMixed ? HousePalette.brass : HousePalette.raised.opacity(0.9))
-                )
-                .overlay(
-                    Capsule().strokeBorder(
-                        isWellMixed ? Color.white.opacity(0.28) : HousePalette.brass.opacity(0.45),
-                        lineWidth: 1
-                    )
-                )
-
-                if !isWellMixed {
-                    GeometryReader { barGeo in
-                        ZStack(alignment: .leading) {
-                            Capsule()
-                                .fill(HousePalette.raised.opacity(0.65))
-                                .overlay(Capsule().strokeBorder(HousePalette.hairline, lineWidth: 0.6))
-                            if progress > 0 {
-                                Capsule()
-                                    .fill(HousePalette.brass)
-                                    .frame(width: max(5, barGeo.size.width * CGFloat(progress)))
-                            }
-                        }
-                    }
-                    .frame(width: 84, height: 5)
-                }
-            }
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(HousePalette.well.opacity(0.82), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(isWellMixed ? HousePalette.brass.opacity(0.55) : HousePalette.hairline, lineWidth: 1)
+        let topReserve: CGFloat = hasTop ? (profile.isLandscape ? 88 : 96) : 16
+        let bottomReserve: CGFloat = profile.isLandscape ? 104 : 114
+        let sideReserve: CGFloat = hasSides ? (profile.isLandscape ? 250 : 210) : 48
+        let maxDiameter: CGFloat = profile.isLandscape ? 510 : 540
+        let arenaDiameter = max(
+            240,
+            min(
+                maxDiameter,
+                min(size.width - sideReserve, size.height - topReserve - bottomReserve - 24)
+            )
         )
-    }
 
-    private func washPlayerStrip(isWide: Bool) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(state.players) { player in
-                    let isSelf = player.seatID == seatID
-                    let isBot = isSolo && !isSelf
-                    HStack(spacing: 5) {
-                        if isBot {
-                            Image(systemName: "cpu")
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(HousePalette.textMuted)
-                        } else {
-                            Circle()
-                                .fill(HousePalette.liveEmerald)
-                                .frame(width: 6, height: 6)
-                        }
-                        Text(displayName(for: player.seatID))
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(isSelf ? HousePalette.brass : HousePalette.textPrimary)
-                            .lineLimit(1)
-
-                        if state.round > 1 {
-                            Text("· \(player.score) pts")
-                                .font(.caption2.weight(.medium))
-                                .foregroundStyle(HousePalette.textMuted)
-                                .monospacedDigit()
-                        }
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(HousePalette.well.opacity(0.72), in: Capsule())
-                    .overlay(
-                        Capsule().strokeBorder(
-                            isSelf ? HousePalette.brass.opacity(0.45) : HousePalette.hairline,
-                            lineWidth: 1
+        return VStack(spacing: profile.isLandscape ? 8 : 14) {
+            if hasTop {
+                HStack(spacing: slots.top.count > 1 ? (profile.isLandscape ? 110 : 68) : 0) {
+                    ForEach(slots.top) { opp in
+                        washSeatPod(
+                            for: opp,
+                            calloutPlacement: .below,
+                            isWellMixed: isWellMixed,
+                            compact: false
                         )
+                    }
+                }
+                .padding(.top, 2)
+            }
+
+            Spacer(minLength: 2)
+
+            HStack(alignment: .center, spacing: profile.isLandscape ? 30 : 18) {
+                if let left = slots.left {
+                    washSeatPod(
+                        for: left,
+                        calloutPlacement: .trailing,
+                        isWellMixed: isWellMixed,
+                        compact: false
                     )
+                    .frame(minWidth: profile.isLandscape ? 92 : 76, alignment: .trailing)
+                }
+
+                circularMixingArena(
+                    diameter: arenaDiameter,
+                    progress: progress,
+                    isWellMixed: isWellMixed
+                )
+                .frame(width: arenaDiameter, height: arenaDiameter)
+                .padding(.bottom, 7)
+
+                if let right = slots.right {
+                    washSeatPod(
+                        for: right,
+                        calloutPlacement: .leading,
+                        isWellMixed: isWellMixed,
+                        compact: false
+                    )
+                    .frame(minWidth: profile.isLandscape ? 92 : 76, alignment: .leading)
                 }
             }
-            .padding(.horizontal, isWide ? 28 : 14)
+            .padding(.horizontal, profile.isLandscape ? 24 : 16)
+
+            Spacer(minLength: 2)
+
+            VStack(spacing: 8) {
+                SelfSeatAnchorRow(
+                    label: displayName(for: seatID),
+                    roleTag: nil,
+                    trailingText: washSelfTrailingText,
+                    compact: false
+                )
+
+                washBottomBar(isWellMixed: isWellMixed, profile: profile)
+            }
+            .frame(maxWidth: profile.isLandscape ? 560 : 520)
+            .padding(.horizontal, 24)
+            .padding(.bottom, profile.isLandscape ? 12 : 18)
         }
     }
 
-    private func circularMixingArena(diameter: CGFloat) -> some View {
+    private var washSelfTrailingText: String {
+        if state.round > 1, let me = selfPlayer {
+            return "Round \(state.round) · \(me.score) pts"
+        }
+        return "Round \(state.round) · \(state.rules.deckCount) decks"
+    }
+
+    private func washSeatPod(
+        for player: RollingGreenPlayerWire,
+        calloutPlacement: SeatCalloutPlacement,
+        isWellMixed: Bool,
+        compact: Bool
+    ) -> some View {
+        let isMixing = player.washPushes > 0 && !isWellMixed
+        let statText: String? = {
+            if state.round > 1 { return "\(player.score) pts" }
+            if isMixing { return "Mixing" }
+            return nil
+        }()
+        return TableSeatPod(
+            name: player.seatID,
+            videoState: presence.videoState(for: player.seatID, isActiveTurn: isMixing),
+            stat: statText,
+            isActiveTurn: false,
+            accentRing: isMixing ? HousePalette.brass.opacity(0.55) : nil,
+            callout: nil,
+            calloutPlacement: calloutPlacement,
+            compact: compact,
+            horizontalCompact: compact && orderedOpponents.count >= 4
+        )
+    }
+
+    private func circularMixingArena(
+        diameter: CGFloat,
+        progress: Double,
+        isWellMixed: Bool
+    ) -> some View {
         let sortedCards = state.circle.sorted { $0.zOrder < $1.zOrder }
         let arenaR = max(0.1, state.arenaRadius)
-        let cardW = max(22, min(36, diameter * 0.092))
+        let cardW = max(22, min(36, diameter * 0.090))
         let cardH = cardW * 1.40
         let cardHalfDiag = hypot(cardW, cardH) * 0.5
-        let usableRadius = max(20, (diameter * 0.5) - cardHalfDiag - 10)
+        let usableRadius = max(20, (diameter * 0.5) - cardHalfDiag - 12)
+        let showSwirlPrompt = state.washEnergy == 0 && dragVisualPoint == nil
 
         return ZStack {
-            // Outer recessed table rim
+            // Outer recessed table wood/baize rim
             Circle()
-                .fill(HousePalette.well.opacity(0.92))
-                .shadow(color: .black.opacity(0.45), radius: 14, x: 0, y: 8)
+                .fill(HousePalette.well.opacity(0.94))
+                .shadow(color: .black.opacity(0.48), radius: 16, x: 0, y: 8)
 
-            // Brushed circular felt interior with warm lamp pool
+            // Brushed circular felt interior with warm parlor lamp pool
             Circle()
                 .fill(
                     RadialGradient(
@@ -240,15 +303,15 @@ struct RollingGreenGameView: View {
                         endRadius: diameter * 0.52
                     )
                 )
-                .padding(5)
+                .padding(7)
 
             // Subtle stitched brass inner compass ring
             Circle()
                 .strokeBorder(
-                    HousePalette.brass.opacity(0.20),
+                    HousePalette.brass.opacity(0.18),
                     style: StrokeStyle(lineWidth: 1, dash: [4, 5])
                 )
-                .padding(16)
+                .padding(18)
 
             // All face-down cards rendered smoothly with authentic 4-deck backs & exact z-order
             Canvas { ctx, sz in
@@ -261,7 +324,6 @@ struct RollingGreenGameView: View {
                 let innerPath = Path(roundedRect: innerRect, cornerRadius: max(2.0, radius - 1.2))
                 let trimPath = Path(roundedRect: trimRect, cornerRadius: max(1.5, radius - 2.2))
 
-                // Subtle center diamond ornament
                 let dSize = cardW * 0.18
                 var diamond = Path()
                 diamond.move(to: CGPoint(x: 0, y: -dSize))
@@ -280,24 +342,15 @@ struct RollingGreenGameView: View {
                         layer.translateBy(x: cx, y: cy)
                         layer.rotate(by: .radians(card.angle))
 
-                        // Subtle contact shadow
                         let shadowPath = Path(
                             roundedRect: rect.offsetBy(dx: 0.6, dy: 1.4),
                             cornerRadius: radius
                         )
                         layer.fill(shadowPath, with: .color(Color.black.opacity(0.32)))
-
-                        // Crisp ivory card stock border
                         layer.fill(outerPath, with: .color(HousePalette.cardIvory))
-
-                        // Authentic 4-deck back color
                         layer.fill(innerPath, with: .color(backColor))
-
-                        // Fine antique brass inner frame & center emblem
                         layer.stroke(trimPath, with: .color(HousePalette.brass.opacity(0.75)), lineWidth: 0.75)
                         layer.fill(diamond, with: .color(HousePalette.brass.opacity(0.72)))
-
-                        // Hairline physical card outline
                         layer.stroke(outerPath, with: .color(Color.black.opacity(0.28)), lineWidth: 0.5)
                     }
                 }
@@ -326,29 +379,49 @@ struct RollingGreenGameView: View {
                     )
                 }
             }
-            .clipShape(Circle().inset(by: 5))
+            .clipShape(Circle().inset(by: 7))
 
-            // Outer brushed brass border rim
+            // Recessed outer gauge track right on the circular table rim
             Circle()
-                .strokeBorder(HousePalette.brass.opacity(0.55), lineWidth: 2)
-                .padding(4)
+                .stroke(HousePalette.hairlineStrong.opacity(0.55), lineWidth: 4.0)
+                .padding(3.5)
 
-            // Gentle onboarding pill only before any cards have been moved
-            if state.washEnergy == 0 && dragVisualPoint == nil {
-                HStack(spacing: 6) {
-                    Image(systemName: "hand.draw.fill")
-                        .font(.subheadline.weight(.semibold))
-                    Text("Swirl here to mix")
-                        .font(.subheadline.weight(.semibold))
-                }
-                .foregroundStyle(HousePalette.textPrimary)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .background(HousePalette.well.opacity(0.86), in: Capsule())
-                .overlay(Capsule().strokeBorder(HousePalette.brass.opacity(0.65), lineWidth: 1))
-                .shadow(color: .black.opacity(0.45), radius: 8, x: 0, y: 4)
-                .allowsHitTesting(false)
+            // Built-in Brass Rim Mixing Gauge (clockwise 0% -> 100%)
+            if progress > 0 {
+                Circle()
+                    .trim(from: 0, to: CGFloat(progress))
+                    .stroke(
+                        AngularGradient(
+                            colors: [
+                                HousePalette.brass.opacity(0.78),
+                                HousePalette.brass,
+                                Color(red: 247.0 / 255.0, green: 221.0 / 255.0, blue: 158.0 / 255.0),
+                                HousePalette.brass,
+                            ],
+                            center: .center
+                        ),
+                        style: StrokeStyle(lineWidth: isWellMixed ? 4.6 : 4.0, lineCap: .round)
+                    )
+                    .rotationEffect(.degrees(-90))
+                    .padding(3.5)
+                    .shadow(
+                        color: HousePalette.brass.opacity(isWellMixed ? 0.50 : 0.24),
+                        radius: isWellMixed ? 7 : 3
+                    )
+                    .animation(.easeOut(duration: 0.20), value: progress)
             }
+
+            // Delicate translucent swirl-arrow glyph + quiet 3-word affordance (only at washEnergy == 0)
+            swirlAffordanceOverlay(diameter: diameter)
+                .opacity(showSwirlPrompt ? 1.0 : 0.0)
+                .animation(.easeOut(duration: 0.24), value: showSwirlPrompt)
+                .allowsHitTesting(false)
+        }
+        // Subtle lower-rim brass jewel pill tucked cleanly on the bottom rim edge
+        .overlay(alignment: .bottom) {
+            rimStatusJewel(isWellMixed: isWellMixed)
+                .offset(y: 7)
+                .allowsHitTesting(false)
         }
         .contentShape(Circle())
         .gesture(
@@ -372,6 +445,99 @@ struct RollingGreenGameView: View {
         .accessibilityHint("Drag across the circle to mix all \(state.rules.deckCount) decks before dealing.")
     }
 
+    private func swirlAffordanceOverlay(diameter: CGFloat) -> some View {
+        let glyphSize = max(56, min(84, diameter * 0.20))
+        return VStack(spacing: 6) {
+            Canvas { ctx, sz in
+                let center = CGPoint(x: sz.width * 0.5, y: sz.height * 0.5)
+                let radius = min(sz.width, sz.height) * 0.36
+                let strokeStyle = StrokeStyle(lineWidth: 2.0, lineCap: .round)
+
+                // Twin graceful clockwise swirl arcs with subtle arrow tips
+                for startDeg in [-135.0, 45.0] {
+                    let endDeg = startDeg + 118.0
+                    var arc = Path()
+                    arc.addArc(
+                        center: center,
+                        radius: radius,
+                        startAngle: .degrees(startDeg),
+                        endAngle: .degrees(endDeg),
+                        clockwise: false
+                    )
+                    ctx.stroke(arc, with: .color(HousePalette.brass.opacity(0.88)), style: strokeStyle)
+
+                    let endRad = endDeg * .pi / 180.0
+                    let tip = CGPoint(
+                        x: center.x + CGFloat(cos(endRad)) * radius,
+                        y: center.y + CGFloat(sin(endRad)) * radius
+                    )
+                    let tangentAngle = endRad + .pi / 2.0
+                    let headLen: CGFloat = 6.5
+                    var head = Path()
+                    head.move(to: CGPoint(
+                        x: tip.x - CGFloat(cos(tangentAngle - 0.55)) * headLen,
+                        y: tip.y - CGFloat(sin(tangentAngle - 0.55)) * headLen
+                    ))
+                    head.addLine(to: tip)
+                    head.addLine(to: CGPoint(
+                        x: tip.x - CGFloat(cos(tangentAngle + 0.55)) * headLen,
+                        y: tip.y - CGFloat(sin(tangentAngle + 0.55)) * headLen
+                    ))
+                    ctx.stroke(head, with: .color(HousePalette.brass.opacity(0.92)), style: strokeStyle)
+                }
+            }
+            .frame(width: glyphSize, height: glyphSize)
+
+            Text("Swirl to mix")
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(HousePalette.textPrimary.opacity(0.92))
+                .tracking(0.2)
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 12)
+        .background(
+            RadialGradient(
+                colors: [
+                    HousePalette.well.opacity(0.76),
+                    HousePalette.well.opacity(0.46),
+                    .clear,
+                ],
+                center: .center,
+                startRadius: 10,
+                endRadius: glyphSize * 1.15
+            )
+        )
+    }
+
+    private func rimStatusJewel(isWellMixed: Bool) -> some View {
+        // Calm passive rim status (never solid brass button fill so Deal Hands owns primary CTA)
+        HStack(spacing: 5) {
+            if isWellMixed {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 11.5, weight: .bold))
+                    .foregroundStyle(HousePalette.liveEmerald)
+                Text("Mixed")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(HousePalette.textPrimary)
+            } else {
+                Text("\(state.circleCount) cards")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(HousePalette.textSecondary)
+                    .monospacedDigit()
+            }
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 4)
+        .background(HousePalette.well.opacity(0.95), in: Capsule(style: .circular))
+        .overlay(
+            Capsule(style: .circular).strokeBorder(
+                isWellMixed ? HousePalette.liveEmerald.opacity(0.45) : HousePalette.hairlineStrong,
+                lineWidth: 1
+            )
+        )
+        .shadow(color: .black.opacity(0.35), radius: 4, y: 1.5)
+    }
+
     private func handleArenaDrag(
         location: CGPoint,
         diameter: CGFloat,
@@ -385,7 +551,6 @@ struct RollingGreenGameView: View {
         var ny = Double((location.y - center.y) / usableRadius) * arenaRadius
         guard nx.isFinite, ny.isFinite else { return }
 
-        // Keep origin comfortably inside the authoritative table bounds.
         let r = hypot(nx, ny)
         let maxOrigin = arenaRadius * 1.15
         if r > maxOrigin && r > 0.0001 {
@@ -407,7 +572,6 @@ struct RollingGreenGameView: View {
         let mag = hypot(dx, dy)
         guard mag > 0.015, dx.isFinite, dy.isFinite else { return }
 
-        // Amplify gentle finger strokes into satisfying card pushes within engine displacement caps.
         let boost = min(1.35, max(0.85, 0.24 / max(0.18, mag)))
         dx *= boost
         dy *= boost
@@ -431,14 +595,9 @@ struct RollingGreenGameView: View {
         ])
     }
 
-    private func washBottomBar(isWellMixed: Bool, isWide: Bool) -> some View {
+    private func washBottomBar(isWellMixed: Bool, profile: TableLayoutProfile) -> some View {
         let canDeal = state.legal.startDeal
-        let dealTitle: String = {
-            if canDeal {
-                return "Deal Hands"
-            }
-            return isWellMixed ? "Deal Hands" : "Mix a bit more to deal"
-        }()
+        let useBrassDeal = isWellMixed && canDeal
 
         return HStack(spacing: 10) {
             Button {
@@ -450,186 +609,315 @@ struct RollingGreenGameView: View {
                         .font(.subheadline.weight(.semibold))
                     Text("Quick Mix")
                         .font(.system(.subheadline, design: .default, weight: .semibold))
+                        .lineLimit(1)
                 }
                 .frame(maxWidth: .infinity)
-                .frame(minHeight: 50)
+                .frame(minHeight: 48)
                 .padding(.horizontal, 12)
             }
             .buttonStyle(FeltRaisedButtonStyle())
             .disabled(!state.legal.quickWash)
 
-            Button {
-                HouseHaptics.success()
-                onAction(["action": "start_deal"])
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: canDeal ? "rectangle.stack.fill" : "hand.draw")
-                        .font(.subheadline.weight(.bold))
-                    Text(dealTitle)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.82)
-                }
-            }
-            .buttonStyle(BrassPrimaryButtonStyle())
-            .disabled(!canDeal)
-        }
-    }
-
-    // MARK: - Phase 2: Play Stage ("play")
-
-    private func playStage(size: CGSize, isWide: Bool) -> some View {
-        let sortedHand = orderedHand(state.yourHand)
-
-        return VStack(spacing: isWide ? 14 : 8) {
-            // Compact player score & hand-count strip
-            playPlayerStrip(isWide: isWide)
-
-            Text("Goal: Lay down 3+ matching sets/runs, or capture center cards")
-                .font(.caption2.weight(.medium))
-                .foregroundStyle(HousePalette.textMuted)
-                .lineLimit(1)
-                .minimumScaleFactor(0.82)
-                .padding(.horizontal, 14)
-
-            // Center felt area: Remaining circle stack + Center table cards + Discard + Melds
-            ScrollView(showsIndicators: false) {
-                VStack(spacing: isWide ? 14 : 10) {
-                    centerTableSurface(isWide: isWide)
-
-                    if !state.melds.isEmpty {
-                        tableMeldsStrip(isWide: isWide)
-                    }
-                }
-                .padding(.horizontal, isWide ? 24 : 12)
-                .padding(.vertical, 2)
-            }
-            .frame(maxHeight: .infinity)
-
-            // Contextual action controls based on current selection
-            handActionBar(isWide: isWide)
-                .padding(.horizontal, isWide ? 24 : 12)
-
-            // Interactive bottom hand fan with multi-select tap support
-            handFanTray(cards: sortedHand, availableWidth: size.width, isWide: isWide)
-                .padding(.bottom, isWide ? 18 : 18)
-        }
-        .frame(maxWidth: isWide ? 820 : .infinity)
-    }
-
-    private func playPlayerStrip(isWide: Bool) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: isWide ? 10 : 6) {
-                ForEach(state.players) { player in
-                    let isSelf = player.seatID == seatID
-                    let isBot = isSolo && !isSelf
-                    let isTurn = state.rules.turnBasedPlay && snapshot.activeSeats.contains(player.seatID)
-
-                    HStack(spacing: 5) {
-                        if isBot {
-                            Image(systemName: "cpu")
-                                .font(.system(size: 9.5, weight: .semibold))
-                                .foregroundStyle(HousePalette.textMuted)
-                        } else if isTurn {
-                            Circle()
-                                .fill(HousePalette.brass)
-                                .frame(width: 6.5, height: 6.5)
-                        }
-
-                        VStack(alignment: .leading, spacing: 2) {
-                            HStack(spacing: 4) {
-                                Text(displayName(for: player.seatID))
-                                    .font(.caption.weight(.bold))
-                                    .foregroundStyle(isSelf ? HousePalette.brass : HousePalette.textPrimary)
-                                    .lineLimit(1)
-                                    .fixedSize()
-                                if player.score != 0 {
-                                    Text("· \(player.score) pts")
-                                        .font(.caption2.weight(.bold))
-                                        .foregroundStyle(HousePalette.brass)
-                                        .monospacedDigit()
-                                        .fixedSize()
-                                }
-                            }
-
-                            Text("\(player.handCount) \(player.handCount == 1 ? "card" : "cards")")
-                                .font(.caption2.weight(.medium))
-                                .foregroundStyle(HousePalette.textSecondary)
-                                .monospacedDigit()
-                                .lineLimit(1)
-                                .fixedSize()
-                        }
-                    }
-                    .padding(.horizontal, isWide ? 11 : 8)
-                    .padding(.vertical, 6)
-                    .background(HousePalette.well.opacity(0.78), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 11, style: .continuous)
-                            .strokeBorder(
-                                isTurn
-                                    ? HousePalette.brass
-                                    : (isSelf ? HousePalette.brass.opacity(0.45) : HousePalette.hairline),
-                                lineWidth: isTurn ? 1.6 : 1
-                            )
-                    )
-                }
-            }
-            .padding(.horizontal, isWide ? 24 : 12)
-        }
-    }
-
-    private func centerTableSurface(isWide: Bool) -> some View {
-        let cardSize: PlayingCardView.CardSize = isWide ? .preview : .table
-
-        return VStack(spacing: 10) {
-            HStack(alignment: .top, spacing: isWide ? 18 : 10) {
-                // Left: Remaining circle deck stack (tappable to draw)
-                remainingCirclePile(isWide: isWide)
-
-                // Right: Center table cards + Discard top
-                VStack(spacing: 10) {
-                    centerCardsWell(cardSize: cardSize, isWide: isWide)
-                }
-                .frame(maxWidth: .infinity)
-            }
-
-            // Discard pile row + Claim Center action
-            HStack(spacing: 10) {
-                discardPileButton(isWide: isWide)
-
-                Spacer(minLength: 6)
-
-                if state.legal.claimCenter && !state.centerCards.isEmpty {
+            Group {
+                if useBrassDeal {
                     Button {
-                        HouseHaptics.medium()
-                        selectedCardIDs.removeAll()
-                        onAction(["action": "claim_center"])
+                        HouseHaptics.success()
+                        onAction(["action": "start_deal"])
                     } label: {
                         HStack(spacing: 6) {
-                            Image(systemName: "hand.point.up.left.fill")
-                                .font(.caption.weight(.bold))
-                                .foregroundStyle(HousePalette.brass)
-                            Text("Claim Center (\(state.centerCards.count))")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(HousePalette.textPrimary)
-                                .monospacedDigit()
+                            Image(systemName: "rectangle.stack.fill")
+                                .font(.subheadline.weight(.bold))
+                            Text("Deal Hands")
+                                .lineLimit(1)
                         }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
+                    }
+                    .buttonStyle(BrassPrimaryButtonStyle())
+                } else {
+                    Button {
+                        HouseHaptics.success()
+                        onAction(["action": "start_deal"])
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "rectangle.stack")
+                                .font(.subheadline.weight(.semibold))
+                            Text("Deal Hands")
+                                .font(.system(.subheadline, design: .default, weight: .semibold))
+                                .lineLimit(1)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .frame(minHeight: 48)
+                        .padding(.horizontal, 12)
                     }
                     .buttonStyle(FeltRaisedButtonStyle())
+                    .disabled(!canDeal)
                 }
             }
         }
-        .padding(isWide ? 16 : 12)
-        .background(HousePalette.well.opacity(0.66), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .strokeBorder(HousePalette.hairline, lineWidth: 1)
+    }
+
+    // MARK: - Phase 2: Spatial Parlor Play Stage ("play")
+
+    private func playStage(size: CGSize, profile: TableLayoutProfile) -> some View {
+        let sortedHand = orderedHand(state.yourHand)
+        let opponents = orderedOpponents
+        let isMyTurn = state.rules.turnBasedPlay && snapshot.activeSeats.contains(seatID)
+
+        return VStack(spacing: profile.isLandscape ? 8 : (profile.isCompact ? 6 : 10)) {
+            // Spatial parlor table with opponents seated around TableFeltRim
+            if profile.isCompact {
+                compactPlayTable(opponents: opponents)
+                    .padding(.horizontal, 10)
+            } else {
+                widePlayTable(opponents: opponents, profile: profile)
+                    .padding(.horizontal, profile.isLandscape ? 18 : 16)
+            }
+
+            // Crisp contextual action controls (no instructional essay bars)
+            handActionBar(profile: profile)
+                .padding(.horizontal, profile.isLandscape ? 24 : (profile.isCompact ? 12 : 20))
+
+            // Quiet self-seat rail anchored directly above your hand
+            SelfSeatAnchorRow(
+                label: displayName(for: seatID),
+                roleTag: isMyTurn ? .brass("Your Turn") : nil,
+                trailingText: playSelfTrailingText,
+                compact: profile.isCompact
+            )
+            .padding(.horizontal, profile.isLandscape ? 26 : (profile.isCompact ? 14 : 22))
+
+            // Interactive bottom hand fan with multi-select tap support
+            handFanTray(cards: sortedHand, availableWidth: size.width, profile: profile)
+                .padding(.bottom, profile.isLandscape ? 10 : (profile.isCompact ? 10 : 14))
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var playSelfTrailingText: String {
+        let score = selfPlayer?.score ?? 0
+        let handCount = state.yourHand.count
+        let cardWord = handCount == 1 ? "card" : "cards"
+        if score != 0 || state.round > 1 {
+            return "\(handCount) \(cardWord) · \(score) pts"
+        }
+        return "\(handCount) \(cardWord)"
+    }
+
+    private func compactPlayTable(opponents: [RollingGreenPlayerWire]) -> some View {
+        VStack(spacing: 6) {
+            if !opponents.isEmpty {
+                compactOpponentArc(
+                    opponents: opponents,
+                    isWashPhase: false,
+                    isWellMixed: true
+                )
+            }
+
+            ZStack {
+                TableFeltRim(cornerRadius: 28)
+
+                ScrollView(showsIndicators: false) {
+                    VStack(spacing: 8) {
+                        HStack(alignment: .top, spacing: 8) {
+                            remainingCirclePile(profile: .compactPortrait)
+                            centerCardsWell(cardSize: .crest, profile: .compactPortrait)
+                        }
+
+                        discardAndClaimRow(profile: .compactPortrait)
+
+                        if !state.melds.isEmpty {
+                            tableMeldsPanel(profile: .compactPortrait)
+                        }
+                    }
+                    .padding(12)
+                }
+            }
+            .frame(maxHeight: .infinity)
+        }
+    }
+
+    private func widePlayTable(
+        opponents: [RollingGreenPlayerWire],
+        profile: TableLayoutProfile
+    ) -> some View {
+        let slots = wideSeatSlots(from: opponents)
+
+        return ZStack {
+            TableFeltRim(cornerRadius: profile.isLandscape ? 46 : 42)
+
+            VStack(spacing: profile.isLandscape ? 8 : 12) {
+                if !slots.top.isEmpty {
+                    HStack(spacing: slots.top.count > 1 ? (profile.isLandscape ? 110 : 64) : 0) {
+                        ForEach(slots.top) { opp in
+                            playSeatPod(for: opp, calloutPlacement: .below, compact: false)
+                        }
+                    }
+                    .padding(.top, profile.isLandscape ? 10 : 14)
+                }
+
+                HStack(alignment: .center, spacing: profile.isLandscape ? 16 : 12) {
+                    if let left = slots.left {
+                        playSeatPod(for: left, calloutPlacement: .trailing, compact: false)
+                            .frame(minWidth: profile.isLandscape ? 88 : 76, alignment: .trailing)
+                    }
+
+                    if profile.isLandscape {
+                        landscapeCenterSpread
+                    } else {
+                        portraitPadCenterSpread
+                    }
+
+                    if let right = slots.right {
+                        playSeatPod(for: right, calloutPlacement: .leading, compact: false)
+                            .frame(minWidth: profile.isLandscape ? 88 : 76, alignment: .leading)
+                    }
+                }
+                .padding(.horizontal, profile.isLandscape ? 18 : 14)
+                .padding(.bottom, profile.isLandscape ? 12 : 16)
+                .frame(maxHeight: .infinity)
+            }
+        }
+        .frame(maxHeight: .infinity)
+    }
+
+    /// Wide horizontal arrangement on iPad Landscape: remaining circle + discard, center pile,
+    /// and table melds sit side-by-side between Left and Right seats so your bottom hand stays huge.
+    private var landscapeCenterSpread: some View {
+        HStack(alignment: .top, spacing: 12) {
+            // Left deck column: Remaining circle stack + Discard pile
+            VStack(spacing: 10) {
+                remainingCirclePile(profile: .padLandscape)
+                discardPileButton(profile: .padLandscape)
+            }
+            .frame(width: 150)
+
+            // Center pile + Claim Center
+            VStack(spacing: 8) {
+                centerCardsWell(cardSize: .table, profile: .padLandscape)
+
+                if state.legal.claimCenter && !state.centerCards.isEmpty {
+                    claimCenterButton(compact: false)
+                }
+            }
+            .frame(maxWidth: .infinity)
+
+            // Right side-by-side Table Melds panel when melds exist
+            if !state.melds.isEmpty {
+                tableMeldsPanel(profile: .padLandscape)
+                    .frame(minWidth: 230, idealWidth: 270, maxWidth: 320)
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private var portraitPadCenterSpread: some View {
+        ScrollView(showsIndicators: false) {
+            VStack(spacing: 12) {
+                HStack(alignment: .top, spacing: 12) {
+                    remainingCirclePile(profile: .padPortrait)
+                    centerCardsWell(cardSize: .table, profile: .padPortrait)
+                }
+
+                discardAndClaimRow(profile: .padPortrait)
+
+                if !state.melds.isEmpty {
+                    tableMeldsPanel(profile: .padPortrait)
+                }
+            }
+            .padding(.vertical, 2)
+        }
+    }
+
+    private func playSeatPod(
+        for player: RollingGreenPlayerWire,
+        calloutPlacement: SeatCalloutPlacement,
+        compact: Bool
+    ) -> some View {
+        let isTurn = state.rules.turnBasedPlay && snapshot.activeSeats.contains(player.seatID)
+        let cardWord = player.handCount == 1 ? "card" : "cards"
+        let statText: String = {
+            if player.score != 0 {
+                return "\(player.handCount) \(cardWord) · \(player.score) pts"
+            }
+            return "\(player.handCount) \(cardWord)"
+        }()
+
+        return TableSeatPod(
+            name: player.seatID,
+            videoState: presence.videoState(for: player.seatID, isActiveTurn: isTurn),
+            stat: statText,
+            isActiveTurn: isTurn,
+            callout: isTurn ? .brass("Turn") : nil,
+            calloutPlacement: calloutPlacement,
+            compact: compact,
+            horizontalCompact: compact && orderedOpponents.count >= 4
         )
     }
 
-    private func remainingCirclePile(isWide: Bool) -> some View {
-        let backW: CGFloat = isWide ? 66 : 54
+    /// Curved upper-rim arc of compact video seat pods on iPhone Portrait.
+    private func compactOpponentArc(
+        opponents: [RollingGreenPlayerWire],
+        isWashPhase: Bool,
+        isWellMixed: Bool
+    ) -> some View {
+        let count = opponents.count
+        return HStack(alignment: .bottom, spacing: count >= 4 ? 6 : 16) {
+            ForEach(Array(opponents.enumerated()), id: \.element.id) { idx, opp in
+                let arcDrop: CGFloat = {
+                    guard count >= 3 else { return 0 }
+                    let mid = Double(count - 1) * 0.5
+                    let norm = abs(Double(idx) - mid) / max(1.0, mid)
+                    return CGFloat(norm * norm) * 10
+                }()
+                Group {
+                    if isWashPhase {
+                        washSeatPod(
+                            for: opp,
+                            calloutPlacement: .below,
+                            isWellMixed: isWellMixed,
+                            compact: true
+                        )
+                    } else {
+                        playSeatPod(for: opp, calloutPlacement: .below, compact: true)
+                    }
+                }
+                .offset(y: arcDrop)
+            }
+        }
+        .padding(.bottom, count >= 3 ? 8 : 0)
+    }
+
+    private struct WideSeatSlots {
+        let left: RollingGreenPlayerWire?
+        let top: [RollingGreenPlayerWire]
+        let right: RollingGreenPlayerWire?
+    }
+
+    /// Places opponents spatially around the table perimeter:
+    /// 1P opp -> Top; 2P opps -> Left & Right; 3P opps -> Left, Top, Right;
+    /// 4+ opps -> Left, Top row (2+), Right.
+    private func wideSeatSlots(from opponents: [RollingGreenPlayerWire]) -> WideSeatSlots {
+        switch opponents.count {
+        case 0:
+            return WideSeatSlots(left: nil, top: [], right: nil)
+        case 1:
+            return WideSeatSlots(left: nil, top: [opponents[0]], right: nil)
+        case 2:
+            return WideSeatSlots(left: opponents[0], top: [], right: opponents[1])
+        case 3:
+            return WideSeatSlots(left: opponents[0], top: [opponents[1]], right: opponents[2])
+        default:
+            return WideSeatSlots(
+                left: opponents.first,
+                top: Array(opponents.dropFirst().dropLast()),
+                right: opponents.last
+            )
+        }
+    }
+
+    // MARK: - Center Table Surfaces
+
+    private func remainingCirclePile(profile: TableLayoutProfile) -> some View {
+        let backW: CGFloat = profile.isCompact ? 48 : (profile.isLandscape ? 56 : 60)
         let canDraw = state.legal.drawFromCircle
 
         return Button {
@@ -637,10 +925,9 @@ struct RollingGreenGameView: View {
             HouseHaptics.light()
             onAction(["action": "draw_from_circle"])
         } label: {
-            VStack(spacing: 6) {
+            VStack(spacing: 5) {
                 ZStack {
                     if state.circleCount > 0 {
-                        // Layered multi-deck backs representing the mixed felt circle
                         if state.circleCount > 2 {
                             PlayingCardBackView(style: .pine, width: backW)
                                 .rotationEffect(.degrees(-7))
@@ -660,47 +947,62 @@ struct RollingGreenGameView: View {
                                     )
                             )
                             .shadow(
-                                color: canDraw ? HousePalette.brass.opacity(0.36) : .clear,
-                                radius: canDraw ? 10 : 0,
-                                x: 0,
-                                y: 0
+                                color: canDraw ? HousePalette.brass.opacity(0.38) : .clear,
+                                radius: canDraw ? 10 : 0
                             )
                     } else {
-                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
                             .strokeBorder(
                                 HousePalette.hairlineStrong,
                                 style: StrokeStyle(lineWidth: 1.2, dash: [4, 4])
                             )
                             .frame(width: backW, height: backW * 1.40)
                             .overlay(
-                                Text("Empty")
-                                    .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(HousePalette.textMuted)
+                                Image(systemName: "circle.dashed")
+                                    .font(.caption)
+                                    .foregroundStyle(HousePalette.textMuted.opacity(0.6))
                             )
                     }
                 }
-                .frame(width: backW + 14, height: backW * 1.40 + 8)
-
-                Text("\(state.circleCount) in circle")
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(canDraw ? HousePalette.brass : HousePalette.textSecondary)
-                    .monospacedDigit()
-
-                if canDraw {
-                    Text("Tap to draw")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(HousePalette.textMuted)
+                .frame(width: backW + 14, height: backW * 1.40 + 6)
+                .overlay(alignment: .topTrailing) {
+                    if state.circleCount > 0 {
+                        Text("\(state.circleCount)")
+                            .font(.system(size: 10, weight: .bold))
+                            .monospacedDigit()
+                            .foregroundStyle(canDraw ? HousePalette.brassInk : HousePalette.textPrimary)
+                            .padding(.horizontal, 5.5)
+                            .padding(.vertical, 1.5)
+                            .background(
+                                Capsule().fill(canDraw ? HousePalette.brass : HousePalette.well.opacity(0.92))
+                            )
+                            .overlay(
+                                Capsule().strokeBorder(
+                                    canDraw ? Color.white.opacity(0.32) : HousePalette.hairlineStrong,
+                                    lineWidth: 0.8
+                                )
+                            )
+                            .offset(x: 3, y: -3)
+                    }
                 }
+
+                Text(canDraw ? "Draw" : "Circle")
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(canDraw ? HousePalette.brass : HousePalette.textMuted)
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 8)
+            .padding(.horizontal, profile.isCompact ? 8 : 10)
+            .padding(.vertical, 7)
+            .frame(maxWidth: profile.isLandscape ? .infinity : nil)
             .background(
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(canDraw ? HousePalette.raised.opacity(0.38) : HousePalette.baizeEdge.opacity(0.45))
+                    .fill(canDraw ? HousePalette.raised.opacity(0.38) : HousePalette.well.opacity(0.45))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(canDraw ? HousePalette.brass.opacity(0.65) : HousePalette.hairline, lineWidth: 1)
+                    .strokeBorder(
+                        canDraw ? HousePalette.brass.opacity(0.68) : HousePalette.hairline,
+                        lineWidth: canDraw ? 1.4 : 1
+                    )
             )
         }
         .buttonStyle(.plain)
@@ -708,43 +1010,49 @@ struct RollingGreenGameView: View {
         .accessibilityLabel("Draw from circle, \(state.circleCount) cards remaining")
     }
 
-    private func centerCardsWell(cardSize: PlayingCardView.CardSize, isWide: Bool) -> some View {
-        let visibleCards = Array(state.centerCards.suffix(isWide ? 6 : 4))
+    private func centerCardsWell(
+        cardSize: PlayingCardView.CardSize,
+        profile: TableLayoutProfile
+    ) -> some View {
+        let visibleCards = Array(state.centerCards.suffix(profile.isCompact ? 4 : 6))
+        let highlightPlayTarget = selectedCardIDs.count == 1 && state.legal.playToCenter
 
         return VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("Center Table")
+                Text("Center")
                     .font(.caption.weight(.bold))
-                    .foregroundStyle(HousePalette.textSecondary)
+                    .foregroundStyle(highlightPlayTarget ? HousePalette.brass : HousePalette.textSecondary)
                 Spacer(minLength: 4)
-                Text(state.centerCards.isEmpty ? "Open" : "\(state.centerCards.count) played")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(HousePalette.textMuted)
-                    .monospacedDigit()
+                if !state.centerCards.isEmpty {
+                    Text("\(state.centerCards.count)")
+                        .font(.caption2.weight(.bold))
+                        .monospacedDigit()
+                        .foregroundStyle(HousePalette.textSecondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1.5)
+                        .background(HousePalette.well.opacity(0.75), in: Capsule())
+                }
             }
 
             if visibleCards.isEmpty {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
                     .strokeBorder(
-                        HousePalette.hairline,
-                        style: StrokeStyle(lineWidth: 1, dash: [5, 5])
+                        highlightPlayTarget ? HousePalette.brass.opacity(0.75) : HousePalette.hairline,
+                        style: StrokeStyle(lineWidth: highlightPlayTarget ? 1.6 : 1, dash: [5, 5])
                     )
-                    .frame(height: isWide ? 104 : 94)
+                    .frame(height: profile.isCompact ? 78 : (profile.isLandscape ? 114 : 96))
                     .overlay(
-                        VStack(spacing: 4) {
-                            Image(systemName: "suit.club")
-                                .font(.subheadline)
-                                .foregroundStyle(HousePalette.textMuted.opacity(0.75))
-                            Text("Cards played to the center appear here")
-                                .font(.caption)
-                                .foregroundStyle(HousePalette.textMuted)
-                                .multilineTextAlignment(.center)
-                                .padding(.horizontal, 8)
-                        }
+                        Image(systemName: highlightPlayTarget ? "plus.circle" : "suit.club")
+                            .font(.title3.weight(.medium))
+                            .foregroundStyle(
+                                highlightPlayTarget
+                                    ? HousePalette.brass.opacity(0.85)
+                                    : HousePalette.textMuted.opacity(0.38)
+                            )
                     )
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: visibleCards.count >= 4 ? -18 : (isWide ? 10 : 6)) {
+                    HStack(spacing: visibleCards.count >= 4 ? -16 : (profile.isCompact ? 6 : 8)) {
                         ForEach(visibleCards) { entry in
                             VStack(spacing: 3) {
                                 PlayingCardView(
@@ -766,72 +1074,141 @@ struct RollingGreenGameView: View {
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(HousePalette.baizeEdge.opacity(0.45), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .fill(highlightPlayTarget ? HousePalette.brassSoft.opacity(0.28) : HousePalette.well.opacity(0.45))
+        )
         .overlay(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(HousePalette.hairline, lineWidth: 1)
+                .strokeBorder(
+                    highlightPlayTarget ? HousePalette.brass.opacity(0.75) : HousePalette.hairline,
+                    lineWidth: highlightPlayTarget ? 1.4 : 1
+                )
         )
+        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .onTapGesture {
+            guard highlightPlayTarget, let chosenID = orderedSelectedCardIDs().first else { return }
+            HouseHaptics.medium()
+            selectedCardIDs.removeAll()
+            onAction(["action": "play_to_center", "card_id": .from(chosenID)])
+        }
     }
 
-    private func discardPileButton(isWide: Bool) -> some View {
-        let canPickDiscard = state.legal.drawFromDiscard && state.discardTop != nil
+    private func discardAndClaimRow(profile: TableLayoutProfile) -> some View {
+        HStack(spacing: 8) {
+            discardPileButton(profile: profile)
 
-        let content = HStack(spacing: 10) {
+            Spacer(minLength: 6)
+
+            if state.legal.claimCenter && !state.centerCards.isEmpty {
+                claimCenterButton(compact: profile.isCompact)
+            }
+        }
+    }
+
+    private func claimCenterButton(compact: Bool) -> some View {
+        Button {
+            HouseHaptics.medium()
+            selectedCardIDs.removeAll()
+            onAction(["action": "claim_center"])
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "hand.point.up.left.fill")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(HousePalette.brass)
+                Text("Claim Center (\(state.centerCards.count))")
+                    .font(compact ? .caption.weight(.bold) : .subheadline.weight(.semibold))
+                    .foregroundStyle(HousePalette.textPrimary)
+                    .monospacedDigit()
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, compact ? 11 : 14)
+            .padding(.vertical, compact ? 9 : 10)
+        }
+        .buttonStyle(FeltRaisedButtonStyle())
+    }
+
+    private func discardPileButton(profile: TableLayoutProfile) -> some View {
+        let canPickDiscard = state.legal.drawFromDiscard && state.discardTop != nil
+        let highlightDiscardTarget = selectedCardIDs.count == 1 && state.legal.discard
+
+        let content = HStack(spacing: 9) {
             if let top = state.discardTop {
                 PlayingCardView(
                     card: top.toPitchCard(),
                     prefs: prefs,
-                    size: .crest,
+                    size: profile.isCompact ? .mini : .crest,
                     isWinnerHighlighted: canPickDiscard
                 )
             } else {
-                RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
                     .strokeBorder(
-                        HousePalette.hairlineStrong,
-                        style: StrokeStyle(lineWidth: 1, dash: [4, 4])
+                        highlightDiscardTarget ? HousePalette.brass : HousePalette.hairlineStrong,
+                        style: StrokeStyle(lineWidth: highlightDiscardTarget ? 1.5 : 1, dash: [4, 4])
                     )
-                    .frame(width: 44, height: 62)
+                    .frame(width: profile.isCompact ? 36 : 44, height: profile.isCompact ? 50 : 62)
                     .overlay(
                         Image(systemName: "tray")
                             .font(.caption)
-                            .foregroundStyle(HousePalette.textMuted)
+                            .foregroundStyle(
+                                highlightDiscardTarget ? HousePalette.brass : HousePalette.textMuted.opacity(0.6)
+                            )
                     )
             }
 
             VStack(alignment: .leading, spacing: 2) {
-                Text("Discard Pile")
+                Text("Discard")
                     .font(.caption.weight(.bold))
-                    .foregroundStyle(HousePalette.textPrimary)
+                    .foregroundStyle(
+                        (canPickDiscard || highlightDiscardTarget)
+                            ? HousePalette.brass
+                            : HousePalette.textPrimary
+                    )
                 if let top = state.discardTop {
-                    Text("\(top.shortLabel) · \(state.discardCount) total")
+                    Text("\(top.shortLabel) · \(state.discardCount)")
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(HousePalette.textSecondary)
                         .monospacedDigit()
-                    if canPickDiscard {
-                        Text("Tap to pick up")
-                            .font(.caption2.weight(.bold))
-                            .foregroundStyle(HousePalette.brass)
-                    }
+                        .lineLimit(1)
                 } else {
-                    Text("Empty")
-                        .font(.caption2)
+                    Text("0")
+                        .font(.caption2.weight(.medium))
                         .foregroundStyle(HousePalette.textMuted)
+                        .monospacedDigit()
                 }
+            }
+            if profile.isLandscape {
+                Spacer(minLength: 0)
             }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 7)
+        .frame(maxWidth: profile.isLandscape ? .infinity : nil, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(canPickDiscard ? HousePalette.raised.opacity(0.42) : HousePalette.baizeEdge.opacity(0.45))
+                .fill(canPickDiscard ? HousePalette.raised.opacity(0.42) : HousePalette.well.opacity(0.45))
         )
         .overlay(
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(canPickDiscard ? HousePalette.brass.opacity(0.6) : HousePalette.hairline, lineWidth: 1)
+                .strokeBorder(
+                    (canPickDiscard || highlightDiscardTarget)
+                        ? HousePalette.brass.opacity(0.68)
+                        : HousePalette.hairline,
+                    lineWidth: (canPickDiscard || highlightDiscardTarget) ? 1.4 : 1
+                )
         )
 
         return Group {
-            if canPickDiscard {
+            if highlightDiscardTarget, let chosenID = orderedSelectedCardIDs().first {
+                Button {
+                    HouseHaptics.light()
+                    selectedCardIDs.removeAll()
+                    onAction(["action": "discard", "card_id": .from(chosenID)])
+                } label: {
+                    content
+                }
+                .buttonStyle(.plain)
+            } else if canPickDiscard {
                 Button {
                     HouseHaptics.light()
                     onAction(["action": "draw_from_discard"])
@@ -845,100 +1222,122 @@ struct RollingGreenGameView: View {
         }
     }
 
-    private func tableMeldsStrip(isWide: Bool) -> some View {
+    private func tableMeldsPanel(profile: TableLayoutProfile) -> some View {
         let canAddToMeld = !selectedCardIDs.isEmpty && state.legal.playMeld
 
         return VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("Table Melds (\(state.melds.count))")
+                Text("Melds")
                     .font(.caption.weight(.bold))
-                    .foregroundStyle(HousePalette.textSecondary)
+                    .foregroundStyle(canAddToMeld ? HousePalette.brass : HousePalette.textSecondary)
+                Spacer(minLength: 4)
+                Text("\(state.melds.count)")
+                    .font(.caption2.weight(.bold))
                     .monospacedDigit()
-                Spacer()
-                if canAddToMeld {
-                    Text("Tap a highlighted meld to add selected cards")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(HousePalette.brass)
-                }
+                    .foregroundStyle(HousePalette.textSecondary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1.5)
+                    .background(HousePalette.well.opacity(0.75), in: Capsule())
             }
 
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 10) {
-                    ForEach(state.melds) { meld in
-                        let canAppendHere = canAddToMeld && (meld.shared || meld.ownerSeat == seatID)
-                        let meldContent = VStack(alignment: .leading, spacing: 5) {
-                            HStack(spacing: 4) {
-                                Text(meld.ownerSeat == seatID ? "Your Meld" : meld.ownerSeat)
-                                    .font(.caption2.weight(.bold))
-                                    .foregroundStyle(meld.ownerSeat == seatID ? HousePalette.brass : HousePalette.textPrimary)
-                                if canAppendHere {
-                                    Text("+ Add")
-                                        .font(.caption2.weight(.bold))
-                                        .foregroundStyle(HousePalette.brassInk)
-                                        .padding(.horizontal, 5)
-                                        .padding(.vertical, 1)
-                                        .background(HousePalette.brass, in: Capsule())
-                                }
-                            }
-
-                            HStack(spacing: -8) {
-                                ForEach(meld.cards) { card in
-                                    PlayingCardView(
-                                        card: card.toPitchCard(),
-                                        prefs: prefs,
-                                        size: .mini
-                                    )
-                                }
-                            }
+            if profile.isLandscape {
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(state.melds) { meld in
+                            meldTile(meld: meld, canAddToMeld: canAddToMeld)
                         }
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 8)
-                        .background(HousePalette.well.opacity(0.76), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .strokeBorder(
-                                    canAppendHere ? HousePalette.brass : HousePalette.hairline,
-                                    lineWidth: canAppendHere ? 1.6 : 1
-                                )
-                        )
-
-                        if canAppendHere {
-                            Button {
-                                let ordered = orderedSelectedCardIDs()
-                                guard !ordered.isEmpty else { return }
-                                HouseHaptics.medium()
-                                selectedCardIDs.removeAll()
-                                onAction([
-                                    "action": "play_meld",
-                                    "card_ids": .array(ordered.map { .from($0) }),
-                                    "target_meld_id": .from(meld.id),
-                                    "shared": .bool(meld.shared),
-                                ])
-                            } label: {
-                                meldContent
-                            }
-                            .buttonStyle(.plain)
-                        } else {
-                            meldContent
+                    }
+                }
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(state.melds) { meld in
+                            meldTile(meld: meld, canAddToMeld: canAddToMeld)
                         }
                     }
                 }
             }
         }
+        .padding(10)
+        .background(HousePalette.well.opacity(0.45), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(HousePalette.hairline, lineWidth: 1)
+        )
     }
 
-    // MARK: - Contextual Hand Actions
+    @ViewBuilder
+    private func meldTile(meld: RollingGreenMeldWire, canAddToMeld: Bool) -> some View {
+        let canAppendHere = canAddToMeld && (meld.shared || meld.ownerSeat == seatID)
+        let meldContent = VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 4) {
+                Text(meld.ownerSeat == seatID ? "Yours" : meld.ownerSeat)
+                    .font(.caption2.weight(.bold))
+                    .foregroundStyle(meld.ownerSeat == seatID ? HousePalette.brass : HousePalette.textPrimary)
+                    .lineLimit(1)
+                if canAppendHere {
+                    Image(systemName: "plus")
+                        .font(.system(size: 9, weight: .black))
+                        .foregroundStyle(HousePalette.brassInk)
+                        .padding(3.5)
+                        .background(HousePalette.brass, in: Circle())
+                }
+            }
 
-    private func handActionBar(isWide: Bool) -> some View {
+            HStack(spacing: -10) {
+                ForEach(meld.cards) { card in
+                    PlayingCardView(
+                        card: card.toPitchCard(),
+                        prefs: prefs,
+                        size: .mini
+                    )
+                }
+            }
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 7)
+        .background(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .fill(canAppendHere ? HousePalette.brassSoft.opacity(0.35) : HousePalette.well.opacity(0.76))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .strokeBorder(
+                    canAppendHere ? HousePalette.brass : HousePalette.hairline,
+                    lineWidth: canAppendHere ? 1.8 : 1
+                )
+        )
+
+        if canAppendHere {
+            Button {
+                let ordered = orderedSelectedCardIDs()
+                guard !ordered.isEmpty else { return }
+                HouseHaptics.medium()
+                selectedCardIDs.removeAll()
+                onAction([
+                    "action": "play_meld",
+                    "card_ids": .array(ordered.map { .from($0) }),
+                    "target_meld_id": .from(meld.id),
+                    "shared": .bool(meld.shared),
+                ])
+            } label: {
+                meldContent
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Add selected cards to \(meld.ownerSeat == seatID ? "your" : meld.ownerSeat) meld")
+        } else {
+            meldContent
+        }
+    }
+
+    // MARK: - Crisp Contextual Hand Action Bar (Zero Instructional Prose)
+
+    private func handActionBar(profile: TableLayoutProfile) -> some View {
         let count = selectedCardIDs.count
+        let btnHeight: CGFloat = profile.isCompact ? 42 : 46
 
-        return VStack(spacing: 8) {
+        return Group {
             if count == 0 {
-                Text("Tap cards below to choose Play, Discard, or Lay Down Meld")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(HousePalette.textSecondary)
-                    .multilineTextAlignment(.center)
-
                 HStack(spacing: 10) {
                     if state.legal.drawFromCircle {
                         Button {
@@ -948,11 +1347,11 @@ struct RollingGreenGameView: View {
                             HStack(spacing: 6) {
                                 Image(systemName: "plus.rectangle.on.rectangle")
                                     .font(.subheadline.weight(.semibold))
-                                Text("Draw Card")
+                                Text("Draw")
                                     .font(.subheadline.weight(.semibold))
                             }
                             .frame(maxWidth: .infinity)
-                            .frame(minHeight: 44)
+                            .frame(minHeight: btnHeight)
                             .padding(.horizontal, 12)
                         }
                         .buttonStyle(FeltRaisedButtonStyle())
@@ -970,15 +1369,15 @@ struct RollingGreenGameView: View {
                                     .font(.subheadline.weight(.semibold))
                             }
                             .frame(maxWidth: .infinity)
-                            .frame(minHeight: 44)
+                            .frame(minHeight: btnHeight)
                             .padding(.horizontal, 12)
                         }
                         .buttonStyle(FeltRaisedButtonStyle())
                     }
                 }
             } else if count == 1, let chosenID = orderedSelectedCardIDs().first {
-                let chosenLabel = state.yourHand.first(where: { $0.id == chosenID })?.shortLabel ?? "card"
-                HStack(spacing: 10) {
+                let chosenLabel = state.yourHand.first(where: { $0.id == chosenID })?.shortLabel ?? ""
+                HStack(spacing: 8) {
                     Button {
                         HouseHaptics.medium()
                         selectedCardIDs.removeAll()
@@ -987,7 +1386,7 @@ struct RollingGreenGameView: View {
                         HStack(spacing: 6) {
                             Image(systemName: "arrow.up.circle.fill")
                                 .font(.subheadline.weight(.bold))
-                            Text("Play to Center")
+                            Text("Play")
                                 .lineLimit(1)
                         }
                     }
@@ -1002,7 +1401,7 @@ struct RollingGreenGameView: View {
                         HStack(spacing: 6) {
                             Image(systemName: "tray.and.arrow.down.fill")
                                 .font(.subheadline.weight(.semibold))
-                            Text("Discard \(chosenLabel)")
+                            Text(chosenLabel.isEmpty ? "Discard" : "Discard \(chosenLabel)")
                                 .font(.subheadline.weight(.semibold))
                                 .lineLimit(1)
                         }
@@ -1012,36 +1411,33 @@ struct RollingGreenGameView: View {
                     }
                     .buttonStyle(FeltRaisedButtonStyle())
                     .disabled(!state.legal.discard)
+
+                    clearSelectionButton(height: 50)
                 }
             } else if count == 2 {
-                HStack(spacing: 10) {
-                    Text("2 cards selected — tap 1 more card to lay down a meld")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(HousePalette.brass)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-
-                    Button {
-                        HouseHaptics.light()
-                        selectedCardIDs.removeAll()
-                    } label: {
-                        Text("Clear Selection")
-                            .font(.caption.weight(.semibold))
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 9)
+                HStack(spacing: 8) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "rectangle.stack.badge.plus")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(HousePalette.brass)
+                        Text("2 selected")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(HousePalette.textPrimary)
+                            .monospacedDigit()
                     }
-                    .buttonStyle(FeltRaisedButtonStyle())
+                    .frame(maxWidth: .infinity)
+                    .frame(minHeight: btnHeight)
+                    .background(HousePalette.well.opacity(0.76), in: RoundedRectangle(cornerRadius: HousePalette.innerRadius, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: HousePalette.innerRadius, style: .continuous)
+                            .strokeBorder(HousePalette.brass.opacity(0.45), lineWidth: 1)
+                    )
+
+                    clearSelectionButton(height: btnHeight)
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(HousePalette.well.opacity(0.75), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(HousePalette.brass.opacity(0.40), lineWidth: 1)
-                )
             } else {
-                // >= 3 selected cards -> Lay Down Meld + Clear Selection
                 let ordered = orderedSelectedCardIDs()
-                HStack(spacing: 10) {
+                HStack(spacing: 8) {
                     Button {
                         HouseHaptics.success()
                         selectedCardIDs.removeAll()
@@ -1054,7 +1450,7 @@ struct RollingGreenGameView: View {
                         HStack(spacing: 6) {
                             Image(systemName: "sparkles.rectangle.stack.fill")
                                 .font(.subheadline.weight(.bold))
-                            Text("Lay Down Meld (\(ordered.count))")
+                            Text("Lay Meld (\(ordered.count))")
                                 .monospacedDigit()
                                 .lineLimit(1)
                         }
@@ -1062,23 +1458,33 @@ struct RollingGreenGameView: View {
                     .buttonStyle(BrassPrimaryButtonStyle())
                     .disabled(!state.legal.playMeld)
 
-                    Button {
-                        HouseHaptics.light()
-                        selectedCardIDs.removeAll()
-                    } label: {
-                        Text("Clear Selection")
-                            .font(.subheadline.weight(.semibold))
-                            .frame(minHeight: 50)
-                            .padding(.horizontal, 14)
-                    }
-                    .buttonStyle(FeltRaisedButtonStyle())
+                    clearSelectionButton(height: 50)
                 }
             }
         }
+        .frame(maxWidth: profile.isLandscape ? 580 : .infinity)
     }
 
-    private func handFanTray(cards: [WireCard], availableWidth: CGFloat, isWide: Bool) -> some View {
-        let cardSize: PlayingCardView.CardSize = isWide ? .hand : .hand
+    private func clearSelectionButton(height: CGFloat) -> some View {
+        Button {
+            HouseHaptics.light()
+            selectedCardIDs.removeAll()
+        } label: {
+            Image(systemName: "xmark")
+                .font(.subheadline.weight(.bold))
+                .frame(width: height, height: height)
+        }
+        .buttonStyle(FeltRaisedButtonStyle())
+        .accessibilityLabel("Clear selection")
+    }
+
+    // MARK: - Bottom Hand Fan
+
+    private func handFanTray(
+        cards: [WireCard],
+        availableWidth: CGFloat,
+        profile: TableLayoutProfile
+    ) -> some View {
         let estCardW: CGFloat = {
             switch prefs.indexSize {
             case .standard: return 82
@@ -1086,22 +1492,27 @@ struct RollingGreenGameView: View {
             case .extraLarge: return 92
             }
         }()
-        let minVisibleStrip: CGFloat = isWide ? 44 : 36
-        let usableW = max(240, min(availableWidth, isWide ? 780 : availableWidth) - 28)
+        let minVisibleStrip: CGFloat = profile.isCompact ? 34 : 46
+        let maxTrayW: CGFloat = profile.isLandscape ? min(availableWidth - 40, 1080) : availableWidth - 24
+        let usableW = max(240, maxTrayW)
 
         let spacing: CGFloat = {
             guard cards.count > 1 else { return 0 }
             let fitStep = (usableW - estCardW) / CGFloat(cards.count - 1)
-            let clampedStep = max(minVisibleStrip, min(estCardW + 6, fitStep))
+            let clampedStep = max(minVisibleStrip, min(estCardW + 8, fitStep))
             return clampedStep - estCardW
         }()
 
         return Group {
             if cards.isEmpty {
-                Text("Your hand is empty")
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(HousePalette.textMuted)
-                    .frame(height: 112)
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(HousePalette.hairline, style: StrokeStyle(lineWidth: 1, dash: [5, 5]))
+                    .frame(width: 140, height: 96)
+                    .overlay(
+                        Text("Hand Empty")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(HousePalette.textMuted)
+                    )
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: spacing) {
@@ -1120,7 +1531,7 @@ struct RollingGreenGameView: View {
                                 PlayingCardView(
                                     card: card.toPitchCard(),
                                     prefs: prefs,
-                                    size: cardSize,
+                                    size: .hand,
                                     isPlayable: false,
                                     isSelected: isSelected
                                 )
@@ -1132,9 +1543,9 @@ struct RollingGreenGameView: View {
                         }
                     }
                     .padding(.horizontal, 16)
-                    .padding(.top, 20)
-                    .padding(.bottom, 6)
-                    .frame(minWidth: min(availableWidth, isWide ? 820 : availableWidth))
+                    .padding(.top, 18)
+                    .padding(.bottom, 4)
+                    .frame(minWidth: availableWidth)
                 }
             }
         }
@@ -1142,7 +1553,7 @@ struct RollingGreenGameView: View {
 
     // MARK: - Phase 3: Round Summary ("round_summary")
 
-    private func roundSummaryStage(isWide: Bool) -> some View {
+    private func roundSummaryStage(profile: TableLayoutProfile) -> some View {
         let summary = state.lastRoundSummary
         let orderedPlayers = state.players.sorted { a, b in
             let sa = summary?.cumulativeScores[a.seatID] ?? a.score
@@ -1155,15 +1566,15 @@ struct RollingGreenGameView: View {
             VStack(spacing: 16) {
                 VStack(spacing: 6) {
                     Text(snapshot.finished ? "Session Complete" : "Round \(summary?.round ?? state.round) Complete")
-                        .font(.system(size: isWide ? 30 : 25, weight: .bold, design: .serif))
+                        .font(.system(size: profile.isWide ? 30 : 25, weight: .bold, design: .serif))
                         .foregroundStyle(HousePalette.textPrimary)
 
                     if let outSeat = summary?.wentOutSeat {
-                        Text("\(outSeat) emptied their hand (+5 out bonus)")
+                        Text("\(outSeat) cleared their hand (+5 bonus)")
                             .font(.subheadline.weight(.medium))
                             .foregroundStyle(HousePalette.brass)
                     } else if let endedBy = summary?.endedBy {
-                        Text("Round closed by \(endedBy) · ready to gather cards for the next mix")
+                        Text("Closed by \(endedBy)")
                             .font(.subheadline)
                             .foregroundStyle(HousePalette.textSecondary)
                             .multilineTextAlignment(.center)
@@ -1171,7 +1582,7 @@ struct RollingGreenGameView: View {
                 }
                 .padding(.top, 12)
 
-                // Clean score ledger
+                // Clean score ledger (zero cpu icons)
                 VStack(spacing: 0) {
                     HStack {
                         Text("Player")
@@ -1189,7 +1600,6 @@ struct RollingGreenGameView: View {
 
                     ForEach(Array(orderedPlayers.enumerated()), id: \.element.id) { idx, player in
                         let isSelf = player.seatID == seatID
-                        let isBot = isSolo && !isSelf
                         let delta = summary?.roundScores[player.seatID] ?? 0
                         let total = summary?.cumulativeScores[player.seatID] ?? player.score
 
@@ -1199,11 +1609,6 @@ struct RollingGreenGameView: View {
                                     Image(systemName: "crown.fill")
                                         .font(.caption2)
                                         .foregroundStyle(HousePalette.brass)
-                                }
-                                if isBot {
-                                    Image(systemName: "cpu")
-                                        .font(.caption2)
-                                        .foregroundStyle(HousePalette.textMuted)
                                 }
                                 Text(displayName(for: player.seatID))
                                     .font(.subheadline.weight(isSelf ? .bold : .semibold))
@@ -1245,10 +1650,9 @@ struct RollingGreenGameView: View {
                         .strokeBorder(HousePalette.hairlineStrong, lineWidth: 1)
                 )
 
-                // Revealed remaining hands if any player still held cards at round close
                 if let revealed = state.revealedHands, revealed.values.contains(where: { !$0.isEmpty }) {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("Cards Remaining in Hand (-1 pt each)")
+                        Text("Remaining Cards (−1 each)")
                             .font(.caption.weight(.bold))
                             .foregroundStyle(HousePalette.textSecondary)
 
@@ -1300,9 +1704,9 @@ struct RollingGreenGameView: View {
                     .padding(.top, 4)
                 }
             }
-            .padding(.horizontal, isWide ? 36 : 16)
+            .padding(.horizontal, profile.isWide ? 36 : 16)
             .padding(.bottom, 24)
-            .frame(maxWidth: 560)
+            .frame(maxWidth: profile.isLandscape ? 640 : 560)
             .frame(maxWidth: .infinity)
         }
     }

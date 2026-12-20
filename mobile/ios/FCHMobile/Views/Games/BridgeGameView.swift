@@ -2,14 +2,14 @@ import SwiftUI
 import FCHMobileCore
 
 /// Native SwiftUI 4-player Partnership Bridge table driven directly by the authoritative Rust engine.
-/// Handles `auction` (4-column W|N|E|S history + legal-only bidding box), `play` (exposed Dummy grouped
-/// by suit, unmistakable Declarer-playing-Dummy brass glow & banner, 4-seat trick compass, readable 13-card
-/// hand), and `hand_summary` (full Chicago / Rubber scoring breakdown).
+/// West, North, and East sit physically around a parlor baize table (`TableFeltRim` + `TableSeatPod`
+/// video windows), adapting seamlessly across iPhone Portrait, iPad Portrait, and iPad Landscape.
 struct BridgeGameView: View {
     let snapshot: SeatViewSnapshot
     let state: BridgeSeatState
     let seatID: String
     let isSolo: Bool
+    var presence: TablePresenceContext = .solo
     let prefs: PersonalPrefs
     let onAction: (JSONValue) -> Void
 
@@ -38,6 +38,15 @@ struct BridgeGameView: View {
 
     private func seatName(forCompass compass: String) -> String {
         state.compassSeats[compass.lowercased()] ?? compassTitle(compass)
+    }
+
+    private func seatDisplayLabel(forCompass compass: String) -> String {
+        let seat = seatName(forCompass: compass)
+        let title = compassTitle(compass)
+        if seat.lowercased() == title.lowercased() {
+            return title
+        }
+        return "\(seat) (\(compassShort(compass)))"
     }
 
     private func compassForSeat(_ seat: String) -> String? {
@@ -111,29 +120,29 @@ struct BridgeGameView: View {
 
     var body: some View {
         GeometryReader { geo in
-            let isWide = geo.size.width >= 600
+            let profile = TableLayoutProfile(size: geo.size)
 
-            VStack(spacing: isWide ? 10 : 6) {
-                topInfoStrip(isWide: isWide)
+            VStack(spacing: profile.isLandscape ? 5 : 6) {
+                topContextBar(profile: profile)
 
                 if let claim = state.pendingClaim {
-                    pendingClaimBanner(claim)
+                    pendingClaimBanner(claim, profile: profile)
                 }
 
                 if let undo = state.pendingUndo {
-                    pendingUndoBanner(undo)
+                    pendingUndoBanner(undo, profile: profile)
                 }
 
                 switch snapshot.phase {
                 case "auction":
-                    auctionPhaseContent(width: geo.size.width, isWide: isWide)
+                    auctionPhaseContent(width: geo.size.width, profile: profile)
                 case "play":
-                    playPhaseContent(width: geo.size.width, isWide: isWide)
+                    playPhaseContent(width: geo.size.width, profile: profile)
                 case "hand_summary":
-                    handSummaryContent(isWide: isWide)
+                    handSummaryContent(profile: profile)
                 default:
                     if state.lastBreakdown != nil {
-                        handSummaryContent(isWide: isWide)
+                        handSummaryContent(profile: profile)
                     } else {
                         fallbackContent
                     }
@@ -158,9 +167,9 @@ struct BridgeGameView: View {
         }
     }
 
-    // MARK: - Top Compact Info Strip
+    // MARK: - Ultra-Compact Top Context Bar
 
-    private func topInfoStrip(isWide: Bool) -> some View {
+    private func topContextBar(profile: TableLayoutProfile) -> some View {
         let vulLabel: String
         let vulAlert: Bool
         switch (state.vulnerability.ns, state.vulnerability.ew) {
@@ -178,92 +187,81 @@ struct BridgeGameView: View {
             vulAlert = true
         }
 
-        return HStack(spacing: isWide ? 10 : 5) {
-            Text("Deal \(state.dealNumber)")
-                .font(.system(size: isWide ? 13 : 11.5, weight: .bold).monospacedDigit())
-                .foregroundStyle(HousePalette.textPrimary)
-                .lineLimit(1)
-                .fixedSize()
-                .padding(.horizontal, isWide ? 10 : 7)
-                .padding(.vertical, 5)
-                .background(HousePalette.well.opacity(0.80), in: Capsule())
-                .overlay(Capsule().strokeBorder(HousePalette.hairline, lineWidth: 1))
+        let nsScore = snapshot.scores["NS"] ?? 0
+        let ewScore = snapshot.scores["EW"] ?? 0
 
-            Text(vulLabel)
-                .font(.system(size: isWide ? 12 : 11, weight: .bold))
-                .foregroundStyle(vulAlert ? HousePalette.alertCoral : HousePalette.textSecondary)
-                .lineLimit(1)
-                .fixedSize()
-                .padding(.horizontal, isWide ? 9 : 7)
-                .padding(.vertical, 5)
-                .background(
-                    (vulAlert ? HousePalette.backBurgundy.opacity(0.75) : HousePalette.well.opacity(0.72)),
-                    in: Capsule()
-                )
-                .overlay(
-                    Capsule()
-                        .strokeBorder(vulAlert ? HousePalette.alertCoral.opacity(0.45) : HousePalette.hairline, lineWidth: 1)
-                )
-
-            if let contract = state.contract {
-                let decCompass = compassForSeat(contract.declarer).map(compassTitle) ?? contract.declarer
-                let text = isWide
-                    ? "\(contract.label) by \(decCompass) · Need \(contract.targetTricks) tricks"
-                    : "\(contract.label) by \(decCompass) · \(contract.targetTricks) tricks"
-                Text(text)
-                    .font(.system(size: isWide ? 13 : 11.5, weight: .bold))
-                    .foregroundStyle(HousePalette.brass)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-                    .padding(.horizontal, isWide ? 10 : 7)
-                    .padding(.vertical, 5)
-                    .background(HousePalette.well.opacity(0.86), in: Capsule())
-                    .overlay(Capsule().strokeBorder(HousePalette.brass.opacity(0.45), lineWidth: 1))
-            } else {
-                Text("Auction")
-                    .font(.system(size: isWide ? 13 : 11.5, weight: .bold))
-                    .foregroundStyle(HousePalette.brass)
-                    .lineLimit(1)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 5)
-                    .background(HousePalette.well.opacity(0.84), in: Capsule())
-                    .overlay(Capsule().strokeBorder(HousePalette.brass.opacity(0.40), lineWidth: 1))
-            }
-
+        return HStack(spacing: profile.isCompact ? 6 : 8) {
             Spacer(minLength: 2)
+
+            // Single ultra-compact context capsule: Deal 1 · Not Vul · 1♦ South (7)
+            HStack(spacing: profile.isCompact ? 4 : 6) {
+                Text("Deal \(state.dealNumber)")
+                    .font(.system(size: profile.isCompact ? 11 : 12.5, weight: .bold).monospacedDigit())
+                    .foregroundStyle(HousePalette.textPrimary)
+
+                Text("·")
+                    .foregroundStyle(HousePalette.textMuted)
+
+                Text(vulLabel)
+                    .font(.system(size: profile.isCompact ? 11 : 12, weight: .bold))
+                    .foregroundStyle(vulAlert ? HousePalette.alertCoral : HousePalette.textSecondary)
+
+                Text("·")
+                    .foregroundStyle(HousePalette.textMuted)
+
+                if let contract = state.contract {
+                    let decCompass = compassForSeat(contract.declarer).map(compassTitle) ?? contract.declarer
+                    Text("\(contract.label) \(decCompass) (\(contract.targetTricks))")
+                        .font(.system(size: profile.isCompact ? 11 : 12.5, weight: .bold).monospacedDigit())
+                        .foregroundStyle(HousePalette.brass)
+                } else {
+                    Text("Auction")
+                        .font(.system(size: profile.isCompact ? 11 : 12.5, weight: .bold))
+                        .foregroundStyle(HousePalette.brass)
+                }
+            }
+            .lineLimit(1)
+            .minimumScaleFactor(0.82)
+            .padding(.horizontal, profile.isCompact ? 9 : 12)
+            .padding(.vertical, 4.5)
+            .background(HousePalette.well.opacity(0.84), in: Capsule())
+            .overlay(
+                Capsule().strokeBorder(
+                    vulAlert ? HousePalette.alertCoral.opacity(0.40) : HousePalette.hairlineStrong,
+                    lineWidth: 1
+                )
+            )
 
             Button {
                 HouseHaptics.light()
                 showScoreSheet = true
             } label: {
-                let metricText = snapshot.phase == "play"
-                    ? "Tricks NS \(state.tricksWon.ns)·EW \(state.tricksWon.ew)"
-                    : "NS \(snapshot.scores["NS"] ?? 0) · EW \(snapshot.scores["EW"] ?? 0)"
                 HStack(spacing: 4) {
-                    Text(metricText)
-                        .font(.system(size: isWide ? 12.5 : 11, weight: .bold).monospacedDigit())
+                    Text("NS \(nsScore) · EW \(ewScore)")
+                        .font(.system(size: profile.isCompact ? 11 : 12.5, weight: .bold).monospacedDigit())
                         .foregroundStyle(HousePalette.textPrimary)
                         .lineLimit(1)
                         .fixedSize()
                     Image(systemName: "chart.bar.doc.horizontal")
-                        .font(.system(size: 10, weight: .bold))
+                        .font(.system(size: 9.5, weight: .bold))
                         .foregroundStyle(HousePalette.brass)
                 }
-                .padding(.horizontal, isWide ? 10 : 7)
-                .padding(.vertical, 5)
-                .background(HousePalette.well.opacity(0.84), in: Capsule())
-                .overlay(Capsule().strokeBorder(HousePalette.hairlineStrong, lineWidth: 1))
+                .padding(.horizontal, profile.isCompact ? 8 : 11)
+                .padding(.vertical, 4.5)
+                .background(HousePalette.well.opacity(0.86), in: Capsule())
+                .overlay(Capsule().strokeBorder(HousePalette.brass.opacity(0.45), lineWidth: 1))
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Bridge score and tricks. Tap for scorecard.")
+            .accessibilityLabel("Bridge score NS \(nsScore), EW \(ewScore). Tap for scorecard.")
+
+            Spacer(minLength: 2)
         }
-        .padding(.horizontal, isWide ? 20 : 10)
-        .frame(maxWidth: isWide ? 800 : .infinity)
+        .padding(.horizontal, profile.isCompact ? 8 : 18)
     }
 
     // MARK: - Pending Claim & Undo Banners
 
-    private func pendingClaimBanner(_ claim: BridgeClaimProposalWire) -> some View {
+    private func pendingClaimBanner(_ claim: BridgeClaimProposalWire, profile: TableLayoutProfile) -> some View {
         HStack(spacing: 8) {
             Image(systemName: "flag.checkered")
                 .foregroundStyle(HousePalette.brass)
@@ -305,13 +303,14 @@ struct BridgeGameView: View {
             }
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.vertical, 7)
         .background(HousePalette.well.opacity(0.94), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(HousePalette.brass, lineWidth: 1.3))
-        .padding(.horizontal, 12)
+        .padding(.horizontal, profile.isCompact ? 12 : 24)
+        .frame(maxWidth: profile.isLandscape ? 680 : .infinity)
     }
 
-    private func pendingUndoBanner(_ undo: BridgeUndoProposalWire) -> some View {
+    private func pendingUndoBanner(_ undo: BridgeUndoProposalWire, profile: TableLayoutProfile) -> some View {
         HStack(spacing: 8) {
             Image(systemName: "arrow.uturn.backward.circle.fill")
                 .foregroundStyle(HousePalette.brass)
@@ -348,53 +347,223 @@ struct BridgeGameView: View {
         .padding(.vertical, 7)
         .background(HousePalette.well.opacity(0.92), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(HousePalette.brass.opacity(0.55), lineWidth: 1))
-        .padding(.horizontal, 12)
+        .padding(.horizontal, profile.isCompact ? 12 : 24)
+        .frame(maxWidth: profile.isLandscape ? 680 : .infinity)
     }
 
-    // MARK: - Phase 1: Auction (4-Column W | N | E | S + Legal-Only Bidding Box)
+    // MARK: - Unified Bridge TableSeatPod (West, North, East)
 
-    private func auctionPhaseContent(width: CGFloat, isWide: Bool) -> some View {
+    private func bridgeSeatPod(
+        compass: String,
+        calloutPlacement: SeatCalloutPlacement,
+        compact: Bool,
+        horizontalCompact: Bool = false,
+        showCallout: Bool = true
+    ) -> some View {
+        let seat = seatName(forCompass: compass)
+        let isTurn = state.turnHandSeat == seat
+        let count = state.handCounts[seat] ?? 0
+        let isDeclarer = state.contract?.declarer == seat
+        let isDummy = state.contract?.dummy == seat
+
+        let statText: String? = {
+            if snapshot.phase == "play" {
+                return "\(count) \(count == 1 ? "card" : "cards")"
+            }
+            return nil
+        }()
+
+        let callout: SeatCallout? = {
+            guard showCallout else { return nil }
+            if snapshot.phase == "auction" {
+                if let hb = state.auction.highBid, hb.seat == seat {
+                    return .brass("\(hb.level)\(hb.strain.symbol)")
+                }
+                if let last = state.auction.history.last(where: { $0.seat == seat }) {
+                    switch last.call {
+                    case .pass: return .subtle("Pass")
+                    case .bid(let l, let s): return .subtle("\(l)\(s.symbol)")
+                    case .double: return .alert("X")
+                    case .redouble: return .brass("XX")
+                    }
+                }
+                return nil
+            }
+            if isDeclarer {
+                return .brass("Declarer")
+            }
+            if isDummy {
+                return .subtle("Dummy")
+            }
+            return nil
+        }()
+
+        let partnerAccent: Color? = {
+            guard snapshot.phase == "play" else { return nil }
+            if isDeclarer || (isDummy && state.contract?.declarer == seatID) {
+                return HousePalette.brass.opacity(0.68)
+            }
+            return nil
+        }()
+
+        return TableSeatPod(
+            name: seatDisplayLabel(forCompass: compass),
+            videoState: presence.videoState(for: seat, isActiveTurn: isTurn),
+            stat: statText,
+            isActiveTurn: isTurn,
+            isDealer: state.dealer == seat,
+            accentRing: partnerAccent,
+            callout: callout,
+            calloutPlacement: calloutPlacement,
+            compact: compact,
+            horizontalCompact: horizontalCompact
+        )
+    }
+
+    // MARK: - Phase 1: Auction (W|N|E|S History + Bidding Box Framed Around the Parlor Table)
+
+    private func auctionPhaseContent(width: CGFloat, profile: TableLayoutProfile) -> some View {
         let canBidNow = state.legal.canPass || !state.legal.legalBids.isEmpty || state.legal.canDouble || state.legal.canRedouble
 
-        return VStack(spacing: isWide ? 10 : 6) {
-            // Compact 4-column Auction Table (W | N | E | S)
-            auctionHistoryTable(isWide: isWide)
+        return VStack(spacing: profile.isLandscape ? 5 : 6) {
+            if profile.isLandscape {
+                // iPad Landscape (1194x834): North top, West & East flanking side-by-side History + Your Call
+                ZStack {
+                    TableFeltRim(cornerRadius: 48)
+                        .padding(.horizontal, 44)
+                        .padding(.top, 26)
+                        .padding(.bottom, 4)
 
-            // Legal-only Bidding Box (or calm waiting pill)
-            if canBidNow {
-                biddingBox(isWide: isWide)
-            } else {
-                let activeName = state.turnHandSeat ?? "table"
-                let activeCompass = state.turnHandSeat.flatMap(compassForSeat).map(compassTitle) ?? ""
-                HStack(spacing: 6) {
-                    Image(systemName: "clock")
-                        .foregroundStyle(HousePalette.brass)
-                    Text("Waiting for \(activeName)\(activeCompass.isEmpty ? "" : " (\(activeCompass))") to bid...")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(HousePalette.textSecondary)
+                    VStack(spacing: 8) {
+                        bridgeSeatPod(compass: topCompass, calloutPlacement: .below, compact: false)
+
+                        HStack(alignment: .center, spacing: 14) {
+                            bridgeSeatPod(compass: leftCompass, calloutPlacement: .below, compact: false)
+                                .frame(minWidth: 86)
+
+                            HStack(alignment: .top, spacing: 14) {
+                                auctionHistoryTable(profile: profile)
+                                    .frame(maxWidth: 420)
+
+                                auctionDecisionColumn(canBidNow: canBidNow, profile: profile)
+                                    .frame(maxWidth: 440)
+                            }
+                            .frame(maxWidth: .infinity)
+
+                            bridgeSeatPod(compass: rightCompass, calloutPlacement: .below, compact: false)
+                                .frame(minWidth: 86)
+                        }
+                        .frame(maxHeight: .infinity)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 8)
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 9)
-                .background(HousePalette.well.opacity(0.80), in: Capsule())
-                .overlay(Capsule().strokeBorder(HousePalette.hairline, lineWidth: 1))
+                .frame(maxWidth: 1160)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if profile.isWide {
+                // iPad Portrait (834x1194): North top, West & East flanking stacked History + Your Call
+                ZStack {
+                    TableFeltRim(cornerRadius: 40)
+                        .padding(.horizontal, 36)
+                        .padding(.top, 26)
+                        .padding(.bottom, 4)
+
+                    VStack(spacing: 10) {
+                        bridgeSeatPod(compass: topCompass, calloutPlacement: .below, compact: false)
+
+                        HStack(alignment: .center, spacing: 10) {
+                            bridgeSeatPod(compass: leftCompass, calloutPlacement: .below, compact: false)
+                                .frame(minWidth: 82)
+
+                            VStack(spacing: 12) {
+                                auctionHistoryTable(profile: profile)
+                                auctionDecisionColumn(canBidNow: canBidNow, profile: profile)
+                            }
+                            .frame(maxWidth: 540)
+                            .frame(maxWidth: .infinity)
+
+                            bridgeSeatPod(compass: rightCompass, calloutPlacement: .below, compact: false)
+                                .frame(minWidth: 82)
+                        }
+                        .frame(maxHeight: .infinity)
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.bottom, 8)
+                }
+                .frame(maxWidth: 820)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                // iPhone Portrait (393x852): Curved W / N / E perimeter above History + Your Call
+                ZStack {
+                    TableFeltRim(cornerRadius: 32)
+                        .padding(.horizontal, 10)
+                        .padding(.top, 18)
+                        .padding(.bottom, 2)
+
+                    VStack(spacing: 6) {
+                        HStack(alignment: .top, spacing: 0) {
+                            bridgeSeatPod(compass: leftCompass, calloutPlacement: .below, compact: true, horizontalCompact: true)
+                                .padding(.top, 16)
+                            Spacer(minLength: 6)
+                            bridgeSeatPod(compass: topCompass, calloutPlacement: .below, compact: true, horizontalCompact: true)
+                            Spacer(minLength: 6)
+                            bridgeSeatPod(compass: rightCompass, calloutPlacement: .below, compact: true, horizontalCompact: true)
+                                .padding(.top, 16)
+                        }
+                        .padding(.horizontal, 10)
+
+                        VStack(spacing: 6) {
+                            auctionHistoryTable(profile: profile)
+                            auctionDecisionColumn(canBidNow: canBidNow, profile: profile)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.bottom, 6)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
 
-            Spacer(minLength: 2)
-
-            // Your 13-card South hand with HCP helper
+            // Your 13-card South hand with HCP tucked cleanly into SelfSeatAnchorRow
             ownHandSection(
                 width: width,
-                isWide: isWide,
+                profile: profile,
                 isHighlighted: false,
+                isSubtlyDimmed: false,
                 playableIDs: [],
                 dimNonPlayable: false,
-                showHCP: true
+                showHCP: true,
+                turnBadge: nil
             )
-            .padding(.bottom, isWide ? 20 : 18)
+            .padding(.bottom, profile.isLandscape ? 10 : 16)
         }
     }
 
-    private func auctionHistoryTable(isWide: Bool) -> some View {
+    @ViewBuilder
+    private func auctionDecisionColumn(canBidNow: Bool, profile: TableLayoutProfile) -> some View {
+        if canBidNow {
+            biddingBox(profile: profile)
+        } else {
+            let activeName = state.turnHandSeat ?? "table"
+            let activeCompass = state.turnHandSeat.flatMap(compassForSeat).map(compassTitle) ?? ""
+            let suffix = (!activeCompass.isEmpty && activeCompass.lowercased() != activeName.lowercased())
+                ? " (\(activeCompass))"
+                : ""
+            FeltWell(cornerRadius: 16, padding: profile.isWide ? 16 : 12) {
+                HStack(spacing: 8) {
+                    Image(systemName: "clock")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(HousePalette.brass)
+                    Text("Waiting for \(activeName)\(suffix)")
+                        .font(.system(size: profile.isWide ? 16 : 14, weight: .bold, design: .serif))
+                        .foregroundStyle(HousePalette.textSecondary)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, profile.isWide ? 12 : 4)
+            }
+        }
+    }
+
+    private func auctionHistoryTable(profile: TableLayoutProfile) -> some View {
         let dealerCompass = compassForSeat(state.dealer) ?? "north"
         let startCol = Self.auctionColumns.firstIndex(of: dealerCompass) ?? 1
 
@@ -406,9 +575,9 @@ struct BridgeGameView: View {
             cells.append(nil)
         }
         let rowCount = max(1, cells.count / 4)
-        let visibleStartRow = max(0, rowCount - (isWide ? 5 : 3))
+        let visibleStartRow = max(0, rowCount - (profile.isWide ? 5 : 3))
 
-        return FeltWell(cornerRadius: 16, padding: isWide ? 14 : 10) {
+        return FeltWell(cornerRadius: 16, padding: profile.isWide ? 13 : 9) {
             VStack(spacing: 6) {
                 // Header: W | N | E | S
                 HStack(spacing: 4) {
@@ -422,18 +591,8 @@ struct BridgeGameView: View {
                                 Text(compassShort(comp))
                                     .font(.caption.weight(.black))
                                     .foregroundStyle(isTurn ? HousePalette.brass : (isMe ? HousePalette.textPrimary : HousePalette.textSecondary))
-                                if isSolo && !isMe {
-                                    Image(systemName: "cpu")
-                                        .font(.system(size: 8.5, weight: .semibold))
-                                        .foregroundStyle(HousePalette.textMuted)
-                                }
                                 if isDealer {
-                                    Text("Dealer")
-                                        .font(.system(size: 8.5, weight: .bold))
-                                        .foregroundStyle(HousePalette.brassInk)
-                                        .padding(.horizontal, 5)
-                                        .padding(.vertical, 1)
-                                        .background(HousePalette.brass.opacity(0.88), in: Capsule())
+                                    DealerPuckView(size: 13)
                                 }
                             }
                             Text(isMe ? "You" : seat)
@@ -453,10 +612,10 @@ struct BridgeGameView: View {
                 Divider().overlay(HousePalette.hairline)
 
                 if state.auction.history.isEmpty {
-                    Text("Dealer \(state.dealer) (\(compassTitle(dealerCompass))) opens the bidding.")
-                        .font(.caption)
+                    Text("\(state.dealer) opens")
+                        .font(.caption.weight(.medium))
                         .foregroundStyle(HousePalette.textMuted)
-                        .padding(.vertical, 4)
+                        .padding(.vertical, profile.isWide ? 8 : 3)
                 } else {
                     VStack(spacing: 4) {
                         ForEach(visibleStartRow..<rowCount, id: \.self) { rowIdx in
@@ -473,8 +632,6 @@ struct BridgeGameView: View {
                 }
             }
         }
-        .padding(.horizontal, isWide ? 20 : 12)
-        .frame(maxWidth: isWide ? 640 : .infinity)
     }
 
     @ViewBuilder
@@ -521,51 +678,77 @@ struct BridgeGameView: View {
         }
     }
 
-    private func biddingBox(isWide: Bool) -> some View {
-        let levels = legalLevels
+    private func biddingBox(profile: TableLayoutProfile) -> some View {
+        let availableLevels = Set(legalLevels)
         let chosenLevel = effectiveBidLevel
-        let legalStrainsForLevel = BridgeStrainWire.allCases.filter { strain in
-            state.legal.legalBids.contains(BridgeBidOption(level: chosenLevel, strain: strain))
-        }
+        let legalStrainsSet = Set(
+            state.legal.legalBids
+                .filter { $0.level == chosenLevel }
+                .map(\.strain)
+        )
 
-        return FeltWell(cornerRadius: 16, padding: isWide ? 14 : 11) {
-            VStack(spacing: 8) {
-                Text("Tap a bid (1♥ = 7 tricks, NT = No Trump) or Pass this round.")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(HousePalette.textSecondary)
-                    .multilineTextAlignment(.center)
+        return FeltWell(cornerRadius: 16, padding: profile.isWide ? 14 : 10) {
+            VStack(spacing: profile.isWide ? 9 : 7) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text("Your Call")
+                        .font(.system(size: profile.isWide ? 18 : 15.5, weight: .bold, design: .serif))
+                        .foregroundStyle(HousePalette.textPrimary)
+                    Spacer(minLength: 4)
+                    if let high = state.auction.highBid {
+                        Text("High \(high.level)\(high.strain.symbol)")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(HousePalette.brass)
+                    }
+                }
 
-                // Row 1: Legal level pills (1..7 filtered to legal levels)
-                if !levels.isEmpty {
-                    HStack(spacing: 6) {
-                        ForEach(levels, id: \.self) { level in
-                            let selected = level == chosenLevel
+                if !availableLevels.isEmpty {
+                    // Row 1: Fixed 1–7 level rail (illegal lower levels recessed & dimmed)
+                    HStack(spacing: 5) {
+                        ForEach(1...7, id: \.self) { level in
+                            let isLegal = availableLevels.contains(level)
+                            let selected = isLegal && level == chosenLevel
                             Button {
+                                guard isLegal else { return }
                                 HouseHaptics.selection()
                                 selectedBidLevel = level
                             } label: {
                                 Text("\(level)")
                                     .font(.system(size: 14, weight: .bold).monospacedDigit())
-                                    .foregroundStyle(selected ? HousePalette.brassInk : HousePalette.textPrimary)
+                                    .foregroundStyle(
+                                        selected
+                                            ? HousePalette.brassInk
+                                            : (isLegal ? HousePalette.textPrimary : HousePalette.textMuted)
+                                    )
                                     .frame(maxWidth: .infinity)
-                                    .frame(height: 34)
+                                    .frame(height: profile.isWide ? 34 : 31)
                                     .background(
                                         RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                            .fill(selected ? HousePalette.brass : HousePalette.raised)
+                                            .fill(
+                                                selected
+                                                    ? HousePalette.brass
+                                                    : (isLegal ? HousePalette.raised : HousePalette.well.opacity(0.6))
+                                            )
                                     )
                                     .overlay(
                                         RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                            .strokeBorder(selected ? Color.white.opacity(0.32) : HousePalette.hairline, lineWidth: 1)
+                                            .strokeBorder(
+                                                selected ? Color.white.opacity(0.32) : HousePalette.hairline,
+                                                lineWidth: 1
+                                            )
                                     )
+                                    .opacity(isLegal ? 1.0 : 0.32)
                             }
                             .buttonStyle(.plain)
+                            .disabled(!isLegal)
                         }
                     }
 
-                    // Row 2: Strain buttons (♣ ♦ ♥ ♠ NT filtered to legal bids for chosen level)
-                    HStack(spacing: 6) {
-                        ForEach(legalStrainsForLevel, id: \.self) { strain in
+                    // Row 2: Fixed ♣ ♦ ♥ ♠ NT strain rail for chosen level
+                    HStack(spacing: 5) {
+                        ForEach(BridgeStrainWire.allCases, id: \.self) { strain in
+                            let isLegal = legalStrainsSet.contains(strain)
                             Button {
+                                guard isLegal else { return }
                                 HouseHaptics.medium()
                                 onAction([
                                     "action": "bid",
@@ -573,26 +756,31 @@ struct BridgeGameView: View {
                                     "strain": .string(strain.rawValue),
                                 ])
                             } label: {
-                                HStack(spacing: 2) {
+                                HStack(spacing: 1.5) {
                                     Text("\(chosenLevel)")
-                                        .font(.system(size: 15, weight: .bold).monospacedDigit())
-                                        .foregroundStyle(HousePalette.cardInk)
+                                        .font(.system(size: 14.5, weight: .bold).monospacedDigit())
+                                        .foregroundStyle(isLegal ? HousePalette.cardInk : HousePalette.textMuted)
                                     Text(strain.symbol)
-                                        .font(.system(size: 15, weight: .bold))
-                                        .foregroundStyle(strainInkOnIvory(strain))
+                                        .font(.system(size: 14.5, weight: .bold))
+                                        .foregroundStyle(isLegal ? strainInkOnIvory(strain) : HousePalette.textMuted)
                                 }
                                 .frame(maxWidth: .infinity)
-                                .frame(height: 40)
+                                .frame(height: profile.isWide ? 40 : 36)
                                 .background(
                                     RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                        .fill(HousePalette.cardIvory)
+                                        .fill(isLegal ? HousePalette.cardIvory : HousePalette.well.opacity(0.55))
                                 )
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                        .strokeBorder(HousePalette.brass.opacity(0.65), lineWidth: 1)
+                                        .strokeBorder(
+                                            isLegal ? HousePalette.brass.opacity(0.65) : HousePalette.hairline,
+                                            lineWidth: 1
+                                        )
                                 )
+                                .opacity(isLegal ? 1.0 : 0.30)
                             }
                             .buttonStyle(.plain)
+                            .disabled(!isLegal)
                             .accessibilityLabel("Bid \(chosenLevel) \(strainSpokenName(strain))")
                         }
                     }
@@ -608,7 +796,7 @@ struct BridgeGameView: View {
                             Text("Pass")
                                 .font(.subheadline.weight(.bold))
                                 .frame(maxWidth: .infinity)
-                                .frame(height: 40)
+                                .frame(height: profile.isWide ? 40 : 36)
                         }
                         .buttonStyle(FeltRaisedButtonStyle())
                     }
@@ -622,7 +810,7 @@ struct BridgeGameView: View {
                                 .font(.subheadline.weight(.bold))
                                 .foregroundStyle(HousePalette.cardIvory)
                                 .frame(maxWidth: .infinity)
-                                .frame(height: 40)
+                                .frame(height: profile.isWide ? 40 : 36)
                                 .background(HousePalette.cardCrimson, in: RoundedRectangle(cornerRadius: HousePalette.innerRadius, style: .continuous))
                         }
                         .buttonStyle(.plain)
@@ -637,7 +825,7 @@ struct BridgeGameView: View {
                                 .font(.subheadline.weight(.bold))
                                 .foregroundStyle(HousePalette.cardIvory)
                                 .frame(maxWidth: .infinity)
-                                .frame(height: 40)
+                                .frame(height: profile.isWide ? 40 : 36)
                                 .background(HousePalette.backMidnight, in: RoundedRectangle(cornerRadius: HousePalette.innerRadius, style: .continuous))
                         }
                         .buttonStyle(.plain)
@@ -645,118 +833,91 @@ struct BridgeGameView: View {
                 }
             }
         }
-        .padding(.horizontal, isWide ? 20 : 12)
-        .frame(maxWidth: isWide ? 640 : .infinity)
     }
 
-    // MARK: - Phase 2: Play (Exposed Dummy + 4-Seat Trick Compass + Turn Banner + Your Hand)
+    // MARK: - Phase 2: Play (North Dummy Rail + TableFeltRim Compass Trick + South Hand)
 
-    private func playPhaseContent(width: CGFloat, isWide: Bool) -> some View {
+    private func playPhaseContent(width: CGFloat, profile: TableLayoutProfile) -> some View {
         let playableSet = Set(state.legal.playableCardIDs)
         let showExposedDummyAtTop = state.dummyExposed && state.dummyHand != nil && state.contract?.dummy != seatID
 
-        return VStack(spacing: isWide ? 10 : 5) {
-            // Top Area: Exposed Dummy Tray OR Partner Seat Pill
+        return VStack(spacing: profile.isLandscape ? 6 : 6) {
+            // Top Area: Exposed Dummy spanning top with North's TableSeatPod anchored at its left end,
+            // or North's standalone TableSeatPod before the opening lead exposes Dummy.
             if showExposedDummyAtTop, let dummyCards = state.dummyHand {
                 exposedDummyTray(
                     dummyCards: dummyCards,
                     width: width,
-                    isWide: isWide,
+                    profile: profile,
                     playableIDs: isPlayingFromDummy ? playableSet : []
                 )
             } else {
-                topPartnerSeatBadge(isWide: isWide)
+                bridgeSeatPod(
+                    compass: topCompass,
+                    calloutPlacement: .below,
+                    compact: profile.isCompact,
+                    horizontalCompact: profile.isCompact
+                )
             }
 
-            // On iPad when playing from Dummy, keep the instruction right beneath Dummy's cards!
-            if isWide && isPlayingFromDummy {
-                playTurnCueBanner(isWide: isWide)
-            }
-
-            // Center 4-Seat Trick Compass (N / W / E / S)
-            trickCompassArena(width: width, isWide: isWide)
+            // Center 4-Seat Trick Compass inside TableFeltRim flanked by West & East TableSeatPods
+            trickCompassArena(profile: profile)
                 .frame(maxHeight: .infinity)
 
-            // Unmistakable Turn Cue Banner (near bottom hand on iPhone or when playing South/waiting)
-            if !(isWide && isPlayingFromDummy) {
-                playTurnCueBanner(isWide: isWide)
-            }
-
-            // Your South Hand (with glowing brass border when playing from your own hand)
+            // Your South Hand (subtly dims when playing from Dummy; crisp prompt badge when playing own hand)
             ownHandSection(
                 width: width,
-                isWide: isWide,
+                profile: profile,
                 isHighlighted: isPlayingFromOwnHand,
+                isSubtlyDimmed: isPlayingFromDummy,
                 playableIDs: isPlayingFromOwnHand ? playableSet : [],
                 dimNonPlayable: isPlayingFromOwnHand,
-                showHCP: false
+                showHCP: false,
+                turnBadge: ownHandPlayTurnBadge()
             )
-            .padding(.bottom, isWide ? 20 : 18)
+            .padding(.bottom, profile.isLandscape ? 10 : 16)
         }
     }
 
-    private func topPartnerSeatBadge(isWide: Bool) -> some View {
-        let partnerSeat = seatName(forCompass: topCompass)
-        let isTurn = state.turnHandSeat == partnerSeat
-        let count = state.handCounts[partnerSeat] ?? 0
-        let isDummy = state.contract?.dummy == partnerSeat
-        let isDeclarer = state.contract?.declarer == partnerSeat
-
-        return HStack(spacing: 8) {
-            if isTurn {
-                Circle()
-                    .fill(HousePalette.brass)
-                    .frame(width: 7, height: 7)
-            }
-            Text("\(compassTitle(topCompass)) · \(partnerSeat)")
-                .font(.caption.weight(.bold))
-                .foregroundStyle(isTurn ? HousePalette.brass : HousePalette.textPrimary)
-            if isSolo && partnerSeat != seatID {
-                Image(systemName: "cpu")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(HousePalette.textMuted)
-            }
-            if isDummy && state.contract?.declarer == seatID {
-                Text("Dummy · You play \(partnerSeat)")
-                    .font(.caption2.weight(.bold))
-                    .foregroundStyle(HousePalette.brassInk)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 2)
-                    .background(HousePalette.brass, in: Capsule())
-            } else if isDummy {
-                Text("Dummy")
-                    .font(.caption2.weight(.bold))
-                    .foregroundStyle(HousePalette.brass)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 2)
-                    .background(HousePalette.raised, in: Capsule())
-            } else if isDeclarer {
-                Text("Declarer")
-                    .font(.caption2.weight(.bold))
-                    .foregroundStyle(HousePalette.brass)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 2)
-                    .background(HousePalette.raised, in: Capsule())
-            }
-            Text("· \(count) cards")
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(HousePalette.textMuted)
+    /// Single concise Dummy play badge placed right on Dummy's rail (zero duplicate floating banners).
+    private func dummyPlayCueText(dummyCards: [WireCard], playableIDs: Set<UInt32>) -> String {
+        if let led = state.currentTrick.first?.card.suit {
+            let mustFollow = dummyCards.contains { playableIDs.contains($0.id) && $0.suit == led }
+            return mustFollow ? "Play \(led.symbol) from Dummy" : "Play Any from Dummy"
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .background(HousePalette.well.opacity(0.80), in: Capsule())
-        .overlay(Capsule().strokeBorder(isTurn ? HousePalette.brass : HousePalette.hairline, lineWidth: isTurn ? 1.4 : 1))
+        return "Lead from Dummy"
+    }
+
+    /// Single terse status badge paired beside South's `SelfSeatAnchorRow` (omitted during Dummy play
+    /// so Dummy's rail badge is the ONE unambiguous focus).
+    private func ownHandPlayTurnBadge() -> (text: String, isActionable: Bool)? {
+        if isPlayingFromDummy {
+            return nil
+        }
+        if isPlayingFromOwnHand {
+            if let led = state.currentTrick.first?.card.suit {
+                let playableSet = Set(state.legal.playableCardIDs)
+                let mustFollow = state.yourHand.contains { playableSet.contains($0.id) && $0.suit == led }
+                return (mustFollow ? "Follow \(led.symbol)" : "Play Any Card", true)
+            }
+            return ("Your Lead", true)
+        }
+        if state.contract?.dummy == seatID {
+            let dec = state.contract?.declarer ?? "Declarer"
+            return ("Dummy · \(dec) plays", false)
+        }
+        let controller = state.controllingSeat ?? state.turnHandSeat ?? "table"
+        return ("Waiting for \(controller)", false)
     }
 
     private func exposedDummyTray(
         dummyCards: [WireCard],
         width: CGFloat,
-        isWide: Bool,
+        profile: TableLayoutProfile,
         playableIDs: Set<UInt32>
     ) -> some View {
         let dummySeat = state.contract?.dummy ?? seatName(forCompass: topCompass)
         let dummyCompass = compassForSeat(dummySeat).map(compassTitle) ?? compassTitle(topCompass)
-        let youControlDummy = state.contract?.declarer == seatID
         let activeGlow = isPlayingFromDummy
         let orderedSuits = bridgeSuitOrder(trump: state.contract?.strain.trumpSuit)
         let grouped: [(WireSuit, [WireCard])] = orderedSuits.map { suit in
@@ -766,108 +927,108 @@ struct BridgeGameView: View {
             return (suit, cards)
         }
 
-        return VStack(spacing: isWide ? 8 : 5) {
-            // Dummy Header Row
-            HStack(spacing: 6) {
-                HStack(spacing: 5) {
-                    if activeGlow {
-                        Image(systemName: "hand.tap.fill")
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(HousePalette.brass)
-                    }
-                    let dummyLabel = (dummySeat.lowercased() == dummyCompass.lowercased())
-                        ? dummyCompass
-                        : "\(dummySeat) (\(dummyCompass))"
-                    Text(youControlDummy
-                         ? "Your Partner · \(dummyLabel) Dummy (You play)"
-                         : "Dummy · \(dummyLabel)")
-                        .font(.system(size: isWide ? 13 : 11.5, weight: .bold))
-                        .foregroundStyle(activeGlow ? HousePalette.brass : HousePalette.textPrimary)
+        let maxTrayWidth: CGFloat = profile.isLandscape ? min(width - 32, 1140) : (profile.isWide ? min(width - 28, 800) : width - 16)
+        let podWidthEstimate: CGFloat = profile.isCompact ? 62 : 82
+        let suitsAreaWidth = max(180, maxTrayWidth - podWidthEstimate - (profile.isWide ? 44 : 28))
+        let colsCount = profile.isWide ? 4 : 2
+        let colSpacing: CGFloat = profile.isLandscape ? 10 : (profile.isWide ? 8 : 6)
+        let clusterWidth = (suitsAreaWidth - CGFloat(colsCount - 1) * colSpacing) / CGFloat(colsCount)
+        let cols = Array(repeating: GridItem(.flexible(), spacing: colSpacing), count: colsCount)
+
+        let dummyTitle = (dummySeat.lowercased() == dummyCompass.lowercased())
+            ? "\(dummyCompass) · Dummy"
+            : "\(dummySeat) (\(dummyCompass)) · Dummy"
+
+        return HStack(alignment: .center, spacing: profile.isWide ? 14 : 8) {
+            // North's small video TableSeatPod anchored neatly at the left end of Dummy's rail
+            bridgeSeatPod(
+                compass: topCompass,
+                calloutPlacement: .below,
+                compact: profile.isCompact,
+                horizontalCompact: profile.isCompact,
+                showCallout: false
+            )
+
+            VStack(spacing: profile.isWide ? 6 : 5) {
+                HStack(spacing: 6) {
+                    Text(dummyTitle)
+                        .font(.system(size: profile.isWide ? 12.5 : 11, weight: .bold))
+                        .foregroundStyle(activeGlow ? HousePalette.brass : HousePalette.textSecondary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.82)
-                    if isSolo && !youControlDummy {
-                        Image(systemName: "cpu")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(HousePalette.textMuted)
+
+                    Spacer(minLength: 4)
+
+                    if activeGlow {
+                        // Borderless directional brass cue right above glowing Dummy cards (never reads like a button)
+                        HStack(spacing: 4) {
+                            Image(systemName: "arrow.down")
+                                .font(.system(size: profile.isWide ? 11 : 10, weight: .bold))
+                            Text(dummyPlayCueText(dummyCards: dummyCards, playableIDs: playableIDs))
+                                .font(.system(size: profile.isWide ? 13 : 12, weight: .bold))
+                        }
+                        .foregroundStyle(HousePalette.brass)
+                        .lineLimit(1)
+                        .fixedSize()
                     }
                 }
 
-                Spacer(minLength: 4)
-
-                if activeGlow {
-                    Text("TAP A CARD")
-                        .font(.system(size: 9.5, weight: .black))
-                        .foregroundStyle(HousePalette.brassInk)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2.5)
-                        .background(HousePalette.brass, in: Capsule())
-                } else {
-                    Text("\(dummyCards.count) cards")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(HousePalette.textMuted)
-                }
-            }
-
-            // 4 Suit Clusters: 4 columns on iPad, clean 2×2 grid on iPhone so long 6–7 card suits never crunch
-            let cols = Array(repeating: GridItem(.flexible(), spacing: isWide ? 10 : 8), count: isWide ? 4 : 2)
-            let clusterWidth = isWide
-                ? (min(width - 48, 760) - 30) / 4
-                : (width - 44) / 2
-
-            LazyVGrid(columns: cols, spacing: isWide ? 8 : 5) {
-                ForEach(grouped, id: \.0) { suit, cards in
-                    dummySuitCluster(
-                        suit: suit,
-                        cards: cards,
-                        maxWidth: clusterWidth,
-                        isWide: isWide,
-                        playableIDs: playableIDs,
-                        dimNonPlayable: activeGlow
-                    )
+                LazyVGrid(columns: cols, spacing: profile.isWide ? 8 : 5) {
+                    ForEach(grouped, id: \.0) { suit, cards in
+                        dummySuitCluster(
+                            suit: suit,
+                            cards: cards,
+                            maxWidth: clusterWidth,
+                            profile: profile,
+                            playableIDs: playableIDs,
+                            dimNonPlayable: activeGlow
+                        )
+                    }
                 }
             }
         }
-        .padding(.horizontal, isWide ? 14 : 10)
-        .padding(.vertical, isWide ? 11 : 7)
+        .padding(.horizontal, profile.isWide ? 14 : 9)
+        .padding(.vertical, profile.isWide ? 10 : 7)
         .background(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(activeGlow ? HousePalette.raised.opacity(0.68) : HousePalette.well.opacity(0.80))
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(activeGlow ? HousePalette.raised.opacity(0.56) : HousePalette.well.opacity(0.76))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(activeGlow ? HousePalette.brass : HousePalette.hairlineStrong, lineWidth: activeGlow ? 2.2 : 1)
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(activeGlow ? HousePalette.brass : HousePalette.hairlineStrong, lineWidth: activeGlow ? 1.8 : 1)
         )
-        .shadow(color: activeGlow ? HousePalette.brass.opacity(0.32) : .clear, radius: 10, x: 0, y: 2)
-        .padding(.horizontal, isWide ? 20 : 10)
-        .frame(maxWidth: isWide ? 800 : .infinity)
+        .shadow(color: activeGlow ? HousePalette.brass.opacity(0.26) : .clear, radius: 10, x: 0, y: 2)
+        .padding(.horizontal, profile.isLandscape ? 16 : (profile.isWide ? 14 : 8))
+        .frame(maxWidth: profile.isLandscape ? 1160 : (profile.isWide ? 820 : .infinity))
     }
 
     private func dummySuitCluster(
         suit: WireSuit,
         cards: [WireCard],
         maxWidth: CGFloat,
-        isWide: Bool,
+        profile: TableLayoutProfile,
         playableIDs: Set<UInt32>,
         dimNonPlayable: Bool
     ) -> some View {
-        let cardSize: PlayingCardView.CardSize = isWide ? .crest : .mini
+        // Larger `.crest` cards on iPhone Dummy so tapping Dummy suits is genuinely comfortable
+        let cardSize: PlayingCardView.CardSize = .crest
         let cardW = cardSize.baseWidth
-        let suitHeaderW: CGFloat = 18
+        let suitHeaderW: CGFloat = profile.isWide ? 18 : 16
         let usable = max(cardW, maxWidth - suitHeaderW - 10)
         let spacing: CGFloat = {
             guard cards.count > 1 else { return 0 }
-            let naturalGap: CGFloat = -10
+            let naturalGap: CGFloat = profile.isLandscape ? -4 : (profile.isWide ? -10 : -14)
             let naturalWidth = CGFloat(cards.count) * cardW + CGFloat(cards.count - 1) * naturalGap
             if naturalWidth <= usable {
                 return naturalGap
             }
-            let step = max(13, (usable - cardW) / CGFloat(cards.count - 1))
+            let step = max(17, (usable - cardW) / CGFloat(cards.count - 1))
             return step - cardW
         }()
 
         return HStack(spacing: 4) {
             Image(systemName: suit.playingSuit.sfSymbolName)
-                .font(.system(size: isWide ? 12 : 10.5, weight: .bold))
+                .font(.system(size: profile.isWide ? 11.5 : 10, weight: .bold))
                 .foregroundStyle(HousePalette.suitColor(for: suit.playingSuit, highContrast: prefs.highContrast))
                 .frame(width: suitHeaderW, height: suitHeaderW)
                 .background(HousePalette.cardIvory.opacity(cards.isEmpty ? 0.25 : 0.95), in: Circle())
@@ -875,7 +1036,7 @@ struct BridgeGameView: View {
             if cards.isEmpty {
                 Text("Void")
                     .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(HousePalette.textMuted.opacity(0.6))
+                    .foregroundStyle(HousePalette.textMuted.opacity(0.55))
                 Spacer(minLength: 0)
             } else {
                 HStack(spacing: spacing) {
@@ -888,85 +1049,105 @@ struct BridgeGameView: View {
                             size: cardSize,
                             isPlayable: isPlayable,
                             isDimmed: isDimmed,
+                            isWinnerHighlighted: isPlayable,
                             action: isPlayable ? {
                                 HouseHaptics.medium()
                                 onAction(["action": "play_card", "card_id": .from(card.id)])
                             } : nil
                         )
+                        // PlayingCardView lifts playable cards -5pt; add -2pt for crisp -7pt Dummy lift
+                        .offset(y: isPlayable ? -2 : 0)
                     }
                 }
                 Spacer(minLength: 0)
             }
         }
         .padding(.horizontal, 6)
-        .padding(.top, isWide ? 8 : 6)
-        .padding(.bottom, isWide ? 12 : 10)
-        .frame(maxWidth: .infinity, minHeight: isWide ? 90 : 66, alignment: .leading)
-        .background(HousePalette.well.opacity(0.55), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .padding(.top, profile.isWide ? 10 : 8)
+        .padding(.bottom, profile.isWide ? 10 : 8)
+        .frame(maxWidth: .infinity, minHeight: profile.isWide ? 86 : 62, alignment: .leading)
+        .background(HousePalette.well.opacity(0.52), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
                 .strokeBorder(HousePalette.hairline, lineWidth: 0.75)
         )
     }
 
-    private func trickCompassArena(width: CGFloat, isWide: Bool) -> some View {
-        let leftSeat = seatName(forCompass: leftCompass)
-        let rightSeat = seatName(forCompass: rightCompass)
+    private func trickCompassArena(profile: TableLayoutProfile) -> some View {
         let winnerID = winningTrickPlayID
-        let cardSize: PlayingCardView.CardSize = isWide ? .table : .crest
-        let dx: CGFloat = isWide ? 76 : 52
-        let dy: CGFloat = isWide ? 44 : 26
+        let cardSize: PlayingCardView.CardSize = profile.isCompact ? .crest : .table
+        let sideWidth: CGFloat = profile.isLandscape ? 92 : (profile.isWide ? 82 : 60)
 
-        return HStack(spacing: isWide ? 14 : 6) {
-            sideSeatBadge(compass: leftCompass, seat: leftSeat, isWide: isWide)
+        return HStack(alignment: .center, spacing: profile.isLandscape ? 16 : (profile.isWide ? 10 : 6)) {
+            bridgeSeatPod(
+                compass: leftCompass,
+                calloutPlacement: .below,
+                compact: profile.isCompact,
+                horizontalCompact: profile.isCompact
+            )
+            .frame(minWidth: sideWidth)
 
-            ZStack {
-                RoundedRectangle(cornerRadius: isWide ? 32 : 24, style: .continuous)
-                    .fill(HousePalette.well.opacity(0.32))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: isWide ? 32 : 24, style: .continuous)
-                            .strokeBorder(HousePalette.hairline, lineWidth: 1)
-                    )
+            GeometryReader { geo in
+                let w = geo.size.width
+                let h = geo.size.height
+                let cardW = estimatedCardWidth(for: cardSize)
+                let cardH = cardW * 1.40
+                let dx = min(max(cardW * 0.88, w * 0.24), max(cardW * 0.88, (w - cardW) * 0.5 - 24))
+                let dy = min(max(cardH * 0.44, h * 0.22), max(cardH * 0.44, (h - cardH) * 0.5 - 20))
 
-                // Subtle compass markers for unoccupied slots
-                compassGuideLabel(compassShort(topCompass), offset: CGSize(width: 0, height: -dy - (isWide ? 46 : 36)))
-                compassGuideLabel(compassShort(bottomCompass), offset: CGSize(width: 0, height: dy + (isWide ? 46 : 36)))
-                compassGuideLabel(compassShort(leftCompass), offset: CGSize(width: -dx - (isWide ? 42 : 31), height: 0))
-                compassGuideLabel(compassShort(rightCompass), offset: CGSize(width: dx + (isWide ? 42 : 31), height: 0))
+                ZStack {
+                    TableFeltRim(cornerRadius: profile.isLandscape ? 44 : (profile.isWide ? 36 : 26))
 
-                if state.currentTrick.isEmpty {
-                    VStack(spacing: 3) {
-                        Text("Trick \(max(1, min(state.trickNumber, 13))) of 13")
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(HousePalette.textSecondary)
-                        if let last = state.lastTrick {
-                            Text("Last: \(last.winner) (\(last.winnerSide))")
-                                .font(.caption2)
-                                .foregroundStyle(HousePalette.textMuted)
+                    // Subtle compass markers tucked just inside the stitched brass rail
+                    compassGuideLabel(compassShort(topCompass), offset: CGSize(width: 0, height: -(h * 0.5 - 18)))
+                    compassGuideLabel(compassShort(bottomCompass), offset: CGSize(width: 0, height: (h * 0.5 - 18)))
+                    compassGuideLabel(compassShort(leftCompass), offset: CGSize(width: -(w * 0.5 - 18), height: 0))
+                    compassGuideLabel(compassShort(rightCompass), offset: CGSize(width: (w * 0.5 - 18), height: 0))
+
+                    if state.currentTrick.isEmpty {
+                        VStack(spacing: 4) {
+                            Text("Trick \(max(1, min(state.trickNumber, 13))) of 13")
+                                .font(.caption.weight(.bold).monospacedDigit())
+                                .foregroundStyle(HousePalette.textSecondary)
+                            Text("Tricks NS \(state.tricksWon.ns) · EW \(state.tricksWon.ew)")
+                                .font(.caption2.weight(.semibold).monospacedDigit())
+                                .foregroundStyle(HousePalette.brass.opacity(0.90))
+                            if let last = state.lastTrick {
+                                Text("Last: \(last.winner) (\(last.winnerSide))")
+                                    .font(.caption2)
+                                    .foregroundStyle(HousePalette.textMuted)
+                            }
+                        }
+                    } else {
+                        ForEach(state.currentTrick) { play in
+                            let comp = play.compass.lowercased()
+                            let pos = trickOffset(forCompass: comp, dx: dx, dy: dy)
+                            let isWinning = play.id == winnerID
+
+                            PlayingCardView(
+                                card: play.card.toPitchCard(),
+                                prefs: prefs,
+                                size: cardSize,
+                                isWinnerHighlighted: isWinning
+                            )
+                            .offset(x: pos.width, y: pos.height)
                         }
                     }
-                } else {
-                    ForEach(state.currentTrick) { play in
-                        let comp = play.compass.lowercased()
-                        let pos = trickOffset(forCompass: comp, dx: dx, dy: dy)
-                        let isWinning = play.id == winnerID
-
-                        PlayingCardView(
-                            card: play.card.toPitchCard(),
-                            prefs: prefs,
-                            size: cardSize,
-                            isWinnerHighlighted: isWinning
-                        )
-                        .offset(x: pos.width, y: pos.height)
-                    }
                 }
+                .frame(width: w, height: h)
             }
-            .frame(maxWidth: isWide ? 360 : .infinity, minHeight: isWide ? 196 : 142)
+            .frame(maxWidth: profile.isLandscape ? 880 : .infinity, minHeight: profile.isCompact ? 170 : 210)
 
-            sideSeatBadge(compass: rightCompass, seat: rightSeat, isWide: isWide)
+            bridgeSeatPod(
+                compass: rightCompass,
+                calloutPlacement: .below,
+                compact: profile.isCompact,
+                horizontalCompact: profile.isCompact
+            )
+            .frame(minWidth: sideWidth)
         }
-        .padding(.horizontal, isWide ? 24 : 8)
-        .frame(maxWidth: isWide ? 760 : .infinity)
+        .padding(.horizontal, profile.isLandscape ? 16 : (profile.isWide ? 14 : 6))
+        .frame(maxWidth: profile.isLandscape ? 1160 : (profile.isWide ? 820 : .infinity))
     }
 
     private func trickOffset(forCompass compass: String, dx: CGFloat, dy: CGFloat) -> CGSize {
@@ -984,178 +1165,75 @@ struct BridgeGameView: View {
             .offset(offset)
     }
 
-    private func sideSeatBadge(compass: String, seat: String, isWide: Bool) -> some View {
-        let isTurn = state.turnHandSeat == seat
-        let isDummy = state.contract?.dummy == seat
-        let isDeclarer = state.contract?.declarer == seat
-        let count = state.handCounts[seat] ?? 0
-
-        return VStack(spacing: 3) {
-            HStack(spacing: 3) {
-                if isTurn {
-                    Circle()
-                        .fill(HousePalette.brass)
-                        .frame(width: 6, height: 6)
-                }
-                Text(compassShort(compass))
-                    .font(.caption.weight(.black))
-                    .foregroundStyle(isTurn ? HousePalette.brass : HousePalette.textSecondary)
-                if isSolo && seat != seatID {
-                    Image(systemName: "cpu")
-                        .font(.system(size: 9, weight: .semibold))
-                        .foregroundStyle(HousePalette.textMuted)
-                }
-            }
-            Text(seat)
-                .font(.system(size: isWide ? 12 : 10.5, weight: .bold))
-                .foregroundStyle(HousePalette.textPrimary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-            Text("\(count) \(count == 1 ? "card" : "cards")")
-                .font(.system(size: 10, weight: .medium).monospacedDigit())
-                .foregroundStyle(HousePalette.textMuted)
-            if isDeclarer {
-                Text("Decl")
-                    .font(.system(size: 8.5, weight: .bold))
-                    .foregroundStyle(HousePalette.brassInk)
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 1.5)
-                    .background(HousePalette.brass, in: Capsule())
-            } else if isDummy {
-                Text("Dummy")
-                    .font(.system(size: 8.5, weight: .bold))
-                    .foregroundStyle(HousePalette.brass)
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 1.5)
-                    .background(HousePalette.raised, in: Capsule())
-            }
-        }
-        .padding(.horizontal, isWide ? 10 : 6)
-        .padding(.vertical, isWide ? 10 : 7)
-        .frame(width: isWide ? 94 : 64)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(isTurn ? HousePalette.raised.opacity(0.75) : HousePalette.well.opacity(0.76))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(isTurn ? HousePalette.brass : HousePalette.hairline, lineWidth: isTurn ? 1.5 : 1)
-        )
-    }
-
-    private func playTurnCueBanner(isWide: Bool) -> some View {
-        let icon: String
-        let text: String
-        let isUrgentMyTurn: Bool
-
-        if isPlayingFromDummy {
-            let dummyCompass = state.contract.flatMap { compassForSeat($0.dummy) }.map(compassTitle) ?? "North"
-            icon = "arrow.up.circle.fill"
-            if let led = state.currentTrick.first?.card.suit {
-                let dummyCards = state.dummyHand ?? []
-                let playableSet = Set(state.legal.playableCardIDs)
-                let mustFollow = dummyCards.contains { playableSet.contains($0.id) && $0.suit == led }
-                text = mustFollow
-                    ? "\(led.playingSuit.spokenName.capitalized) led · Play a \(led.symbol) from Dummy (\(dummyCompass))"
-                    : "\(led.playingSuit.spokenName.capitalized) led · Out of \(led.symbol) — play any card from Dummy"
-            } else {
-                text = "Your turn · Lead a card from Dummy (\(dummyCompass)) above"
-            }
-            isUrgentMyTurn = true
-        } else if isPlayingFromOwnHand {
-            icon = "hand.tap.fill"
-            if let led = state.currentTrick.first?.card.suit {
-                let playableSet = Set(state.legal.playableCardIDs)
-                let mustFollow = state.yourHand.contains { playableSet.contains($0.id) && $0.suit == led }
-                text = mustFollow
-                    ? "\(led.playingSuit.spokenName.capitalized) led · Play a \(led.symbol) from your hand"
-                    : "\(led.playingSuit.spokenName.capitalized) led · Out of \(led.symbol) — play any card"
-            } else {
-                text = "Your turn · Lead from your hand (\(compassTitle(bottomCompass)))"
-            }
-            isUrgentMyTurn = true
-        } else if state.contract?.dummy == seatID {
-            let dec = state.contract?.declarer ?? "Declarer"
-            icon = "eye.fill"
-            text = "You are Dummy · \(dec) plays your cards"
-            isUrgentMyTurn = false
-        } else {
-            let controller = state.controllingSeat ?? state.turnHandSeat ?? "table"
-            if let dummy = state.contract?.dummy, state.turnHandSeat == dummy {
-                icon = "clock"
-                text = "Waiting for \(controller) to play from Dummy..."
-            } else {
-                icon = "clock"
-                text = "Waiting for \(controller) to play..."
-            }
-            isUrgentMyTurn = false
-        }
-
-        return HStack(spacing: 7) {
-            Image(systemName: icon)
-                .font(.system(size: isWide ? 14 : 12.5, weight: .bold))
-                .foregroundStyle(isUrgentMyTurn ? HousePalette.brassInk : HousePalette.brass)
-            Text(text)
-                .font(.system(size: isWide ? 13.5 : 12, weight: .bold))
-                .foregroundStyle(isUrgentMyTurn ? HousePalette.brassInk : HousePalette.textSecondary)
-                .lineLimit(2)
-                .minimumScaleFactor(0.85)
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 7)
-        .background(
-            (isUrgentMyTurn ? HousePalette.brass : HousePalette.well.opacity(0.84)),
-            in: Capsule()
-        )
-        .overlay(
-            Capsule()
-                .strokeBorder(isUrgentMyTurn ? Color.white.opacity(0.30) : HousePalette.hairline, lineWidth: 1)
-        )
-        .padding(.horizontal, 12)
-    }
-
-    // MARK: - Your 13-Card South Hand (Clean 2-Row Split on iPhone, Sweeping Single Row on iPad)
+    // MARK: - Your 13-Card South Hand
 
     private func ownHandSection(
         width: CGFloat,
-        isWide: Bool,
+        profile: TableLayoutProfile,
         isHighlighted: Bool,
+        isSubtlyDimmed: Bool,
         playableIDs: Set<UInt32>,
         dimNonPlayable: Bool,
-        showHCP: Bool
+        showHCP: Bool,
+        turnBadge: (text: String, isActionable: Bool)?
     ) -> some View {
         let cards = sortedYourHand
-        let usableWidth = min(width - (isWide ? 48 : 28), isWide ? 760 : width - 28)
+        let usableWidth: CGFloat = {
+            if profile.isLandscape { return min(width - 56, 1080) }
+            if profile.isWide { return min(width - 48, 760) }
+            return width - 24
+        }()
+
+        let roleTag: SeatCallout? = {
+            if state.contract?.declarer == seatID { return .cue("Declarer") }
+            if state.contract?.dummy == seatID { return .subtle("Dummy") }
+            return nil
+        }()
+
+        let anchorTrailing: String? = {
+            if showHCP { return "HCP: \(handHCP)" }
+            if turnBadge == nil { return "\(cards.count) \(cards.count == 1 ? "card" : "cards")" }
+            return nil
+        }()
 
         return VStack(spacing: 4) {
-            HStack(spacing: 6) {
-                Text("Your Hand (\(compassTitle(bottomCompass)))")
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(isHighlighted ? HousePalette.brass : HousePalette.textSecondary)
-                if state.contract?.declarer == seatID {
-                    Text("Declarer")
-                        .font(.system(size: 9.5, weight: .bold))
-                        .foregroundStyle(HousePalette.brassInk)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 1.5)
-                        .background(HousePalette.brass, in: Capsule())
-                }
-                Spacer(minLength: 4)
-                if showHCP {
-                    Text("Hand strength: \(handHCP) pts · \(cards.count) cards")
-                        .font(.caption2.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(HousePalette.textMuted)
-                } else {
-                    Text("\(cards.count) \(cards.count == 1 ? "card" : "cards")")
-                        .font(.caption2.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(HousePalette.textMuted)
+            HStack(spacing: 8) {
+                SelfSeatAnchorRow(
+                    label: "You (\(compassTitle(bottomCompass)))",
+                    isDealer: state.dealer == seatID,
+                    roleTag: roleTag,
+                    trailingText: anchorTrailing,
+                    compact: profile.isCompact
+                )
+
+                if let turnBadge {
+                    HStack(spacing: 5) {
+                        if turnBadge.isActionable {
+                            Circle()
+                                .fill(HousePalette.brass)
+                                .frame(width: 6, height: 6)
+                        }
+                        Text(turnBadge.text)
+                            .font(.system(size: profile.isCompact ? 11.5 : 12.5, weight: .bold))
+                            .foregroundStyle(turnBadge.isActionable ? HousePalette.brass : HousePalette.textSecondary)
+                    }
+                    .lineLimit(1)
+                    .fixedSize()
+                    .padding(.horizontal, profile.isCompact ? 10 : 12)
+                    .padding(.vertical, profile.isCompact ? 4 : 5)
+                    .background(HousePalette.well.opacity(0.80), in: Capsule())
+                    .overlay(
+                        Capsule().strokeBorder(
+                            turnBadge.isActionable ? HousePalette.brass.opacity(0.55) : HousePalette.hairline,
+                            lineWidth: 1
+                        )
+                    )
                 }
             }
-            .padding(.horizontal, 10)
+            .padding(.horizontal, profile.isWide ? 10 : 6)
 
             Group {
-                if !isWide && cards.count > 7 {
-                    // 2 balanced suit-sorted rows on iPhone 393pt so all 13 cards have generous corner indices & tap targets
+                if profile.isCompact && cards.count > 7 {
                     let split = balancedSplitIndex(for: cards)
                     let topRow = Array(cards.prefix(split))
                     let bottomRow = Array(cards.dropFirst(split))
@@ -1176,7 +1254,7 @@ struct BridgeGameView: View {
                         )
                     }
                 } else {
-                    let cardSize: PlayingCardView.CardSize = (isWide || cards.count <= 6) ? .hand : .table
+                    let cardSize: PlayingCardView.CardSize = (profile.isWide || cards.count <= 6) ? .hand : .table
                     handCardRow(
                         cards: cards,
                         availableWidth: usableWidth,
@@ -1186,22 +1264,24 @@ struct BridgeGameView: View {
                     )
                 }
             }
-            .padding(.top, 10)
-            .padding(.bottom, 8)
+            .padding(.top, 12)
+            .padding(.bottom, 6)
+            .compositingGroup()
+            .opacity(isSubtlyDimmed ? 0.64 : 1.0)
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, 5)
         .padding(.horizontal, 4)
         .background(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(isHighlighted ? HousePalette.raised.opacity(0.32) : Color.clear)
+                .fill(isHighlighted ? HousePalette.raised.opacity(0.26) : Color.clear)
         )
         .overlay(
             RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(isHighlighted ? HousePalette.brass : Color.clear, lineWidth: isHighlighted ? 2.0 : 0)
+                .strokeBorder(isHighlighted ? HousePalette.brass.opacity(0.85) : Color.clear, lineWidth: isHighlighted ? 1.8 : 0)
         )
-        .shadow(color: isHighlighted ? HousePalette.brass.opacity(0.24) : .clear, radius: 10, x: 0, y: 2)
-        .padding(.horizontal, isWide ? 20 : 8)
-        .frame(maxWidth: isWide ? 800 : .infinity)
+        .shadow(color: isHighlighted ? HousePalette.brass.opacity(0.20) : .clear, radius: 10, x: 0, y: 2)
+        .padding(.horizontal, profile.isLandscape ? 20 : (profile.isWide ? 16 : 8))
+        .frame(maxWidth: profile.isLandscape ? 1140 : (profile.isWide ? 820 : .infinity))
     }
 
     private func handCardRow(
@@ -1239,6 +1319,7 @@ struct BridgeGameView: View {
                         onAction(["action": "play_card", "card_id": .from(card.id)])
                     } : nil
                 )
+                .offset(y: isPlayable ? -5 : 0)
             }
         }
         .frame(maxWidth: .infinity)
@@ -1261,13 +1342,12 @@ struct BridgeGameView: View {
 
     // MARK: - Phase 3: Hand Summary Breakdown
 
-    private func handSummaryContent(isWide: Bool) -> some View {
+    private func handSummaryContent(profile: TableLayoutProfile) -> some View {
         ScrollView(showsIndicators: false) {
             VStack(spacing: 14) {
                 if let breakdown = state.lastBreakdown {
-                    FeltWell(cornerRadius: 18, padding: isWide ? 20 : 16) {
+                    FeltWell(cornerRadius: 18, padding: profile.isWide ? 20 : 16) {
                         VStack(alignment: .leading, spacing: 14) {
-                            // Header + Result Badge
                             HStack(alignment: .center, spacing: 8) {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("Deal \(breakdown.dealNumber) Summary")
@@ -1306,7 +1386,6 @@ struct BridgeGameView: View {
                                     )
                                 }
 
-                                // Scoring line items
                                 VStack(alignment: .leading, spacing: 6) {
                                     Text("Scoring Breakdown")
                                         .font(.caption.weight(.bold))
@@ -1342,7 +1421,6 @@ struct BridgeGameView: View {
 
                             Divider().overlay(HousePalette.hairlineStrong)
 
-                            // NS vs EW Delta & Cumulative Totals
                             HStack(spacing: 10) {
                                 partnershipScoreCard(
                                     title: "North / South",
@@ -1382,7 +1460,7 @@ struct BridgeGameView: View {
                     }
                 }
             }
-            .padding(.horizontal, isWide ? 24 : 14)
+            .padding(.horizontal, profile.isWide ? 24 : 14)
             .padding(.bottom, 20)
             .frame(maxWidth: 580)
             .frame(maxWidth: .infinity)

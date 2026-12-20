@@ -2,13 +2,16 @@ import SwiftUI
 import FCHMobileCore
 
 /// Native SwiftUI game table for simultaneous real-time Nerts.
-/// Compact 3-band tabletop (Opponent Race Strip, Shared Center Ace Piles, Personal Nerts + Draw-3 Stock/Waste,
-/// and 4 Alternating-Color Work Columns) engineered to fit cleanly on iPhone (393x852) and expand on iPad (834x1194).
+/// Seats opponents around the Shared Ace Piles using `TableSeatPod` and `TableFeltRim`,
+/// replaces instructional text with pure visual affordances (recessed brass `A` slot,
+/// glowing legal-destination halos, contextual `→ Center` pill, and `CALL NERTS!`),
+/// and adapts cleanly across iPhone Portrait, iPad Portrait, and iPad Landscape.
 struct NertsGameView: View {
     let snapshot: SeatViewSnapshot
     let state: NertsSeatState
     let seatID: String
     let isSolo: Bool
+    var presence: TablePresenceContext = .solo
     let prefs: PersonalPrefs
     let onAction: (JSONValue) -> Void
 
@@ -26,22 +29,28 @@ struct NertsGameView: View {
         state.board(for: seatID) ?? state.players.first
     }
 
+    /// Clockwise opponents starting immediately to the left of `seatID`.
     private var opponents: [NertsPlayerBoardWire] {
-        state.players.filter { $0.seatID != (myBoard?.seatID ?? seatID) }
+        let mySeat = myBoard?.seatID ?? seatID
+        guard let selfIdx = state.players.firstIndex(where: { $0.seatID == mySeat }) else {
+            return state.players.filter { $0.seatID != mySeat }
+        }
+        let after = state.players[(selfIdx + 1)...]
+        let before = state.players[..<selfIdx]
+        return Array(after) + Array(before)
     }
 
     var body: some View {
         GeometryReader { geo in
-            let isWide = geo.size.width >= 620
+            let profile = TableLayoutProfile(size: geo.size)
             Group {
                 if snapshot.phase == "round_summary" {
-                    roundSummaryStage(isWide: isWide)
+                    roundSummaryStage(profile: profile)
                 } else if let board = myBoard {
-                    playingStage(board: board, size: geo.size, isWide: isWide)
+                    playingStage(board: board, size: geo.size, profile: profile)
                 } else {
-                    Text("Preparing Nerts table…")
-                        .font(.subheadline)
-                        .foregroundStyle(HousePalette.textSecondary)
+                    ProgressView()
+                        .tint(HousePalette.brass)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -59,395 +68,157 @@ struct NertsGameView: View {
         }
     }
 
-    // MARK: - Playing Stage (3-Band Layout)
+    // MARK: - Responsive Playing Stage
 
-    private func playingStage(board: NertsPlayerBoardWire, size: CGSize, isWide: Bool) -> some View {
+    private func playingStage(
+        board: NertsPlayerBoardWire,
+        size: CGSize,
+        profile: TableLayoutProfile
+    ) -> some View {
         let selectedFoundationPlays = legalFoundationPlays(for: selection)
         let selectedWorkMoves = legalWorkMoves(for: selection)
         let legalFoundationIndices = Set(selectedFoundationPlays.compactMap(\.foundationIndex))
         let legalDestCols = Set(selectedWorkMoves.map(\.destCol))
         let anyAcePlayable = state.legal.foundationPlays.contains { $0.foundationIndex == nil }
         let selectedCanStartAce = selectedFoundationPlays.contains { $0.foundationIndex == nil }
-        let cardSize: PlayingCardView.CardSize = isWide ? .preview : .table
+        let quickCenterPlay = selectedFoundationPlays.first
 
-        return VStack(spacing: isWide ? 12 : 7) {
-            // Opponent Race Strip
-            opponentRaceStrip(myBoard: board, isWide: isWide)
-
-            // Band 1 — Shared Center Ace Piles
-            sharedAcePilesBand(
-                legalIndices: legalFoundationIndices,
-                anyAcePlayable: anyAcePlayable,
-                selectedCanStartAce: selectedCanStartAce,
-                cardSize: isWide ? .table : .crest,
-                isWide: isWide
-            )
-            .padding(.horizontal, isWide ? 24 : 12)
-
-            // 1-Line Plain-Language Helper + 1-Tap Send to Center Shortcut
-            helperBar(
-                board: board,
-                selectedFoundationPlays: selectedFoundationPlays,
-                isWide: isWide
-            )
-            .padding(.horizontal, isWide ? 24 : 12)
-
-            // Band 2 — Your Nerts Pile + Draw-3 Stock & Waste + Stuck?
-            nertsAndStockBand(
-                board: board,
-                cardSize: cardSize,
-                isWide: isWide
-            )
-            .padding(.horizontal, isWide ? 24 : 12)
-
-            // Band 3 — 4 Work Columns (Alternating Colors, Descending)
-            workColumnsBand(
-                board: board,
-                legalDestCols: legalDestCols,
-                cardSize: cardSize,
-                availableHeight: size.height,
-                isWide: isWide
-            )
-            .padding(.horizontal, isWide ? 24 : 12)
-            .padding(.bottom, isWide ? 12 : 6)
-        }
-        .frame(maxWidth: isWide ? 820 : .infinity)
-    }
-
-    // MARK: - Top Opponent Race Strip
-
-    private func opponentRaceStrip(myBoard: NertsPlayerBoardWire, isWide: Bool) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: isWide ? 10 : 6) {
-                ForEach(opponents) { opp in
-                    let isClose = opp.nertsCount <= 3
-                    HStack(spacing: 4) {
-                        if isSolo {
-                            Image(systemName: "cpu")
-                                .font(.system(size: 9.5, weight: .semibold))
-                                .foregroundStyle(HousePalette.textMuted)
-                        }
-                        Text(opp.seatID)
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(HousePalette.textPrimary)
-                            .lineLimit(1)
-
-                        Text("\(opp.nertsCount) left")
-                            .font(.caption2.weight(.bold))
-                            .monospacedDigit()
-                            .foregroundStyle(isClose ? HousePalette.brassInk : HousePalette.textPrimary)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(
-                                Capsule().fill(isClose ? HousePalette.alertCoral : HousePalette.raised)
-                            )
-
-                        if opp.stuckVoted {
-                            Text("Stuck")
-                                .font(.system(size: 9.5, weight: .bold))
-                                .foregroundStyle(HousePalette.brass)
-                        }
-                    }
-                    .padding(.horizontal, isWide ? 10 : 7)
-                    .padding(.vertical, 5)
-                    .background(HousePalette.well.opacity(0.76), in: Capsule())
-                    .overlay(
-                        Capsule().strokeBorder(
-                            isClose ? HousePalette.alertCoral.opacity(0.65) : HousePalette.hairline,
-                            lineWidth: 1
-                        )
-                    )
-                }
-
-                // Compact personal match score pill
-                Text("Score: \(myBoard.score)")
-                    .font(.caption2.weight(.bold))
-                    .monospacedDigit()
-                    .foregroundStyle(HousePalette.brass)
-                    .lineLimit(1)
-                    .fixedSize()
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 5)
-                    .background(HousePalette.well.opacity(0.70), in: Capsule())
-                    .overlay(Capsule().strokeBorder(HousePalette.brass.opacity(0.35), lineWidth: 1))
+        return Group {
+            if profile.isLandscape {
+                landscapePlayingStage(
+                    board: board,
+                    size: size,
+                    legalFoundationIndices: legalFoundationIndices,
+                    legalDestCols: legalDestCols,
+                    anyAcePlayable: anyAcePlayable,
+                    selectedCanStartAce: selectedCanStartAce,
+                    quickCenterPlay: quickCenterPlay
+                )
+            } else {
+                portraitPlayingStage(
+                    board: board,
+                    size: size,
+                    profile: profile,
+                    legalFoundationIndices: legalFoundationIndices,
+                    legalDestCols: legalDestCols,
+                    anyAcePlayable: anyAcePlayable,
+                    selectedCanStartAce: selectedCanStartAce,
+                    quickCenterPlay: quickCenterPlay
+                )
             }
-            .padding(.horizontal, isWide ? 24 : 12)
         }
     }
 
-    // MARK: - Band 1: Shared Center Ace Piles
+    // MARK: - iPad Landscape Two-Zone Tabletop Layout
 
-    private func sharedAcePilesBand(
-        legalIndices: Set<Int>,
+    private func landscapePlayingStage(
+        board: NertsPlayerBoardWire,
+        size: CGSize,
+        legalFoundationIndices: Set<Int>,
+        legalDestCols: Set<Int>,
         anyAcePlayable: Bool,
         selectedCanStartAce: Bool,
-        cardSize: PlayingCardView.CardSize,
-        isWide: Bool
+        quickCenterPlay: NertsFoundationPlayOption?
     ) -> some View {
-        let slotW: CGFloat = isWide ? 68 : 52
-        let slotH: CGFloat = slotW * 1.40
+        let railWidth = min(338, max(296, size.width * 0.28))
 
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text("Shared Ace Piles")
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(HousePalette.textPrimary)
+        // Symmetrical around-the-table seating for Shared Ace Piles:
+        // 3 opponents -> Left (0), Top center (1), Right (2);
+        // 2 opponents -> Left (0), Right (1); 4+ -> Left, Top row, Right.
+        let leftOpps: [NertsPlayerBoardWire]
+        let topOpps: [NertsPlayerBoardWire]
+        let rightOpps: [NertsPlayerBoardWire]
+        switch opponents.count {
+        case 3:
+            leftOpps = [opponents[0]]
+            topOpps = [opponents[1]]
+            rightOpps = [opponents[2]]
+        case 2:
+            leftOpps = [opponents[0]]
+            topOpps = []
+            rightOpps = [opponents[1]]
+        case 4...:
+            leftOpps = [opponents[0]]
+            topOpps = Array(opponents.dropFirst().dropLast())
+            rightOpps = [opponents[opponents.count - 1]]
+        default:
+            leftOpps = []
+            topOpps = opponents
+            rightOpps = []
+        }
 
-                Spacer(minLength: 6)
-
-                Text(
-                    state.foundations.isEmpty
-                        ? "Build A → K together (+1 pt each)"
-                        : "\(state.foundations.count) active · +1 pt each"
-                )
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(HousePalette.textMuted)
-                .monospacedDigit()
+        return VStack(spacing: 10) {
+            if !topOpps.isEmpty {
+                HStack(spacing: 28) {
+                    ForEach(topOpps) { opp in
+                        opponentSeatPod(opp, compact: false)
+                    }
+                }
+                .padding(.top, 2)
             }
 
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: isWide ? 12 : 8) {
-                    // Always keep a clear Ace destination slot visible (pulsing brass when you hold an Ace)
-                    playAceSlot(
-                        isActive: anyAcePlayable,
-                        isSelectedMatch: selectedCanStartAce,
-                        width: max(slotW + 14, isWide ? 82 : 70),
-                        height: slotH
-                    )
-
-                    // Active shared Ace piles (avoid `.disabled(true)` on PlayingCardView so ivory stock stays crisp!)
-                    ForEach(state.foundations) { pile in
-                        let isSelectedDest = legalIndices.contains(pile.index)
-                        let directPlays = state.legal.foundationPlays.filter { $0.foundationIndex == pile.index }
-                        let canTapDirect = selection == nil && directPlays.count == 1
-                        let isInteractive = isSelectedDest || canTapDirect
-
-                        let pileCard = ZStack(alignment: .topTrailing) {
-                            if let topCard = pile.cards.last?.card {
-                                PlayingCardView(
-                                    card: topCard.toPitchCard(),
-                                    prefs: prefs,
-                                    size: cardSize,
-                                    isWinnerHighlighted: isSelectedDest
-                                )
-                            } else {
-                                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                    .fill(HousePalette.well)
-                                    .frame(width: slotW, height: slotH)
-                            }
-
-                            // Crisp stack count badge
-                            Text("\(pile.count)")
-                                .font(.system(size: 10, weight: .bold))
-                                .monospacedDigit()
-                                .foregroundStyle(isSelectedDest ? HousePalette.brassInk : HousePalette.textPrimary)
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 1.5)
-                                .background(
-                                    Capsule().fill(isSelectedDest ? HousePalette.brass : HousePalette.well.opacity(0.92))
-                                )
-                                .overlay(
-                                    Capsule().strokeBorder(
-                                        isSelectedDest ? Color.white.opacity(0.3) : HousePalette.hairlineStrong,
-                                        lineWidth: 0.8
-                                    )
-                                )
-                                .offset(x: 4, y: -4)
-                        }
-                        .padding(4)
-                        .background(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .fill(isSelectedDest ? HousePalette.brassSoft : Color.clear)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .strokeBorder(
-                                    isSelectedDest
-                                        ? HousePalette.brass
-                                        : (canTapDirect ? HousePalette.brass.opacity(0.55) : Color.clear),
-                                    lineWidth: isSelectedDest ? 2.4 : 1.2
-                                )
-                        )
-                        .shadow(
-                            color: isSelectedDest ? HousePalette.brass.opacity(0.42) : .clear,
-                            radius: isSelectedDest ? 8 : 0,
-                            x: 0,
-                            y: 0
-                        )
-
-                        if isInteractive {
-                            Button {
-                                handleFoundationTap(pileIndex: pile.index)
-                            } label: {
-                                pileCard
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(foundationAccessibilityLabel(pile: pile, isLegalTarget: true))
-                        } else {
-                            pileCard
-                                .accessibilityElement(children: .ignore)
-                                .accessibilityLabel(foundationAccessibilityLabel(pile: pile, isLegalTarget: false))
+            // Top Band: Left & Right Opponents flanking compact Shared Ace Piles tray
+            HStack(alignment: .center, spacing: 14) {
+                if !leftOpps.isEmpty {
+                    HStack(spacing: 12) {
+                        ForEach(leftOpps) { opp in
+                            opponentSeatPod(opp, compact: false)
                         }
                     }
                 }
-                .padding(.vertical, 5)
-                .padding(.horizontal, 3)
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(HousePalette.well.opacity(0.70), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .strokeBorder(
-                    (selectedCanStartAce || !legalIndices.isEmpty)
-                        ? HousePalette.brass.opacity(0.55)
-                        : HousePalette.hairline,
-                    lineWidth: 1
+
+                sharedAcePilesTray(
+                    myScore: board.score,
+                    legalIndices: legalFoundationIndices,
+                    anyAcePlayable: anyAcePlayable,
+                    selectedCanStartAce: selectedCanStartAce,
+                    cardSize: .table,
+                    profile: .padLandscape
                 )
-        )
-    }
+                .frame(maxWidth: .infinity)
 
-    private func playAceSlot(isActive: Bool, isSelectedMatch: Bool, width: CGFloat, height: CGFloat) -> some View {
-        let glow = isSelectedMatch || isActive
-
-        return Button {
-            handleNewAceSlotTap()
-        } label: {
-            VStack(spacing: 4) {
-                Image(systemName: glow ? "plus.circle.fill" : "suit.spade")
-                    .font(.system(size: glow ? 19 : 16, weight: .bold))
-                    .foregroundStyle(glow ? HousePalette.brass : HousePalette.textMuted)
-
-                Text(glow ? "+ Play Ace Here" : "Ace Starts Pile")
-                    .font(.system(size: 10.5, weight: .bold))
-                    .foregroundStyle(glow ? HousePalette.brass : HousePalette.textMuted)
-                    .multilineTextAlignment(.center)
-                    .lineLimit(2)
-                    .padding(.horizontal, 4)
-            }
-            .frame(width: width, height: height)
-            .background(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(
-                        glow
-                            ? HousePalette.brass.opacity(acePulse ? 0.24 : 0.13)
-                            : HousePalette.baizeEdge.opacity(0.45)
-                    )
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .strokeBorder(
-                        glow ? HousePalette.brass : HousePalette.hairlineStrong,
-                        style: StrokeStyle(lineWidth: glow ? 2.2 : 1, dash: glow ? [] : [4, 4])
-                    )
-            )
-            .shadow(
-                color: glow ? HousePalette.brass.opacity(acePulse ? 0.45 : 0.18) : .clear,
-                radius: glow ? 8 : 0,
-                x: 0,
-                y: 0
-            )
-        }
-        .buttonStyle(.plain)
-        .disabled(!isActive)
-        .accessibilityLabel(isActive ? "Play Ace here to start a new shared Ace pile" : "Empty Ace slot")
-    }
-
-    // MARK: - 1-Line Contextual Helper Bar
-
-    private func helperBar(
-        board: NertsPlayerBoardWire,
-        selectedFoundationPlays: [NertsFoundationPlayOption],
-        isWide: Bool
-    ) -> some View {
-        let selectedLabel = selectedCard(in: board)?.shortLabel
-
-        return HStack(spacing: 8) {
-            if state.legal.canCallNerts {
-                Image(systemName: "sparkles")
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(HousePalette.brass)
-                Text("Your Nerts pile is empty — tap CALL NERTS! now")
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(HousePalette.brass)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-            } else if let label = selectedLabel {
-                Image(systemName: "hand.tap.fill")
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(HousePalette.brass)
-                Text("Tap a glowing pile to move \(label)")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(HousePalette.textPrimary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-
-                Spacer(minLength: 4)
-
-                if let quickPlay = selectedFoundationPlays.first {
-                    Button {
-                        HouseHaptics.medium()
-                        clearSelection()
-                        onAction(quickPlay.actionJSON())
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: "arrow.up.circle.fill")
-                                .font(.caption2.weight(.bold))
-                            Text("Send to Center")
-                                .font(.caption.weight(.bold))
+                if !rightOpps.isEmpty {
+                    HStack(spacing: 12) {
+                        ForEach(rightOpps) { opp in
+                            opponentSeatPod(opp, compact: false)
                         }
-                        .foregroundStyle(HousePalette.brassInk)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(HousePalette.brass, in: Capsule())
                     }
-                    .buttonStyle(.plain)
-                } else {
-                    Button {
-                        HouseHaptics.light()
-                        clearSelection()
-                    } label: {
-                        Text("Cancel")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(HousePalette.textSecondary)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(HousePalette.raised, in: Capsule())
-                    }
-                    .buttonStyle(.plain)
                 }
-            } else {
-                Text("Tap a card, then tap any glowing destination — empty your Nerts pile first")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(HousePalette.textSecondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
             }
+            .padding(.horizontal, 18)
+            .padding(.top, topOpps.isEmpty ? 2 : 0)
 
-            if selectedLabel == nil {
-                Spacer(minLength: 0)
+            // Main Lower Tabletop: Left Rail (Nerts + Stock/Waste + Stuck/Call Nerts) | Right (4 spacious Work Columns)
+            HStack(alignment: .top, spacing: 16) {
+                landscapeLeftRail(
+                    board: board,
+                    quickCenterPlay: quickCenterPlay
+                )
+                .frame(width: railWidth)
+
+                ZStack {
+                    TableFeltRim(cornerRadius: 34)
+
+                    workColumnsBand(
+                        board: board,
+                        legalDestCols: legalDestCols,
+                        cardSize: .hand,
+                        profile: .padLandscape
+                    )
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 14)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+            .padding(.horizontal, 18)
+            .padding(.bottom, 12)
+            .frame(maxHeight: .infinity)
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 7)
-        .background(HousePalette.well.opacity(0.76), in: Capsule())
-        .overlay(
-            Capsule().strokeBorder(
-                (selectedLabel != nil || state.legal.canCallNerts)
-                    ? HousePalette.brass.opacity(0.45)
-                    : HousePalette.hairline,
-                lineWidth: 1
-            )
-        )
     }
 
-    // MARK: - Band 2: Your Nerts Pile + Draw-3 Stock & Waste + Stuck?
-
-    private func nertsAndStockBand(
+    private func landscapeLeftRail(
         board: NertsPlayerBoardWire,
-        cardSize: PlayingCardView.CardSize,
-        isWide: Bool
+        quickCenterPlay: NertsFoundationPlayOption?
     ) -> some View {
         let deckBack = deckBackStyle(for: board)
         let nertsSelected = (selection == .nerts)
@@ -456,120 +227,47 @@ struct NertsGameView: View {
             || state.legal.workMoves.contains { $0.source == .nerts }
         let wasteHasMove = state.legal.foundationPlays.contains { $0.source == .waste }
             || state.legal.workMoves.contains { $0.source == .waste }
-        let stockCardW: CGFloat = isWide ? 72 : 64
-        let nertsBackW: CGFloat = isWide ? 72 : 66
-        let stuckCount = state.players.filter(\.stuckVoted).count
 
-        return HStack(alignment: .center, spacing: isWide ? 16 : 8) {
-            // Left: Personal Nerts Pile (or glowing CALL NERTS! button)
-            VStack(alignment: .leading, spacing: 6) {
+        return VStack(spacing: 12) {
+            // Hero Nerts Pile Panel (or CALL NERTS! button)
+            VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 6) {
-                    Text("Nerts Pile")
+                    Text("Nerts")
                         .font(.caption.weight(.bold))
                         .foregroundStyle(HousePalette.textPrimary)
 
-                    Text("\(board.nertsCount) left")
-                        .font(.caption.weight(.bold))
-                        .monospacedDigit()
-                        .foregroundStyle(board.nertsCount <= 3 ? HousePalette.brassInk : HousePalette.brass)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 2)
-                        .background(
-                            Capsule().fill(
-                                board.nertsCount <= 3 ? HousePalette.brass : HousePalette.raised
-                            )
-                        )
+                    nertsCountBadge(count: board.nertsCount)
+
+                    Spacer(minLength: 4)
+
+                    if let quickCenterPlay {
+                        sendToCenterPill(play: quickCenterPlay, compact: false)
+                    }
                 }
 
-                if state.legal.canCallNerts {
-                    Button {
-                        HouseHaptics.success()
-                        clearSelection()
-                        onAction(["action": "call_nerts"])
-                    } label: {
-                        VStack(spacing: 5) {
-                            Image(systemName: "star.fill")
-                                .font(.title3.weight(.bold))
-                            Text("CALL NERTS!")
-                                .font(.system(.subheadline, design: .serif, weight: .black))
-                                .tracking(0.5)
-                        }
-                        .foregroundStyle(HousePalette.brassInk)
-                        .frame(width: isWide ? 150 : 116, height: isWide ? 98 : 90)
-                        .background(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .fill(HousePalette.brass)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .strokeBorder(Color.white.opacity(0.40), lineWidth: 1.5)
-                        )
-                        .shadow(color: HousePalette.brass.opacity(acePulse ? 0.60 : 0.28), radius: 14, x: 0, y: 4)
-                    }
-                    .buttonStyle(.plain)
+                if state.legal.canCallNerts || board.nertsCount == 0 {
+                    callNertsHeroButton(height: 112, fullWidth: true)
                 } else {
-                    HStack(spacing: isWide ? 12 : 8) {
-                        Button {
-                            handleNertsTap(board: board)
-                        } label: {
-                            ZStack {
-                                if board.nertsCount > 2 {
-                                    PlayingCardBackView(style: deckBack, width: nertsBackW)
-                                        .offset(x: -6, y: 5)
-                                }
-                                if board.nertsCount > 1 {
-                                    PlayingCardBackView(style: deckBack, width: nertsBackW)
-                                        .offset(x: -3, y: 2.5)
-                                }
-                                if let top = board.nertsTop {
-                                    PlayingCardView(
-                                        card: top.toPitchCard(),
-                                        prefs: prefs,
-                                        size: cardSize,
-                                        isWinnerHighlighted: nertsSelected
-                                    )
-                                    .offset(y: nertsSelected ? -4 : 0)
-                                }
-                            }
-                            .padding(.leading, 6)
-                            .padding(.bottom, 5)
-                            .overlay(alignment: .topLeading) {
-                                if nertsHasMove && !nertsSelected {
-                                    Circle()
-                                        .fill(HousePalette.brass)
-                                        .frame(width: 9, height: 9)
-                                        .overlay(Circle().strokeBorder(HousePalette.well, lineWidth: 1.5))
-                                        .offset(x: 2, y: -3)
-                                }
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(board.nertsTop == nil)
-                        .accessibilityLabel(
-                            board.nertsTop.map { "Nerts pile top card \($0.accessibleName), \(board.nertsCount) left" }
-                                ?? "Nerts pile empty"
+                    HStack {
+                        Spacer(minLength: 0)
+                        nertsPileStackButton(
+                            board: board,
+                            deckBack: deckBack,
+                            cardSize: .hand,
+                            backWidth: 82,
+                            isSelected: nertsSelected,
+                            hasMove: nertsHasMove
                         )
-
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("Empty to win")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(HousePalette.textSecondary)
-                                .fixedSize(horizontal: true, vertical: false)
-                            if nertsHasMove {
-                                Text("Playable")
-                                    .font(.caption2.weight(.bold))
-                                    .foregroundStyle(HousePalette.brass)
-                            }
-                        }
+                        Spacer(minLength: 0)
                     }
+                    .padding(.vertical, 4)
                 }
             }
-            .padding(.horizontal, isWide ? 16 : 9)
-            .padding(.vertical, 8)
-            .frame(maxWidth: isWide ? .infinity : nil, alignment: .leading)
-            .background(HousePalette.well.opacity(0.68), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(HousePalette.well.opacity(0.72), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
                     .strokeBorder(
                         (nertsSelected || state.legal.canCallNerts)
                             ? HousePalette.brass
@@ -578,153 +276,696 @@ struct NertsGameView: View {
                     )
             )
 
-            if !isWide {
-                Spacer(minLength: 0)
-            }
-
-            // Right: Stock (Draw 3) + Waste Fan + Stuck? Pill
-            VStack(alignment: .trailing, spacing: 6) {
+            // Draw-3 Stock & Fanned Waste Panel
+            VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 6) {
                     Text("Stock & Waste")
                         .font(.caption.weight(.bold))
                         .foregroundStyle(HousePalette.textPrimary)
 
-                    // Compact Stuck? vote pill
-                    Button {
-                        HouseHaptics.light()
-                        onAction(["action": "vote_stuck"])
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: board.stuckVoted ? "checkmark.circle.fill" : "arrow.2.squarepath")
-                                .font(.system(size: 10, weight: .bold))
-                            Text(stuckButtonLabel(board: board, stuckCount: stuckCount))
-                                .font(.caption2.weight(.bold))
-                                .monospacedDigit()
-                                .lineLimit(1)
-                        }
-                        .foregroundStyle(board.stuckVoted ? HousePalette.brass : HousePalette.textSecondary)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(
-                            Capsule().fill(
-                                board.stuckVoted ? HousePalette.brassSoft : HousePalette.raised.opacity(0.85)
-                            )
-                        )
-                        .overlay(
-                            Capsule().strokeBorder(
-                                (board.stuckVoted || stuckCount > 0)
-                                    ? HousePalette.brass.opacity(0.55)
-                                    : HousePalette.hairline,
-                                lineWidth: 1
-                            )
-                        )
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(!state.legal.canVoteStuck)
+                    Spacer(minLength: 4)
+
+                    stuckVoteButton(board: board)
                 }
 
-                HStack(alignment: .center, spacing: isWide ? 16 : 9) {
-                    // Draw-3 Stock pile with crisp single-line Draw pill + top-right count badge
-                    Button {
-                        guard state.legal.canFlipStock else { return }
-                        HouseHaptics.light()
-                        clearSelection()
-                        onAction(["action": "flip_stock"])
-                    } label: {
-                        ZStack {
-                            if board.stockCount > 0 {
-                                PlayingCardBackView(style: deckBack, width: stockCardW)
-                            } else {
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .strokeBorder(
-                                        state.legal.canFlipStock ? HousePalette.brass : HousePalette.hairlineStrong,
-                                        style: StrokeStyle(lineWidth: 1.4, dash: [4, 4])
-                                    )
-                                    .frame(width: stockCardW, height: stockCardW * 1.40)
-                                    .overlay(
-                                        VStack(spacing: 3) {
-                                            Image(systemName: "arrow.clockwise")
-                                                .font(.subheadline.weight(.bold))
-                                                .foregroundStyle(
-                                                    state.legal.canFlipStock ? HousePalette.brass : HousePalette.textMuted
-                                                )
-                                            Text(board.wasteCount > 0 ? "Recycle" : "Empty")
-                                                .font(.caption2.weight(.bold))
-                                                .foregroundStyle(
-                                                    state.legal.canFlipStock ? HousePalette.brass : HousePalette.textMuted
-                                                )
-                                        }
-                                    )
-                            }
-                        }
-                        .overlay(alignment: .topTrailing) {
-                            if board.stockCount > 0 {
-                                Text("\(board.stockCount)")
-                                    .font(.system(size: 10, weight: .bold))
-                                    .monospacedDigit()
-                                    .foregroundStyle(HousePalette.brassInk)
-                                    .padding(.horizontal, 5.5)
-                                    .padding(.vertical, 1.5)
-                                    .background(HousePalette.brass, in: Capsule())
-                                    .offset(x: 4, y: -4)
-                            }
-                        }
-                        .overlay(alignment: .bottom) {
-                            if board.stockCount > 0 {
-                                Text("Draw \(state.rules.flipCount)")
-                                    .font(.system(size: 10, weight: .bold))
-                                    .lineLimit(1)
-                                    .fixedSize(horizontal: true, vertical: false)
-                                    .foregroundStyle(HousePalette.textPrimary)
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 2)
-                                    .background(HousePalette.well.opacity(0.94), in: Capsule())
-                                    .overlay(Capsule().strokeBorder(HousePalette.brass.opacity(0.55), lineWidth: 0.8))
-                                    .offset(y: 5)
-                            }
-                        }
-                        .padding(.bottom, 5)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(!state.legal.canFlipStock)
-                    .accessibilityLabel(
-                        board.stockCount > 0
-                            ? "Stock pile, \(board.stockCount) cards. Tap to draw \(state.rules.flipCount)."
-                            : "Recycle waste pile back into stock"
+                HStack(alignment: .center, spacing: 18) {
+                    stockPileButton(
+                        board: board,
+                        deckBack: deckBack,
+                        cardWidth: 74
                     )
 
-                    // Fanned Waste pile (up to 3 visible cards, top card selectable)
                     wasteFanView(
                         board: board,
-                        cardSize: cardSize,
+                        cardSize: .preview,
+                        fanStep: 19,
+                        baseWidth: 70,
                         isSelected: wasteSelected,
-                        hasMove: wasteHasMove,
-                        isWide: isWide
+                        hasMove: wasteHasMove
                     )
+
+                    Spacer(minLength: 0)
+                }
+                .padding(.vertical, 2)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(HousePalette.well.opacity(0.72), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 18, style: .continuous)
+                    .strokeBorder(
+                        wasteSelected ? HousePalette.brass : HousePalette.hairline,
+                        lineWidth: wasteSelected ? 1.8 : 1
+                    )
+            )
+
+            Spacer(minLength: 0)
+
+            // Quiet self-seat rail at the bottom of your personal rail
+            SelfSeatAnchorRow(
+                label: displayName(for: board.seatID),
+                roleTag: board.stuckVoted ? .subtle("Stuck") : nil,
+                trailingText: "\(board.nertsCount) in Nerts",
+                compact: false
+            )
+            .padding(.horizontal, 6)
+        }
+        .frame(maxHeight: .infinity)
+    }
+
+    // MARK: - iPad Portrait & iPhone Portrait Layout
+
+    private func portraitPlayingStage(
+        board: NertsPlayerBoardWire,
+        size: CGSize,
+        profile: TableLayoutProfile,
+        legalFoundationIndices: Set<Int>,
+        legalDestCols: Set<Int>,
+        anyAcePlayable: Bool,
+        selectedCanStartAce: Bool,
+        quickCenterPlay: NertsFoundationPlayOption?
+    ) -> some View {
+        let isCompact = profile.isCompact
+        let hPad: CGFloat = isCompact ? 10 : 20
+        let workCardSize: PlayingCardView.CardSize = isCompact ? .table : .preview
+        let foundationCardSize: PlayingCardView.CardSize = isCompact ? .crest : .table
+
+        return VStack(spacing: isCompact ? 7 : 12) {
+            // Curved opponent arc around the top edge of the Shared Ace Piles
+            if !opponents.isEmpty {
+                portraitOpponentArc(compact: isCompact)
+                    .padding(.horizontal, hPad)
+            }
+
+            // Shared Ace Piles inside crisp TableFeltRim tray (with Score pill tucked in header)
+            sharedAcePilesTray(
+                myScore: board.score,
+                legalIndices: legalFoundationIndices,
+                anyAcePlayable: anyAcePlayable,
+                selectedCanStartAce: selectedCanStartAce,
+                cardSize: foundationCardSize,
+                profile: profile
+            )
+            .padding(.horizontal, hPad)
+
+            // Personal Nerts Pile + Draw-3 Stock & Waste + Contextual `→ Center` + Stuck?
+            portraitNertsAndStockBar(
+                board: board,
+                quickCenterPlay: quickCenterPlay,
+                cardSize: workCardSize,
+                profile: profile
+            )
+            .padding(.horizontal, hPad)
+
+            // 4 Work Columns below with zero bottom clipping
+            workColumnsBand(
+                board: board,
+                legalDestCols: legalDestCols,
+                cardSize: workCardSize,
+                profile: profile
+            )
+            .padding(.horizontal, hPad)
+            .padding(.bottom, isCompact ? 6 : 10)
+            .frame(maxHeight: .infinity)
+
+            if !isCompact {
+                SelfSeatAnchorRow(
+                    label: displayName(for: board.seatID),
+                    roleTag: board.stuckVoted ? .subtle("Stuck") : nil,
+                    trailingText: "Score: \(board.score)",
+                    compact: false
+                )
+                .padding(.horizontal, hPad + 2)
+                .padding(.bottom, 10)
+            }
+        }
+        .frame(maxWidth: isCompact ? .infinity : 820)
+    }
+
+    private func portraitOpponentArc(compact: Bool) -> some View {
+        let count = opponents.count
+        return HStack(alignment: .bottom, spacing: compact ? (count >= 4 ? 6 : 16) : 28) {
+            ForEach(Array(opponents.enumerated()), id: \.element.id) { idx, opp in
+                let arcDrop: CGFloat = {
+                    guard count >= 3 else { return 0 }
+                    let mid = Double(count - 1) * 0.5
+                    let norm = abs(Double(idx) - mid) / max(1.0, mid)
+                    return CGFloat(norm * norm) * (compact ? 7 : 10)
+                }()
+                opponentSeatPod(opp, compact: compact)
+                    .offset(y: arcDrop)
+            }
+        }
+        .padding(.bottom, count >= 3 ? (compact ? 6 : 8) : 0)
+    }
+
+    private func opponentSeatPod(_ opp: NertsPlayerBoardWire, compact: Bool) -> some View {
+        let isUrgent = opp.nertsCount <= 3
+        let callout: SeatCallout = isUrgent
+            ? .alert("\(opp.nertsCount) left")
+            : .subtle("\(opp.nertsCount) left")
+        let statText: String? = {
+            if opp.stuckVoted {
+                return opp.score != 0 ? "Stuck · \(opp.score)" : "Stuck"
+            }
+            return opp.score != 0 ? "\(opp.score) pts" : nil
+        }()
+
+        return TableSeatPod(
+            name: opp.seatID,
+            videoState: presence.videoState(for: opp.seatID, isActiveTurn: false),
+            stat: statText,
+            isActiveTurn: false,
+            accentRing: isUrgent ? HousePalette.alertCoral : (opp.stuckVoted ? HousePalette.brass.opacity(0.6) : nil),
+            callout: callout,
+            calloutPlacement: .below,
+            compact: compact,
+            horizontalCompact: compact && opponents.count >= 4
+        )
+    }
+
+    // MARK: - Shared Ace Piles Tray (TableFeltRim + Recessed Brass `A` Starter Slot)
+
+    private func sharedAcePilesTray(
+        myScore: Int,
+        legalIndices: Set<Int>,
+        anyAcePlayable: Bool,
+        selectedCanStartAce: Bool,
+        cardSize: PlayingCardView.CardSize,
+        profile: TableLayoutProfile
+    ) -> some View {
+        let slotW: CGFloat = profile.isCompact ? 50 : 64
+        let slotH: CGFloat = slotW * 1.40
+        let cornerR: CGFloat = profile.isCompact ? 20 : 26
+
+        return VStack(alignment: .leading, spacing: profile.isCompact ? 4 : 6) {
+            HStack(spacing: 8) {
+                Text("Shared Ace Piles")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(HousePalette.textPrimary)
+
+                if !state.foundations.isEmpty {
+                    Text("\(state.foundations.count)")
+                        .font(.system(size: 10.5, weight: .bold))
+                        .monospacedDigit()
+                        .foregroundStyle(HousePalette.textSecondary)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 1.5)
+                        .background(HousePalette.well.opacity(0.75), in: Capsule())
+                }
+
+                Spacer(minLength: 4)
+
+                // Quiet borderless personal Score readout (never looks like a button)
+                Text("Score \(myScore)")
+                    .font(.system(size: profile.isCompact ? 12 : 13, weight: .bold).monospacedDigit())
+                    .foregroundStyle(HousePalette.brass)
+                    .lineLimit(1)
+                    .fixedSize()
+            }
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: profile.isCompact ? 8 : 11) {
+                    // Always-visible recessed brass-outlined `A` starter slot
+                    aceStarterSlot(
+                        isActive: anyAcePlayable,
+                        isSelectedMatch: selectedCanStartAce,
+                        width: slotW,
+                        height: slotH
+                    )
+
+                    // Active shared Ace piles (never apply `.disabled(true)` to PlayingCardView)
+                    ForEach(state.foundations) { pile in
+                        foundationPileView(
+                            pile: pile,
+                            isSelectedDest: legalIndices.contains(pile.index),
+                            cardSize: cardSize,
+                            slotW: slotW,
+                            slotH: slotH
+                        )
+                    }
+                }
+                .padding(.vertical, 4)
+                .padding(.horizontal, 3)
+            }
+        }
+        .padding(.horizontal, profile.isCompact ? 12 : 16)
+        .padding(.vertical, profile.isCompact ? 8 : 10)
+        .background(TableFeltRim(cornerRadius: cornerR))
+        .overlay(
+            RoundedRectangle(cornerRadius: cornerR, style: .continuous)
+                .strokeBorder(
+                    (selectedCanStartAce || !legalIndices.isEmpty)
+                        ? HousePalette.brass.opacity(0.65)
+                        : Color.clear,
+                    lineWidth: 1.5
+                )
+        )
+    }
+
+    private func aceStarterSlot(
+        isActive: Bool,
+        isSelectedMatch: Bool,
+        width: CGFloat,
+        height: CGFloat
+    ) -> some View {
+        let glow = isSelectedMatch || isActive
+        let radius: CGFloat = max(6.5, width * 0.13)
+
+        return Button {
+            handleNewAceSlotTap()
+        } label: {
+            ZStack {
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .fill(
+                        glow
+                            ? HousePalette.brass.opacity(acePulse ? 0.24 : 0.12)
+                            : HousePalette.well.opacity(0.56)
+                    )
+
+                // Recessed inner filigree frame
+                RoundedRectangle(cornerRadius: max(4, radius - 2.5), style: .continuous)
+                    .strokeBorder(
+                        HousePalette.brass.opacity(glow ? 0.55 : 0.20),
+                        lineWidth: 0.8
+                    )
+                    .padding(3.5)
+
+                Text("A")
+                    .font(.system(size: width * 0.44, weight: .bold, design: .serif))
+                    .foregroundStyle(glow ? HousePalette.brass : HousePalette.brass.opacity(0.55))
+            }
+            .frame(width: width, height: height)
+            .overlay(
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .strokeBorder(
+                        glow ? HousePalette.brass : HousePalette.brass.opacity(0.38),
+                        style: StrokeStyle(lineWidth: glow ? 2.2 : 1.1, dash: glow ? [] : [4, 3])
+                    )
+            )
+            .overlay(alignment: .topTrailing) {
+                if glow {
+                    dropPlusHalo(size: 18)
+                        .offset(x: 4, y: -4)
                 }
             }
-            .padding(.horizontal, isWide ? 16 : 9)
-            .padding(.vertical, 8)
-            .frame(maxWidth: isWide ? .infinity : nil, alignment: .trailing)
-            .background(HousePalette.well.opacity(0.68), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(wasteSelected ? HousePalette.brass : HousePalette.hairline, lineWidth: wasteSelected ? 1.8 : 1)
+            .shadow(
+                color: glow ? HousePalette.brass.opacity(acePulse ? 0.48 : 0.20) : .clear,
+                radius: glow ? 9 : 0
             )
         }
+        .buttonStyle(.plain)
+        .disabled(!isActive)
+        .accessibilityLabel(isActive ? "Play Ace to start a new shared Ace pile" : "Ace starter slot")
+    }
+
+    @ViewBuilder
+    private func foundationPileView(
+        pile: NertsFoundationPileWire,
+        isSelectedDest: Bool,
+        cardSize: PlayingCardView.CardSize,
+        slotW: CGFloat,
+        slotH: CGFloat
+    ) -> some View {
+        let directPlays = state.legal.foundationPlays.filter { $0.foundationIndex == pile.index }
+        let canTapDirect = selection == nil && directPlays.count == 1
+        let isInteractive = isSelectedDest || canTapDirect
+
+        let pileCard = ZStack(alignment: .topTrailing) {
+            if let topCard = pile.cards.last?.card {
+                PlayingCardView(
+                    card: topCard.toPitchCard(),
+                    prefs: prefs,
+                    size: cardSize,
+                    isWinnerHighlighted: isSelectedDest
+                )
+            } else {
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(HousePalette.well)
+                    .frame(width: slotW, height: slotH)
+            }
+
+            if isSelectedDest {
+                dropPlusHalo(size: 18)
+                    .offset(x: 5, y: -5)
+            } else {
+                Text("\(pile.count)")
+                    .font(.system(size: 10, weight: .bold))
+                    .monospacedDigit()
+                    .foregroundStyle(HousePalette.textPrimary)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1.5)
+                    .background(Capsule().fill(HousePalette.well.opacity(0.92)))
+                    .overlay(Capsule().strokeBorder(HousePalette.hairlineStrong, lineWidth: 0.8))
+                    .offset(x: 4, y: -4)
+            }
+        }
+        .padding(3)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(isSelectedDest ? HousePalette.brassSoft : Color.clear)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(
+                    isSelectedDest
+                        ? HousePalette.brass
+                        : (canTapDirect ? HousePalette.brass.opacity(0.55) : Color.clear),
+                    lineWidth: isSelectedDest ? 2.2 : 1.1
+                )
+        )
+        .shadow(
+            color: isSelectedDest ? HousePalette.brass.opacity(0.42) : .clear,
+            radius: isSelectedDest ? 8 : 0
+        )
+
+        if isInteractive {
+            Button {
+                handleFoundationTap(pileIndex: pile.index)
+            } label: {
+                pileCard
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(foundationAccessibilityLabel(pile: pile, isLegalTarget: true))
+        } else {
+            pileCard
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(foundationAccessibilityLabel(pile: pile, isLegalTarget: false))
+        }
+    }
+
+    // MARK: - Portrait Nerts Pile + Draw-3 Stock & Waste Bar
+
+    private func portraitNertsAndStockBar(
+        board: NertsPlayerBoardWire,
+        quickCenterPlay: NertsFoundationPlayOption?,
+        cardSize: PlayingCardView.CardSize,
+        profile: TableLayoutProfile
+    ) -> some View {
+        let isCompact = profile.isCompact
+        let deckBack = deckBackStyle(for: board)
+        let nertsSelected = (selection == .nerts)
+        let wasteSelected = (selection == .waste)
+        let nertsHasMove = state.legal.foundationPlays.contains { $0.source == .nerts }
+            || state.legal.workMoves.contains { $0.source == .nerts }
+        let wasteHasMove = state.legal.foundationPlays.contains { $0.source == .waste }
+            || state.legal.workMoves.contains { $0.source == .waste }
+        let stockCardW: CGFloat = isCompact ? 56 : 70
+        let nertsBackW: CGFloat = isCompact ? 64 : 68
+
+        return VStack(spacing: 6) {
+            HStack(alignment: .center, spacing: isCompact ? 8 : 14) {
+                // Left: Your Nerts Pile (or unmistakable CALL NERTS! button)
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 5) {
+                        Text("Nerts")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(HousePalette.textPrimary)
+
+                        nertsCountBadge(count: board.nertsCount)
+                    }
+
+                    if state.legal.canCallNerts || board.nertsCount == 0 {
+                        callNertsHeroButton(
+                            height: isCompact ? 88 : 96,
+                            fullWidth: !isCompact
+                        )
+                        .frame(minWidth: isCompact ? 104 : 156)
+                    } else {
+                        nertsPileStackButton(
+                            board: board,
+                            deckBack: deckBack,
+                            cardSize: cardSize,
+                            backWidth: nertsBackW,
+                            isSelected: nertsSelected,
+                            hasMove: nertsHasMove
+                        )
+                    }
+                }
+                .padding(.horizontal, isCompact ? 10 : 14)
+                .padding(.vertical, 8)
+                .frame(maxWidth: isCompact ? nil : .infinity, alignment: .leading)
+                .background(HousePalette.well.opacity(0.68), in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 15, style: .continuous)
+                        .strokeBorder(
+                            (nertsSelected || state.legal.canCallNerts)
+                                ? HousePalette.brass
+                                : HousePalette.hairline,
+                            lineWidth: (nertsSelected || state.legal.canCallNerts) ? 1.8 : 1
+                        )
+                )
+
+                // Contextual `→ Center` brass pill right beside Nerts / Stock when legal (iPad Portrait inline)
+                if !isCompact, let quickCenterPlay {
+                    sendToCenterPill(play: quickCenterPlay, compact: false)
+                        .transition(.scale.combined(with: .opacity))
+                } else if isCompact {
+                    Spacer(minLength: 0)
+                }
+
+                // Right: Draw-3 Stock & Fanned Waste + Stuck?
+                VStack(alignment: .trailing, spacing: 6) {
+                    HStack(spacing: 6) {
+                        if isCompact, let quickCenterPlay {
+                            sendToCenterPill(play: quickCenterPlay, compact: true)
+                        } else {
+                            Text("Stock")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(HousePalette.textPrimary)
+                        }
+
+                        stuckVoteButton(board: board)
+                    }
+
+                    HStack(alignment: .center, spacing: isCompact ? 8 : 14) {
+                        stockPileButton(
+                            board: board,
+                            deckBack: deckBack,
+                            cardWidth: stockCardW
+                        )
+
+                        wasteFanView(
+                            board: board,
+                            cardSize: cardSize,
+                            fanStep: isCompact ? 15 : 18,
+                            baseWidth: isCompact ? 62 : 68,
+                            isSelected: wasteSelected,
+                            hasMove: wasteHasMove
+                        )
+                    }
+                }
+                .padding(.horizontal, isCompact ? 10 : 14)
+                .padding(.vertical, 8)
+                .frame(maxWidth: isCompact ? nil : .infinity, alignment: .trailing)
+                .background(HousePalette.well.opacity(0.68), in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 15, style: .continuous)
+                        .strokeBorder(
+                            wasteSelected ? HousePalette.brass : HousePalette.hairline,
+                            lineWidth: wasteSelected ? 1.8 : 1
+                        )
+                )
+            }
+        }
+        .animation(.spring(response: 0.24, dampingFraction: 0.8), value: quickCenterPlay != nil)
+    }
+
+    // MARK: - Shared Personal Pile Controls
+
+    private func nertsCountBadge(count: Int) -> some View {
+        let isClose = count <= 3
+        return Text("\(count)")
+            .font(.caption.weight(.bold))
+            .monospacedDigit()
+            .foregroundStyle(isClose ? HousePalette.brassInk : HousePalette.brass)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 1.5)
+            .background(
+                Capsule().fill(isClose ? HousePalette.brass : HousePalette.raised)
+            )
+    }
+
+    private func sendToCenterPill(play: NertsFoundationPlayOption, compact: Bool) -> some View {
+        Button {
+            HouseHaptics.medium()
+            clearSelection()
+            onAction(play.actionJSON())
+        } label: {
+            Text("→ Center")
+                .font(.system(size: compact ? 11 : 12, weight: .bold))
+                .foregroundStyle(HousePalette.brassInk)
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.horizontal, compact ? 9 : 11)
+                .padding(.vertical, compact ? 4 : 5)
+                .background(HousePalette.brass, in: Capsule())
+                .overlay(Capsule().strokeBorder(Color.white.opacity(0.35), lineWidth: 0.9))
+                .shadow(color: HousePalette.brass.opacity(0.36), radius: 6, y: 2)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Play selected card to center Ace pile")
+    }
+
+    private func callNertsHeroButton(height: CGFloat, fullWidth: Bool) -> some View {
+        Button {
+            HouseHaptics.success()
+            clearSelection()
+            onAction(["action": "call_nerts"])
+        } label: {
+            VStack(spacing: 5) {
+                Image(systemName: "star.fill")
+                    .font(.title3.weight(.bold))
+                Text("CALL NERTS!")
+                    .font(.system(.subheadline, design: .serif, weight: .black))
+                    .tracking(0.5)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            .foregroundStyle(HousePalette.brassInk)
+            .frame(maxWidth: fullWidth ? .infinity : nil)
+            .frame(height: height)
+            .padding(.horizontal, 12)
+            .background(
+                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                    .fill(HousePalette.brass)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                    .strokeBorder(Color.white.opacity(0.45), lineWidth: 1.5)
+            )
+            .shadow(color: HousePalette.brass.opacity(acePulse ? 0.62 : 0.28), radius: 14, y: 4)
+        }
+        .buttonStyle(.plain)
+        .disabled(!state.legal.canCallNerts)
+        .accessibilityLabel("Call Nerts to win the round")
+    }
+
+    private func nertsPileStackButton(
+        board: NertsPlayerBoardWire,
+        deckBack: DeckBackStyle,
+        cardSize: PlayingCardView.CardSize,
+        backWidth: CGFloat,
+        isSelected: Bool,
+        hasMove: Bool
+    ) -> some View {
+        Button {
+            handleNertsTap(board: board)
+        } label: {
+            ZStack {
+                if board.nertsCount > 2 {
+                    PlayingCardBackView(style: deckBack, width: backWidth)
+                        .offset(x: -6, y: 5)
+                }
+                if board.nertsCount > 1 {
+                    PlayingCardBackView(style: deckBack, width: backWidth)
+                        .offset(x: -3, y: 2.5)
+                }
+                if let top = board.nertsTop {
+                    PlayingCardView(
+                        card: top.toPitchCard(),
+                        prefs: prefs,
+                        size: cardSize,
+                        isWinnerHighlighted: isSelected
+                    )
+                    .offset(y: isSelected ? -4 : 0)
+                }
+            }
+            .padding(.leading, 6)
+            .padding(.bottom, 5)
+            .overlay(alignment: .topLeading) {
+                if hasMove && !isSelected {
+                    Circle()
+                        .fill(HousePalette.brass)
+                        .frame(width: 9, height: 9)
+                        .overlay(Circle().strokeBorder(HousePalette.well, lineWidth: 1.5))
+                        .offset(x: 2, y: -3)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .disabled(board.nertsTop == nil)
+        .accessibilityLabel(
+            board.nertsTop.map { "Nerts pile top card \($0.accessibleName), \(board.nertsCount) left" }
+                ?? "Nerts pile empty"
+        )
+    }
+
+    private func stockPileButton(
+        board: NertsPlayerBoardWire,
+        deckBack: DeckBackStyle,
+        cardWidth: CGFloat
+    ) -> some View {
+        Button {
+            guard state.legal.canFlipStock else { return }
+            HouseHaptics.light()
+            clearSelection()
+            onAction(["action": "flip_stock"])
+        } label: {
+            VStack(spacing: 4) {
+                ZStack {
+                    if board.stockCount > 0 {
+                        PlayingCardBackView(style: deckBack, width: cardWidth)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .strokeBorder(HousePalette.brass.opacity(state.legal.canFlipStock ? 0.55 : 0.15), lineWidth: 1.2)
+                            )
+                    } else {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(
+                                state.legal.canFlipStock ? HousePalette.brass : HousePalette.hairlineStrong,
+                                style: StrokeStyle(lineWidth: 1.4, dash: [4, 4])
+                            )
+                            .frame(width: cardWidth, height: cardWidth * 1.40)
+                            .overlay(
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.title3.weight(.bold))
+                                    .foregroundStyle(
+                                        state.legal.canFlipStock ? HousePalette.brass : HousePalette.textMuted
+                                    )
+                            )
+                    }
+                }
+                .overlay(alignment: .topTrailing) {
+                    if board.stockCount > 0 {
+                        Text("\(board.stockCount)")
+                            .font(.system(size: 10, weight: .bold))
+                            .monospacedDigit()
+                            .foregroundStyle(HousePalette.brassInk)
+                            .padding(.horizontal, 5.5)
+                            .padding(.vertical, 1.5)
+                            .background(HousePalette.brass, in: Capsule(style: .circular))
+                            .offset(x: 4, y: -4)
+                    }
+                }
+
+                // Clear interactive label cleanly below the deck (never obscures card back)
+                Text(board.stockCount > 0 ? "Draw \(state.rules.flipCount)" : "Reset")
+                    .font(.system(size: 11, weight: .bold))
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .foregroundStyle(state.legal.canFlipStock ? HousePalette.brass : HousePalette.textMuted)
+            }
+        }
+        .buttonStyle(.plain)
+        .disabled(!state.legal.canFlipStock)
+        .accessibilityLabel(
+            board.stockCount > 0
+                ? "Stock pile, \(board.stockCount) cards. Tap to draw \(state.rules.flipCount)."
+                : "Recycle waste pile back into stock"
+        )
     }
 
     private func wasteFanView(
         board: NertsPlayerBoardWire,
         cardSize: PlayingCardView.CardSize,
+        fanStep: CGFloat,
+        baseWidth: CGFloat,
         isSelected: Bool,
-        hasMove: Bool,
-        isWide: Bool
+        hasMove: Bool
     ) -> some View {
         let visibleFan = Array(board.wasteFan.suffix(3))
-        let fanStep: CGFloat = isWide ? 18 : 13
-        let baseW: CGFloat = isWide ? 70 : 66
-        let baseH: CGFloat = baseW * 1.40
+        let baseH: CGFloat = baseWidth * 1.40
 
         return Button {
             handleWasteTap(board: board)
@@ -735,12 +976,7 @@ struct NertsGameView: View {
                         HousePalette.hairline,
                         style: StrokeStyle(lineWidth: 1, dash: [4, 4])
                     )
-                    .frame(width: baseW, height: baseH)
-                    .overlay(
-                        Text("Waste")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(HousePalette.textMuted)
-                    )
+                    .frame(width: baseWidth, height: baseH)
             } else {
                 ZStack(alignment: .leading) {
                     ForEach(Array(visibleFan.enumerated()), id: \.element.id) { idx, card in
@@ -760,7 +996,7 @@ struct NertsGameView: View {
                     }
                 }
                 .frame(
-                    width: baseW + CGFloat(max(0, visibleFan.count - 1)) * fanStep,
+                    width: baseWidth + CGFloat(max(0, visibleFan.count - 1)) * fanStep,
                     height: baseH,
                     alignment: .leading
                 )
@@ -782,56 +1018,82 @@ struct NertsGameView: View {
         )
     }
 
-    // MARK: - Band 3: 4 Work Columns
+    private func stuckVoteButton(board: NertsPlayerBoardWire) -> some View {
+        let stuckCount = state.players.filter(\.stuckVoted).count
+        return Button {
+            HouseHaptics.light()
+            onAction(["action": "vote_stuck"])
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: board.stuckVoted ? "checkmark.circle.fill" : "arrow.2.squarepath")
+                    .font(.system(size: 10, weight: .bold))
+                Text(stuckButtonLabel(board: board, stuckCount: stuckCount))
+                    .font(.caption2.weight(.bold))
+                    .monospacedDigit()
+                    .lineLimit(1)
+            }
+            .foregroundStyle(board.stuckVoted ? HousePalette.brass : HousePalette.textSecondary)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3.5)
+            .background(
+                Capsule().fill(
+                    board.stuckVoted ? HousePalette.brassSoft : HousePalette.raised.opacity(0.85)
+                )
+            )
+            .overlay(
+                Capsule().strokeBorder(
+                    (board.stuckVoted || stuckCount > 0)
+                        ? HousePalette.brass.opacity(0.55)
+                        : HousePalette.hairline,
+                    lineWidth: 1
+                )
+            )
+        }
+        .buttonStyle(.plain)
+        .disabled(!state.legal.canVoteStuck)
+    }
+
+    // MARK: - 4 Work Columns
 
     private func workColumnsBand(
         board: NertsPlayerBoardWire,
         legalDestCols: Set<Int>,
         cardSize: PlayingCardView.CardSize,
-        availableHeight: CGFloat,
-        isWide: Bool
+        profile: TableLayoutProfile
     ) -> some View {
         let maxPileLen = board.workPiles.map(\.count).max() ?? 1
-        // Adaptive vertical cascade so rank + suit corner indices stay clear on iPhone and iPad.
         let cardStepY: CGFloat = {
-            if isWide {
+            switch profile {
+            case .padLandscape:
+                if maxPileLen > 10 { return 26 }
+                return maxPileLen > 7 ? 31 : 36
+            case .padPortrait:
                 return maxPileLen > 7 ? 26 : 33
+            case .compactPortrait:
+                if maxPileLen > 8 { return 21 }
+                if maxPileLen > 6 { return 24 }
+                return 28
             }
-            if maxPileLen > 8 { return 21 }
-            if maxPileLen > 6 { return 24 }
-            return 29
         }()
 
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text("Work Columns")
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(HousePalette.textPrimary)
-                Spacer()
-                Text("Alternating colors · Descending")
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(HousePalette.textMuted)
-            }
-
-            ScrollView(.vertical, showsIndicators: false) {
-                HStack(alignment: .top, spacing: isWide ? 16 : 8) {
-                    ForEach(0..<4, id: \.self) { col in
-                        let pile = board.workPiles.indices.contains(col) ? board.workPiles[col] : []
-                        let isDest = legalDestCols.contains(col)
-                        workColumnView(
-                            col: col,
-                            pile: pile,
-                            isLegalDestination: isDest,
-                            cardSize: cardSize,
-                            cardStepY: cardStepY,
-                            isWide: isWide
-                        )
-                        .frame(maxWidth: .infinity)
-                    }
+        return ScrollView(.vertical, showsIndicators: false) {
+            HStack(alignment: .top, spacing: profile.isLandscape ? 20 : (profile.isCompact ? 6 : 16)) {
+                ForEach(0..<4, id: \.self) { col in
+                    let pile = board.workPiles.indices.contains(col) ? board.workPiles[col] : []
+                    let isDest = legalDestCols.contains(col)
+                    workColumnView(
+                        col: col,
+                        pile: pile,
+                        isLegalDestination: isDest,
+                        cardSize: cardSize,
+                        cardStepY: cardStepY,
+                        profile: profile
+                    )
+                    .frame(maxWidth: .infinity)
                 }
-                .padding(.top, 4)
-                .padding(.bottom, 10)
             }
+            .padding(.top, 4)
+            .padding(.bottom, 16)
         }
         .frame(maxHeight: .infinity)
     }
@@ -842,103 +1104,130 @@ struct NertsGameView: View {
         isLegalDestination: Bool,
         cardSize: PlayingCardView.CardSize,
         cardStepY: CGFloat,
-        isWide: Bool
+        profile: TableLayoutProfile
     ) -> some View {
-        let estCardH: CGFloat = (cardSize == .preview ? 96 : 92) * (prefs.indexSize == .extraLarge ? 1.09 : 1.03)
+        let baseCardW: CGFloat = {
+            let factor: CGFloat = {
+                switch prefs.indexSize {
+                case .standard: return 1.0
+                case .large: return 1.06
+                case .extraLarge: return 1.12
+                }
+            }()
+            return cardSize.baseWidth * factor
+        }()
+        let estCardH = baseCardW * 1.40
         let stackHeight: CGFloat = pile.isEmpty
             ? estCardH
             : estCardH + CGFloat(max(0, pile.count - 1)) * cardStepY
 
-        return VStack(spacing: 5) {
-            ZStack(alignment: .top) {
-                if pile.isEmpty {
-                    Button {
-                        handleWorkCardTap(col: col, cardIndex: nil, pile: pile)
-                    } label: {
-                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .fill(
-                                isLegalDestination
-                                    ? HousePalette.brass.opacity(0.18)
-                                    : HousePalette.well.opacity(0.48)
-                            )
-                            .frame(maxWidth: isWide ? 96 : 74)
-                            .frame(height: estCardH)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                    .strokeBorder(
-                                        isLegalDestination ? HousePalette.brass : HousePalette.hairline,
-                                        style: StrokeStyle(lineWidth: isLegalDestination ? 2.2 : 1, dash: isLegalDestination ? [] : [5, 5])
-                                    )
-                            )
-                            .overlay(
-                                Text(isLegalDestination ? "Place Here" : "Open")
-                                    .font(.caption2.weight(.bold))
-                                    .foregroundStyle(isLegalDestination ? HousePalette.brass : HousePalette.textMuted)
-                            )
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(!isLegalDestination)
-                } else {
-                    ZStack(alignment: .top) {
-                        ForEach(Array(pile.enumerated()), id: \.element.id) { idx, card in
-                            let isCardInSelectedRun = isCardSelectedInWork(col: col, cardIndex: idx, pileCount: pile.count)
-                            Button {
-                                handleWorkCardTap(col: col, cardIndex: idx, pile: pile)
-                            } label: {
-                                PlayingCardView(
-                                    card: card.toPitchCard(),
-                                    prefs: prefs,
-                                    size: cardSize,
-                                    isWinnerHighlighted: isCardInSelectedRun
-                                )
-                            }
-                            .buttonStyle(.plain)
-                            .offset(y: CGFloat(idx) * cardStepY + (isCardInSelectedRun ? -3 : 0))
-                            .zIndex(Double(idx))
-                            .accessibilityLabel("\(card.accessibleName) in column \(col + 1)")
-                        }
-                    }
-                    .frame(height: stackHeight, alignment: .top)
-                    .padding(3)
-                    .background(
-                        RoundedRectangle(cornerRadius: 11, style: .continuous)
-                            .fill(isLegalDestination ? HousePalette.brassSoft.opacity(0.65) : Color.clear)
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 11, style: .continuous)
-                            .strokeBorder(
-                                isLegalDestination ? HousePalette.brass : Color.clear,
-                                lineWidth: isLegalDestination ? 2.4 : 0
-                            )
-                    )
-                    .shadow(
-                        color: isLegalDestination ? HousePalette.brass.opacity(0.35) : .clear,
-                        radius: isLegalDestination ? 8 : 0,
-                        x: 0,
-                        y: 0
-                    )
-                }
-            }
-
-            if isLegalDestination && !pile.isEmpty {
+        return ZStack(alignment: .top) {
+            if pile.isEmpty {
                 Button {
-                    handleWorkCardTap(col: col, cardIndex: pile.count - 1, pile: pile)
+                    handleWorkCardTap(col: col, cardIndex: nil, pile: pile)
                 } label: {
-                    Text("Move Here")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(HousePalette.brassInk)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(HousePalette.brass, in: Capsule())
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(
+                            isLegalDestination
+                                ? HousePalette.brass.opacity(0.18)
+                                : HousePalette.well.opacity(0.44)
+                        )
+                        .frame(width: baseCardW, height: estCardH)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(
+                                    isLegalDestination ? HousePalette.brass : HousePalette.hairline,
+                                    style: StrokeStyle(
+                                        lineWidth: isLegalDestination ? 2.2 : 1,
+                                        dash: isLegalDestination ? [] : [5, 5]
+                                    )
+                                )
+                        )
+                        .overlay {
+                            if isLegalDestination {
+                                dropPlusHalo(size: profile.isCompact ? 24 : 28)
+                            }
+                        }
+                        .shadow(
+                            color: isLegalDestination ? HousePalette.brass.opacity(0.38) : .clear,
+                            radius: isLegalDestination ? 9 : 0
+                        )
                 }
                 .buttonStyle(.plain)
+                .disabled(!isLegalDestination)
+                .accessibilityLabel(isLegalDestination ? "Move to empty column \(col + 1)" : "Empty column \(col + 1)")
+            } else {
+                ZStack(alignment: .top) {
+                    ForEach(Array(pile.enumerated()), id: \.element.id) { idx, card in
+                        let isCardInSelectedRun = isCardSelectedInWork(col: col, cardIndex: idx, pileCount: pile.count)
+                        Button {
+                            handleWorkCardTap(col: col, cardIndex: idx, pile: pile)
+                        } label: {
+                            PlayingCardView(
+                                card: card.toPitchCard(),
+                                prefs: prefs,
+                                size: cardSize,
+                                isWinnerHighlighted: isCardInSelectedRun
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        .offset(y: CGFloat(idx) * cardStepY + (isCardInSelectedRun ? -3 : 0))
+                        .zIndex(Double(idx))
+                        .accessibilityLabel("\(card.accessibleName) in column \(col + 1)")
+                    }
+                }
+                .frame(height: stackHeight, alignment: .top)
+                .padding(3)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(isLegalDestination ? HousePalette.brassSoft.opacity(0.55) : Color.clear)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(
+                            isLegalDestination ? HousePalette.brass : Color.clear,
+                            lineWidth: isLegalDestination ? 2.2 : 0
+                        )
+                )
+                .overlay(alignment: .bottom) {
+                    if isLegalDestination {
+                        Button {
+                            handleWorkCardTap(col: col, cardIndex: pile.count - 1, pile: pile)
+                        } label: {
+                            dropPlusHalo(size: profile.isCompact ? 22 : 26)
+                        }
+                        .buttonStyle(.plain)
+                        .offset(y: 11)
+                        .accessibilityLabel("Move selected card to column \(col + 1)")
+                    }
+                }
+                .shadow(
+                    color: isLegalDestination ? HousePalette.brass.opacity(0.36) : .clear,
+                    radius: isLegalDestination ? 8 : 0
+                )
             }
+        }
+    }
+
+    private func dropPlusHalo(size: CGFloat) -> some View {
+        ZStack {
+            Circle()
+                .fill(HousePalette.brass.opacity(0.24))
+                .frame(width: size + 8, height: size + 8)
+            Circle()
+                .fill(HousePalette.brass)
+                .frame(width: size, height: size)
+                .overlay(Circle().strokeBorder(Color.white.opacity(0.40), lineWidth: 1))
+                .shadow(color: HousePalette.brass.opacity(0.45), radius: 5, y: 1)
+            Image(systemName: "plus")
+                .font(.system(size: size * 0.48, weight: .black))
+                .foregroundStyle(HousePalette.brassInk)
         }
     }
 
     // MARK: - Round Summary Stage
 
-    private func roundSummaryStage(isWide: Bool) -> some View {
+    private func roundSummaryStage(profile: TableLayoutProfile) -> some View {
         let summary = state.lastRoundSummary
         let rows = (summary?.seatScores ?? []).sorted { a, b in
             if a.cumulativeScore != b.cumulativeScore {
@@ -962,20 +1251,20 @@ struct NertsGameView: View {
                             ? "Match Won by \(state.winners.joined(separator: ", "))"
                             : "Round \(summary?.round ?? state.round) Complete"
                     )
-                    .font(.system(size: isWide ? 30 : 24, weight: .bold, design: .serif))
+                    .font(.system(size: profile.isWide ? 30 : 24, weight: .bold, design: .serif))
                     .foregroundStyle(HousePalette.textPrimary)
                     .multilineTextAlignment(.center)
 
                     if let caller = summary?.callerSeat {
-                        Text("\(caller) called NERTS! · Center cards +1, leftover Nerts −2")
-                            .font(.subheadline)
-                            .foregroundStyle(HousePalette.textSecondary)
+                        Text("\(caller) called NERTS!")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(HousePalette.brass)
                             .multilineTextAlignment(.center)
                     }
                 }
                 .padding(.top, 12)
 
-                // Scoring Ledger
+                // Clean Scoring Ledger (zero cpu icons)
                 VStack(spacing: 0) {
                     HStack(spacing: 6) {
                         Text("Player")
@@ -997,7 +1286,6 @@ struct NertsGameView: View {
 
                     ForEach(Array(rows.enumerated()), id: \.element.seatID) { idx, row in
                         let isSelf = row.seatID == seatID
-                        let isBot = isSolo && !isSelf
                         let nertsPenalty = -2 * row.remainingNerts
 
                         HStack(spacing: 6) {
@@ -1006,11 +1294,6 @@ struct NertsGameView: View {
                                     Image(systemName: "crown.fill")
                                         .font(.caption2)
                                         .foregroundStyle(HousePalette.brass)
-                                }
-                                if isBot {
-                                    Image(systemName: "cpu")
-                                        .font(.caption2)
-                                        .foregroundStyle(HousePalette.textMuted)
                                 }
                                 Text(displayName(for: row.seatID))
                                     .font(.subheadline.weight(isSelf ? .bold : .semibold))
@@ -1065,7 +1348,7 @@ struct NertsGameView: View {
                         .strokeBorder(HousePalette.hairlineStrong, lineWidth: 1)
                 )
 
-                Text("Playing to \(state.rules.targetScore) points")
+                Text("Target: \(state.rules.targetScore) pts")
                     .font(.caption.weight(.medium))
                     .foregroundStyle(HousePalette.textMuted)
                     .monospacedDigit()
@@ -1085,9 +1368,9 @@ struct NertsGameView: View {
                     .padding(.top, 4)
                 }
             }
-            .padding(.horizontal, isWide ? 36 : 16)
+            .padding(.horizontal, profile.isWide ? 36 : 16)
             .padding(.bottom, 24)
-            .frame(maxWidth: 580)
+            .frame(maxWidth: profile.isLandscape ? 640 : 580)
             .frame(maxWidth: .infinity)
         }
     }
@@ -1196,7 +1479,6 @@ struct NertsGameView: View {
         let targetSelection = NertsSelection.work(col: col, count: finalCount)
 
         if selection == targetSelection {
-            // Second tap on top work card with a single legal center play sends it right up!
             if finalCount == 1 {
                 let plays = legalFoundationPlays(for: targetSelection)
                 if plays.count == 1 {
@@ -1301,7 +1583,7 @@ struct NertsGameView: View {
 
     private func stuckButtonLabel(board: NertsPlayerBoardWire, stuckCount: Int) -> String {
         if board.stuckVoted {
-            return "Voted Stuck (\(stuckCount)/\(state.players.count))"
+            return "Stuck (\(stuckCount)/\(state.players.count))"
         }
         if stuckCount > 0 {
             return "Stuck? (\(stuckCount)/\(state.players.count))"
