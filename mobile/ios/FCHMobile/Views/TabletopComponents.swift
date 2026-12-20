@@ -3,8 +3,8 @@ import FCHMobileCore
 
 // MARK: - Responsive Tabletop Viewport Profile
 
-/// Aspect-aware layout profile so every game adapts naturally across
-/// iPhone Portrait (393x852), iPad Portrait (834x1194), and iPad Landscape (1194x834).
+/// Aspect-aware layout profile across iPhone Portrait (393x852),
+/// iPad Portrait (834x1194), and iPad Landscape (1194x834).
 enum TableLayoutProfile: Equatable, Sendable {
     case compactPortrait
     case padPortrait
@@ -25,7 +25,6 @@ enum TableLayoutProfile: Equatable, Sendable {
 
 // MARK: - Unified Video & Room Presence Context
 
-/// Carries whether seats around the table are live family video windows or calm camera-off solo stand-ins.
 struct TablePresenceContext: Equatable, Sendable {
     let isSolo: Bool
     let onlineSeatIDs: Set<String>
@@ -82,33 +81,36 @@ struct TablePresenceContext: Equatable, Sendable {
         }
         return .liveAudioOnly(speaking: isActiveTurn)
     }
+
+    func selfVideoState(isActiveTurn: Bool = false) -> SeatVideoState {
+        if isSolo { return .soloStandIn }
+        if inExternalCall { return .liveExternalCall }
+        if videoEnabled { return .liveCamera(speaking: isActiveTurn) }
+        return .liveAudioOnly(speaking: isActiveTurn)
+    }
 }
 
 enum SeatVideoState: Equatable, Sendable {
-    /// Quiet camera-off seat frame showing where live family video sits when playing together.
     case soloStandIn
-    /// Active small family video window on a live family table.
     case liveCamera(speaking: Bool)
-    /// Audio-only live seat on a family table.
     case liveAudioOnly(speaking: Bool)
-    /// Live seat joined while keeping FaceTime / phone audio open.
     case liveExternalCall
-    /// Temporarily reconnecting or away from the table.
     case liveOffline
 }
 
-// MARK: - Felt-Side Table Callout Token
+// MARK: - Felt-Side Table Callout Token (ZERO Amber Overload)
 
 enum SeatCalloutStyle: Equatable, Sendable {
-    /// Physical felt token reserved strictly for active bid / bidder / high contract (`Bid 5`, `Bidder`, `1♣`).
+    /// Warm linen parchment chip for past bids, contracts, and roles (`Bid 5`, `Bidder`, `1♣`).
+    /// Never uses amber so `#F4B942` stays strictly exclusive to the ONE active Turn Beacon.
     case brass
-    /// Quiet linked partnership tag (never looks like a CTA button).
+    /// Quiet linked partnership tag (emerald text, zero button chrome).
     case partner
-    /// Borderless tabletop status label (`Pass`, `Go`, `Stuck`) — never looks clickable.
+    /// Borderless tabletop status text (`Pass`, `Go`, `Stuck`).
     case subtle
     /// Urgent race alert (`2 left!` in Nerts).
     case alert
-    /// Calm flat brass status text (zero button outline, zero overloaded dots).
+    /// Calm parchment tabletop cue (`Lead`, `Dummy`).
     case cue
 }
 
@@ -130,69 +132,92 @@ enum SeatCalloutPlacement: Equatable, Sendable {
     case above
 }
 
-// MARK: - Tactile Parlor Table Surface Rim
+/// Direction the Turn Beacon's subtle felt light spill points (inward toward the center of the table).
+enum BeaconLightDirection: Equatable, Sendable {
+    case down
+    case up
+    case trailing
+    case leading
+}
 
-/// Recessed card-table felt surface with a subtle walnut rail and brass stitch line
-/// so every viewport reads naturally as a real parlor table.
+// MARK: - Full-Bleed Table Ground (Zero Box-Inside-A-Box!)
+
+/// Legacy symbol retained as a clean transparent pass-through so the entire viewport remains
+/// one continuous full-bleed parlor baize surface with zero floating box-inside-a-box walls.
 struct TableFeltRim: View {
-    var cornerRadius: CGFloat = 44
+    var cornerRadius: CGFloat = 0
 
     var body: some View {
-        GeometryReader { geo in
-            let r = min(cornerRadius, min(geo.size.width, geo.size.height) * 0.24)
-            ZStack {
-                RoundedRectangle(cornerRadius: r, style: .continuous)
-                    .fill(
-                        RadialGradient(
-                            colors: [
-                                HousePalette.baizeGlow.opacity(0.42),
-                                HousePalette.baizeCenter.opacity(0.28),
-                                HousePalette.well.opacity(0.56),
-                            ],
-                            center: .center,
-                            startRadius: 24,
-                            endRadius: max(geo.size.width, geo.size.height) * 0.60
-                        )
-                    )
-                    .overlay(
-                        RoundedRectangle(cornerRadius: r, style: .continuous)
-                            .strokeBorder(
-                                LinearGradient(
-                                    colors: [
-                                        HousePalette.brass.opacity(0.26),
-                                        HousePalette.well.opacity(0.92),
-                                        HousePalette.brass.opacity(0.16),
-                                    ],
-                                    startPoint: .top,
-                                    endPoint: .bottom
-                                ),
-                                lineWidth: 2
-                            )
-                    )
-
-                RoundedRectangle(cornerRadius: max(12, r - 8), style: .continuous)
-                    .strokeBorder(HousePalette.brass.opacity(0.24), lineWidth: 1)
-                    .padding(8)
-            }
-        }
-        .allowsHitTesting(false)
+        Color.clear.allowsHitTesting(false)
     }
 }
 
-// MARK: - Unified Small-Video Table Seat Pod
+// MARK: - Quiet Floating Score Pill (Zero Gold Border!)
 
-/// Deliberately small, high-craft 4:3 family video seat anchored around the card table.
-/// Keeps cards as the shared center of attention while matching familiar video-meeting
-/// conventions (real WebRTC video when live, clean non-overlapping camera-off state in solo).
+struct TableScorePill: View {
+    let text: String
+    var compact: Bool = false
+    var action: (() -> Void)? = nil
+
+    var body: some View {
+        Group {
+            if let action {
+                Button {
+                    HouseHaptics.light()
+                    action()
+                } label: {
+                    pillBody
+                }
+                .buttonStyle(.plain)
+            } else {
+                pillBody
+            }
+        }
+    }
+
+    private var pillBody: some View {
+        HStack(spacing: 5.5) {
+            Text(text)
+                .font(.system(size: compact ? 11.5 : 13, weight: .semibold).monospacedDigit())
+                .foregroundStyle(HousePalette.textPrimary)
+                .lineLimit(1)
+            if action != nil {
+                Image(systemName: "list.bullet.rectangle")
+                    .font(.system(size: compact ? 10 : 11.5, weight: .semibold))
+                    .foregroundStyle(HousePalette.textSecondary)
+            }
+        }
+        .padding(.horizontal, compact ? 10 : 12)
+        .frame(height: compact ? 30 : 34)
+        .background(HousePalette.chromeBg, in: Capsule(style: .circular))
+        .overlay(
+            Capsule(style: .circular)
+                .strokeBorder(HousePalette.chromeHairline, lineWidth: 1)
+        )
+    }
+}
+
+// MARK: - Unified Symmetric 4:3 Table Seat Chair (Opponents AND You!)
+
+/// Every seat at the Sunday card table — Grandpa, May, Frank, Jo, AND YOU — wears the
+/// exact same compact 4:3 video chair (`92×69pt` iPad/Desktop, `64×48pt` iPhone/Mobile)
+/// and receives the EXACT SAME exclusive `#F4B942` Turn Beacon when the table is waiting on them.
 struct TableSeatPod: View {
     let name: String
     let videoState: SeatVideoState
     var seatID: String? = nil
+    var isSelf: Bool = false
     var stat: String? = nil
+    var cardCount: Int? = nil
     var isActiveTurn: Bool = false
     var turnLabel: String = "TURN"
+    var beaconDirection: BeaconLightDirection = .down
     var isDealer: Bool = false
+    /// Optional quiet peg/player color dot beside the name (NEVER a competing border ring!).
     var accentRing: Color? = nil
+    /// Optional Nerts countdown badge + deck swatch.
+    var nertsCount: Int? = nil
+    var deckSwatch: Color? = nil
     var callout: SeatCallout? = nil
     var calloutPlacement: SeatCalloutPlacement = .below
     var compact: Bool = false
@@ -205,13 +230,13 @@ struct TableSeatPod: View {
     }
 
     private var videoWidth: CGFloat {
-        if compact { return horizontalCompact ? 50 : 56 }
-        return 82
+        if compact { return horizontalCompact ? 56 : 64 }
+        return 92
     }
 
     private var videoHeight: CGFloat {
-        if compact { return horizontalCompact ? 38 : 42 }
-        return 60
+        if compact { return horizontalCompact ? 42 : 48 }
+        return 69
     }
 
     private var monogram: String {
@@ -221,69 +246,76 @@ struct TableSeatPod: View {
     }
 
     private var warmAvatarTint: Color {
+        if isSelf {
+            return Color(red: 46.0 / 255.0, green: 88.0 / 255.0, blue: 72.0 / 255.0)
+        }
         let hash = abs(name.unicodeScalars.reduce(17) { ($0 &* 31) &+ Int($1.value) })
         let tones: [Color] = [
-            Color(red: 52.0 / 255.0, green: 92.0 / 255.0, blue: 80.0 / 255.0),
-            Color(red: 76.0 / 255.0, green: 82.0 / 255.0, blue: 62.0 / 255.0),
-            Color(red: 54.0 / 255.0, green: 80.0 / 255.0, blue: 94.0 / 255.0),
-            Color(red: 86.0 / 255.0, green: 70.0 / 255.0, blue: 64.0 / 255.0),
+            Color(red: 48.0 / 255.0, green: 86.0 / 255.0, blue: 72.0 / 255.0),
+            Color(red: 72.0 / 255.0, green: 78.0 / 255.0, blue: 58.0 / 255.0),
+            Color(red: 50.0 / 255.0, green: 74.0 / 255.0, blue: 88.0 / 255.0),
+            Color(red: 82.0 / 255.0, green: 66.0 / 255.0, blue: 60.0 / 255.0),
         ]
         return tones[hash % tones.count]
     }
 
+    /// Strict border exclusivity: ONLY `isActiveTurn` receives `#F4B942`.
     private var frameBorderColor: Color {
-        if isActiveTurn { return HousePalette.brass }
-        if let accentRing { return accentRing }
+        if isActiveTurn { return HousePalette.beaconAmber }
         switch videoState {
-        case .liveCamera(let speaking) where speaking:
-            return HousePalette.liveEmerald
-        case .liveAudioOnly(let speaking) where speaking:
-            return HousePalette.liveEmerald
+        case .liveCamera(let speaking) where speaking,
+             .liveAudioOnly(let speaking) where speaking:
+            return HousePalette.liveEmerald.opacity(0.85)
         case .liveCamera:
             return HousePalette.hairlineStrong
         case .soloStandIn:
-            return HousePalette.hairlineStrong.opacity(0.72)
+            return HousePalette.chromeHairline
         default:
-            return HousePalette.hairlineStrong.opacity(0.65)
+            return HousePalette.hairline
         }
     }
 
     private var frameBorderWidth: CGFloat {
-        if isActiveTurn { return 2.4 }
-        if accentRing != nil { return 1.6 }
-        return 1.0
+        isActiveTurn ? 2.5 : 1.0
     }
 
     var body: some View {
-        Group {
-            switch calloutPlacement {
-            case .below:
-                VStack(spacing: compact ? 3 : 5) {
-                    seatIdentityColumn
-                    if let callout {
-                        SeatCalloutChip(callout: callout, compact: compact)
+        ZStack {
+            // Subtle directional inward felt light spill when this chair holds the Turn Beacon
+            if isActiveTurn {
+                beaconFeltSpill
+            }
+
+            Group {
+                switch calloutPlacement {
+                case .below:
+                    VStack(spacing: compact ? 3 : 4) {
+                        seatIdentityColumn
+                        if let callout {
+                            SeatCalloutChip(callout: callout, compact: compact)
+                        }
                     }
-                }
-            case .above:
-                VStack(spacing: compact ? 3 : 5) {
-                    if let callout {
-                        SeatCalloutChip(callout: callout, compact: compact)
+                case .above:
+                    VStack(spacing: isActiveTurn ? (compact ? 11 : 14) : (compact ? 3 : 4)) {
+                        if let callout {
+                            SeatCalloutChip(callout: callout, compact: compact)
+                        }
+                        seatIdentityColumn
                     }
-                    seatIdentityColumn
-                }
-            case .trailing:
-                HStack(alignment: .center, spacing: compact ? 6 : 10) {
-                    seatIdentityColumn
-                    if let callout {
-                        SeatCalloutChip(callout: callout, compact: compact)
+                case .trailing:
+                    HStack(alignment: .center, spacing: compact ? 6 : 9) {
+                        seatIdentityColumn
+                        if let callout {
+                            SeatCalloutChip(callout: callout, compact: compact)
+                        }
                     }
-                }
-            case .leading:
-                HStack(alignment: .center, spacing: compact ? 6 : 10) {
-                    if let callout {
-                        SeatCalloutChip(callout: callout, compact: compact)
+                case .leading:
+                    HStack(alignment: .center, spacing: compact ? 6 : 9) {
+                        if let callout {
+                            SeatCalloutChip(callout: callout, compact: compact)
+                        }
+                        seatIdentityColumn
                     }
-                    seatIdentityColumn
                 }
             }
         }
@@ -291,39 +323,99 @@ struct TableSeatPod: View {
         .accessibilityLabel(accessibilitySummary)
     }
 
+    private var beaconFeltSpill: some View {
+        let offsetX: CGFloat = {
+            switch beaconDirection {
+            case .trailing: return compact ? 18 : 28
+            case .leading: return compact ? -18 : -28
+            default: return 0
+            }
+        }()
+        let offsetY: CGFloat = {
+            switch beaconDirection {
+            case .down: return compact ? 18 : 26
+            case .up: return compact ? -18 : -26
+            default: return 0
+            }
+        }()
+        return Ellipse()
+            .fill(
+                RadialGradient(
+                    colors: [HousePalette.beaconAmber.opacity(0.18), .clear],
+                    center: .center,
+                    startRadius: 6,
+                    endRadius: compact ? 48 : 70
+                )
+            )
+            .frame(width: compact ? 96 : 140, height: compact ? 66 : 92)
+            .offset(x: offsetX, y: offsetY)
+            .allowsHitTesting(false)
+    }
+
+    private var statLineText: String? {
+        var parts: [String] = []
+        if let stat, !stat.isEmpty { parts.append(stat) }
+        if let cardCount, cardCount > 0, !isSelf, nertsCount == nil {
+            parts.append("\(cardCount) cards")
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
     private var seatIdentityColumn: some View {
-        VStack(spacing: compact ? 2.5 : 4) {
-            smallVideoWindow
-                .overlay(alignment: .top) {
-                    if isActiveTurn {
-                        TurnBeaconPill(label: turnLabel, compact: compact)
-                            .offset(y: compact ? -8 : -9)
-                    }
+        VStack(spacing: compact ? 3 : 4.5) {
+            ZStack {
+                smallVideoWindow
+            }
+            .overlay(alignment: .top) {
+                if isActiveTurn {
+                    TurnBeaconPill(label: turnLabel, compact: compact)
+                        .offset(y: compact ? -10 : -11)
                 }
-                .overlay(alignment: .bottomLeading) {
+            }
+            .overlay(alignment: .topTrailing) {
+                if let nertsCount {
+                    NertsCountdownBadge(count: nertsCount, compact: compact)
+                        .offset(x: 9, y: -8)
+                }
+            }
+
+            VStack(spacing: 1.5) {
+                HStack(spacing: 4.5) {
                     if isDealer {
-                        DealerPuckView(size: compact ? 16 : 20)
-                            .offset(x: -6, y: 5)
+                        DealerPuckView(size: compact ? 15 : 18)
                     }
+                    if let accentRing {
+                        Circle()
+                            .fill(accentRing)
+                            .frame(width: compact ? 6.5 : 7.5, height: compact ? 6.5 : 7.5)
+                            .overlay(Circle().strokeBorder(Color.white.opacity(0.45), lineWidth: 0.7))
+                    }
+                    if let deckSwatch {
+                        RoundedRectangle(cornerRadius: 2, style: .continuous)
+                            .fill(deckSwatch)
+                            .frame(width: compact ? 7 : 8.5, height: compact ? 9.5 : 11.5)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                                    .strokeBorder(HousePalette.cardIvory.opacity(0.6), lineWidth: 0.7)
+                            )
+                    }
+                    Text(name)
+                        .font(.system(size: compact ? 12 : 14, weight: .bold))
+                        .foregroundStyle(isActiveTurn ? HousePalette.beaconAmber : HousePalette.textPrimary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.84)
                 }
 
-            VStack(spacing: 1) {
-                Text(name)
-                    .font(.system(size: compact ? 11.5 : 13.5, weight: .bold))
-                    .foregroundStyle(isActiveTurn ? HousePalette.brass : HousePalette.textPrimary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.84)
-
-                if let stat, !stat.isEmpty {
-                    Text(stat)
-                        .font(.system(size: compact ? 10 : 11.5, weight: .medium).monospacedDigit())
+                if let line = statLineText {
+                    Text(line)
+                        .font(.system(size: compact ? 10.5 : 12, weight: .medium).monospacedDigit())
                         .foregroundStyle(HousePalette.textSecondary)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.85)
+                        .minimumScaleFactor(0.84)
                 }
             }
         }
-        .frame(minWidth: compact ? 58 : 84)
+        .frame(minWidth: compact ? 66 : 96)
     }
 
     @ViewBuilder
@@ -333,8 +425,12 @@ struct TableSeatPod: View {
 
         ZStack {
             #if canImport(WebRTC) && canImport(UIKit)
-            if case .liveCamera = videoState,
-               let liveTrack = videoManager?.remoteVideoTrack(for: resolvedSeatID)
+            if isSelf, case .liveCamera = videoState,
+               let selfTrack = videoManager?.selfVideoTrack
+            {
+                LiveVideoTrackView(track: selfTrack, mirror: true)
+            } else if !isSelf, case .liveCamera = videoState,
+                      let liveTrack = videoManager?.remoteVideoTrack(for: resolvedSeatID)
             {
                 LiveVideoTrackView(track: liveTrack, mirror: false)
             } else {
@@ -344,8 +440,7 @@ struct TableSeatPod: View {
             fallbackSeatCanvas(radius: radius)
             #endif
 
-            // Dedicated non-overlapping corner status badge (tucked cleanly in bottom-right,
-            // never colliding with the centered initial or monogram).
+            // Dedicated non-overlapping corner status glyph
             VStack {
                 Spacer(minLength: 0)
                 HStack {
@@ -367,9 +462,9 @@ struct TableSeatPod: View {
                 )
         )
         .shadow(
-            color: isActiveTurn ? HousePalette.brass.opacity(0.38) : Color.black.opacity(0.32),
-            radius: isActiveTurn ? 9 : 4,
-            y: 2
+            color: isActiveTurn ? HousePalette.beaconAmber.opacity(0.46) : Color.black.opacity(0.32),
+            radius: isActiveTurn ? 14 : 5,
+            y: isActiveTurn ? 1 : 2
         )
     }
 
@@ -377,34 +472,31 @@ struct TableSeatPod: View {
     private func fallbackSeatCanvas(radius: CGFloat) -> some View {
         switch videoState {
         case .soloStandIn:
-            // Familiar recessed camera-off frame: quiet centered initial shifted subtly up-left
-            // with generous separation from the corner camera-off indicator.
             RoundedRectangle(cornerRadius: radius, style: .continuous)
                 .fill(
                     LinearGradient(
                         colors: [
-                            Color(red: 11.0 / 255.0, green: 30.0 / 255.0, blue: 24.0 / 255.0),
-                            Color(red: 6.0 / 255.0, green: 19.0 / 255.0, blue: 15.0 / 255.0),
+                            Color(red: 13.0 / 255.0, green: 36.0 / 255.0, blue: 27.0 / 255.0),
+                            Color(red: 7.0 / 255.0, green: 21.0 / 255.0, blue: 16.0 / 255.0),
                         ],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     )
                 )
             Circle()
-                .fill(HousePalette.raised.opacity(0.42))
-                .frame(width: videoHeight * 0.54, height: videoHeight * 0.54)
-                .offset(x: compact ? -5 : -6, y: compact ? -2 : -2)
+                .fill(warmAvatarTint.opacity(isSelf ? 0.56 : 0.42))
+                .frame(width: videoHeight * 0.56, height: videoHeight * 0.56)
+                .offset(x: compact ? -4 : -6, y: -2)
             Text(monogram)
-                .font(.system(size: compact ? 13 : 18, weight: .bold, design: .serif))
-                .foregroundStyle(HousePalette.textSecondary.opacity(0.88))
-                .offset(x: compact ? -5 : -6, y: compact ? -2 : -2)
+                .font(.system(size: compact ? 14 : 20, weight: .bold, design: .serif))
+                .foregroundStyle(isSelf ? HousePalette.textPrimary : HousePalette.textSecondary.opacity(0.92))
+                .offset(x: compact ? -4 : -6, y: -2)
 
         case .liveCamera:
-            // Shown while WebRTC peer video is negotiating or camera frame is warming up
             RoundedRectangle(cornerRadius: radius, style: .continuous)
                 .fill(
                     LinearGradient(
-                        colors: [warmAvatarTint.opacity(0.92), warmAvatarTint.opacity(0.60)],
+                        colors: [warmAvatarTint.opacity(0.92), warmAvatarTint.opacity(0.62)],
                         startPoint: .topLeading,
                         endPoint: .bottomTrailing
                     )
@@ -424,7 +516,7 @@ struct TableSeatPod: View {
                 .frame(width: videoHeight * 0.54, height: videoHeight * 0.54)
                 .offset(x: compact ? -4 : -5, y: -1)
             Text(monogram)
-                .font(.system(size: compact ? 13 : 18, weight: .bold, design: .serif))
+                .font(.system(size: compact ? 14 : 19, weight: .bold, design: .serif))
                 .foregroundStyle(HousePalette.textPrimary.opacity(0.92))
                 .offset(x: compact ? -4 : -5, y: -1)
 
@@ -432,7 +524,7 @@ struct TableSeatPod: View {
             RoundedRectangle(cornerRadius: radius, style: .continuous)
                 .fill(HousePalette.well.opacity(0.88))
             Text(monogram)
-                .font(.system(size: compact ? 13 : 18, weight: .bold, design: .serif))
+                .font(.system(size: compact ? 13 : 19, weight: .bold, design: .serif))
                 .foregroundStyle(HousePalette.textSecondary)
                 .offset(x: compact ? -4 : -5, y: -1)
 
@@ -450,15 +542,15 @@ struct TableSeatPod: View {
         switch videoState {
         case .soloStandIn:
             Image(systemName: "video.slash.fill")
-                .font(.system(size: compact ? 8.5 : 10.5, weight: .semibold))
-                .foregroundStyle(HousePalette.textSecondary.opacity(0.78))
+                .font(.system(size: compact ? 8.5 : 10, weight: .semibold))
+                .foregroundStyle(HousePalette.textSecondary.opacity(0.76))
                 .padding(.horizontal, compact ? 3.5 : 4.5)
                 .padding(.vertical, compact ? 2 : 2.5)
-                .background(Color.black.opacity(0.56), in: RoundedRectangle(cornerRadius: 4.5, style: .continuous))
+                .background(Color.black.opacity(0.54), in: RoundedRectangle(cornerRadius: 4.5, style: .continuous))
 
         case .liveCamera(let speaking):
             Circle()
-                .fill(speaking ? HousePalette.brass : HousePalette.liveEmerald)
+                .fill(speaking ? HousePalette.liveEmerald : HousePalette.liveEmerald.opacity(0.75))
                 .frame(width: compact ? 6.5 : 7.5, height: compact ? 6.5 : 7.5)
                 .overlay(Circle().strokeBorder(Color.black.opacity(0.55), lineWidth: 1))
 
@@ -472,7 +564,7 @@ struct TableSeatPod: View {
         case .liveExternalCall:
             Image(systemName: "phone.fill")
                 .font(.system(size: compact ? 7.5 : 9, weight: .bold))
-                .foregroundStyle(HousePalette.brass)
+                .foregroundStyle(HousePalette.textPrimary)
                 .padding(compact ? 2.5 : 3.5)
                 .background(Color.black.opacity(0.55), in: Circle())
 
@@ -483,7 +575,9 @@ struct TableSeatPod: View {
 
     private var accessibilitySummary: String {
         var parts = [name]
+        if isActiveTurn { parts.append(turnLabel) }
         if isDealer { parts.append("Dealer") }
+        if let nertsCount { parts.append("\(nertsCount) Nerts left") }
         if let stat { parts.append(stat) }
         if let callout { parts.append(callout.text) }
         if videoState == .soloStandIn { parts.append("Camera off") }
@@ -491,7 +585,63 @@ struct TableSeatPod: View {
     }
 }
 
-// MARK: - Felt-Side Seat Callout & Physical Dealer Chip
+/// Tiny face-down card fan peeking on the rim of an opponent's chair (tells card count at a glance).
+struct MiniHandFanBadge: View {
+    let count: Int
+    var compact: Bool = false
+
+    var body: some View {
+        HStack(spacing: 2.5) {
+            ZStack {
+                ForEach(0..<min(3, max(1, count)), id: \.self) { idx in
+                    RoundedRectangle(cornerRadius: 2, style: .continuous)
+                        .fill(HousePalette.backBurgundy)
+                        .frame(width: compact ? 6.5 : 8, height: compact ? 9.5 : 11.5)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 2, style: .continuous)
+                                .strokeBorder(HousePalette.cardIvory.opacity(0.75), lineWidth: 0.6)
+                        )
+                        .rotationEffect(.degrees(Double(idx - 1) * 11))
+                        .offset(x: CGFloat(idx - 1) * 2.2)
+                }
+            }
+            .frame(width: compact ? 13 : 16, height: compact ? 11 : 13)
+            Text("\(count)")
+                .font(.system(size: compact ? 9 : 10, weight: .bold).monospacedDigit())
+                .foregroundStyle(HousePalette.textPrimary)
+        }
+        .padding(.horizontal, compact ? 4.5 : 5.5)
+        .padding(.vertical, 2)
+        .background(HousePalette.well.opacity(0.86), in: Capsule(style: .circular))
+        .overlay(Capsule(style: .circular).strokeBorder(HousePalette.chromeHairline, lineWidth: 0.8))
+    }
+}
+
+/// Bold Nerts countdown badge (`13` → `1`) turning urgent crimson at ≤ 3 cards.
+struct NertsCountdownBadge: View {
+    let count: Int
+    var compact: Bool = false
+
+    var body: some View {
+        let urgent = count <= 3
+        Text("\(count)")
+            .font(.system(size: compact ? 10.5 : 12, weight: .black).monospacedDigit())
+            .foregroundStyle(urgent ? Color.white : HousePalette.parchmentInk)
+            .padding(.horizontal, compact ? 6 : 7.5)
+            .padding(.vertical, compact ? 2 : 2.5)
+            .background(
+                urgent ? HousePalette.alertCoral : HousePalette.parchmentChip,
+                in: Capsule(style: .circular)
+            )
+            .overlay(
+                Capsule(style: .circular)
+                    .strokeBorder(urgent ? Color.white.opacity(0.35) : HousePalette.dealerDiscBorder, lineWidth: 1)
+            )
+            .shadow(color: Color.black.opacity(0.35), radius: 3, y: 1)
+    }
+}
+
+// MARK: - Felt-Side Seat Callout & Ceramic Ivory Dealer Chip (ZERO Amber!)
 
 struct SeatCalloutChip: View {
     let callout: SeatCallout
@@ -500,23 +650,20 @@ struct SeatCalloutChip: View {
     var body: some View {
         switch callout.style {
         case .subtle:
-            // Pure flat tabletop text — zero capsule outline, never mistaken for a button.
             Text(callout.text)
-                .font(.system(size: compact ? 10.5 : 12, weight: .medium))
-                .foregroundStyle(HousePalette.textSecondary.opacity(0.86))
+                .font(.system(size: compact ? 11.5 : 12.5, weight: .semibold))
+                .foregroundStyle(HousePalette.textSecondary.opacity(0.92))
                 .lineLimit(1)
                 .fixedSize()
 
         case .cue:
-            // Calm flat brass turn/role text — zero dot overload, zero button box.
             Text(callout.text)
-                .font(.system(size: compact ? 11 : 12.5, weight: .semibold))
-                .foregroundStyle(HousePalette.brass)
+                .font(.system(size: compact ? 10.5 : 12, weight: .semibold))
+                .foregroundStyle(HousePalette.parchmentChip)
                 .lineLimit(1)
                 .fixedSize()
 
         case .partner:
-            // Quiet partnership link marker — unmistakable without looking clickable.
             HStack(spacing: 4) {
                 Image(systemName: "link")
                     .font(.system(size: compact ? 9 : 10, weight: .bold))
@@ -528,39 +675,38 @@ struct SeatCalloutChip: View {
             .fixedSize()
 
         case .brass:
-            // Warm linen-parchment felt token for non-turn facts (e.g. past "Bid 7" / "Bidder"),
-            // keeping solid luminous brass strictly reserved for the ONE active turn/bid beacon.
+            // Warm linen parchment felt token (`Bid 5`, `1♣`, `1♦`, `Bidder`) — ZERO amber border!
+            let isRedSuitCallout = callout.text.contains("♥") || callout.text.contains("♦")
             Text(callout.text)
-                .font(.system(size: compact ? 10 : 11.5, weight: .bold))
-                .foregroundStyle(HousePalette.cardInk)
+                .font(.system(size: compact ? 10.5 : 12, weight: .bold))
+                .foregroundStyle(isRedSuitCallout ? HousePalette.cardCrimson : HousePalette.parchmentInk)
                 .lineLimit(1)
                 .fixedSize()
-                .padding(.horizontal, compact ? 7 : 9)
-                .padding(.vertical, compact ? 2 : 3)
-                .background(HousePalette.cardIvory.opacity(0.94), in: Capsule())
+                .padding(.horizontal, compact ? 8 : 10)
+                .padding(.vertical, compact ? 2.5 : 3.5)
+                .background(HousePalette.parchmentChip, in: Capsule(style: .circular))
                 .overlay(
-                    Capsule()
-                        .strokeBorder(HousePalette.brass.opacity(0.60), lineWidth: 1)
+                    Capsule(style: .circular)
+                        .strokeBorder(HousePalette.dealerDiscBorder, lineWidth: 1)
                 )
                 .shadow(color: Color.black.opacity(0.28), radius: 3, y: 1)
 
         case .alert:
-            // Urgent race alert (e.g. Nerts low-cards or Moon).
             Text(callout.text)
                 .font(.system(size: compact ? 10.5 : 11.5, weight: .bold))
-                .foregroundStyle(HousePalette.brassInk)
+                .foregroundStyle(Color.white)
                 .lineLimit(1)
                 .fixedSize()
-                .padding(.horizontal, compact ? 7 : 9)
+                .padding(.horizontal, compact ? 8 : 10)
                 .padding(.vertical, compact ? 2.5 : 3.5)
-                .background(HousePalette.alertCoral, in: Capsule())
+                .background(HousePalette.alertCoral, in: Capsule(style: .circular))
                 .shadow(color: Color.black.opacity(0.28), radius: 3, y: 1)
         }
     }
 }
 
-/// The ONE dedicated, unoverloaded turn/bid beacon that travels across every chair
-/// (including your own bottom seat) so it is always unmistakable who the table is waiting on.
+/// The ONE dedicated, unoverloaded `#F4B942` Turn/Bid Beacon traveling across every chair
+/// (Grandpa, May, Frank, Jo, AND YOUR OWN Self-Chair).
 struct TurnBeaconPill: View {
     let label: String
     var compact: Bool = false
@@ -568,47 +714,153 @@ struct TurnBeaconPill: View {
     var body: some View {
         HStack(spacing: compact ? 3.5 : 4.5) {
             Circle()
-                .fill(HousePalette.brassInk)
+                .fill(HousePalette.beaconInk)
                 .frame(width: compact ? 4.5 : 5.5, height: compact ? 4.5 : 5.5)
             Text(label.uppercased())
                 .font(.system(size: compact ? 8.5 : 9.5, weight: .heavy))
-                .tracking(0.5)
-                .foregroundStyle(HousePalette.brassInk)
+                .tracking(0.55)
+                .foregroundStyle(HousePalette.beaconInk)
                 .lineLimit(1)
                 .fixedSize()
         }
-        .padding(.horizontal, compact ? 6.5 : 8)
-        .padding(.vertical, compact ? 2 : 2.5)
-        .background(HousePalette.brass, in: Capsule())
+        .padding(.horizontal, compact ? 7 : 9)
+        .padding(.vertical, compact ? 2 : 2.8)
+        .background(HousePalette.beaconAmber, in: Capsule(style: .circular))
         .shadow(color: Color.black.opacity(0.38), radius: 3, y: 1)
     }
 }
 
-/// Classic milled ivory-and-brass Dealer button puck.
+/// Ceramic ivory milled Dealer `D` disc — ZERO amber!
 struct DealerPuckView: View {
-    var size: CGFloat = 19
+    var size: CGFloat = 20
 
     var body: some View {
         ZStack {
             Circle()
-                .fill(HousePalette.cardIvory)
-                .shadow(color: Color.black.opacity(0.48), radius: 2.5, y: 1)
+                .fill(HousePalette.dealerDiscBg)
+                .shadow(color: Color.black.opacity(0.45), radius: 2.5, y: 1)
             Circle()
-                .strokeBorder(HousePalette.brass, lineWidth: 1.7)
+                .strokeBorder(HousePalette.dealerDiscBorder, lineWidth: 1.5)
             Circle()
-                .strokeBorder(HousePalette.cardInk.opacity(0.18), style: StrokeStyle(lineWidth: 0.7, dash: [2, 2]))
+                .strokeBorder(HousePalette.parchmentInk.opacity(0.16), style: StrokeStyle(lineWidth: 0.7, dash: [2, 2]))
                 .padding(2.6)
             Text("D")
                 .font(.system(size: size * 0.54, weight: .black, design: .serif))
-                .foregroundStyle(HousePalette.cardInk)
+                .foregroundStyle(HousePalette.parchmentInk)
         }
         .frame(width: size, height: size)
         .accessibilityLabel("Dealer")
     }
 }
 
-// MARK: - Quiet Self-Seat Rail (Anchored Directly to Your Hand)
+// MARK: - Bottom Parlor Hand + Symmetric 4:3 Self-Chair Composition
 
+/// Anchors YOUR identical 4:3 `TableSeatPod(isSelf: true)` right beside your central
+/// held card fan on iPad/Desktop (left of fan for right-handed, right of fan for left-handed),
+/// and on the `7:30` shoulder (`4:30` for left-handed) above your single-row fan on iPhone portrait.
+struct ParlorPlayerDock<FanContent: View, UtilityContent: View>: View {
+    let profile: TableLayoutProfile
+    let handedness: Handedness
+    let selfName: String
+    let selfVideoState: SeatVideoState
+    var selfSeatID: String? = nil
+    var selfStat: String? = nil
+    var isDealer: Bool = false
+    var isActiveTurn: Bool = false
+    var turnLabel: String = "YOUR TURN"
+    var selfCallout: SeatCallout? = nil
+    var accentRing: Color? = nil
+    var nertsCount: Int? = nil
+    var deckSwatch: Color? = nil
+    /// Optional view tucked right beside your Self-Chair (e.g. Cribbage Crib when You deal!).
+    var selfCompanion: AnyView? = nil
+    @ViewBuilder var utility: () -> UtilityContent
+    @ViewBuilder var fan: () -> FanContent
+
+    private var selfChairGroup: some View {
+        HStack(alignment: .bottom, spacing: profile.isCompact ? 8 : 12) {
+            if handedness == .left {
+                if let selfCompanion { selfCompanion }
+                selfChair
+            } else {
+                selfChair
+                if let selfCompanion { selfCompanion }
+            }
+        }
+    }
+
+    private var selfChair: some View {
+        TableSeatPod(
+            name: selfName,
+            videoState: selfVideoState,
+            seatID: selfSeatID,
+            isSelf: true,
+            stat: selfStat,
+            isActiveTurn: isActiveTurn,
+            turnLabel: turnLabel,
+            beaconDirection: .up,
+            isDealer: isDealer,
+            accentRing: accentRing,
+            nertsCount: nertsCount,
+            deckSwatch: deckSwatch,
+            callout: selfCallout,
+            calloutPlacement: profile.isCompact ? .trailing : .above,
+            compact: profile.isCompact
+        )
+    }
+
+    var body: some View {
+        if profile.isCompact {
+            VStack(spacing: 4) {
+                HStack(alignment: .bottom, spacing: 8) {
+                    if handedness == .left {
+                        utility()
+                        Spacer(minLength: 4)
+                        selfChairGroup
+                    } else {
+                        selfChairGroup
+                        Spacer(minLength: 4)
+                        utility()
+                    }
+                }
+                .padding(.horizontal, 12)
+
+                fan()
+            }
+        } else {
+            HStack(alignment: .bottom, spacing: profile.isLandscape ? 22 : 14) {
+                if handedness == .left {
+                    VStack(alignment: .leading, spacing: 8) {
+                        utility()
+                    }
+                    .frame(minWidth: 96, alignment: .leading)
+
+                    Spacer(minLength: 8)
+                    fan()
+                    Spacer(minLength: 8)
+
+                    selfChairGroup
+                        .padding(.bottom, 6)
+                } else {
+                    selfChairGroup
+                        .padding(.bottom, 6)
+
+                    Spacer(minLength: 8)
+                    fan()
+                    Spacer(minLength: 8)
+
+                    VStack(alignment: .trailing, spacing: 8) {
+                        utility()
+                    }
+                    .frame(minWidth: 96, alignment: .trailing)
+                }
+            }
+            .padding(.horizontal, profile.isLandscape ? 24 : 16)
+        }
+    }
+}
+
+/// Legacy compatibility shim — renders your compact symmetric 4:3 Self-Chair instead of a 940px bar.
 struct SelfSeatAnchorRow: View {
     let label: String
     var isDealer: Bool = false
@@ -619,64 +871,22 @@ struct SelfSeatAnchorRow: View {
     var compact: Bool = false
     var showSelfPreview: Bool = false
 
-    @Environment(LiveVideoManager.self) private var videoManager: LiveVideoManager?
-
     var body: some View {
-        HStack(spacing: 8) {
-            #if canImport(WebRTC) && canImport(UIKit)
-            if showSelfPreview, let selfTrack = videoManager?.selfVideoTrack {
-                let _ = videoManager?.trackRevision ?? 0
-                LiveVideoTrackView(track: selfTrack, mirror: true)
-                    .frame(width: compact ? 38 : 48, height: compact ? 28 : 36)
-                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .strokeBorder(isActiveTurn ? HousePalette.brass : HousePalette.hairlineStrong, lineWidth: isActiveTurn ? 1.5 : 1)
-                    )
-            }
-            #endif
-
-            HStack(spacing: 6) {
-                if isDealer {
-                    DealerPuckView(size: compact ? 16 : 19)
-                }
-                Text(label)
-                    .font(.system(size: compact ? 12 : 13.5, weight: .bold))
-                    .foregroundStyle(isActiveTurn ? HousePalette.brass : HousePalette.textPrimary)
-                    .lineLimit(1)
-            }
-
-            if let roleTag {
-                SeatCalloutChip(callout: roleTag, compact: compact)
-            }
-
-            Spacer(minLength: 4)
-
-            if let trailingText, !trailingText.isEmpty {
-                Text(trailingText)
-                    .font(.system(size: compact ? 11.5 : 12.5, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(HousePalette.textSecondary)
-                    .lineLimit(1)
-            }
-
-            if isActiveTurn {
-                TurnBeaconPill(label: turnLabel ?? "YOUR TURN", compact: compact)
-            }
+        HStack(spacing: 10) {
+            TableSeatPod(
+                name: label,
+                videoState: showSelfPreview ? .liveCamera(speaking: isActiveTurn) : .soloStandIn,
+                isSelf: true,
+                stat: trailingText,
+                isActiveTurn: isActiveTurn,
+                turnLabel: turnLabel ?? "YOUR TURN",
+                beaconDirection: .up,
+                isDealer: isDealer,
+                callout: roleTag,
+                calloutPlacement: .trailing,
+                compact: compact
+            )
+            Spacer(minLength: 0)
         }
-        .padding(.horizontal, isActiveTurn ? (compact ? 10 : 12) : 0)
-        .padding(.vertical, isActiveTurn ? (compact ? 5 : 6.5) : 0)
-        .background(
-            RoundedRectangle(cornerRadius: compact ? 11 : 13, style: .continuous)
-                .fill(isActiveTurn ? HousePalette.well.opacity(0.76) : Color.clear)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: compact ? 11 : 13, style: .continuous)
-                .strokeBorder(isActiveTurn ? HousePalette.brass : Color.clear, lineWidth: isActiveTurn ? 2.4 : 0)
-        )
-        .shadow(
-            color: isActiveTurn ? HousePalette.brass.opacity(0.36) : Color.clear,
-            radius: isActiveTurn ? 8 : 0,
-            y: isActiveTurn ? 2 : 0
-        )
     }
 }

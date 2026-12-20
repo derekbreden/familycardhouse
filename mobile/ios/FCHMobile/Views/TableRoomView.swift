@@ -281,16 +281,14 @@ struct TableRoomView: View {
                 } label: {
                     HStack(spacing: 6) {
                         Image(systemName: "video.slash.fill")
-                            .font(.system(size: 12, weight: .semibold))
-                        Image(systemName: "mic.slash.fill")
-                            .font(.system(size: 11.5, weight: .semibold))
+                            .font(.system(size: 12.5, weight: .semibold))
                         if profile.isWide {
                             Text("Video Off")
-                                .font(.caption.weight(.medium))
+                                .font(.caption.weight(.semibold))
                         }
                     }
-                    .foregroundStyle(HousePalette.textMuted.opacity(0.82))
-                    .padding(.horizontal, profile.isWide ? 12 : 10)
+                    .foregroundStyle(HousePalette.textSecondary.opacity(0.88))
+                    .padding(.horizontal, profile.isWide ? 12 : 11)
                     .frame(height: 34)
                     .background(HousePalette.well.opacity(0.46), in: Capsule(style: .circular))
                     .overlay(
@@ -312,11 +310,11 @@ struct TableRoomView: View {
                                 Text("On Another Call")
                                     .font(.caption.weight(.semibold))
                             }
-                            .foregroundStyle(HousePalette.brass)
+                            .foregroundStyle(HousePalette.textPrimary)
                             .padding(.horizontal, 11)
                             .frame(height: 34)
-                            .background(HousePalette.well.opacity(0.84), in: Capsule(style: .circular))
-                            .overlay(Capsule(style: .circular).strokeBorder(HousePalette.brass.opacity(0.45), lineWidth: 1))
+                            .background(HousePalette.chromeBg, in: Capsule(style: .circular))
+                            .overlay(Capsule(style: .circular).strokeBorder(HousePalette.chromeHairline, lineWidth: 1))
                         }
                         .buttonStyle(.plain)
                     } else {

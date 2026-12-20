@@ -1,14 +1,18 @@
 import {
   SUIT_SYMBOLS,
-  sortHandCards,
+  orderBridgeHand,
+  bridgeDummyColumns,
   renderCardEl,
+  renderHeldFan,
+  renderBridgeDummyColumns,
   renderParlorTable,
-  renderSelfSeatRow,
+  renderPlayerDock,
   seatName,
   escapeHtml,
 } from './common.js';
 
 let selectedLevel = 1;
+let inspectedCardId = null;
 
 const STRAINS = [
   ['clubs', '♣', false],
@@ -41,13 +45,35 @@ function formatBidCall(entry) {
   return `<span class="bridge-bid-chip${red ? ' red' : ''}">${lvl}${sym}</span>`;
 }
 
-function formatVulnerability(v) {
-  if (!v) return 'None';
-  if (typeof v === 'string') return v.replace(/_/g, ' ');
-  if (v.ns && v.ew) return 'Both';
-  if (v.ns) return 'NS';
-  if (v.ew) return 'EW';
-  return 'None';
+const COMPASS_ORDER = ['N', 'E', 'S', 'W'];
+
+function renderVulnerabilityCompass(vul, myCompass = 'S') {
+  const ns = Boolean(vul?.ns);
+  const ew = Boolean(vul?.ew);
+  const myIdx = Math.max(0, COMPASS_ORDER.indexOf(myCompass));
+  const bot = COMPASS_ORDER[myIdx];
+  const left = COMPASS_ORDER[(myIdx + 1) % 4];
+  const top = COMPASS_ORDER[(myIdx + 2) % 4];
+  const right = COMPASS_ORDER[(myIdx + 3) % 4];
+  const isVul = (c) => ((c === 'N' || c === 'S') ? ns : ew);
+  const vulText = ns && ew ? 'All Vul' : (ns ? 'NS Vul' : (ew ? 'EW Vul' : 'None Vul'));
+
+  const wrap = document.createElement('div');
+  wrap.className = 'bridge-vul-wrap';
+  const box = document.createElement('div');
+  box.className = 'bridge-vul-compass';
+  box.title = `${vulText} (Bottom: ${bot})`;
+  box.innerHTML = `
+    <span class="vn${isVul(top) ? ' vul' : ''}">${top}</span>
+    <span class="vs${isVul(bot) ? ' vul' : ''}">${bot}</span>
+    <span class="vw${isVul(left) ? ' vul' : ''}">${left}</span>
+    <span class="ve${isVul(right) ? ' vul' : ''}">${right}</span>
+  `;
+  const cap = document.createElement('span');
+  cap.className = 'bridge-vul-caption';
+  cap.textContent = vulText;
+  wrap.append(box, cap);
+  return wrap;
 }
 
 export function renderBridge(root, view, ctx) {
@@ -55,20 +81,21 @@ export function renderBridge(root, view, ctx) {
   const st = view.state || {};
   const me = view.seat || mySeatId;
   const activeSeats = view.active_seats || [];
-  const myTurn = activeSeats.includes(me);
   const contractObj = st.contract || null;
   const trumpStrain = contractObj?.strain && contractObj.strain !== 'notrump' ? contractObj.strain : null;
-  const hand = sortHandCards(st.your_hand || st.hand || [], { trumpSuit: trumpStrain, mode: prefs?.card_sort || 'trump_first' });
-  const dummyHand = sortHandCards(st.dummy_hand || [], { trumpSuit: trumpStrain, mode: 'suit_then_rank' });
+  const orderedHand = orderBridgeHand(st.your_hand || st.hand || [], { trumpSuit: view.phase === 'play' ? trumpStrain : null });
+  const dummyCols = st.dummy_exposed && st.dummy_hand?.length
+    ? bridgeDummyColumns(st.dummy_hand, { trumpSuit: trumpStrain })
+    : [];
   const trick = st.current_trick || [];
   const tricksWon = st.tricks_won || {};
   const declarerSeat = contractObj?.declarer || st.declarer;
   const dummySeat = contractObj?.dummy || st.dummy_seat;
-  const turnHandSeat = st.turn_hand_seat || activeSeats[0];
+  const turnHandSeat = (view.phase === 'play' && st.turn_hand_seat) ? st.turn_hand_seat : activeSeats[0];
+  const isMySelfTurn = turnHandSeat === me;
   const orderedSeats = st.seats || seats.map((s) => s.id);
   const handCounts = st.hand_counts || {};
 
-  // Map seat -> compass letter
   const seatCompass = new Map();
   for (const [comp, sid] of Object.entries(st.compass_seats || {})) {
     seatCompass.set(sid, COMPASS_SHORT[comp.toLowerCase()] || comp.toUpperCase());
@@ -76,25 +103,32 @@ export function renderBridge(root, view, ctx) {
 
   root.replaceChildren();
 
-  // Compact Context Bar
+  // Compact context bar (ZERO gold; red suit colored crimson!)
+  const myCompass = seatCompass.get(me) || 'S';
+  const contractShort = contractObj
+    ? `${contractObj.level}${contractObj.strain === 'notrump' ? 'NT' : (SUIT_SYMBOLS[contractObj.strain] || contractObj.strain)}${contractObj.doubling === 'redoubled' ? 'XX' : contractObj.doubling === 'doubled' ? 'X' : ''}`
+    : '';
+  const isRedContract = contractObj && (contractObj.strain === 'hearts' || contractObj.strain === 'diamonds');
   const contractText = contractObj
-    ? `${contractObj.level}${contractObj.strain === 'notrump' ? 'NT' : (SUIT_SYMBOLS[contractObj.strain] || contractObj.strain)}${contractObj.redoubled ? 'XX' : contractObj.doubled ? 'X' : ''} by ${seatName(seats, declarerSeat)}`
-    : 'Auction';
-  const vul = formatVulnerability(st.vulnerability);
+    ? `${contractShort} by ${declarerSeat === me ? 'You' : seatName(seats, declarerSeat)}`
+    : `Deal ${st.deal_number || 1}`;
   const ctxBar = document.createElement('div');
   ctxBar.className = 'fch-context-bar';
-  ctxBar.innerHTML = `
-    <span>Deal ${st.deal_number || 1}</span>
-    <span class="muted">·</span>
-    <span>Vul: ${escapeHtml(vul)}</span>
-    <span class="muted">·</span>
-    <strong class="brass">${escapeHtml(contractText)}</strong>
-    <span class="muted">·</span>
-    <span>Tricks NS ${tricksWon.NS ?? 0} · EW ${tricksWon.EW ?? 0}</span>
-  `;
+  if (contractObj) {
+    ctxBar.innerHTML = `
+      <span><strong style="color:${isRedContract ? '#f58890' : 'var(--text)'}">${escapeHtml(contractShort)}</strong> by ${escapeHtml(declarerSeat === me ? 'You' : seatName(seats, declarerSeat))}</span>
+      <span class="muted">·</span>
+      <span>Tricks NS ${tricksWon.ns ?? tricksWon.NS ?? 0} / EW ${tricksWon.ew ?? tricksWon.EW ?? 0}</span>
+    `;
+  } else {
+    ctxBar.innerHTML = `
+      <strong>Deal ${st.deal_number || 1}</strong>
+      <span class="muted">·</span>
+      <span>Tricks NS ${tricksWon.ns ?? tricksWon.NS ?? 0} / EW ${tricksWon.ew ?? tricksWon.EW ?? 0}</span>
+    `;
+  }
   root.append(ctxBar);
 
-  // Center Arena
   const centerEl = document.createElement('div');
   centerEl.style.width = '100%';
   centerEl.style.display = 'flex';
@@ -106,13 +140,11 @@ export function renderBridge(root, view, ctx) {
     const split = document.createElement('div');
     split.className = 'bridge-auction-split';
 
-    // Left: Live 4-Column Auction History
     const histBox = document.createElement('div');
     histBox.className = 'fch-panel';
     const cols = ['north', 'east', 'south', 'west'];
     const dealerIdx = Math.max(0, cols.findIndex((c) => st.compass_seats?.[c] === st.dealer));
     const history = st.auction?.history || [];
-
     const tbl = document.createElement('table');
     tbl.className = 'bridge-auction-table';
     const thead = document.createElement('thead');
@@ -126,20 +158,16 @@ export function renderBridge(root, view, ctx) {
     }
     thead.append(htr);
     tbl.append(thead);
-
     const tbody = document.createElement('tbody');
     const padded = [...Array(dealerIdx).fill(null), ...history];
-    if (padded.length === 0) {
-      const tr = document.createElement('tr');
-      tr.innerHTML = '<td colspan="4" class="muted">Opening bid</td>';
-      tbody.append(tr);
+    if (!padded.length) {
+      tbody.innerHTML = '<tr><td colspan="4" class="muted">Opening bid</td></tr>';
     } else {
       for (let i = 0; i < padded.length; i += 4) {
         const tr = document.createElement('tr');
         for (let j = 0; j < 4; j++) {
           const td = document.createElement('td');
-          const entry = padded[i + j];
-          td.innerHTML = entry ? formatBidCall(entry) : '—';
+          td.innerHTML = padded[i + j] ? formatBidCall(padded[i + j]) : '—';
           tr.append(td);
         }
         tbody.append(tr);
@@ -149,168 +177,138 @@ export function renderBridge(root, view, ctx) {
     histBox.append(tbl);
     split.append(histBox);
 
-    // Right: Bidding Box
+    // Bidding Box with ceramic ivory selected level + permanent X / XX slots
     const bidBox = document.createElement('div');
     bidBox.className = 'fch-panel';
     const bidAction = getAllowed(view, 'bid');
-    const legalBidSet = new Set(
-      (bidAction?.options || []).map((o) => `${o.level}:${o.strain}`),
-    );
-    const hasExplicitOptions = Array.isArray(bidAction?.options);
+    const passAction = getAllowed(view, 'pass');
+    const dblAction = getAllowed(view, 'double');
+    const rdblAction = getAllowed(view, 'redouble');
+    const legalBids = bidAction?.options || [];
+    const legalBidSet = new Set(legalBids.map((o) => `${o.level}:${o.strain}`));
+    const minLevel = legalBids.length ? Math.min(...legalBids.map((o) => o.level)) : 1;
+    if (selectedLevel < minLevel) selectedLevel = minLevel;
 
-    // Ensure selectedLevel points to a level that still has at least one legal bid
-    if (hasExplicitOptions && bidAction.options.length > 0) {
-      const minLegalLevel = Math.min(...bidAction.options.map((o) => o.level));
-      if (selectedLevel < minLegalLevel) selectedLevel = minLegalLevel;
+    const lvlRow = document.createElement('div');
+    lvlRow.className = 'bridge-levels';
+    for (let lvl = 1; lvl <= 7; lvl++) {
+      const hasLvl = legalBids.some((o) => o.level === lvl);
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'btn bridge-level-btn' + (selectedLevel === lvl ? ' active' : '');
+      b.textContent = String(lvl);
+      b.disabled = !hasLvl;
+      b.onclick = () => { selectedLevel = lvl; rerender(); };
+      lvlRow.append(b);
     }
+    bidBox.append(lvlRow);
 
-    if (myTurn) {
-      bidBox.innerHTML = `<div class="bid-well-head" style="margin-bottom:8px"><h3 style="font-size:1.1rem">Your Call</h3><span class="muted">Level ${selectedLevel}</span></div>`;
-
-      const lvlRow = document.createElement('div');
-      lvlRow.className = 'bridge-levels';
-      for (let l = 1; l <= 7; l++) {
-        const anyAtLevel = !hasExplicitOptions || STRAINS.some(([s]) => legalBidSet.has(`${l}:${s}`));
-        const b = document.createElement('button');
-        b.type = 'button';
-        b.className = selectedLevel === l ? 'btn primary' : 'btn subtle';
-        b.style.padding = '6px 0';
-        b.disabled = !anyAtLevel;
-        b.textContent = String(l);
-        b.onclick = () => {
-          selectedLevel = l;
-          rerender();
-        };
-        lvlRow.append(b);
-      }
-      bidBox.append(lvlRow);
-
-      const strainRow = document.createElement('div');
-      strainRow.className = 'bridge-strains';
-      for (const [strain, label, isRed] of STRAINS) {
-        const b = document.createElement('button');
-        b.type = 'button';
-        b.className = 'bridge-strain-btn' + (isRed ? ' red' : '');
-        const ok = !hasExplicitOptions || legalBidSet.has(`${selectedLevel}:${strain}`);
-        b.disabled = !ok;
-        b.textContent = `${selectedLevel}${label}`;
-        b.onclick = () => sendAction({ action: 'bid', level: selectedLevel, strain });
-        strainRow.append(b);
-      }
-      bidBox.append(strainRow);
-
-      const actRow = document.createElement('div');
-      actRow.className = 'fch-row';
-      actRow.style.justifyContent = 'stretch';
-
-      const passBtn = document.createElement('button');
-      passBtn.type = 'button';
-      passBtn.className = 'btn subtle';
-      passBtn.style.flex = '1';
-      passBtn.textContent = 'Pass';
-      passBtn.onclick = () => sendAction({ action: 'pass' });
-      actRow.append(passBtn);
-
-      if (getAllowed(view, 'double')) {
-        const dblBtn = document.createElement('button');
-        dblBtn.type = 'button';
-        dblBtn.className = 'btn accent';
-        dblBtn.textContent = 'Double (X)';
-        dblBtn.onclick = () => sendAction({ action: 'double' });
-        actRow.append(dblBtn);
-      }
-      if (getAllowed(view, 'redouble')) {
-        const rdblBtn = document.createElement('button');
-        rdblBtn.type = 'button';
-        rdblBtn.className = 'btn accent';
-        rdblBtn.textContent = 'Redouble (XX)';
-        rdblBtn.onclick = () => sendAction({ action: 'redouble' });
-        actRow.append(rdblBtn);
-      }
-      bidBox.append(actRow);
-    } else {
-      bidBox.style.display = 'grid';
-      bidBox.style.placeItems = 'center';
-      bidBox.innerHTML = `<div style="text-align:center"><strong style="color:var(--brass)">${escapeHtml(seatName(seats, turnHandSeat))} to call</strong><div class="muted" style="margin-top:4px">Auction in progress</div></div>`;
+    const strRow = document.createElement('div');
+    strRow.className = 'bridge-strains';
+    for (const [strainKey, sym, isRed] of STRAINS) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'bridge-strain-btn' + (isRed ? ' red' : '');
+      b.textContent = `${selectedLevel}${sym}`;
+      b.disabled = !legalBidSet.has(`${selectedLevel}:${strainKey}`);
+      b.onclick = () => sendAction({ action: 'bid', level: selectedLevel, strain: strainKey });
+      strRow.append(b);
     }
+    bidBox.append(strRow);
 
+    const callRow = document.createElement('div');
+    callRow.className = 'bridge-calls-row';
+
+    const passBtn = document.createElement('button');
+    passBtn.type = 'button';
+    passBtn.className = 'btn';
+    passBtn.disabled = !passAction;
+    passBtn.textContent = 'Pass';
+    passBtn.onclick = () => sendAction({ action: 'pass' });
+
+    const xBtn = document.createElement('button');
+    xBtn.type = 'button';
+    xBtn.className = 'btn bridge-double';
+    xBtn.disabled = !dblAction;
+    xBtn.textContent = 'X';
+    xBtn.onclick = () => sendAction({ action: 'double' });
+
+    const xxBtn = document.createElement('button');
+    xxBtn.type = 'button';
+    xxBtn.className = 'btn bridge-redouble';
+    xxBtn.disabled = !rdblAction;
+    xxBtn.textContent = 'XX';
+    xxBtn.onclick = () => sendAction({ action: 'redouble' });
+
+    callRow.append(passBtn, xBtn, xxBtn);
+    bidBox.append(callRow);
     split.append(bidBox);
     centerEl.append(split);
-  } else if (view.phase === 'hand_summary') {
-    const sBox = document.createElement('div');
-    sBox.className = 'fch-panel bid-well';
-    sBox.innerHTML = `
-      <div class="bid-well-head">
-        <h3>${view.finished ? 'Match Complete' : `Deal ${st.deal_number || ''} Complete`}</h3>
-        <span class="muted">NS ${view.scores?.NS ?? 0} · EW ${view.scores?.EW ?? 0}</span>
-      </div>
-      <p style="margin:6px 0 12px;color:var(--text-2)">${escapeHtml(view.summary || '')}</p>
-    `;
-    if (!view.finished) {
-      const next = document.createElement('button');
-      next.type = 'button';
-      next.className = 'btn primary';
-      next.style.width = '100%';
-      next.textContent = 'Deal Next Board';
-      next.onclick = () => sendAction({ action: 'next_hand' });
-      sBox.append(next);
-    }
-    centerEl.append(sBox);
-  } else {
-    // Play phase: Exposed Dummy + Spatial Trick Arena
+  } else if (view.phase === 'play') {
     const playAction = getAllowed(view, 'play_card');
-    const playableIds = Array.isArray(playAction?.playable_card_ids)
-      ? new Set(playAction.playable_card_ids)
-      : null;
+    const playableSet = new Set(playAction?.playable_card_ids || []);
+    const playFromSeat = playAction?.from_seat;
 
-    if (st.dummy_exposed && dummyHand.length > 0) {
-      const canPlayDummy = myTurn && turnHandSeat === dummySeat && me === declarerSeat;
-      const dBox = document.createElement('div');
-      dBox.className = 'bridge-dummy-tray' + (canPlayDummy ? ' active-dummy' : '');
-      dBox.innerHTML = `
-        <div class="fch-row" style="justify-content:space-between;margin-bottom:6px">
-          <strong>Dummy · ${escapeHtml(seatName(seats, dummySeat))}</strong>
-          <span class="${canPlayDummy ? 'fch-self-turn' : 'muted'}">${canPlayDummy ? 'Play from dummy' : `${dummyHand.length} cards`}</span>
-        </div>
-      `;
-      const dHand = document.createElement('div');
-      dHand.className = 'fch-hand';
-      dHand.style.padding = '2px 0';
-      for (const card of dummyHand) {
-        const ok = canPlayDummy && (!playableIds || playableIds.has(card.id));
-        dHand.append(renderCardEl(card, {
-          compact: true,
-          playable: ok,
-          dimmed: canPlayDummy && !ok,
-          onClick: ok ? () => sendAction({ action: 'play_card', card_id: card.id }) : null,
-        }));
-      }
-      dBox.append(dHand);
-      centerEl.append(dBox);
+    if (dummyCols.length) {
+      centerEl.append(renderBridgeDummyColumns(dummyCols, {
+        playableIds: playableSet,
+        isDeclarerTurn: playFromSeat === dummySeat,
+        onCardClick: (card) => sendAction({ action: 'play_card', card_id: card.id }),
+      }));
     }
 
     const arena = document.createElement('div');
     arena.className = 'fch-trick-arena';
-    if (trick.length === 0) {
-      const leadWho = seatName(seats, turnHandSeat);
-      arena.innerHTML = `<span class="muted" style="font-weight:600">${myTurn ? 'Your lead' : `Waiting for ${escapeHtml(leadWho)} to lead`}</span>`;
+    if (!trick.length) {
+      arena.innerHTML = `<span class="fch-felt-label">Trick ${st.trick_number || 1}</span>`;
     } else {
-      for (const p of trick) {
-        const sid = p.seat || p.seat_id;
+      for (const play of trick) {
         const slot = document.createElement('div');
         slot.className = 'fch-trick-slot';
+        slot.append(renderCardEl(play.card, { compact: true }));
         const who = document.createElement('span');
         who.className = 'fch-trick-who';
-        who.textContent = `${seatCompass.get(sid) || ''} ${seatName(seats, sid)}`.trim();
-        slot.append(who, renderCardEl(p.card));
+        who.textContent = play.seat === me ? 'You' : seatName(seats, play.seat);
+        slot.append(who);
         arena.append(slot);
       }
     }
     centerEl.append(arena);
+  } else if (view.phase === 'hand_summary' || view.phase === 'game_over') {
+    const bd = st.last_breakdown;
+    const well = document.createElement('div');
+    well.className = 'fch-panel bid-well';
+    well.innerHTML = `
+      <h3>${bd?.passed_out ? 'Passed Out' : `${escapeHtml(contractText)} · ${bd?.made ? 'Made' : `Down ${bd?.undertricks ?? 0}`}`}</h3>
+      <div class="muted" style="margin-top:6px">NS ${bd?.ns_delta ?? 0} · EW ${bd?.ew_delta ?? 0}</div>
+    `;
+    if (getAllowed(view, 'next_hand')) {
+      const next = document.createElement('button');
+      next.type = 'button';
+      next.className = 'btn primary';
+      next.style.width = '100%';
+      next.style.marginTop = '12px';
+      next.textContent = 'Deal Next Deal';
+      next.onclick = () => sendAction({ action: 'next_hand' });
+      well.append(next);
+    }
+    centerEl.append(well);
   }
 
-  // Parlor Table Perimeter (4 Compass Seats)
-  const tableEl = renderParlorTable({
+  const lastCallBySeat = new Map();
+  for (const rec of st.auction?.history || []) {
+    const c = rec.call || rec;
+    const tag = String(c.call || '').toLowerCase();
+    if (tag === 'pass') lastCallBySeat.set(rec.seat, { text: 'Pass', kind: 'subtle' });
+    else if (tag === 'double') lastCallBySeat.set(rec.seat, { text: 'X', kind: 'alert' });
+    else if (tag === 'redouble') lastCallBySeat.set(rec.seat, { text: 'XX', kind: 'alert' });
+    else if (c.level) {
+      const sym = c.strain === 'notrump' ? 'NT' : (SUIT_SYMBOLS[c.strain] || c.strain);
+      lastCallBySeat.set(rec.seat, { text: `${c.level}${sym}`, kind: 'brass' });
+    }
+  }
+
+  const table = renderParlorTable({
     seats,
     orderedSeatIds: orderedSeats,
     mySeatId: me,
@@ -318,64 +316,67 @@ export function renderBridge(root, view, ctx) {
     video,
     centerEl,
     seatProps: (seat) => {
+      const isTurn = turnHandSeat === seat.id;
+      const isDummy = dummySeat === seat.id && st.dummy_exposed;
       const comp = seatCompass.get(seat.id) || '';
-      const cardsN = handCounts[seat.id];
-      const roleTag = seat.id === declarerSeat
-        ? 'Declarer'
-        : seat.id === dummySeat
-          ? 'Dummy'
-          : '';
+      let calloutText = '';
+      let calloutKind = 'brass';
+      if (view.phase === 'auction') {
+        const lc = lastCallBySeat.get(seat.id);
+        if (lc) { calloutText = lc.text; calloutKind = lc.kind; }
+      } else if (declarerSeat === seat.id && contractObj) {
+        calloutText = contractShort;
+      }
       return {
-        isTurn: turnHandSeat === seat.id && view.phase !== 'hand_summary',
-        turnLabel: view.phase === 'auction' ? 'To Call' : 'Turn',
+        isTurn,
+        turnLabel: isDummy && st.controlling_seat === me ? 'PLAY DUMMY' : (view.phase === 'auction' ? 'BIDDING' : 'PLAYING'),
         isDealer: st.dealer === seat.id,
-        statText: [comp, cardsN !== undefined ? `${cardsN}c` : ''].filter(Boolean).join(' · '),
-        calloutText: roleTag,
-        calloutKind: seat.id === declarerSeat ? 'brass' : 'subtle',
+        statText: isDummy ? `${comp} · Dummy` : comp,
+        cardCount: isDummy ? null : (handCounts[seat.id] ?? 0),
+        calloutText,
+        calloutKind,
       };
     },
   });
-  root.append(tableEl);
+  root.append(table);
 
-  // Self Seat Anchor Row
-  const myComp = seatCompass.get(me) || '';
+  // Bottom Player Dock: Symmetric 4:3 Self-Chair + Single-Row 13-Card Void-Aware Fan + Vulnerability Compass
   const playAction = getAllowed(view, 'play_card');
-  const playableIds = Array.isArray(playAction?.playable_card_ids)
-    ? new Set(playAction.playable_card_ids)
+  const canPlayOwn = view.phase === 'play' && playAction?.from_seat === me;
+  const isControllingDummyNow = view.phase === 'play' && playAction?.from_seat === dummySeat && dummySeat !== me;
+  const ownPlayableSet = new Set(canPlayOwn ? (playAction?.playable_card_ids || []) : []);
+
+  const fanEl = orderedHand.length
+    ? renderHeldFan(orderedHand, {
+        prefs,
+        playableIds: canPlayOwn ? ownPlayableSet : null,
+        selectedIds: inspectedCardId ? new Set([inspectedCardId]) : null,
+        dimNonPlayable: canPlayOwn || isControllingDummyNow,
+        onCardClick: (card) => {
+          if (canPlayOwn && ownPlayableSet.has(card.id)) {
+            inspectedCardId = null;
+            sendAction({ action: 'play_card', card_id: card.id });
+          } else {
+            inspectedCardId = inspectedCardId === card.id ? null : card.id;
+            rerender();
+          }
+        },
+      })
     : null;
-  const canPlayOwn = view.phase === 'play' && myTurn && turnHandSeat === me && me !== dummySeat;
-  const canPlayDummy = view.phase === 'play' && myTurn && turnHandSeat === dummySeat && me === declarerSeat;
 
-  let statusText = '';
-  if (view.phase === 'auction') statusText = myTurn ? 'Your call' : `${seatName(seats, turnHandSeat)} calling…`;
-  else if (view.phase === 'play') {
-    if (canPlayOwn) statusText = 'Your play';
-    else if (canPlayDummy) statusText = 'Play from dummy';
-    else if (me === dummySeat && st.dummy_exposed) statusText = 'You are dummy';
-    else statusText = `${seatName(seats, turnHandSeat)}'s turn`;
-  }
-
-  root.append(renderSelfSeatRow({
+  const myCall = view.phase === 'auction' ? lastCallBySeat.get(me) : null;
+  root.append(renderPlayerDock({
     mySeatId: me,
-    myName: seatName(seats, me),
-    isTurn: myTurn,
+    myName: `${seatName(seats, me)} (${myCompass})`,
+    video,
+    isTurn: isMySelfTurn,
+    turnLabel: view.phase === 'auction' ? 'YOUR BID' : 'YOUR TURN',
     isDealer: st.dealer === me,
-    statText: [myComp, me === declarerSeat ? 'Declarer' : (me === dummySeat ? 'Dummy' : '')].filter(Boolean).join(' · '),
-    statusText,
+    statText: `${orderedHand.length} cards`,
+    calloutText: myCall?.text || '',
+    calloutKind: myCall?.kind || 'brass',
+    fanEl,
+    utilityEl: renderVulnerabilityCompass(st.vulnerability, myCompass),
+    prefs,
   }));
-
-  // Own Hand
-  if (hand.length > 0 && !(me === dummySeat && st.dummy_exposed)) {
-    const handEl = document.createElement('div');
-    handEl.className = 'fch-hand';
-    for (const card of hand) {
-      const ok = canPlayOwn && (!playableIds || playableIds.has(card.id));
-      handEl.append(renderCardEl(card, {
-        playable: ok,
-        dimmed: canPlayOwn && !ok,
-        onClick: ok ? () => sendAction({ action: 'play_card', card_id: card.id }) : null,
-      }));
-    }
-    root.append(handEl);
-  }
 }

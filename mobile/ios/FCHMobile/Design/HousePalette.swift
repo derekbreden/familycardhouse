@@ -4,62 +4,106 @@ import UIKit
 #endif
 import FCHMobileCore
 
-/// Unbreakable tonal dark-baize design system for Family Card House on iOS.
-/// Every surface, hairline, disabled state, and ink color is calibrated for WCAG AA/AAA contrast
-/// on a deep evening card-table baize so controls never collide with system dark mode.
+/// Phase 2 Sunday Parlor Arc design tokens for Family Card House on iOS.
+///
+/// Strict Color Exclusivity Rule:
+/// - `beaconAmber` (`#F4B942`) is reserved EXCLUSIVELY for the ONE active turn/bid beacon
+///   traveling across every chair (including your own Self-Chair).
+/// - Dealer discs (`dealerDiscBg`), past bid chips (`parchmentChip`), selected utility chips
+///   (`selectedChipBg`), score pills (`chromeBg`), and lifted cards (`cardLiftRim`) NEVER use amber.
 enum HousePalette {
-    // MARK: - Baize Ground & Tonal Surfaces
-    static let baizeEdge = Color(red: 7.0 / 255.0, green: 30.0 / 255.0, blue: 24.0 / 255.0)
-    static let baizeCenter = Color(red: 17.0 / 255.0, green: 60.0 / 255.0, blue: 49.0 / 255.0)
-    static let baizeGlow = Color(red: 24.0 / 255.0, green: 78.0 / 255.0, blue: 64.0 / 255.0)
+    // MARK: - Full-Bleed Parlor Lamp Baize
+    static let baizeGlow = Color(red: 33.0 / 255.0, green: 97.0 / 255.0, blue: 71.0 / 255.0)       // #216147
+    static let baizeCenter = Color(red: 25.0 / 255.0, green: 78.0 / 255.0, blue: 56.0 / 255.0)     // #194E38
+    static let baizeMid = Color(red: 18.0 / 255.0, green: 59.0 / 255.0, blue: 42.0 / 255.0)        // #123B2A
+    static let baizeEdge = Color(red: 11.0 / 255.0, green: 36.0 / 255.0, blue: 26.0 / 255.0)       // #0B241A
 
-    /// Recessed leather/felt well for grouped trays, inputs, and secondary rows.
-    static let well = Color(red: 5.0 / 255.0, green: 22.0 / 255.0, blue: 18.0 / 255.0)
-    /// Elevated tonal felt tile for tactile actions and selected segmented pills.
-    static let raised = Color(red: 22.0 / 255.0, green: 72.0 / 255.0, blue: 59.0 / 255.0)
-    static let raisedPressed = Color(red: 29.0 / 255.0, green: 88.0 / 255.0, blue: 72.0 / 255.0)
+    /// Recessed smoked-baize well for action trays, floating chrome pills, and sheets.
+    static let well = Color(red: 8.0 / 255.0, green: 22.0 / 255.0, blue: 16.0 / 255.0)              // #081610
+    static let chromeBg = Color(red: 8.0 / 255.0, green: 22.0 / 255.0, blue: 16.0 / 255.0).opacity(0.62)
+    static let chromeHairline = Color(red: 245.0 / 255.0, green: 239.0 / 255.0, blue: 228.0 / 255.0).opacity(0.18)
 
-    // MARK: - Hairlines & Brass Accents
-    static let hairline = Color(red: 244.0 / 255.0, green: 231.0 / 255.0, blue: 200.0 / 255.0).opacity(0.14)
-    static let hairlineStrong = Color(red: 244.0 / 255.0, green: 231.0 / 255.0, blue: 200.0 / 255.0).opacity(0.26)
-    static let brass = Color(red: 230.0 / 255.0, green: 191.0 / 255.0, blue: 115.0 / 255.0)
-    static let brassSoft = Color(red: 230.0 / 255.0, green: 191.0 / 255.0, blue: 115.0 / 255.0).opacity(0.22)
-    static let brassInk = Color(red: 8.0 / 255.0, green: 28.0 / 255.0, blue: 23.0 / 255.0)
+    /// Elevated tonal felt surface for non-primary buttons and trays.
+    static let raised = Color(red: 24.0 / 255.0, green: 76.0 / 255.0, blue: 55.0 / 255.0)
+    static let raisedPressed = Color(red: 31.0 / 255.0, green: 93.0 / 255.0, blue: 68.0 / 255.0)
 
-    // MARK: - Text & Interactive States (WCAG verified >= 5.5:1 on every surface)
-    static let textPrimary = Color(red: 247.0 / 255.0, green: 241.0 / 255.0, blue: 226.0 / 255.0)
-    static let textSecondary = Color(red: 199.0 / 255.0, green: 219.0 / 255.0, blue: 211.0 / 255.0)
-    static let textMuted = Color(red: 164.0 / 255.0, green: 195.0 / 255.0, blue: 184.0 / 255.0)
+    // MARK: - Hairlines
+    static let hairline = Color(red: 245.0 / 255.0, green: 239.0 / 255.0, blue: 228.0 / 255.0).opacity(0.14)
+    static let hairlineStrong = Color(red: 245.0 / 255.0, green: 239.0 / 255.0, blue: 228.0 / 255.0).opacity(0.26)
 
-    static let disabledSurface = Color(red: 26.0 / 255.0, green: 57.0 / 255.0, blue: 49.0 / 255.0)
-    static let disabledInk = Color(red: 166.0 / 255.0, green: 195.0 / 255.0, blue: 185.0 / 255.0)
+    // MARK: - Exclusive Active Turn / Bid Beacon (`#F4B942`)
+    /// STRICTLY RESERVED for the ONE traveling Turn/Bid Beacon across every chair (peers + you).
+    static let beaconAmber = Color(red: 244.0 / 255.0, green: 185.0 / 255.0, blue: 66.0 / 255.0)     // #F4B942
+    static let beaconInk = Color(red: 26.0 / 255.0, green: 20.0 / 255.0, blue: 8.0 / 255.0)        // #1A1408
 
+    /// Quiet antique brass for non-tabletop navigation screens (`WelcomeHomeView`, `GameShelfView`, sheets).
+    /// Do NOT use `brass` for non-turn tabletop accents inside active games!
+    static let brass = Color(red: 226.0 / 255.0, green: 189.0 / 255.0, blue: 112.0 / 255.0)
+    static let brassSoft = Color(red: 226.0 / 255.0, green: 189.0 / 255.0, blue: 112.0 / 255.0).opacity(0.20)
+    static let brassInk = Color(red: 14.0 / 255.0, green: 28.0 / 255.0, blue: 22.0 / 255.0)
+
+    // MARK: - Non-Beacon Tabletop Hardware (Ceramic Ivory, Parchment, Emerald, Walnut)
+    /// Ceramic ivory Dealer `D` disc — completely distinct from the amber Turn Beacon.
+    static let dealerDiscBg = Color(red: 245.0 / 255.0, green: 239.0 / 255.0, blue: 228.0 / 255.0) // #F5EFE4
+    static let dealerDiscBorder = Color(red: 200.0 / 255.0, green: 190.0 / 255.0, blue: 168.0 / 255.0) // #C8BEA8
+
+    /// Warm linen parchment chip for past bids / contracts (`Bid 5`, `1♣`, `Bidder`).
+    static let parchmentChip = Color(red: 243.0 / 255.0, green: 235.0 / 255.0, blue: 220.0 / 255.0) // #F3EBDC
+    static let parchmentInk = Color(red: 26.0 / 255.0, green: 29.0 / 255.0, blue: 27.0 / 255.0)     // #1A1D1B
+
+    /// Ceramic ivory selected toggle chip (Bridge level, Suit|Rank toggle, Pitch candidate-trump preview).
+    static let selectedChipBg = Color(red: 250.0 / 255.0, green: 246.0 / 255.0, blue: 238.0 / 255.0) // #FAF6EE
+    static let selectedChipInk = Color(red: 18.0 / 255.0, green: 54.0 / 255.0, blue: 38.0 / 255.0)   // #123626
+
+    /// Crisp emerald rim for selected/lifted cards and subtle trick winner highlight (never amber!).
+    static let cardLiftRim = Color(red: 42.0 / 255.0, green: 127.0 / 255.0, blue: 98.0 / 255.0)    // #2A7F62
     static let liveEmerald = Color(red: 74.0 / 255.0, green: 222.0 / 255.0, blue: 128.0 / 255.0)
-    static let alertCoral = Color(red: 245.0 / 255.0, green: 122.0 / 255.0, blue: 112.0 / 255.0)
+    static let alertCoral = Color(red: 214.0 / 255.0, green: 68.0 / 255.0, blue: 62.0 / 255.0)
 
-    // MARK: - Physical Playing Card Stock & Suits
-    static let cardIvory = Color(red: 251.0 / 255.0, green: 247.0 / 255.0, blue: 236.0 / 255.0)
-    static let cardIvoryBottom = Color(red: 242.0 / 255.0, green: 235.0 / 255.0, blue: 217.0 / 255.0)
-    static let cardInk = Color(red: 23.0 / 255.0, green: 33.0 / 255.0, blue: 30.0 / 255.0)
-    static let cardCrimson = Color(red: 185.0 / 255.0, green: 49.0 / 255.0, blue: 41.0 / 255.0)
+    /// Walnut wood tones (Cribbage 121-hole board, Tiles single-row rack).
+    static let walnutLight = Color(red: 112.0 / 255.0, green: 74.0 / 255.0, blue: 44.0 / 255.0)
+    static let walnutDark = Color(red: 66.0 / 255.0, green: 42.0 / 255.0, blue: 24.0 / 255.0)
+    static let walnutGroove = Color(red: 36.0 / 255.0, green: 22.0 / 255.0, blue: 12.0 / 255.0)
 
-    // 4-color tournament deck palette (calibrated >= 5.2:1 even when dimmed for older eyes)
-    static let contrastHeart = Color(red: 192.0 / 255.0, green: 34.0 / 255.0, blue: 34.0 / 255.0)
-    static let contrastDiamond = Color(red: 18.0 / 255.0, green: 92.0 / 255.0, blue: 184.0 / 255.0)
-    static let contrastClub = Color(red: 15.0 / 255.0, green: 98.0 / 255.0, blue: 39.0 / 255.0)
-    static let contrastSpade = Color(red: 17.0 / 255.0, green: 22.0 / 255.0, blue: 21.0 / 255.0)
+    // MARK: - Text & Interactive States (WCAG AA/AAA)
+    static let textPrimary = Color(red: 247.0 / 255.0, green: 242.0 / 255.0, blue: 232.0 / 255.0)
+    static let textSecondary = Color(red: 204.0 / 255.0, green: 222.0 / 255.0, blue: 214.0 / 255.0)
+    static let textMuted = Color(red: 162.0 / 255.0, green: 192.0 / 255.0, blue: 180.0 / 255.0)
 
-    // Deck backs for Rolling Green Shuffle
-    static let backBurgundy = Color(red: 118.0 / 255.0, green: 28.0 / 255.0, blue: 34.0 / 255.0)
-    static let backMidnight = Color(red: 24.0 / 255.0, green: 48.0 / 255.0, blue: 92.0 / 255.0)
-    static let backPine = Color(red: 20.0 / 255.0, green: 76.0 / 255.0, blue: 58.0 / 255.0)
-    static let backOchre = Color(red: 132.0 / 255.0, green: 76.0 / 255.0, blue: 22.0 / 255.0)
+    static let disabledSurface = Color(red: 24.0 / 255.0, green: 52.0 / 255.0, blue: 42.0 / 255.0)
+    static let disabledInk = Color(red: 158.0 / 255.0, green: 186.0 / 255.0, blue: 176.0 / 255.0)
+
+    // MARK: - Bicycle/Kem Card Stock, Classic 2-Color & Tournament 4-Color Inks
+    static let cardIvory = Color(red: 252.0 / 255.0, green: 249.0 / 255.0, blue: 242.0 / 255.0)    // #FCF9F2
+    static let cardIvoryBottom = Color(red: 245.0 / 255.0, green: 239.0 / 255.0, blue: 226.0 / 255.0) // #F5EFE2
+    /// Warm parchment stock tint for Pitch trump cards (subtle, natural, zero neon).
+    static let trumpParchmentTop = Color(red: 249.0 / 255.0, green: 242.0 / 255.0, blue: 224.0 / 255.0) // #F9F2E0
+    static let trumpParchmentBottom = Color(red: 240.0 / 255.0, green: 230.0 / 255.0, blue: 206.0 / 255.0) // #F0E6CE
+
+    static let cardInk = Color(red: 26.0 / 255.0, green: 30.0 / 255.0, blue: 28.0 / 255.0)          // #1A1E1C
+    static let cardCrimson = Color(red: 184.0 / 255.0, green: 29.0 / 255.0, blue: 44.0 / 255.0)    // #B81D2C
+
+    /// Distinct Joker inks on the exact same Jumbo grid.
+    static let jokerHighPlum = Color(red: 90.0 / 255.0, green: 45.0 / 255.0, blue: 130.0 / 255.0)   // #5A2D82
+    static let jokerLowTeal = Color(red: 27.0 / 255.0, green: 94.0 / 255.0, blue: 107.0 / 255.0)   // #1B5E6B
+
+    // 4-color tournament deck palette (opt-in high-contrast)
+    static let contrastHeart = Color(red: 196.0 / 255.0, green: 30.0 / 255.0, blue: 46.0 / 255.0)  // #C41E2E
+    static let contrastDiamond = Color(red: 26.0 / 255.0, green: 83.0 / 255.0, blue: 166.0 / 255.0) // #1A53A6
+    static let contrastClub = Color(red: 20.0 / 255.0, green: 108.0 / 255.0, blue: 62.0 / 255.0)   // #146C3E
+    static let contrastSpade = Color(red: 21.0 / 255.0, green: 25.0 / 255.0, blue: 24.0 / 255.0)    // #151918
+
+    // Deck backs (Rolling Green Shuffle & Nerts)
+    static let backBurgundy = Color(red: 122.0 / 255.0, green: 30.0 / 255.0, blue: 38.0 / 255.0)
+    static let backMidnight = Color(red: 24.0 / 255.0, green: 52.0 / 255.0, blue: 98.0 / 255.0)
+    static let backPine = Color(red: 22.0 / 255.0, green: 82.0 / 255.0, blue: 62.0 / 255.0)
+    static let backOchre = Color(red: 138.0 / 255.0, green: 78.0 / 255.0, blue: 24.0 / 255.0)
 
     // Concentric Corner Radii
     static let outerRadius: CGFloat = 20
     static let innerRadius: CGFloat = 12
     static let cardRadius: CGFloat = 10
-    static let compactCardRadius: CGFloat = 7
+    static let compactCardRadius: CGFloat = 8
 
     static func suitColor(for suit: PlayingSuit, highContrast: Bool) -> Color {
         if highContrast {
@@ -123,8 +167,8 @@ enum HouseHaptics {
     }
 }
 
-/// High-contrast solid antique brass primary action button style.
-/// Disabled state keeps 4.8:1 legibility while clearly reading as inactive.
+/// Primary button style for sheets, welcome flows, and confirm commits (ceramic ivory inside active tables
+/// when using `IvoryCommitButtonStyle`; antique brass on Home/Lobby/Sheets).
 struct BrassPrimaryButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
 
@@ -133,7 +177,7 @@ struct BrassPrimaryButtonStyle: ButtonStyle {
             .font(.system(.headline, design: .default, weight: .semibold))
             .foregroundStyle(isEnabled ? HousePalette.brassInk : HousePalette.textMuted.opacity(0.62))
             .frame(maxWidth: .infinity)
-            .frame(minHeight: 50)
+            .frame(minHeight: 48)
             .padding(.horizontal, 18)
             .background(
                 RoundedRectangle(cornerRadius: HousePalette.innerRadius, style: .continuous)
@@ -152,22 +196,58 @@ struct BrassPrimaryButtonStyle: ButtonStyle {
     }
 }
 
+/// Crisp ceramic-ivory action commit button for active card tables (Bid, Confirm Hand, Play Word)
+/// so active table CTAs NEVER compete with the `#F4B942` Turn Beacon!
+struct IvoryCommitButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+    var compact: Bool = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: compact ? 13.5 : 15, weight: .bold))
+            .foregroundStyle(isEnabled ? HousePalette.selectedChipInk : HousePalette.disabledInk.opacity(0.75))
+            .frame(minHeight: compact ? 36 : 42)
+            .padding(.horizontal, compact ? 14 : 18)
+            .background(
+                RoundedRectangle(cornerRadius: compact ? 9 : 11, style: .continuous)
+                    .fill(isEnabled ? HousePalette.selectedChipBg : HousePalette.disabledSurface.opacity(0.72))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: compact ? 9 : 11, style: .continuous)
+                    .strokeBorder(
+                        isEnabled ? HousePalette.dealerDiscBorder.opacity(0.65) : HousePalette.hairline,
+                        lineWidth: 1
+                    )
+            )
+            .shadow(color: isEnabled ? Color.black.opacity(0.26) : .clear, radius: 4, y: 2)
+            .scaleEffect(configuration.isPressed && isEnabled ? 0.97 : 1.0)
+            .animation(.spring(response: 0.18, dampingFraction: 0.8), value: configuration.isPressed)
+    }
+}
+
 /// Tonal raised-felt secondary action button style with top rim highlight.
 struct FeltRaisedButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
+            .font(.system(.subheadline, design: .default, weight: .semibold))
             .foregroundStyle(isEnabled ? HousePalette.textPrimary : HousePalette.disabledInk)
+            .frame(minHeight: 42)
+            .padding(.horizontal, 14)
             .background(
                 RoundedRectangle(cornerRadius: HousePalette.innerRadius, style: .continuous)
-                    .fill(configuration.isPressed ? HousePalette.raisedPressed : HousePalette.raised)
+                    .fill(
+                        isEnabled
+                            ? (configuration.isPressed ? HousePalette.raisedPressed : HousePalette.raised)
+                            : HousePalette.disabledSurface.opacity(0.70)
+                    )
             )
             .overlay(
                 RoundedRectangle(cornerRadius: HousePalette.innerRadius, style: .continuous)
-                    .strokeBorder(HousePalette.hairlineStrong, lineWidth: 1)
+                    .strokeBorder(isEnabled ? HousePalette.hairlineStrong : HousePalette.hairline, lineWidth: 1)
             )
-            .scaleEffect(configuration.isPressed && isEnabled ? 0.985 : 1.0)
-            .animation(.spring(response: 0.22, dampingFraction: 0.8), value: configuration.isPressed)
+            .scaleEffect(configuration.isPressed && isEnabled ? 0.98 : 1.0)
+            .animation(.spring(response: 0.2, dampingFraction: 0.82), value: configuration.isPressed)
     }
 }

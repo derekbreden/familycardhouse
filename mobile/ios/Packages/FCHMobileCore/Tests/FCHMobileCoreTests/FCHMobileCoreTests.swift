@@ -908,6 +908,102 @@ final class FCHMobileCoreTests: XCTestCase {
         let decodedGameView = try decoder.decode(LiveServerMessage.self, from: try flatView.jsonData())
         XCTAssertEqual(decodedGameView, .gameView(realView))
     }
+
+    // MARK: - Game-Authentic Card Hand Ordering (Phase 2 Triad Invariants)
+
+    func testPitch17CardTrumpOrderAndRulesetModes() {
+        let cards: [WireCard] = [
+            WireCard(id: 1, face: .standard(suit: .hearts, rank: .two)),
+            WireCard(id: 2, face: .standard(suit: .diamonds, rank: .three)), // Off-Three (hearts)
+            WireCard(id: 3, face: .standard(suit: .hearts, rank: .three)),
+            WireCard(id: 4, face: .standard(suit: .hearts, rank: .ten)),
+            WireCard(id: 5, face: .joker(.low)),
+            WireCard(id: 6, face: .joker(.high)),
+            WireCard(id: 7, face: .standard(suit: .diamonds, rank: .jack)),  // Off-Jack (hearts)
+            WireCard(id: 8, face: .standard(suit: .hearts, rank: .jack)),
+            WireCard(id: 9, face: .standard(suit: .hearts, rank: .ace)),
+            WireCard(id: 10, face: .standard(suit: .clubs, rank: .king)),
+            WireCard(id: 11, face: .standard(suit: .spades, rank: .ace)),
+            WireCard(id: 12, face: .standard(suit: .diamonds, rank: .queen)),
+        ]
+
+        // 13-point mode: A♥ > J♥ > J♦(Off-J) > HI★ > LO☆ > 10♥ > 3♥ > 3♦(Off-3) > 2♥, then gap, then alternating off-suits
+        let ordered13 = CardHandOrdering.orderPitchHand(cards, trump: .hearts, pointsMode: "thirteen")
+        XCTAssertEqual(
+            ordered13.map(\.card.shortLabel),
+            ["A♥", "J♥", "J♦", "Hi★", "Lo☆", "10♥", "3♥", "3♦", "2♥", "A♠", "Q♦", "K♣"]
+        )
+        XCTAssertEqual(ordered13[2].pitchRole, .offJack(effectiveTrump: .hearts))
+        XCTAssertEqual(ordered13[6].pitchRole, .onThree(effectiveTrump: .hearts))
+        XCTAssertEqual(ordered13[7].pitchRole, .offThree(effectiveTrump: .hearts))
+        XCTAssertEqual(ordered13[9].gapBefore, .trumpToOffSuit)
+        XCTAssertEqual(ordered13[10].gapBefore, .suitBoundary)
+        XCTAssertEqual(ordered13[11].gapBefore, .suitBoundary)
+
+        // 10-point mode: Off-Three (3♦) is NOT trump (drops into diamonds off-suit)
+        let ordered10 = CardHandOrdering.orderPitchHand(cards, trump: .hearts, pointsMode: "ten")
+        let trumpLabels10 = ordered10.filter { $0.pitchRole.isTrump }.map(\.card.shortLabel)
+        XCTAssertEqual(trumpLabels10, ["A♥", "J♥", "J♦", "Hi★", "Lo☆", "10♥", "3♥", "2♥"])
+
+        // 3-point mode: Neither Off-Jack, Off-Three, nor Jokers are trump
+        let ordered3 = CardHandOrdering.orderPitchHand(cards, trump: .hearts, pointsMode: "three")
+        let trumpLabels3 = ordered3.filter { $0.pitchRole.isTrump }.map(\.card.shortLabel)
+        XCTAssertEqual(trumpLabels3, ["A♥", "J♥", "10♥", "3♥", "2♥"])
+
+        // Pre-trump auction: Jokers leftmost + trumpToOffSuit gap + void-aware alternating suits
+        let preTrump = CardHandOrdering.orderPitchHand(cards, trump: nil, pointsMode: "thirteen")
+        XCTAssertEqual(Array(preTrump.prefix(2)).map(\.card.shortLabel), ["Hi★", "Lo☆"])
+        XCTAssertEqual(preTrump[2].gapBefore, .trumpToOffSuit)
+    }
+
+    func testBridgeVoidAwareAlternationAndDummyColumns() {
+        // Void in Clubs: Spades, Hearts, Diamonds -> MUST alternate R-B-R (Hearts, Spades, Diamonds) so red suits don't touch!
+        let voidClubs = CardHandOrdering.alternatingSuitOrder(presentSuits: [.spades, .hearts, .diamonds])
+        XCTAssertEqual(voidClubs, [.hearts, .spades, .diamonds])
+
+        // Void in Hearts: Spades, Clubs, Diamonds -> MUST alternate B-R-B (Spades, Diamonds, Clubs)
+        let voidHearts = CardHandOrdering.alternatingSuitOrder(presentSuits: [.spades, .clubs, .diamonds])
+        XCTAssertEqual(voidHearts, [.spades, .diamonds, .clubs])
+
+        // Play with Hearts trump: Hearts leftmost, then alternating starting black (Spades, Diamonds, Clubs)
+        let heartsTrump = CardHandOrdering.alternatingSuitOrder(
+            presentSuits: [.spades, .hearts, .clubs, .diamonds],
+            leadingSuit: .hearts
+        )
+        XCTAssertEqual(heartsTrump, [.hearts, .spades, .diamonds, .clubs])
+
+        let dummyCards: [WireCard] = [
+            WireCard(id: 1, face: .standard(suit: .clubs, rank: .king)),
+            WireCard(id: 2, face: .standard(suit: .hearts, rank: .ten)),
+            WireCard(id: 3, face: .standard(suit: .hearts, rank: .ace)),
+            WireCard(id: 4, face: .standard(suit: .spades, rank: .queen)),
+            WireCard(id: 5, face: .standard(suit: .diamonds, rank: .jack)),
+        ]
+        let columns = CardHandOrdering.bridgeDummyColumns(dummyCards, trump: .hearts)
+        XCTAssertEqual(columns.map(\.suit), [.hearts, .spades, .diamonds, .clubs])
+        XCTAssertEqual(columns[0].cards.map(\.shortLabel), ["A♥", "10♥"])
+        XCTAssertTrue(columns[0].isTrump)
+    }
+
+    func testCribbageAceLowAndRollingGreenSortModes() {
+        let cribCards: [WireCard] = [
+            WireCard(id: 1, face: .standard(suit: .hearts, rank: .king)),
+            WireCard(id: 2, face: .standard(suit: .clubs, rank: .five)),
+            WireCard(id: 3, face: .standard(suit: .spades, rank: .ace)),
+            WireCard(id: 4, face: .standard(suit: .diamonds, rank: .five)),
+            WireCard(id: 5, face: .standard(suit: .hearts, rank: .two)),
+            WireCard(id: 6, face: .standard(suit: .spades, rank: .ten)),
+        ]
+        let cribOrdered = CardHandOrdering.orderCribbageHand(cribCards)
+        XCTAssertEqual(cribOrdered.map(\.card.shortLabel), ["A♠", "2♥", "5♣", "5♦", "10♠", "K♥"])
+
+        let rgBySuit = CardHandOrdering.orderRollingGreenHand(cribCards, mode: .bySuit)
+        XCTAssertEqual(rgBySuit.map(\.card.shortLabel), ["A♠", "10♠", "2♥", "K♥", "5♣", "5♦"])
+        XCTAssertEqual(rgBySuit[2].gapBefore, .suitBoundary)
+
+        let rgByRank = CardHandOrdering.orderRollingGreenHand(cribCards, mode: .byRank)
+        XCTAssertEqual(rgByRank.map(\.card.shortLabel), ["A♠", "2♥", "5♣", "5♦", "10♠", "K♥"])
+    }
 }
 
 // MARK: - Stub URLProtocol for LiveHouseClient Tests
