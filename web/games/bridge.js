@@ -10,7 +10,9 @@ import {
   renderPlayerDock,
   seatName,
   renderBridgeTPad,
+  renderPeekingScoreEdge,
   openPaperPadOverlay,
+  applyTrickCascadeSlot,
   escapeHtml,
 } from './common.js';
 
@@ -47,35 +49,35 @@ function formatBidCall(entry) {
   return `<span class="bridge-bid-chip${red ? ' red' : ''}">${lvl}${sym}</span>`;
 }
 
-const COMPASS_ORDER = ['N', 'E', 'S', 'W'];
-
-function renderVulnerabilityCompass(vul, myCompass = 'S') {
+function vulnerabilityLabel(vul) {
   const ns = Boolean(vul?.ns);
   const ew = Boolean(vul?.ew);
-  const myIdx = Math.max(0, COMPASS_ORDER.indexOf(myCompass));
-  const bot = COMPASS_ORDER[myIdx];
-  const left = COMPASS_ORDER[(myIdx + 1) % 4];
-  const top = COMPASS_ORDER[(myIdx + 2) % 4];
-  const right = COMPASS_ORDER[(myIdx + 3) % 4];
-  const isVul = (c) => ((c === 'N' || c === 'S') ? ns : ew);
-  const vulText = ns && ew ? 'All Vul' : (ns ? 'NS Vul' : (ew ? 'EW Vul' : 'None Vul'));
+  if (ns && ew) return 'Both Vulnerable';
+  if (ns) return 'NS Vulnerable';
+  if (ew) return 'EW Vulnerable';
+  return '';
+}
 
-  const wrap = document.createElement('div');
-  wrap.className = 'bridge-vul-wrap';
-  const box = document.createElement('div');
-  box.className = 'bridge-vul-compass';
-  box.title = `${vulText} (Bottom: ${bot})`;
-  box.innerHTML = `
-    <span class="vn${isVul(top) ? ' vul' : ''}">${top}</span>
-    <span class="vs${isVul(bot) ? ' vul' : ''}">${bot}</span>
-    <span class="vw${isVul(left) ? ' vul' : ''}">${left}</span>
-    <span class="ve${isVul(right) ? ' vul' : ''}">${right}</span>
-  `;
-  const cap = document.createElement('span');
-  cap.className = 'bridge-vul-caption';
-  cap.textContent = vulText;
-  wrap.append(box, cap);
-  return wrap;
+function bridgeSideTotals(st, scores, mySeatId) {
+  const partnerships = st.partnerships || {};
+  const nsSeats = partnerships.NS || [st.compass_seats?.N || 'North', st.compass_seats?.S || 'South'];
+  const ewSeats = partnerships.EW || [st.compass_seats?.E || 'East', st.compass_seats?.W || 'West'];
+  const viewerIsNS = nsSeats.includes(mySeatId);
+  const weSide = viewerIsNS ? 'NS' : 'EW';
+  const theySide = viewerIsNS ? 'EW' : 'NS';
+  const weSeats = viewerIsNS ? nsSeats : ewSeats;
+  const theySeats = viewerIsNS ? ewSeats : nsSeats;
+  const weTotal = scores?.[weSide]
+    ?? scores?.[weSeats[0]]
+    ?? (viewerIsNS
+      ? ((st.rubber?.ns_below_total || 0) + (st.rubber?.ns_above_total || 0))
+      : ((st.rubber?.ew_below_total || 0) + (st.rubber?.ew_above_total || 0)));
+  const theyTotal = scores?.[theySide]
+    ?? scores?.[theySeats[0]]
+    ?? (viewerIsNS
+      ? ((st.rubber?.ew_below_total || 0) + (st.rubber?.ew_above_total || 0))
+      : ((st.rubber?.ns_below_total || 0) + (st.rubber?.ns_above_total || 0)));
+  return { weTotal, theyTotal };
 }
 
 export function renderBridge(root, view, ctx) {
@@ -111,43 +113,51 @@ export function renderBridge(root, view, ctx) {
 
   root.replaceChildren();
 
-  // Compact context bar (ZERO gold; red suit colored crimson!)
+  // Quiet context bar: contract + tricks during Play; quiet vulnerability ONLY when vulnerable!
   const myCompass = seatCompass.get(me) || 'S';
+  const scoring = view.phase === 'hand_summary' || view.phase === 'game_over' || Boolean(view.finished);
+  const vulText = vulnerabilityLabel(st.vulnerability);
   const contractShort = contractObj
     ? `${contractObj.level}${contractObj.strain === 'notrump' ? 'NT' : (SUIT_SYMBOLS[contractObj.strain] || contractObj.strain)}${contractObj.doubling === 'redoubled' ? 'XX' : contractObj.doubling === 'doubled' ? 'X' : ''}`
     : '';
   const isRedContract = contractObj && (contractObj.strain === 'hearts' || contractObj.strain === 'diamonds');
   const contractText = contractObj
     ? `${contractShort} by ${declarerSeat === me ? 'You' : seatName(seats, declarerSeat)}`
-    : `Deal ${st.deal_number || 1}`;
-  const ctxBar = document.createElement('div');
-  ctxBar.className = 'fch-context-bar';
-  if (contractObj) {
+    : '';
+
+  if (view.phase === 'play' && contractObj) {
+    const ctxBar = document.createElement('div');
+    ctxBar.className = 'fch-context-bar';
     ctxBar.innerHTML = `
       <span><strong style="color:${isRedContract ? '#f58890' : 'var(--text)'}">${escapeHtml(contractShort)}</strong> by ${escapeHtml(declarerSeat === me ? 'You' : seatName(seats, declarerSeat))}</span>
       <span class="muted">·</span>
       <span>Tricks NS ${tricksWon.ns ?? tricksWon.NS ?? 0} / EW ${tricksWon.ew ?? tricksWon.EW ?? 0}</span>
+      ${vulText ? `<span class="muted">·</span><span class="bridge-vul-note">${escapeHtml(vulText)}</span>` : ''}
     `;
-  } else {
-    ctxBar.innerHTML = `
-      <strong>Deal ${st.deal_number || 1}</strong>
-      <span class="muted">·</span>
-      <span>Tricks NS ${tricksWon.ns ?? tricksWon.NS ?? 0} / EW ${tricksWon.ew ?? tricksWon.EW ?? 0}</span>
-    `;
+    root.append(ctxBar);
+  } else if (view.phase === 'auction' && vulText) {
+    const ctxBar = document.createElement('div');
+    ctxBar.className = 'fch-context-bar';
+    ctxBar.innerHTML = `<span class="bridge-vul-note">${escapeHtml(vulText)}</span>`;
+    root.append(ctxBar);
   }
-  const scorePadBtn = document.createElement('button');
-  scorePadBtn.type = 'button';
-  scorePadBtn.className = 'pill';
-  scorePadBtn.textContent = 'Score Pad';
-  scorePadBtn.onclick = () => openPaperPadOverlay(renderBridgeTPad({
-    state: st,
-    scores: view.scores || {},
-    seats,
-    mySeatId: me,
-    isFinished: Boolean(view.finished),
-  }));
-  ctxBar.append(scorePadBtn);
-  root.append(ctxBar);
+
+  // Peeking-Edge Bridge T-Mark Score Sheet (hidden when full T-Pad is already visible!)
+  if (!scoring) {
+    const { weTotal, theyTotal } = bridgeSideTotals(st, view.scores || {}, me);
+    root.append(renderPeekingScoreEdge({
+      mode: 'bridge',
+      weScore: weTotal,
+      theyScore: theyTotal,
+      onClick: () => openPaperPadOverlay(renderBridgeTPad({
+        state: st,
+        scores: view.scores || {},
+        seats,
+        mySeatId: me,
+        isFinished: Boolean(view.finished),
+      })),
+    }));
+  }
 
   const centerEl = document.createElement('div');
   centerEl.style.width = '100%';
@@ -273,23 +283,33 @@ export function renderBridge(root, view, ctx) {
       }));
     }
 
-    const arena = document.createElement('div');
-    arena.className = 'fch-trick-arena';
+    const stage = document.createElement('div');
+    stage.className = 'pt-stage bridge-trick-stage';
+    const field = document.createElement('div');
+    field.className = 'pt-field fch-trick-cascade bridge-trick-cascade';
+    field.style.setProperty('--total-slots', '4');
+    field.setAttribute('role', 'group');
+    field.setAttribute('aria-label', `Trick ${st.trick_number || 1}`);
     if (!trick.length) {
-      arena.innerHTML = `<span class="fch-felt-label">Trick ${st.trick_number || 1}</span>`;
+      field.innerHTML = `<span class="fch-felt-label">Trick ${st.trick_number || 1}</span>`;
     } else {
-      for (const play of trick) {
+      trick.forEach((play, idx) => {
         const slot = document.createElement('div');
-        slot.className = 'fch-trick-slot';
-        slot.append(renderCardEl(play.card, { compact: true }));
+        slot.className = 'pt-spot';
+        applyTrickCascadeSlot(slot, idx);
+        const whoText = play.seat === me ? 'You' : seatName(seats, play.seat);
+        const cardEl = renderCardEl(play.card, { compact: true });
+        slot.append(cardEl);
         const who = document.createElement('span');
-        who.className = 'fch-trick-who';
-        who.textContent = play.seat === me ? 'You' : seatName(seats, play.seat);
+        who.className = 'pt-owner';
+        who.textContent = whoText;
+        who.title = whoText;
         slot.append(who);
-        arena.append(slot);
-      }
+        field.append(slot);
+      });
     }
-    centerEl.append(arena);
+    stage.append(field);
+    centerEl.append(stage);
   } else if (view.phase === 'hand_summary' || view.phase === 'game_over') {
     const bd = st.last_breakdown;
     const wrap = document.createElement('div');
@@ -384,11 +404,6 @@ export function renderBridge(root, view, ctx) {
       })
     : null;
 
-  const tools = document.createElement('div');
-  tools.className = 'bridge-tools';
-  tools.append(renderVulnerabilityCompass(st.vulnerability, myCompass));
-  if (choice.button) tools.append(choice.button);
-
   const myCall = view.phase === 'auction' ? lastCallBySeat.get(me) : null;
   root.append(renderPlayerDock({
     mySeatId: me,
@@ -401,7 +416,7 @@ export function renderBridge(root, view, ctx) {
     calloutText: myCall?.text || '',
     calloutKind: myCall?.kind || 'brass',
     fanEl,
-    utilityEl: tools,
+    utilityEl: choice.button,
     prefs,
   }));
 }

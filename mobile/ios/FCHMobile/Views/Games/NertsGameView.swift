@@ -15,6 +15,8 @@ struct NertsGameView: View {
     let prefs: PersonalPrefs
     let onAction: (JSONValue) -> Void
 
+    @Environment(TableMenuExtras.self) private var menuExtras: TableMenuExtras?
+
     private enum NertsSelection: Equatable {
         case nerts
         case waste
@@ -41,12 +43,14 @@ struct NertsGameView: View {
         }
     }
 
+    private var showPeekingScore: Bool {
+        !(snapshot.phase == "round_summary" || snapshot.phase == "game_over" || snapshot.finished)
+    }
+
     var body: some View {
         GeometryReader { geo in
             let profile = TableLayoutProfile(size: geo.size)
-            VStack(spacing: 0) {
-                floatingStatusBar(profile: profile)
-
+            ZStack {
                 switch snapshot.phase {
                 case "round_summary", "game_over":
                     summaryPhase(profile: profile)
@@ -56,58 +60,43 @@ struct NertsGameView: View {
                     }
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay(alignment: .topTrailing) {
+                if showPeekingScore {
+                    PeekingScoreSheetEdge(
+                        preview: MultiRoundPadBuilders.nertsPeek(state: state, scores: snapshot.scores, seatID: seatID),
+                        compact: profile.isCompact
+                    ) {
+                        showScoreSheet = true
+                    }
+                    .padding(.top, profile.isCompact ? 4 : 8)
+                }
+            }
+            .peekingPaperOverlay(isPresented: $showScoreSheet) {
+                let built = MultiRoundPadBuilders.nertsPad(state: state, seatID: seatID)
+                PaperScorePadView(
+                    title: "Nerts Score Pad",
+                    subtitle: "Round \(state.round)",
+                    columns: built.columns,
+                    rows: built.rows,
+                    targetLabel: "to \(state.rules.targetScore)",
+                    emptyPrompt: "Scores will be tallied here after Round 1.",
+                    compact: profile.isCompact,
+                    showSpareLines: state.winners.isEmpty,
+                    marginColumnWidth: 34
+                )
+            }
         }
-        .onChange(of: snapshot.phase) { _, _ in selection = nil }
+        .onChange(of: snapshot.phase) { _, newPhase in
+            selection = nil
+            if newPhase == "round_summary" || newPhase == "game_over" {
+                showScoreSheet = false
+            }
+        }
         .onChange(of: state.round) { _, _ in selection = nil }
         .onChange(of: selectedCards) { previous, current in
             if previous.source == current.source && previous.ids != current.ids { selection = nil }
         }
-        .sheet(isPresented: $showScoreSheet) {
-            NertsScoreSheet(state: state, seatID: seatID)
-                .preferredColorScheme(.dark)
-        }
-    }
-
-    // MARK: - Quiet Floating Top Status Strip (ZERO Gold Border!)
-
-    private func floatingStatusBar(profile: TableLayoutProfile) -> some View {
-        HStack(spacing: 8) {
-            Text("Round \(state.round) · Simultaneous")
-                .font(.system(size: profile.isCompact ? 12 : 13.5, weight: .semibold))
-                .foregroundStyle(HousePalette.textSecondary)
-                .padding(.leading, 2)
-
-            Spacer(minLength: 6)
-
-            if let board = myBoard, state.legal.canVoteStuck {
-                Button {
-                    HouseHaptics.light()
-                    onAction(["action": "vote_stuck"])
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: board.stuckVoted ? "hand.raised.fill" : "hand.raised")
-                            .font(.system(size: 10.5, weight: .bold))
-                        Text(board.stuckVoted ? "Stuck ✓" : "Stuck?")
-                            .font(.caption.weight(.semibold))
-                    }
-                    .foregroundStyle(board.stuckVoted ? HousePalette.selectedChipInk : HousePalette.textSecondary)
-                    .padding(.horizontal, 10)
-                    .frame(height: profile.isCompact ? 30 : 34)
-                    .background(board.stuckVoted ? HousePalette.selectedChipBg : HousePalette.chromeBg, in: Capsule())
-                    .overlay(Capsule().strokeBorder(HousePalette.chromeHairline, lineWidth: 1))
-                }
-                .buttonStyle(.plain)
-            }
-
-            TableScorePill(
-                text: "Score \(myBoard?.score ?? (snapshot.scores[seatID] ?? 0))",
-                compact: profile.isCompact,
-                action: { showScoreSheet = true }
-            )
-        }
-        .padding(.horizontal, profile.isWide ? 18 : 12)
-        .padding(.top, 2)
-        .padding(.bottom, 4)
     }
 
     // MARK: - Active Real-Time Nerts Parlor Table (ZERO Turn Beacon!)
@@ -156,39 +145,55 @@ struct NertsGameView: View {
             .padding(.horizontal, profile.isCompact ? 8 : 20)
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
 
-            // Bottom Dock: Symmetric 4:3 Self-Chair (NO Turn Beacon!) + Stock + 3-Card Overlapped Waste Fan
-            HStack(alignment: .bottom, spacing: profile.isCompact ? 10 : 24) {
-                TableSeatPod(
-                    name: seatID,
-                    videoState: presence.selfVideoState(isActiveTurn: false),
-                    seatID: seatID,
-                    isSelf: true,
-                    stat: "\(board.score) pts",
-                    isActiveTurn: false,
-                    nertsCount: board.nertsCount,
-                    deckSwatch: HousePalette.deckBackColor(for: deckStyle(for: board.deckBack)),
-                    compact: profile.isCompact
-                )
+            // Bottom Dock: Symmetric 4:3 Self-Chair (NO Turn Beacon, NO duplicate Nerts badge!) + Stock/Waste + Stuck?/NERTS!
+            ParlorPlayerDock(
+                profile: profile,
+                handedness: prefs.handedness,
+                selfName: seatID,
+                selfVideoState: presence.selfVideoState(isActiveTurn: false),
+                selfSeatID: seatID,
+                selfStat: "\(board.score) pts",
+                isActiveTurn: false,
+                nertsCount: nil,
+                deckSwatch: HousePalette.deckBackColor(for: deckStyle(for: board.deckBack)),
+                utility: {
+                    VStack(alignment: prefs.handedness == .left ? .leading : .trailing, spacing: 6) {
+                        if state.legal.canCallNerts || board.canCallNerts {
+                            Button {
+                                HouseHaptics.success()
+                                onAction(["action": "call_nerts"])
+                            } label: {
+                                Label("NERTS!", systemImage: "star.fill")
+                            }
+                            .buttonStyle(IvoryCommitButtonStyle(compact: profile.isCompact))
+                        }
 
-                Spacer(minLength: 4)
-
-                // Stock Flip Pile + 3-Card Overlapped Horizontal Waste Fan
-                stockAndWasteFan(board: board, cardW: profile.isCompact ? 58 : 74, profile: profile)
-
-                Spacer(minLength: 4)
-
-                if state.legal.canCallNerts || board.canCallNerts {
-                    Button {
-                        HouseHaptics.success()
-                        onAction(["action": "call_nerts"])
-                    } label: {
-                        Label("NERTS!", systemImage: "star.fill")
+                        if state.legal.canVoteStuck {
+                            Button {
+                                HouseHaptics.light()
+                                onAction(["action": "vote_stuck"])
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: board.stuckVoted ? "hand.raised.fill" : "hand.raised")
+                                        .font(.system(size: 10.5, weight: .bold))
+                                    Text(board.stuckVoted ? "Stuck ✓" : "Stuck?")
+                                        .font(.caption.weight(.semibold))
+                                }
+                                .foregroundStyle(board.stuckVoted ? HousePalette.selectedChipInk : HousePalette.textSecondary)
+                                .padding(.horizontal, 10)
+                                .frame(height: profile.isCompact ? 32 : 34)
+                                .background(board.stuckVoted ? HousePalette.selectedChipBg : HousePalette.chromeBg, in: Capsule())
+                                .overlay(Capsule().strokeBorder(HousePalette.chromeHairline, lineWidth: 1))
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
-                    .buttonStyle(IvoryCommitButtonStyle(compact: profile.isCompact))
+                },
+                fan: {
+                    stockAndWasteFan(board: board, cardW: profile.isCompact ? 58 : 74, profile: profile)
                 }
-            }
-            .padding(.horizontal, profile.isWide ? 24 : 12)
-            .padding(.bottom, profile.isLandscape ? 10 : 12)
+            )
+            .padding(.bottom, profile.isLandscape ? 10 : (profile.isWide ? 14 : 8))
         }
     }
 
@@ -226,23 +231,19 @@ struct NertsGameView: View {
 
             ForEach(state.foundations) { pile in
                 let accepts = foundationMove(to: pile.index) != nil
-                Button {
-                    playToFoundation(pile.index)
-                } label: {
-                    if let top = pile.cards.last {
-                        PlayingCardView(
-                            card: top.card.toPitchCard(),
-                            prefs: prefs,
-                            size: .table,
-                            explicitWidth: cardW
-                        )
-                        .overlay(alignment: .bottomTrailing) {
-                            if accepts { dropMark }
-                        }
+                if let top = pile.cards.last {
+                    PlayingCardView(
+                        card: top.card.toPitchCard(),
+                        prefs: prefs,
+                        size: .table,
+                        isPlayable: accepts,
+                        explicitWidth: cardW,
+                        action: accepts ? { playToFoundation(pile.index) } : nil
+                    )
+                    .overlay(alignment: .bottomTrailing) {
+                        if accepts { dropMark }
                     }
                 }
-                .buttonStyle(.plain)
-                .disabled(!accepts)
             }
         }
         .padding(.horizontal, profile.isWide ? 24 : 12)
@@ -264,21 +265,30 @@ struct NertsGameView: View {
     private func personalNertsPile(board: NertsPlayerBoardWire, cardW: CGFloat, profile: TableLayoutProfile) -> some View {
         let isSelected = selection == .nerts
         return VStack(spacing: 4) {
-            Text("NERTS · \(board.nertsCount)")
-                .font(.system(size: 9.5, weight: .black).monospacedDigit())
-                .foregroundStyle(board.nertsCount <= 3 ? HousePalette.alertCoral : HousePalette.textSecondary)
-
             if let top = board.nertsTop {
-                PlayingCardView(
-                    card: top.toPitchCard(),
-                    prefs: prefs,
-                    size: .table,
-                    displayMode: .fanSideIndex,
-                    isPlayable: true,
-                    isSelected: isSelected,
-                    explicitWidth: cardW,
-                    action: { toggle(.nerts) }
-                )
+                let nertsStyle = deckStyle(for: board.deckBack)
+                ZStack {
+                    if board.nertsCount > 2 {
+                        CardBackView(style: nertsStyle, width: cardW)
+                            .offset(x: -3.5, y: 3.5)
+                            .allowsHitTesting(false)
+                    }
+                    if board.nertsCount > 1 {
+                        CardBackView(style: nertsStyle, width: cardW)
+                            .offset(x: -1.8, y: 1.8)
+                            .allowsHitTesting(false)
+                    }
+                    PlayingCardView(
+                        card: top.toPitchCard(),
+                        prefs: prefs,
+                        size: .table,
+                        displayMode: .fanSideIndex,
+                        isPlayable: true,
+                        isSelected: isSelected,
+                        explicitWidth: cardW,
+                        action: { toggle(.nerts) }
+                    )
+                }
             } else {
                 Button {
                     onAction(["action": "call_nerts"])
@@ -294,6 +304,10 @@ struct NertsGameView: View {
                 }
                 .buttonStyle(.plain)
             }
+
+            Text("NERTS · \(board.nertsCount)")
+                .font(.system(size: 9.5, weight: .black).monospacedDigit())
+                .foregroundStyle(board.nertsCount <= 3 ? HousePalette.alertCoral : HousePalette.textSecondary)
         }
     }
 
@@ -308,11 +322,7 @@ struct NertsGameView: View {
         let stackH = cardH + CGFloat(max(0, pile.count - 1)) * step
         let acceptsDrop = selection.flatMap { sel in matchingWorkMove(from: sel, toCol: col) } != nil
 
-        return VStack(spacing: 4) {
-            Text("Col \(col + 1)")
-                .font(.system(size: 9.5, weight: .semibold))
-                .foregroundStyle(HousePalette.textMuted)
-
+        return Group {
             if pile.isEmpty {
                 Button {
                     handleWorkTap(col: col, cardIndex: nil, pile: pile)
@@ -366,7 +376,7 @@ struct NertsGameView: View {
     private func stockAndWasteFan(board: NertsPlayerBoardWire, cardW: CGFloat, profile: TableLayoutProfile) -> some View {
         let style = deckStyle(for: board.deckBack)
         let fanCards = Array(board.wasteFan.suffix(3))
-        let fanStep: CGFloat = profile.isCompact ? 18 : 24
+        let fanStep: CGFloat = profile.isCompact ? 23 : 30
         let fanW = cardW + CGFloat(max(0, fanCards.count - 1)) * fanStep
 
         return HStack(alignment: .center, spacing: profile.isCompact ? 10 : 14) {
@@ -532,36 +542,26 @@ struct NertsGameView: View {
                         onAction(["action": "next_round"])
                     } label: {
                         Text("Deal Next Round")
-                            .frame(maxWidth: .infinity)
+                            .frame(maxWidth: profile.isCompact ? .infinity : 260)
+                    }
+                    .buttonStyle(IvoryCommitButtonStyle(compact: false))
+                } else if snapshot.finished {
+                    Button {
+                        HouseHaptics.medium()
+                        if let restart = menuExtras?.onStartNewGame {
+                            restart()
+                        } else {
+                            onAction(["action": "next_round"])
+                        }
+                    } label: {
+                        Text("Play Again")
+                            .frame(maxWidth: profile.isCompact ? .infinity : 260)
                     }
                     .buttonStyle(IvoryCommitButtonStyle(compact: false))
                 }
             }
             .frame(maxWidth: 560)
             .padding(profile.isWide ? 22 : 14)
-        }
-    }
-}
-
-private struct NertsScoreSheet: View {
-    let state: NertsSeatState
-    let seatID: String
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        let built = MultiRoundPadBuilders.nertsPad(state: state, seatID: seatID)
-        TabletopPaperSheet(onDismiss: { dismiss() }) {
-            PaperScorePadView(
-                title: "Nerts Score Pad",
-                subtitle: "Round \(state.round)",
-                columns: built.columns,
-                rows: built.rows,
-                targetLabel: "to \(state.rules.targetScore)",
-                emptyPrompt: "Scores will be tallied here after Round 1.",
-                compact: false,
-                showSpareLines: state.winners.isEmpty,
-                marginColumnWidth: 34
-            )
         }
     }
 }

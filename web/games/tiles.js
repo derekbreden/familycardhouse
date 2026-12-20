@@ -1,4 +1,13 @@
-import { renderSeatPod, seatName, cleanSeatLabel, renderPaperScorePad, openPaperPadOverlay, escapeHtml } from './common.js';
+import {
+  renderSeatPod,
+  seatsClockwiseFrom,
+  seatName,
+  cleanSeatLabel,
+  renderPaperScorePad,
+  renderPeekingScoreEdge,
+  openPaperPadOverlay,
+  escapeHtml,
+} from './common.js';
 
 let rackOrderIds = [];
 let selectedTileId = null;
@@ -6,6 +15,8 @@ let pendingPlacements = [];
 let blankPickTarget = null;
 let zoomed = false;
 let confirmPass = false;
+let swapMode = false;
+let swapTileIds = new Set();
 let lastMoveKey = '';
 
 const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
@@ -35,11 +46,20 @@ export function renderTiles(root, view, ctx) {
     selectedTileId = null;
     confirmPass = false;
     blankPickTarget = null;
+    swapMode = false;
+    swapTileIds.clear();
   }
 
   const rackIds = new Set(rack.map((t) => t.id));
   pendingPlacements = pendingPlacements.filter((p) => rackIds.has(p.tile_id));
   if (selectedTileId != null && !rackIds.has(selectedTileId)) selectedTileId = null;
+  for (const id of [...swapTileIds]) {
+    if (!rackIds.has(id)) swapTileIds.delete(id);
+  }
+  if (!myTurn || !legal.can_exchange || pendingPlacements.length > 0) {
+    swapMode = false;
+    swapTileIds.clear();
+  }
 
   // Maintain user shuffle order cleanly
   rackOrderIds = rackOrderIds.filter((id) => rackIds.has(id));
@@ -52,18 +72,11 @@ export function renderTiles(root, view, ctx) {
 
   root.replaceChildren();
 
-  const layout = document.createElement('div');
-  layout.className = 'tiles-layout';
-
-  // Left: 15x15 Board (ZERO live word validity checking!)
-  const boardWrap = document.createElement('div');
-  boardWrap.className = 'tiles-board-wrap';
-
-  const boardHead = document.createElement('div');
-  boardHead.className = 'fch-row';
-  boardHead.style.justifyContent = 'space-between';
-  boardHead.style.marginBottom = '8px';
-  boardHead.innerHTML = `<span class="muted">${st.bag_count ?? 0} left · Move ${st.move_number ?? 0}</span>`;
+  const perSeat = new Map(orderedIds.map((sid) => [sid, []]));
+  for (const entry of st.score_history || []) {
+    if (!perSeat.has(entry.seat)) perSeat.set(entry.seat, []);
+    perSeat.get(entry.seat).push(entry);
+  }
 
   const buildTilesPad = () => {
     const maxScore = Math.max(...orderedIds.map((sid) => view.scores?.[sid] ?? 0), 0);
@@ -74,60 +87,103 @@ export function renderTiles(root, view, ctx) {
       isSelf: sid === me,
       isWinner: winnerSet.has(sid),
     }));
-    const perSeat = new Map(orderedIds.map((sid) => [sid, []]));
-    for (const entry of st.score_history || []) {
-      if (!perSeat.has(entry.seat)) perSeat.set(entry.seat, []);
-      perSeat.get(entry.seat).push(entry);
-    }
     const maxTurns = Math.max(...orderedIds.map((sid) => perSeat.get(sid)?.length || 0), 0);
     const rows = [];
     for (let t = 0; t < maxTurns; t++) {
       const cells = {};
-      let allEnd = true;
       for (const sid of orderedIds) {
         const list = perSeat.get(sid) || [];
         if (t >= list.length) continue;
         const entry = list[t];
-        if (!entry.is_endgame) allEnd = false;
         const isLatest = t === list.length - 1;
         cells[sid] = {
           cumulative: entry.cumulative_score,
-          delta: entry.points,
           note: (entry.words && entry.words[0]) || '',
           isCrossedOff: !isLatest,
           isWinnerScore: Boolean(view.finished && isLatest && winnerSet.has(sid)),
         };
       }
-      rows.push({
-        marginLabel: allEnd && Object.keys(cells).length ? 'End' : String(t + 1),
-        cells,
-      });
+      rows.push({ cells });
     }
-    return renderPaperScorePad({
-      title: 'Tiles Score Pad',
-      subtitle: 'Word Tally',
-      columns,
-      rows,
-      emptyPrompt: 'Each word and running total will appear here as you play.',
-      showSpareLines: !view.finished,
-    });
+    return renderPaperScorePad({ columns, rows });
   };
 
-  const headBtns = document.createElement('div');
-  headBtns.className = 'fch-row';
-  const padBtn = document.createElement('button');
-  padBtn.type = 'button';
-  padBtn.className = 'pill';
-  padBtn.textContent = 'Score Pad';
-  padBtn.onclick = () => openPaperPadOverlay(buildTilesPad());
+  const buildDictionaryLookup = () => {
+    const box = document.createElement('div');
+    box.className = 'tiles-dict-box';
+    const form = document.createElement('form');
+    form.className = 'row';
+    const inp = document.createElement('input');
+    inp.type = 'text';
+    inp.placeholder = 'Check dictionary word';
+    inp.style.minWidth = '140px';
+    const btn = document.createElement('button');
+    btn.type = 'submit';
+    btn.className = 'btn subtle';
+    btn.textContent = 'Look Up';
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      const w = inp.value.trim().toUpperCase();
+      if (w) sendAction({ action: 'lookup_word', word: w });
+      inp.value = '';
+    };
+    form.append(inp, btn);
+    box.append(form);
+    if (dictCheck) {
+      const res = document.createElement('div');
+      res.style.marginTop = '6px';
+      res.style.fontSize = '.84rem';
+      res.innerHTML = `<strong>${escapeHtml(dictCheck.word.toUpperCase())}</strong>: <span style="color:${dictCheck.valid ? 'var(--emerald)' : 'var(--coral)'}">${dictCheck.valid ? 'Valid' : 'Not in dictionary'}</span>`;
+      box.append(res);
+    }
+    return box;
+  };
+
+  // Expose Dictionary inside Table Menu instead of permanent right-hand sidebar
+  if (legal.can_lookup_word && ctx.setTableMenuContent) {
+    ctx.setTableMenuContent('Dictionary', [buildDictionaryLookup()]);
+  }
+
+  // Peeking-Edge Score Sheet (hidden when full score sheet is already visible at match end!)
+  if (!view.finished) {
+    const priorsFor = (sid) => (perSeat.get(sid) || [])
+      .map((e) => e.cumulative_score)
+      .filter((v) => v != null)
+      .slice(0, -1)
+      .slice(-2);
+    const { opponents } = seatsClockwiseFrom(seats, orderedIds, me);
+    const nextOpp = opponents[0];
+    root.append(renderPeekingScoreEdge({
+      mode: 'individual',
+      myLabel: cleanSeatLabel(seats, me, me),
+      myScore: view.scores?.[me] ?? 0,
+      myPriorScores: priorsFor(me),
+      nextLabel: nextOpp ? cleanSeatLabel(seats, nextOpp.id, me) : '',
+      nextScore: nextOpp ? (view.scores?.[nextOpp.id] ?? 0) : null,
+      nextPriorScores: nextOpp ? priorsFor(nextOpp.id) : [],
+      onClick: () => openPaperPadOverlay(buildTilesPad()),
+    }));
+  }
+
+  const layout = document.createElement('div');
+  layout.className = 'tiles-layout';
+
+  // Left: 15x15 Walnut Board resting directly on bare baize (ZERO dark outer chrome box!)
+  const boardWrap = document.createElement('div');
+  boardWrap.className = 'tiles-board-wrap';
+
+  const boardHead = document.createElement('div');
+  boardHead.className = 'fch-row tiles-board-head';
+  const bagCount = st.bag_count ?? 0;
+  boardHead.innerHTML = `<span class="muted">${bagCount} ${bagCount === 1 ? 'tile' : 'tiles'} in bag</span>`;
+
   const zoomBtn = document.createElement('button');
   zoomBtn.type = 'button';
-  zoomBtn.className = 'pill';
+  zoomBtn.className = 'pill tiles-zoom-btn';
   zoomBtn.setAttribute('aria-pressed', String(zoomed));
   zoomBtn.textContent = zoomed ? 'Reset Zoom' : 'Zoom In';
   zoomBtn.onclick = () => { zoomed = !zoomed; rerender(); };
-  headBtns.append(padBtn, zoomBtn);
-  boardHead.append(headBtns);
+  boardHead.append(zoomBtn);
   boardWrap.append(boardHead);
 
   const boardEl = document.createElement('div');
@@ -172,7 +228,7 @@ export function renderTiles(root, view, ctx) {
         const bLabels = { start: '★', dl: '2L', tl: '3L', dw: '2W', tw: '3W' };
         cell.textContent = (r === 7 && c === 7) ? '★' : (bLabels[bonus.toLowerCase()] || '');
         cell.onclick = () => {
-          if (!myTurn || selectedTileId == null) return;
+          if (!myTurn || swapMode || selectedTileId == null) return;
           confirmPass = false;
           const tile = rack.find((t) => t.id === selectedTileId);
           if (!tile) return;
@@ -199,33 +255,32 @@ export function renderTiles(root, view, ctx) {
   boardWrap.append(boardEl);
   layout.append(boardWrap);
 
-  // Right Sidebar: Symmetric 4:3 Chairs + Challenge/Lookup + Single-Row Walnut Rack + Shuffle/Recall
+  // Right Area: Bare-baize 4:3 Chairs + Inline Challenge Review + Walnut Rack + Shuffle/Recall
   const sidebar = document.createElement('div');
   sidebar.className = 'tiles-sidebar';
 
-  const chairsPanel = document.createElement('div');
-  chairsPanel.className = 'fch-panel';
   const chairsRow = document.createElement('div');
   chairsRow.className = 'tiles-chairs-grid';
   for (const sid of orderedIds) {
     const seat = (seats || []).find((s) => s.id === sid) || { id: sid, name: sid };
     const isTurn = activeSeats.includes(sid) && !view.finished && (activeSeats.length === 1 || sid === me);
+    const tileCount = rackCounts[sid] ?? 0;
     chairsRow.append(renderSeatPod(seat, {
       isSelf: sid === me,
       isTurn,
       turnLabel: st.pending_challenge ? 'REVIEW' : sid === me ? 'YOUR TURN' : 'PLAYING',
       isOnline: onlineSet.has(sid),
       mediaState: video?.getSeatMediaState?.(sid),
-      statText: `${view.scores?.[sid] ?? 0} pts · ${rackCounts[sid] ?? 0}t`,
+      statText: `${view.scores?.[sid] ?? 0} pts · ${tileCount === 1 ? '1 tile' : `${tileCount} tiles`}`,
     }));
   }
-  chairsPanel.append(chairsRow);
-  sidebar.append(chairsPanel);
+  sidebar.append(chairsRow);
 
-  if ((view.phase === 'pending_challenge' || view.phase === 'pending_final_challenge') && st.pending_challenge) {
+  const inChallenge = (view.phase === 'pending_challenge' || view.phase === 'pending_final_challenge') && st.pending_challenge;
+  if (inChallenge) {
     const pc = st.pending_challenge;
     const cPanel = document.createElement('div');
-    cPanel.className = 'fch-panel';
+    cPanel.className = 'fch-panel tiles-challenge-card';
     const wordStr = (pc.words || []).map((w) => w.word).join(', ');
     cPanel.innerHTML = `<strong>${escapeHtml(seatName(seats, pc.played_by))} played ${escapeHtml(wordStr)} (+${pc.total_points})</strong>`;
     if (legal.can_challenge || legal.can_accept) {
@@ -250,10 +305,15 @@ export function renderTiles(root, view, ctx) {
       }
       cPanel.append(row);
     }
+    if (legal.can_lookup_word) {
+      const dictInline = buildDictionaryLookup();
+      dictInline.style.marginTop = '10px';
+      cPanel.append(dictInline);
+    }
     sidebar.append(cPanel);
   }
 
-  // Blank letter picker modal inline when placing a smooth blank tile
+  // Blank letter picker inline when placing a smooth blank tile
   if (blankPickTarget) {
     const bp = document.createElement('div');
     bp.className = 'fch-panel';
@@ -285,123 +345,142 @@ export function renderTiles(root, view, ctx) {
     sidebar.append(bp);
   }
 
-  // Single-row sculpted walnut rack with smooth blank 0-pt tiles + Shuffle + Recall
-  const rackPanel = document.createElement('div');
-  rackPanel.className = 'fch-panel';
+  // Single-row sculpted walnut rack resting directly on bare green baize + Shuffle / Recall beside rack!
+  const rackArea = document.createElement('div');
+  rackArea.className = 'tiles-rack-area';
+
+  const rackRow = document.createElement('div');
+  rackRow.className = 'tiles-rack-row';
+
   const rackEl = document.createElement('div');
   rackEl.className = 'tile-rack';
   for (const tile of visibleRack) {
+    const isSelected = swapMode ? swapTileIds.has(tile.id) : selectedTileId === tile.id;
     const piece = document.createElement('button');
     piece.type = 'button';
-    piece.className = 'tile-piece' + (selectedTileId === tile.id ? ' selected' : '');
+    piece.className = 'tile-piece' + (isSelected ? ' selected' : '');
     // Smooth blank 0-pt tile on rack (no "?" clutter!)
     if (tile.letter) {
       piece.innerHTML = `${escapeHtml(tile.letter.toUpperCase())}<span class="pts">${tile.points}</span>`;
     } else {
       piece.setAttribute('aria-label', 'Blank tile (0 points)');
     }
-    piece.setAttribute('aria-pressed', String(selectedTileId === tile.id));
+    piece.setAttribute('aria-pressed', String(isSelected));
     piece.onclick = () => {
       confirmPass = false;
-      selectedTileId = selectedTileId === tile.id ? null : tile.id;
+      if (swapMode) {
+        if (swapTileIds.has(tile.id)) swapTileIds.delete(tile.id);
+        else swapTileIds.add(tile.id);
+      } else {
+        selectedTileId = selectedTileId === tile.id ? null : tile.id;
+      }
       rerender();
     };
     rackEl.append(piece);
   }
-  rackPanel.append(rackEl);
-
-  const actRow = document.createElement('div');
-  actRow.className = 'fch-row';
-  actRow.style.marginTop = '10px';
-  actRow.style.justifyContent = 'space-between';
-
-  const shuffleBtn = document.createElement('button');
-  shuffleBtn.type = 'button';
-  shuffleBtn.className = 'btn subtle';
-  shuffleBtn.textContent = 'Shuffle';
-  shuffleBtn.onclick = () => {
-    confirmPass = false;
-    for (let i = rackOrderIds.length - 1; i > 0; i--) {
-      const j = Math.floor(Math.random() * (i + 1));
-      [rackOrderIds[i], rackOrderIds[j]] = [rackOrderIds[j], rackOrderIds[i]];
-    }
-    rerender();
-  };
-  actRow.append(shuffleBtn);
+  rackRow.append(rackEl);
 
   if (pendingPlacements.length) {
     const recallBtn = document.createElement('button');
     recallBtn.type = 'button';
-    recallBtn.className = 'btn subtle';
+    recallBtn.className = 'btn subtle tiles-recall-btn';
     recallBtn.textContent = 'Recall';
     recallBtn.onclick = () => { confirmPass = false; pendingPlacements = []; rerender(); };
-    actRow.append(recallBtn);
+    rackRow.append(recallBtn);
   }
+  rackArea.append(rackRow);
 
-  const playBtn = document.createElement('button');
-  playBtn.type = 'button';
-  playBtn.className = 'btn primary';
-  playBtn.disabled = !myTurn || !legal.can_play_tiles || !pendingPlacements.length;
-  playBtn.textContent = 'Play Word';
-  playBtn.onclick = () => {
-    const placements = pendingPlacements.map((p) => {
-      const obj = { tile_id: p.tile_id, row: p.row, col: p.col };
-      if (!p.letter && p.assigned_letter) obj.assigned_letter = p.assigned_letter;
-      return obj;
-    });
-    sendAction({ action: 'play_tiles', placements });
-    pendingPlacements = [];
-    selectedTileId = null;
-  };
-  actRow.append(playBtn);
+  const actRow = document.createElement('div');
+  actRow.className = 'fch-row tiles-rack-actions';
 
-  if (legal.can_pass) {
-    const passBtn = document.createElement('button');
-    passBtn.type = 'button';
-    passBtn.className = 'btn subtle';
-    passBtn.textContent = confirmPass ? 'Confirm Pass' : 'Pass';
-    passBtn.onclick = () => {
-      if (!confirmPass) { confirmPass = true; rerender(); return; }
+  if (swapMode) {
+    const swapConfirmBtn = document.createElement('button');
+    swapConfirmBtn.type = 'button';
+    swapConfirmBtn.className = 'btn primary';
+    swapConfirmBtn.disabled = swapTileIds.size === 0;
+    swapConfirmBtn.textContent = swapTileIds.size > 0 ? `Swap ${swapTileIds.size}` : 'Select Tiles to Swap';
+    swapConfirmBtn.onclick = () => {
+      if (!swapTileIds.size) return;
+      const tile_ids = [...swapTileIds];
+      swapMode = false;
+      swapTileIds.clear();
+      sendAction({ action: 'exchange', tile_ids });
+    };
+    actRow.append(swapConfirmBtn);
+
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'btn subtle';
+    cancelBtn.textContent = 'Cancel';
+    cancelBtn.onclick = () => {
+      swapMode = false;
+      swapTileIds.clear();
+      rerender();
+    };
+    actRow.append(cancelBtn);
+  } else {
+    const shuffleBtn = document.createElement('button');
+    shuffleBtn.type = 'button';
+    shuffleBtn.className = 'btn subtle';
+    shuffleBtn.textContent = 'Shuffle';
+    shuffleBtn.onclick = () => {
       confirmPass = false;
-      pendingPlacements = [];
-      sendAction({ action: 'pass' });
+      for (let i = rackOrderIds.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [rackOrderIds[i], rackOrderIds[j]] = [rackOrderIds[j], rackOrderIds[i]];
+      }
+      rerender();
     };
-    actRow.append(passBtn);
-  }
-  rackPanel.append(actRow);
-  sidebar.append(rackPanel);
+    actRow.append(shuffleBtn);
 
-  // Shared Dictionary Lookup (ENABLE1)
-  if (legal.can_lookup_word) {
-    const dictPanel = document.createElement('div');
-    dictPanel.className = 'fch-panel';
-    const form = document.createElement('form');
-    form.className = 'row';
-    const inp = document.createElement('input');
-    inp.type = 'text';
-    inp.placeholder = 'Check dictionary word';
-    inp.style.minWidth = '140px';
-    const btn = document.createElement('button');
-    btn.type = 'submit';
-    btn.className = 'btn subtle';
-    btn.textContent = 'Look Up';
-    form.onsubmit = (e) => {
-      e.preventDefault();
-      const w = inp.value.trim().toUpperCase();
-      if (w) sendAction({ action: 'lookup_word', word: w });
-      inp.value = '';
+    const playBtn = document.createElement('button');
+    playBtn.type = 'button';
+    playBtn.className = 'btn primary';
+    playBtn.disabled = !myTurn || !legal.can_play_tiles || !pendingPlacements.length;
+    playBtn.textContent = 'Play Word';
+    playBtn.onclick = () => {
+      const placements = pendingPlacements.map((p) => {
+        const obj = { tile_id: p.tile_id, row: p.row, col: p.col };
+        if (!p.letter && p.assigned_letter) obj.assigned_letter = p.assigned_letter;
+        return obj;
+      });
+      sendAction({ action: 'play_tiles', placements });
+      pendingPlacements = [];
+      selectedTileId = null;
     };
-    form.append(inp, btn);
-    dictPanel.append(form);
-    if (dictCheck) {
-      const res = document.createElement('div');
-      res.style.marginTop = '6px';
-      res.style.fontSize = '.84rem';
-      res.innerHTML = `<strong>${escapeHtml(dictCheck.word.toUpperCase())}</strong>: <span style="color:${dictCheck.valid ? 'var(--emerald)' : 'var(--coral)'}">${dictCheck.valid ? 'Valid' : 'Not in dictionary'}</span>`;
-      dictPanel.append(res);
+    actRow.append(playBtn);
+
+    if (myTurn && legal.can_exchange && !pendingPlacements.length) {
+      const swapBtn = document.createElement('button');
+      swapBtn.type = 'button';
+      swapBtn.className = 'btn subtle';
+      swapBtn.textContent = 'Swap';
+      swapBtn.onclick = () => {
+        confirmPass = false;
+        selectedTileId = null;
+        swapMode = true;
+        swapTileIds.clear();
+        rerender();
+      };
+      actRow.append(swapBtn);
     }
-    sidebar.append(dictPanel);
+
+    if (legal.can_pass) {
+      const passBtn = document.createElement('button');
+      passBtn.type = 'button';
+      passBtn.className = 'btn subtle';
+      passBtn.textContent = confirmPass ? 'Confirm Pass' : 'Pass';
+      passBtn.onclick = () => {
+        if (!confirmPass) { confirmPass = true; rerender(); return; }
+        confirmPass = false;
+        pendingPlacements = [];
+        sendAction({ action: 'pass' });
+      };
+      actRow.append(passBtn);
+    }
   }
+  rackArea.append(actRow);
+  sidebar.append(rackArea);
 
   if (view.finished) {
     sidebar.append(buildTilesPad());

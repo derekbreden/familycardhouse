@@ -5,7 +5,7 @@ import FCHMobileCore
 /// Full-bleed radial baize, symmetric 4:3 Opponent & Self chairs wearing the ONE exclusive
 /// `#F4B942` Turn Beacon, crisp 15×15 tabletop board, single-row sculpted walnut rack with
 /// `Shuffle` & `Recall`, clean smooth 0-pt blank tiles (burgundy ink on board), ZERO live
-/// validity checking, and shared ENABLE1 dictionary lookup.
+/// validity checking, and shared table dictionary lookup.
 struct TilesGameView: View {
     let snapshot: SeatViewSnapshot
     let state: TilesSeatState
@@ -14,6 +14,8 @@ struct TilesGameView: View {
     let presence: TablePresenceContext
     let prefs: PersonalPrefs
     let onAction: (JSONValue) -> Void
+
+    @Environment(TableMenuExtras.self) private var menuExtras: TableMenuExtras?
 
     private struct StagedPlacement: Equatable {
         let tile: TilesRackTileWire
@@ -66,6 +68,10 @@ struct TilesGameView: View {
         return "YOUR TURN"
     }
 
+    private var showPeekingScore: Bool {
+        !(snapshot.finished && !showBoardAfterFinish)
+    }
+
     var body: some View {
         GeometryReader { geo in
             let profile = TableLayoutProfile(size: geo.size)
@@ -74,7 +80,8 @@ struct TilesGameView: View {
 
                 if let pending = state.pendingChallenge {
                     pendingChallengeBar(pending, profile: profile)
-                        .padding(.horizontal, profile.isWide ? 20 : 12)
+                        .padding(.leading, profile.isWide ? 20 : 12)
+                        .padding(.trailing, showPeekingScore ? (profile.isCompact ? 76 : 92) : (profile.isWide ? 20 : 12))
                         .padding(.bottom, 4)
                 }
 
@@ -86,12 +93,50 @@ struct TilesGameView: View {
                     portraitLayout(size: geo.size, profile: profile)
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay(alignment: .topTrailing) {
+                if showPeekingScore {
+                    PeekingScoreSheetEdge(
+                        preview: MultiRoundPadBuilders.tilesPeek(state: state, scores: snapshot.scores, seatID: seatID),
+                        compact: profile.isCompact
+                    ) {
+                        showScoreSheet = true
+                    }
+                    .padding(.top, profile.isCompact ? 4 : 8)
+                }
+            }
+            .peekingPaperOverlay(isPresented: $showScoreSheet) {
+                let built = MultiRoundPadBuilders.tilesWordPad(state: state, scores: snapshot.scores, seatID: seatID, isFinished: snapshot.finished)
+                PaperScorePadView(
+                    title: "Tiles Score Pad",
+                    subtitle: "Word Tally",
+                    columns: built.columns,
+                    rows: built.rows,
+                    emptyPrompt: "Each word and running total will appear here as you play.",
+                    compact: profile.isCompact,
+                    showSpareLines: !snapshot.finished,
+                    marginColumnWidth: 36
+                )
+            }
         }
         .onChange(of: state.moveNumber) { _, _ in
             clearDraft()
         }
         .onChange(of: snapshot.phase) { _, _ in
             clearDraft()
+            syncMenuExtras()
+        }
+        .onChange(of: snapshot.finished) { _, finished in
+            if finished {
+                showScoreSheet = false
+            }
+            syncMenuExtras()
+        }
+        .onChange(of: state.legal.canLookupWord) { _, _ in
+            syncMenuExtras()
+        }
+        .onChange(of: state.pendingChallenge != nil) { _, _ in
+            syncMenuExtras()
         }
         .onChange(of: state.myRack.map(\.id)) { _, newIDs in
             syncRackOrder(newIDs)
@@ -99,6 +144,10 @@ struct TilesGameView: View {
         }
         .onAppear {
             syncRackOrder(state.myRack.map(\.id))
+            syncMenuExtras()
+        }
+        .onDisappear {
+            menuExtras?.items.removeAll { $0.id == "tiles_lookup_word" }
         }
         .confirmationDialog("Pass Your Turn?", isPresented: $showPassConfirm, titleVisibility: .visible) {
             Button("Pass Turn", role: .destructive) {
@@ -113,10 +162,6 @@ struct TilesGameView: View {
             dictionaryLookupSheet
                 .preferredColorScheme(.dark)
         }
-        .sheet(isPresented: $showScoreSheet) {
-            TilesScoreSheet(state: state, scores: snapshot.scores, seatID: seatID, isFinished: snapshot.finished)
-                .preferredColorScheme(.dark)
-        }
         .sheet(isPresented: Binding(
             get: { pendingBlankTarget != nil },
             set: { if !$0 { pendingBlankTarget = nil } }
@@ -126,7 +171,25 @@ struct TilesGameView: View {
         }
     }
 
-    // MARK: - Quiet Top Floating Bar (ZERO Gold Borders!)
+    private func syncMenuExtras() {
+        guard let menuExtras else { return }
+        if state.legal.canLookupWord || state.pendingChallenge != nil {
+            menuExtras.items = [
+                TableMenuExtraItem(
+                    id: "tiles_lookup_word",
+                    icon: "book.closed.fill",
+                    title: "Check a Word",
+                    subtitle: "Look up a word in the table dictionary",
+                    isDestructive: false,
+                    action: { showLookupSheet = true }
+                )
+            ]
+        } else {
+            menuExtras.items.removeAll { $0.id == "tiles_lookup_word" }
+        }
+    }
+
+    // MARK: - Quiet Top Floating Bar (Borderless Tile Bag Count Only — Peeking Score Sheet Owns Right Edge!)
 
     private func floatingStatusBar(profile: TableLayoutProfile) -> some View {
         HStack(spacing: 8) {
@@ -141,35 +204,6 @@ struct TilesGameView: View {
             .padding(.leading, 2)
 
             Spacer(minLength: 6)
-
-            if state.legal.canLookupWord {
-                Button {
-                    HouseHaptics.light()
-                    showLookupSheet = true
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "book.closed.fill")
-                            .font(.system(size: 11, weight: .semibold))
-                        if profile.isWide {
-                            Text("Dictionary")
-                                .font(.caption.weight(.semibold))
-                        }
-                    }
-                    .foregroundStyle(HousePalette.textSecondary)
-                    .padding(.horizontal, profile.isWide ? 10 : 9)
-                    .frame(height: profile.isCompact ? 30 : 34)
-                    .background(HousePalette.chromeBg, in: Capsule())
-                    .overlay(Capsule().strokeBorder(HousePalette.chromeHairline, lineWidth: 1))
-                }
-                .buttonStyle(.plain)
-            }
-
-            let myScore = snapshot.scores[seatID] ?? 0
-            TableScorePill(
-                text: "Score \(myScore)",
-                compact: profile.isCompact,
-                action: { showScoreSheet = true }
-            )
         }
         .padding(.horizontal, profile.isWide ? 18 : 12)
         .padding(.top, 2)
@@ -584,16 +618,21 @@ struct TilesGameView: View {
 
     private func pendingChallengeBar(_ pending: TilesPendingChallengeWire, profile: TableLayoutProfile) -> some View {
         let wordList = pending.words.map(\.word).joined(separator: ", ")
-        return HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text("\(pending.playedBy) played \(wordList) (+\(pending.totalPoints))")
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(HousePalette.textPrimary)
-                Text("Free challenges — accept or check dictionary")
-                    .font(.caption2)
-                    .foregroundStyle(HousePalette.textSecondary)
+        let summary = VStack(alignment: .leading, spacing: 1) {
+            Text("\(pending.playedBy) played \(wordList) (+\(pending.totalPoints))")
+                .font(.caption.weight(.bold))
+                .foregroundStyle(HousePalette.textPrimary)
+            Text("Free challenges — accept or check the word")
+                .font(.caption2)
+                .foregroundStyle(HousePalette.textSecondary)
+        }
+        let actions = HStack(spacing: 7) {
+            Button("Check Word") {
+                HouseHaptics.light()
+                showLookupSheet = true
             }
-            Spacer(minLength: 4)
+            .buttonStyle(FeltRaisedButtonStyle())
+
             if state.legal.canChallenge {
                 Button("Challenge") {
                     HouseHaptics.warning()
@@ -607,6 +646,21 @@ struct TilesGameView: View {
                     onAction(["action": "accept"])
                 }
                 .buttonStyle(IvoryCommitButtonStyle(compact: true))
+            }
+        }
+
+        return Group {
+            if profile.isCompact {
+                VStack(alignment: .leading, spacing: 8) {
+                    summary
+                    actions
+                }
+            } else {
+                HStack(spacing: 10) {
+                    summary
+                    Spacer(minLength: 4)
+                    actions
+                }
             }
         }
         .padding(.horizontal, 12)
@@ -738,106 +792,141 @@ struct TilesGameView: View {
                     marginColumnWidth: 36
                 )
 
-                Button("Inspect Final Board") {
-                    HouseHaptics.light()
-                    showBoardAfterFinish = true
+                HStack(spacing: 10) {
+                    Button("Inspect Final Board") {
+                        HouseHaptics.light()
+                        showBoardAfterFinish = true
+                    }
+                    .buttonStyle(FeltRaisedButtonStyle())
+
+                    Button {
+                        HouseHaptics.medium()
+                        menuExtras?.onStartNewGame?()
+                    } label: {
+                        Text("Play Again")
+                            .frame(minWidth: 140)
+                    }
+                    .buttonStyle(IvoryCommitButtonStyle(compact: false))
                 }
-                .buttonStyle(FeltRaisedButtonStyle())
             }
             .frame(maxWidth: 560)
             .padding(profile.isWide ? 22 : 14)
         }
     }
 
-    private var dictionaryLookupSheet: some View {
-        TabletopPaperSheet(onDismiss: { showLookupSheet = false }) {
-            VStack(spacing: 0) {
-                HStack {
-                    Text("TABLE DICTIONARY")
-                        .font(.system(size: 11, weight: .black, design: .serif))
-                        .tracking(1.5)
-                        .foregroundStyle(ScorePadPalette.paperTop.opacity(0.95))
-                    Spacer()
-                    Text("ENABLE1")
-                        .font(.system(size: 10.5, weight: .semibold))
-                        .foregroundStyle(ScorePadPalette.paperTop.opacity(0.80))
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .background(ScorePadPalette.headerBinding)
-
-                VStack(spacing: 14) {
-                    TextField("Enter a word to check", text: $lookupWordInput)
-                        .font(.system(size: 17, weight: .semibold, design: .serif))
-                        .foregroundStyle(ScorePadPalette.inkPrimary)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 10)
-                        .background(Color.white.opacity(0.85), in: RoundedRectangle(cornerRadius: 8))
-                        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(ScorePadPalette.paperEdge, lineWidth: 1))
-                        .autocorrectionDisabled()
-                        #if os(iOS)
-                        .textInputAutocapitalization(.characters)
-                        #endif
-
-                    Button("Look Up Word") {
-                        let cleaned = lookupWordInput.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
-                        if !cleaned.isEmpty {
-                            onAction(["action": "lookup_word", "word": .string(cleaned)])
-                            lookupWordInput = ""
-                        }
-                    }
-                    .buttonStyle(IvoryCommitButtonStyle(compact: false))
-
-                    if let check = state.lastDictionaryCheck {
-                        Rectangle().fill(ScorePadPalette.horizontalRule).frame(height: 0.85)
-                        HStack {
-                            Text(check.word.uppercased())
-                                .font(.system(size: 19, weight: .black, design: .serif))
-                                .foregroundStyle(ScorePadPalette.inkPrimary)
-                            Spacer()
-                            Text(check.valid ? "Valid Word" : "Not Listed")
-                                .font(.system(size: 14, weight: .bold))
-                                .foregroundStyle(check.valid ? ScorePadPalette.headerBinding : ScorePadPalette.suitCrimson)
-                        }
-                        .padding(.top, 2)
-                    }
-                }
-                .padding(16)
-            }
-            .background(
-                LinearGradient(
-                    colors: [ScorePadPalette.paperTop, ScorePadPalette.paperBottom],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(ScorePadPalette.paperEdge, lineWidth: 1.2))
-            .shadow(color: Color.black.opacity(0.40), radius: 14, y: 6)
-        }
+    private func submitDictionaryLookup() {
+        let cleaned = lookupWordInput.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        guard cleaned.count >= 2 else { return }
+        HouseHaptics.light()
+        onAction(["action": "lookup_word", "word": .string(cleaned)])
+        lookupWordInput = ""
     }
-}
 
-private struct TilesScoreSheet: View {
-    let state: TilesSeatState
-    let scores: [String: Int]
-    let seatID: String
-    let isFinished: Bool
-    @Environment(\.dismiss) private var dismiss
+    private var dictionaryLookupSheet: some View {
+        let cleanedInput = lookupWordInput.trimmingCharacters(in: .whitespacesAndNewlines)
+        return NavigationStack {
+            ZStack {
+                FeltBackgroundView()
+                ScrollView(showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 16) {
+                        if state.legal.canLookupWord {
+                            TextField(
+                                "",
+                                text: $lookupWordInput,
+                                prompt: Text("Check a word").foregroundStyle(HousePalette.textMuted)
+                            )
+                                .font(.system(size: 18, weight: .semibold, design: .serif))
+                                .foregroundStyle(HousePalette.textPrimary)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 12)
+                                .background(HousePalette.well.opacity(0.84), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        .strokeBorder(HousePalette.hairlineStrong, lineWidth: 1)
+                                )
+                                .autocorrectionDisabled()
+                                #if os(iOS)
+                                .textInputAutocapitalization(.characters)
+                                #endif
+                                .submitLabel(.search)
+                                .onSubmit {
+                                    submitDictionaryLookup()
+                                }
 
-    var body: some View {
-        let built = MultiRoundPadBuilders.tilesWordPad(state: state, scores: scores, seatID: seatID, isFinished: isFinished)
-        TabletopPaperSheet(onDismiss: { dismiss() }) {
-            PaperScorePadView(
-                title: "Tiles Score Pad",
-                subtitle: "Word Tally",
-                columns: built.columns,
-                rows: built.rows,
-                emptyPrompt: "Each word and running total will appear here as you play.",
-                compact: false,
-                showSpareLines: !isFinished,
-                marginColumnWidth: 36
-            )
+                            Button {
+                                submitDictionaryLookup()
+                            } label: {
+                                Text("Check Word")
+                                    .frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(IvoryCommitButtonStyle(compact: false))
+                            .disabled(cleanedInput.count < 2)
+                        } else if let pending = state.pendingChallenge {
+                            let words = pending.words.map(\.word).joined(separator: ", ")
+                            VStack(alignment: .leading, spacing: 10) {
+                                Text("\(pending.playedBy) played \(words)")
+                                    .font(.system(size: 18, weight: .bold, design: .serif))
+                                    .foregroundStyle(HousePalette.textPrimary)
+                                Text("Challenge checks the played word directly against the table dictionary at no penalty.")
+                                    .font(.subheadline)
+                                    .foregroundStyle(HousePalette.textSecondary)
+
+                                if state.legal.canChallenge {
+                                    Button {
+                                        HouseHaptics.medium()
+                                        onAction(["action": "challenge"])
+                                        showLookupSheet = false
+                                    } label: {
+                                        Text("Challenge & Check \(words)")
+                                            .frame(maxWidth: .infinity)
+                                    }
+                                    .buttonStyle(IvoryCommitButtonStyle(compact: false))
+                                }
+                            }
+                            .padding(16)
+                            .background(HousePalette.well.opacity(0.76), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .strokeBorder(HousePalette.hairline, lineWidth: 1)
+                            )
+                        }
+
+                        if let check = state.lastDictionaryCheck {
+                            HStack(spacing: 8) {
+                                Text(check.word.uppercased())
+                                    .font(.system(size: 20, weight: .black, design: .serif))
+                                    .foregroundStyle(HousePalette.textPrimary)
+                                Text("·")
+                                    .font(.system(size: 18, weight: .bold))
+                                    .foregroundStyle(HousePalette.textMuted)
+                                Text(check.valid ? "Valid" : "Not in dictionary")
+                                    .font(.system(size: 15, weight: .bold))
+                                    .foregroundStyle(check.valid ? HousePalette.liveEmerald : HousePalette.alertCoral)
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 12)
+                            .background(HousePalette.well.opacity(0.72), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .strokeBorder(HousePalette.hairline, lineWidth: 1)
+                            )
+                        }
+                    }
+                    .frame(maxWidth: 480)
+                    .padding(20)
+                    .frame(maxWidth: .infinity)
+                }
+            }
+            .navigationTitle("Check a Word")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done") { showLookupSheet = false }
+                }
+            }
         }
     }
 }

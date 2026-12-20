@@ -17,7 +17,11 @@ import {
   seatName,
   cleanSeatLabel,
   renderPaperScorePad,
+  renderPeekingScoreEdge,
   openPaperPadOverlay,
+  jesterHatSvg,
+  jokerStarSvg,
+  applyTrickCascadeSlot,
   escapeHtml,
 } from './common.js';
 
@@ -58,8 +62,8 @@ function partnerCardOptions(suit, hand, pointsMode = 'thirteen') {
   ];
   if (pointsMode !== 'three') {
     opts.push(std('off_jack', 'J', 'jack', offSuit));
-    opts.push({ key: 'high_joker', label: 'HI ★', red: false, held: hasJoker(true) });
-    opts.push({ key: 'low_joker', label: 'LO ☆', red: false, held: hasJoker(false) });
+    opts.push({ key: 'high_joker', label: 'High Joker', joker: 'high', red: false, held: hasJoker(true) });
+    opts.push({ key: 'low_joker', label: 'Low Joker', joker: 'low', red: false, held: hasJoker(false) });
   }
   opts.push(
     std('ten', '10', 'ten'),
@@ -201,9 +205,13 @@ export function renderPitch(root, view, ctx) {
       `<span>${escapeHtml(labeled).replace(/([♥♦])/g, '<strong style="color:#f47c86">$1</strong>')}${st.you_are_partner ? ' · You!' : ''}</span>`,
     );
   }
+  const seatList = st.seats || seats.map((s) => s.id);
+  const isFixedTeams = !st.rules?.call_partner && (seatList.length === 4 || seatList.length === 6);
+  const history = (st.ledger_history && st.ledger_history.length)
+    ? st.ledger_history
+    : (st.last_ledger ? [st.last_ledger] : []);
+
   const buildPitchPad = () => {
-    const seatList = st.seats || seats.map((s) => s.id);
-    const isFixedTeams = !st.rules?.call_partner && (seatList.length === 4 || seatList.length === 6);
     let columns = [];
     let teamMembers = {};
     if (isFixedTeams) {
@@ -227,106 +235,143 @@ export function renderPitch(root, view, ctx) {
       for (const sid of seatList) teamMembers[sid] = [sid];
     }
 
-    const history = (st.ledger_history && st.ledger_history.length)
-      ? st.ledger_history
-      : (st.last_ledger ? [st.last_ledger] : []);
     const lastIdx = history.length - 1;
     const rows = history.map((ledger, idx) => {
       const isLatest = idx === lastIdx;
-      const sym = SUIT_SYMBOLS[ledger.trump] || '';
-      const isRed = ledger.trump === 'hearts' || ledger.trump === 'diamonds';
-      const bidTag = `${sym}${ledger.bid_moon ? 'M' : ledger.bid_amount}${ledger.bid_made ? '' : '✕'}`;
       const cells = {};
       for (const col of columns) {
         const rep = teamMembers[col.id]?.[0];
         if (!rep) continue;
         cells[col.id] = {
           cumulative: ledger.cumulative_scores?.[rep] ?? scores[rep] ?? 0,
-          delta: ledger.score_deltas?.[rep] ?? 0,
           isCrossedOff: !isLatest,
           isWinnerScore: isLatest && col.isWinner,
         };
       }
-      return {
-        marginLabel: String(ledger.hand_number ?? (idx + 1)),
-        marginNote: bidTag,
-        marginNoteIsRed: isRed,
-        cells,
-      };
+      return { cells };
     });
 
-    const modeLabel = st.rules?.points_mode === 'thirteen' ? '13-Point' : (st.rules?.points_mode === 'ten' ? '10-Point' : '3-Point');
-    return renderPaperScorePad({
-      title: 'Pitch Score Pad',
-      subtitle: modeLabel,
-      targetLabel: `to ${st.rules?.target_score ?? 52}`,
-      columns,
-      rows,
-      showSpareLines: !st.winner,
-    });
+    return renderPaperScorePad({ columns, rows });
   };
 
-  const buildPitchTallySlip = (ledger) => {
+  const buildPitchFeltSummary = (ledger) => {
     if (!ledger) return null;
-    const slip = document.createElement('div');
-    slip.className = 'pitch-tally-slip';
-    const sym = SUIT_SYMBOLS[ledger.trump] || '';
-    const isRedTrump = ledger.trump === 'hearts' || ledger.trump === 'diamonds';
-    const awards = ledger.awards || [];
-    const biddingAwards = awards.filter((a) => a.team === 'bidding' || (!a.team && (a.won_by === ledger.high_bidder || a.won_by === ledger.partner)));
-    const defendingAwards = awards.filter((a) => !(a.team === 'bidding' || (!a.team && (a.won_by === ledger.high_bidder || a.won_by === ledger.partner))));
+    const wrap = document.createElement('div');
+    wrap.className = 'pitch-felt-summary';
 
-    const renderChips = (list) => {
-      if (!list.length) return '<span style="font-style:italic;font-size:11px;color:#70675c">None</span>';
+    const sym = SUIT_SYMBOLS[ledger.trump] || '';
+    const suitName = SUIT_NAMES[ledger.trump] || ledger.trump || '';
+    const isRedTrump = ledger.trump === 'hearts' || ledger.trump === 'diamonds';
+    const teamNames = [ledger.high_bidder, ledger.partner]
+      .filter(Boolean)
+      .map((sid) => cleanSeatLabel(seats, sid, me))
+      .join(' & ');
+    const bidStr = ledger.bid_moon ? 'Moon' : String(ledger.bid_amount);
+    const verb = ledger.bid_made ? 'made' : 'missed';
+
+    const headline = document.createElement('div');
+    headline.className = 'pitch-felt-headline' + (ledger.bid_made ? '' : ' is-set');
+    headline.innerHTML = `
+      <strong>${escapeHtml(teamNames)} ${verb} ${escapeHtml(bidStr)}</strong>
+      <span class="pitch-felt-dot">·</span>
+      <span class="pitch-felt-suit${isRedTrump ? ' red' : ''}">${escapeHtml(sym)} ${escapeHtml(suitName)}</span>
+      <span class="pitch-felt-dot">·</span>
+      <span>${ledger.bidding_team_points} to ${ledger.defending_team_points}</span>
+    `;
+    wrap.append(headline);
+
+    const awarded = (ledger.awards || []).filter((a) => Boolean(a.won_by));
+    const isBiddingAward = (a) => a.team === 'bidding'
+      || (!a.team && (a.won_by === ledger.high_bidder || (ledger.partner && a.won_by === ledger.partner)));
+    const biddingAwards = awarded.filter(isBiddingAward);
+    const defendingAwards = awarded.filter((a) => !isBiddingAward(a));
+
+    const renderMarks = (list) => {
+      if (!list.length) return '<span class="pitch-felt-none">None</span>';
       return list.map((a) => {
         const p = a.card ? cardParts(a.card) : null;
-        const lbl = p ? (p.isJoker ? (p.isHighJoker ? 'Hi★' : 'Lo☆') : `${p.label}${p.suit}`) : a.label;
-        const red = p?.red;
         const pts = a.points > 1 ? `<small>(${a.points})</small>` : '';
-        return `<span data-card="${Number(a.card?.id)}" class="pitch-point-chip${red ? ' red' : ''}">${escapeHtml(lbl)}${pts}</span>`;
+        const cardAttr = a.card?.id != null ? ` data-card="${Number(a.card.id)}"` : '';
+        if (p?.isJoker) {
+          const jCls = p.isHighJoker ? 'is-joker-hi' : 'is-joker-lo';
+          return `<span${cardAttr} class="pitch-point-chip ${jCls}" aria-label="${p.isHighJoker ? 'High Joker' : 'Low Joker'}">${jesterHatSvg(p.isHighJoker)}${jokerStarSvg(p.isHighJoker)}${pts}</span>`;
+        }
+        const lbl = p ? `${p.label}${p.suit}` : a.label;
+        const red = p?.red;
+        return `<span${cardAttr} class="pitch-point-chip${red ? ' red' : ''}">${escapeHtml(lbl)}${pts}</span>`;
       }).join('');
     };
 
-    slip.innerHTML = `
-      <div class="pitch-tally-head">
-        <h4 class="${ledger.bid_made ? '' : 'set'}">${ledger.bid_made ? 'Bid Made' : 'Set'}</h4>
-        <span style="font:600 12px/1.2 system-ui,sans-serif;color:#70675c">
-          <strong style="color:${isRedTrump ? '#b22428' : '#1f1a16'}">${sym}</strong>
-          ${ledger.bid_moon ? 'Moon' : `Bid ${ledger.bid_amount}`} · ${escapeHtml(cleanSeatLabel(seats, ledger.high_bidder, me))}
-        </span>
+    const groups = document.createElement('div');
+    groups.className = 'pitch-felt-groups';
+    groups.innerHTML = `
+      <div class="pitch-felt-group">
+        <span class="pitch-felt-group-lbl">Bidding <b>${ledger.bidding_team_points}</b></span>
+        <div class="pitch-felt-marks">${renderMarks(biddingAwards)}</div>
       </div>
-      <div class="pitch-tally-cols">
-        <div class="pitch-tally-col">
-          <div class="pitch-tally-col-head"><span>Bidding Side</span><strong>${ledger.bidding_team_points}</strong></div>
-          <div class="pitch-tally-chips">${renderChips(biddingAwards)}</div>
-        </div>
-        <div class="pitch-tally-col">
-          <div class="pitch-tally-col-head"><span>Defending</span><strong>${ledger.defending_team_points}</strong></div>
-          <div class="pitch-tally-chips">${renderChips(defendingAwards)}</div>
-        </div>
+      <div class="pitch-felt-group">
+        <span class="pitch-felt-group-lbl">Defending <b>${ledger.defending_team_points}</b></span>
+        <div class="pitch-felt-marks">${renderMarks(defendingAwards)}</div>
       </div>
     `;
-    if (scoring) tricks.linkAwards(slip);
-    return slip;
+    wrap.append(groups);
+    if (scoring) tricks.linkAwards(wrap);
+    return wrap;
   };
 
-  const bar = document.createElement('div');
-  bar.className = 'fch-context-bar';
-  if (ctxParts.length) {
+  if (ctxParts.length && !scoring) {
+    const bar = document.createElement('div');
+    bar.className = 'fch-context-bar';
     const meta = document.createElement('span');
     meta.style.display = 'inline-flex';
     meta.style.alignItems = 'center';
     meta.style.gap = '6px';
     meta.innerHTML = ctxParts.join('<span class="muted">·</span>');
     bar.append(meta);
+    root.append(bar);
   }
-  const scoreBtn = document.createElement('button');
-  scoreBtn.type = 'button';
-  scoreBtn.className = 'pill';
-  scoreBtn.textContent = `Score ${scores[me] ?? 0}`;
-  scoreBtn.onclick = () => openPaperPadOverlay([buildPitchPad(), buildPitchTallySlip(st.last_ledger)]);
-  bar.append(scoreBtn);
-  root.append(bar);
+
+  // Peeking-Edge Score Sheet (hidden when full score sheet is already visible!)
+  if (!scoring) {
+    const priorsFor = (repId) => history
+      .map((l) => l.cumulative_scores?.[repId])
+      .filter((v) => v != null)
+      .slice(0, -1)
+      .slice(-2);
+
+    let peekEl;
+    if (isFixedTeams) {
+      const teamA = seatList.filter((_, i) => i % 2 === 0);
+      const teamB = seatList.filter((_, i) => i % 2 === 1);
+      const selfInA = teamA.includes(me);
+      const weRep = (selfInA ? teamA : teamB)[0];
+      const theyRep = (selfInA ? teamB : teamA)[0];
+      peekEl = renderPeekingScoreEdge({
+        mode: 'teams',
+        weLabel: 'We',
+        theyLabel: 'They',
+        weScore: scores[weRep] ?? 0,
+        theyScore: scores[theyRep] ?? 0,
+        wePriorScores: priorsFor(weRep),
+        theyPriorScores: priorsFor(theyRep),
+        onClick: () => openPaperPadOverlay(buildPitchPad()),
+      });
+    } else {
+      const { opponents } = seatsClockwiseFrom(seats, seatList, me);
+      const nextOpp = opponents[0];
+      peekEl = renderPeekingScoreEdge({
+        mode: 'individual',
+        myLabel: cleanSeatLabel(seats, me, me),
+        myScore: scores[me] ?? 0,
+        myPriorScores: priorsFor(me),
+        nextLabel: nextOpp ? cleanSeatLabel(seats, nextOpp.id, me) : '',
+        nextScore: nextOpp ? (scores[nextOpp.id] ?? 0) : null,
+        nextPriorScores: nextOpp ? priorsFor(nextOpp.id) : [],
+        onClick: () => openPaperPadOverlay(buildPitchPad()),
+      });
+    }
+    root.append(peekEl);
+  }
 
   // Center Felt Stage
   const centerEl = document.createElement('div');
@@ -464,11 +509,13 @@ export function renderPitch(root, view, ctx) {
         for (const opt of opts) {
           const b = document.createElement('button');
           b.type = 'button';
-          b.className = chosenPartnerRank === opt.key ? 'btn primary' : 'btn subtle';
+          const isPicked = chosenPartnerRank === opt.key;
+          b.className = (isPicked ? 'btn primary' : 'btn subtle')
+            + (opt.joker ? (opt.joker === 'high' ? ' is-joker-hi' : ' is-joker-lo') : '');
           b.style.padding = '6px 4px';
           b.style.fontSize = '.84rem';
           b.style.fontWeight = '700';
-          if (opt.red && chosenPartnerRank !== opt.key && !opt.held) {
+          if (opt.red && !isPicked && !opt.held) {
             b.style.color = '#f47c86';
           }
           if (opt.held) {
@@ -476,7 +523,12 @@ export function renderPitch(root, view, ctx) {
             b.style.opacity = '0.32';
             b.title = `${opt.label} is already in your hand`;
           }
-          b.textContent = opt.label;
+          if (opt.joker) {
+            b.setAttribute('aria-label', opt.label);
+            b.innerHTML = `<span class="joker-btn-mark">${jesterHatSvg(opt.joker === 'high')}${jokerStarSvg(opt.joker === 'high')}</span>`;
+          } else {
+            b.textContent = opt.label;
+          }
           b.onclick = () => {
             if (opt.held) return;
             chosenPartnerRank = opt.key;
@@ -644,26 +696,22 @@ export function renderPitch(root, view, ctx) {
     }
   } else if (scoring) {
     const ledger = st.last_ledger;
-    const grid = document.createElement('div');
-    grid.className = 'paper-summary-grid';
-    grid.append(buildPitchPad());
+    const summaryStack = document.createElement('div');
+    summaryStack.className = 'paper-summary-stack';
+    summaryStack.append(buildPitchPad());
 
-    const side = document.createElement('div');
-    side.className = 'paper-summary-side';
-    const tally = buildPitchTallySlip(ledger);
-    if (tally) side.append(tally);
+    const feltSummary = buildPitchFeltSummary(ledger);
+    if (feltSummary) summaryStack.append(feltSummary);
 
     if (getAllowedAction(view, 'next_hand')) {
       const next = document.createElement('button');
       next.type = 'button';
-      next.className = 'btn primary';
-      next.style.width = '100%';
+      next.className = 'btn primary pitch-next-hand-btn';
       next.textContent = ctx.nextHandLabel || 'Deal Next Hand';
       next.onclick = () => sendAction({ action: 'next_hand' });
-      side.append(next);
+      summaryStack.append(next);
     }
-    if (side.childNodes.length) grid.append(side);
-    centerEl.append(grid);
+    centerEl.append(summaryStack);
   }
 
   const phaseTurnLabel = {
@@ -698,7 +746,7 @@ export function renderPitch(root, view, ctx) {
       if (view.phase === 'auction') {
         const b = lastBidBySeat.get(seat.id);
         if (b) { calloutText = b.text; calloutKind = b.kind; }
-      } else if (view.phase !== 'play' && auc.high_bidder === seat.id) {
+      } else if (view.phase !== 'cut' && auc.high_bidder === seat.id) {
         calloutText = auc.high_bid_moon ? 'Moon' : `Bid ${auc.high_bid}`;
         calloutKind = 'brass';
       } else if (st.partner_revealed && st.partner_seat === seat.id) {
@@ -827,8 +875,9 @@ export function renderPitch(root, view, ctx) {
   if (view.phase === 'auction') {
     const b = lastBidBySeat.get(me);
     if (b) { selfCalloutText = b.text; selfCalloutKind = b.kind; }
-  } else if (view.phase !== 'exchange' && auc.high_bidder === me) {
+  } else if (view.phase !== 'exchange' && view.phase !== 'cut' && auc.high_bidder === me) {
     selfCalloutText = auc.high_bid_moon ? 'Moon' : `Bid ${auc.high_bid}`;
+    selfCalloutKind = 'brass';
   } else if (st.you_are_partner) {
     selfCalloutText = 'Partner';
     selfCalloutKind = 'partner';
@@ -908,7 +957,6 @@ function pitchTricks(root, view, ctx) {
   const motion = !matchMedia('(prefers-reduced-motion: reduce)').matches;
   const ledger = scoring ? s.last_ledger : null;
   const awards = ledger?.awards || [];
-  const row = ctx.trickLayout === 'row';
   const describe = card => {
     const p = cardParts(card);
     return p.isJoker ? (p.isHighJoker ? 'High joker' : 'Low joker') : p.label + p.suit;
@@ -950,7 +998,7 @@ function pitchTricks(root, view, ctx) {
   }
 
   const trickFor = card => card && history.find(t => t.plays.some(p => p.card.id === card.id));
-  function openBook(number, selected, source = opener) {
+  function openBook(number, selected, source = null) {
     const book = document.createElement('dialog');
     book.className = 'pt-book';
     book.setAttribute('aria-label', 'Tricks this hand');
@@ -1022,7 +1070,7 @@ function pitchTricks(root, view, ctx) {
     book.onclose = () => {
       snapshot.review = null;
       book.remove();
-      if (source.isConnected) source.focus({preventScroll: true});
+      if (source?.isConnected) source.focus({preventScroll: true});
     };
     book.onclick = e => {
       if (e.target !== book) return;
@@ -1033,8 +1081,6 @@ function pitchTricks(root, view, ctx) {
     book.showModal();
   }
 
-  const opener = trickButton(scoring ? 'Review points' : `Tricks · ${history.length}`, () => openBook(last.number), 'pt-open');
-  opener.setAttribute('aria-haspopup', 'dialog');
   function seatOffset(el, seat, source) {
     const pod = Array.from(root.querySelectorAll('.fch-seat-pod')).find(p => p.dataset.seat === seat);
     const target = source || (pod?.querySelector('.fch-seat-video-frame') || pod || root).getBoundingClientRect();
@@ -1049,26 +1095,38 @@ function pitchTricks(root, view, ctx) {
     const hand = orderPitchHand(s.your_hand, {trumpSuit: s.trump, pointsMode: s.rules?.points_mode});
     root.querySelectorAll('.fch-fan-slot').forEach((slot, i) => snapshot.hand.set(hand[i]?.card.id, slot));
     if (last) {
-      const bar = root.querySelector('.fch-context-bar') || center;
-      bar.append(opener);
+      if (ctx.setTableMenuContent) {
+        const menuTricksBtn = document.createElement('button');
+        menuTricksBtn.type = 'button';
+        menuTricksBtn.className = 'btn subtle menu-row-btn';
+        menuTricksBtn.textContent = scoring ? 'Review Hand Points & Tricks' : `Tricks This Hand (${history.length})`;
+        menuTricksBtn.onclick = () => {
+          ctx.closeTableMenu?.();
+          openBook(last.number, null, menuTricksBtn);
+        };
+        ctx.setTableMenuContent('This Hand', [menuTricksBtn]);
+      }
       if (snapshot.review) openBook(snapshot.review.number, snapshot.review.cardId);
     }
     const stage = trickNode('div', 'pt-stage');
     stage.setAttribute('aria-live', 'polite');
     function show(plays, won, entering) {
-      const field = trickNode('div', 'pt-field' + (row ? ' pt-row' : ''));
+      const field = trickNode('div', 'pt-field fch-trick-cascade');
       field.dataset.count = order.length;
       const number = won ? last.number : s.trick_number;
       field.setAttribute('aria-label', 'Trick ' + number);
       field.setAttribute('role', 'group');
-      if (row && plays.length) {
-        const waiting = won ? [] : order.filter(id => s.hand_counts[id] && !plays.some(p => p.seat === id));
-        field.style.gridTemplateColumns = `repeat(${plays.length + waiting.length}, var(--w))`;
-      }
+      const waitingCount = won
+        ? 0
+        : order.filter((id) => (s.hand_counts?.[id] || 0) > 0 && !plays.some((p) => p.seat === id)).length;
+      const totalSlots = Math.max(1, won ? plays.length : plays.length + waitingCount);
+      field.style.setProperty('--total-slots', String(totalSlots));
+      if (totalSlots >= 6) field.classList.add('is-six');
       if (!plays.length) field.append(trickNode('span', 'pt-empty', 'Trick ' + number));
       plays.forEach((p, i) => {
         const el = spot(p, i, won ? last.winner : null, false);
         el.dataset.place = order.indexOf(p.seat);
+        applyTrickCascadeSlot(el, i);
         field.append(el);
       });
       stage.replaceChildren(field);

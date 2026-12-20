@@ -16,27 +16,6 @@ const RENDERERS = {
   bridge: renderBridge,
 };
 
-const PHASE_LABELS = {
-  cut: 'Cut Deck',
-  auction: 'Bidding',
-  choose_trump_and_partner: 'Name Trump',
-  choose_trump: 'Name Trump',
-  exchange: 'Discard',
-  play: 'Play',
-  playing: 'Play',
-  hand_summary: 'Hand Summary',
-  round_summary: 'Round Summary',
-  cut_for_dealer: 'Cut for Dealer',
-  discard_to_crib: 'Crib Discard',
-  cut_starter: 'Cut Starter',
-  pegging: 'Pegging',
-  show: 'The Show',
-  wash: 'The Wash',
-  pending_challenge: 'Challenge',
-  pending_final_challenge: 'Final Challenge',
-  finished: 'Match Complete',
-};
-
 const RULE_SCHEMAS = {
   pitch: [
     { key: 'points_mode', label: 'Pitch ruleset', type: 'select', options: [['thirteen', '13-point (54 cards)'], ['ten', '10-point'], ['three', '3-point']] },
@@ -65,7 +44,6 @@ const RULE_SCHEMAS = {
   ],
   bridge: [
     { key: 'scoring_mode', label: 'Scoring', type: 'select', options: [['chicago', 'Chicago (4-deal)'], ['rubber', 'Rubber Bridge']] },
-    { key: 'allow_undo_agreement', label: 'Allow agreed undo', type: 'checkbox' },
   ],
 };
 
@@ -157,24 +135,22 @@ function syncMediaUI() {
   const extBtn = el('vc-external-call');
 
   if (joinBtn) {
-    joinBtn.textContent = video.inExternalCall
-      ? 'On another call'
-      : video.joined
-        ? 'Video on'
-        : 'Join video';
-    joinBtn.classList.toggle('is-live', video.joined && !video.inExternalCall);
+    const showJoin = !video.joined || video.inExternalCall;
+    joinBtn.classList.toggle('hidden', !showJoin);
+    joinBtn.textContent = video.inExternalCall ? 'On another call' : 'Join video';
+    joinBtn.classList.toggle('is-live', false);
   }
   if (micBtn) {
-    micBtn.classList.toggle('hidden', !video.joined);
+    micBtn.classList.toggle('hidden', !video.joined || video.inExternalCall);
     const micLive = video.audioEnabled && !video.inExternalCall;
     micBtn.setAttribute('aria-pressed', String(micLive));
-    micBtn.textContent = micLive ? 'Mic on' : 'Muted';
+    micBtn.textContent = micLive ? 'Mic' : 'Muted';
   }
   if (camBtn) {
-    camBtn.classList.toggle('hidden', !video.joined);
+    camBtn.classList.toggle('hidden', !video.joined || video.inExternalCall);
     const camLive = video.videoEnabled && !video.inExternalCall;
     camBtn.setAttribute('aria-pressed', String(camLive));
-    camBtn.textContent = camLive ? 'Cam on' : 'Cam off';
+    camBtn.textContent = camLive ? 'Cam' : 'Cam off';
   }
   if (extBtn) {
     extBtn.setAttribute('aria-pressed', String(video.inExternalCall));
@@ -655,11 +631,35 @@ function renderGameView(view) {
 
   const meta = state.catalog.find((g) => g.kind === view.kind);
   const gameName = meta?.name || view.kind;
-  const phaseLabel = PHASE_LABELS[view.phase] || String(view.phase || '').replace(/_/g, ' ');
   el('active-game-name').textContent = gameName;
-  el('active-game-phase').textContent = phaseLabel ? `· ${phaseLabel}` : '';
   el('active-game-summary').textContent = humanizeSummary(view.summary || '');
   el('menu-game-title').textContent = gameName;
+
+  const menuSec = el('menu-game-section');
+  const menuTitle = el('menu-game-section-title');
+  const menuActions = el('menu-game-actions');
+  if (menuSec && menuActions) {
+    menuActions.replaceChildren();
+    menuSec.classList.add('hidden');
+  }
+
+  const setTableMenuContent = (title, nodes) => {
+    if (!menuSec || !menuActions) return;
+    const list = (Array.isArray(nodes) ? nodes : [nodes]).filter(Boolean);
+    if (!list.length) {
+      menuActions.replaceChildren();
+      menuSec.classList.add('hidden');
+      return;
+    }
+    if (menuTitle && title) menuTitle.textContent = title;
+    menuActions.replaceChildren(...list);
+    menuSec.classList.remove('hidden');
+  };
+
+  const closeTableMenu = () => {
+    const dlg = el('table-menu-dialog');
+    if (dlg?.open) dlg.close();
+  };
 
   const renderer = RENDERERS[view.kind];
   const root = el('game-root');
@@ -674,6 +674,8 @@ function renderGameView(view) {
       sendAction,
       prefs: state.prefs,
       rerender: () => renderGameView(view),
+      setTableMenuContent,
+      closeTableMenu,
     });
     video.mountStreamsIntoSeats(root);
   } else {
@@ -843,7 +845,9 @@ function bindControls() {
 
   // Conventional Meeting Controls (Top Bar + Dock)
   el('btn-video-toggle').onclick = async () => {
-    if (video.joined) {
+    if (video.inExternalCall) {
+      video.setExternalCall(false);
+    } else if (video.joined) {
       video.leave();
     } else {
       await video.join({ audioOnly: state.prefs.video_layout === 'audio_only' });

@@ -15,13 +15,32 @@ function spot(suit, x, y, size, flip = false) {
   return `<path d="${shapes[suit]}" fill="currentColor" transform="translate(${x} ${y}) rotate(${flip ? 180 : 0}) scale(${size / 40}) translate(-20 -20)"/>`;
 }
 
+const JESTER_HAT_HIGH_INNER = `<path fill="currentColor" d="M6.8 16.5C6.4 12.1 5.4 11.4 4.3 12.6C3.7 7.6 7.6 6.4 9.4 10.9C9.7 7.9 10.7 6.0 12.0 5.4C13.3 6.0 14.3 7.9 14.6 10.9C16.4 6.4 20.3 7.6 19.7 12.6C18.6 11.4 17.6 12.1 17.2 16.5Q12.0 15.1 6.8 16.5Z"/><path fill="currentColor" d="M6.0 18.5Q12.0 16.9 18.0 18.5L17.5 21.0Q12.0 19.5 6.5 21.0Z"/><circle cx="3.1" cy="14.1" r="1.65" fill="currentColor"/><circle cx="12.0" cy="3.5" r="1.7" fill="currentColor"/><circle cx="20.9" cy="14.1" r="1.65" fill="currentColor"/>`;
+const JESTER_HAT_LOW_INNER = `<path fill="none" stroke="currentColor" stroke-width="1.85" stroke-linejoin="round" stroke-linecap="round" d="M6.8 16.5C6.4 12.1 5.4 11.4 4.3 12.6C3.7 7.6 7.6 6.4 9.4 10.9C9.7 7.9 10.7 6.0 12.0 5.4C13.3 6.0 14.3 7.9 14.6 10.9C16.4 6.4 20.3 7.6 19.7 12.6C18.6 11.4 17.6 12.1 17.2 16.5Q12.0 15.1 6.8 16.5Z"/><path fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" d="M6.3 19.6Q12.0 18.0 17.7 19.6"/><circle cx="3.1" cy="14.1" r="1.5" fill="none" stroke="currentColor" stroke-width="1.65"/><circle cx="12.0" cy="3.5" r="1.55" fill="none" stroke="currentColor" stroke-width="1.65"/><circle cx="20.9" cy="14.1" r="1.5" fill="none" stroke="currentColor" stroke-width="1.65"/>`;
+const JOKER_STAR_HIGH_INNER = `<path fill="currentColor" stroke="none" stroke-linejoin="round" d="M12 2.4L14.85 8.55L21.6 9.35L16.6 14.0L17.95 20.65L12 17.35L6.05 20.65L7.4 14.0L2.4 9.35L9.15 8.55Z"/>`;
+const JOKER_STAR_LOW_INNER = `<path fill="none" stroke="currentColor" stroke-width="2.1" stroke-linejoin="round" d="M12 2.4L14.85 8.55L21.6 9.35L16.6 14.0L17.95 20.65L12 17.35L6.05 20.65L7.4 14.0L2.4 9.35L9.15 8.55Z"/>`;
+
+export function jesterHatSvg(high) {
+  return high
+    ? `<svg class="jester-hat-svg is-high" viewBox="0 0 24 24" aria-hidden="true">${JESTER_HAT_HIGH_INNER}</svg>`
+    : `<svg class="jester-hat-svg is-low" viewBox="0 0 24 24" aria-hidden="true">${JESTER_HAT_LOW_INNER}</svg>`;
+}
+
+export function jokerStarSvg(high) {
+  return high
+    ? `<svg class="joker-star-svg is-high" viewBox="0 0 24 24" aria-hidden="true">${JOKER_STAR_HIGH_INNER}</svg>`
+    : `<svg class="joker-star-svg is-low" viewBox="0 0 24 24" aria-hidden="true">${JOKER_STAR_LOW_INNER}</svg>`;
+}
+
 const ink = "#182b44",
   red = "#bb302d",
+  plum = "#5a2d82",
+  teal = "#1b5e6b",
   gold = "#e5a636",
   cream = "#fff7e1";
 function jester(high) {
-  const a = high ? red : ink,
-    b = high ? ink : red;
+  const a = high ? plum : teal,
+    b = high ? gold : ink;
   return `<g transform="translate(58 36) scale(.85)">
   <g stroke="${gold}" fill="none">
    <circle cx="66" cy="104" r="62" stroke-width="2"/><circle cx="66" cy="104" r="57"/>
@@ -100,12 +119,14 @@ function center({ rank, suit, joker }) {
 export function face({ face }) {
   const { rank, suit, joker } = face;
   const label = ranks[rank];
+  const isHigh = joker === "high";
   const index = joker
-    ? `<text x="29" y="50" font-size="40" letter-spacing="-2">${joker === "high" ? "HI" : "LO"}</text>
-    <path transform="translate(7 59)" fill="${joker === "high" ? "currentColor" : "none"}" stroke="currentColor" stroke-width="3" stroke-linejoin="round" d="M22 2L28 16L43 17L31 27L35 42L22 33L9 42L13 27L1 17L16 16Z"/>
+    ? `<g transform="translate(6 11) scale(1.92)">${isHigh ? JESTER_HAT_HIGH_INNER : JESTER_HAT_LOW_INNER}</g>
+    <g transform="translate(10 61) scale(1.58)">${isHigh ? JOKER_STAR_HIGH_INNER : JOKER_STAR_LOW_INNER}</g>
     <text transform="translate(20 151) rotate(-90)" font-size="17.5" letter-spacing="1.5">JOKER</text>`
     : `<text x="29" y="55" font-size="61" ${rank === "ten" ? 'textLength="49" lengthAdjust="spacingAndGlyphs"' : ""}>${label}</text>${spot(suit, 29, 84, 42)}`;
-  return `<svg class="paper ${suit || "joker"}" viewBox="0 0 180 252" aria-hidden="true">
+  const cls = suit || (isHigh ? "joker joker-hi" : "joker joker-lo");
+  return `<svg class="paper ${cls}" viewBox="0 0 180 252" aria-hidden="true">
    ${center(face)}
    <g fill="currentColor" text-anchor="middle" font-family="Helvetica Neue,Arial,sans-serif" font-weight="700">
     <g transform="translate(0 2)">${index}</g>

@@ -152,7 +152,251 @@ struct TableFeltRim: View {
     }
 }
 
-// MARK: - Quiet Floating Score Pill (Zero Gold Border!)
+// MARK: - Peeking-Edge Pseudo-Thumbnail Score Sheet (Design Idioms: peeking-edge + pseudo-thumbnail)
+
+/// Warm unlined cream notebook edge resting flush against the trailing right edge of the table.
+/// Replaces dark `Score 0` pills: acts as its own pull/tap handle and sketches the real notebook
+/// page at low density (underlined column header, slashed prior totals, crisp live total, and
+/// a whisper of the adjacent column continuing off the right rim).
+enum PeekingScorePreview: Equatable {
+    /// Individual or two-column notebook page (`You` + optional neighbor column peeking off the edge).
+    case notebook(
+        primaryTitle: String,
+        primaryHistory: [Int],
+        primaryCurrent: Int,
+        peekTitle: String?,
+        peekCurrent: Int?
+    )
+    /// Iconic Bridge `WE | THEY` T-pad miniature.
+    case bridgeTPad(weTotal: Int, theyTotal: Int)
+}
+
+struct PeekingScoreSheetEdge: View {
+    let preview: PeekingScorePreview
+    var compact: Bool = false
+    let action: () -> Void
+
+    private var accessibilityText: String {
+        switch preview {
+        case let .notebook(title, _, current, _, _):
+            return "Open score sheet. \(title) \(current)."
+        case let .bridgeTPad(we, they):
+            return "Open Bridge score sheet. We \(we), They \(they)."
+        }
+    }
+
+    var body: some View {
+        Button {
+            HouseHaptics.light()
+            action()
+        } label: {
+            paperBody
+        }
+        .buttonStyle(PeekingEdgeButtonStyle())
+        .accessibilityLabel(accessibilityText)
+        .accessibilityHint("Slides open the full score sheet")
+    }
+
+    private var paperBody: some View {
+        let shape = UnevenRoundedRectangle(
+            topLeadingRadius: compact ? 9 : 11,
+            bottomLeadingRadius: compact ? 9 : 11,
+            bottomTrailingRadius: 0,
+            topTrailingRadius: 0,
+            style: .continuous
+        )
+
+        return Group {
+            switch preview {
+            case let .notebook(primaryTitle, primaryHistory, primaryCurrent, peekTitle, peekCurrent):
+                HStack(alignment: .top, spacing: compact ? 8 : 11) {
+                    // Primary live column (your score or "We")
+                    VStack(spacing: compact ? 2 : 3) {
+                        Text(primaryTitle)
+                            .font(.system(size: compact ? 9.5 : 10.5, weight: .bold, design: .serif))
+                            .foregroundStyle(ScorePadPalette.inkHeader)
+                            .lineLimit(1)
+                            .padding(.bottom, 1.5)
+                            .overlay(alignment: .bottom) {
+                                HandDrawnUnderlineShape()
+                                    .stroke(ScorePadPalette.inkHeader.opacity(0.68), style: StrokeStyle(lineWidth: 1.0, lineCap: .round))
+                                    .frame(height: 2.5)
+                            }
+
+                        ForEach(Array(primaryHistory.suffix(2).enumerated()), id: \.offset) { _, prior in
+                            Text("\(prior)")
+                                .font(.system(size: compact ? 10 : 11, weight: .medium, design: .rounded).monospacedDigit())
+                                .foregroundStyle(ScorePadPalette.inkMuted.opacity(0.85))
+                                .padding(.horizontal, 2)
+                                .overlay {
+                                    HandDrawnSlashShape()
+                                        .stroke(ScorePadPalette.inkSlash, style: StrokeStyle(lineWidth: 1.15, lineCap: .round))
+                                }
+                        }
+
+                        Text("\(primaryCurrent)")
+                            .font(.system(size: compact ? 14.5 : 16.5, weight: .black, design: .rounded).monospacedDigit())
+                            .foregroundStyle(ScorePadPalette.inkPrimary)
+                            .lineLimit(1)
+                    }
+                    .frame(minWidth: compact ? 30 : 36)
+
+            // Partial neighbor column clipped softly at the viewport edge -> unmistakably "more page off-edge"
+                    if let peekTitle {
+                        VStack(alignment: .leading, spacing: compact ? 2 : 3) {
+                            Text(peekTitle)
+                                .font(.system(size: compact ? 9.5 : 10.5, weight: .bold, design: .serif))
+                                .foregroundStyle(ScorePadPalette.inkHeader.opacity(0.68))
+                                .fixedSize(horizontal: true, vertical: false)
+                                .padding(.bottom, 1.5)
+                                .overlay(alignment: .bottom) {
+                                    HandDrawnUnderlineShape()
+                                        .stroke(ScorePadPalette.inkHeader.opacity(0.45), style: StrokeStyle(lineWidth: 1.0, lineCap: .round))
+                                        .frame(height: 2.5)
+                                }
+
+                            if !primaryHistory.isEmpty {
+                                Color.clear.frame(height: CGFloat(min(2, primaryHistory.count)) * (compact ? 14 : 15))
+                            }
+
+                            if let peekCurrent {
+                                Text("\(peekCurrent)")
+                                    .font(.system(size: compact ? 13 : 14.5, weight: .bold, design: .rounded).monospacedDigit())
+                                    .foregroundStyle(ScorePadPalette.inkPrimary.opacity(0.62))
+                                    .fixedSize(horizontal: true, vertical: false)
+                            }
+                        }
+                        .frame(width: compact ? 20 : 26, alignment: .leading)
+                        .clipped()
+                    }
+                }
+                .padding(.leading, compact ? 10 : 12)
+                .padding(.trailing, peekTitle == nil ? (compact ? 10 : 12) : 0)
+                .padding(.vertical, compact ? 7 : 9)
+
+            case let .bridgeTPad(weTotal, theyTotal):
+                let colW: CGFloat = compact ? 30 : 36
+                let totalW: CGFloat = colW * 2 + 1.4
+                VStack(spacing: 0) {
+                    HStack(spacing: 0) {
+                        Text("WE")
+                            .font(.system(size: compact ? 8.5 : 9.5, weight: .black, design: .serif))
+                            .foregroundStyle(ScorePadPalette.inkHeader)
+                            .frame(width: colW)
+                        Rectangle()
+                            .fill(ScorePadPalette.headerRule)
+                            .frame(width: 1.4, height: compact ? 13 : 15)
+                        Text("THEY")
+                            .font(.system(size: compact ? 8.5 : 9.5, weight: .black, design: .serif))
+                            .foregroundStyle(ScorePadPalette.inkHeader.opacity(0.82))
+                            .frame(width: colW)
+                    }
+                    Rectangle()
+                        .fill(ScorePadPalette.headerRule)
+                        .frame(width: totalW, height: 1.4)
+                    HStack(spacing: 0) {
+                        Text("\(weTotal)")
+                            .font(.system(size: compact ? 13.5 : 15.5, weight: .black, design: .rounded).monospacedDigit())
+                            .foregroundStyle(ScorePadPalette.inkPrimary)
+                            .frame(width: colW)
+                            .padding(.vertical, compact ? 4 : 5)
+                        Rectangle()
+                            .fill(ScorePadPalette.headerRule)
+                            .frame(width: 1.4, height: compact ? 22 : 26)
+                        Text("\(theyTotal)")
+                            .font(.system(size: compact ? 13.5 : 15.5, weight: .bold, design: .rounded).monospacedDigit())
+                            .foregroundStyle(ScorePadPalette.inkPrimary.opacity(0.84))
+                            .frame(width: colW)
+                            .padding(.vertical, compact ? 4 : 5)
+                    }
+                }
+                .fixedSize()
+                .padding(.leading, compact ? 8 : 10)
+                .padding(.trailing, compact ? 6 : 8)
+                .padding(.vertical, compact ? 6 : 8)
+            }
+        }
+        .frame(minWidth: 48, minHeight: 48)
+        .background(
+            LinearGradient(
+                colors: [ScorePadPalette.paperTop, ScorePadPalette.paperBottom],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            ),
+            in: shape
+        )
+        .clipShape(shape)
+        .shadow(color: Color.black.opacity(0.36), radius: 10, x: -3, y: 4)
+        .contentShape(Rectangle())
+    }
+}
+
+private struct PeekingEdgeButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .offset(x: configuration.isPressed ? -6 : 0)
+            .animation(.spring(response: 0.20, dampingFraction: 0.78), value: configuration.isPressed)
+    }
+}
+
+// MARK: - Unified Overlapping Play-Order Trick Cascade (Pitch & Bridge)
+
+/// Mathematically guaranteed overlapping trick sequence:
+/// - Card `i` ALWAYS visibly overlaps Card `i-1` (`42–47%` overlap, ascending `zIndex = Double(i)`),
+///   so play order reads unambiguously from the physical layering after glancing away.
+/// - Every card's top-left corner index (`[0, 0.38 W]`) remains 100% uncovered (`stepX >= 0.53 W`).
+/// - Reserving `totalSlots` up front means Card `0` lands once and never shifts when later cards arrive.
+/// - Alternating vertical stagger + above/below owner pills (`2 * stepX` pitch) prevent pill collisions.
+struct TrickCascadeMetrics {
+    let cardWidth: CGFloat
+    let stepX: CGFloat
+    let staggerY: CGFloat
+    let maxPillWidth: CGFloat
+    let containerWidth: CGFloat
+    let containerHeight: CGFloat
+
+    static let angles: [Double] = [-2.2, 1.6, -1.4, 2.0, -1.6, 1.4]
+
+    init(profile: TableLayoutProfile, totalSlots: Int, compactBetweenSideChairs: Bool = false) {
+        let slots = max(1, min(6, totalSlots))
+        let isSix = slots >= 6
+        if profile.isCompact {
+            if compactBetweenSideChairs {
+                cardWidth = 58
+                stepX = 33
+                staggerY = 5
+            } else {
+                cardWidth = 64
+                stepX = isSix ? 34 : 36
+                staggerY = 6
+            }
+        } else if profile.isLandscape {
+            cardWidth = 84
+            stepX = isSix ? 45 : 48
+            staggerY = 9
+        } else {
+            cardWidth = 76
+            stepX = isSix ? 41 : 44
+            staggerY = 8
+        }
+        let cardH = cardWidth * 1.404
+        let pillBand: CGFloat = profile.isCompact ? 24 : 28
+        maxPillWidth = stepX * 2.0 - 8
+        containerWidth = cardWidth + CGFloat(slots - 1) * stepX + 18
+        containerHeight = cardH + staggerY * 2 + pillBand * 2
+    }
+
+    func placement(for index: Int, totalSlots: Int) -> (x: CGFloat, y: CGFloat, angle: Double, labelAbove: Bool) {
+        let slots = max(1, totalSlots)
+        let x = (CGFloat(index) - CGFloat(slots - 1) / 2.0) * stepX
+        let labelAbove = index.isMultiple(of: 2)
+        let y: CGFloat = labelAbove ? -staggerY : staggerY
+        let angle = Self.angles[index % Self.angles.count]
+        return (x, y, angle, labelAbove)
+    }
+}
+
+// MARK: - Quiet Floating Score Pill (Retained only for legacy compatibility if referenced)
 
 struct TableScorePill: View {
     let text: String

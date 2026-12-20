@@ -1,6 +1,24 @@
 import SwiftUI
 import FCHMobileCore
 
+// MARK: - Contextual Per-Game Table Menu Actions (Keeps Live Felt Clean!)
+
+struct TableMenuExtraItem: Identifiable {
+    let id: String
+    let icon: String
+    let title: String
+    let subtitle: String
+    var isDestructive: Bool = false
+    let action: () -> Void
+}
+
+@MainActor
+@Observable
+final class TableMenuExtras {
+    var items: [TableMenuExtraItem] = []
+    var onStartNewGame: (() -> Void)? = nil
+}
+
 /// Unified native room shell hosting BOTH offline Solo play (via `SoloTableSession`)
 /// and live family multiplayer (via `LiveHouseRoomState`) through the exact same
 /// six native SwiftUI game views — zero WKWebView, zero bottom tab bar, zero hair-trigger exits.
@@ -8,6 +26,7 @@ struct TableRoomView: View {
     @Bindable var session: HouseSessionModel
     @Environment(\.dismiss) private var dismiss
 
+    @State private var menuExtras = TableMenuExtras()
     @State private var showTableMenu = false
     @State private var showFamilyVideoSheet = false
     @State private var showNewDealConfirm = false
@@ -82,6 +101,14 @@ struct TableRoomView: View {
             }
         }
         .environment(session.videoManager)
+        .environment(menuExtras)
+        .onAppear {
+            syncNewGameHandler()
+        }
+        .onChange(of: currentGameKind) { _, _ in
+            menuExtras.items = []
+            syncNewGameHandler()
+        }
         #if os(iOS)
         .toolbar(.hidden, for: .navigationBar)
         #endif
@@ -89,6 +116,7 @@ struct TableRoomView: View {
             TableMenuSheet(
                 session: session,
                 currentGame: currentGameKind,
+                contextualItems: menuExtras.items,
                 onRequestNewDeal: {
                     showTableMenu = false
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
@@ -222,6 +250,21 @@ struct TableRoomView: View {
             session.startLiveGame(kind)
         case .none:
             break
+        }
+    }
+
+    private func syncNewGameHandler() {
+        switch session.activeTable {
+        case .solo:
+            menuExtras.onStartNewGame = { session.restartSoloGame() }
+        case .live(let room):
+            if room.isAdmin, let kind = room.activeGame?.kind {
+                menuExtras.onStartNewGame = { session.startLiveGame(kind) }
+            } else {
+                menuExtras.onStartNewGame = nil
+            }
+        case .none:
+            menuExtras.onStartNewGame = nil
         }
     }
 
@@ -614,6 +657,7 @@ struct TableRoomView: View {
 struct TableMenuSheet: View {
     @Bindable var session: HouseSessionModel
     let currentGame: GameKind?
+    var contextualItems: [TableMenuExtraItem] = []
     let onRequestNewDeal: () -> Void
     let onRequestSwitchGame: (GameKind) -> Void
     let onRequestLeave: () -> Void
@@ -671,6 +715,49 @@ struct TableMenuSheet: View {
                             Label("Resume \(currentGame?.shortTitle ?? "Game")", systemImage: "play.fill")
                         }
                         .buttonStyle(BrassPrimaryButtonStyle())
+
+                        // Contextual Game Actions (e.g., Bridge Auction Record, Tiles Word Check, Rolling Green End Round)
+                        if !contextualItems.isEmpty {
+                            VStack(spacing: 1) {
+                                ForEach(Array(contextualItems.enumerated()), id: \.element.id) { idx, item in
+                                    if idx > 0 {
+                                        menuDivider
+                                    }
+                                    Button {
+                                        HouseHaptics.light()
+                                        dismiss()
+                                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) {
+                                            item.action()
+                                        }
+                                    } label: {
+                                        HStack(spacing: 12) {
+                                            Image(systemName: item.icon)
+                                                .font(.system(size: 16, weight: .semibold))
+                                                .foregroundStyle(item.isDestructive ? HousePalette.alertCoral : HousePalette.brass)
+                                                .frame(width: 28)
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                Text(item.title)
+                                                    .font(.subheadline.weight(.semibold))
+                                                    .foregroundStyle(item.isDestructive ? HousePalette.alertCoral : HousePalette.textPrimary)
+                                                Text(item.subtitle)
+                                                    .font(.caption)
+                                                    .foregroundStyle(HousePalette.textMuted)
+                                            }
+                                            Spacer()
+                                            Image(systemName: "chevron.right")
+                                                .font(.caption.weight(.bold))
+                                                .foregroundStyle(HousePalette.textMuted)
+                                        }
+                                        .padding(.horizontal, 16)
+                                        .padding(.vertical, 14)
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            .background(HousePalette.well.opacity(0.84), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(HousePalette.hairline, lineWidth: 1))
+                        }
 
                         // Group 1: Comfort, Rules & Family Video
                         VStack(spacing: 1) {

@@ -14,6 +14,8 @@ struct RollingGreenGameView: View {
     let prefs: PersonalPrefs
     let onAction: (JSONValue) -> Void
 
+    @Environment(TableMenuExtras.self) private var menuExtras: TableMenuExtras?
+
     @State private var handSort: RollingGreenHandSort = .bySuit
     @State private var selectedCardIDs: Set<UInt32> = []
     @State private var showScoreSheet = false
@@ -45,12 +47,14 @@ struct RollingGreenGameView: View {
         snapshot.phase == "wash" ? "" : "PLAYING"
     }
 
+    private var showPeekingScore: Bool {
+        !(snapshot.phase == "round_summary" || snapshot.phase == "game_over" || snapshot.finished)
+    }
+
     var body: some View {
         GeometryReader { geo in
             let profile = TableLayoutProfile(size: geo.size)
-            VStack(spacing: 0) {
-                floatingStatusBar(profile: profile)
-
+            ZStack {
                 switch snapshot.phase {
                 case "round_summary", "game_over":
                     summaryPhase(profile: profile)
@@ -60,9 +64,48 @@ struct RollingGreenGameView: View {
                     playPhase(size: geo.size, profile: profile)
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .overlay(alignment: .topTrailing) {
+                if showPeekingScore {
+                    PeekingScoreSheetEdge(
+                        preview: MultiRoundPadBuilders.rollingGreenPeek(state: state, scores: snapshot.scores, seatID: seatID),
+                        compact: profile.isCompact
+                    ) {
+                        showScoreSheet = true
+                    }
+                    .padding(.top, profile.isCompact ? 4 : 8)
+                }
+            }
+            .peekingPaperOverlay(isPresented: $showScoreSheet) {
+                let built = MultiRoundPadBuilders.rollingGreenPad(state: state, seatID: seatID, isFinished: snapshot.finished)
+                PaperScorePadView(
+                    title: "Rolling Green Score Pad",
+                    subtitle: "Round \(state.round)",
+                    columns: built.columns,
+                    rows: built.rows,
+                    targetLabel: state.rules.targetScore.map { "to \($0)" },
+                    emptyPrompt: "Scores will be tallied here after Round 1.",
+                    compact: profile.isCompact,
+                    showSpareLines: !snapshot.finished,
+                    marginColumnWidth: 34
+                )
+            }
         }
-        .onChange(of: snapshot.phase) { _, _ in
+        .onAppear {
+            syncMenuExtras()
+        }
+        .onDisappear {
+            menuExtras?.items.removeAll { $0.id == "rg_end_round" }
+        }
+        .onChange(of: snapshot.phase) { _, newPhase in
             selectedCardIDs.removeAll()
+            if newPhase == "round_summary" || newPhase == "game_over" {
+                showScoreSheet = false
+            }
+            syncMenuExtras()
+        }
+        .onChange(of: state.legal.endRound) { _, _ in
+            syncMenuExtras()
         }
         .onChange(of: state.yourHand.map(\.id)) { _, ids in
             selectedCardIDs.formIntersection(ids)
@@ -76,48 +119,24 @@ struct RollingGreenGameView: View {
         } message: {
             Text("Scores everyone's melds and remaining hand cards, then washes for the next round.")
         }
-        .sheet(isPresented: $showScoreSheet) {
-            RollingGreenScoreSheet(state: state, seatID: seatID)
-                .preferredColorScheme(.dark)
-        }
     }
 
-    // MARK: - Quiet Floating Status Bar (ZERO Gold Borders!)
-
-    private func floatingStatusBar(profile: TableLayoutProfile) -> some View {
-        HStack(spacing: 8) {
-            Text("Round \(state.round) · Circle \(state.circleCount)")
-                .font(.system(size: profile.isCompact ? 12 : 13.5, weight: .semibold).monospacedDigit())
-                .foregroundStyle(HousePalette.textSecondary)
-                .padding(.leading, 2)
-
-            Spacer(minLength: 6)
-
-            if state.legal.endRound && snapshot.phase == "play" {
-                Button {
-                    HouseHaptics.light()
-                    showEndRoundConfirm = true
-                } label: {
-                    Text("End Round")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(HousePalette.textSecondary)
-                        .padding(.horizontal, 10)
-                        .frame(height: profile.isCompact ? 30 : 34)
-                        .background(HousePalette.chromeBg, in: Capsule())
-                        .overlay(Capsule().strokeBorder(HousePalette.chromeHairline, lineWidth: 1))
-                }
-                .buttonStyle(.plain)
-            }
-
-            TableScorePill(
-                text: "Score \(myPlayer?.score ?? (snapshot.scores[seatID] ?? 0))",
-                compact: profile.isCompact,
-                action: { showScoreSheet = true }
-            )
+    private func syncMenuExtras() {
+        guard let menuExtras else { return }
+        if snapshot.phase == "play" && state.legal.endRound {
+            menuExtras.items = [
+                TableMenuExtraItem(
+                    id: "rg_end_round",
+                    icon: "flag.checkered",
+                    title: "End Round & Score",
+                    subtitle: "Tally melds and remaining hands, then wash",
+                    isDestructive: true,
+                    action: { showEndRoundConfirm = true }
+                )
+            ]
+        } else {
+            menuExtras.items.removeAll { $0.id == "rg_end_round" }
         }
-        .padding(.horizontal, profile.isWide ? 18 : 12)
-        .padding(.top, 2)
-        .padding(.bottom, 4)
     }
 
     // MARK: - Wash Phase (Softly Lit Full-Bleed Communal Wash Pool!)
@@ -251,6 +270,10 @@ struct RollingGreenGameView: View {
         let fanBudgetWidth: CGFloat = profile.isCompact
             ? size.width - 10
             : max(200, size.width - 380)
+        let pileCardW: CGFloat = profile.isCompact ? 56 : 72
+        let pileCardH: CGFloat = pileCardW * 1.404
+        let pileCornerR: CGFloat = max(5, pileCardW * 0.096)
+        let canDrawCircle = state.legal.drawFromCircle
 
         return VStack(spacing: 0) {
             opponentStrip(profile: profile, showTurnBeacon: usesTurnBeacon)
@@ -259,50 +282,66 @@ struct RollingGreenGameView: View {
             // Center Baize Stage: Circle Draw Pile | Center Play Stack | Discard Pile + Melds
             VStack(spacing: profile.isCompact ? 8 : 12) {
                 HStack(alignment: .center, spacing: profile.isCompact ? 14 : 28) {
-                    // Draw from Circle
+                    // Draw from Circle (tactile ivory rim lift when drawable — no redundant Draw Card button!)
                     Button {
-                        guard state.legal.drawFromCircle else { return }
+                        guard canDrawCircle else { return }
                         HouseHaptics.medium()
                         onAction(["action": "draw_from_circle"])
                     } label: {
                         VStack(spacing: 4) {
                             ZStack {
-                                CardBackView(style: .pine, width: profile.isCompact ? 56 : 72)
+                                CardBackView(style: .pine, width: pileCardW)
                                     .offset(x: -3, y: 2)
                                     .rotationEffect(.degrees(-4))
-                                CardBackView(style: .burgundy, width: profile.isCompact ? 56 : 72)
-                                    .offset(x: 2, y: -1)
+                                CardBackView(style: .burgundy, width: pileCardW)
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: max(4, pileCardW * 0.12), style: .continuous)
+                                            .strokeBorder(
+                                                canDrawCircle ? HousePalette.selectedChipBg.opacity(0.92) : Color.clear,
+                                                lineWidth: 2
+                                            )
+                                    )
+                                    .shadow(
+                                        color: canDrawCircle ? HousePalette.selectedChipBg.opacity(0.28) : .clear,
+                                        radius: 6,
+                                        y: -1
+                                    )
+                                    .offset(x: 2, y: canDrawCircle ? -4 : -1)
                             }
                             Text("Circle (\(state.circleCount))")
-                                .font(.system(size: 10, weight: .semibold).monospacedDigit())
-                                .foregroundStyle(state.legal.drawFromCircle ? HousePalette.textPrimary : HousePalette.textSecondary)
+                                .font(.system(size: 10, weight: canDrawCircle ? .bold : .semibold).monospacedDigit())
+                                .foregroundStyle(canDrawCircle ? HousePalette.textPrimary : HousePalette.textSecondary)
                         }
                     }
                     .buttonStyle(.plain)
-                    .disabled(!state.legal.drawFromCircle)
+                    .disabled(!canDrawCircle)
+                    .accessibilityLabel("Draw from Circle, \(state.circleCount) cards remaining")
 
-                    // Center Shared Play Stack
+                    // Center Shared Play Stack (explicit ascending zIndex + directional shadow + readable stagger!)
                     VStack(spacing: 4) {
                         ZStack {
                             if state.centerCards.isEmpty {
                                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                                     .strokeBorder(HousePalette.chromeHairline, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                                    .frame(width: profile.isCompact ? 56 : 72, height: (profile.isCompact ? 56 : 72) * 1.404)
-                                    .overlay(
-                                        Text("Center")
-                                            .font(.caption2.weight(.semibold))
-                                            .foregroundStyle(HousePalette.textMuted)
-                                    )
+                                    .frame(width: pileCardW, height: pileCardH)
                             } else {
-                                ForEach(Array(state.centerCards.suffix(3).enumerated()), id: \.element.id) { idx, item in
-                                    PlayingCardView(
-                                        card: item.card.toPitchCard(),
-                                        prefs: prefs,
-                                        size: .table,
-                                        explicitWidth: profile.isCompact ? 56 : 72
-                                    )
-                                    .offset(x: CGFloat(idx) * 5, y: CGFloat(-idx) * 2)
+                                let visibleCenter = Array(state.centerCards.suffix(3))
+                                let centerStepX: CGFloat = profile.isCompact ? 16 : 22
+                                let centerW = pileCardW + CGFloat(max(0, visibleCenter.count - 1)) * centerStepX
+                                ZStack(alignment: .leading) {
+                                    ForEach(Array(visibleCenter.enumerated()), id: \.element.id) { idx, item in
+                                        PlayingCardView(
+                                            card: item.card.toPitchCard(),
+                                            prefs: prefs,
+                                            size: .table,
+                                            explicitWidth: pileCardW,
+                                            directionalShadowX: -4
+                                        )
+                                        .offset(x: CGFloat(idx) * centerStepX, y: CGFloat(-idx) * 2)
+                                        .zIndex(Double(idx))
+                                    }
                                 }
+                                .frame(width: centerW, height: pileCardH + 4, alignment: .leading)
                             }
                         }
                         if state.legal.claimCenter {
@@ -312,12 +351,13 @@ struct RollingGreenGameView: View {
                             }
                             .buttonStyle(IvoryCommitButtonStyle(compact: true))
                         } else {
-                            Text("Center (\(state.centerCards.count))")
+                            Text(state.centerCards.isEmpty ? "Center" : "Center (\(state.centerCards.count))")
                                 .font(.system(size: 10, weight: .semibold).monospacedDigit())
                                 .foregroundStyle(HousePalette.textSecondary)
                         }
                     }
 
+                    // Discard Pile (subtle 1-card edge peek underneath when count > 1; single quiet "Discard" when empty!)
                     Button {
                         guard state.legal.drawFromDiscard else { return }
                         HouseHaptics.medium()
@@ -325,35 +365,65 @@ struct RollingGreenGameView: View {
                     } label: {
                         VStack(spacing: 4) {
                             if let top = state.discardTop {
-                                PlayingCardView(
-                                    card: top.toPitchCard(),
-                                    prefs: prefs,
-                                    size: .table,
-                                    explicitWidth: profile.isCompact ? 56 : 72
-                                )
+                                ZStack {
+                                    if state.discardCount > 1 {
+                                        RoundedRectangle(cornerRadius: pileCornerR, style: .continuous)
+                                            .fill(
+                                                LinearGradient(
+                                                    colors: [HousePalette.cardIvory, HousePalette.cardIvoryBottom],
+                                                    startPoint: .topLeading,
+                                                    endPoint: .bottomTrailing
+                                                )
+                                            )
+                                            .overlay(
+                                                RoundedRectangle(cornerRadius: pileCornerR, style: .continuous)
+                                                    .strokeBorder(
+                                                        Color(red: 28.0 / 255.0, green: 34.0 / 255.0, blue: 30.0 / 255.0).opacity(0.24),
+                                                        lineWidth: 0.85
+                                                    )
+                                            )
+                                            .frame(width: pileCardW, height: pileCardH)
+                                            .shadow(color: Color.black.opacity(0.32), radius: 3, y: 2)
+                                            .offset(x: -4, y: 3)
+                                            .rotationEffect(.degrees(-2.5))
+                                    }
+                                    PlayingCardView(
+                                        card: top.toPitchCard(),
+                                        prefs: prefs,
+                                        size: .table,
+                                        explicitWidth: pileCardW,
+                                        directionalShadowX: state.discardCount > 1 ? -4 : 0
+                                    )
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: pileCornerR, style: .continuous)
+                                            .strokeBorder(
+                                                state.legal.drawFromDiscard ? HousePalette.selectedChipBg.opacity(0.92) : Color.clear,
+                                                lineWidth: 2
+                                            )
+                                    )
+                                }
                             } else {
                                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                                     .strokeBorder(HousePalette.chromeHairline, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                                    .frame(width: profile.isCompact ? 56 : 72, height: (profile.isCompact ? 56 : 72) * 1.404)
-                                    .overlay(
-                                        Text("Discard")
-                                            .font(.caption2.weight(.semibold))
-                                            .foregroundStyle(HousePalette.textMuted)
-                                    )
+                                    .frame(width: pileCardW, height: pileCardH)
                             }
-                            Text(state.legal.drawFromDiscard ? "Draw discard" : "Discard (\(state.discardCount))")
-                                .font(.system(size: 10, weight: .semibold).monospacedDigit())
-                                .foregroundStyle(HousePalette.textSecondary)
+                            Text(
+                                state.legal.drawFromDiscard
+                                    ? "Draw discard"
+                                    : (state.discardCount == 0 ? "Discard" : "Discard (\(state.discardCount))")
+                            )
+                            .font(.system(size: 10, weight: state.legal.drawFromDiscard ? .bold : .semibold).monospacedDigit())
+                            .foregroundStyle(state.legal.drawFromDiscard ? HousePalette.textPrimary : HousePalette.textSecondary)
                         }
                     }
                     .buttonStyle(.plain)
                     .disabled(!state.legal.drawFromDiscard)
                 }
 
-                // Active Melds Strip (if any melds are on the felt)
+                // Active Melds Strip (resting directly on the green baize — ZERO dark bordered box!)
                 if !state.melds.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 12) {
+                        HStack(spacing: 14) {
                             Spacer(minLength: 0)
                             ForEach(state.melds) { meld in
                                 Button {
@@ -367,19 +437,19 @@ struct RollingGreenGameView: View {
                                     ])
                                     selectedCardIDs.removeAll()
                                 } label: {
-                                    HStack(spacing: -20) {
-                                        ForEach(meld.cards) { c in
+                                    HStack(spacing: profile.isCompact ? -18 : -22) {
+                                        ForEach(Array(meld.cards.enumerated()), id: \.element.id) { cIdx, c in
                                             PlayingCardView(
                                                 card: c.toPitchCard(),
                                                 prefs: prefs,
                                                 size: .mini,
-                                                explicitWidth: profile.isCompact ? 42 : 50
+                                                explicitWidth: profile.isCompact ? 42 : 50,
+                                                directionalShadowX: -3
                                             )
+                                            .zIndex(Double(cIdx))
                                         }
                                     }
-                                    .padding(6)
-                                    .background(HousePalette.chromeBg, in: RoundedRectangle(cornerRadius: 10))
-                                    .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(HousePalette.chromeHairline, lineWidth: 1))
+                                    .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
                             }
@@ -462,16 +532,8 @@ struct RollingGreenGameView: View {
         let count = selectedCardIDs.count
         let selected = state.yourHand.first { selectedCardIDs.contains($0.id) }
         HStack(spacing: 8) {
-            if state.legal.drawFromCircle && count == 0 {
-                Button("Draw Card") {
-                    HouseHaptics.medium()
-                    onAction(["action": "draw_from_circle"])
-                }
-                .buttonStyle(IvoryCommitButtonStyle(compact: profile.isCompact))
-            }
-
             if state.legal.playToCenter && count == 1, let selected {
-                Button("Center \(selected.shortLabel)") {
+                Button("Center \(selected.buttonLabel)") {
                     HouseHaptics.medium()
                     onAction(["action": "play_to_center", "card_id": .from(selected.id)])
                     selectedCardIDs.removeAll()
@@ -494,7 +556,7 @@ struct RollingGreenGameView: View {
             }
 
             if state.legal.discard && count == 1, let selected {
-                Button("Discard \(selected.shortLabel)") {
+                Button("Discard \(selected.buttonLabel)") {
                     HouseHaptics.medium()
                     onAction(["action": "discard", "card_id": .from(selected.id)])
                     selectedCardIDs.removeAll()
@@ -554,36 +616,26 @@ struct RollingGreenGameView: View {
                         onAction(["action": "next_wash"])
                     } label: {
                         Text("Wash Next Round")
-                            .frame(maxWidth: .infinity)
+                            .frame(maxWidth: profile.isCompact ? .infinity : 260)
+                    }
+                    .buttonStyle(IvoryCommitButtonStyle(compact: false))
+                } else if snapshot.finished {
+                    Button {
+                        HouseHaptics.medium()
+                        if let restart = menuExtras?.onStartNewGame {
+                            restart()
+                        } else {
+                            onAction(["action": "next_wash"])
+                        }
+                    } label: {
+                        Text("Play Again")
+                            .frame(maxWidth: profile.isCompact ? .infinity : 260)
                     }
                     .buttonStyle(IvoryCommitButtonStyle(compact: false))
                 }
             }
             .frame(maxWidth: 560)
             .padding(profile.isWide ? 22 : 14)
-        }
-    }
-}
-
-private struct RollingGreenScoreSheet: View {
-    let state: RollingGreenSeatState
-    let seatID: String
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        let built = MultiRoundPadBuilders.rollingGreenPad(state: state, seatID: seatID, isFinished: false)
-        TabletopPaperSheet(onDismiss: { dismiss() }) {
-            PaperScorePadView(
-                title: "Rolling Green Score Pad",
-                subtitle: "Round \(state.round)",
-                columns: built.columns,
-                rows: built.rows,
-                targetLabel: state.rules.targetScore.map { "to \($0)" },
-                emptyPrompt: "Scores will be tallied here after Round 1.",
-                compact: false,
-                showSpareLines: true,
-                marginColumnWidth: 34
-            )
         }
     }
 }

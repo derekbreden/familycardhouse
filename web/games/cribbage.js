@@ -62,21 +62,9 @@ export function renderCribbage(root, view, ctx) {
     return found ? found.color : PEG_COLORS[0];
   };
 
-  const scoreFor = (sid) => {
-    const found = tracks.find((t) => t.members.includes(sid));
-    return found ? found.frontPeg : (view.scores?.[sid] ?? 0);
-  };
-
   root.replaceChildren();
 
-  const ctxBar = document.createElement('div');
-  ctxBar.className = 'fch-context-bar';
-  ctxBar.innerHTML = `<span class="muted" style="font-weight:700">Hand ${st.hand_number || 1}</span>`;
-  const pegLogBtn = document.createElement('button');
-  pegLogBtn.type = 'button';
-  pegLogBtn.className = 'pill';
-  pegLogBtn.textContent = 'Peg Tally';
-  pegLogBtn.onclick = () => {
+  const buildPegTallyPad = () => {
     const rawTracks = st.tracks || [];
     const columns = rawTracks.map((t) => ({
       id: t.team_id,
@@ -95,11 +83,9 @@ export function renderCribbage(root, view, ctx) {
         note = tail.charAt(0).toUpperCase() + tail.slice(1);
       }
       return {
-        marginLabel: String(idx + 1),
         cells: {
           [ev.team_id]: {
             cumulative: ev.to_score,
-            delta: ev.points,
             note,
             isCrossedOff: lastIdxByTeam.get(ev.team_id) !== idx,
             isWinnerScore: st.winner_team === ev.team_id && lastIdxByTeam.get(ev.team_id) === idx,
@@ -107,22 +93,24 @@ export function renderCribbage(root, view, ctx) {
         },
       };
     });
-    openPaperPadOverlay(renderPaperScorePad({
-      title: 'Cribbage Peg Tally',
-      subtitle: `Hand ${st.hand_number || 1}`,
-      targetLabel: `to ${target}`,
-      columns,
-      rows,
-      emptyPrompt: 'Pegging and Show points will be recorded here.',
-      showSpareLines: !st.winner_team,
-    }));
+    return renderPaperScorePad({ columns, rows });
   };
-  ctxBar.append(pegLogBtn);
-  root.append(ctxBar);
 
-  // 2-Peg Leapfrog Walnut 121-Hole Board grouped into 5-Hole Streets (`30 / 60 / 90 S / 121`)
+  // 2-Peg Leapfrog Walnut 121-Hole Board — clicking opens the unlined cream Peg Tally on demand!
   const board = document.createElement('div');
   board.className = 'crib-walnut';
+  board.setAttribute('role', 'button');
+  board.setAttribute('tabindex', '0');
+  board.setAttribute('aria-label', 'Open cribbage peg tally');
+  board.title = 'Tap board to view peg tally';
+  const openTally = () => openPaperPadOverlay(buildPegTallyPad());
+  board.onclick = openTally;
+  board.onkeydown = (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      openTally();
+    }
+  };
   board.innerHTML = `
     <div class="crib-streets-head">
       <span>START</span><span>30</span><span>60</span><span class="skunk">90 · S</span><span>${target}</span>
@@ -343,40 +331,38 @@ export function renderCribbage(root, view, ctx) {
     }
     centerEl.append(stage);
   } else if (view.phase === 'hand_summary' || view.phase === 'game_over') {
-    const slip = document.createElement('div');
-    slip.className = 'crib-show-slip';
-    slip.innerHTML = `
-      <div class="paper-pad-head">
-        <span class="paper-pad-title">HAND ${st.hand_number || 1} SHOW</span>
-        <span class="paper-pad-sub">Cribbage Count</span>
-      </div>
-    `;
+    const feltSummary = document.createElement('div');
+    feltSummary.className = 'crib-felt-summary';
     for (const sc of st.scored_shows || []) {
       const row = document.createElement('div');
-      row.className = 'crib-show-row';
+      row.className = 'crib-felt-row';
       const lbl = possessiveSeatLabel(seats, sc.owner, me, sc.is_crib ? 'Crib' : 'Hand');
-      row.innerHTML = `<div class="crib-show-row-head"><span>${escapeHtml(lbl)}</span><strong>${sc.awarded_points}</strong></div>`;
+      row.innerHTML = `<div class="crib-felt-row-head"><span>${escapeHtml(lbl)}</span><strong>+${sc.awarded_points}</strong></div>`;
       if (sc.cards?.length) {
         const cardsRow = document.createElement('div');
-        cardsRow.className = 'fch-row';
+        cardsRow.className = 'fch-row crib-show-cards';
         for (const item of orderCribbageHand(sc.cards)) {
           cardsRow.append(renderCardEl(item.card, { compact: true }));
         }
-        if (sc.starter) cardsRow.append(renderCardEl(sc.starter, { compact: true }));
+        if (sc.starter) {
+          const sep = document.createElement('div');
+          sep.className = 'crib-starter-sep';
+          cardsRow.append(sep, renderCardEl(sc.starter, { compact: true }));
+        }
         row.append(cardsRow);
       }
       const bd = document.createElement('div');
-      bd.className = 'crib-show-breakdown';
+      bd.className = 'crib-felt-breakdown';
       bd.textContent = sc.score?.breakdown?.length ? sc.score.breakdown.join(' · ') : 'Nineteen (0 points)';
       row.append(bd);
-      slip.append(row);
+      feltSummary.append(row);
     }
-    centerEl.append(slip);
+    centerEl.append(feltSummary);
     if (legal.can_next_hand) {
       const next = document.createElement('button');
       next.type = 'button';
       next.className = 'btn primary';
-      next.style.width = 'min(560px, 100%)';
+      next.style.width = 'min(420px, 100%)';
       next.textContent = 'Deal Next Hand';
       next.onclick = () => sendAction({ action: 'next_hand' });
       centerEl.append(next);
@@ -406,7 +392,7 @@ export function renderCribbage(root, view, ctx) {
         turnLabel,
         isDealer,
         pegDotColor: pegColorFor(seat.id),
-        statText: `${scoreFor(seat.id)} / ${target}`,
+        statText: '',
         cardCount: handCounts[seat.id] ?? 0,
         calloutText: cribNote || (view.phase === 'discard_to_crib' && discardedMap[seat.id] ? 'Ready' : ''),
         calloutKind: cribNote ? 'brass' : 'subtle',
@@ -456,7 +442,7 @@ export function renderCribbage(root, view, ctx) {
     turnLabel: view.phase === 'discard_to_crib' ? 'TO CRIB' : view.phase === 'show' ? 'COUNT' : 'YOUR TURN',
     isDealer: st.dealer === me,
     pegDotColor: pegColorFor(me),
-    statText: `${scoreFor(me)} / ${target}`,
+    statText: '',
     calloutText: st.dealer === me && !(st.crib_count > 0) ? 'Your Crib' : '',
     calloutKind: 'subtle',
     selfCompanionEl,

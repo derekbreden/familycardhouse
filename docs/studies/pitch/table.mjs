@@ -1,5 +1,5 @@
 import { practice, suits, ranks, suitMark, otherRedOrBlack, cardName, caption, allowed } from "./deal.mjs";
-import { face, pip, back, deckDefs } from "./deck.mjs";
+import { face, pip, back, deckDefs, jesterHatSvg, jokerStarSvg } from "./deck.mjs";
 import { portrait } from "./portraits.mjs";
 import { icon } from "./icons.mjs";
 
@@ -287,11 +287,13 @@ function call() {
     const suit = value.startsWith("off") ? same : preview;
     const rank = value.replace("off_", "");
     const label = joker ? value.replace("_", " ") : rank + " of " + suit;
-    const mark = joker ? (value === "high_joker" ? "HI<br>★" : "LO<br>☆") : ranks[rank] + pip(suit);
+    const mark = joker
+      ? jesterHatSvg(value === "high_joker") + jokerStarSvg(value === "high_joker")
+      : ranks[rank] + pip(suit);
     return btn(
       "partner/" + value,
       mark,
-      "key rank " + (joker ? "wild" : suit),
+      "key rank " + (joker ? (value === "high_joker" ? "wild joker-hi" : "wild joker-lo") : suit),
       `aria-pressed="${partner === value}" aria-label="${unavailable ? "Held" : "Call"} ${label}" ${unavailable ? "disabled" : ""}`,
     );
   });

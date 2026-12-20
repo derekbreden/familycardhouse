@@ -72,6 +72,8 @@ footer.strip {
 }
 .paper { width: 100%; display: block; color: #112735; }
 .paper.hearts,.paper.diamonds { color: #bb2533; }
+.paper.joker-hi { color: #5a2d82; }
+.paper.joker-lo { color: #1b5e6b; }
 @media (prefers-color-scheme:dark) {
   body { --baize-center: #174937; --baize-mid: #0e332a; --baize-edge: #061e19; }
   .stock, .fch-fan button:has(.paper) { background: #f4eedf; }
@@ -126,10 +128,10 @@ footer.strip {
   #felt:has(.pt-receipt) .fch-parlor-table { min-height: 0; }
   #felt:has(.pt-receipt) .bid-well { padding: 9px; }
   #felt:has(.pt-receipt) .ledger-table td { padding-block: 4px; }
-  #felt .fch-parlor-table:has(.pitch-tally-slip) .fch-arena-center { padding-top: 10px; }
-  #felt:has(.pitch-tally-slip) .fch-player-dock { min-height: 0; justify-items: center; grid-template-columns: 1fr; gap: 0; }
-  #felt:has(.pitch-tally-slip) .fch-dock-fan-wrap { display: none; }
-  #felt .paper-summary-side .btn { min-height: 44px; }
+  #felt .fch-parlor-table:has(.pitch-felt-summary) .fch-arena-center { padding-top: 10px; }
+  #felt:has(.pitch-felt-summary) .fch-player-dock { min-height: 0; justify-items: center; grid-template-columns: 1fr; gap: 0; }
+  #felt:has(.pitch-felt-summary) .fch-dock-fan-wrap { display: none; }
+  #felt .paper-summary-stack .btn { min-height: 44px; }
   #felt .fch-perimeter-middle { min-height: auto; }
   .branch { font-size: 13px; }
   .branch .choice button { padding: 2px; }

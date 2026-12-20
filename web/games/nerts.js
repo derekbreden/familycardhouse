@@ -5,8 +5,8 @@ import {
   seatName,
   cleanSeatLabel,
   renderPaperScorePad,
+  renderPeekingScoreEdge,
   openPaperPadOverlay,
-  escapeHtml,
 } from './common.js';
 
 const picks = new WeakMap();
@@ -94,6 +94,10 @@ export function renderNerts(root, view, ctx) {
     root.append(topRow);
   }
 
+  const history = (st.round_history && st.round_history.length)
+    ? st.round_history
+    : (st.last_round_summary ? [st.last_round_summary] : []);
+
   const buildNertsPad = () => {
     const winnerSet = new Set(st.winners || []);
     const columns = players.map((p) => ({
@@ -102,9 +106,6 @@ export function renderNerts(root, view, ctx) {
       isSelf: p.seat_id === me,
       isWinner: winnerSet.has(p.seat_id),
     }));
-    const history = (st.round_history && st.round_history.length)
-      ? st.round_history
-      : (st.last_round_summary ? [st.last_round_summary] : []);
     const lastIdx = history.length - 1;
     const rows = history.map((r, idx) => {
       const isLatest = idx === lastIdx;
@@ -112,26 +113,17 @@ export function renderNerts(root, view, ctx) {
       for (const s of r.seat_scores || []) {
         cells[s.seat_id] = {
           cumulative: s.cumulative_score,
-          delta: s.round_delta,
-          note: s.seat_id === r.caller_seat ? '★ Nerts' : '',
           isCrossedOff: !isLatest,
           isWinnerScore: isLatest && winnerSet.has(s.seat_id),
         };
       }
-      return { marginLabel: String(r.round ?? (idx + 1)), cells };
+      return { cells };
     });
-    return renderPaperScorePad({
-      title: 'Nerts Score Pad',
-      subtitle: `Round ${st.round || 1}`,
-      targetLabel: `to ${st.rules?.target_score ?? 100}`,
-      columns,
-      rows,
-      emptyPrompt: 'Scores will be tallied here when someone calls Nerts.',
-      showSpareLines: !view.finished,
-    });
+    return renderPaperScorePad({ columns, rows });
   };
 
-  if (view.phase === 'round_summary' || view.finished) {
+  const scoring = view.phase === 'round_summary' || view.phase === 'game_over' || Boolean(view.finished);
+  if (scoring) {
     const wrap = document.createElement('div');
     wrap.style.width = 'min(560px, 100%)';
     wrap.style.margin = '12px auto';
@@ -152,47 +144,30 @@ export function renderNerts(root, view, ctx) {
     return;
   }
 
-  // Shared Center Ace Rivers
-  const aceTray = document.createElement('div');
-  aceTray.className = 'nerts-ace-tray';
-  const head = document.createElement('div');
-  head.className = 'fch-row';
-  head.style.justifyContent = 'space-between';
-  head.style.marginBottom = '8px';
-  head.innerHTML = `<strong>Center Ace Rivers (${foundations.length})</strong>`;
+  // Peeking-Edge Score Sheet (hidden during round summary / game over)
+  const priorsFor = (sid) => history
+    .map((r) => (r.seat_scores || []).find((s) => s.seat_id === sid)?.cumulative_score)
+    .filter((v) => v != null)
+    .slice(0, -1)
+    .slice(-2);
+  const nextOpp = opponents[0];
+  root.append(renderPeekingScoreEdge({
+    mode: 'individual',
+    myLabel: cleanSeatLabel(seats, me, me),
+    myScore: view.scores?.[me] ?? myBoard?.score ?? 0,
+    myPriorScores: priorsFor(me),
+    nextLabel: nextOpp ? cleanSeatLabel(seats, nextOpp.id, me) : '',
+    nextScore: nextOpp ? (view.scores?.[nextOpp.id] ?? boardBySeat.get(nextOpp.id)?.score ?? 0) : null,
+    nextPriorScores: nextOpp ? priorsFor(nextOpp.id) : [],
+    onClick: () => openPaperPadOverlay(buildNertsPad()),
+  }));
 
-  const headRight = document.createElement('div');
-  headRight.className = 'fch-row';
-  if (myBoard) {
-    const stuckBtn = document.createElement('button');
-    stuckBtn.type = 'button';
-    stuckBtn.className = myBoard.stuck_voted ? 'pill' : 'btn subtle';
-    if (myBoard.stuck_voted) stuckBtn.setAttribute('aria-pressed', 'true');
-    stuckBtn.textContent = myBoard.stuck_voted ? 'Stuck ✓' : 'Stuck?';
-    stuckBtn.onclick = () => sendAction({ action: 'vote_stuck' });
-    headRight.append(stuckBtn);
-
-    if (myBoard.can_call_nerts) {
-      const callBtn = document.createElement('button');
-      callBtn.type = 'button';
-      callBtn.className = 'btn primary';
-      callBtn.textContent = 'CALL NERTS!';
-      callBtn.onclick = () => sendAction({ action: 'call_nerts' });
-      headRight.append(callBtn);
-    }
-  }
-  const padBtn = document.createElement('button');
-  padBtn.type = 'button';
-  padBtn.className = 'pill';
-  padBtn.textContent = 'Score Pad';
-  padBtn.onclick = () => openPaperPadOverlay(buildNertsPad());
-  headRight.append(padBtn);
-  head.append(headRight);
-  aceTray.append(head);
+  // Bare-baize Shared Center Ace Foundations (no dark bordered tray box or title!)
+  const aceArea = document.createElement('div');
+  aceArea.className = 'nerts-ace-area';
 
   const riverRow = document.createElement('div');
-  riverRow.className = 'fch-row';
-  riverRow.style.justifyContent = 'center';
+  riverRow.className = 'fch-row nerts-ace-row';
 
   const newAce = document.createElement('button');
   newAce.type = 'button';
@@ -215,8 +190,16 @@ export function renderNerts(root, view, ctx) {
     if (option) card.classList.add('accepts-card');
     riverRow.append(card);
   }
-  aceTray.append(riverRow);
-  root.append(aceTray);
+  if (myBoard?.can_call_nerts) {
+    const callBtn = document.createElement('button');
+    callBtn.type = 'button';
+    callBtn.className = 'btn primary';
+    callBtn.textContent = 'CALL NERTS!';
+    callBtn.onclick = () => sendAction({ action: 'call_nerts' });
+    riverRow.append(callBtn);
+  }
+  aceArea.append(riverRow);
+  root.append(aceArea);
 
   if (!myBoard) return;
   const myDeckKey = deckKey(myBoard.deck_back);
@@ -251,7 +234,6 @@ export function renderNerts(root, view, ctx) {
   (myBoard.work_piles || []).slice(0, 4).forEach((pile, colIdx) => {
     const col = document.createElement('div');
     col.className = 'nerts-work-col';
-    col.innerHTML = `<span class="muted">Col ${colIdx + 1}</span>`;
 
     const drop = legal.work_moves?.find(option =>
       option.dest_col === colIdx && sameSource(option.source, selectedSource));
@@ -306,7 +288,7 @@ export function renderNerts(root, view, ctx) {
       isOnline: true,
       mediaState: video?.getSeatMediaState?.(me),
       statText: `${view.scores?.[me] ?? myBoard.score ?? 0} pts`,
-      nertsCount: myBoard.nerts_count,
+      nertsCount: null,
       deckSwatchColor: DECK_SWATCH[myDeckKey],
     },
   ));
@@ -358,6 +340,14 @@ export function renderNerts(root, view, ctx) {
   wLbl.textContent = `Waste ${myBoard.waste_count}`;
   wasteWrap.append(wLbl);
   swGroup.append(wasteWrap);
+
+  const stuckBtn = document.createElement('button');
+  stuckBtn.type = 'button';
+  stuckBtn.className = myBoard.stuck_voted ? 'pill nerts-stuck-btn' : 'btn subtle nerts-stuck-btn';
+  if (myBoard.stuck_voted) stuckBtn.setAttribute('aria-pressed', 'true');
+  stuckBtn.textContent = myBoard.stuck_voted ? 'Stuck ✓' : 'Stuck?';
+  stuckBtn.onclick = () => sendAction({ action: 'vote_stuck' });
+  swGroup.append(stuckBtn);
 
   bottom.append(swGroup);
   root.append(bottom);

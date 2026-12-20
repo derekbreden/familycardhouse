@@ -4,7 +4,7 @@ import FCHMobileCore
 // MARK: - Human-Table Seat Formatting (Zero "You (You)" or "You's Hand"!)
 
 enum TableSeatFormatting {
-    /// Clean human-written name for a paper score pad column or table label.
+    /// Clean human-written name for a paper score sheet column or table label.
     /// Never produces `"You (You)"` when the local player's seat is already named `"You"`.
     static func displayName(_ seat: String, selfSeatID: String) -> String {
         if seat == selfSeatID {
@@ -24,46 +24,54 @@ enum TableSeatFormatting {
     }
 }
 
-// MARK: - Paper Score Pad Palette (Warm Archival Cream Paper Laid on Green Baize)
+// MARK: - Plain Unlined Cream Notebook Palette
 
 enum ScorePadPalette {
-    static let paperTop = Color(red: 250.0 / 255.0, green: 246.0 / 255.0, blue: 234.0 / 255.0)
-    static let paperBottom = Color(red: 242.0 / 255.0, green: 235.0 / 255.0, blue: 218.0 / 255.0)
+    static let paperTop = Color(red: 251.0 / 255.0, green: 247.0 / 255.0, blue: 235.0 / 255.0)
+    static let paperBottom = Color(red: 243.0 / 255.0, green: 237.0 / 255.0, blue: 221.0 / 255.0)
     static let paperEdge = Color(red: 214.0 / 255.0, green: 202.0 / 255.0, blue: 176.0 / 255.0)
-    static let selfColumnTint = Color(red: 236.0 / 255.0, green: 225.0 / 255.0, blue: 196.0 / 255.0).opacity(0.45)
 
-    /// Classic fountain-pen / graphite ink tones on warm paper
-    static let inkPrimary = Color(red: 31.0 / 255.0, green: 26.0 / 255.0, blue: 22.0 / 255.0)
-    static let inkHeader = Color(red: 39.0 / 255.0, green: 32.0 / 255.0, blue: 26.0 / 255.0)
+    /// Natural ballpoint / fountain-pen ink tones on warm unlined paper
+    static let inkPrimary = Color(red: 29.0 / 255.0, green: 25.0 / 255.0, blue: 22.0 / 255.0)
+    static let inkHeader = Color(red: 36.0 / 255.0, green: 30.0 / 255.0, blue: 25.0 / 255.0)
     static let inkMuted = Color(red: 112.0 / 255.0, green: 103.0 / 255.0, blue: 92.0 / 255.0)
-    static let inkSlash = Color(red: 94.0 / 255.0, green: 84.0 / 255.0, blue: 74.0 / 255.0).opacity(0.76)
+    static let inkSlash = Color(red: 72.0 / 255.0, green: 64.0 / 255.0, blue: 56.0 / 255.0).opacity(0.82)
 
-    /// Whisper-light pencil marginalia for secondary point deltas (`+11`, `-8`) — NEVER loud emerald!
-    static let deltaPencilText = Color(red: 112.0 / 255.0, green: 126.0 / 255.0, blue: 140.0 / 255.0).opacity(0.78)
-    static let deltaPencilRing = Color(red: 144.0 / 255.0, green: 158.0 / 255.0, blue: 172.0 / 255.0).opacity(0.50)
-    static let deltaNegativeText = Color(red: 156.0 / 255.0, green: 96.0 / 255.0, blue: 92.0 / 255.0).opacity(0.74)
-    static let deltaNegativeRing = Color(red: 176.0 / 255.0, green: 118.0 / 255.0, blue: 114.0 / 255.0).opacity(0.45)
+    /// Structural pen lines (ONLY used for Bridge's functional T-line and game-closing lines)
+    static let headerRule = Color(red: 58.0 / 255.0, green: 50.0 / 255.0, blue: 42.0 / 255.0).opacity(0.82)
+    static let horizontalRule = Color(red: 186.0 / 255.0, green: 202.0 / 255.0, blue: 216.0 / 255.0).opacity(0.45)
+    static let verticalRule = Color(red: 196.0 / 255.0, green: 186.0 / 255.0, blue: 164.0 / 255.0).opacity(0.55)
+    static let headerBinding = Color(red: 26.0 / 255.0, green: 62.0 / 255.0, blue: 45.0 / 255.0)
 
-    /// Ruled pad lines (classic pale blue-slate horizontal rules + faint rose margin line)
-    static let horizontalRule = Color(red: 186.0 / 255.0, green: 202.0 / 255.0, blue: 216.0 / 255.0).opacity(0.68)
-    static let verticalRule = Color(red: 196.0 / 255.0, green: 186.0 / 255.0, blue: 164.0 / 255.0).opacity(0.72)
-    static let marginRule = Color(red: 212.0 / 255.0, green: 150.0 / 255.0, blue: 144.0 / 255.0).opacity(0.52)
-    static let headerRule = Color(red: 62.0 / 255.0, green: 54.0 / 255.0, blue: 46.0 / 255.0).opacity(0.76)
-
-    /// Winner circle ink & suit crimson on paper
+    /// Winner circle ink & suit crimson on cream paper
     static let winnerCircleInk = Color(red: 164.0 / 255.0, green: 42.0 / 255.0, blue: 44.0 / 255.0)
     static let suitCrimson = Color(red: 178.0 / 255.0, green: 36.0 / 255.0, blue: 40.0 / 255.0)
-    static let headerBinding = Color(red: 26.0 / 255.0, green: 62.0 / 255.0, blue: 45.0 / 255.0)
+    static let deltaPencilText = Color(red: 112.0 / 255.0, green: 120.0 / 255.0, blue: 128.0 / 255.0).opacity(0.82)
 }
 
-// MARK: - Hand-Drawn Pen Strokes (Diagonal Cross-Off & Winner Loop)
+// MARK: - Hand-Drawn Pen Strokes (Name Underline, Diagonal Cross-Off, Winner Loop, Moon Rocket)
+
+/// Single casual hand-drawn pen underline directly under a player or team name.
+struct HandDrawnUnderlineShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        let start = CGPoint(x: rect.minX - 2.0, y: rect.midY + 0.5)
+        let end = CGPoint(x: rect.maxX + 2.0, y: rect.midY - 0.3)
+        let ctrl = CGPoint(x: rect.midX, y: rect.midY + 0.8)
+        path.move(to: start)
+        path.addQuadCurve(to: end, control: ctrl)
+        return path
+    }
+}
 
 /// Hand-drawn diagonal cross-off stroke (`/`) across a previous round's score.
+/// Extends slightly wider than single narrow digits (like `0`) so a crossed-out zero never looks like `∅`.
 struct HandDrawnSlashShape: Shape {
     func path(in rect: CGRect) -> Path {
         var path = Path()
-        let start = CGPoint(x: rect.minX - 4.0, y: rect.maxY - 2.0)
-        let end = CGPoint(x: rect.maxX + 4.0, y: rect.minY + 2.0)
+        let extraX = max(5.5, (20.0 - rect.width) * 0.38)
+        let start = CGPoint(x: rect.minX - extraX, y: rect.maxY - 2.0)
+        let end = CGPoint(x: rect.maxX + extraX, y: rect.minY + 2.0)
         let control = CGPoint(x: rect.midX - 0.8, y: rect.midY + 0.9)
         path.move(to: start)
         path.addQuadCurve(to: end, control: control)
@@ -76,10 +84,9 @@ struct HandDrawnWinnerLoopShape: Shape {
     func path(in rect: CGRect) -> Path {
         let cx = rect.midX
         let cy = rect.midY
-        let rx = rect.width * 0.50
-        let ry = rect.height * 0.48
+        let rx = rect.width * 0.52
+        let ry = rect.height * 0.49
         var path = Path()
-        // Slightly organic loop that starts near 1 o'clock and sweeps ~385° like real pen ink
         let steps = 48
         let startAngle = -Double.pi * 0.34
         let totalSweep = Double.pi * 2.16
@@ -102,7 +109,59 @@ struct HandDrawnWinnerLoopShape: Shape {
     }
 }
 
-// MARK: - Reusable Paper Score Pad Models
+/// Playful hand-drawn pen rocket aiming at a crescent moon inside a pen loop (for Pitch Shoot-the-Moon wins).
+struct HandDrawnMoonRocketBadge: View {
+    var compact: Bool = false
+
+    var body: some View {
+        Canvas { ctx, sz in
+            let s = min(sz.width / 68.0, sz.height / 42.0)
+            let ox = (sz.width - 68.0 * s) / 2.0
+            let oy = (sz.height - 42.0 * s) / 2.0
+            let pt: (CGFloat, CGFloat) -> CGPoint = { CGPoint(x: ox + $0 * s, y: oy + $1 * s) }
+
+            let pen = StrokeStyle(lineWidth: max(1.2, 1.5 * s), lineCap: .round, lineJoin: .round)
+
+            // Outer casual loop
+            let loopRect = CGRect(x: ox + 2 * s, y: oy + 2 * s, width: 64 * s, height: 38 * s)
+            ctx.stroke(HandDrawnWinnerLoopShape().path(in: loopRect), with: .color(ScorePadPalette.inkPrimary.opacity(0.84)), style: pen)
+
+            // Little arrow rocket flying up-right
+            var rocket = Path()
+            rocket.move(to: pt(18, 28))
+            rocket.addLine(to: pt(31, 18))
+            rocket.addLine(to: pt(28, 15))
+            rocket.addLine(to: pt(39, 14))
+            rocket.addLine(to: pt(36, 24))
+            rocket.addLine(to: pt(33, 21))
+            rocket.addLine(to: pt(21, 31))
+            rocket.closeSubpath()
+            ctx.stroke(rocket, with: .color(ScorePadPalette.inkPrimary.opacity(0.86)), style: pen)
+
+            // Exhaust plume
+            var plume = Path()
+            plume.move(to: pt(17, 29))
+            plume.addLine(to: pt(12, 33))
+            plume.move(to: pt(19, 31))
+            plume.addLine(to: pt(15, 35))
+            plume.move(to: pt(15, 27))
+            plume.addLine(to: pt(11, 29))
+            ctx.stroke(plume, with: .color(ScorePadPalette.inkMuted.opacity(0.82)), style: StrokeStyle(lineWidth: max(1.0, 1.2 * s), lineCap: .round))
+
+            // Crescent moon
+            var moon = Path()
+            moon.move(to: pt(48, 11))
+            moon.addCurve(to: pt(50, 29), control1: pt(57, 13), control2: pt(58, 25))
+            moon.addCurve(to: pt(48, 11), control1: pt(53, 24), control2: pt(52, 15))
+            moon.closeSubpath()
+            ctx.stroke(moon, with: .color(ScorePadPalette.inkPrimary.opacity(0.88)), style: pen)
+        }
+        .frame(width: compact ? 58 : 72, height: compact ? 36 : 44)
+        .accessibilityLabel("Shot the Moon")
+    }
+}
+
+// MARK: - Reusable Notebook Score Sheet Models
 
 struct PaperScoreColumn: Identifiable, Equatable {
     let id: String
@@ -121,15 +180,10 @@ struct PaperScoreColumn: Identifiable, Equatable {
 }
 
 struct PaperScoreCellValue: Equatable {
-    /// Cumulative running score written in this round's cell (`nil` leaves cell blank, e.g. another player's turn in Tiles).
     let cumulative: Int?
-    /// Quiet optional point delta (`+11`, `-8`) shown as whisper-light circled pencil marginalia.
     let delta: Int?
-    /// Optional quiet handwritten note (e.g., `"QUARTZ"` in Tiles, `"15"` in Cribbage).
     let note: String?
-    /// Explicit override for whether this cell is crossed off; defaults to `true` for any row before the latest entry in that column.
     let isCrossedOff: Bool
-    /// True if this cell holds the final winning score to be circled in pen.
     let isWinnerScore: Bool
 
     init(
@@ -156,7 +210,7 @@ struct PaperScoreRow: Identifiable, Equatable {
 
     init(
         id: String,
-        marginLabel: String,
+        marginLabel: String = "",
         marginNote: String? = nil,
         marginNoteIsRed: Bool = false,
         cells: [String: PaperScoreCellValue]
@@ -169,322 +223,179 @@ struct PaperScoreRow: Identifiable, Equatable {
     }
 }
 
-// MARK: - Generic Multi-Round Paper Score Pad (Pitch, Nerts, Rolling Green, Tiles, Cribbage Peg Tally)
+// MARK: - Plain Unlined Family Notebook Score Sheet (Pitch, Nerts, Rolling Green, Tiles, Cribbage)
 
-/// Authentic warm-cream ruled paper score pad laid directly onto the card table.
-/// - Players or Teams written across the TOP as column headers
-/// - Each row below is a hand/round/turn
-/// - Previous round totals are crossed off with a clean diagonal slash (`/`)
-/// - Current round totals stand boldly in dark ink
-/// - Optional point deltas (`+11`, `-8`) stay whisper-light inside tiny pencil rings so they never distract
-/// - Winning final score is circled with a hand-drawn pen loop at game end
+/// Plain unlined warm cream notebook page modeled directly on real family score sheets:
+/// - Player or team names across the top, each with a single casual pen underline
+/// - Stacked cumulative scores cleanly underneath
+/// - Every previous round crossed off with a clean diagonal pen slash (`/`)
+/// - Current round crisp and uncrossed at the bottom
+/// - Winner circled in pen at game end
+/// Zero binding strip, zero title boilerplate, zero grid lines, zero borders, zero `#` margin column, zero delta bubbles.
 struct PaperScorePadView: View {
     let title: String
     let subtitle: String?
     let columns: [PaperScoreColumn]
     let rows: [PaperScoreRow]
     var targetLabel: String? = nil
-    var emptyPrompt: String = "Scores will be tallied here after the first hand."
+    var emptyPrompt: String = ""
     var compact: Bool = false
-    var showSpareLines: Bool = true
-    var marginColumnWidth: CGFloat = 44
+    var showSpareLines: Bool = false
+    var marginColumnWidth: CGFloat = 0
+    var moonShotColumnID: String? = nil
 
     private var isDensePhoneGrid: Bool {
         compact && columns.count >= 5
     }
 
-    private var effectiveMarginWidth: CGFloat {
-        isDensePhoneGrid ? min(marginColumnWidth, 30) : marginColumnWidth
-    }
-
-    private var spareLineCount: Int {
-        guard showSpareLines else { return 0 }
-        if rows.isEmpty { return 3 }
-        return rows.count < 4 ? (4 - rows.count) : 1
-    }
-
     var body: some View {
         VStack(spacing: 0) {
-            // Bound score-pad top strip
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(title.uppercased())
-                    .font(.system(size: compact ? 10.5 : 11.5, weight: .black, design: .serif))
-                    .tracking(1.6)
-                    .foregroundStyle(ScorePadPalette.paperTop.opacity(0.95))
-
-                if let subtitle, !subtitle.isEmpty {
-                    Text("· \(subtitle)")
-                        .font(.system(size: compact ? 10.5 : 11.5, weight: .medium))
-                        .foregroundStyle(ScorePadPalette.paperTop.opacity(0.76))
-                        .lineLimit(1)
-                }
-
-                Spacer(minLength: 4)
-
-                if let targetLabel {
-                    Text(targetLabel)
-                        .font(.system(size: compact ? 10 : 11, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(ScorePadPalette.paperTop.opacity(0.80))
-                }
-            }
-            .padding(.horizontal, compact ? 12 : 16)
-            .padding(.vertical, compact ? 7 : 8)
-            .background(ScorePadPalette.headerBinding)
-
-            // Column Headers Row (Players or Teams across the TOP!)
-            HStack(spacing: 0) {
-                // Left margin header
-                Text("#")
-                    .font(.system(size: compact ? 10 : 11, weight: .semibold, design: .serif))
-                    .foregroundStyle(ScorePadPalette.inkMuted.opacity(0.75))
-                    .frame(width: effectiveMarginWidth)
-                    .padding(.vertical, compact ? 8 : 10)
-
-                Rectangle()
-                    .fill(ScorePadPalette.marginRule)
-                    .frame(width: 1)
-
-                ForEach(Array(columns.enumerated()), id: \.element.id) { idx, col in
-                    if idx > 0 {
-                        Rectangle()
-                            .fill(ScorePadPalette.verticalRule)
-                            .frame(width: 1)
-                    }
-
-                    VStack(spacing: 1) {
+            // Column Headers across the TOP — each individually underlined in pen (zero box or double rule!)
+            HStack(alignment: .bottom, spacing: isDensePhoneGrid ? 4 : (compact ? 8 : 14)) {
+                ForEach(columns) { col in
+                    VStack(spacing: 2) {
                         Text(col.title)
-                            .font(.system(size: compact ? 13 : 15, weight: .bold, design: .serif))
+                            .font(.system(size: isDensePhoneGrid ? 13 : (compact ? 15 : 17), weight: .bold, design: .serif))
                             .foregroundStyle(ScorePadPalette.inkHeader)
                             .lineLimit(1)
                             .minimumScaleFactor(0.72)
+                            .padding(.bottom, 3)
+                            .overlay(alignment: .bottom) {
+                                HandDrawnUnderlineShape()
+                                    .stroke(
+                                        ScorePadPalette.inkHeader.opacity(0.72),
+                                        style: StrokeStyle(lineWidth: compact ? 1.3 : 1.5, lineCap: .round)
+                                    )
+                                    .frame(height: 3)
+                            }
 
                         if let sub = col.subtitle, !sub.isEmpty {
                             Text(sub)
-                                .font(.system(size: compact ? 9 : 10, weight: .medium))
+                                .font(.system(size: compact ? 9.5 : 10.5, weight: .medium))
                                 .foregroundStyle(ScorePadPalette.inkMuted)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.75)
+                                .padding(.top, 1)
                         }
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(.horizontal, 4)
-                    .padding(.vertical, compact ? 8 : 10)
-                    .background(col.isSelf ? ScorePadPalette.selfColumnTint : Color.clear)
                 }
             }
-            .fixedSize(horizontal: false, vertical: true)
+            .padding(.top, compact ? 18 : 24)
+            .padding(.bottom, compact ? 10 : 14)
 
-            // Classic double score-pad divider rule below headers
-            VStack(spacing: 2) {
-                Rectangle().fill(ScorePadPalette.headerRule).frame(height: 1.5)
-                Rectangle().fill(ScorePadPalette.headerRule.opacity(0.55)).frame(height: 0.75)
-            }
-
-            // Round Rows (each hand/round stacked cleanly down the pad)
-            if rows.isEmpty {
-                VStack(spacing: 0) {
-                    // Initial baseline row showing 0 across every column
-                    HStack(spacing: 0) {
-                        Text("—")
-                            .font(.system(size: compact ? 11 : 12, weight: .medium).monospacedDigit())
-                            .foregroundStyle(ScorePadPalette.inkMuted.opacity(0.55))
-                            .frame(width: effectiveMarginWidth)
-
-                        Rectangle().fill(ScorePadPalette.marginRule).frame(width: 1)
-
-                        ForEach(Array(columns.enumerated()), id: \.element.id) { idx, col in
-                            if idx > 0 {
-                                Rectangle().fill(ScorePadPalette.verticalRule).frame(width: 1)
+            // Stacked Cumulative Score Rows (completely unlined paper — whitespace aligns the columns!)
+            if !rows.isEmpty {
+                VStack(spacing: compact ? 4 : 6) {
+                    ForEach(rows) { row in
+                        HStack(alignment: .center, spacing: isDensePhoneGrid ? 4 : (compact ? 8 : 14)) {
+                            ForEach(columns) { col in
+                                scoreCellView(cell: row.cells[col.id])
+                                    .frame(maxWidth: .infinity)
                             }
-                            Text("0")
-                                .font(.system(size: compact ? 18 : 20, weight: .bold, design: .rounded).monospacedDigit())
-                                .foregroundStyle(ScorePadPalette.inkPrimary.opacity(0.55))
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, compact ? 10 : 12)
-                                .background(col.isSelf ? ScorePadPalette.selfColumnTint : Color.clear)
                         }
                     }
-                    .fixedSize(horizontal: false, vertical: true)
-
-                    Rectangle().fill(ScorePadPalette.horizontalRule).frame(height: 0.85)
-
-                    Text(emptyPrompt)
-                        .font(.system(size: compact ? 11.5 : 12.5, weight: .medium, design: .serif))
-                        .italic()
-                        .foregroundStyle(ScorePadPalette.inkMuted)
-                        .padding(.vertical, 14)
-                        .padding(.horizontal, 12)
-                }
-            } else {
-                ForEach(rows) { row in
-                    scoreRowView(row)
-                    Rectangle()
-                        .fill(ScorePadPalette.horizontalRule)
-                        .frame(height: 0.85)
                 }
             }
 
-            // Spare blank ruled lines underneath so it feels like a live paper pad on the table
-            ForEach(0..<spareLineCount, id: \.self) { idx in
-                HStack(spacing: 0) {
-                    Color.clear.frame(width: effectiveMarginWidth)
-                    Rectangle().fill(ScorePadPalette.marginRule).frame(width: 1)
-                    ForEach(Array(columns.enumerated()), id: \.element.id) { cIdx, col in
-                        if cIdx > 0 {
-                            Rectangle().fill(ScorePadPalette.verticalRule).frame(width: 1)
+            // Optional playful pen rocket-and-moon doodle when someone shoots the moon in Pitch
+            if let moonColID = moonShotColumnID, columns.contains(where: { $0.id == moonColID }) {
+                HStack(spacing: isDensePhoneGrid ? 4 : (compact ? 8 : 14)) {
+                    ForEach(columns) { col in
+                        Group {
+                            if col.id == moonColID {
+                                HandDrawnMoonRocketBadge(compact: compact)
+                            } else {
+                                Color.clear.frame(height: 1)
+                            }
                         }
-                        Color.clear
-                            .frame(maxWidth: .infinity)
-                            .background(col.isSelf ? ScorePadPalette.selfColumnTint : Color.clear)
+                        .frame(maxWidth: .infinity)
                     }
                 }
-                .frame(height: compact ? 22 : 26)
-
-                if idx < spareLineCount - 1 {
-                    Rectangle().fill(ScorePadPalette.horizontalRule.opacity(0.70)).frame(height: 0.85)
-                }
+                .padding(.top, 6)
             }
+
+            // Natural open cream paper space below the active totals (like the rest of a notebook page)
+            Spacer(minLength: rows.isEmpty ? (compact ? 86 : 112) : (compact ? 28 : 40))
         }
+        .padding(.horizontal, isDensePhoneGrid ? 12 : (compact ? 18 : 28))
+        .padding(.bottom, compact ? 10 : 14)
+        .frame(maxWidth: .infinity)
         .background(
             LinearGradient(
                 colors: [ScorePadPalette.paperTop, ScorePadPalette.paperBottom],
-                startPoint: .top,
-                endPoint: .bottom
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
             )
         )
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(ScorePadPalette.paperEdge, lineWidth: 1.2)
-        )
-        .shadow(color: Color.black.opacity(0.42), radius: 14, y: 6)
-    }
-
-    private func scoreRowView(_ row: PaperScoreRow) -> some View {
-        HStack(spacing: 0) {
-            // Narrow left margin column (round #, optional tiny trump/bid mark)
-            VStack(spacing: 1) {
-                Text(row.marginLabel)
-                    .font(.system(size: compact ? 10.5 : 11.5, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(ScorePadPalette.inkMuted)
-                if let note = row.marginNote, !note.isEmpty {
-                    Text(note)
-                        .font(.system(size: compact ? 9 : 10, weight: .bold))
-                        .foregroundStyle(row.marginNoteIsRed ? ScorePadPalette.suitCrimson.opacity(0.82) : ScorePadPalette.inkMuted.opacity(0.85))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                }
-            }
-            .frame(width: effectiveMarginWidth)
-            .padding(.vertical, compact ? 7 : 9)
-
-            Rectangle()
-                .fill(ScorePadPalette.marginRule)
-                .frame(width: 1)
-
-            ForEach(Array(columns.enumerated()), id: \.element.id) { idx, col in
-                if idx > 0 {
-                    Rectangle()
-                        .fill(ScorePadPalette.verticalRule)
-                        .frame(width: 1)
-                }
-
-                scoreCellView(cell: row.cells[col.id], isSelfColumn: col.isSelf)
-                    .frame(maxWidth: .infinity)
-                    .background(col.isSelf ? ScorePadPalette.selfColumnTint : Color.clear)
-            }
-        }
-        .fixedSize(horizontal: false, vertical: true)
+        .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+        .shadow(color: Color.black.opacity(0.42), radius: 18, x: 0, y: 8)
     }
 
     @ViewBuilder
-    private func scoreCellView(cell: PaperScoreCellValue?, isSelfColumn: Bool) -> some View {
+    private func scoreCellView(cell: PaperScoreCellValue?) -> some View {
         if let cell, let cumulative = cell.cumulative {
-            VStack(spacing: 1.5) {
+            VStack(spacing: 1) {
                 if let note = cell.note, !note.isEmpty {
                     Text(note)
                         .font(.system(size: compact ? 9 : 10, weight: .semibold))
                         .tracking(0.3)
-                        .foregroundStyle(ScorePadPalette.inkMuted.opacity(0.85))
+                        .foregroundStyle(ScorePadPalette.inkMuted.opacity(0.84))
                         .lineLimit(1)
-                        .minimumScaleFactor(0.7)
+                        .minimumScaleFactor(0.72)
                 }
 
-                let activeSize: CGFloat = isDensePhoneGrid ? 17.5 : (compact ? 19.5 : 23)
-                let crossedSize: CGFloat = isDensePhoneGrid ? 14 : (compact ? 16 : 18)
-                let deltaSize: CGFloat = isDensePhoneGrid ? 8 : (compact ? 8.5 : 9.5)
+                let activeSize: CGFloat = isDensePhoneGrid ? 19 : (compact ? 22 : 26)
+                let crossedSize: CGFloat = isDensePhoneGrid ? 15 : (compact ? 17.5 : 20)
 
-                HStack(alignment: .center, spacing: isDensePhoneGrid ? 2 : (compact ? 3 : 4)) {
-                    Text("\(cumulative)")
-                        .font(
-                            .system(
-                                size: cell.isCrossedOff ? crossedSize : activeSize,
-                                weight: cell.isCrossedOff ? .medium : .bold,
-                                design: .rounded
-                            )
-                            .monospacedDigit()
+                Text("\(cumulative)")
+                    .font(
+                        .system(
+                            size: cell.isCrossedOff ? crossedSize : activeSize,
+                            weight: cell.isCrossedOff ? .medium : .bold,
+                            design: .rounded
                         )
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .foregroundStyle(cell.isCrossedOff ? ScorePadPalette.inkMuted : ScorePadPalette.inkPrimary)
-                        .padding(.horizontal, cell.isWinnerScore ? 8 : 2)
-                        .padding(.vertical, cell.isWinnerScore ? 3 : 0)
-                        .overlay {
-                            if cell.isCrossedOff {
-                                HandDrawnSlashShape()
-                                    .stroke(
-                                        ScorePadPalette.inkSlash,
-                                        style: StrokeStyle(lineWidth: isDensePhoneGrid ? 1.35 : (compact ? 1.5 : 1.75), lineCap: .round)
-                                    )
-                            } else if cell.isWinnerScore {
-                                HandDrawnWinnerLoopShape()
-                                    .stroke(
-                                        ScorePadPalette.winnerCircleInk,
-                                        style: StrokeStyle(lineWidth: compact ? 2.0 : 2.3, lineCap: .round, lineJoin: .round)
-                                    )
-                            }
+                        .monospacedDigit()
+                    )
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .foregroundStyle(cell.isCrossedOff ? ScorePadPalette.inkMuted : ScorePadPalette.inkPrimary)
+                    .padding(.horizontal, cell.isWinnerScore ? 11 : 4)
+                    .padding(.vertical, cell.isWinnerScore ? 4 : 1)
+                    .overlay {
+                        if cell.isCrossedOff {
+                            HandDrawnSlashShape()
+                                .stroke(
+                                    ScorePadPalette.inkSlash,
+                                    style: StrokeStyle(lineWidth: isDensePhoneGrid ? 1.4 : (compact ? 1.6 : 1.85), lineCap: .round)
+                                )
+                        } else if cell.isWinnerScore {
+                            HandDrawnWinnerLoopShape()
+                                .stroke(
+                                    ScorePadPalette.winnerCircleInk,
+                                    style: StrokeStyle(lineWidth: compact ? 2.0 : 2.4, lineCap: .round, lineJoin: .round)
+                                )
                         }
-
-                    // Strictly secondary whisper-light circled pencil delta (`+11`, `-8`)
-                    if let delta = cell.delta, delta != 0 {
-                        let isPos = delta > 0
-                        let label = isPos ? "+\(delta)" : "\(delta)"
-                        Text(label)
-                            .font(.system(size: deltaSize, weight: .medium, design: .rounded).monospacedDigit())
-                            .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                            .foregroundStyle(isPos ? ScorePadPalette.deltaPencilText : ScorePadPalette.deltaNegativeText)
-                            .padding(.horizontal, isDensePhoneGrid ? 2.5 : (compact ? 3.5 : 4.5))
-                            .padding(.vertical, 1.5)
-                            .overlay(
-                                Capsule(style: .continuous)
-                                    .strokeBorder(
-                                        isPos ? ScorePadPalette.deltaPencilRing : ScorePadPalette.deltaNegativeRing,
-                                        lineWidth: 0.75
-                                    )
-                            )
-                            .offset(y: -4)
                     }
-                }
-                .minimumScaleFactor(0.8)
             }
-            .padding(.horizontal, 3)
-            .padding(.vertical, cell.isWinnerScore ? (compact ? 8 : 10) : (compact ? 7 : 9))
+            .padding(.vertical, cell.isWinnerScore ? (compact ? 4 : 6) : (compact ? 2.5 : 3.5))
         } else {
             Color.clear
-                .frame(minHeight: compact ? 32 : 38)
+                .frame(minHeight: compact ? 24 : 30)
         }
     }
 }
 
-// MARK: - Tabletop Paper Sheet Container (Laid Directly Over Green Baize, Zero Settings-App Chrome)
+// MARK: - Dimmed-Table Slide-In Score Sheet Overlay (Spatial Continuity with Peeking Edge)
 
+/// Dismissible overlay laying the cream notebook page right over the dimmed live card table.
+/// Tapping anywhere on the darkened felt outside the paper tucks the sheet right back to the edge.
 struct TabletopPaperSheet<Content: View>: View {
     let closeTitle: String
     let onDismiss: () -> Void
     @ViewBuilder let content: () -> Content
 
-    init(closeTitle: String = "Back to Table", onDismiss: @escaping () -> Void, @ViewBuilder content: @escaping () -> Content) {
+    init(closeTitle: String = "Done", onDismiss: @escaping () -> Void, @ViewBuilder content: @escaping () -> Content) {
         self.closeTitle = closeTitle
         self.onDismiss = onDismiss
         self.content = content
@@ -492,7 +403,13 @@ struct TabletopPaperSheet<Content: View>: View {
 
     var body: some View {
         ZStack {
-            FeltBackgroundView()
+            Color.black.opacity(0.48)
+                .ignoresSafeArea()
+                .onTapGesture {
+                    HouseHaptics.light()
+                    onDismiss()
+                }
+
             VStack(spacing: 0) {
                 HStack {
                     Spacer()
@@ -514,22 +431,49 @@ struct TabletopPaperSheet<Content: View>: View {
                     }
                     .buttonStyle(.plain)
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, 18)
                 .padding(.top, 14)
-                .padding(.bottom, 8)
+                .padding(.bottom, 10)
 
                 ScrollView(showsIndicators: false) {
                     content()
-                        .frame(maxWidth: 680)
-                        .padding(.horizontal, 16)
-                        .padding(.bottom, 26)
+                        .frame(maxWidth: 620)
+                        .padding(.horizontal, 18)
+                        .padding(.bottom, 28)
+                        .frame(maxWidth: .infinity)
                 }
             }
         }
     }
 }
 
-// MARK: - Pitch Paper Score Pad Builder (Individuals for 5-Handed; Teams for 4/6-Handed!)
+extension View {
+    /// Slides a full cream paper sheet smoothly out from the trailing right edge over the live table.
+    func peekingPaperOverlay<SheetContent: View>(
+        isPresented: Binding<Bool>,
+        closeTitle: String = "Done",
+        @ViewBuilder content: @escaping () -> SheetContent
+    ) -> some View {
+        overlay {
+            if isPresented.wrappedValue {
+                TabletopPaperSheet(
+                    closeTitle: closeTitle,
+                    onDismiss: {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.86)) {
+                            isPresented.wrappedValue = false
+                        }
+                    },
+                    content: content
+                )
+                .transition(.move(edge: .trailing).combined(with: .opacity))
+                .zIndex(50)
+            }
+        }
+        .animation(.spring(response: 0.28, dampingFraction: 0.86), value: isPresented.wrappedValue)
+    }
+}
+
+// MARK: - Pitch Notebook Score Builder (Individuals for 5-Handed; Teams for 4/6-Handed!)
 
 enum PitchScorePadBuilder {
     static func columns(for state: PitchSeatState, seatID: String) -> (columns: [PaperScoreColumn], teamMembers: [String: [String]]) {
@@ -582,152 +526,195 @@ enum PitchScorePadBuilder {
 
         let padRows: [PaperScoreRow] = history.enumerated().map { idx, ledger in
             let isLatest = idx == lastIdx
-            let bidTag = "\(ledger.trump.symbol)\(ledger.bidMoon ? "M" : "\(ledger.bidAmount)")\(ledger.bidMade ? "" : "✕")"
             var cells: [String: PaperScoreCellValue] = [:]
             for col in built.columns {
                 guard let repSeat = built.teamMembers[col.id]?.first else { continue }
                 let total = ledger.cumulativeScores[repSeat] ?? 0
-                let delta = ledger.scoreDeltas[repSeat] ?? 0
                 cells[col.id] = PaperScoreCellValue(
                     cumulative: total,
-                    delta: delta,
+                    delta: nil,
                     isCrossedOff: !isLatest,
                     isWinnerScore: isLatest && col.isWinner
                 )
             }
             return PaperScoreRow(
                 id: "pitch_hand_\(ledger.handNumber)_\(idx)",
-                marginLabel: "\(ledger.handNumber)",
-                marginNote: bidTag,
-                marginNoteIsRed: ledger.trump.isRed,
                 cells: cells
             )
         }
         return (built.columns, padRows)
     }
+
+    /// Returns the winning column ID if the latest completed hand won by shooting the moon.
+    static func moonShotColumnID(for state: PitchSeatState, seatID: String) -> String? {
+        let history = state.ledgerHistory.isEmpty ? (state.lastLedger.map { [$0] } ?? []) : state.ledgerHistory
+        guard let last = history.last, last.bidMoon, last.bidMade else { return nil }
+        let built = columns(for: state, seatID: seatID)
+        return built.columns.first(where: { built.teamMembers[$0.id]?.contains(last.highBidder) == true })?.id
+    }
+
+    /// Builds the peeking-edge pseudo-thumbnail preview for Pitch (live column + neighbor glimpse).
+    static func peekingPreview(for state: PitchSeatState, scores: [String: Int], seatID: String) -> PeekingScorePreview {
+        let built = columns(for: state, seatID: seatID)
+        let history = state.ledgerHistory.isEmpty ? (state.lastLedger.map { [$0] } ?? []) : state.ledgerHistory
+        let primaryCol = built.columns.first(where: \.isSelf) ?? built.columns.first
+        let neighborCol = built.columns.first(where: { $0.id != primaryCol?.id })
+
+        let primarySeat = primaryCol.flatMap { built.teamMembers[$0.id]?.first } ?? seatID
+        let neighborSeat = neighborCol.flatMap { built.teamMembers[$0.id]?.first }
+
+        let allTotals = history.map { $0.cumulativeScores[primarySeat] ?? 0 }
+        let priorTotals = allTotals.count > 1 ? Array(allTotals.dropLast()) : []
+        let primaryCurrent = scores[primarySeat] ?? allTotals.last ?? 0
+        let neighborCurrent = neighborSeat.map { s in scores[s] ?? history.last?.cumulativeScores[s] ?? 0 }
+
+        return .notebook(
+            primaryTitle: primaryCol?.title ?? "You",
+            primaryHistory: priorTotals,
+            primaryCurrent: primaryCurrent,
+            peekTitle: neighborCol?.title,
+            peekCurrent: neighborCurrent
+        )
+    }
 }
 
-// MARK: - Pitch Compact Tabletop Point-Cards Slip (Quiet Visual Companion to the Paper Pad)
+// MARK: - Pitch Bare-Felt Hand Point Breakdown (Zero Second Box, Zero Keyboard-Key Chips!)
 
+/// Calm, open-baize summary of the point cards captured in the just-completed Pitch hand.
+/// Rests directly on the green felt beside the plain cream notebook page (never shown on mid-hand score peeks!).
 struct PitchHandTallySlipView: View {
     let ledger: PitchHandLedgerWire
     let seatID: String
     var compact: Bool = false
 
+    private var claimedAwards: [PitchPointAwardWire] {
+        ledger.awards.filter { $0.wonBy != nil }
+    }
+
     private var biddingAwards: [PitchPointAwardWire] {
-        ledger.awards.filter { $0.team == "bidding" || ($0.team == nil && ($0.wonBy == ledger.highBidder || $0.wonBy == ledger.partner)) }
+        claimedAwards.filter { $0.team == "bidding" || ($0.team == nil && ($0.wonBy == ledger.highBidder || $0.wonBy == ledger.partner)) }
     }
 
     private var defendingAwards: [PitchPointAwardWire] {
-        ledger.awards.filter { !($0.team == "bidding" || ($0.team == nil && ($0.wonBy == ledger.highBidder || $0.wonBy == ledger.partner))) }
+        claimedAwards.filter { !($0.team == "bidding" || ($0.team == nil && ($0.wonBy == ledger.highBidder || $0.wonBy == ledger.partner))) }
+    }
+
+    private var bidderLine: String {
+        let bidder = TableSeatFormatting.displayName(ledger.highBidder, selfSeatID: seatID)
+        let teamName: String
+        if let partner = ledger.partner, partner != ledger.highBidder {
+            teamName = "\(bidder) & \(TableSeatFormatting.displayName(partner, selfSeatID: seatID))"
+        } else {
+            teamName = bidder
+        }
+        let bidPhrase = ledger.bidMoon ? "the Moon" : "\(ledger.bidAmount)"
+        return ledger.bidMade ? "\(teamName) made \(bidPhrase)" : "\(teamName) set on \(bidPhrase)"
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: compact ? 8 : 10) {
+            // Single calm borderless felt headline
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(ledger.bidMade ? "Bid Made" : "Set")
-                    .font(.system(size: compact ? 16 : 18, weight: .bold, design: .serif))
-                    .foregroundStyle(ledger.bidMade ? ScorePadPalette.inkPrimary : ScorePadPalette.suitCrimson)
+                Text(bidderLine)
+                    .font(.system(size: compact ? 15 : 17, weight: .bold, design: .serif))
+                    .foregroundStyle(ledger.bidMade ? HousePalette.textPrimary : Color(red: 245.0 / 255.0, green: 142.0 / 255.0, blue: 148.0 / 255.0))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.82)
 
                 Spacer(minLength: 4)
 
                 HStack(spacing: 4) {
                     Text(ledger.trump.symbol)
-                        .foregroundStyle(ledger.trump.isRed ? ScorePadPalette.suitCrimson : ScorePadPalette.inkPrimary)
-                    Text("\(ledger.bidMoon ? "Moon" : "Bid \(ledger.bidAmount)") · \(TableSeatFormatting.displayName(ledger.highBidder, selfSeatID: seatID))")
-                        .foregroundStyle(ScorePadPalette.inkMuted)
+                        .foregroundStyle(
+                            ledger.trump.isRed
+                                ? Color(red: 245.0 / 255.0, green: 124.0 / 255.0, blue: 132.0 / 255.0)
+                                : HousePalette.textPrimary
+                        )
+                    Text("\(ledger.biddingTeamPoints) to \(ledger.defendingTeamPoints)")
+                        .foregroundStyle(HousePalette.textSecondary)
                 }
-                .font(.system(size: compact ? 11.5 : 12.5, weight: .semibold))
+                .font(.system(size: compact ? 12.5 : 13.5, weight: .semibold).monospacedDigit())
             }
 
-            Rectangle().fill(ScorePadPalette.horizontalRule).frame(height: 0.85)
-
-            HStack(alignment: .top, spacing: 12) {
-                sideColumn(
-                    title: "Bidding Side",
-                    points: ledger.biddingTeamPoints,
-                    awards: biddingAwards
-                )
-                Rectangle()
-                    .fill(ScorePadPalette.verticalRule)
-                    .frame(width: 1)
-                sideColumn(
-                    title: "Defending",
-                    points: ledger.defendingTeamPoints,
-                    awards: defendingAwards
-                )
+            // Open baize point-card rows (flat suit/jester marks — zero white button boxes!)
+            VStack(alignment: .leading, spacing: 6) {
+                if !biddingAwards.isEmpty {
+                    sideRow(title: "Bidding", points: ledger.biddingTeamPoints, awards: biddingAwards)
+                }
+                if !defendingAwards.isEmpty {
+                    sideRow(title: "Defending", points: ledger.defendingTeamPoints, awards: defendingAwards)
+                }
             }
-            .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(.horizontal, compact ? 12 : 15)
-        .padding(.vertical, compact ? 10 : 12)
-        .background(
-            LinearGradient(
-                colors: [ScorePadPalette.paperTop, ScorePadPalette.paperBottom],
-                startPoint: .top,
-                endPoint: .bottom
-            ),
-            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(ScorePadPalette.paperEdge, lineWidth: 1.1)
-        )
-        .shadow(color: Color.black.opacity(0.32), radius: 10, y: 4)
+        .padding(.horizontal, 4)
+        .padding(.vertical, 2)
     }
 
-    private func sideColumn(title: String, points: Int, awards: [PitchPointAwardWire]) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(title)
-                    .font(.system(size: compact ? 10.5 : 11.5, weight: .bold))
-                    .foregroundStyle(ScorePadPalette.inkMuted)
-                Spacer(minLength: 2)
-                Text("\(points)")
-                    .font(.system(size: compact ? 13 : 14.5, weight: .black, design: .rounded).monospacedDigit())
-                    .foregroundStyle(ScorePadPalette.inkPrimary)
-            }
+    private func sideRow(title: String, points: Int, awards: [PitchPointAwardWire]) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Text("\(title) \(points)")
+                .font(.system(size: compact ? 11.5 : 12.5, weight: .semibold).monospacedDigit())
+                .foregroundStyle(HousePalette.textSecondary)
+                .frame(minWidth: compact ? 74 : 84, alignment: .leading)
+                .padding(.top, 1)
 
-            if awards.isEmpty {
-                Text("None")
-                    .font(.system(size: compact ? 10.5 : 11, weight: .medium, design: .serif))
-                    .italic()
-                    .foregroundStyle(ScorePadPalette.inkMuted.opacity(0.75))
-            } else {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: compact ? 46 : 50), spacing: 5)], alignment: .leading, spacing: 5) {
-                    ForEach(Array(awards.enumerated()), id: \.offset) { _, award in
-                        pointCardChip(award)
+            LazyVGrid(
+                columns: [GridItem(.adaptive(minimum: compact ? 36 : 42), spacing: 5)],
+                alignment: .leading,
+                spacing: 4
+            ) {
+                ForEach(Array(awards.enumerated()), id: \.offset) { _, award in
+                    pointCardMark(award)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func pointCardMark(_ award: PitchPointAwardWire) -> some View {
+        HStack(spacing: 2.5) {
+            if let card = award.card {
+                switch card.face {
+                case .joker(.high):
+                    HStack(spacing: 1.5) {
+                        JesterHatIcon(isHigh: true, size: compact ? 13 : 14.5)
+                        Image(systemName: "star.fill")
+                            .font(.system(size: compact ? 9 : 10, weight: .bold))
                     }
+                    .foregroundStyle(Color(red: 214.0 / 255.0, green: 180.0 / 255.0, blue: 252.0 / 255.0))
+                case .joker(.low):
+                    HStack(spacing: 1.5) {
+                        JesterHatIcon(isHigh: false, size: compact ? 13 : 14.5)
+                        Image(systemName: "star")
+                            .font(.system(size: compact ? 9 : 10, weight: .bold))
+                    }
+                    .foregroundStyle(Color(red: 140.0 / 255.0, green: 224.0 / 255.0, blue: 236.0 / 255.0))
+                case let .standard(suit, _):
+                    Text(card.shortLabel)
+                        .font(.system(size: compact ? 12.5 : 13.5, weight: .bold))
+                        .foregroundStyle(
+                            suit.isRed
+                                ? Color(red: 245.0 / 255.0, green: 132.0 / 255.0, blue: 138.0 / 255.0)
+                                : HousePalette.textPrimary
+                        )
                 }
+            } else {
+                Text(award.label)
+                    .font(.system(size: compact ? 12 : 13, weight: .semibold))
+                    .foregroundStyle(HousePalette.textPrimary)
             }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
 
-    private func pointCardChip(_ award: PitchPointAwardWire) -> some View {
-        let isRed = award.card?.suit?.isRed ?? false
-        let cardText = award.card?.shortLabel ?? award.label
-        return HStack(spacing: 3) {
-            Text(cardText)
-                .font(.system(size: compact ? 11 : 12, weight: .bold))
-                .foregroundStyle(isRed ? ScorePadPalette.suitCrimson : ScorePadPalette.inkPrimary)
             if award.points > 1 {
-                Text("(\(award.points))")
-                    .font(.system(size: compact ? 9.5 : 10, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(ScorePadPalette.inkMuted)
+                Text("×\(award.points)")
+                    .font(.system(size: compact ? 9.5 : 10.5, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(HousePalette.textMuted)
             }
         }
-        .padding(.horizontal, 6)
-        .padding(.vertical, 3)
-        .background(Color.white.opacity(0.75), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .strokeBorder(ScorePadPalette.paperEdge, lineWidth: 0.9)
-        )
+        .accessibilityLabel(award.card.map { "\($0.accessibleName), \(award.points) points" } ?? "\(award.label), \(award.points) points")
     }
 }
 
-// MARK: - Iconic Paper Bridge T-Pad (WE | THEY, Above the Line / Below the Line!)
+// MARK: - Bare Unlined Cream Bridge T-Pad (WE | THEY — Only the Real Functional T-Line!)
 
 struct BridgePaperTPadView: View {
     let state: BridgeSeatState
@@ -776,17 +763,13 @@ struct BridgePaperTPadView: View {
 
     private struct AboveEntry: Identifiable {
         let id: String
-        let dealNumber: Int
         let points: Int
-        let note: String
     }
 
     private struct BelowEntry: Identifiable {
         let id: String
-        let dealNumber: Int
         let side: String
         let points: Int
-        let contractLabel: String
         let closesGame: Bool
     }
 
@@ -796,20 +779,7 @@ struct BridgePaperTPadView: View {
             guard d.awardedTo == side else { continue }
             let abovePts = d.overtrickScore + d.undertrickPenalty + d.gameBonus + d.partScoreBonus + d.slamBonus + d.insultBonus + d.rubberBonus
             if abovePts > 0 {
-                var tags: [String] = []
-                if d.undertrickPenalty > 0 { tags.append("Set \(d.undertricks)") }
-                if d.overtrickScore > 0 { tags.append("+\(d.overtricks) OT") }
-                if d.slamBonus > 0 { tags.append("Slam") }
-                if d.rubberBonus > 0 { tags.append("Rubber") }
-                else if d.gameBonus > 0 { tags.append("Game") }
-                else if d.partScoreBonus > 0 { tags.append("Part") }
-                if d.insultBonus > 0 { tags.append("Insult") }
-                out.append(AboveEntry(
-                    id: "above_\(side)_\(d.dealNumber)",
-                    dealNumber: d.dealNumber,
-                    points: abovePts,
-                    note: tags.joined(separator: " · ")
-                ))
+                out.append(AboveEntry(id: "above_\(side)_\(d.dealNumber)", points: abovePts))
             }
         }
         return out
@@ -824,14 +794,14 @@ struct BridgePaperTPadView: View {
             var closesGame = false
             if side == weSide {
                 wePart += d.contractTrickScore
-                if wePart >= 100 || state.rules.scoringMode == "chicago" && d.contractTrickScore >= 100 {
+                if wePart >= 100 || (state.rules.scoringMode == "chicago" && d.contractTrickScore >= 100) {
                     closesGame = true
                     wePart = 0
                     theyPart = 0
                 }
             } else {
                 theyPart += d.contractTrickScore
-                if theyPart >= 100 || state.rules.scoringMode == "chicago" && d.contractTrickScore >= 100 {
+                if theyPart >= 100 || (state.rules.scoringMode == "chicago" && d.contractTrickScore >= 100) {
                     closesGame = true
                     wePart = 0
                     theyPart = 0
@@ -839,10 +809,8 @@ struct BridgePaperTPadView: View {
             }
             out.append(BelowEntry(
                 id: "below_\(d.dealNumber)",
-                dealNumber: d.dealNumber,
                 side: side,
                 points: d.contractTrickScore,
-                contractLabel: d.contract?.label ?? "",
                 closesGame: closesGame
             ))
         }
@@ -853,38 +821,22 @@ struct BridgePaperTPadView: View {
         let weAbove = aboveEntries(for: weSide)
         let theyAbove = aboveEntries(for: theySide)
         let below = belowEntries
-        let modeTitle = state.rules.scoringMode == "rubber" ? "Rubber Bridge" : "Chicago Bridge"
 
         return VStack(spacing: 0) {
-            // Bound header strip
-            HStack {
-                Text("BRIDGE SCORE PAD")
-                    .font(.system(size: compact ? 10.5 : 11.5, weight: .black, design: .serif))
-                    .tracking(1.5)
-                    .foregroundStyle(ScorePadPalette.paperTop.opacity(0.95))
-                Spacer()
-                Text(modeTitle)
-                    .font(.system(size: compact ? 10.5 : 11.5, weight: .semibold))
-                    .foregroundStyle(ScorePadPalette.paperTop.opacity(0.82))
-            }
-            .padding(.horizontal, compact ? 12 : 16)
-            .padding(.vertical, compact ? 7 : 8)
-            .background(ScorePadPalette.headerBinding)
-
-            // WE | THEY Header
+            // WE | THEY Header separated ONLY by the vertical center T-stem
             HStack(spacing: 0) {
                 VStack(spacing: 2) {
                     Text("WE")
-                        .font(.system(size: compact ? 16 : 18, weight: .black, design: .serif))
-                        .tracking(1.2)
+                        .font(.system(size: compact ? 17 : 20, weight: .black, design: .serif))
+                        .tracking(1.0)
                         .foregroundStyle(ScorePadPalette.inkHeader)
                     Text(weNames)
                         .font(.system(size: compact ? 10 : 11, weight: .medium))
                         .foregroundStyle(ScorePadPalette.inkMuted)
                 }
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, compact ? 8 : 10)
-                .background(ScorePadPalette.selfColumnTint)
+                .padding(.top, compact ? 16 : 20)
+                .padding(.bottom, compact ? 8 : 10)
 
                 Rectangle()
                     .fill(ScorePadPalette.headerRule)
@@ -892,177 +844,125 @@ struct BridgePaperTPadView: View {
 
                 VStack(spacing: 2) {
                     Text("THEY")
-                        .font(.system(size: compact ? 16 : 18, weight: .black, design: .serif))
-                        .tracking(1.2)
+                        .font(.system(size: compact ? 17 : 20, weight: .black, design: .serif))
+                        .tracking(1.0)
                         .foregroundStyle(ScorePadPalette.inkHeader)
                     Text(theyNames)
                         .font(.system(size: compact ? 10 : 11, weight: .medium))
                         .foregroundStyle(ScorePadPalette.inkMuted)
                 }
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, compact ? 8 : 10)
+                .padding(.top, compact ? 16 : 20)
+                .padding(.bottom, compact ? 8 : 10)
             }
             .fixedSize(horizontal: false, vertical: true)
 
-            Rectangle().fill(ScorePadPalette.horizontalRule).frame(height: 1)
-
-            // ABOVE THE LINE (Honors, Overtricks, Bonuses, Undertrick Penalties — stacked bottom-up toward the T-bar!)
-            ZStack(alignment: .topLeading) {
-                HStack(spacing: 0) {
-                    aboveColumn(entries: weAbove, isWe: true)
-                    Rectangle().fill(ScorePadPalette.headerRule).frame(width: 2)
-                    aboveColumn(entries: theyAbove, isWe: false)
-                }
-                .frame(minHeight: compact ? 78 : 96)
-
-                Text("ABOVE THE LINE")
-                    .font(.system(size: 8.5, weight: .bold))
-                    .tracking(0.8)
-                    .foregroundStyle(ScorePadPalette.inkMuted.opacity(0.60))
-                    .padding(.leading, 8)
-                    .padding(.top, 4)
+            // Above the Line (honors, overtricks, bonuses, penalties stacked upward from the T-bar)
+            HStack(spacing: 0) {
+                aboveColumn(entries: weAbove)
+                Rectangle().fill(ScorePadPalette.headerRule).frame(width: 2)
+                aboveColumn(entries: theyAbove)
             }
+            .frame(minHeight: compact ? 74 : 92)
 
             // THE ICONIC BRIDGE HORIZONTAL T-LINE
             Rectangle()
                 .fill(ScorePadPalette.headerRule)
                 .frame(height: 2.2)
 
-            // BELOW THE LINE (Contract Trick Points — stacked downward with horizontal Game Line at 100+!)
-            ZStack(alignment: .topLeading) {
-                VStack(spacing: 0) {
-                    if below.isEmpty {
-                        HStack(spacing: 0) {
-                            Color.clear.frame(maxWidth: .infinity).background(ScorePadPalette.selfColumnTint)
-                            Rectangle().fill(ScorePadPalette.headerRule).frame(width: 2)
-                            Color.clear.frame(maxWidth: .infinity)
-                        }
-                        .frame(height: compact ? 54 : 66)
-                    } else {
-                        ForEach(Array(below.enumerated()), id: \.element.id) { idx, entry in
-                            HStack(spacing: 0) {
-                                belowCell(entry: entry.side == weSide ? entry : nil, extraTop: idx == 0 ? 14 : 0)
-                                    .frame(maxWidth: .infinity)
-                                    .background(ScorePadPalette.selfColumnTint)
-                                Rectangle().fill(ScorePadPalette.headerRule).frame(width: 2)
-                                belowCell(entry: entry.side == theySide ? entry : nil, extraTop: idx == 0 ? 14 : 0)
-                                    .frame(maxWidth: .infinity)
-                            }
-                            .fixedSize(horizontal: false, vertical: true)
-
-                            if entry.closesGame {
-                                Rectangle()
-                                    .fill(ScorePadPalette.headerRule.opacity(0.85))
-                                    .frame(height: 1.8)
-                            } else {
-                                Rectangle()
-                                    .fill(ScorePadPalette.horizontalRule)
-                                    .frame(height: 0.85)
-                            }
-                        }
-                        // Spare line below
-                        HStack(spacing: 0) {
-                            Color.clear.frame(maxWidth: .infinity).background(ScorePadPalette.selfColumnTint)
-                            Rectangle().fill(ScorePadPalette.headerRule).frame(width: 2)
-                            Color.clear.frame(maxWidth: .infinity)
-                        }
-                        .frame(height: 22)
+            // Below the Line (trick points stacked downward, horizontal pen line ONLY when a 100+ game closes)
+            VStack(spacing: 0) {
+                if below.isEmpty {
+                    HStack(spacing: 0) {
+                        Color.clear.frame(maxWidth: .infinity)
+                        Rectangle().fill(ScorePadPalette.headerRule).frame(width: 2)
+                        Color.clear.frame(maxWidth: .infinity)
                     }
+                    .frame(height: compact ? 64 : 80)
+                } else {
+                    ForEach(below) { entry in
+                        HStack(spacing: 0) {
+                            belowCell(points: entry.side == weSide ? entry.points : nil)
+                                .frame(maxWidth: .infinity)
+                            Rectangle().fill(ScorePadPalette.headerRule).frame(width: 2)
+                            belowCell(points: entry.side == theySide ? entry.points : nil)
+                                .frame(maxWidth: .infinity)
+                        }
+                        .fixedSize(horizontal: false, vertical: true)
+
+                        if entry.closesGame {
+                            Rectangle()
+                                .fill(ScorePadPalette.headerRule.opacity(0.82))
+                                .frame(height: 1.6)
+                        }
+                    }
+
+                    HStack(spacing: 0) {
+                        Color.clear.frame(maxWidth: .infinity)
+                        Rectangle().fill(ScorePadPalette.headerRule).frame(width: 2)
+                        Color.clear.frame(maxWidth: .infinity)
+                    }
+                    .frame(height: compact ? 20 : 28)
                 }
-
-                Text("BELOW THE LINE")
-                    .font(.system(size: 8.5, weight: .bold))
-                    .tracking(0.8)
-                    .foregroundStyle(ScorePadPalette.inkMuted.opacity(0.60))
-                    .padding(.leading, 8)
-                    .padding(.top, 4)
             }
 
-            // Double rule before running totals
-            VStack(spacing: 2) {
-                Rectangle().fill(ScorePadPalette.headerRule).frame(height: 1.5)
-                Rectangle().fill(ScorePadPalette.headerRule.opacity(0.55)).frame(height: 0.75)
-            }
+            // Single sum line + running totals (winner circled when finished)
+            Rectangle()
+                .fill(ScorePadPalette.headerRule.opacity(0.76))
+                .frame(height: 1.4)
 
-            // Running Total Row (winner circled when match finishes!)
             HStack(spacing: 0) {
-                totalCell(
-                    value: weTotal,
-                    isWinner: isFinished && weTotal >= theyTotal && weTotal > 0,
-                    isWe: true
-                )
+                totalCell(value: weTotal, isWinner: isFinished && weTotal >= theyTotal && weTotal > 0)
                 Rectangle().fill(ScorePadPalette.headerRule).frame(width: 2)
-                totalCell(
-                    value: theyTotal,
-                    isWinner: isFinished && theyTotal >= weTotal && theyTotal > 0,
-                    isWe: false
-                )
+                totalCell(value: theyTotal, isWinner: isFinished && theyTotal >= weTotal && theyTotal > 0)
             }
             .fixedSize(horizontal: false, vertical: true)
+            .padding(.bottom, compact ? 10 : 14)
         }
+        .padding(.horizontal, compact ? 14 : 22)
         .background(
             LinearGradient(
                 colors: [ScorePadPalette.paperTop, ScorePadPalette.paperBottom],
-                startPoint: .top,
-                endPoint: .bottom
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
             )
         )
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(ScorePadPalette.paperEdge, lineWidth: 1.2)
-        )
-        .shadow(color: Color.black.opacity(0.42), radius: 14, y: 6)
+        .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+        .shadow(color: Color.black.opacity(0.42), radius: 18, x: 0, y: 8)
     }
 
-    private func aboveColumn(entries: [AboveEntry], isWe: Bool) -> some View {
-        VStack(spacing: 4) {
-            Spacer(minLength: 14)
+    private func aboveColumn(entries: [AboveEntry]) -> some View {
+        VStack(spacing: 5) {
+            Spacer(minLength: 10)
             ForEach(entries.reversed()) { entry in
-                HStack(spacing: 5) {
-                    Text("\(entry.points)")
-                        .font(.system(size: compact ? 15 : 17, weight: .semibold, design: .rounded).monospacedDigit())
-                        .foregroundStyle(ScorePadPalette.inkPrimary)
-                    if !entry.note.isEmpty {
-                        Text(entry.note)
-                            .font(.system(size: compact ? 9 : 10, weight: .medium))
-                            .foregroundStyle(ScorePadPalette.deltaPencilText)
-                    }
-                }
+                Text("\(entry.points)")
+                    .font(.system(size: compact ? 17 : 20, weight: .semibold, design: .rounded).monospacedDigit())
+                    .foregroundStyle(ScorePadPalette.inkPrimary)
             }
         }
         .padding(.vertical, 8)
         .padding(.horizontal, 8)
         .frame(maxWidth: .infinity)
-        .background(isWe ? ScorePadPalette.selfColumnTint : Color.clear)
     }
 
     @ViewBuilder
-    private func belowCell(entry: BelowEntry?, extraTop: CGFloat = 0) -> some View {
-        if let entry {
-            HStack(spacing: 5) {
-                Text("\(entry.points)")
-                    .font(.system(size: compact ? 17 : 19, weight: .bold, design: .rounded).monospacedDigit())
-                    .foregroundStyle(ScorePadPalette.inkPrimary)
-                if !entry.contractLabel.isEmpty {
-                    Text(entry.contractLabel)
-                        .font(.system(size: compact ? 10 : 11, weight: .semibold))
-                        .foregroundStyle(ScorePadPalette.deltaPencilText)
-                }
-            }
-            .padding(.top, (compact ? 8 : 10) + extraTop)
-            .padding(.bottom, compact ? 8 : 10)
+    private func belowCell(points: Int?) -> some View {
+        if let points {
+            Text("\(points)")
+                .font(.system(size: compact ? 18 : 21, weight: .bold, design: .rounded).monospacedDigit())
+                .foregroundStyle(ScorePadPalette.inkPrimary)
+                .padding(.vertical, compact ? 7 : 9)
         } else {
-            Color.clear.frame(height: (compact ? 32 : 38) + extraTop)
+            Color.clear.frame(height: compact ? 32 : 38)
         }
     }
 
-    private func totalCell(value: Int, isWinner: Bool, isWe: Bool) -> some View {
+    private func totalCell(value: Int, isWinner: Bool) -> some View {
         Text("\(value)")
-            .font(.system(size: compact ? 22 : 26, weight: .black, design: .rounded).monospacedDigit())
+            .font(.system(size: compact ? 23 : 27, weight: .black, design: .rounded).monospacedDigit())
             .foregroundStyle(ScorePadPalette.inkPrimary)
-            .padding(.horizontal, isWinner ? 12 : 4)
-            .padding(.vertical, isWinner ? 4 : 0)
+            .padding(.horizontal, isWinner ? 14 : 4)
+            .padding(.vertical, isWinner ? 5 : 0)
             .overlay {
                 if isWinner {
                     HandDrawnWinnerLoopShape()
@@ -1073,12 +973,11 @@ struct BridgePaperTPadView: View {
                 }
             }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, compact ? 10 : 12)
-            .background(isWe ? ScorePadPalette.selfColumnTint : Color.clear)
+            .padding(.vertical, compact ? 10 : 13)
     }
 }
 
-// MARK: - 4-Column Compass Bridge Auction Sheet (W | N | E | S)
+// MARK: - Plain Unlined Cream Bridge Auction Sheet (W  N  E  S)
 
 struct BridgeCompassAuctionPadView: View {
     let history: [BridgeAuctionRecordWire]
@@ -1119,85 +1018,58 @@ struct BridgeCompassAuctionPadView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                Text("AUCTION RECORD")
-                    .font(.system(size: compact ? 10.5 : 11.5, weight: .black, design: .serif))
-                    .tracking(1.5)
-                    .foregroundStyle(ScorePadPalette.paperTop.opacity(0.95))
-                Spacer()
-                Text("W · N · E · S")
-                    .font(.system(size: 10.5, weight: .semibold))
-                    .foregroundStyle(ScorePadPalette.paperTop.opacity(0.78))
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-            .background(ScorePadPalette.headerBinding)
-
-            HStack(spacing: 0) {
-                ForEach(Array(order.enumerated()), id: \.offset) { idx, comp in
-                    if idx > 0 {
-                        Rectangle().fill(ScorePadPalette.verticalRule).frame(width: 1)
-                    }
+            // Individually underlined compass headers (W  N  E  S) — zero binding bar or grid borders
+            HStack(spacing: compact ? 8 : 14) {
+                ForEach(order, id: \.self) { comp in
                     let seatName = seatForCompass(comp)
-                    VStack(spacing: 1) {
+                    VStack(spacing: 2) {
                         Text(comp)
-                            .font(.system(size: 14, weight: .black, design: .serif))
+                            .font(.system(size: compact ? 15 : 17, weight: .black, design: .serif))
                             .foregroundStyle(ScorePadPalette.inkHeader)
+                            .padding(.bottom, 2.5)
+                            .overlay(alignment: .bottom) {
+                                HandDrawnUnderlineShape()
+                                    .stroke(ScorePadPalette.inkHeader.opacity(0.72), style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
+                                    .frame(height: 3)
+                            }
                         Text(TableSeatFormatting.displayName(seatName, selfSeatID: seatID))
-                            .font(.system(size: 10, weight: .medium))
+                            .font(.system(size: compact ? 9.5 : 10.5, weight: .medium))
                             .foregroundStyle(ScorePadPalette.inkMuted)
                             .lineLimit(1)
                     }
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 8)
-                    .background(seatName == seatID ? ScorePadPalette.selfColumnTint : Color.clear)
                 }
             }
-            .fixedSize(horizontal: false, vertical: true)
+            .padding(.top, compact ? 18 : 22)
+            .padding(.bottom, compact ? 12 : 16)
 
-            Rectangle().fill(ScorePadPalette.headerRule).frame(height: 1.5)
-
-            if rows.isEmpty {
-                Text("No calls yet.")
-                    .font(.system(size: 13, design: .serif))
-                    .italic()
-                    .foregroundStyle(ScorePadPalette.inkMuted)
-                    .padding(.vertical, 18)
-            } else {
-                ForEach(Array(rows.enumerated()), id: \.offset) { rIdx, row in
-                    HStack(spacing: 0) {
-                        ForEach(0..<4, id: \.self) { cIdx in
-                            if cIdx > 0 {
-                                Rectangle().fill(ScorePadPalette.verticalRule).frame(width: 1)
+            if !rows.isEmpty {
+                VStack(spacing: compact ? 6 : 8) {
+                    ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                        HStack(spacing: compact ? 8 : 14) {
+                            ForEach(0..<4, id: \.self) { cIdx in
+                                callCell(row[cIdx])
+                                    .frame(maxWidth: .infinity)
                             }
-                            let entry = row[cIdx]
-                            let seatName = seatForCompass(order[cIdx])
-                            callCell(entry)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 9)
-                                .background(seatName == seatID ? ScorePadPalette.selfColumnTint : Color.clear)
                         }
                     }
-                    .fixedSize(horizontal: false, vertical: true)
-                    if rIdx < rows.count - 1 {
-                        Rectangle().fill(ScorePadPalette.horizontalRule).frame(height: 0.85)
-                    }
                 }
             }
+
+            Spacer(minLength: rows.isEmpty ? 72 : 28)
         }
+        .padding(.horizontal, compact ? 16 : 24)
+        .padding(.bottom, 14)
+        .frame(maxWidth: .infinity)
         .background(
             LinearGradient(
                 colors: [ScorePadPalette.paperTop, ScorePadPalette.paperBottom],
-                startPoint: .top,
-                endPoint: .bottom
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
             )
         )
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(ScorePadPalette.paperEdge, lineWidth: 1.2)
-        )
-        .shadow(color: Color.black.opacity(0.42), radius: 14, y: 6)
+        .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+        .shadow(color: Color.black.opacity(0.42), radius: 18, x: 0, y: 8)
     }
 
     @ViewBuilder
@@ -1206,15 +1078,15 @@ struct BridgeCompassAuctionPadView: View {
             switch entry.call {
             case .pass:
                 Text("Pass")
-                    .font(.system(size: 13.5, weight: .medium, design: .serif))
+                    .font(.system(size: 14, weight: .medium, design: .serif))
                     .foregroundStyle(ScorePadPalette.inkMuted)
             case .double:
                 Text("X")
-                    .font(.system(size: 15, weight: .black))
+                    .font(.system(size: 16, weight: .black))
                     .foregroundStyle(ScorePadPalette.suitCrimson)
             case .redouble:
                 Text("XX")
-                    .font(.system(size: 15, weight: .black))
+                    .font(.system(size: 16, weight: .black))
                     .foregroundStyle(ScorePadPalette.suitCrimson)
             case let .bid(level, strain):
                 let isRed = strain == .hearts || strain == .diamonds
@@ -1224,17 +1096,15 @@ struct BridgeCompassAuctionPadView: View {
                     Text(strain.symbol)
                         .foregroundStyle(isRed ? ScorePadPalette.suitCrimson : ScorePadPalette.inkPrimary)
                 }
-                .font(.system(size: 15.5, weight: .bold))
+                .font(.system(size: 16.5, weight: .bold))
             }
         } else {
-            Text("—")
-                .font(.system(size: 13))
-                .foregroundStyle(ScorePadPalette.inkMuted.opacity(0.42))
+            Color.clear.frame(height: 20)
         }
     }
 }
 
-// MARK: - Nerts, Rolling Green, Tiles & Cribbage Paper Score Pad Builders
+// MARK: - Nerts, Rolling Green, Tiles & Cribbage Paper Score Builders
 
 enum MultiRoundPadBuilders {
     static func nertsPad(state: NertsSeatState, seatID: String) -> (columns: [PaperScoreColumn], rows: [PaperScoreRow]) {
@@ -1255,19 +1125,31 @@ enum MultiRoundPadBuilders {
             for s in round.seatScores {
                 cells[s.seatID] = PaperScoreCellValue(
                     cumulative: s.cumulativeScore,
-                    delta: s.roundDelta,
-                    note: s.seatID == round.callerSeat ? "★ Nerts" : nil,
+                    delta: nil,
+                    note: nil,
                     isCrossedOff: !isLatest,
                     isWinnerScore: isLatest && winnerSet.contains(s.seatID)
                 )
             }
-            return PaperScoreRow(
-                id: "nerts_r\(round.round)_\(idx)",
-                marginLabel: "\(round.round)",
-                cells: cells
-            )
+            return PaperScoreRow(id: "nerts_r\(round.round)_\(idx)", cells: cells)
         }
         return (cols, rows)
+    }
+
+    static func nertsPeek(state: NertsSeatState, scores: [String: Int], seatID: String) -> PeekingScorePreview {
+        let history = state.roundHistory.isEmpty ? (state.lastRoundSummary.map { [$0] } ?? []) : state.roundHistory
+        let myTitle = TableSeatFormatting.displayName(seatID, selfSeatID: seatID)
+        let allTotals = history.compactMap { r in r.seatScores.first(where: { $0.seatID == seatID })?.cumulativeScore }
+        let priorTotals = allTotals.count > 1 ? Array(allTotals.dropLast()) : []
+        let myCurrent = scores[seatID] ?? state.players.first(where: { $0.seatID == seatID })?.score ?? allTotals.last ?? 0
+        let neighbor = state.players.first(where: { $0.seatID != seatID })
+        return .notebook(
+            primaryTitle: myTitle,
+            primaryHistory: priorTotals,
+            primaryCurrent: myCurrent,
+            peekTitle: neighbor.map { TableSeatFormatting.displayName($0.seatID, selfSeatID: seatID) },
+            peekCurrent: neighbor.map { scores[$0.seatID] ?? $0.score }
+        )
     }
 
     static func rollingGreenPad(state: RollingGreenSeatState, seatID: String, isFinished: Bool) -> (columns: [PaperScoreColumn], rows: [PaperScoreRow]) {
@@ -1290,22 +1172,33 @@ enum MultiRoundPadBuilders {
             var cells: [String: PaperScoreCellValue] = [:]
             for p in state.players {
                 let cum = round.cumulativeScores[p.seatID] ?? p.score
-                let delta = round.roundScores[p.seatID] ?? 0
                 cells[p.seatID] = PaperScoreCellValue(
                     cumulative: cum,
-                    delta: delta,
-                    note: round.wentOutSeat == p.seatID ? "Out" : nil,
+                    delta: nil,
+                    note: nil,
                     isCrossedOff: !isLatest,
                     isWinnerScore: isLatest && winnerSet.contains(p.seatID)
                 )
             }
-            return PaperScoreRow(
-                id: "rg_r\(round.round)_\(idx)",
-                marginLabel: "\(round.round)",
-                cells: cells
-            )
+            return PaperScoreRow(id: "rg_r\(round.round)_\(idx)", cells: cells)
         }
         return (cols, rows)
+    }
+
+    static func rollingGreenPeek(state: RollingGreenSeatState, scores: [String: Int], seatID: String) -> PeekingScorePreview {
+        let history = state.roundHistory.isEmpty ? (state.lastRoundSummary.map { [$0] } ?? []) : state.roundHistory
+        let myTitle = TableSeatFormatting.displayName(seatID, selfSeatID: seatID)
+        let allTotals = history.compactMap { $0.cumulativeScores[seatID] }
+        let priorTotals = allTotals.count > 1 ? Array(allTotals.dropLast()) : []
+        let myCurrent = scores[seatID] ?? state.players.first(where: { $0.seatID == seatID })?.score ?? allTotals.last ?? 0
+        let neighbor = state.players.first(where: { $0.seatID != seatID })
+        return .notebook(
+            primaryTitle: myTitle,
+            primaryHistory: priorTotals,
+            primaryCurrent: myCurrent,
+            peekTitle: neighbor.map { TableSeatFormatting.displayName($0.seatID, selfSeatID: seatID) },
+            peekCurrent: neighbor.map { scores[$0.seatID] ?? $0.score }
+        )
     }
 
     static func tilesWordPad(state: TilesSeatState, scores: [String: Int], seatID: String, isFinished: Bool) -> (columns: [PaperScoreColumn], rows: [PaperScoreRow]) {
@@ -1322,8 +1215,6 @@ enum MultiRoundPadBuilders {
             )
         }
 
-        // Group each player's plays vertically in their own column (just like a real Scrabble paper pad:
-        // Turn 1 of Player A sits beside Turn 1 of Player B — no sparse staircase!).
         var perSeatEntries: [String: [TilesScoreEntryWire]] = [:]
         for seat in state.seats {
             perSeatEntries[seat] = []
@@ -1335,28 +1226,37 @@ enum MultiRoundPadBuilders {
 
         let rows: [PaperScoreRow] = (0..<maxTurns).map { turnIdx in
             var cells: [String: PaperScoreCellValue] = [:]
-            var allEndgame = true
             for seat in state.seats {
                 guard let entries = perSeatEntries[seat], turnIdx < entries.count else { continue }
                 let entry = entries[turnIdx]
-                if !entry.isEndgame { allEndgame = false }
                 let isSeatLatest = turnIdx == entries.count - 1
                 let wordLabel = entry.words.first ?? ""
                 cells[seat] = PaperScoreCellValue(
                     cumulative: entry.cumulativeScore,
-                    delta: entry.points,
-                    note: wordLabel,
+                    delta: nil,
+                    note: wordLabel.isEmpty ? nil : wordLabel,
                     isCrossedOff: !isSeatLatest,
                     isWinnerScore: isFinished && isSeatLatest && winnerSet.contains(seat)
                 )
             }
-            return PaperScoreRow(
-                id: "tiles_turn_\(turnIdx)",
-                marginLabel: (allEndgame && !cells.isEmpty) ? "End" : "\(turnIdx + 1)",
-                cells: cells
-            )
+            return PaperScoreRow(id: "tiles_turn_\(turnIdx)", cells: cells)
         }
         return (cols, rows)
+    }
+
+    static func tilesPeek(state: TilesSeatState, scores: [String: Int], seatID: String) -> PeekingScorePreview {
+        let myTitle = TableSeatFormatting.displayName(seatID, selfSeatID: seatID)
+        let myEntries = state.scoreHistory.filter { $0.seat == seatID }.map(\.cumulativeScore)
+        let priorTotals = myEntries.count > 1 ? Array(myEntries.dropLast()) : []
+        let myCurrent = scores[seatID] ?? myEntries.last ?? 0
+        let neighbor = state.seats.first(where: { $0 != seatID })
+        return .notebook(
+            primaryTitle: myTitle,
+            primaryHistory: priorTotals,
+            primaryCurrent: myCurrent,
+            peekTitle: neighbor.map { TableSeatFormatting.displayName($0, selfSeatID: seatID) },
+            peekCurrent: neighbor.map { scores[$0] ?? 0 }
+        )
     }
 
     static func cribbagePegPad(state: CribbageSeatState, seatID: String) -> (columns: [PaperScoreColumn], rows: [PaperScoreRow]) {
@@ -1370,35 +1270,39 @@ enum MultiRoundPadBuilders {
             )
         }
 
-        var lastIdxForTeam: [String: Int] = [:]
-        for (idx, ev) in state.recentPegEvents.enumerated() {
-            lastIdxForTeam[ev.teamID] = idx
+        // Pack each team's pegging entries vertically down their own column (zero sparse staircase rows!)
+        var perTeam: [String: [CribbagePegEventWire]] = [:]
+        for col in cols {
+            perTeam[col.id] = []
         }
+        for ev in state.recentPegEvents {
+            perTeam[ev.teamID, default: []].append(ev)
+        }
+        let maxCount = cols.map { perTeam[$0.id]?.count ?? 0 }.max() ?? 0
 
-        let rows: [PaperScoreRow] = state.recentPegEvents.enumerated().map { idx, ev in
-            let isLatest = lastIdxForTeam[ev.teamID] == idx
-            var cleanReason = ev.reason
-                .replacingOccurrences(of: " +\(ev.points)", with: "")
-                .replacingOccurrences(of: " (+\(ev.points))", with: "")
-                .replacingOccurrences(of: " (claimed +\(ev.points))", with: "")
-            // Column header already names the player/team, so strip redundant `"You's "` / `"Grandpa's "` prefix!
-            if let range = cleanReason.range(of: "'s ") {
-                let tail = String(cleanReason[range.upperBound...])
-                cleanReason = tail.prefix(1).uppercased() + tail.dropFirst()
-            }
+        let rows: [PaperScoreRow] = (0..<maxCount).map { idx in
             var cells: [String: PaperScoreCellValue] = [:]
-            cells[ev.teamID] = PaperScoreCellValue(
-                cumulative: ev.toScore,
-                delta: ev.points,
-                note: cleanReason,
-                isCrossedOff: !isLatest,
-                isWinnerScore: state.winnerTeam == ev.teamID && isLatest
-            )
-            return PaperScoreRow(
-                id: "crib_peg_\(idx)_\(ev.toScore)",
-                marginLabel: "\(idx + 1)",
-                cells: cells
-            )
+            for col in cols {
+                guard let list = perTeam[col.id], idx < list.count else { continue }
+                let ev = list[idx]
+                let isLatest = idx == list.count - 1
+                var cleanReason = ev.reason
+                    .replacingOccurrences(of: " +\(ev.points)", with: "")
+                    .replacingOccurrences(of: " (+\(ev.points))", with: "")
+                    .replacingOccurrences(of: " (claimed +\(ev.points))", with: "")
+                if let range = cleanReason.range(of: "'s ") {
+                    let tail = String(cleanReason[range.upperBound...])
+                    cleanReason = tail.prefix(1).uppercased() + tail.dropFirst()
+                }
+                cells[col.id] = PaperScoreCellValue(
+                    cumulative: ev.toScore,
+                    delta: nil,
+                    note: cleanReason.isEmpty ? nil : cleanReason,
+                    isCrossedOff: !isLatest,
+                    isWinnerScore: state.winnerTeam == col.id && isLatest
+                )
+            }
+            return PaperScoreRow(id: "crib_peg_\(idx)", cells: cells)
         }
         return (cols, rows)
     }

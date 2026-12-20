@@ -545,6 +545,14 @@ svg {
 .diamonds {
   color: var(--red);
 }
+.paper.joker-hi,
+.rank.joker-hi {
+  color: #5a2d82;
+}
+.paper.joker-lo,
+.rank.joker-lo {
+  color: #1b5e6b;
+}
 #error {
   position: absolute;
   top: 36%;
@@ -672,8 +680,15 @@ svg {
   color: var(--red);
 }
 .rank.wild {
-  font-size: 18px;
-  line-height: 1.3;
+  gap: 3px;
+}
+.rank .jester-hat-svg {
+  width: 24px;
+  height: 24px;
+}
+.rank .joker-star-svg {
+  width: 16px;
+  height: 16px;
 }
 .key[aria-pressed="true"] {
   background: #b0f5e3;
@@ -1305,7 +1320,15 @@ svg {
   height: 51px;
 }
 .phone .rank.wild {
-  font-size: 13px;
+  gap: 2px;
+}
+.phone .rank .jester-hat-svg {
+  width: 17px;
+  height: 17px;
+}
+.phone .rank .joker-star-svg {
+  width: 12px;
+  height: 12px;
 }
 .phone .rank .pip {
   width: 17px;
@@ -1393,7 +1416,15 @@ svg {
   height: 68px;
 }
 #table:not(.tall) .rank.wild {
-  font-size: 16px;
+  gap: 2px;
+}
+#table:not(.tall) .rank .jester-hat-svg {
+  width: 22px;
+  height: 22px;
+}
+#table:not(.tall) .rank .joker-star-svg {
+  width: 15px;
+  height: 15px;
 }
 #table:not(.tall) .rank .pip {
   width: 21px;

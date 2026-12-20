@@ -33,6 +33,30 @@ const RANK_ORDER_ACE_LOW = {
 
 const SUIT_IS_RED = { hearts: true, diamonds: true, spades: false, clubs: false };
 
+export const JESTER_HAT_HIGH_SVG = `<svg class="jester-hat-svg is-high" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6.8 16.5C6.4 12.1 5.4 11.4 4.3 12.6C3.7 7.6 7.6 6.4 9.4 10.9C9.7 7.9 10.7 6.0 12.0 5.4C13.3 6.0 14.3 7.9 14.6 10.9C16.4 6.4 20.3 7.6 19.7 12.6C18.6 11.4 17.6 12.1 17.2 16.5Q12.0 15.1 6.8 16.5Z"/><path fill="currentColor" d="M6.0 18.5Q12.0 16.9 18.0 18.5L17.5 21.0Q12.0 19.5 6.5 21.0Z"/><circle cx="3.1" cy="14.1" r="1.65" fill="currentColor"/><circle cx="12.0" cy="3.5" r="1.7" fill="currentColor"/><circle cx="20.9" cy="14.1" r="1.65" fill="currentColor"/></svg>`;
+
+export const JESTER_HAT_LOW_SVG = `<svg class="jester-hat-svg is-low" viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.85" stroke-linejoin="round" stroke-linecap="round" d="M6.8 16.5C6.4 12.1 5.4 11.4 4.3 12.6C3.7 7.6 7.6 6.4 9.4 10.9C9.7 7.9 10.7 6.0 12.0 5.4C13.3 6.0 14.3 7.9 14.6 10.9C16.4 6.4 20.3 7.6 19.7 12.6C18.6 11.4 17.6 12.1 17.2 16.5Q12.0 15.1 6.8 16.5Z"/><path fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" d="M6.3 19.6Q12.0 18.0 17.7 19.6"/><circle cx="3.1" cy="14.1" r="1.5" fill="none" stroke="currentColor" stroke-width="1.65"/><circle cx="12.0" cy="3.5" r="1.55" fill="none" stroke="currentColor" stroke-width="1.65"/><circle cx="20.9" cy="14.1" r="1.5" fill="none" stroke="currentColor" stroke-width="1.65"/></svg>`;
+
+export const JOKER_STAR_HIGH_SVG = `<svg class="joker-star-svg is-high" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" stroke="none" stroke-linejoin="round" d="M12 2.4L14.85 8.55L21.6 9.35L16.6 14.0L17.95 20.65L12 17.35L6.05 20.65L7.4 14.0L2.4 9.35L9.15 8.55Z"/></svg>`;
+
+export const JOKER_STAR_LOW_SVG = `<svg class="joker-star-svg is-low" viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.1" stroke-linejoin="round" d="M12 2.4L14.85 8.55L21.6 9.35L16.6 14.0L17.95 20.65L12 17.35L6.05 20.65L7.4 14.0L2.4 9.35L9.15 8.55Z"/></svg>`;
+
+export function jesterHatSvg(isHigh) {
+  return isHigh ? JESTER_HAT_HIGH_SVG : JESTER_HAT_LOW_SVG;
+}
+
+export function jokerStarSvg(isHigh) {
+  return isHigh ? JOKER_STAR_HIGH_SVG : JOKER_STAR_LOW_SVG;
+}
+
+export const TRICK_TILTS = [-2.2, 1.6, -1.4, 2.0, -1.6, 1.4];
+
+export function applyTrickCascadeSlot(slotEl, playIdx) {
+  slotEl.style.setProperty('--play-idx', String(playIdx));
+  slotEl.style.setProperty('--card-tilt', `${TRICK_TILTS[playIdx % TRICK_TILTS.length]}deg`);
+  slotEl.classList.add(playIdx % 2 === 0 ? 'is-even' : 'is-odd');
+}
+
 export function cardParts(card) {
   const face = card?.face || card;
   if (!face) {
@@ -41,7 +65,7 @@ export function cardParts(card) {
   if (face.kind === 'joker' || face.joker) {
     const hi = String(face.joker || face.tier || '').toLowerCase() === 'high';
     return {
-      label: hi ? 'HI' : 'LO',
+      label: hi ? 'High' : 'Low',
       suit: hi ? '★' : '☆',
       suitKey: hi ? 'joker-hi' : 'joker-lo',
       rankKey: hi ? 'high_joker' : 'low_joker',
@@ -225,7 +249,7 @@ export function orderPitchHand(cards, { trumpSuit = null, pointsMode = 'thirteen
     return out;
   }
 
-  // Pre-trump auction: [HI★, LO☆] leftmost + wide parting gap + void-aware alternating suits
+  // Pre-trump auction: High & Low jokers leftmost + wide parting gap + void-aware alternating suits
   const jokers = list.filter((c) => cardParts(c).isJoker)
     .sort((a, b) => (cardParts(b).isHighJoker ? 2 : 1) - (cardParts(a).isHighJoker ? 2 : 1));
   const suited = list.filter((c) => !cardParts(c).isJoker);
@@ -411,16 +435,23 @@ export function renderCardEl(
   if (dimmed) cls += ' dimmed';
   if (isMarkedDiscard) cls += ' marked-discard';
   node.className = cls;
-  node.setAttribute('aria-label', p.isJoker ? `${p.label} Joker` : `${p.label} of ${SUIT_NAMES[p.suitKey] || p.suit}`);
+  node.setAttribute('aria-label', p.isJoker ? (p.isHighJoker ? 'High Joker' : 'Low Joker') : `${p.label} of ${SUIT_NAMES[p.suitKey] || p.suit}`);
 
   const isTen = p.label === '10';
-  const rankSpan = `<span class="rk${isTen ? ' is-ten' : ''}">${escapeHtml(p.label)}</span>`;
-  const pipSpan = `<span class="sp">${escapeHtml(p.suit)}</span>`;
+  const rankSpan = p.isJoker
+    ? `<span class="rk joker-rk">${jesterHatSvg(p.isHighJoker)}</span>`
+    : `<span class="rk${isTen ? ' is-ten' : ''}">${escapeHtml(p.label)}</span>`;
+  const pipSpan = p.isJoker
+    ? `<span class="sp joker-sp">${jokerStarSvg(p.isHighJoker)}</span>`
+    : `<span class="sp">${escapeHtml(p.suit)}</span>`;
 
   if (displayMode === 'cascadeTop') {
+    const cascadeCenter = p.isJoker
+      ? `<span class="center-pip joker-emblem" aria-hidden="true">${jesterHatSvg(p.isHighJoker)}</span>`
+      : `<span class="center-pip" aria-hidden="true">${escapeHtml(p.suit)}</span>`;
     node.innerHTML = `
       <span class="cascade-strip">${rankSpan}${pipSpan}</span>
-      <span class="center-pip" aria-hidden="true">${escapeHtml(p.suit)}</span>
+      ${cascadeCenter}
     `;
   } else {
     let microHtml = '';
@@ -431,17 +462,15 @@ export function renderCardEl(
     } else if (pitchRole?.kind === 'off_three' && pitchRole.effectiveTrump) {
       const sym = SUIT_SYMBOLS[pitchRole.effectiveTrump] || '';
       const redCls = SUIT_IS_RED[pitchRole.effectiveTrump] ? ' red' : '';
-      microHtml = `<span class="micro-trump${redCls}">${sym}</span><span class="micro-3pt">3pt</span>`;
-    } else if (pitchRole?.kind === 'on_three') {
-      microHtml = `<span class="micro-3pt">3pt</span>`;
+      microHtml = `<span class="micro-trump${redCls}" title="Off-Three trump">${sym}</span>`;
     }
 
     const isCourt = p.rankKey === 'king' || p.rankKey === 'queen' || p.rankKey === 'jack';
     let centerContent;
     if (p.isJoker) {
       centerContent = compact
-        ? `<span class="center-joker"><strong>${escapeHtml(p.suit)}</strong><small>${p.isHighJoker ? 'BIG' : 'LIL'}</small></span>`
-        : `<span class="center-pip joker-star" aria-hidden="true">${escapeHtml(p.suit)}</span>`;
+        ? `<span class="center-joker" aria-hidden="true">${jesterHatSvg(p.isHighJoker)}</span>`
+        : `<span class="center-pip joker-emblem" aria-hidden="true">${jesterHatSvg(p.isHighJoker)}</span>`;
     } else if (isCourt) {
       const crown = p.rankKey === 'king' ? '♔' : (p.rankKey === 'queen' ? '♕' : '♗');
       centerContent = `<span class="center-court" aria-hidden="true"><b>${crown}</b><i>${escapeHtml(p.suit)}</i></span>`;
@@ -979,110 +1008,138 @@ export function possessiveSeatLabel(seats, seatId, mySeatId, noun) {
   return `${clean}${clean.endsWith('s') ? '’' : '’s'} ${noun}`;
 }
 
-const SLASH_SVG = `<svg class="paper-slash-svg" viewBox="0 0 40 24" preserveAspectRatio="none" aria-hidden="true"><path d="M -2 20 Q 19 13 42 4" fill="none" stroke="rgba(94,84,74,0.78)" stroke-width="1.9" stroke-linecap="round"/></svg>`;
+const SLASH_SVG = `<svg class="paper-slash-svg" viewBox="0 0 44 24" preserveAspectRatio="none" aria-hidden="true"><path d="M -2 19 Q 22 12 46 6" fill="none" stroke="rgba(78,68,58,0.82)" stroke-width="1.85" stroke-linecap="round"/></svg>`;
 const WINNER_LOOP_SVG = `<svg class="paper-winner-svg" viewBox="0 0 64 38" preserveAspectRatio="none" aria-hidden="true"><path d="M 44 4 C 24 1 4 8 4 19 C 4 30 20 36 37 35 C 53 34 61 25 60 16 C 59 7 47 3 34 5" fill="none" stroke="#a42a2c" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 
-/// Authentic warm-cream ruled paper score pad laid directly onto the card table.
+/// Peeking-edge pseudo-thumbnail of the unlined family notebook docked flush to the right rim.
+export function renderPeekingScoreEdge({
+  mode = 'individual', // 'individual' | 'teams' | 'bridge'
+  myLabel = 'You',
+  myScore = 0,
+  myPriorScores = [],
+  nextLabel = '',
+  nextScore = null,
+  nextPriorScores = [],
+  weLabel = 'We',
+  theyLabel = 'They',
+  weScore = 0,
+  theyScore = 0,
+  wePriorScores = [],
+  theyPriorScores = [],
+  onClick = null,
+} = {}) {
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = `fch-score-peek mode-${mode}`;
+  if (mode === 'bridge' || mode === 'teams') {
+    btn.setAttribute('aria-label', `Open score sheet. ${weLabel} ${weScore ?? 0}, ${theyLabel} ${theyScore ?? 0}.`);
+  } else {
+    btn.setAttribute('aria-label', `Open score sheet. ${myLabel} ${myScore ?? 0}.`);
+  }
+  if (onClick) btn.onclick = onClick;
+
+  if (mode === 'bridge') {
+    btn.innerHTML = `
+      <span class="peek-bridge-grid">
+        <span class="peek-bridge-hdr"><span>WE</span><span>THEY</span></span>
+        <span class="peek-bridge-bar"></span>
+        <span class="peek-bridge-nums"><strong>${weScore ?? 0}</strong><strong>${theyScore ?? 0}</strong></span>
+      </span>
+    `;
+    return btn;
+  }
+
+  if (mode === 'teams') {
+    const renderCol = (lbl, priors, cur) => {
+      const pHtml = (priors || []).slice(-2).map(
+        (v) => `<span class="peek-num crossed">${v}${SLASH_SVG}</span>`,
+      ).join('');
+      return `
+        <span class="peek-col">
+          <span class="peek-hdr">${escapeHtml(lbl)}</span>
+          ${pHtml}
+          <span class="peek-num current">${cur ?? 0}</span>
+        </span>
+      `;
+    };
+    btn.innerHTML = `<span class="peek-cols">${renderCol(weLabel, wePriorScores, weScore)}${renderCol(theyLabel, theyPriorScores, theyScore)}</span>`;
+    return btn;
+  }
+
+  // Individual mode: your full column + adjacent neighbor column header fading cleanly off the right rim.
+  const myPriors = (myPriorScores || []).slice(-2);
+  const myColHtml = `
+    <span class="peek-col is-mine">
+      <span class="peek-hdr">${escapeHtml(myLabel)}</span>
+      ${myPriors.map((v) => `<span class="peek-num crossed">${v}${SLASH_SVG}</span>`).join('')}
+      <span class="peek-num current">${myScore ?? 0}</span>
+    </span>
+  `;
+  const bleedColHtml = nextLabel
+    ? `
+      <span class="peek-col is-bleed" aria-hidden="true">
+        <span class="peek-hdr">${escapeHtml(nextLabel)}</span>
+      </span>
+    `
+    : '';
+
+  btn.innerHTML = `<span class="peek-cols">${myColHtml}${bleedColHtml}</span>`;
+  return btn;
+}
+
+/// Plain unlined family notebook page laid directly on the card table.
 export function renderPaperScorePad({
-  title,
-  subtitle = '',
-  targetLabel = '',
   columns = [],
   rows = [],
-  emptyPrompt = 'Scores will be tallied here after the first hand.',
-  showSpareLines = true,
 }) {
   const pad = document.createElement('div');
   pad.className = 'paper-pad';
-
-  const head = document.createElement('div');
-  head.className = 'paper-pad-head';
-  head.innerHTML = `
-    <div>
-      <span class="paper-pad-title">${escapeHtml(title)}</span>
-      ${subtitle ? `<span class="paper-pad-sub"> · ${escapeHtml(subtitle)}</span>` : ''}
-    </div>
-    ${targetLabel ? `<span class="paper-pad-sub">${escapeHtml(targetLabel)}</span>` : ''}
-  `;
-  pad.append(head);
 
   const table = document.createElement('table');
   table.className = 'paper-pad-table';
 
   const thead = document.createElement('thead');
   const htr = document.createElement('tr');
-  htr.innerHTML = '<th class="margin-col">#</th>';
   for (const col of columns) {
     const th = document.createElement('th');
-    if (col.isSelf) th.className = 'self-col';
-    th.innerHTML = `${escapeHtml(col.title)}${col.subtitle ? `<span class="paper-col-sub">${escapeHtml(col.subtitle)}</span>` : ''}`;
+    th.innerHTML = `<span class="paper-col-name">${escapeHtml(col.title)}</span>${col.subtitle ? `<span class="paper-col-sub">${escapeHtml(col.subtitle)}</span>` : ''}`;
     htr.append(th);
   }
   thead.append(htr);
   table.append(thead);
 
   const tbody = document.createElement('tbody');
-  if (!rows.length) {
-    const baseTr = document.createElement('tr');
-    baseTr.innerHTML = '<td class="margin-col">—</td>';
+  for (const row of rows) {
+    const tr = document.createElement('tr');
     for (const col of columns) {
       const td = document.createElement('td');
-      if (col.isSelf) td.className = 'self-col';
-      td.innerHTML = '<span class="paper-score-num" style="opacity:0.5">0</span>';
-      baseTr.append(td);
-    }
-    tbody.append(baseTr);
-  } else {
-    for (const row of rows) {
-      const tr = document.createElement('tr');
-      const mtd = document.createElement('td');
-      mtd.className = 'margin-col';
-      mtd.innerHTML = `${escapeHtml(row.marginLabel || '')}${row.marginNote ? `<span class="paper-margin-note${row.marginNoteIsRed ? ' red' : ''}">${escapeHtml(row.marginNote)}</span>` : ''}`;
-      tr.append(mtd);
-
-      for (const col of columns) {
-        const td = document.createElement('td');
-        if (col.isSelf) td.className = 'self-col';
-        const cell = row.cells?.[col.id];
-        if (cell && cell.cumulative != null) {
-          let html = '';
-          if (cell.note) html += `<span class="paper-cell-note">${escapeHtml(cell.note)}</span>`;
-          const numCls = `paper-score-num${cell.isCrossedOff ? ' crossed' : ''}${cell.isWinnerScore ? ' winner' : ''}`;
-          const overlay = cell.isCrossedOff ? SLASH_SVG : (cell.isWinnerScore ? WINNER_LOOP_SVG : '');
-          const deltaHtml = (cell.delta != null && cell.delta !== 0)
-            ? `<span class="paper-delta-ring${cell.delta < 0 ? ' neg' : ''}">${cell.delta > 0 ? `+${cell.delta}` : cell.delta}</span>`
-            : '';
-          html += `<span class="paper-cell-main"><span class="${numCls}">${cell.cumulative}${overlay}</span>${deltaHtml}</span>`;
-          td.innerHTML = html;
-        }
-        tr.append(td);
+      const cell = row.cells?.[col.id];
+      if (cell && cell.cumulative != null) {
+        let html = '';
+        if (cell.note) html += `<span class="paper-cell-note">${escapeHtml(cell.note)}</span>`;
+        const numCls = `paper-score-num${cell.isCrossedOff ? ' crossed' : ''}${cell.isWinnerScore ? ' winner' : ''}`;
+        const overlay = cell.isCrossedOff ? SLASH_SVG : (cell.isWinnerScore ? WINNER_LOOP_SVG : '');
+        html += `<span class="paper-cell-main"><span class="${numCls}">${cell.cumulative}${overlay}</span></span>`;
+        td.innerHTML = html;
       }
-      tbody.append(tr);
+      tr.append(td);
     }
-  }
-
-  const spareCount = showSpareLines ? (!rows.length ? 2 : (rows.length < 4 ? 4 - rows.length : 1)) : 0;
-  for (let i = 0; i < spareCount; i++) {
-    const tr = document.createElement('tr');
-    tr.className = 'paper-spare-row';
-    tr.innerHTML = '<td class="margin-col"></td>' + columns.map((c) => `<td class="${c.isSelf ? 'self-col' : ''}"></td>`).join('');
     tbody.append(tr);
   }
-
   table.append(tbody);
   pad.append(table);
 
-  if (!rows.length && emptyPrompt) {
-    const note = document.createElement('div');
-    note.className = 'paper-empty-note';
-    note.textContent = emptyPrompt;
-    pad.append(note);
+  if (!rows.length) {
+    const blank = document.createElement('div');
+    blank.className = 'paper-pad-blank-space';
+    blank.setAttribute('aria-hidden', 'true');
+    pad.append(blank);
   }
 
   return pad;
 }
 
-/// Iconic Paper Bridge T-Pad (`WE | THEY`, Above the Line / Below the Line + horizontal Game Lines).
+/// Pure unlined cream Bridge T-Pad (WE | THEY, ONE vertical center pen line, ONE horizontal T-bar).
 export function renderBridgeTPad({ state, scores, seats, mySeatId, isFinished = false }) {
   const partnerships = state.partnerships || {};
   const nsSeats = partnerships.NS || [state.compass_seats?.N || 'North', state.compass_seats?.S || 'South'];
@@ -1116,15 +1173,7 @@ export function renderBridgeTPad({ state, scores, seats, mySeatId, isFinished = 
       const pts = (d.overtrick_score || 0) + (d.undertrick_penalty || 0) + (d.game_bonus || 0)
         + (d.part_score_bonus || 0) + (d.slam_bonus || 0) + (d.insult_bonus || 0) + (d.rubber_bonus || 0);
       if (pts <= 0) continue;
-      const tags = [];
-      if (d.undertrick_penalty > 0) tags.push(`Set ${d.undertricks}`);
-      if (d.overtrick_score > 0) tags.push(`+${d.overtricks} OT`);
-      if (d.slam_bonus > 0) tags.push('Slam');
-      if (d.rubber_bonus > 0) tags.push('Rubber');
-      else if (d.game_bonus > 0) tags.push('Game');
-      else if (d.part_score_bonus > 0) tags.push('Part');
-      if (d.insult_bonus > 0) tags.push('Insult');
-      out.push({ pts, tag: tags.join(' · ') });
+      out.push(pts);
     }
     return out;
   };
@@ -1150,89 +1199,81 @@ export function renderBridgeTPad({ state, scores, seats, mySeatId, isFinished = 
         closesGame = true; wePart = 0; theyPart = 0;
       }
     }
-    const c = d.contract;
-    const cLbl = c ? `${c.level}${c.strain === 'notrump' ? 'NT' : (SUIT_SYMBOLS[c.strain] || '')}` : '';
-    below.push({ side, pts: d.contract_trick_score, cLbl, closesGame });
+    below.push({ side, pts: d.contract_trick_score, closesGame });
   }
 
+  const hasScores = weAbove.length > 0 || theyAbove.length > 0 || below.length > 0 || weTotal > 0 || theyTotal > 0;
   const pad = document.createElement('div');
-  pad.className = 'paper-pad';
+  pad.className = 'paper-pad bridge-tpad';
   pad.innerHTML = `
-    <div class="paper-pad-head">
-      <span class="paper-pad-title">BRIDGE SCORE PAD</span>
-      <span class="paper-pad-sub">${state.rules?.scoring_mode === 'rubber' ? 'Rubber Bridge' : 'Chicago Bridge'}</span>
-    </div>
     <div class="bridge-tpad-cols">
-      <div class="bridge-tpad-hdr we"><strong>WE</strong><span>${escapeHtml(weNames)}</span></div>
+      <div class="bridge-tpad-hdr"><strong>WE</strong><span>${escapeHtml(weNames)}</span></div>
       <div class="bridge-tpad-vrule"></div>
       <div class="bridge-tpad-hdr"><strong>THEY</strong><span>${escapeHtml(theyNames)}</span></div>
     </div>
-    <div class="bridge-tpad-zone" style="border-top:1px solid rgba(186,202,216,0.72)">
-      <span class="bridge-tpad-zone-lbl">ABOVE THE LINE</span>
-      <div class="bridge-tpad-cols">
-        <div class="bridge-tpad-above-col we">
-          ${weAbove.slice().reverse().map((e) => `<div><span class="bridge-tpad-entry-pts">${e.pts}</span> <span class="bridge-tpad-entry-tag">${escapeHtml(e.tag)}</span></div>`).join('')}
-        </div>
-        <div class="bridge-tpad-vrule"></div>
-        <div class="bridge-tpad-above-col">
-          ${theyAbove.slice().reverse().map((e) => `<div><span class="bridge-tpad-entry-pts">${e.pts}</span> <span class="bridge-tpad-entry-tag">${escapeHtml(e.tag)}</span></div>`).join('')}
-        </div>
+    <div class="bridge-tpad-cols">
+      <div class="bridge-tpad-above-col">
+        ${weAbove.slice().reverse().map((pts) => `<div class="bridge-tpad-entry-pts">${pts}</div>`).join('')}
+      </div>
+      <div class="bridge-tpad-vrule"></div>
+      <div class="bridge-tpad-above-col">
+        ${theyAbove.slice().reverse().map((pts) => `<div class="bridge-tpad-entry-pts">${pts}</div>`).join('')}
       </div>
     </div>
     <div class="bridge-tpad-hline"></div>
-    <div class="bridge-tpad-zone">
-      <span class="bridge-tpad-zone-lbl">BELOW THE LINE</span>
-      ${below.length ? below.map((b, idx) => `
+    <div class="bridge-tpad-below-zone">
+      ${below.length ? below.map((b) => `
         <div class="bridge-tpad-cols">
-          <div class="bridge-tpad-below-cell we" style="${idx === 0 ? 'padding-top:18px' : ''}">${b.side === weSide ? `<span class="bridge-tpad-entry-pts">${b.pts}</span><span class="bridge-tpad-entry-tag">${escapeHtml(b.cLbl)}</span>` : ''}</div>
+          <div class="bridge-tpad-below-cell">${b.side === weSide ? `<span class="bridge-tpad-entry-pts">${b.pts}</span>` : ''}</div>
           <div class="bridge-tpad-vrule"></div>
-          <div class="bridge-tpad-below-cell" style="${idx === 0 ? 'padding-top:18px' : ''}">${b.side === theySide ? `<span class="bridge-tpad-entry-pts">${b.pts}</span><span class="bridge-tpad-entry-tag">${escapeHtml(b.cLbl)}</span>` : ''}</div>
+          <div class="bridge-tpad-below-cell">${b.side === theySide ? `<span class="bridge-tpad-entry-pts">${b.pts}</span>` : ''}</div>
         </div>
         ${b.closesGame ? '<div class="bridge-tpad-gameline"></div>' : ''}
       `).join('') : `
         <div class="bridge-tpad-cols">
-          <div class="bridge-tpad-below-cell we" style="min-height:52px"></div>
+          <div class="bridge-tpad-below-cell is-blank"></div>
           <div class="bridge-tpad-vrule"></div>
-          <div class="bridge-tpad-below-cell" style="min-height:52px"></div>
+          <div class="bridge-tpad-below-cell is-blank"></div>
         </div>
       `}
     </div>
-    <div class="bridge-tpad-cols">
-      <div class="bridge-tpad-total-cell we">
-        <span class="paper-score-num${isFinished && weTotal >= theyTotal && weTotal > 0 ? ' winner' : ''}">${weTotal}${isFinished && weTotal >= theyTotal && weTotal > 0 ? WINNER_LOOP_SVG : ''}</span>
+    ${hasScores ? `
+      <div class="bridge-tpad-sumline"></div>
+      <div class="bridge-tpad-cols">
+        <div class="bridge-tpad-total-cell">
+          <span class="paper-score-num${isFinished && weTotal >= theyTotal && weTotal > 0 ? ' winner' : ''}">${weTotal}${isFinished && weTotal >= theyTotal && weTotal > 0 ? WINNER_LOOP_SVG : ''}</span>
+        </div>
+        <div class="bridge-tpad-vrule"></div>
+        <div class="bridge-tpad-total-cell">
+          <span class="paper-score-num${isFinished && theyTotal >= weTotal && theyTotal > 0 ? ' winner' : ''}">${theyTotal}${isFinished && theyTotal >= weTotal && theyTotal > 0 ? WINNER_LOOP_SVG : ''}</span>
+        </div>
       </div>
-      <div class="bridge-tpad-vrule"></div>
-      <div class="bridge-tpad-total-cell">
-        <span class="paper-score-num${isFinished && theyTotal >= weTotal && theyTotal > 0 ? ' winner' : ''}">${theyTotal}${isFinished && theyTotal >= weTotal && theyTotal > 0 ? WINNER_LOOP_SVG : ''}</span>
-      </div>
-    </div>
+    ` : ''}
   `;
   return pad;
 }
 
-/// Clean tabletop modal overlay laid directly over the green felt to glance at a score pad mid-hand.
+/// Clean tabletop modal overlay laid directly over the dimmed green felt to glance at a score sheet.
 export function openPaperPadOverlay(contentEls) {
   const existing = document.querySelector('.paper-pad-backdrop');
   if (existing) existing.remove();
 
   const backdrop = document.createElement('div');
   backdrop.className = 'paper-pad-backdrop';
+  const dismiss = () => {
+    document.removeEventListener('keydown', onKey);
+    backdrop.remove();
+  };
+  const onKey = (e) => {
+    if (e.key === 'Escape') dismiss();
+  };
+  document.addEventListener('keydown', onKey);
   backdrop.onclick = (e) => {
-    if (e.target === backdrop) backdrop.remove();
+    if (e.target === backdrop) dismiss();
   };
 
   const modal = document.createElement('div');
   modal.className = 'paper-pad-modal';
-
-  const top = document.createElement('div');
-  top.className = 'paper-pad-modal-top';
-  const closeBtn = document.createElement('button');
-  closeBtn.type = 'button';
-  closeBtn.className = 'pill';
-  closeBtn.textContent = '✕ Back to Table';
-  closeBtn.onclick = () => backdrop.remove();
-  top.append(closeBtn);
-  modal.append(top);
 
   const items = Array.isArray(contentEls) ? contentEls : [contentEls];
   for (const el of items) {

@@ -12,6 +12,86 @@ enum CardDisplayMode: Equatable, Sendable {
     case cascadeTopStrip
 }
 
+// MARK: - 3-Bell Jester Hat Icon (Normalized 24×24, 1:1 with Web/Study SVG)
+
+/// Unmistakable playing-card Joker emblem (never `"HI"` / `"LO"` or `"J"` that collides with Jacks).
+/// High Joker = solid-filled Royal Plum (`~75%` ink); Low Joker = crisp outlined Deep Teal (`~28%` ink).
+struct JesterHatIcon: View {
+    let isHigh: Bool
+    let size: CGFloat
+
+    var body: some View {
+        Canvas { ctx, sz in
+            let s = min(sz.width, sz.height) / 24.0
+            let ox = (sz.width - 24.0 * s) / 2.0
+            let oy = (sz.height - 24.0 * s) / 2.0
+            let pt: (CGFloat, CGFloat) -> CGPoint = { CGPoint(x: ox + $0 * s, y: oy + $1 * s) }
+
+            var dome = Path()
+            dome.move(to: pt(6.8, 16.5))
+            dome.addCurve(to: pt(4.3, 12.6), control1: pt(6.4, 12.1), control2: pt(5.4, 11.4))
+            dome.addCurve(to: pt(9.4, 10.9), control1: pt(3.7, 7.6), control2: pt(7.6, 6.4))
+            dome.addCurve(to: pt(12.0, 5.4), control1: pt(9.7, 7.9), control2: pt(10.7, 6.0))
+            dome.addCurve(to: pt(14.6, 10.9), control1: pt(13.3, 6.0), control2: pt(14.3, 7.9))
+            dome.addCurve(to: pt(19.7, 12.6), control1: pt(16.4, 6.4), control2: pt(20.3, 7.6))
+            dome.addCurve(to: pt(17.2, 16.5), control1: pt(18.6, 11.4), control2: pt(17.6, 12.1))
+            dome.addQuadCurve(to: pt(6.8, 16.5), control: pt(12.0, 15.1))
+            dome.closeSubpath()
+
+            let bells: [(CGFloat, CGFloat, CGFloat)] = isHigh
+                ? [(3.1, 14.1, 1.65), (12.0, 3.5, 1.70), (20.9, 14.1, 1.65)]
+                : [(3.1, 14.1, 1.50), (12.0, 3.5, 1.55), (20.9, 14.1, 1.50)]
+
+            if isHigh {
+                ctx.fill(dome, with: .foreground)
+                var cuff = Path()
+                cuff.move(to: pt(6.0, 18.5))
+                cuff.addQuadCurve(to: pt(18.0, 18.5), control: pt(12.0, 16.9))
+                cuff.addLine(to: pt(17.5, 21.0))
+                cuff.addQuadCurve(to: pt(6.5, 21.0), control: pt(12.0, 19.5))
+                cuff.closeSubpath()
+                ctx.fill(cuff, with: .foreground)
+                for (bx, by, r) in bells {
+                    let c = pt(bx, by)
+                    ctx.fill(
+                        Path(ellipseIn: CGRect(x: c.x - r * s, y: c.y - r * s, width: 2 * r * s, height: 2 * r * s)),
+                        with: .foreground
+                    )
+                }
+            } else {
+                let mainStroke = StrokeStyle(lineWidth: max(1.15, 1.85 * s), lineCap: .round, lineJoin: .round)
+                let bellStroke = StrokeStyle(lineWidth: max(1.05, 1.65 * s), lineCap: .round, lineJoin: .round)
+                ctx.stroke(dome, with: .foreground, style: mainStroke)
+                var band = Path()
+                band.move(to: pt(6.3, 19.6))
+                band.addQuadCurve(to: pt(17.7, 19.6), control: pt(12.0, 18.0))
+                ctx.stroke(band, with: .foreground, style: mainStroke)
+                for (bx, by, r) in bells {
+                    let c = pt(bx, by)
+                    ctx.stroke(
+                        Path(ellipseIn: CGRect(x: c.x - r * s, y: c.y - r * s, width: 2 * r * s, height: 2 * r * s)),
+                        with: .foreground,
+                        style: bellStroke
+                    )
+                }
+            }
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
+extension WireCard {
+    /// Human-readable button label (`"High Joker"` / `"Low Joker"` for Jokers — never `"Hi★"` / `"Lo☆"`).
+    var buttonLabel: String {
+        switch face {
+        case .joker(.high): return "High Joker"
+        case .joker(.low): return "Low Joker"
+        case .standard: return shortLabel
+        }
+    }
+}
+
 // MARK: - Ground-Up Bicycle/Kem Jumbo-Index Playing Card
 
 struct PlayingCardView: View {
@@ -171,9 +251,8 @@ struct PlayingCardView: View {
                         ? (mirrorIndexRight ? width * 0.34 : width * 0.08)
                         : width * 0.22
                 )
-                .padding(.top, displayMode == .cascadeTopStrip ? height * 0.28 : (size == .table ? height * 0.22 : height * 0.26))
-                .padding(.bottom, size == .table ? height * 0.22 : 0)
-                .padding(.bottom, height * 0.14)
+                .padding(.top, displayMode == .cascadeTopStrip ? height * 0.28 : (size == .table ? height * 0.22 : height * 0.24))
+                .padding(.bottom, size == .table ? height * 0.22 : height * 0.14)
 
             // Mode-specific Jumbo Index
             switch displayMode {
@@ -283,24 +362,18 @@ struct PlayingCardView: View {
         stripWidth: CGFloat,
         showMicroBadges: Bool = true
     ) -> some View {
-        VStack(spacing: max(0.5, rankSize * 0.03)) {
+        VStack(spacing: max(1.0, rankSize * 0.05)) {
             switch card {
             case .highJoker:
-                Text("HI")
-                    .font(.system(size: rankSize * 0.78, weight: .black, design: .rounded))
-                    .tracking(-0.6)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.65)
+                let hatSide = min(stripWidth * 0.94, rankSize * 0.96)
+                JesterHatIcon(isHigh: true, size: hatSide)
                 Image(systemName: "star.fill")
-                    .font(.system(size: pipSize * 0.92, weight: .bold))
+                    .font(.system(size: pipSize * 0.90, weight: .bold))
             case .lowJoker:
-                Text("LO")
-                    .font(.system(size: rankSize * 0.78, weight: .black, design: .rounded))
-                    .tracking(-0.6)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.65)
+                let hatSide = min(stripWidth * 0.94, rankSize * 0.96)
+                JesterHatIcon(isHigh: false, size: hatSide)
                 Image(systemName: "star")
-                    .font(.system(size: pipSize * 0.92, weight: .bold))
+                    .font(.system(size: pipSize * 0.90, weight: .bold))
             case let .standard(suit, _):
                 let isTen = card.rankLabel == "10"
                 Text(card.rankLabel)
@@ -330,31 +403,19 @@ struct PlayingCardView: View {
                         .padding(.top, 1)
 
                 case .offThree(let effTrump):
-                    VStack(spacing: 1.5) {
-                        Image(systemName: effTrump.sfSymbolName)
-                            .font(.system(size: max(8, pipSize * 0.54), weight: .black))
-                            .foregroundStyle(HousePalette.suitColor(for: effTrump, highContrast: prefs.highContrast))
-                        Text("3PT")
-                            .font(.system(size: max(6.8, min(9.5, stripWidth * 0.34)), weight: .black, design: .rounded))
-                            .lineLimit(1)
-                            .fixedSize()
-                            .foregroundStyle(HousePalette.cardIvory)
-                            .padding(.horizontal, 3)
-                            .padding(.vertical, 1)
-                            .background(trumpAccentColor, in: Capsule())
-                    }
-                    .padding(.top, 1.5)
+                    Image(systemName: effTrump.sfSymbolName)
+                        .font(.system(size: max(8.5, pipSize * 0.56), weight: .black))
+                        .foregroundStyle(HousePalette.suitColor(for: effTrump, highContrast: prefs.highContrast))
+                        .padding(2)
+                        .background(
+                            Circle()
+                                .fill(HousePalette.cardIvory)
+                                .overlay(Circle().strokeBorder(HousePalette.suitColor(for: effTrump, highContrast: prefs.highContrast).opacity(0.65), lineWidth: 0.8))
+                        )
+                        .padding(.top, 1)
 
                 case .onThree:
-                    Text("3PT")
-                        .font(.system(size: max(6.8, min(9.5, stripWidth * 0.34)), weight: .black, design: .rounded))
-                        .lineLimit(1)
-                        .fixedSize()
-                        .foregroundStyle(HousePalette.cardIvory)
-                        .padding(.horizontal, 3)
-                        .padding(.vertical, 1)
-                        .background(trumpAccentColor, in: Capsule())
-                        .padding(.top, 2)
+                    EmptyView()
 
                 default:
                     EmptyView()
@@ -374,11 +435,18 @@ struct PlayingCardView: View {
 
         return VStack(spacing: 0) {
             HStack(spacing: 2) {
-                Text(card.rankLabel)
-                    .font(.system(size: stripRank, weight: .heavy, design: .rounded))
-                    .tracking(isTen ? -1.8 : -0.2)
-                    .scaleEffect(x: isTen ? 0.84 : 0.95, y: 1.0, anchor: .leading)
-                    .lineLimit(1)
+                switch card {
+                case .highJoker:
+                    JesterHatIcon(isHigh: true, size: stripRank * 1.05)
+                case .lowJoker:
+                    JesterHatIcon(isHigh: false, size: stripRank * 1.05)
+                case .standard:
+                    Text(card.rankLabel)
+                        .font(.system(size: stripRank, weight: .heavy, design: .rounded))
+                        .tracking(isTen ? -1.8 : -0.2)
+                        .scaleEffect(x: isTen ? 0.84 : 0.95, y: 1.0, anchor: .leading)
+                        .lineLimit(1)
+                }
                 Spacer(minLength: 2)
                 switch card {
                 case .highJoker:
@@ -424,17 +492,21 @@ struct PlayingCardView: View {
     }
 
     private func heritageAce(suit: PlayingSuit) -> some View {
-        ZStack {
+        let isCompactFace = (size == .table || size == .mini || size == .crest)
+        let ringSize = width * (isCompactFace ? 0.38 : 0.46)
+        let pipSize = width * (isCompactFace ? 0.29 : 0.38)
+        return ZStack {
             Circle()
-                .strokeBorder(suitInk.opacity(0.18), lineWidth: 1)
-                .frame(width: width * 0.52, height: width * 0.52)
+                .strokeBorder(suitInk.opacity(0.18), lineWidth: 0.9)
+                .frame(width: ringSize, height: ringSize)
             Image(systemName: suit.sfSymbolName)
-                .font(.system(size: width * 0.44, weight: .bold))
+                .font(.system(size: pipSize, weight: .bold))
                 .foregroundStyle(suitInk)
         }
     }
 
     private func heraldicCourt(suit: PlayingSuit, rank: Int) -> some View {
+        let isCompactFace = (size == .table || size == .mini || size == .crest)
         let courtGlyph: String = {
             switch rank {
             case 13: return "crown.fill"
@@ -442,48 +514,37 @@ struct PlayingCardView: View {
             default: return "shield.lefthalf.filled"
             }
         }()
-        return ZStack {
-            RoundedRectangle(cornerRadius: max(3, width * 0.05), style: .continuous)
-                .fill(suitInk.opacity(0.07))
-                .overlay(
-                    RoundedRectangle(cornerRadius: max(3, width * 0.05), style: .continuous)
-                        .strokeBorder(suitInk.opacity(0.24), lineWidth: 0.9)
-                )
-            VStack(spacing: max(2, width * 0.03)) {
-                Image(systemName: courtGlyph)
-                    .font(.system(size: width * 0.22, weight: .bold))
-                    .foregroundStyle(suitInk.opacity(0.88))
-                Image(systemName: suit.sfSymbolName)
-                    .font(.system(size: width * 0.24, weight: .semibold))
-                    .foregroundStyle(suitInk.opacity(0.75))
-            }
+        return VStack(spacing: max(1.5, width * 0.028)) {
+            Image(systemName: courtGlyph)
+                .font(.system(size: width * (isCompactFace ? 0.18 : 0.23), weight: .bold))
+                .foregroundStyle(suitInk.opacity(0.84))
+            Image(systemName: suit.sfSymbolName)
+                .font(.system(size: width * (isCompactFace ? 0.21 : 0.27), weight: .semibold))
+                .foregroundStyle(suitInk.opacity(0.76))
         }
-        .frame(maxWidth: width * 0.54, maxHeight: height * 0.54)
     }
 
     private func jokerMedallion(isHigh: Bool) -> some View {
-        // In overlapped hand fans, keep a clean un-truncated star emblem (no text sliced mid-letter by adjacent card!)
+        // In overlapped hand fans, keep a clean un-truncated Jester Hat emblem (no text sliced mid-letter!)
         if size == .hand && displayMode == .fanSideIndex {
             return AnyView(
-                Image(systemName: isHigh ? "star.fill" : "star")
-                    .font(.system(size: width * 0.34, weight: .bold))
-                    .foregroundStyle(suitInk.opacity(0.84))
+                JesterHatIcon(isHigh: isHigh, size: width * 0.40)
+                    .foregroundStyle(suitInk.opacity(0.86))
             )
         }
         return AnyView(
             ZStack {
                 Circle()
-                    .fill(suitInk.opacity(0.09))
-                    .overlay(Circle().strokeBorder(suitInk.opacity(0.32), lineWidth: 1.1))
-                    .frame(width: width * 0.52, height: width * 0.52)
-                VStack(spacing: 1.5) {
-                    Image(systemName: isHigh ? "star.fill" : "star")
-                        .font(.system(size: width * 0.24, weight: .bold))
-                    Text(isHigh ? "BIG" : "LIL")
-                        .font(.system(size: max(7, width * 0.115), weight: .black, design: .rounded))
-                        .tracking(0.6)
-                }
-                .foregroundStyle(suitInk)
+                    .fill(suitInk.opacity(isHigh ? 0.09 : 0.04))
+                    .overlay(
+                        Circle().strokeBorder(
+                            suitInk.opacity(isHigh ? 0.34 : 0.28),
+                            style: StrokeStyle(lineWidth: 1.05, dash: isHigh ? [] : [3, 2])
+                        )
+                    )
+                    .frame(width: width * 0.56, height: width * 0.56)
+                JesterHatIcon(isHigh: isHigh, size: width * 0.36)
+                    .foregroundStyle(suitInk)
             }
         )
     }
@@ -503,7 +564,7 @@ struct PlayCardButton: View {
             HouseHaptics.medium()
             onAction(["action": "play_card", "card_id": .from(card.id)])
         } label: {
-            Text(card.map { "Play \($0.shortLabel)" } ?? "Play")
+            Text(card.map { "Play \($0.buttonLabel)" } ?? "Play")
                 .frame(minWidth: 82, minHeight: 44)
         }
         .accessibilityLabel(card.map { "Play \($0.accessibleName)" } ?? "Play")

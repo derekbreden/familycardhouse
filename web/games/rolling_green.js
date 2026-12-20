@@ -5,11 +5,12 @@ import {
   renderHeldFan,
   renderParlorTable,
   renderPlayerDock,
+  seatsClockwiseFrom,
   seatName,
   cleanSeatLabel,
   renderPaperScorePad,
+  renderPeekingScoreEdge,
   openPaperPadOverlay,
-  escapeHtml,
 } from './common.js';
 
 let handSortMode = 'bySuit';
@@ -47,6 +48,11 @@ export function renderRollingGreen(root, view, ctx) {
   const playerMap = new Map(players.map((p) => [p.seat_id, p]));
   root.replaceChildren();
 
+  const history = (st.round_history && st.round_history.length)
+    ? st.round_history
+    : (st.last_round_summary ? [st.last_round_summary] : []);
+  const scoring = view.phase !== 'wash' && view.phase !== 'play';
+
   const buildRGPad = () => {
     const maxScore = Math.max(...players.map((p) => p.score ?? 0), 0);
     const winnerSet = new Set(view.finished ? players.filter((p) => (p.score ?? 0) === maxScore).map((p) => p.seat_id) : []);
@@ -56,9 +62,6 @@ export function renderRollingGreen(root, view, ctx) {
       isSelf: p.seat_id === me,
       isWinner: winnerSet.has(p.seat_id),
     }));
-    const history = (st.round_history && st.round_history.length)
-      ? st.round_history
-      : (st.last_round_summary ? [st.last_round_summary] : []);
     const lastIdx = history.length - 1;
     const rows = history.map((r, idx) => {
       const isLatest = idx === lastIdx;
@@ -66,39 +69,54 @@ export function renderRollingGreen(root, view, ctx) {
       for (const p of players) {
         cells[p.seat_id] = {
           cumulative: r.cumulative_scores?.[p.seat_id] ?? p.score ?? 0,
-          delta: r.round_scores?.[p.seat_id] ?? 0,
-          note: r.went_out_seat === p.seat_id ? 'Out' : '',
           isCrossedOff: !isLatest,
           isWinnerScore: isLatest && winnerSet.has(p.seat_id),
         };
       }
-      return { marginLabel: String(r.round ?? (idx + 1)), cells };
+      return { cells };
     });
-    return renderPaperScorePad({
-      title: 'Rolling Green Score Pad',
-      subtitle: `Round ${st.round || 1}`,
-      targetLabel: st.rules?.target_score ? `to ${st.rules.target_score}` : '',
-      columns,
-      rows,
-      showSpareLines: !view.finished,
-    });
+    return renderPaperScorePad({ columns, rows });
   };
 
-  const ctxBar = document.createElement('div');
-  ctxBar.className = 'fch-context-bar';
-  ctxBar.innerHTML = `
-    <span>Round ${st.round || 1}</span>
-    <span class="muted">·</span>
-    <span>${circle.length} cards in circle</span>
-    ${st.discard_count ? `<span class="muted">·</span><span>Discard ${st.discard_count}</span>` : ''}
-  `;
-  const padBtn = document.createElement('button');
-  padBtn.type = 'button';
-  padBtn.className = 'pill';
-  padBtn.textContent = 'Score Pad';
-  padBtn.onclick = () => openPaperPadOverlay(buildRGPad());
-  ctxBar.append(padBtn);
-  root.append(ctxBar);
+  // Peeking-Edge Score Sheet (hidden when full score sheet is already visible!)
+  if (!scoring) {
+    const priorsFor = (sid) => history
+      .map((r) => r.cumulative_scores?.[sid])
+      .filter((v) => v != null)
+      .slice(0, -1)
+      .slice(-2);
+    const { opponents } = seatsClockwiseFrom(seats, orderedSeats, me);
+    const nextOpp = opponents[0];
+    root.append(renderPeekingScoreEdge({
+      mode: 'individual',
+      myLabel: cleanSeatLabel(seats, me, me),
+      myScore: playerMap.get(me)?.score ?? view.scores?.[me] ?? 0,
+      myPriorScores: priorsFor(me),
+      nextLabel: nextOpp ? cleanSeatLabel(seats, nextOpp.id, me) : '',
+      nextScore: nextOpp ? (playerMap.get(nextOpp.id)?.score ?? view.scores?.[nextOpp.id] ?? 0) : null,
+      nextPriorScores: nextOpp ? priorsFor(nextOpp.id) : [],
+      onClick: () => openPaperPadOverlay(buildRGPad()),
+    }));
+  }
+
+  // Move End Round into Table Menu (with two-tap confirm!)
+  if (view.phase === 'play' && legal.end_round && ctx.setTableMenuContent) {
+    const endBtn = document.createElement('button');
+    endBtn.type = 'button';
+    endBtn.className = confirmEndRound === view.version ? 'btn danger menu-row-btn' : 'btn subtle menu-row-btn';
+    endBtn.textContent = confirmEndRound === view.version ? 'Confirm End Round' : 'End Round';
+    endBtn.onclick = () => {
+      if (confirmEndRound !== view.version) {
+        confirmEndRound = view.version;
+        rerender();
+        return;
+      }
+      confirmEndRound = false;
+      ctx.closeTableMenu?.();
+      sendAction({ action: 'end_round' });
+    };
+    ctx.setTableMenuContent('This Round', [endBtn]);
+  }
 
   const centerEl = document.createElement('div');
   centerEl.style.width = '100%';
@@ -167,7 +185,9 @@ export function renderRollingGreen(root, view, ctx) {
 
     const drawSlot = document.createElement('div');
     drawSlot.className = 'fch-trick-slot';
-    drawSlot.append(renderCardEl(null, {
+    const circlePile = document.createElement('div');
+    circlePile.className = 'fch-pile-stack' + (circle.length > 1 ? ' is-stacked' : '');
+    circlePile.append(renderCardEl(null, {
       back: true,
       compact: true,
       deckBack: 'pine',
@@ -176,6 +196,7 @@ export function renderRollingGreen(root, view, ctx) {
         ? () => sendAction({ action: 'draw_from_circle', card_id: null })
         : null,
     }));
+    drawSlot.append(circlePile);
     const dLbl = document.createElement('span');
     dLbl.className = 'muted';
     dLbl.textContent = `Circle (${circle.length})`;
@@ -185,7 +206,10 @@ export function renderRollingGreen(root, view, ctx) {
     if (centerCards.length > 0) {
       const centerSlot = document.createElement('div');
       centerSlot.className = 'fch-trick-slot';
-      centerSlot.append(renderCardEl(centerCards[centerCards.length - 1].card, { compact: true }));
+      const centerPile = document.createElement('div');
+      centerPile.className = 'fch-pile-stack' + (centerCards.length > 1 ? ' is-stacked' : '');
+      centerPile.append(renderCardEl(centerCards[centerCards.length - 1].card, { compact: true }));
+      centerSlot.append(centerPile);
       if (legal.claim_center) {
         const claim = document.createElement('button');
         claim.type = 'button';
@@ -207,62 +231,48 @@ export function renderRollingGreen(root, view, ctx) {
     const discSlot = document.createElement('div');
     discSlot.className = 'fch-trick-slot';
     if (st.discard_top) {
-      discSlot.append(renderCardEl(st.discard_top, {
+      const discPile = document.createElement('div');
+      discPile.className = 'fch-pile-stack' + ((st.discard_count || 0) > 1 ? ' is-stacked' : '');
+      discPile.append(renderCardEl(st.discard_top, {
         compact: true,
         playable: Boolean(legal.draw_from_discard),
         onClick: legal.draw_from_discard ? () => sendAction({ action: 'draw_from_discard' }) : null,
       }));
+      discSlot.append(discPile);
     } else {
       const empty = document.createElement('div');
-      empty.className = 'fch-card compact dimmed';
-      empty.style.background = 'rgba(8, 22, 16, 0.42)';
-      empty.style.border = '1px dashed var(--chrome-hairline)';
-      empty.style.display = 'grid';
-      empty.style.placeItems = 'center';
-      empty.style.color = 'var(--text-muted)';
-      empty.style.fontSize = '11px';
-      empty.textContent = 'Discard';
+      empty.className = 'fch-card compact dimmed rg-empty-pile';
       discSlot.append(empty);
     }
     const discLbl = document.createElement('span');
     discLbl.className = 'muted';
-    discLbl.textContent = legal.draw_from_discard ? 'Draw discard' : `Discard (${st.discard_count || 0})`;
+    discLbl.textContent = legal.draw_from_discard
+      ? 'Draw discard'
+      : ((st.discard_count || 0) > 0 ? `Discard (${st.discard_count})` : 'Discard');
     discSlot.append(discLbl);
     tableRow.append(discSlot);
     centerEl.append(tableRow);
 
     if (melds.length) {
       const mRow = document.createElement('div');
-      mRow.className = 'fch-row';
-      mRow.style.justifyContent = 'center';
+      mRow.className = 'fch-row rg-melds-row';
       for (const m of melds) {
-        const box = document.createElement('div');
-        box.className = 'fch-panel';
-        box.style.padding = '6px 8px';
-        box.style.display = 'flex';
-        box.style.gap = '4px';
+        const fan = document.createElement('div');
+        fan.className = 'rg-meld-fan';
         for (const c of m.cards || []) {
-          box.append(renderCardEl(c, { compact: true }));
+          fan.append(renderCardEl(c, { compact: true }));
         }
-        mRow.append(box);
+        mRow.append(fan);
       }
       centerEl.append(mRow);
     }
 
-    // Compact action strip
+    // Compact action strip (tapping Circle draws directly; End Round lives in Table Menu)
     const actRow = document.createElement('div');
     actRow.className = 'fch-row';
     actRow.style.justifyContent = 'center';
     const selList = [...selectedCardIds];
     const chosen = handRaw.find(c => c.id === selList[0]);
-    if (legal.draw_from_circle && !selList.length) {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'btn primary';
-      b.textContent = 'Draw Card';
-      b.onclick = () => sendAction({ action: 'draw_from_circle' });
-      actRow.append(b);
-    }
     if (legal.play_to_center && selList.length === 1) {
       const b = document.createElement('button');
       b.type = 'button';
@@ -287,59 +297,13 @@ export function renderRollingGreen(root, view, ctx) {
       b.onclick = () => { sendAction({ action: 'discard', card_id: selList[0] }); selectedCardIds.clear(); };
       actRow.append(b);
     }
-    if (legal.end_round) {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'btn subtle';
-      b.textContent = confirmEndRound === view.version ? 'Confirm End Round' : 'End Round';
-      b.onclick = () => {
-        if (confirmEndRound !== view.version) { confirmEndRound = view.version; rerender(); return; }
-        confirmEndRound = false;
-        sendAction({ action: 'end_round' });
-      };
-      actRow.append(b);
-    }
     if (actRow.childNodes.length) centerEl.append(actRow);
   } else {
-    const maxScore = Math.max(...players.map((p) => p.score ?? 0), 0);
-    const winnerSet = new Set(view.finished ? players.filter((p) => (p.score ?? 0) === maxScore).map((p) => p.seat_id) : []);
-    const columns = players.map((p) => ({
-      id: p.seat_id,
-      title: cleanSeatLabel(seats, p.seat_id, me),
-      isSelf: p.seat_id === me,
-      isWinner: winnerSet.has(p.seat_id),
-    }));
-    const history = (st.round_history && st.round_history.length)
-      ? st.round_history
-      : (st.last_round_summary ? [st.last_round_summary] : []);
-    const lastIdx = history.length - 1;
-    const rows = history.map((r, idx) => {
-      const isLatest = idx === lastIdx;
-      const cells = {};
-      for (const p of players) {
-        cells[p.seat_id] = {
-          cumulative: r.cumulative_scores?.[p.seat_id] ?? p.score ?? 0,
-          delta: r.round_scores?.[p.seat_id] ?? 0,
-          note: r.went_out_seat === p.seat_id ? 'Out' : '',
-          isCrossedOff: !isLatest,
-          isWinnerScore: isLatest && winnerSet.has(p.seat_id),
-        };
-      }
-      return { marginLabel: String(r.round ?? (idx + 1)), cells };
-    });
-
     const wrap = document.createElement('div');
     wrap.style.width = 'min(560px, 100%)';
     wrap.style.display = 'grid';
     wrap.style.gap = '12px';
-    wrap.append(renderPaperScorePad({
-      title: 'Rolling Green Score Pad',
-      subtitle: `Round ${st.round || 1}`,
-      targetLabel: st.rules?.target_score ? `to ${st.rules.target_score}` : '',
-      columns,
-      rows,
-      showSpareLines: !view.finished,
-    }));
+    wrap.append(buildRGPad());
     if (legal.next_wash) {
       const next = document.createElement('button');
       next.type = 'button';
