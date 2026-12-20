@@ -993,6 +993,17 @@ impl PitchEngine {
         hand.iter().map(|c| c.id).collect()
     }
 
+    // The called card occupies one place even when it has no point value.
+    // Count it once when deciding whether a point discard is unavoidable.
+    fn protected_count(&self, hand: &[Card], trump: Suit) -> usize {
+        hand.iter()
+            .filter(|c| {
+                Some(c.id) == self.called_partner_card_id
+                    || is_point_trump_card(c, trump, self.rules.points_mode)
+            })
+            .count()
+    }
+
     fn validate_discard(&self, seat_idx: usize, card_ids: &[CardId]) -> Result<(), ActionError> {
         if self.phase != PitchPhase::Exchange {
             return Err(ActionError::IllegalMove(
@@ -1087,23 +1098,17 @@ impl PitchEngine {
             }
         }
 
-        // Enforced last resort: point-bearing trump cards (A, J, Off-J, Jokers, 10, 3, Off-3, 2)
-        // may ONLY be discarded when holding more than keep_cards point trumps and after all
-        // non-trump and non-point trump cards are discarded.
-        let point_trump_count = hand
-            .iter()
-            .filter(|c| is_point_trump_card(c, trump, mode))
-            .count();
+        let protected = self.protected_count(hand, trump);
         let discarded_point_trump = discarded_cards
             .iter()
             .any(|c| is_point_trump_card(c, trump, mode));
-        let kept_non_point_trump = kept_cards
-            .iter()
-            .any(|c| is_trump(c, trump, mode) && !is_point_trump_card(c, trump, mode));
+        let kept_non_point_trump = kept_cards.iter().any(|c| {
+            Some(c.id) != self.called_partner_card_id
+                && is_trump(c, trump, mode)
+                && !is_point_trump_card(c, trump, mode)
+        });
         if discarded_point_trump
-            && (point_trump_count <= self.rules.keep_cards
-                || kept_non_point_trump
-                || kept_any_non_trump)
+            && (protected <= self.rules.keep_cards || kept_non_point_trump || kept_any_non_trump)
         {
             return Err(ActionError::IllegalMove(
                 "Point cards (including 2s and Aces of trump) can only be discarded as a last resort after all non-point trumps.".into(),
@@ -1528,10 +1533,7 @@ impl PitchEngine {
                     let mode = self.rules.points_mode;
                     let trump_only = self.rules.effective_trump_only();
                     let trump_count = hand.iter().filter(|x| is_trump(x, trump, mode)).count();
-                    let point_trump_count = hand
-                        .iter()
-                        .filter(|x| is_point_trump_card(x, trump, mode))
-                        .count();
+                    let protected = self.protected_count(hand, trump);
                     let (must_discard, max_discard, keep_target) = if trump_only {
                         let keep = trump_count.min(self.rules.keep_cards);
                         let exact = hand.len().saturating_sub(keep);
@@ -1552,7 +1554,7 @@ impl PitchEngine {
                             } else if trump_count <= self.rules.keep_cards {
                                 false
                             } else if is_point_trump_card(c, trump, mode) {
-                                point_trump_count > self.rules.keep_cards
+                                protected > self.rules.keep_cards
                             } else {
                                 true
                             }
@@ -1567,7 +1569,7 @@ impl PitchEngine {
                                 trump_only || trump_count >= self.rules.keep_cards
                             } else if !is_point_trump_card(c, trump, mode) {
                                 trump_count > self.rules.keep_cards
-                                    && point_trump_count >= self.rules.keep_cards
+                                    && protected >= self.rules.keep_cards
                             } else {
                                 false
                             }
@@ -3394,6 +3396,49 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn called_king_and_six_point_trumps_fit_the_exchange() {
+        let mut game = PitchEngine::new(five_seats(), PitchRules::default()).unwrap();
+        let deck = DeckSpec::PITCH_54.build();
+        let hand = [
+            "3♥", "Lo☆", "8♣", "5♦", "8♥", "7♦", "A♥", "10♠", "Q♣",
+            "J♣", "J♦", "6♣", "3♦", "10♦", "K♥", "7♠", "J♥", "A♣",
+        ];
+        let id = |label: &str| deck.iter().find(|c| c.short_label() == label).unwrap().id;
+        let (king, eight, joker) = (id("K♥"), id("8♥"), id("Lo☆"));
+        game.hands = vec![vec![]; 5];
+        game.stock.clear();
+        (game.hands[3], game.discards) = deck
+            .into_iter()
+            .partition(|c| hand.contains(&c.short_label().as_str()));
+        game.high_bidder = Some(3);
+        game.trump = Some(Suit::Hearts);
+        game.called_partner_spec = Some(CalledPartnerSpec::TrumpRank { rank: Rank::King });
+        game.refresh_called_partner_owner();
+        game.phase = PitchPhase::Exchange;
+        assert_eq!(game.called_partner_card_id, Some(king));
+        let view = game.view_for(Some("jo".into()));
+        let discard = &view.legal_actions["allowed"][0];
+        let options: Vec<CardId> =
+            serde_json::from_value(discard["discardable_card_ids"].clone()).unwrap();
+        let mut drop: Vec<CardId> =
+            serde_json::from_value(discard["mandatory_discard_card_ids"].clone()).unwrap();
+        assert_eq!(discard["min_cards"], 12);
+        assert_eq!(drop.len(), 11);
+        assert!(drop.contains(&eight));
+        assert!(!options.contains(&king));
+        assert!(options.contains(&joker));
+        drop.push(king);
+        assert!(game.validate_discard(3, &drop).is_err());
+        drop.pop();
+        drop.push(joker);
+        game.apply_action("jo".into(), None, json!({"action": "discard", "card_ids": drop}))
+            .unwrap();
+        assert_eq!(game.hands[3].len(), 6);
+        assert!(game.hands[3].iter().any(|c| c.id == king));
+        assert_card_conservation(&game);
     }
 
     #[test]

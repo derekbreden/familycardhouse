@@ -346,7 +346,7 @@ export function renderTiles(root, view, ctx) {
   playBtn.onclick = () => {
     const placements = pendingPlacements.map((p) => {
       const obj = { tile_id: p.tile_id, row: p.row, col: p.col };
-      if (!p.letter && p.assigned_letter) obj.blank_letter = p.assigned_letter;
+      if (!p.letter && p.assigned_letter) obj.assigned_letter = p.assigned_letter;
       return obj;
     });
     sendAction({ action: 'play_tiles', placements });
