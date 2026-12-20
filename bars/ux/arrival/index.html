@@ -1,0 +1,578 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<link rel="icon" href="data:,">
+<title>Play cards with family — App Store</title>
+<style>
+*, *::before, *::after { box-sizing: border-box; }
+:root {
+  --store-bg: #000000;
+  --store-fg: #ffffff;
+  --store-muted: #8e8e93;
+  --pill-bg: #1c1c1e;
+  --btn-bg: #1c1c1e;
+  --btn-fg: #0a84ff;
+  --divider: rgba(255,255,255,0.12);
+  --tab-bg: rgba(24,24,26,0.9);
+  --search-bg: rgba(44,44,46,0.88);
+}
+html, body {
+  margin: 0; padding: 0; min-height: 100%;
+  background: #eceae4;
+  color: var(--store-fg);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Helvetica Neue", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+body.stage-wrap {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  min-height: 100vh; padding: 24px 16px 28px;
+}
+.phone-shell {
+  position: relative;
+  width: 406px;
+  height: 860px;
+  border-radius: 52px;
+  background: #0d0d0f;
+  padding: 8px;
+  box-shadow: 0 28px 70px rgba(0,0,0,0.28), 0 0 0 1px rgba(255,255,255,0.12) inset;
+}
+.phone-screen {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: 42px;
+  overflow: hidden;
+  background: var(--store-bg);
+  user-select: none;
+}
+.dynamic-island {
+  position: absolute; top: 10px; left: 50%; transform: translateX(-50%);
+  width: 112px; height: 32px; border-radius: 20px; background: #000;
+  z-index: 40; pointer-events: none;
+}
+.ios-status {
+  position: absolute; top: 0; left: 0; right: 0; height: 50px;
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 14px 26px 0; font-size: 15px; font-weight: 600; color: var(--store-fg);
+  z-index: 35; pointer-events: none;
+}
+.ios-status-icons { display: flex; align-items: center; gap: 6px; }
+.ios-view {
+  position: absolute; inset: 0; display: flex; flex-direction: column;
+  background: var(--store-bg); transition: opacity 220ms ease, transform 240ms ease;
+}
+.ios-view[hidden] { display: none; }
+.ios-scroll {
+  flex: 1; overflow-y: auto; padding-bottom: 104px; scrollbar-width: none;
+}
+.ios-scroll::-webkit-scrollbar { display: none; }
+.ios-search-overlay {
+  position: absolute; top: 52px; left: 16px; right: 16px; z-index: 25;
+  display: flex; align-items: center; gap: 10px;
+}
+.ios-search-pill {
+  flex: 1; height: 42px; border-radius: 21px; background: var(--search-bg);
+  backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+  display: flex; align-items: center; padding: 0 12px 0 14px; gap: 8px;
+  border: 1px solid rgba(255,255,255,0.12);
+}
+.ios-search-query {
+  flex: 1; min-width: 0; font-size: 16px; color: var(--store-fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.ios-search-x {
+  flex: 0 0 20px; width: 20px; height: 20px; border-radius: 50%; background: rgba(142,142,147,0.45);
+  color: var(--store-bg); display: inline-flex; align-items: center; justify-content: center;
+  font-size: 13px; font-weight: 700; line-height: 1;
+}
+.ios-cancel-btn {
+  width: 40px; height: 40px; border-radius: 50%; border: 0;
+  background: var(--search-bg); backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+  color: var(--store-fg); font-size: 18px; display: inline-flex; align-items: center; justify-content: center;
+  cursor: pointer; border: 1px solid rgba(255,255,255,0.12);
+}
+.ios-peek-banner {
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px;
+  padding: 0 16px; height: 158px; overflow: hidden; opacity: 0.92; cursor: pointer;
+}
+.ios-peek-card {
+  border-radius: 0 0 14px 14px; display: flex; align-items: flex-end; justify-content: center;
+  padding: 14px 8px; color: #fff; font-weight: 800; font-size: 14px; text-align: center;
+}
+.ios-peek-strip {
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px;
+  padding: 0 16px; height: 158px; overflow: hidden; cursor: pointer;
+}
+.ios-peek-strip img { width: 100%; height: 100%; object-fit: cover; border-radius: 0 0 14px 14px; }
+.ios-listing { padding: 18px 16px 20px; border-bottom: 1px solid var(--divider); }
+.ios-row { display: flex; align-items: center; gap: 12px; }
+.ios-app-icon {
+  width: 62px; height: 62px; border-radius: 14px; flex-shrink: 0;
+  object-fit: cover; border: 1px solid rgba(255,255,255,0.12);
+}
+.ios-icon-text {
+  display: inline-flex; align-items: center; justify-content: center; font-weight: 800; font-size: 20px;
+}
+.ios-info { flex: 1; min-width: 0; cursor: pointer; }
+.ios-name {
+  font-size: 17px; font-weight: 600; color: var(--store-fg); line-height: 1.22;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.ios-sub {
+  font-size: 13.5px; color: var(--store-muted); margin-top: 2px; line-height: 1.25;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.ios-stars { font-size: 12.5px; color: var(--store-muted); margin-top: 4px; letter-spacing: 1px; }
+.ios-stars span { letter-spacing: 0; }
+.ios-get-btn {
+  min-width: 74px; height: 32px; border-radius: 16px; border: 0;
+  background: var(--btn-bg); color: var(--btn-fg);
+  font-size: 15px; font-weight: 700; cursor: pointer; padding: 0 16px;
+  display: inline-flex; align-items: center; justify-content: center;
+  transition: transform 120ms ease, background 180ms ease;
+}
+.ios-get-btn:active { transform: scale(0.95); }
+.ios-get-btn.is-open { background: #0a84ff; color: #fff; }
+.ios-get-btn.is-loading { background: transparent; padding: 0; min-width: 34px; width: 34px; }
+.ios-ring { width: 28px; height: 28px; position: relative; display: inline-flex; align-items: center; justify-content: center; }
+.ios-ring svg { width: 28px; height: 28px; transform: rotate(-90deg); }
+.ios-ring-stop { width: 8px; height: 8px; border-radius: 1.5px; background: #0a84ff; position: absolute; }
+.ios-chips {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  margin-top: 12px; font-size: 12.5px; color: var(--store-muted);
+}
+.ios-chip { display: inline-flex; align-items: center; gap: 4px; }
+.ios-chip + .ios-chip::before { content: "·"; margin-right: 4px; opacity: 0.6; }
+.ios-shots {
+  display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 12px;
+}
+.ios-shot-btn {
+  padding: 0; border: 0; background: none; cursor: pointer; border-radius: 12px; overflow: hidden;
+  border: 1px solid rgba(255,255,255,0.1);
+}
+.ios-shot-btn img { width: 100%; aspect-ratio: 9 / 19.5; object-fit: cover; display: block; }
+.ios-tabbar {
+  position: absolute; left: 12px; right: 12px; bottom: 16px; height: 60px;
+  border-radius: 30px; background: var(--tab-bg);
+  backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
+  border: 1px solid rgba(255,255,255,0.14);
+  display: grid; grid-template-columns: repeat(5, 1fr); align-items: center;
+  padding: 0 8px; z-index: 25;
+}
+.ios-tab {
+  display: flex; flex-direction: column; align-items: center; gap: 2px;
+  font-size: 10px; font-weight: 500; color: var(--store-muted);
+}
+.ios-tab.active { color: #0a84ff; font-weight: 600; }
+.ios-tab svg { width: 21px; height: 21px; }
+
+/* Product Page Detail Sheet */
+.ios-detail { z-index: 28; background: var(--store-bg); }
+.ios-detail-nav {
+  padding: 54px 16px 10px; display: flex; align-items: center; justify-content: space-between;
+  border-bottom: 1px solid var(--divider);
+}
+.ios-back-link {
+  border: 0; background: none; color: #0a84ff; font-size: 16px; font-weight: 500;
+  cursor: pointer; padding: 4px 0; display: inline-flex; align-items: center; gap: 4px;
+}
+.ios-detail-head { display: flex; gap: 16px; padding: 18px 16px 14px; align-items: center; }
+.ios-detail-head .ios-app-icon { width: 92px; height: 92px; border-radius: 21px; }
+.ios-detail-head h1 { margin: 0; font-size: 21px; font-weight: 700; line-height: 1.2; }
+.ios-detail-head p { margin: 4px 0 12px; font-size: 14px; color: var(--store-muted); }
+.ios-detail-facts {
+  display: grid; grid-template-columns: repeat(3, 1fr); border-top: 1px solid var(--divider);
+  border-bottom: 1px solid var(--divider); margin: 0 16px; padding: 12px 0; text-align: center;
+}
+.ios-fact small { display: block; font-size: 10.5px; color: var(--store-muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.ios-fact strong { display: block; font-size: 15px; margin-top: 2px; }
+.ios-detail-strip {
+  display: flex; gap: 10px; overflow-x: auto; padding: 16px; scrollbar-width: none;
+}
+.ios-detail-strip::-webkit-scrollbar { display: none; }
+.ios-detail-shot {
+  width: 210px; height: auto; border-radius: 16px; flex-shrink: 0;
+  border: 1px solid rgba(255,255,255,0.12);
+}
+.ios-detail-desc { padding: 0 16px 32px; font-size: 14.5px; line-height: 1.5; color: var(--store-fg); opacity: 0.92; }
+
+/* Launch Splash Screen */
+.ios-splash {
+  z-index: 32; align-items: center; justify-content: center;
+  background: #071E18;
+}
+.ios-splash-mark { width: 88px; height: 88px; object-fit: contain; opacity: 0.96; }
+
+/* Interactive App Screen View */
+.ios-app-view { z-index: 30; background: #071e18; }
+.ios-screen-stage { position: relative; width: 100%; height: 100%; }
+.ios-screen-img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ios-hotspot {
+  position: absolute; border: 0; background: transparent; padding: 0; cursor: pointer;
+  border-radius: 14px; -webkit-tap-highlight-color: transparent;
+}
+.ios-hotspot:active { background: rgba(255,255,255,0.14); }
+.ios-hotspot:focus-visible { outline: 2px solid #f7ca57; outline-offset: 2px; }
+
+/* Native Modal / Rival Notice / Purchase Sheet */
+.ios-sheet-backdrop[hidden] { display: none; }
+.ios-sheet-backdrop {
+  position: absolute; inset: 0; z-index: 38; background: rgba(0,0,0,0.58);
+  display: flex; align-items: flex-end; justify-content: center; padding: 12px;
+}
+.ios-sheet {
+  width: 100%; background: #1c1c1e; color: #fff; border-radius: 26px; padding: 20px;
+  border: 1px solid rgba(255,255,255,0.14); box-shadow: 0 16px 40px rgba(0,0,0,0.45);
+}
+.ios-sheet h3 { margin: 0 0 6px; font-size: 18px; }
+.ios-sheet p { margin: 0 0 16px; font-size: 14px; line-height: 1.45; color: #c7c7cc; }
+.ios-sheet-actions { display: flex; flex-direction: column; gap: 8px; }
+.ios-sheet-btn {
+  width: 100%; height: 44px; border-radius: 12px; border: 0; font-size: 15px; font-weight: 600; cursor: pointer;
+}
+.ios-sheet-btn.primary { background: #0a84ff; color: #fff; }
+.ios-sheet-btn.secondary { background: #2c2c2e; color: #fff; }
+
+/* Quiet replay pill outside phone bezel on desktop (hidden when ?blind=1) */
+.outer-utility {
+  margin-top: 14px; display: flex; align-items: center; gap: 10px;
+  font-size: 12.5px; color: #5b5954;
+}
+.outer-utility button {
+  border: 1px solid #cfc9bc; background: #faf8f3; color: #2b2926;
+  border-radius: 999px; padding: 5px 12px; font-size: 12.5px; font-weight: 500; cursor: pointer;
+}
+.outer-utility button:hover { background: #fff; border-color: #9e9686; }
+body.is-blind .outer-utility { display: none !important; }
+
+/* Real mobile viewport: go full-bleed */
+@media (max-width: 500px) {
+  body.stage-wrap { padding: 0; background: var(--store-bg); display: block; }
+  .phone-shell { width: 100vw; height: 100dvh; border-radius: 0; padding: 0; box-shadow: none; background: var(--store-bg); }
+  .phone-screen { border-radius: 0; }
+  .dynamic-island, .ios-status, .outer-utility { display: none; }
+  .ios-search-overlay { top: 12px; }
+  .ios-detail-nav { padding-top: 14px; }
+}
+</style>
+</head>
+<body class="stage-wrap">
+<div class="phone-shell">
+  <div class="phone-screen" id="phoneScreen">
+    <div class="dynamic-island" aria-hidden="true"></div>
+    <div class="ios-status" id="iosStatus" aria-hidden="true">
+      <span>9:41</span>
+      <span class="ios-status-icons">
+        <svg width="17" height="11" viewBox="0 0 17 11" fill="currentColor"><rect x="0" y="6" width="3" height="5" rx="0.8"/><rect x="4.5" y="4" width="3" height="7" rx="0.8"/><rect x="9" y="2" width="3" height="9" rx="0.8"/><rect x="13.5" y="0" width="3" height="11" rx="0.8"/></svg>
+        <svg width="15" height="11" viewBox="0 0 15 11" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M1.5 3.6a8.8 8.8 0 0 1 12 0"/><path d="M4 6.4a5.2 5.2 0 0 1 7 0"/><circle cx="7.5" cy="9.4" r="1.1" fill="currentColor" stroke="none"/></svg>
+        <svg width="24" height="11" viewBox="0 0 24 11" fill="none"><rect x="0.7" y="0.7" width="20" height="9.6" rx="2.5" stroke="currentColor" stroke-width="1.2" opacity="0.55"/><rect x="2.2" y="2.2" width="17" height="6.6" rx="1.4" fill="currentColor"/><rect x="21.8" y="3.5" width="1.6" height="4" rx="0.8" fill="currentColor" opacity="0.55"/></svg>
+      </span>
+    </div>
+
+    <!-- View 0: App Store Search -->
+    <section class="ios-view" id="viewSearch" aria-label="App Store Search">
+      <div class="ios-search-overlay">
+        <div class="ios-search-pill">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" opacity="0.7" style="flex-shrink:0"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4.2-4.2"/></svg>
+          <span class="ios-search-query">Play cards with family</span>
+          <span class="ios-search-x" aria-hidden="true">×</span>
+        </div>
+        <button type="button" class="ios-cancel-btn" id="cancelSearchBtn" aria-label="Cancel search">×</button>
+      </div>
+      <div class="ios-scroll">
+        <div class="ios-peek-banner" data-rival="Heads Up! Party Charades"><div class="ios-peek-card" style="background:#1e6ec8"><span>2,000+ Words</span></div><div class="ios-peek-card" style="background:#7d3ac1"><span>Party Decks</span></div><div class="ios-peek-card" style="background:#d95f18"><span>Act It Out</span></div></div>
+        <article class="ios-listing" id="ourListing">
+          <div class="ios-row">
+            <div data-open-detail="1" style="cursor:pointer"><img class="ios-app-icon" src="assets/app-icon.png" alt=""></div>
+            <div class="ios-info" data-open-detail="1">
+              <div class="ios-name">Family Card House</div>
+              <div class="ios-sub">Play cards on video · No ads</div>
+              <div class="ios-stars">☆☆☆☆☆ <span></span></div>
+            </div>
+            <button type="button" class="ios-get-btn" id="getBtn" data-action="get">Get</button>
+          </div>
+          <div class="ios-chips"><span class="ios-chip">Card</span><span class="ios-chip">Family</span><span class="ios-chip">Derek Bredensteiner</span></div>
+          <div class="ios-shots"><button type="button" class="ios-shot-btn" data-open-detail="1" aria-label="View screenshot 1"><img src="assets/shot-01-pitch.jpg" alt=""></button><button type="button" class="ios-shot-btn" data-open-detail="1" aria-label="View screenshot 2"><img src="assets/shot-02-at-your-house.jpg" alt=""></button><button type="button" class="ios-shot-btn" data-open-detail="1" aria-label="View screenshot 3"><img src="assets/shot-03-always-on.jpg" alt=""></button></div>
+        </article>
+        <article class="ios-listing ios-rival" data-rival="UNO!™"><div class="ios-row"><div class="ios-app-icon ios-icon-text" style="background:#d62828;color:#ffd60a">UNO</div><div class="ios-info"><div class="ios-name">UNO!™</div><div class="ios-sub">Classic Card Game with Friends</div><div class="ios-stars">★★★★★ <span>612K</span></div></div><button type="button" class="ios-get-btn rival-btn" data-rival="UNO!™">Get</button></div><div class=ios-chips>#4 in Card · Mattel163 Limited</div></article><article class="ios-listing ios-rival" data-rival="Plato — Games to Play Together"><div class="ios-row"><div class="ios-app-icon ios-icon-text" style="background:#2563eb;color:#ffffff">P</div><div class="ios-info"><div class="ios-name">Plato — Games to Play Together</div><div class="ios-sub">Multiplayer Chat &amp; Classic Games</div><div class="ios-stars">★★★★★ <span>184K</span></div></div><button type="button" class="ios-get-btn rival-btn" data-rival="Plato — Games to Play Together">Get</button></div><div class=ios-chips>Board &amp; Card · Plato Team Inc.</div></article>
+      </div>
+      <nav class="ios-tabbar" aria-label="App Store tabs">
+        <span class="ios-tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="3" width="16" height="18" rx="3"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>Today</span>
+        <span class="ios-tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l3 6 6 3-6 3-3 6-3-6-6-3 6-3z"/></svg>Games</span>
+        <span class="ios-tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/></svg>Apps</span>
+        <span class="ios-tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="7" width="18" height="10" rx="5"/><path d="M8 12h4M10 10v4"/><circle cx="15.5" cy="11" r="1" fill="currentColor"/><circle cx="17.5" cy="13" r="1" fill="currentColor"/></svg>Arcade</span>
+        <span class="ios-tab active"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><circle cx="11" cy="11" r="6.5"/><path d="M19.5 19.5l-4-4"/></svg>Search</span>
+      </nav>
+    </section>
+
+    <!-- View 0b: App Store Product Page -->
+    <section class="ios-view ios-detail" id="viewDetail" hidden aria-label="App Details">
+      <div class="ios-detail-nav">
+        <button type="button" class="ios-back-link" id="detailBack">‹ Search</button>
+      </div>
+      <div class="ios-scroll" style="padding-bottom:32px">
+        <div class="ios-detail-head">
+          <img class="ios-app-icon" src="assets/app-icon.png" alt="">
+          <div style="min-width:0;flex:1">
+            <h1>Family Card House</h1>
+            <p>Play cards on video · No ads</p>
+            <button type="button" class="ios-get-btn" id="detailGetBtn" data-action="get">Get</button>
+          </div>
+        </div>
+        <div class="ios-detail-facts">
+          <div class="ios-fact"><small>Category</small><strong>Card</strong></div>
+          <div class="ios-fact"><small>Age</small><strong>4+</strong></div>
+          <div class="ios-fact"><small>Price</small><strong>Free</strong></div>
+        </div>
+        <div class="ios-detail-strip"><img class="ios-detail-shot" src="assets/shot-01-pitch.jpg" alt=""><img class="ios-detail-shot" src="assets/shot-02-at-your-house.jpg" alt=""><img class="ios-detail-shot" src="assets/shot-03-always-on.jpg" alt=""></div>
+        <div class="ios-detail-desc">Play six classic family card and tile games together with small, comfortable live video that keeps the cards at center stage. Play all six games offline solo for free. When the family gathers, one host opens the house (on a Mac or Windows laptop, or an always-on cloud house for $20/month) and everyone invited joins free.</div>
+      </div>
+    </section>
+
+    <!-- View 1: Native iOS Launch Splash Screen -->
+    <section class="ios-view ios-splash" id="viewSplash" hidden aria-label="Launching app">
+      <img class="ios-splash-mark" src="assets/house-mark.png" alt="">
+    </section>
+
+    <!-- View 2+: Interactive App Screens -->
+    <section class="ios-view ios-app-view" id="viewApp" hidden aria-label="App">
+      <div class="ios-screen-stage" id="appStage"></div>
+    </section>
+
+    <!-- Native Sheet (rival click or simulated StoreKit sheet) -->
+    <div class="ios-sheet-backdrop" id="sheetBackdrop" hidden>
+      <div class="ios-sheet" role="dialog" aria-modal="true">
+        <h3 id="sheetTitle"></h3>
+        <p id="sheetBody"></p>
+        <div class="ios-sheet-actions">
+          <button type="button" class="ios-sheet-btn primary" id="sheetPrimary">OK</button>
+          <button type="button" class="ios-sheet-btn secondary" id="sheetCancel" hidden>Cancel</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="outer-utility" id="outerUtility">
+  <button type="button" id="restartBtn">↻ Start over</button>
+</div>
+
+<script id="arrival-config" type="application/json">{"query": "Play cards with family", "appName": "Family Card House", "landingUrl": "", "startScreen": "welcome", "downloadMs": 850, "splashMs": 650, "screens": {"welcome": {"title": "Welcome — Family Card House", "image": "assets/screen-welcome.jpg", "has_status_bar": true, "hotspots": [{"label": "Play — All 6 games free offline", "box": [9, 44.5, 82, 9.0], "to": "play-solo"}, {"label": "Always-on house ($20 / month)", "box": [50.5, 57.5, 40.5, 19.8], "to": "always-on"}, {"label": "Join a table", "box": [24, 79.2, 52, 5.2], "to": "join-table"}]}, "play-solo": {"title": "Play solo — Six family classics", "image": "assets/screen-play-solo.jpg", "has_status_bar": true, "hotspots": [{"label": "Back to Home", "box": [2, 5.5, 24, 5.0], "to": "welcome"}, {"label": "Play Pitch (5 players · 13-point to 52)", "box": [4, 21.0, 92, 9.8], "to": "pitch-table"}]}, "pitch-table": {"title": "Pitch — Live Sunday Table", "image": "assets/shot-01-pitch.jpg", "has_status_bar": true, "hotspots": [{"label": "Table menu", "box": [2.5, 5.5, 14, 5.5], "sheet": {"title": "Pitch · Table menu", "body": "Leave this hand and return to the game shelf?", "primary": "Leave table", "cancel": "Resume game", "confirm_to": "play-solo"}}]}, "always-on": {"title": "Always-on house ($20 / month)", "image": "assets/screen-always-on-nav.jpg", "has_status_bar": true, "hotspots": [{"label": "Back to Home", "box": [3, 5.5, 21, 5.5], "back": true}, {"label": "Subscribe · $20 / month", "box": [9, 66.5, 82, 7.5], "sheet": {"title": "App Store · Always-on house", "body": "Family Card House — $20.00 / month. Renews monthly until canceled in Apple Settings. Guests always join free.", "primary": "Continue in preview", "cancel": "Cancel"}}]}, "join-table": {"title": "Join a family table", "image": "assets/screen-join-table.jpg", "has_status_bar": true, "hotspots": [{"label": "Back to Home", "box": [2, 5.5, 24, 5.0], "back": true}]}}}</script>
+<script>
+(function() {
+  const cfg = JSON.parse(document.getElementById("arrival-config").textContent);
+  if (new URLSearchParams(location.search).get("blind") === "1") {
+    document.body.classList.add("is-blind");
+  }
+  window.__coldArrivalTrace = {
+    channel: "app-store",
+    trigger: cfg.query,
+    events: []
+  };
+  function logEvent(type, detail) {
+    window.__coldArrivalTrace.events.push(Object.assign({ at: new Date().toISOString(), type }, detail || {}));
+  }
+
+  const viewSearch = document.getElementById("viewSearch");
+  const viewDetail = document.getElementById("viewDetail");
+  const viewSplash = document.getElementById("viewSplash");
+  const viewApp = document.getElementById("viewApp");
+  const iosStatus = document.getElementById("iosStatus");
+  const appStage = document.getElementById("appStage");
+  const getBtns = [document.getElementById("getBtn"), document.getElementById("detailGetBtn")];
+  const sheetBackdrop = document.getElementById("sheetBackdrop");
+  const sheetTitle = document.getElementById("sheetTitle");
+  const sheetBody = document.getElementById("sheetBody");
+  const sheetPrimary = document.getElementById("sheetPrimary");
+  const sheetCancel = document.getElementById("sheetCancel");
+
+  let installState = "get"; // get | downloading | open
+  let screenHistory = [];
+  let activeTimers = [];
+
+  function clearTimers() {
+    activeTimers.forEach((id) => clearTimeout(id));
+    activeTimers = [];
+  }
+
+  function showOnly(el, hideStatus) {
+    [viewSearch, viewDetail, viewSplash, viewApp].forEach((v) => { v.hidden = (v !== el); });
+    iosStatus.style.display = hideStatus ? "none" : "";
+  }
+
+  function setGetState(state) {
+    installState = state;
+    getBtns.forEach((btn) => {
+      btn.classList.remove("is-open", "is-loading");
+      if (state === "get") {
+        btn.textContent = "Get";
+        btn.setAttribute("aria-label", "Get " + cfg.appName);
+      } else if (state === "downloading") {
+        btn.classList.add("is-loading");
+        btn.setAttribute("aria-label", "Downloading " + cfg.appName);
+        btn.innerHTML =
+          '<span class="ios-ring"><svg viewBox="0 0 32 32">' +
+          '<circle cx="16" cy="16" r="12" fill="none" stroke="rgba(142,142,147,0.35)" stroke-width="2.5"/>' +
+          '<circle class="ring-prog" cx="16" cy="16" r="12" fill="none" stroke="#0a84ff" stroke-width="2.5" ' +
+          'stroke-dasharray="75.4" stroke-dashoffset="75.4" stroke-linecap="round"/></svg>' +
+          '<span class="ios-ring-stop"></span></span>';
+        requestAnimationFrame(() => {
+          const c = btn.querySelector(".ring-prog");
+          if (c) {
+            c.style.transition = "stroke-dashoffset " + Math.max(250, cfg.downloadMs - 80) + "ms linear";
+            c.style.strokeDashoffset = "0";
+          }
+        });
+      } else if (state === "open") {
+        btn.classList.add("is-open");
+        btn.textContent = "Open";
+        btn.setAttribute("aria-label", "Open " + cfg.appName);
+      }
+    });
+  }
+
+  let sheetConfirmTarget = null;
+  function openSheet(title, body, primaryLabel, cancelLabel, confirmTo) {
+    sheetTitle.textContent = title;
+    sheetBody.textContent = body;
+    sheetPrimary.textContent = primaryLabel || "OK";
+    sheetConfirmTarget = confirmTo || null;
+    if (cancelLabel) {
+      sheetCancel.textContent = cancelLabel;
+      sheetCancel.hidden = false;
+    } else {
+      sheetCancel.hidden = true;
+    }
+    sheetBackdrop.hidden = false;
+  }
+
+  sheetPrimary.addEventListener("click", () => {
+    const next = sheetConfirmTarget;
+    sheetConfirmTarget = null;
+    sheetBackdrop.hidden = true;
+    if (next) renderAppScreen(next, true);
+  });
+  sheetCancel.addEventListener("click", () => {
+    sheetConfirmTarget = null;
+    sheetBackdrop.hidden = true;
+  });
+
+  function renderAppScreen(screenId, pushHistory) {
+    const screen = cfg.screens[screenId];
+    if (!screen) return;
+    if (pushHistory) {
+      const existing = screenHistory.indexOf(screenId);
+      if (existing >= 0) {
+        screenHistory = screenHistory.slice(0, existing + 1);
+      } else {
+        screenHistory.push(screenId);
+      }
+    }
+    logEvent("screen", { screen: screenId, title: screen.title || screenId });
+    appStage.innerHTML = "";
+    const img = document.createElement("img");
+    img.className = "ios-screen-img";
+    img.src = screen.image;
+    img.alt = screen.title || screenId;
+    appStage.appendChild(img);
+
+    (screen.hotspots || []).forEach((hs) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "ios-hotspot";
+      btn.setAttribute("aria-label", hs.label || "Tap");
+      btn.style.left = hs.box[0] + "%";
+      btn.style.top = hs.box[1] + "%";
+      btn.style.width = hs.box[2] + "%";
+      btn.style.height = hs.box[3] + "%";
+      btn.addEventListener("click", () => {
+        logEvent("tap", { screen: screenId, label: hs.label || "" });
+        if (hs.back) {
+          screenHistory.pop();
+          const prev = screenHistory[screenHistory.length - 1] || cfg.startScreen;
+          renderAppScreen(prev, false);
+        } else if (hs.to) {
+          renderAppScreen(hs.to, true);
+        } else if (hs.url) {
+          location.href = hs.url;
+        } else if (hs.sheet) {
+          openSheet(hs.sheet.title, hs.sheet.body, hs.sheet.primary || "Done", hs.sheet.cancel || "", hs.sheet.confirm_to || null);
+        }
+      });
+      appStage.appendChild(btn);
+    });
+    showOnly(viewApp, Boolean(screen.has_status_bar !== false));
+  }
+
+  function launchApp() {
+    logEvent("open_app");
+    showOnly(viewSplash, true);
+    const t = setTimeout(() => {
+      logEvent("splash_done");
+      if (cfg.landingUrl) {
+        location.href = cfg.landingUrl;
+      } else {
+        screenHistory = [cfg.startScreen];
+        renderAppScreen(cfg.startScreen, false);
+      }
+    }, cfg.splashMs);
+    activeTimers.push(t);
+  }
+
+  getBtns.forEach((btn) => {
+    btn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      if (installState === "get") {
+        logEvent("tap_get");
+        setGetState("downloading");
+        const t = setTimeout(() => {
+          logEvent("download_complete");
+          setGetState("open");
+        }, cfg.downloadMs);
+        activeTimers.push(t);
+      } else if (installState === "open") {
+        launchApp();
+      }
+    });
+  });
+
+  document.querySelectorAll("[data-open-detail]").forEach((el) => {
+    el.addEventListener("click", () => {
+      logEvent("open_product_page");
+      showOnly(viewDetail, false);
+    });
+  });
+  document.getElementById("detailBack").addEventListener("click", () => {
+    logEvent("back_to_search");
+    showOnly(viewSearch, false);
+  });
+
+  document.querySelectorAll("[data-rival]").forEach((el) => {
+    el.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      const name = el.getAttribute("data-rival") || "Another app";
+      logEvent("tap_rival", { rival: name });
+      openSheet(name, "You tapped another App Store listing outside this app.", "Back to App Store Search");
+    });
+  });
+
+  function restart() {
+    clearTimers();
+    sheetBackdrop.hidden = true;
+    screenHistory = [];
+    setGetState("get");
+    showOnly(viewSearch, false);
+    logEvent("restart");
+  }
+  document.getElementById("restartBtn").addEventListener("click", restart);
+  document.getElementById("cancelSearchBtn").addEventListener("click", () => {
+    logEvent("cancel_search");
+  });
+
+  showOnly(viewSearch, false);
+})();
+</script>
+</body>
+</html>

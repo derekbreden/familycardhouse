@@ -1,0 +1,158 @@
+{
+  "channel": "app-store",
+  "trigger": "Play cards with family",
+  "theme": "dark",
+  "download_ms": 850,
+  "app": {
+    "name": "Family Card House",
+    "subtitle": "Play cards on video · No ads",
+    "developer": "Derek Bredensteiner",
+    "category": "Card",
+    "age": "4+",
+    "price": "Free",
+    "rating_stars": 0,
+    "rating_count": "",
+    "icon": "assets/app-icon.png",
+    "meta_chips": ["Card", "Family", "Derek Bredensteiner"],
+    "description": "Play six classic family card and tile games together with small, comfortable live video that keeps the cards at center stage. Play all six games offline solo for free. When the family gathers, one host opens the house (on a Mac or Windows laptop, or an always-on cloud house for $20/month) and everyone invited joins free.",
+    "screenshots": [
+      "assets/shot-01-pitch.jpg",
+      "assets/shot-02-at-your-house.jpg",
+      "assets/shot-03-always-on.jpg"
+    ]
+  },
+  "rivals_above": [
+    {
+      "name": "Heads Up! Party Charades",
+      "bg_a": "#1e6ec8",
+      "badge_a": "2,000+ Words",
+      "bg_b": "#7d3ac1",
+      "badge_b": "Party Decks",
+      "bg_c": "#d95f18",
+      "badge_c": "Act It Out"
+    }
+  ],
+  "rivals_below": [
+    {
+      "name": "UNO!™",
+      "subtitle": "Classic Card Game with Friends",
+      "button": "Get",
+      "rating_stars": 5,
+      "rating_count": "612K",
+      "icon_bg": "#d62828",
+      "icon_fg": "#ffd60a",
+      "icon_text": "UNO",
+      "meta_chips": ["#4 in Card", "Mattel163 Limited"]
+    },
+    {
+      "name": "Plato — Games to Play Together",
+      "subtitle": "Multiplayer Chat & Classic Games",
+      "button": "Get",
+      "rating_stars": 5,
+      "rating_count": "184K",
+      "icon_bg": "#2563eb",
+      "icon_fg": "#ffffff",
+      "icon_text": "P",
+      "meta_chips": ["Board & Card", "Plato Team Inc."]
+    }
+  ],
+  "splash": {
+    "bg": "#071E18",
+    "icon": "assets/house-mark.png",
+    "duration_ms": 650
+  },
+  "start_screen": "welcome",
+  "screens": {
+    "welcome": {
+      "title": "Welcome — Family Card House",
+      "image": "assets/screen-welcome.jpg",
+      "has_status_bar": true,
+      "hotspots": [
+        {
+          "label": "Play — All 6 games free offline",
+          "box": [9, 44.5, 82, 9.0],
+          "to": "play-solo"
+        },
+        {
+          "label": "Always-on house ($20 / month)",
+          "box": [50.5, 57.5, 40.5, 19.8],
+          "to": "always-on"
+        },
+        {
+          "label": "Join a table",
+          "box": [24, 79.2, 52, 5.2],
+          "to": "join-table"
+        }
+      ]
+    },
+    "play-solo": {
+      "title": "Play solo — Six family classics",
+      "image": "assets/screen-play-solo.jpg",
+      "has_status_bar": true,
+      "hotspots": [
+        {
+          "label": "Back to Home",
+          "box": [2, 5.5, 24, 5.0],
+          "to": "welcome"
+        },
+        {
+          "label": "Play Pitch (5 players · 13-point to 52)",
+          "box": [4, 21.0, 92, 9.8],
+          "to": "pitch-table"
+        }
+      ]
+    },
+    "pitch-table": {
+      "title": "Pitch — Live Sunday Table",
+      "image": "assets/shot-01-pitch.jpg",
+      "has_status_bar": true,
+      "hotspots": [
+        {
+          "label": "Table menu",
+          "box": [2.5, 5.5, 14, 5.5],
+          "sheet": {
+            "title": "Pitch · Table menu",
+            "body": "Leave this hand and return to the game shelf?",
+            "primary": "Leave table",
+            "cancel": "Resume game",
+            "confirm_to": "play-solo"
+          }
+        }
+      ]
+    },
+    "always-on": {
+      "title": "Always-on house ($20 / month)",
+      "image": "assets/screen-always-on-nav.jpg",
+      "has_status_bar": true,
+      "hotspots": [
+        {
+          "label": "Back to Home",
+          "box": [3, 5.5, 21, 5.5],
+          "back": true
+        },
+        {
+          "label": "Subscribe · $20 / month",
+          "box": [9, 66.5, 82, 7.5],
+          "sheet": {
+            "title": "App Store · Always-on house",
+            "body": "Family Card House — $20.00 / month. Renews monthly until canceled in Apple Settings. Guests always join free.",
+            "primary": "Continue in preview",
+            "cancel": "Cancel"
+          }
+        }
+      ]
+    },
+    "join-table": {
+      "title": "Join a family table",
+      "image": "assets/screen-join-table.jpg",
+      "has_status_bar": true,
+      "hotspots": [
+        {
+          "label": "Back to Home",
+          "box": [2, 5.5, 24, 5.0],
+          "back": true
+        }
+      ]
+    }
+  }
+}
