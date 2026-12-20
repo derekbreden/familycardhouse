@@ -1,6 +1,6 @@
 //! One local table per browser tab. Inputs and seat views use the house wire format.
-use fch_core::{GameEngine, GameKind, SeatId};
-use fch_games::{create_game, default_rules, restore_game};
+use fch_core::{Card, GameEngine, GameKind, SeatId};
+use fch_games::{create_game, cribbage, restore_game, tiles};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::cell::RefCell;
@@ -29,6 +29,8 @@ enum Request {
     Deal {
         kind: GameKind,
         seats: Vec<SeatId>,
+        #[serde(default)]
+        rules: serde_json::Map<String, Value>,
     },
     Move {
         seat: SeatId,
@@ -44,6 +46,14 @@ enum Request {
     Words {
         max_len: usize,
     },
+    CheckWords {
+        check_words: Vec<String>,
+    },
+    Count {
+        hand: [Card; 4],
+        starter: Card,
+        is_crib: bool,
+    },
 }
 
 thread_local! {
@@ -57,16 +67,9 @@ fn answer(request: Request) -> Result<Value, String> {
         let mut viewer = "You".to_owned();
         let mut save_deal = false;
         match request {
-            Request::Deal { kind, seats } => {
-                let mut rules = default_rules(kind);
-                // Solo games have nobody to vote on a rewind.
-                match kind {
-                    GameKind::Pitch => rules["allow_rewind"] = json!(false),
-                    GameKind::Bridge => rules["allow_undo_agreement"] = json!(false),
-                    _ => {}
-                }
+            Request::Deal { kind, seats, rules } => {
                 save_deal = matches!(kind, GameKind::Pitch | GameKind::Bridge);
-                *slot = Some(create_game(kind, seats, Some(rules)).map_err(|e| e.to_string())?);
+                *slot = Some(create_game(kind, seats, Some(Value::Object(rules))).map_err(|e| e.to_string())?);
             }
             Request::Move {
                 seat,
@@ -89,11 +92,28 @@ fn answer(request: Request) -> Result<Value, String> {
             }
             Request::Look { viewer: seat } => viewer = seat,
             Request::Words { max_len } => {
-                let words: Vec<_> = fch_games::tiles::dictionary()
+                let words: Vec<_> = tiles::dictionary()
                     .iter()
-                    .filter(|w| w.len() <= max_len && fch_games::tiles::is_family_safe_bot_word(w))
+                    .filter(|w| w.len() <= max_len && tiles::is_family_safe_bot_word(w))
                     .collect();
                 return Ok(json!(words));
+            }
+            Request::CheckWords { check_words } => {
+                return Ok(json!(
+                    check_words.iter().all(|w| tiles::is_valid_word(w, &[]))
+                ));
+            }
+            Request::Count {
+                hand,
+                starter,
+                is_crib,
+            } => {
+                if starter.rank().is_none() || hand.iter().any(|card| card.rank().is_none()) {
+                    return Err("Only standard cards can be counted.".into());
+                }
+                return Ok(json!(
+                    cribbage::score_cribbage_hand(&hand, starter, is_crib).total
+                ));
             }
         }
         let game = slot.as_ref().ok_or("No deal")?;

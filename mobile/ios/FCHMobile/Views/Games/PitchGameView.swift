@@ -51,6 +51,7 @@ struct PitchGameView: View {
         case "cut": return "CUT"
         case "auction": return "BIDDING"
         case "choose_trump", "choose_trump_and_partner": return "TRUMP"
+        case "kitty": return "KITTY"
         case "exchange": return "DISCARD"
         case "play": return "PLAYING"
         default: return "TURN"
@@ -63,6 +64,7 @@ struct PitchGameView: View {
         case "auction": return "YOUR BID"
         case "choose_trump", "choose_trump_and_partner":
             return partnerStepActive ? "PARTNER" : "TRUMP"
+        case "kitty": return "KITTY"
         case "exchange": return "DISCARD"
         case "play": return "YOUR TURN"
         default: return "YOUR TURN"
@@ -153,6 +155,7 @@ struct PitchGameView: View {
                 pitchMidHandScorePad(compact: profile.isCompact)
             }
         }
+        .environment(\.equalPitchJokers, state.rules.firstJokerHigh)
         .onChange(of: snapshot.phase) { _, newPhase in
             inspectedCardID = nil
             if newPhase == "hand_summary" || newPhase == "game_over" {
@@ -447,12 +450,51 @@ struct PitchGameView: View {
             auctionCenterTray(profile: profile)
         case "choose_trump", "choose_trump_and_partner":
             chooseTrumpCenterTray(profile: profile)
+        case "kitty":
+            kittyTray(profile: profile)
         case "exchange":
             exchangeCenterCue(profile: profile)
         case "play":
             playTrickCluster(profile: profile)
         default:
             EmptyView()
+        }
+    }
+
+    private func kittyTray(profile: TableLayoutProfile) -> some View {
+        VStack(spacing: 12) {
+            HStack(spacing: 16) {
+                CardBackView(style: .burgundy, width: profile.isCompact ? 48 : 64)
+                if let last = state.yourExchange?.lastKittyFlip {
+                    PlayingCardView(card: last.card.toPitchCard(), prefs: prefs, size: .table,
+                                    explicitWidth: profile.isCompact ? 48 : 64)
+                        .id(last.card.id)
+                        .transition(.move(edge: .leading).combined(with: .opacity))
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("\(state.kitty.remaining) in the kitty").font(.headline)
+                    if let last = state.yourExchange?.lastKittyFlip {
+                        Text(last.keptTrump ? "You kept this card" : "You tossed this card")
+                            .font(.subheadline)
+                    }
+                    if state.legal.canKittyPass {
+                        Text("Partner holds \(state.legal.kittyPartnerHandCount)")
+                            .font(.subheadline)
+                    }
+                }
+                .foregroundStyle(HousePalette.textPrimary)
+            }
+            .animation(.easeInOut(duration: 0.36), value: state.yourExchange?.lastKittyFlip?.card.id)
+            HStack(spacing: 10) {
+                if state.legal.canKittyDraw {
+                    Button("Look at next card") { onAction(["action": "kitty_draw"]) }
+                        .buttonStyle(IvoryCommitButtonStyle())
+                }
+                if state.legal.canKittyPass {
+                    Button("Pass to partner") { onAction(["action": "kitty_pass"]) }
+                        .buttonStyle(FeltRaisedButtonStyle())
+                }
+            }
         }
     }
 
@@ -810,8 +852,10 @@ struct PitchGameView: View {
                                 }()
                                 HStack(spacing: 2.5) {
                                     JesterHatIcon(isHigh: isHigh, size: profile.isCompact ? 15 : 17)
-                                    Image(systemName: isHigh ? "star.fill" : "star")
-                                        .font(.system(size: profile.isCompact ? 9.5 : 10.5, weight: .bold))
+                                    if !state.rules.firstJokerHigh {
+                                        Image(systemName: isHigh ? "star.fill" : "star")
+                                            .font(.system(size: profile.isCompact ? 9.5 : 10.5, weight: .bold))
+                                    }
                                 }
                                 .foregroundStyle(jokerTint)
                             } else {
@@ -1501,24 +1545,18 @@ struct PitchGameView: View {
         ]
         if pointsMode != "three" {
             opts.append(std("off_jack", "J", .jack, suit: offSuit))
-            opts.append(PartnerCardOption(
-                rankKey: "high_joker",
-                rankText: "",
-                suitSymbol: nil,
-                jokerKind: .high,
-                isRed: false,
-                displayLabel: "High Joker",
-                isHeldInHand: hasJoker(.high)
-            ))
-            opts.append(PartnerCardOption(
-                rankKey: "low_joker",
-                rankText: "",
-                suitSymbol: nil,
-                jokerKind: .low,
-                isRed: false,
-                displayLabel: "Low Joker",
-                isHeldInHand: hasJoker(.low)
-            ))
+            if state.rules.firstJokerHigh {
+                if state.seats.count == 5 && state.legal.allowCallJoker {
+                    opts.append(PartnerCardOption(rankKey: "joker", rankText: "", suitSymbol: nil,
+                        jokerKind: .high, isRed: false, displayLabel: "Joker",
+                        isHeldInHand: hasJoker(.high) && hasJoker(.low)))
+                }
+            } else {
+                opts.append(PartnerCardOption(rankKey: "high_joker", rankText: "", suitSymbol: nil,
+                    jokerKind: .high, isRed: false, displayLabel: "High Joker", isHeldInHand: hasJoker(.high)))
+                opts.append(PartnerCardOption(rankKey: "low_joker", rankText: "", suitSymbol: nil,
+                    jokerKind: .low, isRed: false, displayLabel: "Low Joker", isHeldInHand: hasJoker(.low)))
+            }
         }
         opts.append(contentsOf: [
             std("ten", "10", .ten),

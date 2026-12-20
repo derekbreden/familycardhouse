@@ -1,0 +1,300 @@
+import SwiftUI
+
+enum RoomAppearance: String, CaseIterable {
+    static let key = "com.familycardhouse.ios.appearance"
+
+    case device, dark, light
+
+    var label: String {
+        switch self {
+        case .device: "Match device"
+        case .dark: "Dark parlor"
+        case .light: "Light card room"
+        }
+    }
+
+    var scheme: ColorScheme? {
+        switch self {
+        case .device: nil
+        case .dark: .dark
+        case .light: .light
+        }
+    }
+}
+
+enum Room {
+    static let ground = color(0xf1ede4, 0x0b251e)
+    static let sheet = color(0xfffcf5, 0x13352b)
+    static let ink = color(0x192e27, 0xf8f4e9)
+    static let muted = color(0x52645b, 0xb5c9be)
+    static let rule = color(0xd9d7ca, 0x38564b)
+    static let accent = color(0x146045, 0x96dbb7)
+    static let onAccent = color(0xffffff, 0x0b251e)
+    static let warning = color(0xa32e30, 0xffaaa3)
+
+    private static func color(_ light: Int, _ dark: Int) -> Color {
+        #if canImport(UIKit)
+        Color(uiColor: UIColor { traits in
+            let rgb = traits.userInterfaceStyle == .dark ? dark : light
+            return UIColor(red: CGFloat(rgb >> 16) / 255,
+                           green: CGFloat(rgb >> 8 & 255) / 255,
+                           blue: CGFloat(rgb & 255) / 255, alpha: 1)
+        })
+        #else
+        Color(nsColor: NSColor(name: nil) { appearance in
+            let rgb = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
+            return NSColor(srgbRed: CGFloat(rgb >> 16) / 255,
+                           green: CGFloat(rgb >> 8 & 255) / 255,
+                           blue: CGFloat(rgb & 255) / 255, alpha: 1)
+        })
+        #endif
+    }
+}
+
+private struct RoomAppearanceModifier: ViewModifier {
+    @AppStorage(RoomAppearance.key) private var appearance = RoomAppearance.device
+
+    func body(content: Content) -> some View {
+        content.preferredColorScheme(appearance.scheme).tint(Room.accent)
+    }
+}
+
+extension View {
+    func roomAppearance() -> some View {
+        modifier(RoomAppearanceModifier())
+    }
+}
+
+struct RoomLine: View {
+    @Environment(\.displayScale) private var scale
+
+    var body: some View {
+        Rectangle().fill(Room.rule).frame(height: 1 / scale)
+    }
+}
+
+struct RoomButton: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+    var expanded = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.body.weight(.semibold))
+            .multilineTextAlignment(.center)
+            .foregroundStyle(enabled ? Room.onAccent : Room.muted)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .frame(maxWidth: expanded ? .infinity : nil, minHeight: 46)
+            .background(enabled ? Room.accent : Room.rule, in: RoundedRectangle(cornerRadius: 12))
+            .opacity(configuration.isPressed ? 0.78 : 1)
+    }
+}
+
+struct RoomSheet<Content: View>: View {
+    let title: String
+    var action = "Done"
+    var canFinish = true
+    var onFinish: (() -> Void)? = nil
+    var secondaryAction: String? = nil
+    var onSecondary: (() -> Void)? = nil
+    @ViewBuilder var content: () -> Content
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 12) {
+                Text(title)
+                    .font(.system(.title, design: .serif, weight: .semibold))
+                    .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 10)
+                if let secondaryAction {
+                    Button(role: .cancel) {
+                        if let onSecondary { onSecondary() } else { dismiss() }
+                    } label: {
+                        Text(secondaryAction)
+                            .font(.body.weight(.medium))
+                            .foregroundStyle(Room.muted)
+                            .padding(.horizontal, 6)
+                            .frame(minHeight: 44)
+                    }
+                    .buttonStyle(.plain)
+                }
+                Button(action) {
+                    if let onFinish { onFinish() } else { dismiss() }
+                }
+                .buttonStyle(RoomButton())
+                .disabled(!canFinish)
+            }
+            .padding(.vertical, 15)
+            .padding(.horizontal, 22)
+            .frame(maxWidth: 600)
+            RoomLine()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    content()
+                }
+                .padding(.horizontal, 22)
+                .padding(.bottom, 28)
+                .frame(maxWidth: 600)
+                .frame(maxWidth: .infinity)
+            }
+        }
+        .background(Room.sheet.ignoresSafeArea())
+        .foregroundStyle(Room.ink)
+        .roomAppearance()
+    }
+}
+
+struct RoomRow: View {
+    let title: String
+    var detail: String? = nil
+    var symbol: String? = nil
+    var destructive = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 14) {
+                if let symbol {
+                    Image(systemName: symbol)
+                        .frame(width: 24)
+                        .foregroundStyle(destructive ? Room.warning : Room.accent)
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title)
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(destructive ? Room.warning : Room.ink)
+                    if let detail, !detail.isEmpty {
+                        Text(detail).font(.subheadline).foregroundStyle(Room.muted)
+                    }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 4)
+                if !destructive {
+                    Image(systemName: "chevron.forward")
+                        .font(.footnote.weight(.semibold)).foregroundStyle(Room.muted)
+                }
+            }
+            .multilineTextAlignment(.leading)
+            .padding(.vertical, 14)
+            .frame(minHeight: 52)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+struct RoomSwitch: View {
+    let title: String
+    @Binding var isOn: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Button {
+            HouseHaptics.selection()
+            isOn.toggle()
+        } label: {
+            HStack(spacing: 14) {
+                Text(title).font(.body).fixedSize(horizontal: false, vertical: true)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Capsule(style: .circular)
+                    .fill(isOn ? Room.accent : Room.muted)
+                    .overlay {
+                        if !isOn { Capsule(style: .circular).fill(Room.rule).padding(1) }
+                    }
+                    .overlay(alignment: isOn ? .trailing : .leading) {
+                        Circle().fill(isOn ? Room.onAccent : Room.muted)
+                            .frame(width: 23, height: 23).padding(4)
+                    }
+                    .frame(width: 52, height: 31)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isOn)
+            }
+            .padding(.vertical, 8)
+            .frame(minHeight: 54)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityRepresentation { Toggle(title, isOn: $isOn) }
+    }
+}
+
+struct RoomPicker<Option: Hashable>: View {
+    let title: String
+    let choices: [Option]
+    @Binding var selection: Option
+    let label: (Option) -> String
+
+    @State private var choosing = false
+
+    var body: some View {
+        Button { choosing = true } label: {
+            HStack(spacing: 10) {
+                Text(title).foregroundStyle(Room.ink).multilineTextAlignment(.leading)
+                Spacer(minLength: 4)
+                Text(label(selection))
+                    .fontWeight(.medium)
+                    .multilineTextAlignment(.trailing)
+                Image(systemName: "chevron.up.chevron.down")
+                    .font(.footnote.weight(.semibold))
+            }
+            .foregroundStyle(Room.accent)
+            .font(.body)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.vertical, 10)
+            .frame(minHeight: 54)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .confirmationDialog(title, isPresented: $choosing, titleVisibility: .visible) {
+            ForEach(choices, id: \.self) { option in
+                Button(label(option)) { selection = option }
+            }
+            Button("Cancel", role: .cancel) {}
+        }
+        .accessibilityLabel(title)
+        .accessibilityValue(label(selection))
+    }
+}
+
+struct RoomChoices<Option: Hashable>: View {
+    let title: String
+    let choices: [Option]
+    @Binding var selection: Option
+    let label: (Option) -> String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title)
+                .font(.subheadline.weight(.medium)).foregroundStyle(Room.muted)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 4) { choicesView(horizontal: true) }
+                VStack(alignment: .leading, spacing: 2) { choicesView(horizontal: false) }
+            }
+        }
+        .padding(.vertical, 12)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(title)
+    }
+
+    private func choicesView(horizontal: Bool) -> some View {
+        ForEach(choices, id: \.self) { option in
+            let active = selection == option
+            Button {
+                HouseHaptics.selection()
+                selection = option
+            } label: {
+                Text(label(option))
+                    .font(.callout.weight(.semibold))
+                    .foregroundStyle(active ? Room.onAccent : Room.accent)
+                    .fixedSize(horizontal: horizontal, vertical: true)
+                    .padding(.horizontal, 8)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .background(active ? Room.accent : Room.accent.opacity(0.07),
+                                in: RoundedRectangle(cornerRadius: 10))
+            }
+            .buttonStyle(.plain)
+            .accessibilityAddTraits(active ? .isSelected : [])
+        }
+    }
+}

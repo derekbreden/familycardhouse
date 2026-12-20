@@ -16,14 +16,17 @@ import {
   savePersonalPrefs,
 } from "../dist/index.js";
 
-test("PersonalPrefs defaults, normalization, and persistence match iOS and Rust schema", async () => {
+test("My Deck starts around the table and normalizes only the supported equipment settings", async () => {
   const storage = createMemoryStorageAdapter();
   const initial = await loadPersonalPrefs(storage);
   assert.deepEqual(initial, DEFAULT_PERSONAL_PREFS);
+  assert.equal(initial.video_layout, "around_table");
+  assert.equal(initial.appearance, "system");
 
   const saved = await savePersonalPrefs(storage, {
     displayName: "  Table Guest \n",
     handedness: "left",
+    appearance: "dark",
     cardSort: "suit_then_rank",
     indexSize: "extra_large",
     highContrast: true,
@@ -35,7 +38,8 @@ test("PersonalPrefs defaults, normalization, and persistence match iOS and Rust 
 
   assert.equal(saved.display_name, "Table Guest");
   assert.equal(saved.handedness, "left");
-  assert.equal(saved.card_sort, "suit_then_rank");
+  assert.equal(saved.appearance, "dark");
+  assert.equal("card_sort" in saved, false);
   assert.equal(saved.index_size, "extra_large");
   assert.equal(saved.high_contrast, true);
   assert.equal(saved.video_layout, "side_dock");
@@ -49,7 +53,7 @@ test("PersonalPrefs defaults, normalization, and persistence match iOS and Rust 
   // Untrusted enum values fall back safely to defaults.
   const sanitized = normalizePersonalPrefs({
     handedness: "ambidextrous",
-    card_sort: "invalid",
+    appearance: "invalid",
     index_size: "huge",
     video_layout: "vr",
     high_contrast: "yes",
@@ -151,6 +155,7 @@ test("installFchAndroidBridge injects window.__FCH_NATIVE_PREFS__, handles App L
   let appUrlHandler = null;
 
   const fakeWindow = {
+    matchMedia: () => ({ matches: true }),
     location: {
       href: "https://app.familycardhouse.local/",
       hash: "",
@@ -193,6 +198,8 @@ test("installFchAndroidBridge injects window.__FCH_NATIVE_PREFS__, handles App L
   assert.equal(bridge.platform, "android");
   assert.equal(bridge.bridgeVersion, BRIDGE_VERSION);
   assert.equal(attrs.get("data-native-shell"), "android");
+  assert.equal(attrs.get("data-theme"), "dark");
+  assert.equal(attrs.get("data-appearance"), "system");
   assert.equal(fakeWindow.__FCH_NATIVE_PREFS__.index_size, "large");
 
   const info = await bridge.getPlatformInfo();
@@ -202,13 +209,18 @@ test("installFchAndroidBridge injects window.__FCH_NATIVE_PREFS__, handles App L
   await bridge.savePersonalPrefs({
     handedness: "left",
     high_contrast: true,
+    appearance: "light",
     index_size: "extra_large",
   });
   assert.equal(fakeWindow.__FCH_NATIVE_PREFS__.handedness, "left");
   assert.equal(attrs.get("data-handedness"), "left");
-  assert.equal(attrs.get("data-high-contrast"), "true");
+  assert.equal(attrs.get("data-contrast"), "true");
+  assert.equal(attrs.get("data-theme"), "light");
   assert.equal(attrs.get("data-index-size"), "extra_large");
   assert.ok(events.length >= 2);
+  assert.deepEqual(await bridge.resetPersonalPrefs(), DEFAULT_PERSONAL_PREFS);
+  assert.equal(attrs.get("data-theme"), "dark");
+  assert.equal(attrs.get("data-contrast"), "false");
 
   // App Link deep-link event routes directly to the player's seat and saves the house bookmark.
   assert.ok(appUrlHandler);
@@ -243,6 +255,13 @@ test("demo.familycardhouse.com invite parses cleanly and bundled web/index.html 
   assert.equal(bookmark.name, "Live Demo House");
 
   const html = readFileSync(new URL("../web/index.html", import.meta.url), "utf8");
+  assert.match(html, /id="my-deck"[^>]*>My Deck/);
+  assert.match(html, /id="house-rules"[^>]*>House Rules/);
+  const table = readFileSync(new URL("../web/solo/index.html", import.meta.url), "utf8");
+  assert.ok(table.includes('src="../native.js"'));
+  assert.ok(table.includes('href="../index.html#solo"'));
+  assert.ok(!table.includes('href="../index.html"'));
+  assert.ok(WebAssembly.validate(readFileSync(new URL("../web/solo/solo.wasm", import.meta.url))));
   assert.ok(html.includes("https://demo.familycardhouse.com/join/demo"));
   assert.ok(html.includes("Try Live Demo Table"));
   for (const game of ["Pitch", "Rolling Green Shuffle", "Nerts", "Cribbage", "Bridge", "Tiles"]) {

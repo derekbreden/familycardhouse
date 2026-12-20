@@ -1,722 +1,360 @@
-// Three-tier progressive disclosure for Family Card House game rules.
-// Tier 1: Zero-config deal strip (one-line summary of saved house rules + Deal button).
-// Tier 2: Common house choices (2-4 affirmative choices tucked in a calm House rules drawer).
-// Tier 3: Contextual / subtle-but-well-explained variants shown only when applicable, paired
-//         with an inline visual illustrating what changes at the real table.
+import { choice, element, sheet, toggle } from './settings.js';
 
-const JESTER_HAT_SVG = `<svg class="ru-jester" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6.8 16.5C6.4 12.1 5.4 11.4 4.3 12.6C3.7 7.6 7.6 6.4 9.4 10.9C9.7 7.9 10.7 6.0 12.0 5.4C13.3 6.0 14.3 7.9 14.6 10.9C16.4 6.4 20.3 7.6 19.7 12.6C18.6 11.4 17.6 12.1 17.2 16.5Q12.0 15.1 6.8 16.5Z"/><path fill="currentColor" d="M6.0 18.5Q12.0 16.9 18.0 18.5L17.5 21.0Q12.0 19.5 6.5 21.0Z"/><circle cx="3.1" cy="14.1" r="1.65" fill="currentColor"/><circle cx="12.0" cy="3.5" r="1.7" fill="currentColor"/><circle cx="20.9" cy="14.1" r="1.65" fill="currentColor"/></svg>`;
-
-function escapeHtml(str) {
-  return String(str ?? '')
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
-
-function renderCallJokerDiagram(active) {
-  return `
-    <div class="ru-visual ru-visual-joker${active ? ' is-active' : ''}" aria-hidden="true">
-      <div class="ru-joker-scene">
-        <div class="ru-mini-seat is-bidder">
-          <span class="ru-mini-tag">Bidder</span>
-          <span class="ru-mini-bubble">"Call a Joker"</span>
-        </div>
-        <div class="ru-joker-fork">
-          <div class="ru-mini-card">
-            <span class="ru-mini-corner">${JESTER_HAT_SVG}</span>
-            <span class="ru-mini-who">Seat B</span>
-          </div>
-          <span class="ru-eq-badge">=</span>
-          <div class="ru-mini-card">
-            <span class="ru-mini-corner">${JESTER_HAT_SVG}</span>
-            <span class="ru-mini-who">Seat D</span>
-          </div>
-        </div>
-      </div>
-      <div class="ru-dilemma-paths">
-        <div class="ru-path is-join">
-          <strong>Strong bid</strong>
-          <span>Both race to drop their Joker first and join the bidder</span>
-        </div>
-        <div class="ru-path is-dodge">
-          <strong>Risky bid</strong>
-          <span>Both hold back to stick the other player with a set</span>
-        </div>
-      </div>
-    </div>
-  `;
-}
-
-function renderExtraTilesDiagram(count) {
-  const n = Number(count) || 0;
-  const sets = n === 0
-    ? '<span class="ru-bag-note">Standard tile bag — no extra heavy letters</span>'
-    : Array.from({ length: n }, (_, idx) => `
-        <span class="ru-tile-group" title="Extra set ${idx + 1}">
-          <span class="ru-scrabble-tile"><b>Q</b><i>10</i></span>
-          <span class="ru-scrabble-tile"><b>Z</b><i>10</i></span>
-          <span class="ru-scrabble-tile"><b>X</b><i>8</i></span>
-        </span>
-      `).join('<span class="ru-plus">+</span>');
-  return `
-    <div class="ru-visual ru-visual-tiles${n > 0 ? ' is-active' : ''}" aria-hidden="true">
-      <div class="ru-tile-bag-row">
-        <span class="ru-bag-pill">Bag</span>
-        <span class="ru-plus">${n > 0 ? '+' : '·'}</span>
-        <div class="ru-tile-tray">${sets}</div>
-      </div>
-      <div class="ru-visual-caption">
-        ${n === 0
-          ? 'Standard letter counts. Add +1 or +2 sets of Q, Z, and X when you want more high-point plays in the bag.'
-          : `Adds ${n} extra Q, ${n} extra Z, and ${n} extra X (${n * 3} high-value tiles) shuffled straight into the bag.`}
-      </div>
-    </div>
-  `;
-}
-
-function renderCountAloudDiagram(active) {
-  return `
-    <div class="ru-visual ru-visual-aloud${active ? ' is-active' : ''}" aria-hidden="true">
-      <div class="ru-aloud-split">
-        <div class="ru-aloud-left">
-          <div class="ru-aloud-board">
-            <span class="ru-board-sq"></span>
-            <span class="ru-board-sq is-tw">3W</span>
-            <span class="ru-board-sq"></span>
-            <span class="ru-board-sq has-tile"><span class="ru-scrabble-tile sm"><b>Q</b><i>10</i></span></span>
-            <span class="ru-board-sq has-tile is-tw"><span class="ru-mod-pip">3W</span><span class="ru-scrabble-tile sm"><b>I</b><i>1</i></span></span>
-            <span class="ru-board-sq has-tile"><span class="ru-scrabble-tile sm"><b>S</b><i>1</i></span></span>
-          </div>
-          <span class="ru-aloud-call">"12 × 3W = 36"</span>
-        </div>
-        <span class="ru-aloud-arrow">→</span>
-        <div class="ru-aloud-pad">
-          <div class="ru-pad-cols">
-            <div>
-              <span class="ru-pad-head">Dad</span>
-              <span class="ru-pad-num is-crossed">118</span>
-              <span class="ru-pad-num is-fresh">154</span>
-            </div>
-            <div>
-              <span class="ru-pad-head">You</span>
-              <span class="ru-pad-num is-crossed">126</span>
-              <span class="ru-pad-num">142</span>
-            </div>
-          </div>
-        </div>
-      </div>
-      <div class="ru-visual-caption">
-        ${active
-          ? 'Auto-scoring steps aside. Tile values and square modifiers stay readable so either player can count aloud and write the running total onto the shared paper pad.'
-          : 'By default the board totals each word automatically. Turn this on to count aloud from the tiles and write totals on the shared paper pad yourselves.'}
-      </div>
-    </div>
-  `;
-}
-
-export const GAME_RULE_SPECS = {
+const defaults = {
   pitch: {
-    defaults: {
-      points_mode: 'thirteen',
-      target_score: 52,
-      call_partner: true,
-      trump_only: true,
-      first_joker_high: true,
-      allow_call_joker: false,
-      low_to_captor: false,
-      must_bid_to_win: true,
-      auto_discard: true,
-      enable_cut_ritual: false,
-    },
-    summarize(rules, ctx = {}) {
-      const seats = ctx.seatCount || 5;
-      const modeMap = { thirteen: '13-point (54 cards)', ten: '10-point', three: '3-point' };
-      const parts = [
-        modeMap[rules.points_mode] || '13-point (54 cards)',
-        `To ${rules.target_score ?? 52}`,
-        rules.low_to_captor ? 'Low goes to trick winner' : 'Two takes itself',
-        rules.first_joker_high ? 'Equal jokers' : 'High & Low jokers',
-      ];
-      if (seats === 5 && rules.first_joker_high && rules.allow_call_joker) {
-        parts.push('Joker callable');
-      }
-      return parts.join(' · ');
-    },
-    common: [
-      {
-        key: 'points_mode',
-        label: 'Pitch tradition',
-        type: 'segmented',
-        default: 'thirteen',
-        options: [
-          ['thirteen', '13-point'],
-          ['ten', '10-point'],
-          ['three', '3-point'],
-        ],
-      },
-      {
-        key: 'target_score',
-        label: 'Play to',
-        type: 'segmented_number',
-        default: 52,
-        min: 11,
-        max: 100,
-        presets: [32, 52, 62],
-      },
-      {
-        key: 'low_to_captor',
-        label: 'Who gets the 2 of trump',
-        type: 'segmented_bool',
-        default: false,
-        options: [
-          [false, 'Two takes itself'],
-          [true, 'Trick winner'],
-        ],
-      },
-    ],
-    variations: [
-      {
-        key: 'allow_call_joker',
-        label: 'Allow calling a Joker as partner',
-        badge: '5-handed only',
-        type: 'toggle',
-        default: false,
-        when: (rules, ctx = {}) => {
-          const seats = ctx.seatCount;
-          const fiveHanded = seats === undefined || seats === null || seats === 5;
-          return fiveHanded && Boolean(rules.call_partner) && Boolean(rules.first_joker_high) && rules.points_mode !== 'three';
-        },
-        blurb: 'Off by default. Equal jokers do not name one player — turning this on turns both joker holders into free agents deciding whether to race onto a strong bidder or dodge a set.',
-        renderVisual: (val) => renderCallJokerDiagram(Boolean(val)),
-      },
-      {
-        key: 'first_joker_high',
-        label: 'Joker ranking',
-        type: 'segmented_bool',
-        default: true,
-        when: (rules) => rules.points_mode !== 'three',
-        options: [
-          [true, 'Equal (first played wins)'],
-          [false, 'High & Low'],
-        ],
-        blurb: 'In this house both jokers rank evenly between Off-Jack and Ten, and the first one played takes the second.',
-      },
-      {
-        key: 'must_bid_to_win',
-        label: 'Winning the game',
-        type: 'segmented_bool',
-        default: true,
-        options: [
-          [true, 'Must bid & make it'],
-          [false, 'First to target'],
-        ],
-        blurb: 'With "Must bid & make it", scores keep climbing honestly past 52, and only the bidder who put a bid on the line can win.',
-      },
-      {
-        key: 'enable_cut_ritual',
-        label: 'Offer the cut before each deal',
-        type: 'toggle',
-        default: false,
-        blurb: 'Pauses briefly before dealing so the player to the dealer’s right can cut the deck.',
-      },
-    ],
+    points_mode: 'thirteen', target_score: 52, call_partner: true, trump_only: true,
+    first_joker_high: true, allow_call_joker: false, low_to_captor: false,
+    must_bid_to_win: true, auto_discard: true, enable_cut_ritual: false,
   },
-
-  tiles: {
-    defaults: {
-      auto_challenge_all_words: true,
-      free_challenges: true,
-      extra_high_value_tiles: 0,
-      manual_count_aloud: false,
-    },
-    summarize(rules) {
-      const parts = [
-        rules.auto_challenge_all_words
-          ? 'Every word looked up together'
-          : (rules.free_challenges ? 'Challenge by hand · Free challenges' : 'Challenge by hand · Penalty on wrong challenge'),
-      ];
-      const extra = Number(rules.extra_high_value_tiles) || 0;
-      if (extra > 0) parts.push(`+${extra} Q, Z, X`);
-      if (rules.manual_count_aloud) parts.push('Count scores aloud');
-      return parts.join(' · ');
-    },
-    common: [
-      {
-        key: 'auto_challenge_all_words',
-        label: 'Word lookup',
-        type: 'segmented_bool',
-        default: true,
-        options: [
-          [true, 'Look up every word for both'],
-          [false, 'Only when challenged'],
-        ],
-      },
-      {
-        key: 'free_challenges',
-        label: 'Challenge rule',
-        type: 'segmented_bool',
-        default: true,
-        when: (rules) => !rules.auto_challenge_all_words,
-        options: [
-          [true, 'Free challenge (wrong word loses turn)'],
-          [false, 'Penalty on wrong challenge'],
-        ],
-      },
-    ],
-    variations: [
-      {
-        key: 'extra_high_value_tiles',
-        label: 'Extra Q, Z & X tiles in the bag',
-        badge: 'House bag',
-        type: 'segmented_number',
-        default: 0,
-        presets: [0, 1, 2],
-        presetLabels: { 0: 'Standard bag', 1: '+1 Q, Z, X', 2: '+2 Q, Z, X' },
-        blurb: 'Drop extra high-point letter tiles into the bag without changing the rest of the board.',
-        renderVisual: (val) => renderExtraTilesDiagram(val),
-      },
-      {
-        key: 'manual_count_aloud',
-        label: 'Count scores aloud on the shared pad',
-        badge: 'Board ritual',
-        previewOnly: true,
-        type: 'toggle',
-        default: false,
-        blurb: 'Keep tile values and square multipliers crisp so players count each word out loud and write the running total onto the shared crossed-out paper pad.',
-        renderVisual: (val) => renderCountAloudDiagram(Boolean(val)),
-      },
-    ],
-  },
-
-  nerts: {
-    defaults: {
-      nerts_pile_size: 13,
-      target_score: 100,
-      flip_count: 3,
-    },
-    summarize(rules) {
-      return `${rules.nerts_pile_size ?? 13}-card Nerts pile · Flip ${rules.flip_count ?? 3} · To ${rules.target_score ?? 100}`;
-    },
-    common: [
-      {
-        key: 'nerts_pile_size',
-        label: 'Nerts pile',
-        type: 'segmented_number',
-        default: 13,
-        presets: [13, 10],
-        presetLabels: { 13: '13 cards (classic)', 10: '10 cards (faster)' },
-      },
-      {
-        key: 'target_score',
-        label: 'Play to',
-        type: 'segmented_number',
-        default: 100,
-        min: 25,
-        max: 250,
-        presets: [50, 100, 150],
-      },
-    ],
-    variations: [
-      {
-        key: 'flip_count',
-        label: 'Stock flip count',
-        type: 'segmented_number',
-        default: 3,
-        presets: [3, 1],
-        presetLabels: { 3: 'Flip 3 (classic)', 1: 'Flip 1 (gentler)' },
-        blurb: 'Flipping 1 card at a time keeps mixed-age tables moving when someone is learning Nerts.',
-      },
-    ],
-  },
-
-  rolling_green: {
-    defaults: {
-      deck_count: 4,
-      hand_size: 7,
-      include_jokers: true,
-    },
-    summarize(rules) {
-      return `${rules.deck_count ?? 4} decks in the green circle · ${rules.hand_size ?? 7}-card hands`;
-    },
-    common: [
-      {
-        key: 'deck_count',
-        label: 'Decks in the green circle',
-        type: 'segmented_number',
-        default: 4,
-        presets: [4, 5, 6, 8],
-        presetLabels: { 4: '4 decks', 5: '5 decks', 6: '6 decks', 8: '8 decks' },
-      },
-      {
-        key: 'hand_size',
-        label: 'Cards per hand',
-        type: 'segmented_number',
-        default: 7,
-        min: 4,
-        max: 13,
-        presets: [5, 7, 9],
-      },
-    ],
-    variations: [
-      {
-        key: 'include_jokers',
-        label: 'Include jokers in each deck',
-        type: 'toggle',
-        default: true,
-        blurb: '54 cards per deck with jokers, or 52-card decks without them.',
-      },
-    ],
-  },
-
-  cribbage: {
-    defaults: {
-      target_score: 121,
-      scoring_mode: 'verified_auto',
-      enable_skunk_tracking: true,
-    },
-    summarize(rules) {
-      const mode = rules.scoring_mode === 'count_aloud' ? 'Count aloud (Muggins)' : 'Automatic count';
-      return `${rules.target_score ?? 121} holes · ${mode}`;
-    },
-    common: [
-      {
-        key: 'target_score',
-        label: 'Board length',
-        type: 'segmented_number',
-        default: 121,
-        presets: [121, 61],
-        presetLabels: { 121: '121 holes (full)', 61: '61 holes (short)' },
-      },
-      {
-        key: 'scoring_mode',
-        label: 'Hand counting',
-        type: 'segmented',
-        default: 'verified_auto',
-        options: [
-          ['verified_auto', 'Automatic with breakdown'],
-          ['count_aloud', 'Count aloud (Muggins)'],
-        ],
-      },
-    ],
-    variations: [
-      {
-        key: 'enable_skunk_tracking',
-        label: 'Track skunks & double skunks',
-        type: 'toggle',
-        default: true,
-        blurb: 'Marks a skunk when a player wins before the opponent passes 90 (or double skunk before 60).',
-      },
-    ],
-  },
-
-  bridge: {
-    defaults: {
-      scoring_mode: 'chicago',
-      allow_undo_agreement: false,
-    },
-    summarize(rules) {
-      const mode = rules.scoring_mode === 'rubber' ? 'Rubber Bridge' : 'Chicago (4-deal)';
-      return rules.allow_undo_agreement ? `${mode} · Table-agreed takebacks` : mode;
-    },
-    common: [
-      {
-        key: 'scoring_mode',
-        label: 'Scoring',
-        type: 'segmented',
-        default: 'chicago',
-        options: [
-          ['chicago', 'Chicago (4-deal)'],
-          ['rubber', 'Rubber Bridge'],
-        ],
-      },
-    ],
-    variations: [
-      {
-        key: 'allow_undo_agreement',
-        label: 'Allow table-agreed takebacks',
-        badge: 'Friendly table',
-        type: 'toggle',
-        default: false,
-        blurb: 'Off by default (cards played stay played). When enabled, a player can ask all four seats to agree before rewinding a misclick.',
-      },
-    ],
-  },
+  tiles: { auto_challenge_all_words: true, free_challenges: true, extra_high_value_tiles: 0, manual_count_aloud: false },
+  cribbage: { target_score: 121, scoring_mode: 'verified_auto', enable_skunk_tracking: true },
+  bridge: { scoring_mode: 'chicago', allow_undo_agreement: false },
+  rolling_green: { deck_count: 4, hand_size: 7, include_jokers: true },
+  nerts: { nerts_pile_size: 13, target_score: 100, flip_count: 3 },
 };
 
-export function resolveGameRules(kind, saved = {}) {
-  const spec = GAME_RULE_SPECS[kind];
-  if (!spec) return { ...(saved || {}) };
-  const merged = { ...spec.defaults };
-  for (const [k, v] of Object.entries(saved || {})) {
-    if (v !== undefined && v !== null) merged[k] = v;
+export function resolveGameRules(kind, saved, seatCount) {
+  const rules = { ...defaults[kind] };
+  for (const [name, value] of Object.entries(saved || {})) {
+    if (value != null) rules[name] = value;
   }
-  return merged;
+  if (kind === 'pitch') {
+    if (seatCount != null) rules.call_partner = seatCount === 5;
+    if (!rules.first_joker_high || !rules.call_partner || rules.points_mode === 'three') rules.allow_call_joker = false;
+  }
+  return rules;
 }
 
-function renderControl(field, currentVal, isHost, onChange) {
-  const wrap = document.createElement('div');
-  wrap.className = 'ru-field';
-
-  const label = document.createElement('div');
-  label.className = 'ru-field-label';
-  label.textContent = field.label;
-  if (field.badge) {
-    const badge = document.createElement('span');
-    badge.className = 'ru-context-badge';
-    badge.textContent = field.badge;
-    label.append(' ', badge);
-  }
-  wrap.append(label);
-
-  if (field.type === 'segmented' || field.type === 'segmented_bool') {
-    const seg = document.createElement('div');
-    seg.className = 'ru-segmented';
-    seg.setAttribute('role', 'radiogroup');
-    seg.setAttribute('aria-label', field.label);
-    for (const [optVal, optLabel] of field.options) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'ru-seg-btn';
-      const selected = currentVal === optVal;
-      btn.classList.toggle('is-selected', selected);
-      btn.setAttribute('aria-checked', String(selected));
-      btn.setAttribute('role', 'radio');
-      btn.disabled = !isHost;
-      btn.textContent = optLabel;
-      btn.onclick = () => onChange(field.key, optVal);
-      seg.append(btn);
-    }
-    wrap.append(seg);
-  } else if (field.type === 'segmented_number') {
-    const row = document.createElement('div');
-    row.className = 'ru-segmented-row';
-
-    const seg = document.createElement('div');
-    seg.className = 'ru-segmented';
-    seg.setAttribute('role', 'radiogroup');
-    seg.setAttribute('aria-label', field.label);
-    for (const preset of field.presets || []) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'ru-seg-btn';
-      const selected = Number(currentVal) === Number(preset);
-      btn.classList.toggle('is-selected', selected);
-      btn.setAttribute('aria-checked', String(selected));
-      btn.setAttribute('role', 'radio');
-      btn.disabled = !isHost;
-      btn.textContent = field.presetLabels?.[preset] || String(preset);
-      btn.onclick = () => onChange(field.key, Number(preset));
-      seg.append(btn);
-    }
-    row.append(seg);
-
-    if (field.min !== undefined && field.max !== undefined) {
-      const custom = document.createElement('input');
-      custom.type = 'number';
-      custom.className = 'ru-custom-num';
-      custom.min = String(field.min);
-      custom.max = String(field.max);
-      custom.value = String(currentVal ?? field.default);
-      custom.disabled = !isHost;
-      custom.setAttribute('aria-label', `${field.label} custom value`);
-      custom.onchange = () => {
-        const clamped = Math.max(field.min, Math.min(field.max, Number(custom.value) || field.default));
-        onChange(field.key, clamped);
-      };
-      row.append(custom);
-    }
-    wrap.append(row);
-  } else if (field.type === 'toggle') {
-    const row = document.createElement('label');
-    row.className = 'ru-toggle-row';
-    const input = document.createElement('input');
-    input.type = 'checkbox';
-    input.checked = Boolean(currentVal);
-    input.disabled = !isHost;
-    input.onchange = () => onChange(field.key, input.checked);
-    const pill = document.createElement('span');
-    pill.className = 'ru-switch';
-    const stateTxt = document.createElement('span');
-    stateTxt.className = 'ru-toggle-state';
-    stateTxt.textContent = input.checked ? 'On' : 'Off (default)';
-    row.append(input, pill, stateTxt);
-    wrap.append(row);
-  }
-
-  if (field.blurb) {
-    const p = document.createElement('p');
-    p.className = 'ru-blurb';
-    p.textContent = field.blurb;
-    wrap.append(p);
-  }
-
-  if (typeof field.renderVisual === 'function') {
-    const holder = document.createElement('div');
-    holder.innerHTML = field.renderVisual(currentVal);
-    wrap.append(holder.firstElementChild);
-  }
-
-  return wrap;
+function pitchName(r) {
+  return ({ ten: '10-point', three: r.award_game_point ? '4-point' : '3-point' })[r.points_mode] || '13-point';
 }
 
-export function createProgressiveRulesController({
-  summaryEl,
-  toggleBtn,
-  drawerEl,
-  fieldsEl,
-  saveBtn,
-  startBtn,
-  includePreview = false,
-  onSave,
-  onStart,
-  onChange,
-}) {
-  let activeKind = 'pitch';
-  let activeName = 'Pitch';
-  let isHost = true;
-  let seatCount = 5;
-  let draftRules = resolveGameRules('pitch', {});
-  let drawerOpen = false;
-  let variationsOpen = false;
-  let dirty = false;
-
-  function applyRuleChange(key, value) {
-    draftRules = { ...draftRules, [key]: value };
-    // Keep contextual constraints clean: if equal jokers turns off, clear allow_call_joker.
-    if (activeKind === 'pitch' && key === 'first_joker_high' && !value) {
-      draftRules.allow_call_joker = false;
+export function summarizeRules(kind, saved, seats) {
+  const r = resolveGameRules(kind, saved);
+  const join = (...parts) => parts.filter(Boolean).join(' · ');
+  switch (kind) {
+    case 'pitch':
+      return join(pitchName(r) + ' to ' + r.target_score,
+        r.low_to_captor ? 'Trick winner takes low' : 'Two takes itself',
+        r.points_mode !== 'three' && (r.first_joker_high ? 'Equal jokers' : 'High & low jokers'),
+        seats === 5 && r.allow_call_joker && 'Can call a joker',
+        !r.must_bid_to_win && 'First to target wins', r.enable_cut_ritual && 'Cut before dealing');
+    case 'tiles': {
+      const extra = ['q','z','x'].map(l => [l, r.extra_high_value_tiles + (r['extra_' + l] || 0)]);
+      return join(r.auto_challenge_all_words ? 'Check every word' : (r.free_challenges ? 'Free challenges' : 'Miss a challenge, lose a turn'),
+        extra.filter(([,n]) => n).map(([l,n]) => '+' + n + ' ' + l.toUpperCase()).join(', '),
+        r.manual_count_aloud ? 'Count aloud' : 'Automatic scoring');
     }
-    dirty = true;
-    render();
-    onChange?.(activeKind, { ...draftRules });
+    case 'cribbage':
+      return join(r.target_score + ' holes', r.scoring_mode === 'count_aloud' ? 'Count aloud with Muggins' : 'Automatic count',
+        r.enable_skunk_tracking && 'Skunks');
+    case 'bridge':
+      return join(r.scoring_mode === 'rubber' ? 'Rubber' : 'Chicago',
+        r.deals_per_match && r.deals_per_match + ' deals', r.allow_undo_agreement ? 'Table-agreed takebacks' : 'No takebacks');
+    case 'rolling_green':
+      return join(r.deck_count + ' decks ' + (r.include_jokers ? 'with jokers' : 'without jokers'), r.hand_size + ' cards each');
+    case 'nerts':
+      return join(r.nerts_pile_size + '-card pile', 'Flip ' + r.flip_count, 'Play to ' + r.target_score);
+    default: return '';
   }
+}
 
-  function render() {
-    const spec = GAME_RULE_SPECS[activeKind];
-    if (!spec) return;
+function vignette(label, height, art) {
+  const figure = element('div', 'vignette');
+  figure.setAttribute('role', 'img');
+  figure.setAttribute('aria-label', label);
+  figure.innerHTML = `<svg viewBox="0 0 340 ${height}" aria-hidden="true" fill="none" stroke-linejoin="round" stroke-linecap="round">${art}</svg>`;
+  return figure;
+}
 
-    if (summaryEl) {
-      summaryEl.textContent = spec.summarize(draftRules, { seatCount });
-    }
-    if (toggleBtn) {
-      toggleBtn.setAttribute('aria-expanded', String(drawerOpen));
-      toggleBtn.innerHTML = `${isHost ? 'House rules' : 'View rules'} <span class="ru-caret" aria-hidden="true">${drawerOpen ? '▾' : '▸'}</span>`;
-    }
-    if (drawerEl) {
-      drawerEl.classList.toggle('hidden', !drawerOpen);
-    }
-    if (saveBtn) {
-      saveBtn.classList.toggle('hidden', !isHost || !drawerOpen);
-      saveBtn.textContent = dirty ? 'Save house rules' : 'Saved with house';
-      saveBtn.disabled = !dirty;
-    }
-    if (startBtn) {
-      startBtn.disabled = !isHost;
-      const verb = activeKind === 'tiles' ? 'Start' : 'Deal';
-      startBtn.textContent = isHost ? `${verb} ${activeName}` : `Waiting for host to start`;
-    }
+function jokers() {
+  const card = `
+    <rect x="-29" y="-41" width="58" height="82" rx="5" fill="#fffaf0" stroke="#e0d8c5"/>
+    <g fill="#813558"><path d="M-22-36l3 5-3 5-3-5zM22 36l3-5-3-5-3 5z"/></g>
+    <g stroke="#472644" stroke-width="1.1">
+      <path fill="#496584" d="M-8 13l-10 10 9-1 4 6 5-6 6 6 4-6 8 1-10-10z"/>
+      <path fill="#f1d7b0" d="M-12-4q-2 17 12 22Q12 14 12-4z"/>
+      <path fill="#b8495b" d="M-12-2q-1-14-10-7 3-14 14-8 2-11 10-12 4 3 6 14 12-7 14 6-8-5-10 7z"/>
+      <path fill="#486782" d="M-7-5q-1-20 9-24l3 24z"/>
+      <path fill="#ffedc2" d="M-13 1q11-6 26 0v-5q-10-6-26 0z"/>
+      <path d="M-6 4q2-2 4 0m4 0q2-2 4 0m-10 5q3 5 9 0"/>
+      <g fill="#e7c593"><circle cx="2" cy="-30" r="2"/><circle cx="-22" cy="-8" r="2"/><circle cx="22" cy="-8" r="2"/></g>
+    </g>`;
+  const back = `<rect x="-20" y="-27" width="40" height="54" rx="3" fill="#8d3746" stroke="#fff6e7" stroke-width="2"/>
+    <path d="M-12 0 0-18 12 0 0 18zM-6 0 0-9 6 0 0 9z" stroke="#e6aaaa"/>`;
+  return vignette('May and Jo each have an equal joker. Pat calls a joker on a bid of eight.', 176, `
+    <ellipse cx="170" cy="81" rx="138" ry="65" fill="#1b5b46" stroke="#386953"/>
+    <g class="raised-art">
+      <g transform="translate(132 33) rotate(-9) scale(.72)">${back}</g>
+      <g transform="translate(208 33) rotate(9) scale(.72)">${back}</g>
+      <g transform="translate(51 83) rotate(-13)">${card}</g>
+      <g transform="translate(289 83) rotate(13)">${card}</g>
+      <g transform="translate(170 139) rotate(-5) scale(.74)">${back}</g>
+    </g>
+    <g text-anchor="middle" font-size="14" font-weight="600">
+      <text x="170" y="77" fill="#fff7e8">Pat bids 8</text>
+      <text x="170" y="101" font-family="Georgia,serif" font-style="italic" font-size="19" fill="#fff7e8">“I call a joker.”</text>
+      <text x="47" y="151" fill="currentColor">May</text><text x="293" y="151" fill="currentColor">Jo</text>
+    </g>`);
+}
 
-    if (!fieldsEl || !drawerOpen) return;
-    fieldsEl.replaceChildren();
+function tile(ch, points, x, y, angle = 0) {
+  return `<g transform="translate(${x} ${y}) rotate(${angle})">
+    <rect x="-21" y="-19" rx="5" width="42" height="42" fill="#9e6336"/>
+    <rect x="-21" y="-22" rx="5" width="42" height="42" fill="#f3d29d" stroke="#c58c54"/>
+    <path fill="none" d="M-19 8v-24q0-4 4-4h30" stroke="#fff2cd" stroke-width="1.6"/>
+    <text x="-14" y="6" fill="#342417" font-size="27" font-weight="600">${ch}</text>
+    <text x="18" y="16" text-anchor="end" fill="#342417" font-size="13" font-weight="650">${points}</text>
+  </g>`;
+}
 
-    // Tier 2: Common house choices
-    const tier2 = document.createElement('div');
-    tier2.className = 'ru-tier-common';
-    for (const field of spec.common || []) {
-      if (field.previewOnly && !includePreview) continue;
-      if (field.when && !field.when(draftRules, { seatCount })) continue;
-      const val = draftRules[field.key] ?? field.default;
-      tier2.append(renderControl(field, val, isHost, applyRuleChange));
-    }
-    fieldsEl.append(tier2);
+function bag(count) {
+  return vignette(count ? count + ' extra sets of Q, Z and X joining the bag' : 'Q, Z and X resting outside the bag', 135, `
+    <g class="raised-art">
+      <path d="M228 53c-11-10-17-28-9-30q17 5 32 1t34 1q17-3 24 2l-15 28q53 74-31 71-88 7-35-73Z" fill="#35836e" stroke="#195442" stroke-width="1.4"/>
+      <path d="M233 57q-24 55 9 66-44-7-9-66m49-1q3 47-13 68 59 1 13-68" fill="#1e6553"/>
+      <path d="M220 25q39-15 87 2-45 13-87-2" fill="#103d32"/>
+      <path d="M230 49q29 10 65 1m-61 5q30 9 61 0q26 0 25 24m-30-25q16 1 18 33" stroke="#e0c596" stroke-width="3"/>
+      ${count > 1 ? `
+        <g transform="translate(15 4) scale(.94)">
+          ${tile('Q',10,40,50,-8)}${tile('Z',10,96,39,4)}${tile('X',8,151,30,11)}
+          ${tile('Q',10,58,108,6)}${tile('Z',10,114,96,-6)}${tile('X',8,169,86,10)}
+        </g>` : count ? `
+        ${tile('Q',10,82,72,-12)}${tile('Z',10,140,52,6)}${tile('X',8,202,36,14)}` : `
+        ${tile('Q',10,46,86,-6)}${tile('Z',10,100,84,5)}${tile('X',8,154,86,-4)}`}
+    </g>`);
+}
 
-    // Tier 3: Contextual / subtle-but-well-explained variations (only those applicable right now)
-    const visibleVariations = (spec.variations || []).filter(
-      (v) => (!v.previewOnly || includePreview) && (!v.when || v.when(draftRules, { seatCount })),
-    );
-    if (visibleVariations.length > 0) {
-      const activeVarCount = visibleVariations.filter((v) => draftRules[v.key] !== v.default).length;
-      const tier3 = document.createElement('div');
-      tier3.className = 'ru-tier-variations';
+function tally() {
+  return vignette('Z, I and P on a triple word score beside a shared paper sheet where 76 is crossed out and 118 is written beneath it.', 132, `
+    <g class="raised-art">
+      <rect x="53" y="15" width="48" height="70" rx="4" fill="#973944"/>
+      <text x="77" y="32" text-anchor="middle" fill="white" font-size="14" font-weight="700">3W</text>
+      ${tile('Z',10,29,60)}${tile('I',1,77,60)}${tile('P',3,125,60)}
+      <g transform="translate(190 9) rotate(3 68 53)">
+        <path d="M0 0h136v118H0z" fill="#fffcf5" stroke="#d6d0bf"/>
+        <path d="M67 9q-2 41 0 97" stroke="#626961"/>
+        <g font-family="Georgia,serif" font-style="italic" font-size="19" fill="#283d54" text-anchor="middle">
+          <text x="33" y="28">You</text><text x="102" y="28">Jo</text>
+          <text x="33" y="59">76</text><text x="102" y="59">89</text>
+          <text x="33" y="94" font-size="24">118</text>
+        </g>
+        <path d="M15 63l37-21" stroke="#283d54" stroke-width="1.8"/>
+      </g>
+    </g>`);
+}
 
-      const varToggle = document.createElement('button');
-      varToggle.type = 'button';
-      varToggle.className = 'ru-var-toggle';
-      varToggle.setAttribute('aria-expanded', String(variationsOpen));
-      const countBadge = activeVarCount > 0 ? `<span class="ru-var-count">${activeVarCount} custom</span>` : '';
-      varToggle.innerHTML = `
-        <span>House variations ${countBadge}</span>
-        <span class="ru-caret" aria-hidden="true">${variationsOpen ? '▾' : '▸'}</span>
-      `;
-      varToggle.onclick = () => {
-        variationsOpen = !variationsOpen;
-        render();
-      };
-      tier3.append(varToggle);
-
-      if (variationsOpen) {
-        const list = document.createElement('div');
-        list.className = 'ru-var-list';
-        const visualCount = visibleVariations.filter((v) => typeof v.renderVisual === 'function').length;
-        for (const v of visibleVariations) {
-          const val = draftRules[v.key] ?? v.default;
-          const card = document.createElement('div');
-          const hasVisual = typeof v.renderVisual === 'function';
-          card.className = 'ru-var-card' + (hasVisual && visualCount === 1 && visibleVariations.length > 2 ? ' is-featured' : '');
-          card.append(renderControl(v, val, isHost, applyRuleChange));
-          list.append(card);
-        }
-        tier3.append(list);
-      }
-
-      fieldsEl.append(tier3);
-    }
+function stepper(key, title, value, min, max, change) {
+  const row = element('div', 'sheet-row');
+  const control = element('div', 'stepper');
+  const input = element('input');
+  input.type = 'number';
+  input.inputMode = 'numeric';
+  input.min = min;
+  input.max = max;
+  input.value = value;
+  input.required = true;
+  input.name = key;
+  input.setAttribute('aria-label', title);
+  const minus = element('button', '', '−');
+  const plus = element('button', '', '+');
+  function update() {
+    minus.disabled = input.valueAsNumber <= min;
+    plus.disabled = input.valueAsNumber >= max;
+    if (input.validity.valid) change(key, input.valueAsNumber);
   }
+  minus.setAttribute('aria-label', 'Decrease ' + title.toLowerCase());
+  plus.setAttribute('aria-label', 'Increase ' + title.toLowerCase());
+  minus.onclick = () => { input.stepDown(); update(); };
+  plus.onclick = () => { input.stepUp(); update(); };
+  input.oninput = update;
+  minus.disabled = value <= min;
+  plus.disabled = value >= max;
+  control.append(minus, input, plus);
+  row.append(element('span', '', title), control);
+  return row;
+}
 
-  if (toggleBtn) {
-    toggleBtn.onclick = () => {
-      drawerOpen = !drawerOpen;
-      render();
-    };
-  }
-  if (saveBtn) {
-    saveBtn.onclick = async () => {
-      if (!onSave) return;
-      await onSave(activeKind, { ...draftRules });
-      dirty = false;
-      render();
-    };
-  }
-  if (startBtn) {
-    startBtn.onclick = async () => {
-      if (!onStart) return;
-      await onStart(activeKind, { ...draftRules });
-    };
-  }
+export function openRules({ kind, name, rules, seatCount, solo = false, readOnly = false, saveLabel, onSave }) {
+  const { dialog, head, heading, done, body } = sheet('rules-dialog', 'House Rules');
+  const sub = element('small', 'muted');
+  heading.append(sub);
+  const cancel = element('button', 'plain', 'Cancel');
+  cancel.onclick = () => dialog.close();
+  const actions = element('div', 'sheet-actions');
+  actions.append(cancel, done);
+  head.append(actions);
+  const error = element('p', 'status-note');
+  error.setAttribute('role', 'alert');
+  const original = resolveGameRules(kind, rules);
+  if (kind === 'pitch' && !readOnly && !solo) original.call_partner = true;
+  let r = { ...original };
+  let seats = seatCount;
+  const common = element('div');
+  const more = element('details', 'variations');
+  const summary = element('summary', '', 'House variations');
+  const variations = element('div');
+  more.append(summary, variations);
+  body.append(common, more, error);
+  body.addEventListener('input', refresh);
+  const opened = JSON.stringify(original);
 
-  return {
-    setGame({ kind, name, savedRules, isHost: hostFlag, seatCount: seats, keepOpen = false }) {
-      const changedGame = kind !== activeKind;
-      activeKind = kind;
-      activeName = name || kind;
-      isHost = Boolean(hostFlag);
-      seatCount = seats || 5;
-      draftRules = resolveGameRules(kind, savedRules);
-      dirty = false;
-      if (changedGame && !keepOpen) {
-        drawerOpen = false;
-        variationsOpen = false;
-      }
-      render();
-    },
-    setOpen(open, varOpen = false) {
-      drawerOpen = Boolean(open);
-      variationsOpen = Boolean(varOpen);
-      render();
-    },
-    getRules() {
-      return { ...draftRules };
-    },
+  function refresh() {
+    sub.textContent = [kind === 'pitch' ? pitchName(r) + ' ' + name : name,
+      seats > 1 ? seats + ' players' : null].filter(Boolean).join(' · ');
+    const dirty = !readOnly && (opened !== JSON.stringify(r) || (solo && seats !== seatCount) || body.querySelector('input:invalid'));
+    cancel.hidden = !dirty;
+    done.className = dirty ? 'btn primary' : 'plain';
+    done.textContent = !dirty ? 'Done' : saveLabel || (solo ? (kind === 'tiles' ? 'Start again' : 'Deal again') : 'Save');
+  }
+  done.onclick = async () => {
+    const invalid = body.querySelector('input:invalid');
+    if (invalid) return invalid.reportValidity();
+    if (cancel.hidden) return dialog.close();
+    done.disabled = true;
+    error.textContent = '';
+    try {
+      const accepted = await onSave({ ...r }, seats);
+      if (accepted !== false) dialog.close();
+    } catch (err) {
+      error.textContent = err.message;
+      error.scrollIntoView({ block: 'nearest' });
+    } finally { done.disabled = false; }
   };
+
+  function change(key, value) {
+    if (key === 'seats') {
+      seats = value;
+      r.call_partner = seats === 5;
+    } else {
+      r[key] = value;
+    }
+    if (kind === 'pitch' && (!r.first_joker_high || !r.call_partner)) r.allow_call_joker = false;
+    if (['seats', 'first_joker_high', 'allow_call_joker', 'auto_challenge_all_words', 'scoring_mode', 'must_bid_to_win', 'extra_high_value_tiles', 'manual_count_aloud'].includes(key)) {
+      const pos = body.scrollTop;
+      draw();
+      (body.querySelector(`[name="${key}"][value="${value}"]`) || body.querySelector(`[name="${key}"]`))?.focus({ preventScroll: true });
+      body.scrollTop = pos;
+    }
+    refresh();
+  }
+  function field(parent, key, label, options, detail, illustration) {
+    const current = key === 'seats' ? seats : r[key];
+    const group = element('div', 'rule');
+    if (readOnly) {
+      const row = element('div', 'sheet-row');
+      const description = options?.find?.(([v]) => v === current)?.[1] ?? (typeof current === 'boolean' ? (current ? 'Yes' : 'No') : current);
+      row.append(element('span', '', label), element('strong', '', description));
+      group.append(row);
+    } else if (Array.isArray(options)) group.append(choice(key, label, options, current, change));
+    else if (options) group.append(stepper(key, label, current, options.min, options.max, change));
+    else group.append(toggle(key, label, current, change));
+    if (illustration) group.append(illustration);
+    if (detail) group.append(element('p', 'rule-note', detail));
+    parent.append(group);
+  }
+
+  function draw() {
+    common.replaceChildren();
+    variations.replaceChildren();
+    const everyday = (...args) => field(common, ...args);
+    const variation = (...args) => field(variations, ...args);
+    switch (kind) {
+      case 'pitch':
+        if (solo && !readOnly) everyday('seats', 'Players', [[4, '4-handed'], [5, '5-handed']]);
+        everyday('target_score', 'Play to', { min: 1, max: 999 });
+        everyday('low_to_captor', 'Who keeps the two?', [[false, 'Two takes itself'], [true, 'Trick winner']]);
+        if (r.points_mode !== 'three') variation('first_joker_high', 'Jokers', [[true, 'Equal'], [false, 'High & low']],
+          r.first_joker_high ? 'Both rank between the off-jack and ten. In the same trick, the first joker beats the second.' : null);
+        if (seats === 5 && r.call_partner && r.first_joker_high && r.points_mode !== 'three') {
+          variation('allow_call_joker', 'Allow calling a joker as partner', null,
+            r.allow_call_joker
+              ? 'The first to play a joker joins Pat. May and Jo might race to join a strong bid, or both hold back to avoid getting set.'
+              : 'Off by default — two equal jokers do not name one partner.',
+            r.allow_call_joker ? jokers() : null);
+        }
+        variation('must_bid_to_win', 'Winning', [[true, 'Bid & make it'], [false, 'First to target']],
+          r.must_bid_to_win ? 'Scores keep climbing past the target until someone wins on their own bid.' : null);
+        variation('enable_cut_ritual', 'Offer the cut before dealing');
+        break;
+      case 'tiles':
+        everyday('auto_challenge_all_words', 'Look up words', [[true, 'Every play'], [false, 'On challenge']]);
+        if (!r.auto_challenge_all_words) everyday('free_challenges', 'Failed challenge', [[true, 'No penalty'], [false, 'Lose a turn']]);
+        variation('extra_high_value_tiles', 'Extra Q, Z & X tiles in the bag',
+          [[0, 'None'], [1, '1 of each'], [2, '2 of each'], ...(r.extra_high_value_tiles > 2 ? [[r.extra_high_value_tiles, r.extra_high_value_tiles + ' of each']] : [])],
+          r.extra_high_value_tiles > 0 ? null : 'Standard 100-tile bag (one Q, one Z and one X).',
+          r.extra_high_value_tiles > 0 ? bag(r.extra_high_value_tiles) : null);
+        variation('manual_count_aloud', 'Score sheet', [[false, 'Automatic'], [true, 'Write by hand']],
+          r.manual_count_aloud
+            ? 'Count the tiles out loud and write or correct any running total on the shared sheet. Leftover tiles are tallied at the end.'
+            : 'The table totals each play and writes the running score on the sheet.',
+          r.manual_count_aloud ? tally() : null);
+        break;
+      case 'cribbage':
+        everyday('target_score', 'Board', [[121, '121 holes'], [61, '61 holes']]);
+        everyday('scoring_mode', 'Show', [['verified_auto', 'Automatic'], ['count_aloud', 'Count aloud']],
+          r.scoring_mode === 'count_aloud' ? 'Muggins applies. Miss two points in your count and an opponent can claim those two.' : null);
+        variation('enable_skunk_tracking', 'Track skunks and double skunks');
+        break;
+      case 'bridge':
+        everyday('scoring_mode', 'Scoring', [['chicago', 'Chicago'], ['rubber', 'Rubber']]);
+        if (!solo) variation('allow_undo_agreement', 'Table-agreed takebacks', null,
+          'All four players must agree to take back the last bid or card.');
+        break;
+      case 'rolling_green':
+        everyday('deck_count', 'Decks in the circle', { min: 4, max: 8 });
+        everyday('hand_size', 'Cards per hand', { min: 1, max: 13 });
+        variation('include_jokers', 'Include jokers in each deck');
+        break;
+      case 'nerts':
+        everyday('target_score', 'Play to', { min: 1, max: 999 });
+        everyday('nerts_pile_size', 'Nerts pile', { min: 1, max: 47 });
+        variation('flip_count', 'Turn over', { min: 1, max: 3 });
+        break;
+    }
+    more.hidden = !variations.childElementCount;
+    refresh();
+  }
+  dialog.updateSeatCount = count => {
+    if (count === seats || solo) return;
+    seats = count;
+    draw();
+  };
+  draw();
+  dialog.showModal();
+  return dialog;
+}
+
+// The same footprint holds a glimpse of each game's pieces on the shelf.
+export function gamePiece(kind) {
+  const piece = element('span', 'game-piece');
+  piece.setAttribute('aria-hidden', 'true');
+  const cards = {
+    pitch: ['3♥', 'J♦', 'A♥'], nerts: ['A♣', '2♣', '3♣'], bridge: ['A♠', 'K♥', 'Q♣', 'J♦'],
+  };
+  let art = '';
+  if (kind === 'tiles') {
+    art = '<g transform="translate(1 3) scale(.48)">' + tile('C',3,30,57,-8) + tile('A',1,76,56) + tile('T',1,122,56,8) + '</g>';
+  } else if (kind === 'cribbage') {
+    art = '<g transform="translate(4 21) rotate(-8 34 12)"><rect y="3" width="68" height="26" rx="4" fill="#8b4427"/><rect width="68" height="26" rx="4" fill="#eab67e"/>';
+    for (let i = 0; i < 10; i++) for (const y of [7, 18]) {
+      art += `<circle cx="${6 + 6*i + (i >= 5 ? 3 : 0)}" cy="${y}" r="1.7" fill="#7d4829"/>`;
+    }
+    art += '<path d="M24 7l-2-16m-4 16L16-9" stroke="#1d4d74" stroke-width="4"/><path d="M45 18 43 2m8 16L49 2" stroke="#ae313b" stroke-width="4"/></g>';
+  } else if (kind === 'rolling_green') {
+    for (let i = 0; i < 10; i++) {
+      art += `<rect transform="rotate(${36*i} 38 30)" x="36" y="4" width="15" height="21" rx="2" stroke="#fff8e9" fill="${i%2 ? '#98364a' : '#335d80'}"/>`;
+    }
+  } else {
+    const fan = cards[kind] || [];
+    fan.forEach(([rank, suit], i) => {
+      const p = i - (fan.length - 1) / 2;
+      art += `<g transform="translate(${38+p*12} ${28+Math.abs(p)*3}) rotate(${13*p})">
+        <rect x="-14" y="-20" width="28" height="40" rx="3" fill="#fffaf1" stroke="#c6bcac"/>
+        <g font-size="11" font-weight="700" fill="${'♥♦'.includes(suit) ? '#b2253c' : '#162723'}"><text x="-12" y="-9">${rank}</text><text x="-12" y="1">${suit}</text>
+        <text x="-3" y="15" font-size="15">${suit}</text></g></g>`;
+    });
+  }
+  piece.innerHTML = `<svg viewBox="0 0 76 60" stroke-linecap="round" class="raised-art">${art}</svg>`;
+  return piece;
 }

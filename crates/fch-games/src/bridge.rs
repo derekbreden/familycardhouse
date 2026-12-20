@@ -44,7 +44,7 @@ impl Default for BridgeRules {
     fn default() -> Self {
         Self {
             scoring_mode: BridgeScoringMode::Chicago,
-            allow_undo_agreement: true,
+            allow_undo_agreement: false,
             deals_per_match: None,
             seed: None,
         }
@@ -1331,15 +1331,7 @@ impl GameEngine for BridgeEngine {
                 let mut approvals = prop.approvals.clone();
                 approvals.push(seat.clone());
 
-                let has_ns = approvals
-                    .iter()
-                    .any(|s| self.seat_index(s).is_some_and(|i| i % 2 == 0));
-                let has_ew = approvals
-                    .iter()
-                    .any(|s| self.seat_index(s).is_some_and(|i| i % 2 == 1));
-                let majority = approvals.len() >= 3;
-
-                if majority || (has_ns && has_ew) {
+                if approvals.len() == self.seats.len() {
                     let cp = self
                         .undo_stack
                         .pop()
@@ -2323,6 +2315,8 @@ mod tests {
     fn passed_out_hand_and_claim_agreement_and_undo() {
         // 1. Passed-out hand!
         let mut rules = BridgeRules::default();
+        assert!(!rules.allow_undo_agreement);
+        rules.allow_undo_agreement = true;
         rules.seed = Some(55);
         let mut engine = BridgeEngine::new(seats(), rules).unwrap();
         for s in ["north", "east", "south", "west"] {
@@ -2380,6 +2374,13 @@ mod tests {
                 json!({"action": "propose_undo", "reason": "wrong lead"}),
             )
             .unwrap();
+        for voter in ["north", "west"] {
+            let wait = engine
+                .apply_action(voter.into(), Some(engine.version()), json!({"action": "approve_undo"}))
+                .unwrap();
+            assert_eq!(wait.event, "undo_approved_waiting");
+            assert!(engine.dummy_exposed);
+        }
         let u = engine
             .apply_action("east".into(), Some(engine.version()), json!({"action": "approve_undo"}))
             .unwrap();

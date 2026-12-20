@@ -3,10 +3,37 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { engine, games } from './engine.mjs';
 import { soloTable } from './session.mjs';
+import { tableSetup } from './setup.mjs';
 import { choose } from './opponents.mjs';
+import { cardName } from '../games/common.js';
+import { resolveGameRules, summarizeRules } from '../rules-ui.js';
 
 const wasm = await readFile(new URL('../../site/solo/solo.wasm', import.meta.url));
 const home = await readFile(new URL('../../site/index.html', import.meta.url), 'utf8');
+
+test('the Pitch readout and the play button respect equal and ranked jokers', () => {
+  const saved = { allow_call_joker: true, target_score: 62 };
+  const four = resolveGameRules('pitch', saved, 4);
+  const five = resolveGameRules('pitch', saved, 5);
+  assert.doesNotMatch(summarizeRules('pitch', four, 4), /call a joker/);
+  assert.match(summarizeRules('pitch', five, 5), /13-point to 62 .*Equal jokers · Can call a joker/);
+  const ranked = resolveGameRules('pitch', { ...saved, first_joker_high: false }, 5);
+  assert.equal(ranked.allow_call_joker, false);
+  for (const tier of ['high', 'low']) {
+    const card = { kind: 'joker', joker: tier };
+    assert.equal(cardName(card, five.first_joker_high), 'Joker');
+    assert.equal(cardName(card, ranked.first_joker_high).toLowerCase(), tier + ' joker');
+  }
+});
+
+test('the readout follows the rules of the current deal, including dependent choices', () => {
+  assert.doesNotMatch(summarizeRules('cribbage'), /Muggins/);
+  assert.match(summarizeRules('cribbage', { scoring_mode: 'count_aloud' }), /Muggins/);
+  assert.match(summarizeRules('bridge'), /No takebacks/);
+  assert.match(summarizeRules('bridge', { allow_undo_agreement: true }), /Table-agreed takebacks/);
+  const tiles = { extra_high_value_tiles: 1, extra_z: 1, manual_count_aloud: true };
+  assert.match(summarizeRules('tiles', tiles), /\+1 Q, \+2 Z, \+1 X · Count aloud/);
+});
 
 test('the home page offers every playable table', () => {
   assert.match(home, /href="#solo"[^>]*>[\s\S]*?Play solo/);
@@ -14,7 +41,7 @@ test('the home page offers every playable table', () => {
   assert.deepEqual(links.sort(), Object.keys(games).sort());
 });
 
-function finishHand(table, words) {
+function finishHand(table, words, ask) {
   for (let i = 0; i < 300; i++) {
     const v = table.view;
     if (v.finished || v.phase === 'hand_summary') {
@@ -26,13 +53,77 @@ function finishHand(table, words) {
       assert.ok(table.step(), v.summary);
     } else {
       assert.ok(v.active_seats.includes('You'), v.summary);
-      const action = choose(v, words);
+      const action = choose(v, words, ask);
       assert.ok(action, v.summary);
       table.play(action);
     }
   }
   assert.fail(table.view.summary);
 }
+
+test('the Pitch shelf and the table use the same seats and joker choices', async () => {
+  const ask = await engine(wasm);
+  const rules = { target_score: 62, allow_call_joker: true, seed: 42 };
+  for (const seatCount of [5, 4]) {
+    const setup = tableSetup('pitch', { seatCount, rules });
+    assert.ok(!('seed' in setup.rules));
+    const game = soloTable('pitch', ask, setup);
+    assert.equal(game.seats.length, seatCount);
+    assert.equal(game.view.state.rules.target_score, 62);
+    assert.equal(game.view.state.rules.call_partner, seatCount === 5);
+    assert.equal(game.view.state.rules.allow_call_joker, seatCount === 5);
+    finishHand(game);
+  }
+});
+
+test('a short Cribbage game with Muggins lets each side count and check the show', async () => {
+  const ask = await engine(wasm);
+  const rules = { target_score: 61, scoring_mode: 'count_aloud' };
+  const game = soloTable('cribbage', ask, tableSetup('cribbage', { rules }));
+  assert.equal(game.view.state.rules.target_score, 61);
+  finishHand(game, null, ask);
+  assert.equal(game.view.state.scored_shows.length, 3);
+  for (const show of game.view.state.scored_shows) {
+    assert.equal(show.awarded_points, show.claimed_points);
+    assert.equal(show.muggins_points, 0);
+  }
+});
+
+test('Tiles adds six letters and lets players check words and write a running score', async () => {
+  const ask = await engine(wasm);
+  const rules = { extra_high_value_tiles: 2, manual_count_aloud: true, auto_challenge_all_words: false };
+  const game = soloTable('tiles', ask, tableSetup('tiles', { rules }));
+  assert.equal(game.view.state.bag_count, 92);
+  const placements = game.view.state.my_rack.slice(0, 2).map((tile, i) => ({
+    tile_id: tile.id, row: 7, col: 7 + i, assigned_letter: tile.letter ? undefined : 'A',
+  }));
+  game.play({ action: 'play_tiles', placements });
+  assert.ok(game.view.legal_actions.can_record_score);
+  const words = game.view.state.pending_challenge.words.map(entry => entry.word);
+  const accepted = ask({ check_words: words });
+  const { move_number, seat } = game.view.state.score_history[0];
+  game.play({ action: 'record_score', move_number, total: 42 });
+  assert.equal(game.view.scores[seat], 42);
+  assert.ok(game.step());
+  assert.equal(game.view.state.pending_challenge, null);
+  assert.equal(game.view.scores[seat], accepted ? 42 : 0);
+});
+
+test('practice scoring and deck choices reach the three remaining engines', async () => {
+  const ask = await engine(wasm);
+  const nerts = soloTable('nerts', ask, { rules: { flip_count: 1, nerts_pile_size: 10 } });
+  nerts.play({ action: 'flip_stock' });
+  assert.equal(nerts.view.state.players[0].waste_count, 1);
+  const green = soloTable('rolling_green', ask, { rules: { deck_count: 5, hand_size: 6 } });
+  green.play({ action: 'quick_wash' });
+  green.play({ action: 'start_deal' });
+  assert.equal(green.view.state.your_hand.length, 6);
+  const bridge = soloTable('bridge', ask, { rules: { scoring_mode: 'rubber', allow_undo_agreement: true } });
+  assert.equal(bridge.view.state.rules.scoring_mode, 'rubber');
+  assert.equal(bridge.view.state.rules.allow_undo_agreement, false);
+  const house = ask({ kind: 'bridge', seats: games.bridge.seats, rules: { allow_undo_agreement: true } });
+  assert.equal(house.state.rules.allow_undo_agreement, true);
+});
 
 for (const kind of ['pitch', 'bridge', 'cribbage', 'tiles']) {
   test(kind + ' waits for you, reaches scoring and only deals again on request', async () => {

@@ -183,11 +183,6 @@ impl AppServerState {
         }
 
         let spawn_result = cmd.spawn();
-        let initial_port = if configured_port > 0 {
-            Some(configured_port)
-        } else {
-            None
-        };
 
         let (child, startup_error) = match spawn_result {
             Ok(child) => (Some(child), None),
@@ -206,7 +201,7 @@ impl AppServerState {
 
         let state = Self {
             inner: Arc::new(Mutex::new(InnerServerState {
-                port: initial_port,
+                port: None,
                 house_path,
                 relay_url,
                 desktop_token,
@@ -264,6 +259,18 @@ impl AppServerState {
             if let Some(bound_port) = port {
                 if probe_loopback_health(bound_port) {
                     if let Ok(mut guard) = self.inner.lock() {
+                        // The sidecar is a remote origin to Tauri. Grant its exact
+                        // bound port access before the launcher redirects there.
+                        let controls = tauri::ipc::CapabilityBuilder::new("running-house")
+                            .window("main")
+                            .local(false)
+                            .remote(format!("http://{LOOPBACK_HOST}:{bound_port}"))
+                            .permission("house-controls");
+                        if let Err(err) = app.add_capability(controls) {
+                            guard.startup_error = Some(format!("Could not open house controls: {err}"));
+                            let _ = app.emit("fch://house-error", guard.startup_error.clone());
+                            return;
+                        }
                         guard.ready = true;
                         let snap = guard.snapshot();
                         let _ = app.emit("fch://house-ready", snap);
@@ -599,6 +606,30 @@ fn get_house_endpoint(state: tauri::State<'_, AppServerState>) -> Result<HouseEn
     state.info()
 }
 
+// Each launch binds a fresh port. WebView storage belongs to an origin, so
+// personal equipment lives separately from the portable family house.
+#[tauri::command]
+fn read_deck(state: tauri::State<'_, AppServerState>) -> Result<Option<serde_json::Value>, String> {
+    let path = state.house_path()?.with_file_name("my-deck.json");
+    match fs::read(path) {
+        Ok(data) => serde_json::from_slice(&data).map(Some).map_err(|e| e.to_string()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+#[tauri::command]
+fn save_deck(
+    state: tauri::State<'_, AppServerState>,
+    prefs: serde_json::Value,
+) -> Result<(), String> {
+    let path = state.house_path()?.with_file_name("my-deck.json");
+    let tmp = path.with_extension("json.tmp");
+    let data = serde_json::to_vec(&prefs).map_err(|e| e.to_string())?;
+    fs::write(&tmp, data).map_err(|e| e.to_string())?;
+    fs::rename(tmp, path).map_err(|e| e.to_string())
+}
+
 /// Opens a native Save dialog to export a `.fchhouse` backup / hand-down bundle.
 /// If `bundle_json` is supplied by the UI, writes it atomically; otherwise copies the live house file.
 #[tauri::command]
@@ -821,6 +852,8 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             get_house_endpoint,
+            read_deck,
+            save_deck,
             export_house_dialog,
             import_house_dialog,
             open_external_url,

@@ -99,7 +99,8 @@ function bridge(view) {
   return { action: 'play_card', card_id: card.id };
 }
 
-function cribbage({ phase, state: { my_hand: hand, running_count, pegging_pile }, legal_actions: legal }) {
+function cribbage({ phase, state, legal_actions: legal }, ask) {
+  const { my_hand: hand, running_count, pegging_pile } = state;
   const ordinal = c => rank(c) === 14 ? 1 : rank(c);
   const value = c => Math.min(10, ordinal(c));
   switch (phase) {
@@ -118,8 +119,15 @@ function cribbage({ phase, state: { my_hand: hand, running_count, pegging_pile }
       const card = hand.filter(c => legal.playable_card_ids.includes(c.id)).sort(by(gain)).at(-1);
       return { action: 'play_card', card_id: card.id };
     }
-    case 'show':
-      return { action: 'advance_show' };
+    case 'show': {
+      if (legal.can_advance_show) return { action: 'advance_show' };
+      const { cards, is_crib, claimed_points } = state.current_show;
+      const points = ask({ hand: cards, starter: state.starter, is_crib });
+      if (legal.can_claim_count) return { action: 'claim_count', points };
+      if (legal.can_muggins && claimed_points !== points) return { action: 'muggins' };
+      if (legal.can_accept_count) return { action: 'accept_count' };
+      break;
+    }
   }
 }
 
@@ -161,12 +169,19 @@ function rollingGreen({ state: { your_hand: hand }, legal_actions: legal }) {
   if (legal.discard) return { action: 'discard', card_id: groups[0][0].id };
 }
 
-export function choose(view, dictionary) {
+export function choose(view, dictionary, ask) {
   switch (view.kind) {
     case 'pitch': return pitch(view);
     case 'bridge': return bridge(view);
-    case 'cribbage': return cribbage(view);
-    case 'tiles': return tileMove(view, dictionary);
+    case 'cribbage': return cribbage(view, ask);
+    case 'tiles': {
+      if (view.legal_actions.can_challenge) {
+        const words = view.state.pending_challenge.words.map(w => w.word);
+        const valid = ask({ check_words: words });
+        return { action: valid ? 'accept' : 'challenge' };
+      }
+      return tileMove(view, dictionary);
+    }
     case 'rolling_green': return rollingGreen(view);
     case 'nerts': return nerts(view);
   }

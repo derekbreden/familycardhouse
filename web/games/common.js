@@ -421,10 +421,11 @@ export function renderCardEl(
 
   const p = cardParts(card);
   const isTrump = Boolean(pitchRole?.isTrump);
+  const filledJoker = equalJokers || p.isHighJoker;
   let cls = 'fch-card';
   cls += displayMode === 'cascadeTop' ? ' cascade-top' : ' fan-side';
   if (p.red) cls += ' red';
-  if (p.suitKey) cls += ` ${p.suitKey}`;
+  if (p.suitKey) cls += ' ' + (p.isJoker && equalJokers ? 'joker-equal' : p.suitKey);
   if (isTrump) {
     cls += ' is-trump';
     const eff = pitchRole?.effectiveTrump || trumpSuitForAccent;
@@ -446,15 +447,15 @@ export function renderCardEl(
 
   const isTen = p.label === '10';
   const rankSpan = p.isJoker
-    ? `<span class="rk joker-rk">${jesterHatSvg(p.isHighJoker)}</span>`
+    ? `<span class="rk joker-rk">${jesterHatSvg(filledJoker)}</span>`
     : `<span class="rk${isTen ? ' is-ten' : ''}">${escapeHtml(p.label)}</span>`;
   const pipSpan = p.isJoker
-    ? `<span class="sp joker-sp">${jokerStarSvg(p.isHighJoker)}</span>`
+    ? `<span class="sp joker-sp">${jokerStarSvg(filledJoker)}</span>`
     : `<span class="sp">${escapeHtml(p.suit)}</span>`;
 
   if (displayMode === 'cascadeTop') {
     const cascadeCenter = p.isJoker
-      ? `<span class="center-pip joker-emblem" aria-hidden="true">${jesterHatSvg(p.isHighJoker)}</span>`
+      ? `<span class="center-pip joker-emblem" aria-hidden="true">${jesterHatSvg(filledJoker)}</span>`
       : `<span class="center-pip" aria-hidden="true">${escapeHtml(p.suit)}</span>`;
     node.innerHTML = `
       <span class="cascade-strip">${rankSpan}${pipSpan}</span>
@@ -476,8 +477,8 @@ export function renderCardEl(
     let centerContent;
     if (p.isJoker) {
       centerContent = compact
-        ? `<span class="center-joker" aria-hidden="true">${jesterHatSvg(p.isHighJoker)}</span>`
-        : `<span class="center-pip joker-emblem" aria-hidden="true">${jesterHatSvg(p.isHighJoker)}</span>`;
+        ? `<span class="center-joker" aria-hidden="true">${jesterHatSvg(filledJoker)}</span>`
+        : `<span class="center-pip joker-emblem" aria-hidden="true">${jesterHatSvg(filledJoker)}</span>`;
     } else if (isCourt) {
       const crown = p.rankKey === 'king' ? '♔' : (p.rankKey === 'queen' ? '♕' : '♗');
       centerContent = `<span class="center-court" aria-hidden="true"><b>${crown}</b><i>${escapeHtml(p.suit)}</i></span>`;
@@ -497,8 +498,9 @@ export function renderCardEl(
   return node;
 }
 
-export function cardName(card) {
+export function cardName(card, equalJokers = false) {
   const p = cardParts(card);
+  if (p.isJoker && equalJokers) return 'Joker';
   return p.isJoker ? (p.isHighJoker ? 'High Joker' : 'Low Joker') : p.label + p.suit;
 }
 
@@ -521,7 +523,8 @@ export function cardChoice(root, view, ctx, cards, playableIds) {
     button.type = 'button';
     button.className = 'btn primary fch-play-card';
     button.disabled = !ready;
-    button.textContent = ready ? `Play ${cardName(selected)}` : 'Play';
+    const equalJokers = view.kind === 'pitch' && (st.rules?.first_joker_high ?? true);
+    button.textContent = ready ? `Play ${cardName(selected, equalJokers)}` : 'Play';
     button.onclick = () => {
       if (!ready || button.disabled || raisedCards.get(root) !== choice || !root.contains(button)) return;
       button.disabled = true;
@@ -546,6 +549,7 @@ export function renderHeldFan(
   orderedItems,
   {
     prefs = null,
+    equalJokers = false,
     trumpSuitForAccent = null,
     playableIds = null,
     selectedIds = null,
@@ -600,6 +604,7 @@ export function renderHeldFan(
 
     const el = renderCardEl(card, {
       displayMode: 'fanSide',
+      equalJokers,
       pitchRole: item.pitchRole,
       trumpSuitForAccent,
       isMandatoryKeeper: mandatoryKeeperIds?.has?.(card.id) || false,
@@ -1128,6 +1133,17 @@ export function renderPaperScorePad({
         const overlay = cell.isCrossedOff ? SLASH_SVG : (cell.isWinnerScore ? WINNER_LOOP_SVG : '');
         html += `<span class="paper-cell-main"><span class="${numCls}">${cell.cumulative}${overlay}</span></span>`;
         td.innerHTML = html;
+        if (cell.write) {
+          const button = document.createElement('button');
+          button.type = 'button';
+          button.className = 'paper-write';
+          button.setAttribute('aria-label', cell.writeLabel);
+          const number = td.querySelector('.paper-cell-main');
+          number.replaceWith(button);
+          if (cell.blank) button.textContent = 'Write';
+          else button.append(number);
+          button.onclick = () => cell.write(button);
+        }
       }
       tr.append(td);
     }
@@ -1262,25 +1278,21 @@ export function renderBridgeTPad({ state, scores, seats, mySeatId, isFinished = 
 
 /// Clean tabletop modal overlay laid directly over the dimmed green felt to glance at a score sheet.
 export function openPaperPadOverlay(contentEls) {
-  const existing = document.querySelector('.paper-pad-backdrop');
-  if (existing) existing.remove();
-
-  const backdrop = document.createElement('div');
+  document.querySelector('.paper-pad-backdrop')?.close();
+  const backdrop = document.createElement('dialog');
   backdrop.className = 'paper-pad-backdrop';
-  const dismiss = () => {
-    document.removeEventListener('keydown', onKey);
-    backdrop.remove();
+  backdrop.setAttribute('aria-label', 'Score Sheet');
+  backdrop.onclose = () => backdrop.remove();
+  backdrop.onclick = event => {
+    if (event.target === backdrop) backdrop.close();
   };
-  const onKey = (e) => {
-    if (e.key === 'Escape') dismiss();
-  };
-  document.addEventListener('keydown', onKey);
-  backdrop.onclick = (e) => {
-    if (e.target === backdrop) dismiss();
-  };
-
   const modal = document.createElement('div');
   modal.className = 'paper-pad-modal';
+  const done = document.createElement('button');
+  done.className = 'paper-done';
+  done.textContent = 'Done';
+  done.onclick = () => backdrop.close();
+  modal.append(done);
 
   const items = Array.isArray(contentEls) ? contentEls : [contentEls];
   for (const el of items) {
@@ -1288,4 +1300,5 @@ export function openPaperPadOverlay(contentEls) {
   }
   backdrop.append(modal);
   document.body.append(backdrop);
+  backdrop.showModal();
 }

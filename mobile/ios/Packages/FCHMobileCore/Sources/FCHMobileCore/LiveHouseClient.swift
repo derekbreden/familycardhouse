@@ -161,6 +161,7 @@ public struct HouseSnapshotResponse: Codable, Equatable, Sendable {
     public let connectionMode: String
     public let networkDetail: String?
     public let inviteURL: String?
+    public let requireHostAdmission: Bool
     public let seats: [PublicSeatWire]
     public let onlineSeatIDs: [String]
     public let pendingAdmissions: [PendingAdmissionItem]
@@ -179,6 +180,7 @@ public struct HouseSnapshotResponse: Codable, Equatable, Sendable {
         case connectionMode = "connection_mode"
         case networkDetail = "network_detail"
         case inviteURL = "invite_url"
+        case requireHostAdmission = "require_host_admission"
         case onlineSeatIDs = "online_seat_ids"
         case pendingAdmissions = "pending_admissions"
         case defaultGame = "default_game"
@@ -196,6 +198,7 @@ public struct HouseSnapshotResponse: Codable, Equatable, Sendable {
         connectionMode = try c.decodeIfPresent(String.self, forKey: .connectionMode) ?? "lan_local"
         networkDetail = try c.decodeIfPresent(String.self, forKey: .networkDetail)
         inviteURL = try c.decodeIfPresent(String.self, forKey: .inviteURL)
+        requireHostAdmission = try c.decodeIfPresent(Bool.self, forKey: .requireHostAdmission) ?? false
         seats = try c.decodeIfPresent([PublicSeatWire].self, forKey: .seats) ?? []
         onlineSeatIDs = try c.decodeIfPresent([String].self, forKey: .onlineSeatIDs) ?? []
         pendingAdmissions = try c.decodeIfPresent([PendingAdmissionItem].self, forKey: .pendingAdmissions) ?? []
@@ -331,6 +334,7 @@ public struct LiveChatNotePayload: Codable, Equatable, Identifiable, Sendable {
 /// Incoming WebSocket frame decoded from Rust `fch_core::ServerMessage`.
 public enum LiveServerMessage: Decodable, Equatable, Sendable {
     case pong(ts: UInt64)
+    case adminChanged
     case houseState(LiveHouseStatePayload)
     case gameView(SeatViewSnapshot)
     case actionRejected(code: String, message: String)
@@ -354,6 +358,8 @@ public enum LiveServerMessage: Decodable, Equatable, Sendable {
         switch type {
         case "pong":
             self = .pong(ts: try c.decode(UInt64.self, forKey: .ts))
+        case "admin_changed":
+            self = .adminChanged
         case "house_state":
             self = .houseState(try LiveHouseStatePayload(from: decoder))
         case "game_view":
@@ -663,6 +669,44 @@ public final class LiveHouseClient: @unchecked Sendable {
         }
         let data = try await sendJSONRequest(url: url, method: "GET", bearerToken: token, body: nil)
         return try decode(HouseSnapshotResponse.self, from: data)
+    }
+
+    public enum SeatUpdate: Sendable {
+        case name(String)
+        case askFirst(Bool)
+        case answerKnock(id: String, admit: Bool)
+    }
+
+    public func updateSeat(
+        origin: HouseOrigin, housePath: String = "", token: String, update: SeatUpdate
+    ) async throws {
+        let path: String
+        let method: String
+        let body: JSONValue
+        switch update {
+        case .name(let name):
+            (path, method, body) = ("/api/seat/name", "POST", ["name": .string(name)])
+        case .askFirst(let value):
+            (path, method, body) = ("/api/admin/admission", "PUT", ["require_host_admission": .bool(value)])
+        case let .answerKnock(id, admit):
+            guard !id.isEmpty, id.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" })
+            else { throw LiveHouseError.invalidURL }
+            path = "/api/admin/\(admit ? "admit" : "deny")/\(id)"
+            (method, body) = ("POST", .object([:]))
+        }
+        guard let url = Self.endpointURL(origin: origin, housePath: housePath, path: path)
+        else { throw LiveHouseError.invalidURL }
+        _ = try await sendJSONRequest(url: url, method: method, bearerToken: token, body: body)
+    }
+
+    public func saveHouseRules(
+        origin: HouseOrigin, housePath: String = "", token: String,
+        game: GameKind, rules: JSONValue
+    ) async throws {
+        guard let url = Self.endpointURL(
+            origin: origin, housePath: housePath, path: "/api/admin/rules/\(game.rawValue)"
+        ) else { throw LiveHouseError.invalidURL }
+        _ = try await sendJSONRequest(url: url, method: "PUT", bearerToken: token, body: rules)
     }
 
     /// Starts a new game at the live table (`POST /api/game/start`).

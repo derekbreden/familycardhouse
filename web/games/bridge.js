@@ -147,36 +147,7 @@ export function renderBridge(root, view, ctx) {
     root.append(ctxBar);
   }
 
-  // Peeking-Edge Bridge T-Mark Score Sheet (hidden when full T-Pad is already visible!)
-  if (!scoring) {
-    const { weTotal, theyTotal } = bridgeSideTotals(st, view.scores || {}, me);
-    root.append(renderPeekingScoreEdge({
-      mode: 'bridge',
-      weScore: weTotal,
-      theyScore: theyTotal,
-      onClick: () => openPaperPadOverlay(renderBridgeTPad({
-        state: st,
-        scores: view.scores || {},
-        seats,
-        mySeatId: me,
-        isFinished: Boolean(view.finished),
-      })),
-    }));
-  }
-
-  const centerEl = document.createElement('div');
-  centerEl.style.width = '100%';
-  centerEl.style.display = 'flex';
-  centerEl.style.flexDirection = 'column';
-  centerEl.style.alignItems = 'center';
-  centerEl.style.gap = '10px';
-
-  if (view.phase === 'auction') {
-    const split = document.createElement('div');
-    split.className = 'bridge-auction-split';
-
-    const histBox = document.createElement('div');
-    histBox.className = 'fch-panel';
+  function buildAuction() {
     const cols = ['north', 'east', 'south', 'west'];
     const dealerIdx = Math.max(0, cols.findIndex((c) => st.compass_seats?.[c] === st.dealer));
     const history = st.auction?.history || [];
@@ -208,7 +179,60 @@ export function renderBridge(root, view, ctx) {
       }
     }
     tbl.append(tbody);
-    histBox.append(tbl);
+    return tbl;
+  }
+
+  const openScore = () => openPaperPadOverlay(renderBridgeTPad({
+    state: st, scores: view.scores || {}, seats, mySeatId: me, isFinished: Boolean(view.finished),
+  }));
+  ctx.setScoreSheet?.(openScore);
+  if (ctx.setTableMenuContent) {
+    const auction = document.createElement('details');
+    const title = document.createElement('summary');
+    title.textContent = 'Auction';
+    auction.append(title, buildAuction());
+    const tools = [auction];
+    if (st.pending_undo) {
+      const note = document.createElement('p');
+      note.textContent = seatName(seats, st.pending_undo.proposer) + ' asked to take back the last play.';
+      tools.push(note);
+    }
+    for (const [action, label] of [['propose_undo', 'Ask for a takeback'], ['approve_undo', 'Agree to takeback'], ['reject_undo', 'Keep the play']]) {
+      if (!getAllowed(view, action)) continue;
+      const button = document.createElement('button');
+      button.className = 'plain';
+      button.textContent = label;
+      button.onclick = () => sendAction({ action });
+      tools.push(button);
+    }
+    ctx.setTableMenuContent('This deal', tools);
+  }
+
+  // Peeking-Edge Bridge T-Mark Score Sheet (hidden when full T-Pad is already visible!)
+  if (!scoring) {
+    const { weTotal, theyTotal } = bridgeSideTotals(st, view.scores || {}, me);
+    root.append(renderPeekingScoreEdge({
+      mode: 'bridge',
+      weScore: weTotal,
+      theyScore: theyTotal,
+      onClick: openScore,
+    }));
+  }
+
+  const centerEl = document.createElement('div');
+  centerEl.style.width = '100%';
+  centerEl.style.display = 'flex';
+  centerEl.style.flexDirection = 'column';
+  centerEl.style.alignItems = 'center';
+  centerEl.style.gap = '10px';
+
+  if (view.phase === 'auction') {
+    const split = document.createElement('div');
+    split.className = 'bridge-auction-split';
+
+    const histBox = document.createElement('div');
+    histBox.className = 'fch-panel';
+    histBox.append(buildAuction());
     split.append(histBox);
 
     // Bidding Box with ceramic ivory selected level + permanent X / XX slots

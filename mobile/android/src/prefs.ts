@@ -1,13 +1,13 @@
 /**
  * Personal display and call preferences kept on the player's own Android device.
- * Mirrors `crates/fch-core/src/prefs.rs` and `mobile/ios/.../PersonalPrefs.swift` so
- * preferences travel across every house visited without mutating house rules.
+ * Matches My Deck in the shared Web table and offline practice games.
  */
 
 export type Handedness = "right" | "left";
-export type CardSortPref = "suit_then_rank" | "rank_then_suit" | "trump_first" | "manual";
+export type Appearance = "system" | "light" | "dark";
 export type IndexSize = "standard" | "large" | "extra_large";
 export type VideoLayoutPref =
+  | "around_table"
   | "top_strip"
   | "side_dock"
   | "floating_tiles"
@@ -17,7 +17,7 @@ export type VideoLayoutPref =
 export interface PersonalPrefs {
   display_name: string;
   handedness: Handedness;
-  card_sort: CardSortPref;
+  appearance: Appearance;
   index_size: IndexSize;
   high_contrast: boolean;
   video_layout: VideoLayoutPref;
@@ -37,24 +37,20 @@ export const PERSONAL_PREFS_STORAGE_KEY = "com.familycardhouse.android.personal_
 export const DEFAULT_PERSONAL_PREFS: Readonly<PersonalPrefs> = Object.freeze({
   display_name: "",
   handedness: "right",
-  card_sort: "trump_first",
+  appearance: "system",
   index_size: "large",
   high_contrast: false,
-  video_layout: "top_strip",
+  video_layout: "around_table",
   auto_join_audio: true,
   auto_join_camera: true,
   prefer_low_bandwidth: false,
 });
 
 const VALID_HANDEDNESS = new Set<Handedness>(["right", "left"]);
-const VALID_CARD_SORTS = new Set<CardSortPref>([
-  "suit_then_rank",
-  "rank_then_suit",
-  "trump_first",
-  "manual",
-]);
+const VALID_APPEARANCES = new Set<Appearance>(["system", "light", "dark"]);
 const VALID_INDEX_SIZES = new Set<IndexSize>(["standard", "large", "extra_large"]);
 const VALID_VIDEO_LAYOUTS = new Set<VideoLayoutPref>([
+  "around_table",
   "top_strip",
   "side_dock",
   "floating_tiles",
@@ -83,7 +79,7 @@ export function normalizePersonalPrefs(input?: Partial<Record<string, unknown>> 
     input[snake] !== undefined ? input[snake] : camel ? input[camel] : undefined;
 
   const handedness = pick("handedness");
-  const cardSort = pick("card_sort", "cardSort");
+  const appearance = pick("appearance");
   const indexSize = pick("index_size", "indexSize");
   const highContrast = pick("high_contrast", "highContrast");
   const videoLayout = pick("video_layout", "videoLayout");
@@ -98,10 +94,10 @@ export function normalizePersonalPrefs(input?: Partial<Record<string, unknown>> 
       typeof handedness === "string" && VALID_HANDEDNESS.has(handedness as Handedness)
         ? (handedness as Handedness)
         : DEFAULT_PERSONAL_PREFS.handedness,
-    card_sort:
-      typeof cardSort === "string" && VALID_CARD_SORTS.has(cardSort as CardSortPref)
-        ? (cardSort as CardSortPref)
-        : DEFAULT_PERSONAL_PREFS.card_sort,
+    appearance:
+      typeof appearance === "string" && VALID_APPEARANCES.has(appearance as Appearance)
+        ? (appearance as Appearance)
+        : DEFAULT_PERSONAL_PREFS.appearance,
     index_size:
       typeof indexSize === "string" && VALID_INDEX_SIZES.has(indexSize as IndexSize)
         ? (indexSize as IndexSize)

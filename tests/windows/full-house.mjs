@@ -44,8 +44,9 @@ async function main() {
       }),
     ]);
 
-    browser = await chromium.launch({ channel: 'msedge', headless: true });
-    console.log('Cloud Windows Full House E2E:', process.arch, 'Edge', browser.version());
+    const channel = process.platform === 'darwin' ? 'chrome' : 'msedge';
+    browser = await chromium.launch({ channel, headless: true });
+    console.log('Five-seat rehearsal', process.platform, process.arch, channel, browser.version());
 
     const errors = [];
     const openContextPage = async (viewport) => {
@@ -60,13 +61,12 @@ async function main() {
     const hostSeat = await openContextPage({ width: 1280, height: 860 });
     await hostSeat.page.goto(baseUrl);
     await hostSeat.page.locator('#house-title', { hasText: 'Sunday Windows House' }).waitFor();
-    await hostSeat.page.locator('#server-role-note', { hasText: 'This app makes your laptop the server.' }).waitFor();
-
-    // Open host drawer and read invite URL
     await hostSeat.page.locator('#btn-host-drawer').click();
+    await hostSeat.page.locator('#server-role-note', { hasText: 'host computer awake' }).waitFor();
+    await hostSeat.page.locator('#host-qr svg').waitFor();
     const inviteUrl = await hostSeat.page.locator('#host-invite-url').inputValue();
-    assert.ok(inviteUrl.includes('/join/'), `expected /join/ in ${inviteUrl}`);
-    await hostSeat.page.locator('#host-dialog button[type="submit"]').click();
+    assert.ok(inviteUrl.includes('/join/'), 'Expected a guest invite');
+    await hostSeat.page.locator('#host-dialog').getByRole('button', { name: 'Done' }).click();
 
     // Seats 1..4: 4 isolated guests (seat 4 on mobile 360x760!) sit down via invite link
     const guestNames = ['May', 'Frank', 'Jo', 'Sam'];
@@ -77,44 +77,68 @@ async function main() {
       await g.page.goto(inviteUrl);
       await g.page.locator('#doorway').waitFor();
       await g.page.locator('#guest-name').fill(guestNames[i]);
+      await g.page.locator('#door-auto-audio').uncheck();
+      await g.page.locator('#door-auto-video').uncheck();
       await g.page.locator('#join-form button[type="submit"]').click();
       await g.page.locator('#app-shell').waitFor();
       guests.push(g);
     }
-    console.log('All 5 isolated Edge sessions seated via doorway invite without accounts.');
+    console.log('All five people joined through the invitation.');
 
-    // Verify Personal Setup ("My setup") on mobile guest (left-handed + extra large)
     const mobile = guests[3].page;
+    const deck = mobile.locator('#prefs-dialog');
     await mobile.locator('#btn-prefs').click();
-    await mobile.locator('#pref-handedness').selectOption('left');
-    await mobile.locator('#pref-index-size').selectOption('extra_large');
-    await mobile.locator('#prefs-dialog button[type="submit"]').click();
-    assert.equal(await mobile.evaluate(() => document.documentElement.dataset.handedness), 'left');
+    await deck.getByRole('radio', { name: 'Left' }).check();
+    await deck.getByRole('radio', { name: 'Extra Large' }).check();
+    await deck.getByRole('radio', { name: '4-Color' }).check();
+    await deck.locator('[name=appearance]').selectOption('dark');
+    await deck.getByRole('button', { name: 'Done' }).click();
+    await mobile.locator('html[data-handedness=left][data-index-size=extra_large][data-contrast=true][data-theme=dark]').waitFor({ state: 'attached' });
+    await mobile.locator('#btn-toggle-rules').click();
+    const guestRules = mobile.locator('#rules-dialog');
+    await guestRules.locator('summary').click();
+    assert.equal(await guestRules.locator('input').count(), 0);
+    await guestRules.getByRole('button', { name: 'Done' }).click();
 
-    // Cycle through all six games and verify calm Table Menu + live render across host + mobile guest!
+    const desk = hostSeat.page;
+    const menu = desk.locator('#table-menu-dialog');
+    const confirm = desk.locator('#confirm-choice .primary');
+    async function stepOut() {
+      await menu.locator('#btn-back-lobby').click();
+      await confirm.click();
+      await desk.locator('#btn-return-table').waitFor();
+    }
     const games = ['Pitch', 'Tiles', 'Nerts', 'Rolling Green Shuffle', 'Cribbage', 'Bridge'];
-    let verifiedExternalToggle = false;
     for (const gameName of games) {
-      if (await hostSeat.page.locator('#btn-table-menu').isVisible()) {
-        await hostSeat.page.locator('#btn-table-menu').click();
-        if (!verifiedExternalToggle) {
-          await hostSeat.page.locator('#menu-external-toggle').check();
-          assert.equal(await hostSeat.page.locator('#vc-external-call').getAttribute('aria-pressed'), 'true');
-          await hostSeat.page.locator('#menu-external-toggle').uncheck();
-          assert.equal(await hostSeat.page.locator('#vc-external-call').getAttribute('aria-pressed'), 'false');
-          verifiedExternalToggle = true;
-        }
-        await hostSeat.page.locator('#btn-back-lobby').click();
-      }
-      await hostSeat.page.locator('.game-card', { hasText: gameName }).click();
-      await hostSeat.page.locator('#btn-start-game').click();
-      await hostSeat.page.locator('#active-game-name', { hasText: gameName }).waitFor();
+      await desk.locator('.game-card', { hasText: gameName }).click();
+      await desk.locator('#btn-start-game').click();
+      if (gameName !== 'Pitch') await confirm.click();
+      await desk.locator('#active-game-name', { hasText: gameName }).waitFor();
       await mobile.locator('#active-game-name', { hasText: gameName }).waitFor();
-      console.log(`Verified live render across desktop + mobile Edge for: ${gameName}`);
+      await desk.locator('#btn-table-menu').click();
+      await menu.getByRole('button', { name: 'Resume', exact: true }).waitFor();
+      assert.ok((await menu.locator('#menu-rules').innerText()).trim());
+      if (gameName === 'Pitch') {
+        await menu.locator('#menu-open-prefs').click();
+        const hostDeck = desk.locator('#prefs-dialog');
+        const layout = hostDeck.locator('[name=video_layout]');
+        assert.equal(await layout.inputValue(), 'around_table');
+        await layout.selectOption('external_call');
+        assert.equal(await desk.locator('#btn-video-toggle').innerText(), 'On another call');
+        await layout.selectOption('around_table');
+        assert.equal(await desk.locator('#btn-video-toggle').innerText(), 'Join video');
+        await hostDeck.getByRole('button', { name: 'Done' }).click();
+        await stepOut();
+        await desk.locator('#btn-return-table').click();
+        await desk.locator('#btn-table-menu').click();
+        await menu.locator('#menu-game-title', { hasText: 'Pitch' }).waitFor();
+      }
+      await stepOut();
+      console.log('Verified the live table and return path for', gameName);
     }
 
     assert.deepEqual(errors, [], `Unexpected page errors: ${errors.join('; ')}`);
-    console.log('All 6 games, doorway invites, calm Table Menu, video controls, and personal prefs passed on Windows Edge.');
+    console.log('All six games, invitations, Table Menu and My Deck passed on', channel);
   } finally {
     await browser?.close();
     if (host?.pid && host.exitCode === null) {

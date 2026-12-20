@@ -4,26 +4,22 @@
 // - Also supports "top_strip", "side_dock", "floating_tiles", "audio_only", and "external_call".
 // - Direct P2P first, Cloudflare TURN fallback when configured.
 // - Pinch-to-zoom / wheel-zoom on video tiles, draggable floating tiles, Picture-in-Picture,
-//   background-tab audio keep-alive, output device picker, and opt-in local telemetry.
+//   background-tab audio keep-alive and speaker selection.
 
 export class VideoHangout {
   constructor({
     gridEl,
     dockEl,
-    telemetryEl,
     outputSelectEl,
     sendSignal,
     sendMediaState,
-    sendTelemetry,
     onStateChange,
   }) {
     this.gridEl = gridEl;
     this.dockEl = dockEl;
-    this.telemetryEl = telemetryEl;
     this.outputSelectEl = outputSelectEl;
     this.sendSignal = sendSignal;
     this.sendMediaState = sendMediaState;
-    this.sendTelemetry = sendTelemetry;
     this.onStateChange = onStateChange || (() => {});
 
     this.joined = false;
@@ -31,7 +27,6 @@ export class VideoHangout {
     this.videoEnabled = true;
     this.inExternalCall = false;
     this.lowBandwidth = false;
-    this.showTelemetry = false;
     this.layout = 'around_table';
     this.mySeatId = null;
     this.myName = 'You';
@@ -43,8 +38,7 @@ export class VideoHangout {
     this.peers = new Map(); // seatId -> { pc, stream, polite, makingOffer }
     this.tiles = new Map(); // seatId -> HTMLElement (.video-tile)
     this.lastMountRoot = null;
-    this.statsTimer = null;
-    this.lastBytes = { direct: 0, relayed: 0, ts: 0 };
+    window.addEventListener('resize', () => this.placeFloatingTiles());
 
     // Keep audio flowing cleanly if a phone switches to Messages/Photos briefly.
     document.addEventListener('visibilitychange', () => {
@@ -60,18 +54,23 @@ export class VideoHangout {
     if (myName) this.myName = myName;
     if (Array.isArray(seats)) {
       this.seatNames.clear();
-      for (const s of seats) this.seatNames.set(s.id, s.name);
+      for (const s of seats) {
+        this.seatNames.set(s.id, s.name);
+        const label = this.tiles.get(s.id)?.querySelector('.tile-label span');
+        if (label) label.textContent = s.id === this.mySeatId ? s.name + ' (You)' : s.name;
+      }
     }
     if (Array.isArray(iceServers) && iceServers.length > 0) {
       this.iceServers = iceServers;
     }
     if (prefs) {
-      this.lowBandwidth = Boolean(prefs.prefer_low_bandwidth);
-      this.showTelemetry = Boolean(prefs.opt_in_local_telemetry);
-      if (this.telemetryEl) {
-        this.telemetryEl.classList.toggle('hidden', !this.showTelemetry);
+      if (this.lowBandwidth !== Boolean(prefs.prefer_low_bandwidth)) {
+        this.lowBandwidth = Boolean(prefs.prefer_low_bandwidth);
+        for (const track of this.localStream?.getVideoTracks() || []) {
+          track.applyConstraints(this.videoConstraints()).catch(() => {});
+        }
       }
-      if (prefs.video_layout) this.setLayout(prefs.video_layout);
+      if (prefs.video_layout && prefs.video_layout !== this.layout) this.setLayout(prefs.video_layout);
     }
   }
 
@@ -114,13 +113,34 @@ export class VideoHangout {
         tile.style.top = '';
       }
     }
-    if (this.layout === 'audio_only' && this.joined) {
-      this.setVideoEnabled(false);
-    } else if (this.layout === 'external_call') {
-      this.setExternalCall(true);
+    if (this.inExternalCall !== (this.layout === 'external_call')) {
+      this.setExternalCall(this.layout === 'external_call');
     }
+    if (this.layout === 'audio_only' && this.joined) this.setTrackEnabled('video', false);
     this.remountTiles();
     this.onStateChange();
+  }
+
+  videoConstraints() {
+    return this.lowBandwidth
+      ? { width: { ideal: 320 }, height: { ideal: 240 }, frameRate: { ideal: 15 } }
+      : { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 24 } };
+  }
+
+  placeFloatingTiles() {
+    if (this.layout !== 'floating_tiles') return;
+    const gap = 8;
+    const width = 168, height = 126;
+    const rows = Math.max(1, Math.floor((innerHeight - 72) / (height + gap)));
+    let slot = 0;
+    for (const tile of this.tiles.values()) {
+      const column = Math.floor(slot / rows);
+      const x = Number.parseFloat(tile.style.left) || innerWidth - (column + 1) * (width + gap);
+      const y = Number.parseFloat(tile.style.top) || 72 + (slot % rows) * (height + gap);
+      tile.style.left = Math.max(gap, Math.min(x, innerWidth - width - gap)) + 'px';
+      tile.style.top = Math.max(gap, Math.min(y, innerHeight - height - gap)) + 'px';
+      slot++;
+    }
   }
 
   async join({ audio = true, video = true, audioOnly = false, silentOnNoDevice = false } = {}) {
@@ -132,11 +152,7 @@ export class VideoHangout {
     this.audioEnabled = wantAudio;
     this.videoEnabled = wantVideo;
 
-    const videoConstraints = !wantVideo
-      ? false
-      : this.lowBandwidth
-        ? { width: { ideal: 320 }, height: { ideal: 240 }, frameRate: { ideal: 15 } }
-        : { width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 24 } };
+    const videoConstraints = wantVideo && this.videoConstraints();
 
     const audioConstraints = wantAudio
       ? { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
@@ -186,13 +202,7 @@ export class VideoHangout {
     const selfLabel = (this.myName || '').trim().toLowerCase() === 'you' ? 'You' : `${this.myName} (You)`;
     this.ensureTile(this.mySeatId || 'self', selfLabel, this.localStream, true);
     await this.populateAudioOutputs();
-    this.sendMediaState({
-      audio_enabled: this.audioEnabled,
-      video_enabled: this.videoEnabled,
-      in_external_call: this.inExternalCall,
-      sharing_moment: false,
-    });
-    this.startTelemetryLoop();
+    this.broadcastMedia();
     this.remountTiles();
     this.onStateChange();
     return true;
@@ -200,8 +210,6 @@ export class VideoHangout {
 
   leave() {
     this.joined = false;
-    if (this.statsTimer) clearInterval(this.statsTimer);
-    this.statsTimer = null;
     for (const [, entry] of this.peers) {
       try { entry.pc.close(); } catch {}
     }
@@ -213,41 +221,44 @@ export class VideoHangout {
       this.localStream = null;
     }
     if (this.gridEl) this.gridEl.replaceChildren();
-    this.sendMediaState({
-      audio_enabled: false,
-      video_enabled: false,
-      in_external_call: this.inExternalCall,
-      sharing_moment: false,
-    });
+    this.broadcastMedia();
     this.remountTiles();
     this.onStateChange();
   }
 
-  setAudioEnabled(enabled) {
-    this.audioEnabled = enabled;
-    if (this.localStream) {
-      for (const t of this.localStream.getAudioTracks()) t.enabled = enabled && !this.inExternalCall;
-    }
+  broadcastMedia() {
     this.sendMediaState({
       audio_enabled: this.joined && this.audioEnabled && !this.inExternalCall,
       video_enabled: this.joined && this.videoEnabled && !this.inExternalCall,
       in_external_call: this.inExternalCall,
-      sharing_moment: false,
     });
-    this.onStateChange();
   }
 
-  setVideoEnabled(enabled) {
-    this.videoEnabled = enabled;
-    if (this.localStream) {
-      for (const t of this.localStream.getVideoTracks()) t.enabled = enabled && !this.inExternalCall;
+  async setTrackEnabled(kind, enabled) {
+    const stream = this.localStream;
+    if (!this.joined || !stream || this.inExternalCall) return;
+    let track = stream.getTracks().find(t => t.kind === kind && t.readyState === 'live');
+    // A player who joined muted never granted microphone access.
+    if (enabled && !track) {
+      try {
+        const media = await navigator.mediaDevices.getUserMedia({
+          [kind]: kind === 'video' ? this.videoConstraints() : true,
+        });
+        track = media.getTracks()[0];
+        if (stream !== this.localStream || this.inExternalCall) {
+          track.stop();
+          return;
+        }
+        stream.addTrack(track);
+        for (const { pc } of this.peers.values()) pc.addTrack(track, stream);
+      } catch {
+        throw new Error(kind === 'audio' ? 'Allow microphone access to speak.' : 'Allow camera access to share video.');
+      }
     }
-    this.sendMediaState({
-      audio_enabled: this.joined && this.audioEnabled && !this.inExternalCall,
-      video_enabled: this.joined && this.videoEnabled && !this.inExternalCall,
-      in_external_call: this.inExternalCall,
-      sharing_moment: false,
-    });
+    if (track) track.enabled = enabled;
+    if (kind === 'audio') this.audioEnabled = enabled;
+    else this.videoEnabled = enabled;
+    this.broadcastMedia();
     this.remountTiles();
     this.onStateChange();
   }
@@ -271,12 +282,7 @@ export class VideoHangout {
         if (v && id !== (this.mySeatId || 'self')) v.muted = false;
       }
     }
-    this.sendMediaState({
-      audio_enabled: this.joined && this.audioEnabled && !this.inExternalCall,
-      video_enabled: this.joined && this.videoEnabled && !this.inExternalCall,
-      in_external_call: this.inExternalCall,
-      sharing_moment: false,
-    });
+    this.broadcastMedia();
     this.remountTiles();
     this.onStateChange();
   }
@@ -449,6 +455,7 @@ export class VideoHangout {
           }
         }
       }
+      this.placeFloatingTiles();
       return;
     }
 
@@ -550,8 +557,8 @@ export class VideoHangout {
         const dist = Math.hypot(a.x - b.x, a.y - b.y);
         applyScale(pinchStartScale * (dist / pinchStartDist));
       } else if (dragOffset && tile.classList.contains('floating')) {
-        tile.style.left = `${Math.max(8, Math.min(window.innerWidth - 160, e.clientX - dragOffset.dx))}px`;
-        tile.style.top = `${Math.max(8, Math.min(window.innerHeight - 120, e.clientY - dragOffset.dy))}px`;
+        tile.style.left = `${Math.max(8, Math.min(innerWidth - tile.offsetWidth - 8, e.clientX - dragOffset.dx))}px`;
+        tile.style.top = `${Math.max(8, Math.min(innerHeight - tile.offsetHeight - 8, e.clientY - dragOffset.dy))}px`;
       }
     });
 
@@ -584,65 +591,6 @@ export class VideoHangout {
         if (v && typeof v.setSinkId === 'function') v.setSinkId(id).catch(() => {});
       }
     };
-  }
-
-  startTelemetryLoop() {
-    if (this.statsTimer) clearInterval(this.statsTimer);
-    this.statsTimer = setInterval(async () => {
-      if (!this.joined) return;
-      let directStreams = 0;
-      let relayedStreams = 0;
-      let directBytes = 0;
-      let relayedBytes = 0;
-
-      for (const [, entry] of this.peers) {
-        const stats = await entry.pc.getStats().catch(() => null);
-        if (!stats) continue;
-        let activePair = null;
-        const candidates = new Map();
-        stats.forEach((r) => {
-          if (r.type === 'local-candidate' || r.type === 'remote-candidate') candidates.set(r.id, r);
-          if (r.type === 'candidate-pair' && r.state === 'succeeded' && (r.nominated || r.selected)) {
-            activePair = r;
-          }
-        });
-        if (activePair) {
-          const local = candidates.get(activePair.localCandidateId);
-          const remote = candidates.get(activePair.remoteCandidateId);
-          const isRelayed = local?.candidateType === 'relay' || remote?.candidateType === 'relay';
-          const bytes = (activePair.bytesSent || 0) + (activePair.bytesReceived || 0);
-          if (isRelayed) {
-            relayedStreams += 1;
-            relayedBytes += bytes;
-          } else {
-            directStreams += 1;
-            directBytes += bytes;
-          }
-        }
-      }
-
-      const now = Date.now();
-      const dt = Math.max(1, (now - (this.lastBytes.ts || now - 3000)) / 1000);
-      const totalDelta = Math.max(0, (directBytes + relayedBytes) - (this.lastBytes.direct + this.lastBytes.relayed));
-      const kbps = (totalDelta * 8) / (dt * 1000);
-      this.lastBytes = { direct: directBytes, relayed: relayedBytes, ts: now };
-
-      if (this.showTelemetry && this.telemetryEl) {
-        const mb = ((directBytes + relayedBytes) / 1e6).toFixed(1);
-        const relMb = (relayedBytes / 1e6).toFixed(1);
-        this.telemetryEl.textContent = `${directStreams} direct · ${relayedStreams} relayed · ${Math.round(kbps)} kbps · ${mb} MB (${relMb} MB relay)`;
-      }
-      if (this.showTelemetry && this.sendTelemetry) {
-        this.sendTelemetry({
-          direct_video_streams: directStreams,
-          relayed_video_streams: relayedStreams,
-          estimated_tx_kbps: kbps / 2,
-          estimated_rx_kbps: kbps / 2,
-          relayed_bytes_session: relayedBytes,
-          direct_bytes_session: directBytes,
-        });
-      }
-    }, 3000);
   }
 }
 

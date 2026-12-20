@@ -1,424 +1,143 @@
 import SwiftUI
 import FCHMobileCore
 
-/// Tab 3: Personal Deck & Table Setup — live fanned deck stage with restrained borderless surfaces,
-/// Grandpa-readable typography, and zero component-kit clutter.
 struct MyDeckView: View {
     @Bindable var session: HouseSessionModel
-    var isPresentedAsSheet: Bool = false
-    @Environment(\.dismiss) private var dismiss
-
-    private static let sampleCards: [PitchCard] = [
-        .standard(suit: .clubs, rank: 11),
-        .standard(suit: .hearts, rank: 14),
-        .standard(suit: .diamonds, rank: 13),
-        .standard(suit: .spades, rank: 10),
-        .standard(suit: .hearts, rank: 3),
-    ]
-
-    private var previewHand: [PitchCard] {
-        PitchCard.orderedHand(Self.sampleCards, prefs: session.personalPrefs, trump: .hearts)
-    }
+    @AppStorage(RoomAppearance.key) private var appearance = RoomAppearance.device
+    @State private var originalName: String?
+    @State private var confirmingReset = false
+    @FocusState private var editingName: Bool
 
     var body: some View {
-        NavigationStack {
-            ZStack {
-                FeltBackgroundView()
-
-                ScrollView(showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 24) {
-                        HStack(alignment: .firstTextBaseline) {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text("My Deck")
-                                    .font(.system(size: 30, weight: .bold, design: .serif))
-                                    .foregroundStyle(HousePalette.textPrimary)
-                                Text("Your cards and camera — carried to every table.")
-                                    .font(.subheadline)
-                                    .foregroundStyle(HousePalette.textSecondary)
-                            }
-                            Spacer(minLength: 12)
-                            Button {
-                                HouseHaptics.light()
-                                dismiss()
-                            } label: {
-                                Text("Done")
-                                    .font(.subheadline.weight(.bold))
-                                    .foregroundStyle(HousePalette.brassInk)
-                                    .padding(.horizontal, 16)
-                                    .frame(minHeight: 36)
-                                    .background(HousePalette.brass, in: Capsule())
-                            }
-                            .buttonStyle(.plain)
-                        }
-                        .padding(.top, 10)
-
-                        liveDeckStage
-                        cardFeelSection
-                        tableIdentitySection
-                        videoAudioSection
-
-                        if !isPresentedAsSheet {
-                            gamesReferenceRow
-                        }
-
-                        resetRow
+        RoomSheet(title: "My Deck") {
+            DeckPreview(prefs: session.personalPrefs)
+            if session.tableSnapshot?.kind == .tiles {
+                HStack(spacing: 5) {
+                    let side: CGFloat = switch session.personalPrefs.indexSize {
+                    case .standard: 36
+                    case .large: 42
+                    case .extraLarge: 49
                     }
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, 108)
-                    .frame(maxWidth: 520)
-                    .frame(maxWidth: .infinity)
+                    WoodenLetter("Q", 10, side: side)
+                    WoodenLetter("U", 1, side: side)
+                    WoodenLetter("I", 1, side: side)
+                    WoodenLetter("Z", 10, side: side)
                 }
-            }
-            #if os(iOS)
-            .toolbar(.hidden, for: .navigationBar)
-            #endif
-        }
-    }
-
-    // MARK: - Live Fanned Card Preview Stage (Direct on Subtle Dark Felt Pool)
-
-    private var liveDeckStage: some View {
-        VStack(spacing: 12) {
-            ZStack {
-                ForEach(Array(previewHand.enumerated()), id: \.element.id) { idx, card in
-                    let mid = Double(previewHand.count - 1) / 2.0
-                    let delta = Double(idx) - mid
-                    PlayingCardView(
-                        card: card,
-                        prefs: session.personalPrefs,
-                        size: .preview
-                    )
-                    .rotationEffect(.degrees(delta * 4.2))
-                    .offset(x: CGFloat(delta) * 48, y: CGFloat(delta * delta) * 2.4)
-                    .zIndex(Double(idx))
-                }
-            }
-            .frame(maxWidth: .infinity)
-            .frame(height: 126)
-            .animation(.spring(response: 0.30, dampingFraction: 0.80), value: previewHand)
-            .animation(.spring(response: 0.26, dampingFraction: 0.82), value: session.personalPrefs.indexSize)
-            .animation(.easeInOut(duration: 0.2), value: session.personalPrefs.highContrast)
-
-            Text("\(session.personalPrefs.handedness == .left ? "Left-handed" : "Right-handed") · \(session.personalPrefs.highContrast ? "4-color" : "Classic") · \(session.personalPrefs.indexSize == .extraLarge ? "Extra Large" : session.personalPrefs.indexSize.label)")
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(HousePalette.textSecondary)
-                .multilineTextAlignment(.center)
                 .frame(maxWidth: .infinity)
-        }
-        .padding(16)
-        .background(
-            RoundedRectangle(cornerRadius: HousePalette.outerRadius, style: .continuous)
-                .fill(HousePalette.well.opacity(0.68))
-        )
-    }
-
-    // MARK: - Card Feel Controls (Clean Recessed Tracks, Zero Competing Outlines)
-
-    private var cardFeelSection: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            sectionHeader("CARDS & HAND")
-
-            VStack(spacing: 16) {
-                segmentedControlRow(
-                    label: "Handedness",
-                    options: Handedness.allCases,
-                    selection: $session.personalPrefs.handedness,
-                    title: \.label
-                )
-
-                segmentedControlRow(
-                    label: "Suit Colors",
-                    options: [false, true],
-                    selection: $session.personalPrefs.highContrast,
-                    title: { $0 ? "4-Color" : "Classic" }
-                )
-
-                segmentedControlRow(
-                    label: "Card Size",
-                    options: IndexSize.allCases,
-                    selection: $session.personalPrefs.indexSize,
-                    title: { $0 == .extraLarge ? "Extra Large" : $0.label }
-                )
-
-                dividerLine
-
-                HStack {
-                    Text("Sort Order")
-                        .font(.body)
-                        .foregroundStyle(HousePalette.textPrimary)
-                    Spacer()
-                    menuPickerPill(
-                        selectedTitle: session.personalPrefs.cardSort.label,
-                        options: CardSortPref.allCases,
-                        title: \.label,
-                        onSelect: { pref in
-                            HouseHaptics.selection()
-                            session.personalPrefs.cardSort = pref
-                        }
-                    )
-                }
+                .padding(.bottom, 8)
             }
-            .padding(16)
-            .background(
-                RoundedRectangle(cornerRadius: HousePalette.outerRadius, style: .continuous)
-                    .fill(HousePalette.well.opacity(0.72))
-            )
-        }
-    }
-
-    // MARK: - Table Identity
-
-    private var tableIdentitySection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            sectionHeader("AT THE TABLE")
-
+            RoomChoices(title: "Card size", choices: IndexSize.allCases,
+                        selection: $session.personalPrefs.indexSize, label: \.label)
+            RoomLine()
+            RoomChoices(title: "Suit colors", choices: [false, true],
+                        selection: $session.personalPrefs.highContrast) { $0 ? "4-Color" : "Classic" }
+            RoomLine()
+            RoomChoices(title: "Handedness", choices: Handedness.allCases,
+                        selection: $session.personalPrefs.handedness) { $0 == .left ? "Left" : "Right" }
+            RoomLine()
+            RoomPicker(title: "Appearance", choices: RoomAppearance.allCases,
+                       selection: $appearance, label: \.label)
+            RoomLine()
             HStack(spacing: 12) {
-                Text("Your Name")
-                    .font(.body)
-                    .foregroundStyle(HousePalette.textPrimary)
-                Spacer(minLength: 12)
-                ZStack(alignment: .trailing) {
-                    if session.personalPrefs.displayName.isEmpty {
-                        Text("Shown on your chair")
-                            .font(.body)
-                            .foregroundStyle(HousePalette.textMuted)
-                            .allowsHitTesting(false)
-                    }
-                    TextField("", text: $session.personalPrefs.displayName)
-                        .font(.body.weight(.medium))
-                        .foregroundStyle(HousePalette.textPrimary)
-                        .tint(HousePalette.brass)
-                        .textFieldStyle(.plain)
-                        #if canImport(UIKit)
-                        .textContentType(.name)
-                        #endif
-                        .autocorrectionDisabled()
-                        .multilineTextAlignment(.trailing)
-                }
-
+                Text("Your name")
+                TextField("Name", text: $session.personalPrefs.displayName)
+                    .focused($editingName)
+                    .textFieldStyle(.plain)
+                    .multilineTextAlignment(.trailing)
+                    .autocorrectionDisabled()
+                    #if os(iOS)
+                    .textContentType(.name)
+                    #endif
+                    .onSubmit { editingName = false }
+                    .accessibilityLabel("Your name")
                 Image(systemName: "pencil")
-                    .font(.footnote.weight(.semibold))
-                    .foregroundStyle(HousePalette.brass.opacity(0.85))
+                    .foregroundStyle(Room.accent)
                     .accessibilityHidden(true)
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 14)
-            .background(
-                RoundedRectangle(cornerRadius: HousePalette.outerRadius, style: .continuous)
-                    .fill(HousePalette.well.opacity(0.72))
-            )
-        }
-    }
+            .font(.body)
+            .frame(minHeight: 54)
+            .contentShape(Rectangle())
+            .onTapGesture { editingName = true }
 
-    // MARK: - Video & Audio
-
-    private var videoAudioSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            sectionHeader("FAMILY VIDEO & AUDIO")
-
-            VStack(spacing: 12) {
-                HStack {
-                    Text("Video Layout")
-                        .font(.body)
-                        .foregroundStyle(HousePalette.textPrimary)
-                    Spacer()
-                    menuPickerPill(
-                        selectedTitle: session.personalPrefs.videoLayout.label,
-                        options: VideoLayoutPref.mobileCases,
-                        title: \.label,
-                        onSelect: { option in
-                            HouseHaptics.selection()
-                            session.personalPrefs.videoLayout = option
-                        }
-                    )
+            Text("Family video")
+                .font(.system(.title2, design: .serif, weight: .semibold))
+                .padding(.top, 24).padding(.bottom, 4)
+            RoomPicker(title: "Video layout", choices: VideoLayoutPref.mobileCases,
+                       selection: $session.personalPrefs.videoLayout, label: \.label)
+            if session.personalPrefs.videoLayout != .externalCall {
+                RoomLine()
+                RoomSwitch(title: "Join with microphone on", isOn: $session.personalPrefs.autoJoinAudio)
+                if session.personalPrefs.videoLayout != .audioOnly {
+                    RoomLine()
+                    RoomSwitch(title: "Join with camera on", isOn: $session.personalPrefs.autoJoinCamera)
+                    RoomLine()
+                    RoomSwitch(title: "Use less data", isOn: $session.personalPrefs.preferLowBandwidth)
                 }
-
-                dividerLine
-                toggleRow("Join with microphone on", isOn: $session.personalPrefs.autoJoinAudio)
-                dividerLine
-                toggleRow("Join with camera on", isOn: $session.personalPrefs.autoJoinCamera)
-                dividerLine
-                toggleRow("Lower video bandwidth", isOn: $session.personalPrefs.preferLowBandwidth)
             }
-            .padding(16)
-            .background(
-                RoundedRectangle(cornerRadius: HousePalette.outerRadius, style: .continuous)
-                    .fill(HousePalette.well.opacity(0.72))
-            )
-        }
-    }
-
-    // MARK: - Six House Games Guide Link
-
-    private var gamesReferenceRow: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            sectionHeader("HOUSE RULES")
-
-            NavigationLink {
-                HouseGamesGuideView()
-            } label: {
-                HStack(spacing: 14) {
-                    Image(systemName: "book.pages.fill")
-                        .font(.title3)
-                        .foregroundStyle(HousePalette.brass)
-
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("All Six Games")
-                            .font(.body.weight(.semibold))
-                            .foregroundStyle(HousePalette.textPrimary)
-                        Text("Pitch, Rolling Green, Nerts, Cribbage, Bridge, Tiles")
-                            .font(.footnote)
-                            .foregroundStyle(HousePalette.textSecondary)
-                            .lineLimit(1)
+            RoomLine()
+            RoomRow(title: "Reset My Deck", destructive: true) { confirmingReset = true }
+                .confirmationDialog("Reset My Deck?", isPresented: $confirmingReset, titleVisibility: .visible) {
+                    Button("Reset My Deck", role: .destructive) {
+                        editingName = false
+                        session.personalPrefs = .default
+                        appearance = .device
                     }
-
-                    Spacer(minLength: 8)
-
-                    Image(systemName: "chevron.right")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(HousePalette.textMuted)
+                    Button("Cancel", role: .cancel) {}
+                } message: {
+                    Text("Clear your name and restore the original card, appearance and video settings on this device?")
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 14)
-                .background(
-                    RoundedRectangle(cornerRadius: HousePalette.outerRadius, style: .continuous)
-                        .fill(HousePalette.well.opacity(0.72))
-                )
+        }
+        .onAppear { originalName = session.personalPrefs.displayName }
+        .onDisappear {
+            session.personalPrefs = session.personalPrefs.normalized()
+            let name = session.personalPrefs.displayName
+            guard let originalName, !name.isEmpty, name != originalName,
+                  case .live(let room) = session.activeTable else { return }
+            Task {
+                do { try await session.updateSeat(.name(name), in: room) }
+                catch { room.lastError = "Your name was saved here. The house couldn’t update your chair." }
             }
-            .buttonStyle(.plain)
         }
     }
+}
 
-    private var resetRow: some View {
-        Button {
-            HouseHaptics.warning()
-            withAnimation(.spring(response: 0.28, dampingFraction: 0.8)) {
-                session.personalPrefs = .default
-            }
-        } label: {
-            Text("Reset Deck Defaults")
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(HousePalette.alertCoral)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 12)
+struct DeckPreview: View {
+    let prefs: PersonalPrefs
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private static let cards: [PitchCard] = [
+        .standard(suit: .spades, rank: 10),
+        .standard(suit: .hearts, rank: 3),
+        .standard(suit: .clubs, rank: 11),
+        .standard(suit: .diamonds, rank: 13),
+        .standard(suit: .hearts, rank: 14)
+    ]
+
+    var body: some View {
+        let size: CGFloat = switch prefs.indexSize {
+        case .standard: 68
+        case .large: 81
+        case .extraLarge: 94
         }
-        .buttonStyle(.plain)
-    }
-
-    // MARK: - Helpers
-
-    private func sectionHeader(_ text: String) -> some View {
-        Text(text)
-            .font(.subheadline.weight(.semibold))
-            .tracking(0.8)
-            .foregroundStyle(HousePalette.textMuted)
-            .padding(.horizontal, 4)
-    }
-
-    private var dividerLine: some View {
-        Rectangle()
-            .fill(HousePalette.hairline)
-            .frame(height: 1)
-    }
-
-    private func toggleRow(_ title: String, isOn: Binding<Bool>) -> some View {
-        Toggle(isOn: isOn) {
-            Text(title)
-                .font(.body)
-                .foregroundStyle(HousePalette.textPrimary)
-        }
-        .tint(HousePalette.brass)
-    }
-
-    private func segmentedControlRow<T: Hashable>(
-        label: String,
-        options: [T],
-        selection: Binding<T>,
-        title: @escaping (T) -> String
-    ) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(label)
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(HousePalette.textSecondary)
-
-            HStack(spacing: 4) {
-                ForEach(options, id: \.self) { option in
-                    let active = selection.wrappedValue == option
-                    Button {
-                        guard !active else { return }
-                        HouseHaptics.selection()
-                        withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
-                            selection.wrappedValue = option
-                        }
-                    } label: {
-                        Text(title(option))
-                            .font(.subheadline.weight(active ? .semibold : .medium))
-                            .foregroundStyle(active ? HousePalette.brass : HousePalette.textSecondary)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 10)
-                            .background {
-                                if active {
-                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                        .fill(HousePalette.raised)
-                                        .overlay(
-                                            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                                .strokeBorder(HousePalette.brass.opacity(0.75), lineWidth: 1.2)
-                                        )
-                                }
-                            }
-                    }
-                    .buttonStyle(.plain)
+        let left = prefs.handedness == .left
+        GeometryReader { proxy in
+            let width = min(size, proxy.size.width * 0.31)
+            let stride = min(width * 0.56, (proxy.size.width - width * 1.4) / 4)
+            ZStack {
+                ForEach(Array(Self.cards.enumerated()), id: \.element.id) { i, card in
+                    let position = CGFloat(i - 2) * (left ? -1 : 1)
+                    PlayingCardView(card: card, prefs: prefs, size: .preview, explicitWidth: width,
+                                    mirrorIndexRight: left, directionalShadowX: left ? 3 : -3)
+                        .rotationEffect(.degrees(Double(position) * 7))
+                        .offset(x: position * stride, y: position * position * 4 - 10)
+                        .zIndex(Double(i))
                 }
             }
-            .padding(3)
-            .background(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(Color.black.opacity(0.30))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(HousePalette.hairline, lineWidth: 1)
-            )
+            .frame(width: proxy.size.width, height: proxy.size.height)
         }
-    }
-
-    private func menuPickerPill<T: Hashable>(
-        selectedTitle: String,
-        options: [T],
-        title: @escaping (T) -> String,
-        onSelect: @escaping (T) -> Void
-    ) -> some View {
-        Menu {
-            ForEach(options, id: \.self) { option in
-                Button(title(option)) {
-                    onSelect(option)
-                }
-            }
-        } label: {
-            HStack(spacing: 6) {
-                Text(selectedTitle)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(HousePalette.brass)
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(HousePalette.textMuted)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 7)
-            .background(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(HousePalette.raised.opacity(0.70))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .strokeBorder(HousePalette.hairlineStrong, lineWidth: 1)
-            )
-        }
-        .buttonStyle(.plain)
-        #if os(macOS)
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        #endif
-        .fixedSize()
+        .frame(height: 190)
+        .animation(reduceMotion ? nil : .spring(duration: 0.32, bounce: 0.12), value: prefs.handedness)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: prefs.indexSize)
+        .accessibilityHidden(true)
     }
 }

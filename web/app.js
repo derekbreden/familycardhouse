@@ -1,4 +1,6 @@
-import { createProgressiveRulesController } from './rules-ui.js';
+import { resolveGameRules, summarizeRules, openRules, gamePiece } from './rules-ui.js';
+import { applyPrefs, loadPrefs, savePrefs, openDeck, confirmChoice, element } from './settings.js';
+import { linkQR } from './qr.js';
 import { VideoHangout } from './video.js';
 import { renderSeatPod } from './games/common.js';
 import { renderPitch } from './games/pitch.js';
@@ -8,805 +10,849 @@ import { renderRollingGreen } from './games/rolling_green.js';
 import { renderCribbage } from './games/cribbage.js';
 import { renderBridge } from './games/bridge.js';
 
-const RENDERERS = {
-  pitch: renderPitch,
-  tiles: renderTiles,
-  nerts: renderNerts,
-  rolling_green: renderRollingGreen,
-  cribbage: renderCribbage,
-  bridge: renderBridge,
+const renderers = {
+  pitch: renderPitch, tiles: renderTiles, nerts: renderNerts,
+  rolling_green: renderRollingGreen, cribbage: renderCribbage, bridge: renderBridge,
 };
-
-let rulesController = null;
-
-const PREFS_KEY = 'fch_personal_prefs_v1';
-const TOKEN_KEY = 'fch_seat_token_v1';
-const LAYOUT_ORDER = ['around_table', 'top_strip', 'side_dock', 'floating_tiles'];
-const LAYOUT_NAMES = {
-  around_table: 'Around table',
-  top_strip: 'Top strip',
-  side_dock: 'Side dock',
-  floating_tiles: 'Floating',
-  audio_only: 'Audio only',
-  external_call: 'Another call',
-};
-
-const el = (id) => document.getElementById(id);
+const tokenKey = 'fch_seat_token_v1';
+const el = id => document.getElementById(id);
+const show = (id, visible) => el(id).classList.toggle('hidden', !visible);
+const invoke = window.__TAURI__?.core?.invoke;
+const menu = el('table-menu-dialog');
+const houseDialog = el('host-dialog');
+const reconnecting = 'Reconnecting…';
 
 const state = {
-  token: null,
-  adminToken: null,
-  house: null,
-  catalog: [],
-  selectedGame: 'pitch',
-  activeView: null,
-  viewingLobby: false,
-  ws: null,
-  reconnectTimer: null,
-  prefs: loadPrefs(),
+  token: null, house: null, selectedGame: null, activeView: null,
+  viewingLobby: false, ws: null, reconnectTimer: null, prefs: loadPrefs(),
 };
+const inGame = () => state.activeView && !state.viewingLobby;
+const selected = () => state.house.catalog.find(g => g.kind === state.selectedGame);
+const myself = () => state.house.seats.find(s => s.id === state.house.your_seat_id);
 
-function loadPrefs() {
-  const defaults = {
-    handedness: 'right',
-    card_sort: 'trump_first',
-    index_size: 'large',
-    high_contrast: false,
-    video_layout: 'around_table',
-    prefer_low_bandwidth: false,
-    opt_in_local_telemetry: false,
-  };
+async function request(path, method = 'GET', body, headers = {}) {
+  if (state.token) headers.Authorization = 'Bearer ' + state.token;
+  if (body != null) headers['Content-Type'] = 'application/json';
+  const response = await fetch(path, {
+    method, headers, body: body == null ? undefined : typeof body === 'string' ? body : JSON.stringify(body),
+  }).catch(() => null);
+  if (!response) throw new Error('Connection lost. Try again in a moment.');
+  if (!response.ok) {
+    const error = await response.json().catch(() => null);
+    throw Object.assign(new Error(error?.message || error?.error || 'That didn’t work. Try again.'), { status: response.status });
+  }
+  return response;
+}
+
+async function json(...args) {
+  const response = await request(...args);
+  return response.json();
+}
+
+async function attempt(button, status, work) {
+  if (button.disabled) return;
+  button.disabled = true;
+  el(status).textContent = '';
   try {
-    const nativePrefs = window.__FCH_NATIVE_PREFS__ || {};
-    const saved = JSON.parse(localStorage.getItem(PREFS_KEY) || '{}');
-    return { ...defaults, ...saved, ...nativePrefs };
-  } catch {
-    return defaults;
+    await work();
+  } catch (err) {
+    el(status).textContent = err.message || String(err);
+  } finally {
+    if (el(status).textContent) el(status).scrollIntoView({ block: 'nearest' });
+    button.disabled = false;
+    if (button.id === 'btn-start-game') updateDealAvailability();
   }
-}
-
-function savePrefs(next) {
-  state.prefs = { ...state.prefs, ...next };
-  try { localStorage.setItem(PREFS_KEY, JSON.stringify(state.prefs)); } catch {}
-  applyPrefs();
-  if (state.activeView && !state.viewingLobby) {
-    renderGameView(state.activeView);
-  }
-}
-
-function applyPrefs() {
-  document.documentElement.dataset.handedness = state.prefs.handedness;
-  document.documentElement.dataset.indexSize = state.prefs.index_size;
-  document.documentElement.dataset.contrast = String(Boolean(state.prefs.high_contrast));
-  video.configure({ prefs: state.prefs });
-  syncMediaUI();
 }
 
 const video = new VideoHangout({
-  gridEl: el('video-grid'),
-  dockEl: el('video-dock'),
-  telemetryEl: el('vc-telemetry'),
-  outputSelectEl: el('vc-output'),
+  gridEl: el('video-grid'), dockEl: el('video-dock'), outputSelectEl: el('vc-output'),
   sendSignal: (toSeat, payload) => sendWs({ type: 'signal', to_seat: toSeat, payload }),
-  sendMediaState: (ms) => sendWs({ type: 'update_media_state', ...ms }),
-  sendTelemetry: (snap) => sendWs({ type: 'report_telemetry', ...snap }),
+  sendMediaState: ms => sendWs({ type: 'update_media_state', ...ms }),
   onStateChange: () => {
     syncMediaUI();
-    if (state.activeView && !state.viewingLobby) {
-      video.mountStreamsIntoSeats(el('game-root'));
-    } else {
-      renderSeats();
-    }
+    if (inGame()) video.mountStreamsIntoSeats(el('game-root'));
+    else renderSeats();
   },
 });
 
 function syncMediaUI() {
-  const joinBtn = el('btn-video-toggle');
-  const micBtn = el('vc-mic');
-  const camBtn = el('vc-cam');
-  const extBtn = el('vc-external-call');
-
-  if (joinBtn) {
-    const showJoin = !video.joined || video.inExternalCall;
-    joinBtn.classList.toggle('hidden', !showJoin);
-    joinBtn.textContent = video.inExternalCall ? 'On another call' : 'Join video';
-    joinBtn.classList.toggle('is-live', false);
-  }
-  if (micBtn) {
-    micBtn.classList.toggle('hidden', !video.joined || video.inExternalCall);
-    const micLive = video.audioEnabled && !video.inExternalCall;
-    micBtn.setAttribute('aria-pressed', String(micLive));
-    micBtn.textContent = micLive ? 'Mic' : 'Muted';
-  }
-  if (camBtn) {
-    camBtn.classList.toggle('hidden', !video.joined || video.inExternalCall);
-    const camLive = video.videoEnabled && !video.inExternalCall;
-    camBtn.setAttribute('aria-pressed', String(camLive));
-    camBtn.textContent = camLive ? 'Cam' : 'Cam off';
-  }
-  if (extBtn) {
-    extBtn.setAttribute('aria-pressed', String(video.inExternalCall));
-  }
-
-  // Keep calm Table Menu switches in sync
-  if (el('menu-mic-toggle')) el('menu-mic-toggle').checked = video.audioEnabled && !video.inExternalCall;
-  if (el('menu-cam-toggle')) el('menu-cam-toggle').checked = video.videoEnabled && !video.inExternalCall;
-  if (el('menu-external-toggle')) el('menu-external-toggle').checked = video.inExternalCall;
-  if (el('menu-video-join')) el('menu-video-join').textContent = video.joined ? 'Leave video call' : 'Join video call';
-  if (el('menu-layout')) el('menu-layout').textContent = `Video: ${LAYOUT_NAMES[video.layout] || 'Around table'}`;
+  const joined = video.joined && !video.inExternalCall;
+  show('btn-video-toggle', !joined);
+  show('vc-mic', joined);
+  show('vc-cam', joined);
+  show('menu-media', joined);
+  show('video-dock', joined);
+  show('vc-pip', Boolean(document.pictureInPictureEnabled));
+  el('btn-video-toggle').textContent = video.inExternalCall ? 'On another call' : 'Join video';
+  el('vc-mic').setAttribute('aria-pressed', String(video.audioEnabled));
+  el('vc-cam').setAttribute('aria-pressed', String(video.videoEnabled));
+  el('vc-audio-only').setAttribute('aria-pressed', String(!video.videoEnabled));
+  el('vc-mic').textContent = video.audioEnabled ? 'Mic' : 'Muted';
+  el('vc-cam').textContent = video.videoEnabled ? 'Camera' : 'Camera off';
+  el('menu-mic-toggle').checked = joined && video.audioEnabled;
+  el('menu-cam-toggle').checked = joined && video.videoEnabled;
+  el('menu-video-join').textContent = joined ? 'Leave call' : 'Join video';
 }
 
 function syncModeChrome() {
-  const inGame = Boolean(state.activeView) && !state.viewingLobby;
-  document.body.classList.toggle('in-game', inGame);
-  el('btn-table-menu').classList.toggle('hidden', !inGame);
-  el('lobby-brand').classList.toggle('hidden', inGame);
-  el('game-title-crumb').classList.toggle('hidden', !inGame);
-  el('game-center-summary').classList.toggle('hidden', !inGame);
-  el('lobby-view').classList.toggle('hidden', inGame);
-  el('table-view').classList.toggle('hidden', !inGame);
-}
-
-function authHeaders() {
-  const h = { 'Content-Type': 'application/json' };
-  const tok = state.token || state.adminToken;
-  if (tok) h.Authorization = `Bearer ${tok}`;
-  return h;
-}
-
-function sendWs(msg) {
-  if (state.ws && state.ws.readyState === WebSocket.OPEN) {
-    state.ws.send(JSON.stringify(msg));
-    return true;
-  }
-  return false;
-}
-
-async function sendAction(action) {
-  el('table-feedback').textContent = '';
-  const action_id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-  const expected_version = state.activeView && !isRealtime(state.activeView.kind)
-    ? state.activeView.version
-    : null;
-  if (sendWs({ type: 'game_action', action_id, expected_version, action })) return;
-  const res = await fetch('/api/game/action', {
-    method: 'POST',
-    headers: authHeaders(),
-    body: JSON.stringify({ action_id, expected_version, action }),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    el('table-feedback').textContent = data.message || 'Move could not be applied.';
-  } else if (data.view) {
-    renderGameView(data.view);
+  const playing = Boolean(inGame());
+  document.body.classList.toggle('in-game', playing);
+  show('btn-table-menu', playing);
+  show('lobby-brand', !playing);
+  show('lobby-view', !playing);
+  show('table-view', playing);
+  show('return-to-hand', !playing && state.activeView);
+  el('btn-start-game').classList.toggle('primary', !state.activeView || state.activeView.finished);
+  if (!playing) {
+    el('return-label').textContent = state.activeView?.finished ? 'Final scores' : 'Hand in progress';
+    el('active-game-summary').textContent = '';
+    el('active-game-name').textContent = '';
   }
 }
 
-function isRealtime(kind) {
-  return kind === 'nerts' || kind === 'rolling_green';
-}
-
-function parseEntryParams() {
-  const hash = new URLSearchParams(location.hash.slice(1));
-  const query = new URLSearchParams(location.search);
-  const pathMatch = location.pathname.match(/^\/join\/([A-Za-z0-9_-]+)$/);
-  const invite = pathMatch?.[1] || query.get('invite') || hash.get('invite');
-  const token = hash.get('seat') || hash.get('token') || query.get('token');
-  const admin = hash.get('admin');
-  return { invite, token, admin };
-}
-
-async function boot() {
-  applyPrefs();
-  bindControls();
-
-  if (window.__TAURI__?.core?.invoke) {
-    try {
-      const info = await window.__TAURI__.core.invoke('get_house_endpoint');
-      if (info?.admin_token) state.adminToken = info.admin_token;
-    } catch {}
-  }
-
-  const { invite, token, admin } = parseEntryParams();
-  if (admin) {
-    state.adminToken = admin;
-    history.replaceState(null, '', '/');
-  }
-  if (token) {
-    state.token = token;
-    try { localStorage.setItem(TOKEN_KEY, token); } catch {}
-    history.replaceState(null, '', '/');
-  } else if (!invite) {
-    try { state.token = localStorage.getItem(TOKEN_KEY); } catch {}
-  }
-
-  const isMobileWeb = /iPhone|iPad|Android/i.test(navigator.userAgent) && !window.__FCH_NATIVE_PREFS__;
-  el('app-install-bar').classList.toggle('hidden', !isMobileWeb);
-  el('door-app-hint').classList.toggle('hidden', !isMobileWeb);
-
-  if (state.token || state.adminToken) {
-    const ok = await loadHouseState();
-    if (ok) {
-      showShell();
-      connectWs();
-      return;
-    }
-  }
-
-  if (invite) {
-    await showDoorway(invite);
-    return;
-  }
-
-  const bootRes = await fetch('/api/bootstrap').catch(() => null);
-  if (bootRes?.ok) {
-    const bootData = await bootRes.json();
-    if (bootData.seat_token) state.token = bootData.seat_token;
-    if (bootData.admin_token) state.adminToken = bootData.admin_token;
-    if (await loadHouseState()) {
-      showShell();
-      connectWs();
-      return;
-    }
-  }
-
-  await showDoorway('');
-}
-
-async function showDoorway(inviteCode) {
-  el('doorway').classList.remove('hidden');
-  el('app-shell').classList.add('hidden');
-  const infoRes = await fetch(`/api/invite-info?code=${encodeURIComponent(inviteCode)}`).catch(() => null);
-  if (infoRes?.ok) {
-    const info = await infoRes.json();
-    el('door-house-name').textContent = info.house_name || 'Family Card House';
-    if (!info.usable && inviteCode) {
-      el('door-status').textContent = 'That invitation link has expired or been replaced. Ask the host for a fresh link.';
-    }
-  }
-  el('join-form').onsubmit = async (e) => {
-    e.preventDefault();
-    const guest_name = el('guest-name').value.trim();
-    if (!guest_name) return;
-    const autoAudio = Boolean(el('door-auto-audio')?.checked);
-    const autoVideo = Boolean(el('door-auto-video')?.checked);
-
-    el('door-status').textContent = 'Knocking…';
-    const res = await fetch('/api/join', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ code: inviteCode, guest_name }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      el('door-status').textContent = data.error || 'Could not sit down with that link.';
-      return;
-    }
-    if (data.outcome === 'seated' && data.seat?.session_token) {
-      state.token = data.seat.session_token;
-      try { localStorage.setItem(TOKEN_KEY, state.token); } catch {}
-      history.replaceState(null, '', '/');
-      await loadHouseState();
-      showShell();
-      connectWs();
-      if (autoAudio || autoVideo) {
-        video.join({ audio: autoAudio, video: autoVideo, silentOnNoDevice: true }).catch(() => {});
-      }
-    } else if (data.outcome === 'pending') {
-      el('door-status').textContent = 'Waiting for the host to let you in…';
-      pollAdmission(data.admission_id, data.claim_token, { autoAudio, autoVideo });
-    }
-  };
-}
-
-function pollAdmission(admissionId, claimToken, mediaPref) {
-  const timer = setInterval(async () => {
-    const res = await fetch(`/api/admission?id=${encodeURIComponent(admissionId)}&claim=${encodeURIComponent(claimToken)}`).catch(() => null);
-    if (!res?.ok) return;
-    const data = await res.json();
-    if (data.status === 'admitted' && data.session_token) {
-      clearInterval(timer);
-      state.token = data.session_token;
-      try { localStorage.setItem(TOKEN_KEY, state.token); } catch {}
-      history.replaceState(null, '', '/');
-      await loadHouseState();
-      showShell();
-      connectWs();
-      if (mediaPref?.autoAudio || mediaPref?.autoVideo) {
-        video.join({ audio: mediaPref.autoAudio, video: mediaPref.autoVideo, silentOnNoDevice: true }).catch(() => {});
-      }
-    } else if (data.status === 'denied') {
-      clearInterval(timer);
-      el('door-status').textContent = 'The host did not admit this request.';
-    }
-  }, 1500);
-}
-
-async function loadHouseState() {
-  const res = await fetch('/api/house', { headers: authHeaders() }).catch(() => null);
-  if (!res?.ok) return false;
-  const data = await res.json();
-  state.house = data;
-  state.catalog = data.catalog || [];
-  renderHouse();
-  if (data.active_game) {
-    state.viewingLobby = false;
-    renderGameView(data.active_game);
-  } else {
-    state.activeView = null;
-    syncModeChrome();
-  }
+function sendWs(message) {
+  if (state.ws?.readyState !== WebSocket.OPEN) return false;
+  state.ws.send(JSON.stringify(message));
   return true;
 }
 
-function showShell() {
-  el('doorway').classList.add('hidden');
-  el('app-shell').classList.remove('hidden');
-  syncModeChrome();
+async function sendAction(action) {
+  const view = state.activeView;
+  const payload = {
+    action, action_id: Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8),
+    expected_version: ['nerts', 'rolling_green'].includes(view.kind) ? null : view.version,
+  };
+  el('table-feedback').textContent = '';
+  if (sendWs({ type: 'game_action', ...payload })) return;
+  try {
+    const data = await json('/api/game/action', 'POST', payload);
+    if (data.view && state.activeView === view) renderGameView(data.view);
+  } catch (err) {
+    el('table-feedback').textContent = err.message;
+  }
+}
+
+function rememberSeat(token) {
+  state.token = token;
+  try {
+    if (token) localStorage.setItem(tokenKey, token);
+    else localStorage.removeItem(tokenKey);
+  } catch {}
+}
+
+async function boot() {
+  const hash = new URLSearchParams(location.hash.slice(1));
+  const query = new URLSearchParams(location.search);
+  const invite = query.get('invite') || hash.get('invite') || location.pathname.match(/^\/join\/([\w-]+)$/)?.[1];
+  const seat = hash.get('seat') || hash.get('token') || query.get('token');
+  let desktop = hash.get('desktop_token');
+  if (desktop || seat || hash.has('admin')) history.replaceState(null, '', '/');
+  applyPrefs(state.prefs);
+  bindControls();
+  if (invoke) {
+    if (!desktop) desktop = (await invoke('get_house_endpoint').catch(() => null))?.adminBootstrapToken;
+    const stored = await invoke('read_deck').catch(() => null);
+    if (stored) state.prefs = savePrefs(stored);
+  }
+  video.configure({ prefs: state.prefs });
+  const mobileWeb = /iPhone|iPad|Android/i.test(navigator.userAgent) && !window.__FCH_NATIVE_PREFS__;
+  show('app-install-bar', mobileWeb);
+  show('door-app-hint', mobileWeb);
+
+  if (seat) rememberSeat(seat);
+  else if (hash.get('admin')) state.token = hash.get('admin');
+  else if (!desktop && !invite) {
+    try { state.token = localStorage.getItem(tokenKey); } catch {}
+  }
+  if (state.token) {
+    try { return await enterHouse(); }
+    catch (error) {
+      if (error.status !== 401 && error.status !== 403) throw error;
+      rememberSeat(null);
+      if (seat) return showDoorway(null, 'That seat link has been replaced. Ask the host for a fresh one.');
+    }
+  }
+  if (invite) return showDoorway(invite);
+  const credentials = await json('/api/bootstrap', 'GET', null,
+    desktop ? { 'X-Desktop-Token': desktop } : {}).catch(() => null);
+  if (!credentials) return showDoorway(null, 'Open the invitation from your host to sit down.');
+  state.token = credentials.seat_token || credentials.admin_token;
+  return enterHouse();
+}
+
+async function showDoorway(code, note = '') {
+  show('app-shell', false);
+  show('doorway', true);
+  show('join-form', false);
+  el('door-status').textContent = note;
+  if (!code) return;
+  const info = await json('/api/invite-info?code=' + encodeURIComponent(code));
+  el('door-house-name').textContent = info.house_name;
+  if (!info.usable) {
+    el('door-status').textContent = 'That invitation has expired or been replaced. Ask the host for a fresh link.';
+    return;
+  }
+  show('join-form', true);
+  el('guest-name').value = state.prefs.display_name;
+  el('door-auto-audio').checked = state.prefs.auto_join_audio;
+  el('door-auto-video').checked = state.prefs.auto_join_camera && state.prefs.video_layout !== 'audio_only';
+  if (state.prefs.video_layout === 'external_call') {
+    el('door-auto-video').checked = el('door-auto-audio').checked = false;
+  }
+  el('btn-sit').textContent = info.require_host_admission ? 'Knock' : 'Sit down';
+  el('join-form').onsubmit = e => {
+    e.preventDefault();
+    const guest_name = el('guest-name').value.trim();
+    if (!guest_name) return el('guest-name').focus();
+    attempt(el('btn-sit'), 'door-status', async () => {
+      const audio = el('door-auto-audio').checked;
+      const camera = el('door-auto-video').checked;
+      const result = await json('/api/join', 'POST', { code, guest_name });
+      let token = result.seat?.session_token;
+      if (result.outcome === 'pending') {
+        el('door-status').textContent = 'Waiting for the host to let you in…';
+        const search = new URLSearchParams({ id: result.admission_id, claim: result.claim_token });
+        while (!token) {
+          await new Promise(resolve => setTimeout(resolve, 1500));
+          const status = await json('/api/admission?' + search);
+          if (status.status === 'denied') throw new Error('The host declined this request.');
+          token = status.session_token;
+        }
+      }
+      if (!token) throw new Error('Try sitting down again.');
+      state.prefs = savePrefs({ ...state.prefs, display_name: guest_name });
+      rememberSeat(token);
+      history.replaceState(null, '', '/');
+      await enterHouse();
+      if (audio || camera) await joinCall(audio, camera);
+    });
+  };
+}
+
+async function enterHouse() {
+  const house = await json('/api/house');
+  state.selectedGame = house.default_game || 'pitch';
+  state.viewingLobby = false;
+  state.activeView = null;
+  show('doorway', false);
+  show('app-shell', true);
+  renderHouse(house);
+  connectWs();
 }
 
 function connectWs() {
-  if (state.ws) try { state.ws.close(); } catch {}
-  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const tok = encodeURIComponent(state.token || state.adminToken || '');
-  const ws = new WebSocket(`${proto}//${location.host}/ws?token=${tok}`);
+  clearTimeout(state.reconnectTimer);
+  state.ws?.close();
+  const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  const ws = new WebSocket(protocol + '//' + location.host + '/ws?token=' + encodeURIComponent(state.token));
   state.ws = ws;
-
   ws.onopen = () => {
-    clearTimeout(state.reconnectTimer);
-    updateBadge(state.house?.connection_mode);
+    if (state.ws !== ws) return;
+    el('connection-badge').textContent = '';
+    if (el('table-feedback').textContent === reconnecting) el('table-feedback').textContent = '';
+    if (video.joined) video.broadcastMedia();
   };
-
-  ws.onmessage = (ev) => {
+  ws.onmessage = ev => {
+    if (state.ws !== ws) return;
     let msg;
     try { msg = JSON.parse(ev.data); } catch { return; }
-    if (msg.type === 'house_state') {
-      state.house = { ...(state.house || {}), ...msg };
-      renderHouse();
-      if (msg.active_game) {
-        state.viewingLobby = false;
-        renderGameView(msg.active_game);
-      }
-    } else if (msg.type === 'game_view') {
-      state.viewingLobby = false;
-      renderGameView(msg);
-    } else if (msg.type === 'action_rejected') {
-      el('table-feedback').textContent = msg.message || 'Action rejected.';
-    } else if (msg.type === 'signal') {
-      video.handleSignal(msg.from_seat, msg.payload);
-    } else if (msg.type === 'peer_presence') {
-      if (state.house) state.house.online_seat_ids = msg.online_seat_ids;
-      renderSeats();
-      video.syncOnlinePeers(msg.online_seat_ids);
-      if (state.activeView && !state.viewingLobby) {
-        renderGameView(state.activeView);
-      }
+    switch (msg.type) {
+      case 'house_state':
+        renderHouse({ ...state.house, ...msg });
+        break;
+      case 'admin_changed':
+        refreshAdmin();
+        break;
+      case 'game_view':
+        renderGameView(msg);
+        break;
+      case 'action_rejected':
+        el('table-feedback').textContent = msg.message || 'Choose a different move.';
+        break;
+      case 'signal':
+        video.handleSignal(msg.from_seat, msg.payload).catch(() => {});
+        break;
+      case 'peer_presence':
+        state.house.online_seat_ids = msg.online_seat_ids;
+        video.syncOnlinePeers(msg.online_seat_ids);
+        renderSeats();
+        renderStewardship();
+        if (inGame()) renderGameView(state.activeView);
+        break;
     }
   };
-
   ws.onclose = () => {
-    el('connection-badge').textContent = 'Reconnecting…';
-    state.reconnectTimer = setTimeout(connectWs, 1500);
+    if (state.ws !== ws) return;
+    el('connection-badge').textContent = reconnecting;
+    if (state.activeView) el('table-feedback').textContent = reconnecting;
+    state.reconnectTimer = setTimeout(async () => {
+      if (state.ws !== ws) return;
+      try {
+        const updated = await json('/api/house');
+        if (state.ws !== ws) return;
+        renderHouse(updated);
+      } catch (error) {
+        if (state.ws !== ws) return;
+        if (error.status === 401 || error.status === 403) {
+          video.leave();
+          rememberSeat(null);
+          document.querySelectorAll('dialog[open]').forEach(d => d.close());
+          el('game-root').replaceChildren();
+          return showDoorway(null, 'This seat is no longer on this device. Ask the host for a fresh link.');
+        }
+      }
+      connectWs();
+    }, 1500);
   };
 }
 
-function updateBadge(mode) {
-  const labels = {
-    direct_https: 'Direct HTTPS · Your laptop is the server',
-    lan_local: 'Home network · Your laptop is the server',
-    assisted_relay: 'Connected via minimal relay · Your laptop is the server',
-    managed_cloud: 'Hosted house · Always open',
-    offline_loopback: 'Local table',
-  };
-  el('connection-badge').textContent = labels[mode] || 'Connected';
-}
-
-function renderHouse() {
-  const h = state.house;
-  if (!h) return;
-  el('house-title').textContent = h.house_name || 'Family Card House';
-  el('menu-house-sub').textContent = h.house_name || 'Family Card House';
-  updateBadge(h.connection_mode);
-
-  const isHost = Boolean(h.is_admin);
-  el('btn-invite').classList.toggle('hidden', !isHost);
-  el('btn-host-drawer').classList.toggle('hidden', !isHost);
-  el('menu-open-host').classList.toggle('hidden', !isHost);
-  el('btn-back-lobby').textContent = isHost ? 'Switch Game / Back to Lobby' : 'Back to Lobby';
-  el('server-role-note').classList.toggle('hidden', h.connection_mode === 'managed_cloud');
-  if (h.invite_url) el('host-invite-url').value = h.invite_url;
-  if (h.network_detail) el('host-net-detail').textContent = h.network_detail;
-
-  const me = (h.seats || []).find((s) => s.id === h.your_seat_id);
-  el('footer-identity').textContent = `${h.house_name}${me ? ` · Sitting as ${me.name}` : ''}`;
-
+function renderHouse(house) {
+  const changedCatalog = state.house?.catalog !== house.catalog;
+  state.house = house;
+  el('house-title').textContent = house.house_name;
+  show('btn-invite', house.is_admin);
+  show('btn-host-drawer', house.is_admin);
+  show('menu-open-host', house.is_admin);
   video.configure({
-    mySeatId: h.your_seat_id,
-    myName: me?.name || 'You',
-    seats: h.seats || [],
-    iceServers: h.ice_servers || [],
-    prefs: state.prefs,
+    mySeatId: house.your_seat_id, myName: myself()?.name, seats: house.seats,
+    iceServers: house.ice_servers, prefs: state.prefs,
   });
-  video.syncOnlinePeers(h.online_seat_ids || []);
-
+  video.syncOnlinePeers(house.online_seat_ids || []);
+  if (changedCatalog) renderGameCatalog();
   renderSeats();
-  renderGameCatalog();
-  if (!state.activeView && h.default_game) {
-    selectGameCard(h.default_game);
-  }
-  syncModeChrome();
+  renderStewardship();
+  if (house.active_game) renderGameView(house.active_game);
+  else syncModeChrome();
+}
+
+function presentSeats() {
+  const online = new Set(state.house.online_seat_ids);
+  online.add(state.house.your_seat_id);
+  return state.house.seats.filter(s => online.has(s.id));
+}
+
+function playingSeats() {
+  return presentSeats().filter(s => s.role !== 'spectator').slice(0, selected()?.max_players);
 }
 
 function renderSeats() {
   const h = state.house;
   if (!h) return;
-  const online = new Set(h.online_seat_ids || []);
+  const seats = presentSeats();
+  const playing = playingSeats();
   const list = el('seats-list');
   list.replaceChildren();
-  for (const seat of h.seats || []) {
-    const li = document.createElement('li');
-    li.className = 'lobby-seat-item';
-    const isMe = seat.id === h.your_seat_id;
-    const roleTag = seat.role === 'host'
-      ? (isMe ? 'You · Host' : 'Host')
-      : (isMe ? 'You' : (online.has(seat.id) ? 'Here' : 'Away'));
-    const pod = renderSeatPod(seat, {
-      isOnline: online.has(seat.id),
-      mediaState: video.getSeatMediaState(seat.id),
-      statText: roleTag,
-    });
-    li.append(pod);
-    list.append(li);
+  for (const seat of seats) {
+    const me = seat.id === h.your_seat_id;
+    const host = seat.role === 'host' && seat.name.toLowerCase() !== 'host';
+    const role = host ? (me ? 'You · Host' : 'Host') : me ? 'You' : '';
+    const item = element('li', 'lobby-seat-item');
+    item.append(renderSeatPod(seat, {
+      isSelf: me, mediaState: video.getSeatMediaState(seat.id),
+      statText: playing.includes(seat) ? role : 'Watching',
+    }));
+    list.append(item);
   }
-  el('lobby-seats-line').textContent = `${(h.seats || []).length} seated · ${online.size} at the table`;
-  if (!state.activeView || state.viewingLobby) {
-    video.mountStreamsIntoSeats(list);
-  }
-
-  const pending = h.pending_admissions || [];
-  el('admissions-box').classList.toggle('hidden', pending.length === 0);
-  const admList = el('admissions-list');
-  admList.replaceChildren();
-  for (const req of pending) {
-    const li = document.createElement('li');
-    li.className = 'row';
-    li.innerHTML = `<span>${escapeHtml(req.guest_name)} wants to sit down</span>`;
-    const allow = document.createElement('button');
-    allow.type = 'button';
-    allow.className = 'btn primary';
-    allow.textContent = 'Let in';
-    allow.onclick = async () => {
-      await fetch(`/api/admin/admit/${req.id}`, { method: 'POST', headers: authHeaders() });
-      await loadHouseState();
-    };
-    const deny = document.createElement('button');
-    deny.type = 'button';
-    deny.className = 'btn danger';
-    deny.textContent = 'Decline';
-    deny.onclick = async () => {
-      await fetch(`/api/admin/deny/${req.id}`, { method: 'POST', headers: authHeaders() });
-      await loadHouseState();
-    };
-    li.append(allow, deny);
-    admList.append(li);
-  }
+  el('lobby-seats-line').textContent = seats.length + ' at the table';
+  if (!inGame()) video.mountStreamsIntoSeats(list);
+  refreshDealBar();
 }
 
 function renderGameCatalog() {
   const grid = el('game-grid');
   grid.replaceChildren();
-  for (const g of state.catalog) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'game-card' + (state.selectedGame === g.kind ? ' selected' : '');
-    const countLabel = g.min_players === g.max_players
-      ? `${g.min_players} players`
-      : `${g.min_players}–${g.max_players} players`;
-    btn.innerHTML = `
-      <span class="meta">${countLabel}${g.realtime ? ' · Real-time' : ''}</span>
-      <h3>${escapeHtml(g.name)}</h3>
-      <span class="muted">${escapeHtml(g.tagline)}</span>
-    `;
-    btn.onclick = () => selectGameCard(g.kind);
+  for (const g of state.house.catalog) {
+    const btn = element('button', 'game-card');
+    btn.dataset.game = g.kind;
+    const count = g.min_players === g.max_players ? g.min_players : g.min_players + '–' + g.max_players;
+    btn.append(gamePiece(g.kind), element('strong', '', g.name), element('span', 'muted', count + ' players'));
+    btn.onclick = () => {
+      state.selectedGame = g.kind;
+      renderSeats();
+      el('rules-panel').scrollIntoView({ block: 'nearest' });
+    };
     grid.append(btn);
   }
 }
 
-function selectGameCard(kind) {
-  state.selectedGame = kind;
-  for (const card of el('game-grid').children) card.classList.remove('selected');
-  const idx = state.catalog.findIndex((g) => g.kind === kind);
-  if (idx >= 0) el('game-grid').children[idx]?.classList.add('selected');
+function refreshDealBar() {
+  const g = selected();
+  if (!g) return;
+  for (const button of el('game-grid').children) {
+    const picked = button.dataset.game === g.kind;
+    button.classList.toggle('selected', picked);
+    button.setAttribute('aria-pressed', String(picked));
+  }
+  el('rules-game-title').textContent = g.name;
+  const count = playingSeats().length;
+  if (!inGame() && state.lobbyRules?.open) state.lobbyRules.updateSeatCount?.(count);
+  el('rules-summary').textContent = summarizeRules(g.kind, state.house.saved_rules?.[g.kind], count);
+  const need = g.min_players - count;
+  const host = state.house.is_admin;
+  const verb = ['tiles', 'rolling_green'].includes(g.kind) ? 'Start ' : 'Deal ';
+  show('btn-start-game', host);
+  el('btn-start-game').textContent = verb + g.name;
+  updateDealAvailability();
+  el('deal-status').textContent = need > 0
+    ? 'Waiting for ' + need + ' more ' + (need === 1 ? 'player' : 'players') + '.'
+    : host ? '' : 'Waiting for the host to deal.';
+}
 
-  const meta = state.catalog[idx];
-  const saved = state.house?.saved_rules?.[kind] || {};
-  const isHost = Boolean(state.house?.is_admin);
-  const seatedCount = Math.max(0, (state.house?.seats || []).length);
+function updateDealAvailability() {
+  el('btn-start-game').disabled = playingSeats().length < selected().min_players || Boolean(state.dealing);
+}
 
-  el('rules-panel').classList.remove('hidden');
-  el('rules-game-title').textContent = meta?.name || kind;
-  rulesController?.setGame({
-    kind,
-    name: meta?.name || kind,
-    savedRules: saved,
-    isHost,
-    seatCount: seatedCount || (kind === 'pitch' ? 5 : 4),
+function editRules() {
+  const { kind, name } = selected();
+  state.lobbyRules = openRules({
+    kind, name, seatCount: playingSeats().length, readOnly: !state.house.is_admin,
+    rules: state.house.saved_rules?.[kind],
+    onSave: async rules => {
+      await request('/api/admin/rules/' + kind, 'PUT', rules);
+      state.house.saved_rules[kind] = rules;
+      refreshDealBar();
+    },
   });
 }
 
-function humanizeSummary(text) {
-  let out = String(text || '');
-  for (const s of state.house?.seats || []) {
-    if (s.id && s.name && out.includes(s.id)) {
-      out = out.split(s.id).join(s.name);
-    }
-  }
-  return out;
+async function deal() {
+  const { kind, name } = selected();
+  state.dealing = true;
+  try {
+    if (state.activeView && !state.activeView.finished && !await confirmChoice({
+      title: 'Start ' + name + '?', action: 'Start ' + name, danger: true,
+      message: 'This ends the hand in progress for everyone at the table.',
+    })) return;
+    const seats = playingSeats().map(s => s.id);
+    if (seats.length < selected().min_players) return refreshDealBar();
+    const rules = resolveGameRules(kind, state.house.saved_rules?.[kind]);
+    const data = await json('/api/game/start', 'POST', { game: kind, rules, seat_ids: seats });
+    state.viewingLobby = false;
+    renderGameView(data.view);
+  } finally { state.dealing = false; }
 }
 
 function renderGameView(view) {
   const previous = state.activeView;
   const newGame = !previous || previous.kind !== view.kind || previous.seat !== view.seat || previous.version > view.version;
-  if (newGame || previous.version !== view.version) {
-    el('table-feedback').textContent = '';
-  }
-  state.activeView = view;
+  if (newGame || previous.version !== view.version) el('table-feedback').textContent = '';
+  state.activeView = state.house.active_game = view;
   syncModeChrome();
-
-  const meta = state.catalog.find((g) => g.kind === view.kind);
-  const gameName = meta?.name || view.kind;
+  if (!inGame()) return;
+  const gameName = state.house.catalog.find(g => g.kind === view.kind)?.name || 'Game';
   el('active-game-name').textContent = gameName;
-  el('active-game-summary').textContent = humanizeSummary(view.summary || '');
+  el('active-game-summary').textContent = (state.house.seats || []).reduce(
+    (text, seat) => text.replaceAll(seat.id, seat.name), view.summary || '',
+  );
   el('menu-game-title').textContent = gameName;
-
-  const menuSec = el('menu-game-section');
-  const menuTitle = el('menu-game-section-title');
-  const menuActions = el('menu-game-actions');
-  if (menuSec && menuActions) {
-    menuActions.replaceChildren();
-    menuSec.classList.add('hidden');
-  }
-
-  const setTableMenuContent = (title, nodes) => {
-    if (!menuSec || !menuActions) return;
-    const list = (Array.isArray(nodes) ? nodes : [nodes]).filter(Boolean);
-    if (!list.length) {
-      menuActions.replaceChildren();
-      menuSec.classList.add('hidden');
-      return;
-    }
-    if (menuTitle && title) menuTitle.textContent = title;
-    menuActions.replaceChildren(...list);
-    menuSec.classList.remove('hidden');
-  };
-
-  const closeTableMenu = () => {
-    const dlg = el('table-menu-dialog');
-    if (dlg?.open) dlg.close();
-  };
-
-  const renderer = RENDERERS[view.kind];
+  el('menu-rules').textContent = summarizeRules(view.kind, view.state.rules, view.state.seats?.length);
+  el('menu-open-rules').onclick = () => openRules({
+    kind: view.kind, name: gameName, rules: view.state.rules,
+    seatCount: view.state.seats?.length, readOnly: true,
+  });
+  const actions = el('menu-game-actions');
+  const lookup = !newGame && actions.querySelector('.tiles-dict-box input');
+  const editingWord = document.activeElement === lookup;
+  actions.replaceChildren();
+  show('menu-game-section', false);
+  show('menu-score', false);
   const root = el('game-root');
-  if (renderer) {
-    renderer(root, view, {
-      newGame,
-      seats: state.house?.seats || [],
-      onlineSeatIds: state.house?.online_seat_ids || [],
-      mySeatId: view.seat || state.house?.your_seat_id,
-      isAdmin: Boolean(state.house?.is_admin),
-      video,
-      sendAction,
-      prefs: state.prefs,
-      rerender: () => renderGameView(view),
-      setTableMenuContent,
-      closeTableMenu,
-    });
-    video.mountStreamsIntoSeats(root);
-  } else {
-    root.textContent = JSON.stringify(view, null, 2);
+  renderers[view.kind](root, view, {
+    newGame, seats: state.house.seats, onlineSeatIds: state.house.online_seat_ids,
+    mySeatId: view.seat || state.house.your_seat_id, isAdmin: state.house.is_admin,
+    video, sendAction, prefs: state.prefs,
+    rerender: () => { if (state.activeView === view) renderGameView(view); },
+    setScoreSheet: fn => {
+      show('menu-score', true);
+      el('menu-score').onclick = () => { menu.close(); fn(); };
+    },
+    setTableMenuContent: (title, nodes) => {
+      const items = [nodes].flat().filter(Boolean);
+      show('menu-game-section', items.length > 0);
+      el('menu-game-section-title').textContent = title;
+      actions.replaceChildren(...items);
+    },
+    closeTableMenu: () => menu.close(),
+  });
+  if (lookup) {
+    const next = actions.querySelector('.tiles-dict-box input');
+    if (next) {
+      next.value = lookup.value;
+      if (editingWord) {
+        next.focus({ preventScroll: true });
+        next.setSelectionRange(lookup.selectionStart, lookup.selectionEnd);
+      }
+    }
   }
+  video.mountStreamsIntoSeats(root);
+}
+
+let adminVersion = 0;
+async function refreshAdmin() {
+  const version = ++adminVersion;
+  try {
+    const updated = await json('/api/house');
+    if (version !== adminVersion || updated.house_id !== state.house.house_id) return;
+    for (const key of ['is_admin', 'pending_admissions', 'invite_url', 'require_host_admission', 'seats']) {
+      state.house[key] = updated[key];
+    }
+    show('btn-invite', updated.is_admin);
+    show('btn-host-drawer', updated.is_admin);
+    show('menu-open-host', updated.is_admin);
+    renderSeats();
+    renderStewardship();
+  } catch {
+    el('host-status').textContent = 'Couldn’t refresh the house. Close it and try again.';
+  }
+}
+
+function openHouse() {
+  el('host-link-status').textContent = el('host-status').textContent = el('backup-status').textContent = '';
+  houseDialog.showModal();
+  houseDialog.querySelector('.sheet-body').scrollTop = 0;
+  refreshAdmin();
+}
+
+function setLink(prefix, url) {
+  const field = el(prefix === 'host' ? 'host-invite-url' : 'device-link');
+  if (field.value === url && url) return;
+  field.value = url;
+  if (prefix === 'host') el('host-link-status').textContent = '';
+  field.onclick = () => field.select();
+  el(prefix + '-scope').textContent = url ? linkScope(new URL(url).hostname) : '';
+  const code = url && linkQR(url);
+  el(prefix + '-qr').replaceChildren(...(code ? [code] : []));
+  show(prefix + '-qr', Boolean(code));
+}
+
+function linkScope(host) {
+  if (/^(?:127\.|0\.0\.0\.0$|\[::1?\]$)|(?:^|\.)localhost$/.test(host)) {
+    return 'This link works only on this computer. A phone can’t use this code.';
+  }
+  if (/^(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|169\.254\.|\[(?:f[cd]|fe[89ab]))|\.local$/.test(host)) {
+    return 'Join from a device on the same home network.';
+  }
+  return '';
+}
+
+async function copyLink(prefix) {
+  const field = el(prefix === 'host' ? 'host-invite-url' : 'device-link');
+  const status = el(prefix === 'host' ? 'host-link-status' : 'device-status');
+  try {
+    if (invoke) await invoke('copy_invite_link', { url: field.value });
+    else await navigator.clipboard.writeText(field.value);
+    status.textContent = 'Link copied.';
+  } catch {
+    field.select();
+    status.textContent = 'The link is selected. Choose Copy to share it.';
+  }
+}
+
+function adminButton(label, path, work, danger = false) {
+  const button = element('button', 'plain' + (danger ? ' danger' : ''), label);
+  button.onclick = () => attempt(button, 'host-status', async () => {
+    const submit = () => json('/api/admin/' + path, 'POST');
+    if (work) await work(submit);
+    else await submit();
+    await refreshAdmin();
+  });
+  return button;
+}
+
+function seatRow(seat, self, online) {
+  const item = element('li');
+  const name = seat.name;
+  const display = name + (seat.id === self ? ' (you)' : '');
+  const status = seat.role === 'host' && name.toLowerCase() !== 'host' ? 'Host'
+    : seat.role === 'co_host' ? 'Co-host' : online || seat.id === self ? 'Here' : 'Away';
+  const title = element('span', '', display);
+  const where = element('span', 'muted', status);
+  if (seat.id === self || seat.role === 'host') {
+    item.className = 'sheet-row';
+    item.append(title, where);
+    return item;
+  }
+
+  const details = element('details');
+  details.dataset.seat = seat.id;
+  const summary = element('summary');
+  summary.append(title, where);
+  const actions = element('div', 'sheet-stack');
+  actions.append(
+    adminButton('Help switch device', 'takeover/' + seat.id, async submit => {
+      if (!await confirmChoice({
+        title: 'Move ' + name + '’s seat?', action: 'Make a seat link',
+        message: 'The old device will disconnect. Share the new link only with ' + name + '. It opens the same hand.',
+      })) return;
+      const link = new URL(state.house.invite_url || location.href);
+      if (!link.searchParams.has('invite')) link.pathname = '/';
+      link.search = '';
+      const result = await submit();
+      link.hash = new URLSearchParams({ seat: result.seat.session_token });
+      el('device-title').textContent = name + '’s seat';
+      el('device-note').textContent = 'Share this private link only with ' + name + '.';
+      setLink('device', link.href);
+      el('device-dialog').showModal();
+    }),
+    adminButton('Hand down the house', 'hand-down/' + seat.id, async submit => {
+      if (!await confirmChoice({
+        title: 'Make ' + name + ' the host?', action: 'Hand down the house', danger: true,
+        message: name + ' will be the host. The current host stays as a co-host. The house stays on this computer.',
+      })) return;
+      await submit();
+      el('host-status').textContent = name + ' is now the host.';
+    }),
+    adminButton('Remove', 'kick/' + seat.id, async submit => {
+      if (!await confirmChoice({
+        title: 'Remove ' + name + '?', action: 'Remove seat', danger: true,
+        message: name + ' will lose this seat and need an invitation to return.' +
+          (state.activeView && !state.activeView.finished ? ' The current game may have to end.' : ''),
+      })) return;
+      await submit();
+    }, true),
+  );
+  details.append(summary, actions);
+  item.append(details);
+  return item;
+}
+
+let previousSeats = '', previousPending = '';
+function renderStewardship() {
+  const h = state.house;
+  if (!h.is_admin) {
+    if (houseDialog.open) houseDialog.close();
+    show('admissions-box', false);
+    return;
+  }
+  setLink('host', h.invite_url || '');
+  el('host-copy-invite').disabled = !h.invite_url;
+  el('host-invite-url').placeholder = 'Replace expired links below';
+  const toggle = el('host-require-admit');
+  if (!toggle.disabled) toggle.checked = Boolean(h.require_host_admission);
+  show('host-update', Boolean(invoke));
+  const note = h.connection_mode === 'managed_cloud'
+    ? 'This house stays open even when you leave.'
+    : invoke ? 'This laptop is the server. Keep it awake while everyone plays.'
+      : 'Keep the host computer awake while everyone plays.';
+  el('server-role-note').textContent = note;
+  const pending = h.pending_admissions || [];
+  show('pending-knocks', pending.length);
+  show('admissions-box', pending.length);
+  const waiting = pending.length === 1 ? pending[0].guest_name + ' is at the door' : pending.length + ' waiting at the door';
+  el('admissions-box').textContent = waiting + ' · Answer';
+  el('menu-open-host').textContent = pending.length ? 'The House · ' + waiting : 'The House';
+  const nextPending = JSON.stringify(pending);
+  if (previousPending !== nextPending) {
+    previousPending = nextPending;
+    el('admissions-list').replaceChildren(...pending.map(person => {
+      const item = element('li', 'sheet-row');
+      item.append(element('span', '', person.guest_name),
+        adminButton('Let in', 'admit/' + person.id),
+        adminButton('Decline', 'deny/' + person.id, null, true));
+      return item;
+    }));
+  }
+
+  const online = new Set(h.online_seat_ids);
+  const nextSeats = JSON.stringify([h.your_seat_id, h.seats, h.online_seat_ids]);
+  if (previousSeats !== nextSeats) {
+    previousSeats = nextSeats;
+    const roster = el('regulars');
+    const expanded = new Set([...roster.querySelectorAll('details[open]')].map(details => details.dataset.seat));
+    roster.replaceChildren(...h.seats.map(seat => seatRow(seat, h.your_seat_id, online.has(seat.id))));
+    for (const details of roster.querySelectorAll('details')) details.open = expanded.has(details.dataset.seat);
+  }
+}
+
+async function exportHouse() {
+  if (!await confirmChoice({
+    title: 'Save a copy?', action: 'Save a copy',
+    message: 'The copy includes private seat links, house rules, scores and the current hand. Keep it somewhere safe.',
+  })) return;
+  const bundle = await (await request('/api/admin/export')).text();
+  if (invoke) {
+    const saved = await invoke('export_house_dialog', { bundleJson: bundle });
+    if (saved) el('backup-status').textContent = 'Copy saved.';
+    return;
+  }
+  const link = element('a');
+  link.download = 'family-card-house.fchhouse';
+  link.href = URL.createObjectURL(new Blob([bundle], { type: 'application/json' }));
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 30000);
+}
+
+async function restoreHouse(contents) {
+  if (!contents) return;
+  let bundle;
+  try { bundle = JSON.parse(contents); } catch {}
+  const host = bundle?.house?.seats?.find(s => s.role === 'host');
+  if (!host?.session_token) throw new Error('Choose a saved copy of a Family Card House.');
+  if (!await confirmChoice({
+    title: 'Restore ' + bundle.house.name + '?', action: 'Restore copy', danger: true,
+    message: 'This replaces the current house, seats, rules, scores and hand. Everyone will reconnect.',
+  })) return;
+  await request('/api/admin/import', 'POST', contents);
+  clearTimeout(state.reconnectTimer);
+  state.ws?.close();
+  state.ws = null;
+  video.leave();
+  rememberSeat(host.session_token);
+  document.querySelectorAll('dialog[open]').forEach(d => d.close());
+  await enterHouse();
+}
+
+async function checkForUpdates() {
+  const status = el('backup-status');
+  status.textContent = 'Checking for updates…';
+  const version = await invoke('check_for_update');
+  if (!version) {
+    status.textContent = 'Family Card House is up to date.';
+    return;
+  }
+  status.textContent = 'Version ' + version + ' is available.';
+  if (await confirmChoice({
+    title: 'Update Family Card House?', action: 'Update and restart',
+    message: 'Installing version ' + version + ' restarts the house. Everyone will need to reconnect.',
+  })) await invoke('install_update', { version });
+}
+
+function bindHouse() {
+  el('btn-host-drawer').onclick = el('btn-invite').onclick = el('menu-open-host').onclick = openHouse;
+  el('admissions-box').onclick = () => {
+    openHouse();
+    el('pending-knocks').scrollIntoView({ block: 'nearest' });
+  };
+  el('host-copy-invite').onclick = () => copyLink('host');
+  el('device-copy').onclick = () => copyLink('device');
+  el('device-dialog').onclose = () => {
+    el('device-status').textContent = '';
+    setLink('device', '');
+  };
+  const toggle = el('host-require-admit');
+  toggle.onchange = () => attempt(toggle, 'host-status', async () => {
+    const guarded = toggle.checked;
+    try {
+      await request('/api/admin/admission', 'PUT', { require_host_admission: guarded });
+      state.house.require_host_admission = guarded;
+    } catch (err) {
+      toggle.checked = !guarded;
+      throw err;
+    }
+  });
+  const replace = el('host-reset-invites');
+  replace.onclick = () => attempt(replace, 'host-status', async () => {
+    if (!await confirmChoice({
+      title: 'Replace invite links?', action: 'Replace links', danger: true,
+      message: 'Old invitations stop working and anyone waiting at the door will need the new link. Seated players stay put.',
+    })) return;
+    await request('/api/admin/invites/reset', 'POST');
+    await refreshAdmin();
+  });
+  el('host-export').onclick = e => attempt(e.currentTarget, 'backup-status', exportHouse);
+  el('host-update').onclick = e => attempt(e.currentTarget, 'backup-status', checkForUpdates);
+  const file = el('house-file');
+  el('host-import').onclick = e => {
+    if (!invoke) return file.click();
+    attempt(e.currentTarget, 'backup-status', async () => restoreHouse((await invoke('import_house_dialog'))?.contents));
+  };
+  file.onchange = () => {
+    const selected = file.files[0];
+    file.value = '';
+    if (selected) attempt(el('host-import'), 'backup-status', async () => restoreHouse(await selected.text()));
+  };
+}
+
+function updatePrefs(prefs) {
+  const previous = state.prefs;
+  state.prefs = prefs;
+  const status = inGame() ? el('table-feedback') : el('deal-status');
+  if (invoke) invoke('save_deck', { prefs }).catch(() => {
+    status.textContent = 'Couldn’t save My Deck on this computer.';
+  });
+  if (prefs.display_name && previous.display_name !== prefs.display_name) {
+    json('/api/seat/name', 'POST', { name: prefs.display_name }).then(() => {
+      if (myself()) myself().name = prefs.display_name;
+      renderHouse(state.house);
+    }).catch(() => { status.textContent = 'Couldn’t update your name at the table.'; });
+  }
+  video.configure({ prefs });
+  if (inGame()) renderGameView(state.activeView);
+}
+
+function myDeck() {
+  openDeck({
+    prefs: { ...state.prefs, display_name: state.prefs.display_name || myself()?.name || '' },
+    kind: inGame() ? state.activeView.kind : state.selectedGame,
+    onChange: updatePrefs,
+  });
+}
+
+async function joinCall(audio = state.prefs.auto_join_audio, camera = state.prefs.auto_join_camera) {
+  const { video_layout } = state.prefs;
+  if (video_layout === 'external_call' || (camera && video_layout === 'audio_only')) {
+    updatePrefs(savePrefs({ ...state.prefs, video_layout: 'around_table' }));
+  }
+  if (video.inExternalCall) video.setExternalCall(false);
+  if (!video.joined) await video.join({ audio, video: camera });
+  video.syncOnlinePeers(state.house.online_seat_ids);
+}
+
+function bindMedia() {
+  const toggleCall = async () => {
+    if (video.joined && !video.inExternalCall) return video.leave();
+    const prefs = state.prefs;
+    await joinCall(prefs.auto_join_audio, prefs.auto_join_camera && prefs.video_layout !== 'audio_only');
+  };
+  el('btn-video-toggle').onclick = e => attempt(e.currentTarget, inGame() ? 'table-feedback' : 'deal-status', toggleCall);
+  el('menu-video-join').onclick = e => attempt(e.currentTarget, 'menu-media-status', toggleCall);
+  const track = (control, kind, enabled) => {
+    const status = menu.open ? 'menu-media-status' : inGame() ? 'table-feedback' : 'deal-status';
+    attempt(control, status, async () => {
+      try {
+        if (kind === 'video' && enabled && state.prefs.video_layout === 'audio_only') {
+          updatePrefs(savePrefs({ ...state.prefs, video_layout: 'around_table' }));
+        }
+        await video.setTrackEnabled(kind, enabled);
+      } finally { syncMediaUI(); }
+    });
+  };
+  el('vc-mic').onclick = e => track(e.target, 'audio', !video.audioEnabled);
+  el('vc-cam').onclick = e => track(e.target, 'video', !video.videoEnabled);
+  el('menu-mic-toggle').onchange = e => track(e.target, 'audio', e.target.checked);
+  el('menu-cam-toggle').onchange = e => track(e.target, 'video', e.target.checked);
+  el('vc-audio-only').onclick = e => track(e.target, 'video', !video.videoEnabled);
+  el('vc-external-call').onclick = () => video.setExternalCall(!video.inExternalCall);
+  el('vc-pip').onclick = () => video.togglePictureInPicture();
 }
 
 function bindControls() {
-  // Calm Pause / Table Menu
+  bindHouse();
+  bindMedia();
+  el('btn-prefs').onclick = el('menu-open-prefs').onclick = myDeck;
+  el('btn-toggle-rules').onclick = editRules;
+  el('btn-start-game').onclick = e => attempt(e.currentTarget, 'deal-status', deal);
   el('btn-table-menu').onclick = () => {
     syncMediaUI();
-    el('table-menu-dialog').showModal();
+    menu.showModal();
+    menu.querySelector('.sheet-body').scrollTop = 0;
   };
-
-  el('menu-open-prefs').onclick = () => {
-    el('table-menu-dialog').close();
-    openPrefsDialog();
-  };
-
-  el('menu-open-host').onclick = () => {
-    el('table-menu-dialog').close();
-    el('host-dialog').showModal();
-  };
-
-  el('btn-back-lobby').onclick = () => {
-    el('table-menu-dialog').close();
+  el('btn-back-lobby').onclick = async () => {
+    if (!state.activeView.finished && !await confirmChoice({
+      title: 'Return to the lobby?', action: 'Return to lobby',
+      message: 'Your seat and cards stay at the table. The others can keep playing.',
+    })) return;
+    menu.close();
     state.viewingLobby = true;
-    state.activeView = null;
     syncModeChrome();
     renderSeats();
+    el('btn-return-table').focus();
   };
-
-  el('menu-mic-toggle').onchange = (e) => {
-    video.setAudioEnabled(e.target.checked);
-  };
-  el('menu-cam-toggle').onchange = (e) => {
-    video.setVideoEnabled(e.target.checked);
-  };
-  el('menu-external-toggle').onchange = (e) => {
-    video.setExternalCall(e.target.checked);
-  };
-  el('menu-video-join').onclick = async () => {
-    if (video.joined) {
-      video.leave();
-    } else {
-      await video.join({ audioOnly: state.prefs.video_layout === 'audio_only' });
-    }
-  };
-  el('menu-pip').onclick = () => video.togglePictureInPicture();
-  el('menu-layout').onclick = () => {
-    const cur = LAYOUT_ORDER.indexOf(video.layout);
-    const next = LAYOUT_ORDER[(cur + 1) % LAYOUT_ORDER.length];
-    savePrefs({ video_layout: next });
-  };
-
-  rulesController = createProgressiveRulesController({
-    summaryEl: el('rules-summary'),
-    toggleBtn: el('btn-toggle-rules'),
-    drawerEl: el('rules-drawer'),
-    fieldsEl: el('rules-fields'),
-    saveBtn: el('btn-save-rules'),
-    startBtn: el('btn-start-game'),
-    includePreview: false,
-    onSave: async (kind, rules) => {
-      await fetch(`/api/admin/rules/${kind}`, {
-        method: 'PUT',
-        headers: authHeaders(),
-        body: JSON.stringify(rules),
-      });
-      await loadHouseState();
-    },
-    onStart: async (kind, rules) => {
-      const res = await fetch('/api/game/start', {
-        method: 'POST',
-        headers: authHeaders(),
-        body: JSON.stringify({ game: kind, rules }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        alert(data.error || 'Need enough seated players to start this game.');
-      } else if (data.view) {
-        state.viewingLobby = false;
-        renderGameView(data.view);
-      }
-    },
-  });
-
-  el('btn-invite').onclick = async () => {
-    const url = state.house?.invite_url;
-    if (!url) return;
-    await navigator.clipboard?.writeText(url).catch(() => {});
-    el('btn-invite').textContent = 'Invite copied';
-    setTimeout(() => { el('btn-invite').textContent = 'Copy invite'; }, 1800);
-  };
-
-  el('btn-host-drawer').onclick = () => el('host-dialog').showModal();
-  el('host-copy-invite').onclick = async () => {
-    const url = el('host-invite-url').value;
-    await navigator.clipboard?.writeText(url).catch(() => {});
-    el('host-copy-invite').textContent = 'Copied';
-    setTimeout(() => { el('host-copy-invite').textContent = 'Copy'; }, 1600);
-  };
-
-  el('host-new-invite').onclick = async () => {
-    await fetch('/api/admin/invite', {
-      method: 'POST',
-      headers: authHeaders(),
-      body: JSON.stringify({
-        label: 'Family invite',
-        require_host_admission: el('host-require-admit').checked,
-      }),
-    });
-    await loadHouseState();
-  };
-
-  el('host-reset-invites').onclick = async () => {
-    await fetch('/api/admin/invites/reset', { method: 'POST', headers: authHeaders() });
-    await loadHouseState();
-  };
-
-  el('host-export').onclick = async () => {
-    const res = await fetch('/api/admin/export', { headers: authHeaders() });
-    if (!res.ok) return;
-    const blob = await res.blob();
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `${(state.house?.house_name || 'family-card-house').toLowerCase().replace(/[^a-z0-9]+/g, '-')}.fchhouse`;
-    a.click();
-  };
-
-  el('host-import').onchange = async (e) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const text = await file.text();
-    const res = await fetch('/api/admin/import', {
-      method: 'POST',
-      headers: authHeaders(),
-      body: text,
-    });
-    if (res.ok) {
-      await loadHouseState();
-      el('host-dialog').close();
-    } else {
-      alert('That backup file could not be verified.');
-    }
-  };
-
-  const openPrefsDialog = () => {
-    el('pref-handedness').value = state.prefs.handedness;
-    el('pref-sort').value = state.prefs.card_sort;
-    el('pref-index-size').value = state.prefs.index_size;
-    el('pref-video-layout').value = state.prefs.video_layout;
-    el('pref-contrast').checked = Boolean(state.prefs.high_contrast);
-    el('pref-low-bw').checked = Boolean(state.prefs.prefer_low_bandwidth);
-    el('pref-telemetry').checked = Boolean(state.prefs.opt_in_local_telemetry);
-    el('prefs-dialog').showModal();
-  };
-
-  el('btn-prefs').onclick = openPrefsDialog;
-
-  const syncPrefInputs = () => savePrefs({
-    handedness: el('pref-handedness').value,
-    card_sort: el('pref-sort').value,
-    index_size: el('pref-index-size').value,
-    video_layout: el('pref-video-layout').value,
-    high_contrast: el('pref-contrast').checked,
-    prefer_low_bandwidth: el('pref-low-bw').checked,
-    opt_in_local_telemetry: el('pref-telemetry').checked,
-  });
-  for (const id of ['pref-handedness', 'pref-sort', 'pref-index-size', 'pref-video-layout', 'pref-contrast', 'pref-low-bw', 'pref-telemetry']) {
-    el(id).onchange = syncPrefInputs;
-  }
-
-  // Conventional Meeting Controls (Top Bar + Dock)
-  el('btn-video-toggle').onclick = async () => {
-    if (video.inExternalCall) {
-      video.setExternalCall(false);
-    } else if (video.joined) {
-      video.leave();
-    } else {
-      await video.join({ audioOnly: state.prefs.video_layout === 'audio_only' });
-    }
-  };
-  el('vc-mic').onclick = () => {
-    video.setAudioEnabled(!video.audioEnabled);
-  };
-  el('vc-cam').onclick = () => {
-    video.setVideoEnabled(!video.videoEnabled);
-  };
-  el('vc-audio-only').onclick = () => {
-    const audioOnly = el('vc-audio-only').getAttribute('aria-pressed') !== 'true';
-    el('vc-audio-only').setAttribute('aria-pressed', String(audioOnly));
-    video.setVideoEnabled(!audioOnly);
-  };
-  el('vc-external-call').onclick = () => {
-    video.setExternalCall(!video.inExternalCall);
-  };
-  el('vc-pip').onclick = () => video.togglePictureInPicture();
-  el('vc-layout').onclick = () => {
-    const cur = LAYOUT_ORDER.indexOf(video.layout);
-    const next = LAYOUT_ORDER[(cur + 1) % LAYOUT_ORDER.length];
-    savePrefs({ video_layout: next });
+  el('btn-return-table').onclick = () => {
+    state.viewingLobby = false;
+    renderGameView(state.activeView);
+    el('btn-table-menu').focus();
   };
 }
 
-function escapeHtml(s) {
-  return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-}
-
-boot();
+boot().catch(() => showDoorway(null, 'Couldn’t open the house. Check your connection and try again.'));

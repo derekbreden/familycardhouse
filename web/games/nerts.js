@@ -133,6 +133,8 @@ export function renderNerts(root, view, ctx) {
     });
     return renderPaperScorePad({ columns, rows });
   };
+  const openScore = () => openPaperPadOverlay(buildNertsPad());
+  ctx.setScoreSheet?.(openScore);
 
   const scoring = view.phase === 'round_summary' || view.phase === 'game_over' || Boolean(view.finished);
   if (scoring) {
@@ -171,7 +173,7 @@ export function renderNerts(root, view, ctx) {
     nextLabel: nextOpp ? cleanSeatLabel(seats, nextOpp.id, me) : '',
     nextScore: nextOpp ? (view.scores?.[nextOpp.id] ?? boardBySeat.get(nextOpp.id)?.score ?? 0) : null,
     nextPriorScores: nextOpp ? priorsFor(nextOpp.id) : [],
-    onClick: () => openPaperPadOverlay(buildNertsPad()),
+    onClick: openScore,
   }));
 
   // Bare-baize Shared Center Ace Foundations (no dark bordered tray box or title!)

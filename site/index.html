@@ -20,6 +20,7 @@
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="stylesheet" href="house.css">
   <link rel="stylesheet" href="home.css">
+  <link rel="stylesheet" id="solo-style" href="solo/table.css" disabled>
   <script type="module" src="art.js"></script>
   <script defer src="store.js"></script>
 </head>
@@ -30,25 +31,29 @@
         <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"><path d="M11 4 3 12l8 8M3 12h18"/></svg>
         Home
       </a>
+      <div class="shelf-tools">
+        <button id="house-rules" type="button" aria-haspopup="dialog" disabled>House Rules</button>
+        <button id="my-deck" type="button" aria-haspopup="dialog" disabled>My Deck</button>
+      </div>
       <svg class="mark" viewBox="0 0 120 120" aria-hidden="true"><use href="icon.svg#cards"/></svg>
       <h2 id="solo-title">Play solo</h2>
       <p>Computer players fill the other seats.</p>
       <nav class="shelf" aria-label="Solo games">
         <a href="solo/index.html?game=pitch">
           <span class="art" data-art="pitch"></span>
-          <b>Pitch</b><small>5 players · 13 points</small>
+          <b>Pitch</b><small>5 players · To 52</small>
         </a>
         <a href="solo/index.html?game=rolling_green">
           <span class="art" data-art="wash"></span>
-          <b>Rolling Green Shuffle</b><small>4 players · 4 decks</small>
+          <b>Rolling Green Shuffle</b><small>4 decks · 7 cards each</small>
         </a>
         <a href="solo/index.html?game=nerts">
           <span class="art" data-art="nerts"></span>
-          <b>Nerts</b><small>Four-way solitaire</small>
+          <b>Nerts</b><small>13-card pile · To 100</small>
         </a>
         <a href="solo/index.html?game=cribbage">
           <span class="art" data-art="crib"></span>
-          <b>Cribbage</b><small>2 players · First to 121</small>
+          <b>Cribbage</b><small>121 holes · Automatic</small>
         </a>
         <a href="solo/index.html?game=bridge">
           <span class="art" data-art="bridge"></span>

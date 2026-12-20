@@ -1,8 +1,8 @@
 /**
- * Android WebView bridge for Family Card House (exact parity with iOS `FCHMobileCore`).
+ * Android WebView bridge for Family Card House.
  *
  * Exposes `window.__FCH_NATIVE_PREFS__` and `window.fchNative`, synchronizes personal
- * preferences across every house visited, and routes Android App Links
+ * preferences across local views, and routes Android App Links
  * (`https://familycardhouse.com/join/...`) and `familycardhouse://` URLs directly back
  * to the player's seat.
  */
@@ -63,6 +63,7 @@ export interface BridgeWindowLike {
   __FCH_NATIVE_PREFS__?: Readonly<PersonalPrefs>;
   fchNative?: FchNativeBridge;
   location?: { href: string; hash: string; assign?: (url: string) => void };
+  matchMedia?: (query: string) => { matches: boolean };
   document?: {
     documentElement?: {
       setAttribute(name: string, value: string): void;
@@ -104,7 +105,10 @@ function applyPrefsToWindow(targetWindow: BridgeWindowLike | undefined, prefs: P
     root.setAttribute("data-native-shell", "android");
     root.setAttribute("data-handedness", prefs.handedness);
     root.setAttribute("data-index-size", prefs.index_size);
-    root.setAttribute("data-high-contrast", prefs.high_contrast ? "true" : "false");
+    root.setAttribute("data-contrast", String(prefs.high_contrast));
+    root.setAttribute("data-appearance", prefs.appearance);
+    const system = targetWindow.matchMedia?.("(prefers-color-scheme: dark)")?.matches ? "dark" : "light";
+    root.setAttribute("data-theme", prefs.appearance === "system" ? system : prefs.appearance);
   }
   if (typeof targetWindow.dispatchEvent === "function") {
     const event =

@@ -171,7 +171,12 @@ enum PeekingScorePreview: Equatable {
     case bridgeTPad(weTotal: Int, theyTotal: Int)
 }
 
+extension EnvironmentValues {
+    @Entry var writableScoreSheet: Binding<Bool>? = nil
+}
+
 struct PeekingScoreSheetEdge: View {
+    @Environment(\.writableScoreSheet) private var openWritableSheet
     let preview: PeekingScorePreview
     var compact: Bool = false
     let action: () -> Void
@@ -188,7 +193,7 @@ struct PeekingScoreSheetEdge: View {
     var body: some View {
         Button {
             HouseHaptics.light()
-            action()
+            if let openWritableSheet { openWritableSheet.wrappedValue = true } else { action() }
         } label: {
             paperBody
         }

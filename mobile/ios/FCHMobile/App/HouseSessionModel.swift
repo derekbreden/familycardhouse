@@ -53,10 +53,22 @@ final class LiveHouseRoomState {
     var houseName: String
     var yourSeatID: String?
     var isAdmin: Bool = false
+    var inviteURL: URL?
+    var pending: [PendingAdmissionItem] = []
+    var askFirst = false
+
+    func refreshHostInfo(_ snapshot: HouseSnapshotResponse) {
+        isAdmin = snapshot.isAdmin
+        inviteURL = snapshot.inviteURL.flatMap(URL.init(string:))
+        pending = snapshot.pendingAdmissions
+        askFirst = snapshot.requireHostAdmission
+    }
     var connectionMode: String = "lan_local"
     var connectionState: LiveConnectionState = .connecting
     var seats: [PublicSeatWire] = []
     var onlineSeatIDs: [String] = []
+    var savedRules: [String: JSONValue] = [:]
+    var defaultGame: GameKind = .pitch
     var activeGame: SeatViewSnapshot?
     var lastError: String?
 
@@ -117,15 +129,13 @@ final class HouseSessionModel {
     var navigationPath: [AppRoute] = []
 
     var personalPrefs: PersonalPrefs {
-        didSet {
-            let normalized = personalPrefs.normalized()
-            if normalized != personalPrefs {
-                personalPrefs = normalized
-                return
-            }
-            prefsStore.save(normalized)
-        }
+        didSet { prefsStore.save(personalPrefs.normalized()) }
     }
+
+    private static let soloRulesKey = "com.familycardhouse.ios.soloRules"
+    private let defaults: UserDefaults
+    private var soloRules: [String: HouseRules]
+    var soloError: String?
 
     var savedHouses: [HouseBookmark]
     var houseLiveStatus: [String: HouseLiveStatus] = [:]
@@ -145,7 +155,6 @@ final class HouseSessionModel {
     // Sheets
     var showPrefsSheet: Bool = false
     var showQRScanner: Bool = false
-    var showQuickRulesSheet: Bool = false
 
     private var skipNetworkProbing: Bool = false
     private var aiLoopTask: Task<Void, Never>?
@@ -153,11 +162,15 @@ final class HouseSessionModel {
     private var admissionPollTask: Task<Void, Never>?
 
     init(
+        defaults: UserDefaults = .standard,
         prefsStore: PersonalPrefsStore = PersonalPrefsStore(),
         bookmarkStore: HouseBookmarkStore = HouseBookmarkStore(),
         liveClient: LiveHouseClient = LiveHouseClient(),
         liveConnection: LiveHouseConnection = LiveHouseConnection()
     ) {
+        self.defaults = defaults
+        self.soloRules = defaults.data(forKey: Self.soloRulesKey)
+            .flatMap { try? JSONDecoder().decode([String: HouseRules].self, from: $0) } ?? [:]
         self.prefsStore = prefsStore
         self.bookmarkStore = bookmarkStore
         self.liveClient = liveClient
@@ -196,6 +209,7 @@ final class HouseSessionModel {
     ) -> HouseSessionModel {
         let suite = UserDefaults(suiteName: "fch.snapshot.ephemeral.\(UUID().uuidString)") ?? .standard
         let model = HouseSessionModel(
+            defaults: suite,
             prefsStore: PersonalPrefsStore(defaults: suite),
             bookmarkStore: HouseBookmarkStore(defaults: suite),
             liveClient: LiveHouseClient(tokenStore: InMemoryTokenStore()),
@@ -238,25 +252,40 @@ final class HouseSessionModel {
 
     // MARK: - Solo Offline Table (All 6 Pure-Rust Games)
 
-    func startSoloGame(_ kind: GameKind, seed: UInt64? = nil) {
-        stopLiveRoomTasks()
-        aiLoopTask?.cancel()
-        aiLoopTask = nil
+    func soloSetup(_ kind: GameKind) -> HouseRules {
+        soloRules[kind.rawValue] ?? HouseRules(kind)
+    }
 
+    func saveSoloSetup(_ setup: HouseRules) {
+        let normalized = HouseRules(setup.kind, seats: setup.seats, saved: setup.payload)
+        soloRules[setup.kind.rawValue] = normalized
+        defaults.set(try? JSONEncoder().encode(soloRules), forKey: Self.soloRulesKey)
+    }
+
+    func startSoloGame(_ kind: GameKind, seed: UInt64? = nil, setup: HouseRules? = nil) {
+        let rules = setup ?? soloSetup(kind)
+        var (seats, human) = kind.defaultSoloSeats(humanName: humanDisplayName)
+        if kind == .pitch && rules.seats == 4 { seats.removeLast() }
+        if seats.filter({ $0 == human }).count > 1 {
+            // Solo seat IDs double as visible names. Keep the player's own name.
+            for i in seats.indices.dropFirst() where seats[i] == human { seats[i] += " 2" }
+        }
         do {
             let solo = try SoloTableSession(
-                kind: kind,
-                humanName: humanDisplayName,
-                seed: seed
+                kind: kind, humanName: human, seatIDs: seats, humanSeatID: human,
+                rules: rules.payload, seed: seed
             )
-            // In Pitch, auto-advance opening cut if an AI is cutter so human lands immediately on their decision.
+            if case .live = activeTable { stopLiveRoomTasks() }
+            aiLoopTask?.cancel()
+            soloError = nil
+            if let setup { saveSoloSetup(setup) }
             activeTable = .solo(solo)
             if navigationPath.last != .table {
                 navigationPath.append(.table)
             }
             scheduleSoloAILoop(for: solo)
         } catch {
-            inviteErrorMessage = error.localizedDescription
+            soloError = error.localizedDescription
         }
     }
 
@@ -272,7 +301,7 @@ final class HouseSessionModel {
             try solo.reset()
             scheduleSoloAILoop(for: solo)
         } catch {
-            inviteErrorMessage = error.localizedDescription
+            soloError = error.localizedDescription
         }
     }
 
@@ -569,12 +598,44 @@ final class HouseSessionModel {
         }
     }
 
+    func updateSeat(_ update: LiveHouseClient.SeatUpdate, in room: LiveHouseRoomState) async throws {
+        guard case .live(let live) = activeTable, live === room,
+              let token = liveClient.savedToken(for: room.bookmark.origin, housePath: room.bookmark.housePath)
+        else { throw LiveHouseError.unauthorized }
+        try await liveClient.updateSeat(
+            origin: room.bookmark.origin, housePath: room.bookmark.housePath,
+            token: token, update: update
+        )
+        if room.isAdmin { try await refreshHostInfo(room) }
+    }
+
+    private func refreshHostInfo(_ room: LiveHouseRoomState) async throws {
+        guard let token = liveClient.savedToken(for: room.bookmark.origin, housePath: room.bookmark.housePath)
+        else { throw LiveHouseError.unauthorized }
+        let snapshot = try await liveClient.fetchHouse(
+            origin: room.bookmark.origin, housePath: room.bookmark.housePath, token: token
+        )
+        room.refreshHostInfo(snapshot)
+    }
+
+    func saveLiveSetup(_ setup: HouseRules, in room: LiveHouseRoomState) async throws {
+        guard case .live(let live) = activeTable, live === room, live.isAdmin,
+              let token = liveClient.savedToken(for: live.bookmark.origin, housePath: live.bookmark.housePath)
+        else { throw LiveHouseError.unauthorized }
+        try await liveClient.saveHouseRules(
+            origin: live.bookmark.origin, housePath: live.bookmark.housePath,
+            token: token, game: setup.kind, rules: setup.payload
+        )
+        live.savedRules[setup.kind.rawValue] = setup.payload
+    }
+
     func startLiveGame(_ kind: GameKind) {
-        guard case .live(let live) = activeTable else { return }
+        guard case .live(let live) = activeTable, live.isAdmin else { return }
         Task { [weak self] in
             guard let self else { return }
             do {
-                try await self.liveConnection.sendStartGame(game: kind)
+                let firstDeal = live.savedRules[kind.rawValue] == nil ? live.setup(for: kind).payload : nil
+                try await self.liveConnection.sendStartGame(game: kind, rules: firstDeal)
             } catch {
                 live.lastError = error.localizedDescription
             }
@@ -592,6 +653,8 @@ final class HouseSessionModel {
         Task { [weak self] in
             guard let self else { return }
             await self.videoManager.updateMediaState(audioEnabled: a, videoEnabled: v, inExternalCall: e)
+            live.audioEnabled = self.videoManager.localAudioEnabled
+            live.videoEnabled = self.videoManager.localVideoEnabled
             try? await self.liveConnection.sendMediaState(
                 audioEnabled: self.videoManager.localAudioEnabled,
                 videoEnabled: self.videoManager.localVideoEnabled,
@@ -681,10 +744,12 @@ final class HouseSessionModel {
             room.inExternalCall = wantsExternal
             room.houseName = snapshot.houseName
             room.yourSeatID = snapshot.yourSeatID
-            room.isAdmin = snapshot.isAdmin
+            room.refreshHostInfo(snapshot)
             room.connectionMode = snapshot.connectionMode
             room.seats = snapshot.seats
             room.onlineSeatIDs = snapshot.onlineSeatIDs
+            room.savedRules = snapshot.savedRules
+            room.defaultGame = snapshot.defaultGame
             room.activeGame = snapshot.activeGame
 
             if bookmark.name != snapshot.houseName {
@@ -754,12 +819,21 @@ final class HouseSessionModel {
             room.connectionState = state
         case .message(let msg):
             switch msg {
+            case .adminChanged:
+                Task { try? await refreshHostInfo(room) }
             case .houseState(let state):
                 room.houseName = state.houseName
                 room.yourSeatID = state.yourSeatID
                 room.connectionMode = state.connectionMode
                 room.seats = state.seats
+                if let me = room.seats.first(where: { $0.id == room.yourSeatID }),
+                   me.role.canManageHouse != room.isAdmin {
+                    room.isAdmin = me.role.canManageHouse
+                    Task { try? await refreshHostInfo(room) }
+                }
                 room.onlineSeatIDs = state.onlineSeatIDs
+                room.defaultGame = state.defaultGame
+                room.savedRules = state.savedRules
                 room.activeGame = state.activeGame
                 room.lastError = nil
                 if let mySeat = state.yourSeatID {
@@ -771,6 +845,9 @@ final class HouseSessionModel {
                 }
                 videoManager.syncOnlinePeers(state.onlineSeatIDs)
             case .gameView(let view):
+                if room.activeGame?.kind != view.kind, let rules = view.state["rules"] {
+                    room.savedRules[view.kind.rawValue] = rules
+                }
                 room.activeGame = view
                 room.lastError = nil
             case .peerPresence(let onlineIDs):

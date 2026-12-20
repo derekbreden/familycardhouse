@@ -98,6 +98,7 @@ const GUEST_API_METHODS = new Map([
   ["/api/join", new Set(["POST"])],
   ["/api/admission", new Set(["GET"])],
   ["/api/house", new Set(["GET"])],
+  ["/api/seat/name", new Set(["POST"])],
   ["/api/game/start", new Set(["POST"])],
   ["/api/game/action", new Set(["POST"])],
 ]);
@@ -106,6 +107,8 @@ const STATIC_WEB_ASSETS = new Set([
   "/app.css",
   "/app.js",
   "/rules-ui.js",
+  "/settings.js",
+  "/qr.js",
   "/video.js",
   "/icon.svg",
   "/games/common.js",

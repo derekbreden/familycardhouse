@@ -1,0 +1,18 @@
+[[permission]]
+identifier = "house-controls"
+description = "Read the sidecar endpoint, handle house files and invitations, and check for signed updates."
+commands.allow = [
+  "get_house_endpoint",
+  "read_deck",
+  "save_deck",
+  "export_house_dialog",
+  "import_house_dialog",
+  "copy_invite_link",
+  "check_for_update",
+  "install_update"
+]
+
+[[permission]]
+identifier = "desktop-links"
+description = "Handle external and incoming links from the packaged desktop shell."
+commands.allow = ["open_external_url", "get_pending_deep_link"]

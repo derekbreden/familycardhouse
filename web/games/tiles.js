@@ -31,6 +31,7 @@ export function renderTiles(root, view, ctx) {
   const board = st.board || [];
   const dictCheck = st.last_dictionary_check;
   const legal = view.legal_actions || {};
+  const counting = st.rules?.manual_count_aloud && !view.finished;
   const rackCounts = st.rack_counts || {};
   const onlineSet = new Set(onlineSeatIds || seats.map((s) => s.id));
   const orderedIds = st.seats || seats.map((s) => s.id);
@@ -78,6 +79,41 @@ export function renderTiles(root, view, ctx) {
     perSeat.get(entry.seat).push(entry);
   }
 
+  function writeScore(entry, button) {
+    const pad = button.closest('.paper-pad');
+    pad.querySelector('.paper-pen')?.remove();
+    const last = pad.querySelector('.paper-write:disabled');
+    if (last) {
+      last.disabled = false;
+      if (!last.firstElementChild) last.textContent = 'Write';
+    }
+    button.disabled = true;
+    if (entry.written_total == null) button.textContent = '—';
+    const form = document.createElement('form');
+    form.className = 'paper-pen';
+    const label = document.createElement('label');
+    label.textContent = cleanSeatLabel(seats, entry.seat, me) + ' · ' + entry.words.join(', ') + ' · Running total';
+    const total = document.createElement('input');
+    total.type = 'number';
+    total.inputMode = 'numeric';
+    total.min = '0';
+    total.max = '99999';
+    total.required = true;
+    total.value = entry.written_total ?? '';
+    label.append(total);
+    const submit = document.createElement('button');
+    submit.textContent = entry.written_total == null ? 'Write' : 'Correct';
+    form.append(label, submit);
+    form.onsubmit = event => {
+      event.preventDefault();
+      sendAction({ action: 'record_score', move_number: entry.move_number, total: total.valueAsNumber });
+      button.closest('dialog').close();
+    };
+    pad.append(form);
+    total.focus();
+    total.select();
+  }
+
   const buildTilesPad = () => {
     const maxScore = orderedIds.length
       ? Math.max(...orderedIds.map((sid) => view.scores?.[sid] ?? 0))
@@ -97,9 +133,12 @@ export function renderTiles(root, view, ctx) {
         const list = perSeat.get(sid) || [];
         if (t >= list.length) continue;
         const entry = list[t];
-        const isLatest = t === list.length - 1;
+        const isLatest = !list.slice(t + 1).some(e => !counting || e.written_total != null);
         cells[sid] = {
           cumulative: entry.cumulative_score,
+          write: legal.can_record_score ? button => writeScore(entry, button) : null,
+          writeLabel: 'Write total for ' + cleanSeatLabel(seats, sid, me) + ' after ' + entry.words.join(', '),
+          blank: counting && entry.written_total == null,
           note: (entry.words && entry.words[0]) || '',
           isCrossedOff: !isLatest,
           isWinnerScore: Boolean(view.finished && isLatest && winnerSet.has(sid)),
@@ -109,6 +148,8 @@ export function renderTiles(root, view, ctx) {
     }
     return renderPaperScorePad({ columns, rows });
   };
+  const openScore = () => openPaperPadOverlay(buildTilesPad());
+  ctx.setScoreSheet?.(openScore);
 
   const buildDictionaryLookup = () => {
     const box = document.createElement('div');
@@ -163,7 +204,7 @@ export function renderTiles(root, view, ctx) {
       nextLabel: nextOpp ? cleanSeatLabel(seats, nextOpp.id, me) : '',
       nextScore: nextOpp ? (view.scores?.[nextOpp.id] ?? 0) : null,
       nextPriorScores: nextOpp ? priorsFor(nextOpp.id) : [],
-      onClick: () => openPaperPadOverlay(buildTilesPad()),
+      onClick: openScore,
     }));
   }
 
@@ -290,7 +331,7 @@ export function renderTiles(root, view, ctx) {
     const cPanel = document.createElement('div');
     cPanel.className = 'fch-panel tiles-challenge-card';
     const wordStr = (pc.words || []).map((w) => w.word).join(', ');
-    cPanel.innerHTML = `<strong>${escapeHtml(seatName(seats, pc.played_by))} played ${escapeHtml(wordStr)} (+${pc.total_points})</strong>`;
+    cPanel.innerHTML = `<strong>${escapeHtml(seatName(seats, pc.played_by))} played ${escapeHtml(wordStr)}${counting ? '' : ` (+${pc.total_points})`}</strong>`;
     if (legal.can_challenge || legal.can_accept) {
       const row = document.createElement('div');
       row.className = 'fch-row';
@@ -319,21 +360,30 @@ export function renderTiles(root, view, ctx) {
       cPanel.append(dictInline);
     }
     sidebar.append(cPanel);
-  } else if (st.last_challenge_lookup && Array.isArray(st.last_challenge_lookup.lookups) && st.last_challenge_lookup.lookups.length) {
+  } else if (st.last_challenge_lookup && Array.isArray(st.last_challenge_lookup.words) && st.last_challenge_lookup.words.length) {
     // Connected transient residue: both players see the exact word-by-word lookup of the latest play
     // until the next move naturally replaces it.
     const lcl = st.last_challenge_lookup;
+    const isValidPlay = lcl.outcome === 'valid_play';
     const who = lcl.played_by === me ? 'You' : seatName(seats, lcl.played_by);
-    const items = lcl.lookups
+    const items = lcl.words
       .map((w) => `<span class="tiles-lookup-chip ${w.valid ? 'is-valid' : 'is-invalid'}">${escapeHtml(String(w.word || '').toUpperCase())} ${w.valid ? '✓' : '✕'}</span>`)
       .join(' ');
     const card = document.createElement('div');
-    card.className = 'tiles-lookup-residue ' + (lcl.all_valid ? 'is-valid' : 'is-invalid');
-    const verdict = lcl.all_valid
-      ? `+${lcl.total_points ?? 0} pts`
+    card.className = 'tiles-lookup-residue ' + (isValidPlay ? 'is-valid' : 'is-invalid');
+    const verdict = isValidPlay
+      ? (counting ? '' : `+${lcl.total_points ?? 0} pts`)
       : 'Returned to rack · turn passed';
     card.innerHTML = `<div class="tiles-lookup-head"><span>${escapeHtml(who)}</span><span class="muted">${escapeHtml(verdict)}</span></div><div class="tiles-lookup-chips">${items}</div>`;
     sidebar.append(card);
+  }
+
+  if (legal.can_record_score && st.score_history.some(line => line.written_total == null)) {
+    const pen = document.createElement('button');
+    pen.className = 'btn';
+    pen.textContent = 'Write on the score sheet';
+    pen.onclick = openScore;
+    sidebar.append(pen);
   }
 
   // Blank letter picker inline when placing a smooth blank tile

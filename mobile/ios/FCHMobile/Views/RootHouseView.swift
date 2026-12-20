@@ -19,15 +19,20 @@ struct RootHouseView: View {
                     }
                 }
         }
-        .preferredColorScheme(.dark)
-        .tint(HousePalette.brass)
+        .roomAppearance()
+        .alert("Couldn’t deal", isPresented: Binding(
+            get: { session.soloError != nil },
+            set: { if !$0 { session.soloError = nil } }
+        )) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(session.soloError ?? "")
+        }
         .sheet(isPresented: $session.showQRScanner) {
             QRScannerSheet(session: session)
         }
         .sheet(isPresented: $session.showPrefsSheet) {
-            MyDeckView(session: session, isPresentedAsSheet: true)
-                .preferredColorScheme(.dark)
-                .tint(HousePalette.brass)
+            MyDeckView(session: session)
         }
     }
 }

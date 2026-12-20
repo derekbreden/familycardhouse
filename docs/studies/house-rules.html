@@ -1,235 +1,184 @@
 <!doctype html>
-<html lang="en" data-theme="dark">
+<html lang="en" data-theme="light">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>House Rules · Progressive Disclosure Study — Family Card House</title>
+  <title>Settings Everywhere · Family Card House</title>
+  <link rel="icon" href="../../site/icon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="../../web/app.css">
   <style>
-    body {
-      padding: 20px 14px 44px;
-      display: flex;
-      justify-content: center;
-      overflow-x: hidden;
+    /* The study controls only the viewport. Everything inside it is the host app. */
+    body { display: grid; height: 100dvh; grid-template-rows: auto minmax(0,1fr); }
+    header { display: flex; gap: 12px; align-items: center; padding: 8px 16px; background: var(--sheet); border-bottom: 1px solid var(--line); overflow-x: auto; }
+    header strong { font: 600 1.25rem var(--book); margin-right: auto; white-space: nowrap; }
+    select { font: inherit; background: var(--sheet); color: var(--ink); border: 1px solid var(--line); padding: 8px; border-radius: 8px; min-height: 44px; }
+    iframe { display: block; height: 100%; width: 100%; border: none; margin: auto; }
+    body:has(#size option[value="phone"]:checked) iframe { max-width: 390px; max-height: 844px; outline: 1px solid var(--line); }
+    @media (max-width: 680px) {
+      header { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 6px; }
+      header strong, #size { display: none; }
+      header select { width: 100%; min-width: 0; font-size: .93rem; }
     }
-    html[data-theme="light"], html[data-theme="light"] body {
-      background: #efe7d8;
-      color: #1a241f;
-    }
-    .study-wrap {
-      width: min(920px, 100%);
-      max-width: 100%;
-      min-width: 0;
-      display: flex;
-      flex-direction: column;
-      gap: 14px;
-    }
-    .study-head {
-      display: flex;
-      justify-content: space-between;
-      align-items: flex-end;
-      flex-wrap: wrap;
-      gap: 12px;
-    }
-    .study-head h1 { font-size: 1.55rem; }
-    .study-head p { margin: 4px 0 0; font-size: .9rem; color: var(--text-2); }
-    html[data-theme="light"] .study-head h1 { color: #15211b; }
-    html[data-theme="light"] .study-head p { color: #47584f; }
-
-    .study-bar {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 10px;
-      align-items: center;
-      justify-content: space-between;
-      padding: 10px 12px;
-      border-radius: 12px;
-      border: 1px solid var(--hairline);
-      background: rgba(8, 22, 16, 0.42);
-    }
-    html[data-theme="light"] .study-bar {
-      background: #f8f3e9;
-      border-color: #d6c8b0;
-    }
-    .study-pills { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
-    .study-pill {
-      appearance: none;
-      border: 1px solid var(--hairline-strong);
-      background: transparent;
-      color: var(--text-2);
-      font: inherit;
-      font-size: .8rem;
-      font-weight: 600;
-      padding: 5px 10px;
-      border-radius: 999px;
-      cursor: pointer;
-    }
-    .study-pill.is-on {
-      background: var(--selected-bg);
-      color: var(--selected-ink);
-      border-color: var(--selected-bg);
-    }
-    html[data-theme="light"] .study-pill {
-      border-color: #c8baa2;
-      color: #36473e;
-    }
-    html[data-theme="light"] .study-pill.is-on {
-      background: #174934;
-      color: #fbf7ef;
-      border-color: #174934;
-    }
-
-    .study-toast {
-      font-size: .84rem;
-      font-weight: 600;
-      color: var(--emerald);
-      min-height: 1.3em;
-    }
-    html[data-theme="light"] .study-toast { color: #166534; }
   </style>
 </head>
 <body>
-  <main class="study-wrap">
-    <header class="study-head">
-      <div>
-        <h1>House Rules · Three-Tier Progressive Disclosure</h1>
-        <p>Zero-config deal strip at Sunday start · calm House rules when reached for · contextual variations with inline table visuals.</p>
-      </div>
-      <div class="study-pills" id="theme-pills" role="group" aria-label="Theme">
-        <button type="button" class="study-pill is-on" data-theme-btn="dark">Dark parlor</button>
-        <button type="button" class="study-pill" data-theme-btn="light">Light card room</button>
-      </div>
-    </header>
-
-    <section class="study-bar" aria-label="Study controls">
-      <div class="study-pills" id="game-pills" role="group" aria-label="Game">
-        <button type="button" class="study-pill is-on" data-game="pitch" data-seats="5">Pitch (5-handed)</button>
-        <button type="button" class="study-pill" data-game="pitch" data-seats="4">Pitch (4-handed)</button>
-        <button type="button" class="study-pill" data-game="tiles" data-seats="2">Tiles</button>
-        <button type="button" class="study-pill" data-game="nerts" data-seats="4">Nerts</button>
-        <button type="button" class="study-pill" data-game="cribbage" data-seats="2">Cribbage</button>
-        <button type="button" class="study-pill" data-game="bridge" data-seats="4">Bridge</button>
-        <button type="button" class="study-pill" data-game="rolling_green" data-seats="4">Rolling Green</button>
-      </div>
-      <div class="study-pills" id="tier-pills" role="group" aria-label="Disclosure tier">
-        <button type="button" class="study-pill" data-tier="1">Tier 1 · Sunday deal</button>
-        <button type="button" class="study-pill" data-tier="2">Tier 2 · House rules</button>
-        <button type="button" class="study-pill is-on" data-tier="3">Tier 3 · Variations</button>
-      </div>
-    </section>
-
-    <div id="rules-panel" class="rules-panel">
-      <div class="rules-deal-strip">
-        <div class="rules-deal-meta">
-          <div class="rules-title-row">
-            <h3 id="rules-game-title">Pitch</h3>
-            <button id="btn-toggle-rules" type="button" class="ru-drawer-toggle" aria-expanded="false">House rules <span class="ru-caret" aria-hidden="true">▸</span></button>
-          </div>
-          <p id="rules-summary" class="muted rules-summary-line"></p>
-        </div>
-        <div class="rules-actions">
-          <button id="btn-save-rules" type="button" class="btn subtle hidden">Saved with house</button>
-          <button id="btn-start-game" type="button" class="btn primary">Deal Pitch</button>
-        </div>
-      </div>
-      <div id="rules-drawer" class="rules-drawer hidden">
-        <div id="rules-fields" class="rules-fields"></div>
-      </div>
-    </div>
-
-    <p id="study-toast" class="study-toast" role="status" aria-live="polite"></p>
-  </main>
+  <header>
+    <strong>Settings Everywhere</strong>
+    <select id="surface" aria-label="Show">
+      <option value="lobby">Lobby</option>
+      <option value="rules">House Rules</option>
+      <option value="variations" selected>House variations</option>
+      <option value="deck">My Deck</option>
+      <option value="house">The House</option>
+      <option value="menu">Table Menu</option>
+      <option value="hand">At the table</option>
+      <option value="guest">Guest rules</option>
+    </select>
+    <select id="game" aria-label="Game"></select>
+    <select id="seats" aria-label="Pitch players">
+      <option value="5">5-handed</option>
+      <option value="4">4-handed</option>
+    </select>
+    <select id="theme" aria-label="Appearance">
+      <option value="light">Light card room</option>
+      <option value="dark">Dark parlor</option>
+    </select>
+    <select id="size" aria-label="Window size">
+      <option value="full">Full window</option>
+      <option value="phone">390 px phone</option>
+    </select>
+  </header>
+  <iframe title="Family Card House · Sample house" allow="camera 'none'; microphone 'none'"></iframe>
 
   <script type="module">
-    import { createProgressiveRulesController } from '../../web/rules-ui.js';
+    import { engine, games } from '../../web/solo/engine.mjs';
+    import { resolveGameRules } from '../../web/rules-ui.js';
 
-    const NAMES = {
-      pitch: 'Pitch',
-      tiles: 'Tiles',
-      nerts: 'Nerts',
-      cribbage: 'Cribbage',
-      bridge: 'Bridge',
-      rolling_green: 'Rolling Green Shuffle',
+    const app = document.querySelector('iframe');
+    const field = id => document.getElementById(id);
+    const catalog = Object.entries(games).map(([kind, game]) => ({
+      kind, name: game.name, min_players: ['bridge','pitch'].includes(kind) ? 4 : 2,
+      max_players: kind === 'pitch' ? 6 : ['nerts','rolling_green'].includes(kind) ? 8 : 4,
+    }));
+    for (const { kind, name } of catalog) field('game').add(new Option(name, kind));
+    const params = new URLSearchParams(location.search);
+    for (const select of document.querySelectorAll('select')) {
+      if (Array.from(select.options).some(o => o.value === params.get(select.id))) select.value = params.get(select.id);
+      select.onchange = () => render();
+    }
+    const hostURL = new URL('../../web/index.html', location.href);
+    const markup = (await (await fetch(hostURL)).text())
+      .replace('href="/app.css"', 'href="' + new URL('app.css', hostURL) + '"')
+      .replaceAll('"/icon.svg"', '"' + new URL('../site/icon.svg', hostURL) + '"')
+      .replace('<script type="module" src="/app.js">', '<script type="module">parent.prepareSample(window); await import("' + new URL('app.js', hostURL) + '");');
+    const saved = {};
+    let equipment = {}, ask;
+
+    // Only the transport and the people are fixtures. The game, menus, art, QR,
+    // preferences and confirmation flows run from the same sources as the app.
+    window.prepareSample = frame => {
+      const game = field('game').value, surface = field('surface').value;
+      const guests = game === 'pitch' ? games.pitch.seats.slice(0, +field('seats').value) : games[game].seats;
+      const steward = surface === 'guest' ? guests.find(id => id !== 'You') : 'You';
+      const house = {
+        house_id: 'sample', house_name: 'Sunday at home', your_seat_id: 'You', default_game: game,
+        is_admin: surface !== 'guest', connection_mode: 'lan_local', catalog,
+        invite_url: 'https://familycardhouse.com/#solo', require_host_admission: true,
+        online_seat_ids: [...guests], pending_admissions: [{ id: '1', guest_name: 'Lee' }],
+        seats: guests.map(id => ({ id, name: id === 'You' ? equipment.display_name || 'Pat' : id, role: id === steward ? 'host' : 'player' })),
+        saved_rules: saved, active_game: null,
+      };
+      const deckKey = 'fch_personal_prefs_v1';
+      Object.defineProperty(frame, 'localStorage', { value: {
+        getItem: k => k === deckKey ? JSON.stringify(equipment) : null,
+        setItem: (k,v) => { if (k === deckKey) equipment = JSON.parse(v); },
+        removeItem() {},
+      }});
+      frame.WebSocket = class { static OPEN = 1; readyState = 0; close() {} };
+      const send = value => frame.Response.json(value);
+      const deal = async (kind, seats, rules) => {
+        if (!ask) ask = await engine(await (await fetch('../../site/solo/solo.wasm')).arrayBuffer());
+        house.active_game = ask({ kind, seats, rules: resolveGameRules(kind, rules, seats.length) });
+        return house.active_game;
+      };
+      frame.fetch = async (path, init = {}) => {
+        const data = init.body && JSON.parse(init.body);
+        const id = path.split('/').pop();
+        if (path === '/api/bootstrap') return send({ seat_token: 'sample' });
+        if (path === '/api/house') return send(house);
+        if (path === '/api/game/start') return send({ view: await deal(data.game, data.seat_ids, data.rules) });
+        if (path === '/api/game/action') {
+          house.active_game = ask({ seat: 'You', action: data.action, version: house.active_game.version });
+          return send({ view: house.active_game });
+        }
+        if (path === '/api/seat/name') house.seats.find(s => s.id === 'You').name = data.name;
+        if (path.startsWith('/api/admin/rules/')) saved[id] = data;
+        if (path === '/api/admin/admission') house.require_host_admission = data.require_host_admission;
+        if (path === '/api/admin/invites/reset') {
+          house.invite_url = 'https://familycardhouse.com/?sample=' + Date.now() + '#solo';
+          house.pending_admissions = [];
+        }
+        if (path.startsWith('/api/admin/admit/')) {
+          house.seats.push({ id: 'Lee', name: 'Lee', role: 'player' });
+          house.online_seat_ids.push('Lee');
+        }
+        if (/\/(admit|deny)\//.test(path)) house.pending_admissions = [];
+        if (path.includes('/kick/')) house.seats = house.seats.filter(s => s.id !== id);
+        if (path.includes('/hand-down/')) {
+          house.seats.find(s => s.id === 'You').role = 'co_host';
+          house.seats.find(s => s.id === id).role = 'host';
+        }
+        if (path.includes('/takeover/')) return send({ seat: { session_token: 'sample' } });
+        if (path === '/api/admin/export') return send({ house: {
+          name: house.house_name, saved_rules: saved, seats: house.seats.map(s => ({ ...s, session_token: 'sample' })),
+        }});
+        if (path === '/api/admin/import' && data.house.seats.every(s => s.session_token === 'sample')) {
+          house.seats = data.house.seats;
+          Object.assign(saved, data.house.saved_rules);
+        }
+        return send({});
+      };
+      const doc = frame.document;
+      const show = async () => {
+        const button = name => doc.getElementById(name).click();
+        if (['menu','hand'].includes(surface)) {
+          button('btn-start-game');
+          if (surface === 'menu') {
+            const waiting = new MutationObserver(() => {
+              if (!doc.body.classList.contains('in-game')) return;
+              waiting.disconnect();
+              button('btn-table-menu');
+            });
+            waiting.observe(doc.body, { attributes: true });
+          }
+        } else if (surface === 'house') button('btn-host-drawer');
+        else if (surface === 'deck') button('btn-prefs');
+        else if (['rules','variations','guest'].includes(surface)) {
+          button('btn-toggle-rules');
+          if (surface === 'variations') doc.querySelector('.variations').open = true;
+        }
+      };
+      const ready = new MutationObserver(() => {
+        if (!doc.querySelector('.game-card')) return;
+        ready.disconnect();
+        show();
+      });
+      ready.observe(doc.getElementById('game-grid'), { childList: true });
+      const lamp = new MutationObserver(() => {
+        field('theme').value = document.documentElement.dataset.theme = doc.documentElement.dataset.theme;
+      });
+      lamp.observe(doc.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
     };
 
-    const params = new URLSearchParams(location.search);
-    let currentGame = params.get('game') || 'pitch';
-    let currentSeats = Number(params.get('seats') || (currentGame === 'pitch' ? 5 : (currentGame === 'tiles' || currentGame === 'cribbage' ? 2 : 4)));
-    let currentTier = Number(params.get('tier') || 3);
-    const savedByGame = {};
-    if (params.get('extra_tiles')) {
-      savedByGame.tiles = { ...(savedByGame.tiles || {}), extra_high_value_tiles: Number(params.get('extra_tiles')) };
+    function render() {
+      const options = new URLSearchParams();
+      for (const select of document.querySelectorAll('select')) options.set(select.id, select.value);
+      history.replaceState(null, '', '?' + options);
+      field('seats').hidden = field('game').value !== 'pitch';
+      document.documentElement.dataset.theme = equipment.appearance = field('theme').value;
+      app.srcdoc = markup;
     }
-    if (params.get('count_aloud') === '1') {
-      savedByGame.tiles = { ...(savedByGame.tiles || {}), manual_count_aloud: true };
-    }
-    if (params.get('call_joker') === '1') {
-      savedByGame.pitch = { ...(savedByGame.pitch || {}), allow_call_joker: true };
-    }
-
-    const toastEl = document.getElementById('study-toast');
-    const titleEl = document.getElementById('rules-game-title');
-
-    const ctrl = createProgressiveRulesController({
-      summaryEl: document.getElementById('rules-summary'),
-      toggleBtn: document.getElementById('btn-toggle-rules'),
-      drawerEl: document.getElementById('rules-drawer'),
-      fieldsEl: document.getElementById('rules-fields'),
-      saveBtn: document.getElementById('btn-save-rules'),
-      startBtn: document.getElementById('btn-start-game'),
-      includePreview: true,
-      onSave: async (kind, rules) => {
-        savedByGame[kind] = rules;
-        toastEl.textContent = `Saved ${NAMES[kind]} rules for this house.`;
-      },
-      onStart: async (kind, rules) => {
-        toastEl.textContent = `Dealing ${NAMES[kind]} (${currentSeats} seated) — payload ready: ${JSON.stringify(rules)}`;
-      },
-    });
-
-    function setTheme(mode) {
-      document.documentElement.dataset.theme = mode;
-      for (const b of document.querySelectorAll('[data-theme-btn]')) {
-        b.classList.toggle('is-on', b.dataset.themeBtn === mode);
-      }
-    }
-
-    function selectScenario(game, seats, tier = currentTier) {
-      currentGame = game;
-      currentSeats = seats;
-      currentTier = tier;
-      titleEl.textContent = game === 'pitch' ? `Pitch · ${seats} seated` : (NAMES[game] || game);
-      ctrl.setGame({
-        kind: game,
-        name: NAMES[game] || game,
-        savedRules: savedByGame[game] || {},
-        isHost: true,
-        seatCount: seats,
-        keepOpen: true,
-      });
-      ctrl.setOpen(tier >= 2, tier >= 3);
-
-      for (const b of document.querySelectorAll('[data-game]')) {
-        b.classList.toggle('is-on', b.dataset.game === game && Number(b.dataset.seats) === seats);
-      }
-      for (const b of document.querySelectorAll('[data-tier]')) {
-        b.classList.toggle('is-on', Number(b.dataset.tier) === tier);
-      }
-      toastEl.textContent = '';
-    }
-
-    for (const b of document.querySelectorAll('[data-theme-btn]')) {
-      b.onclick = () => setTheme(b.dataset.themeBtn);
-    }
-    for (const b of document.querySelectorAll('[data-game]')) {
-      b.onclick = () => selectScenario(b.dataset.game, Number(b.dataset.seats), currentTier);
-    }
-    for (const b of document.querySelectorAll('[data-tier]')) {
-      b.onclick = () => selectScenario(currentGame, currentSeats, Number(b.dataset.tier));
-    }
-
-    setTheme(params.get('theme') === 'light' ? 'light' : 'dark');
-    selectScenario(currentGame, currentSeats, currentTier);
+    render();
   </script>
 </body>
 </html>

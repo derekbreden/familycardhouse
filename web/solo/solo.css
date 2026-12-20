@@ -7,21 +7,24 @@ body.in-game, .app-shell { min-height: 100dvh; }
 #hand-controls:empty { display: none; }
 .opening { margin: auto; text-align: center; }
 .opening p { font: 600 1.5rem var(--book); }
-.opening a, #pause a { display: inline-block; padding: 12px 0; color: var(--text-2); text-underline-offset: 4px; }
-#menu { min-height: 40px; }
-#pause { max-width: 390px; }
-#pause .menu-action-stack:empty { display: none; }
-#pause .btn { min-height: 46px; }
-#pause nav { display: flex; justify-content: space-between; gap: 12px; }
+.opening a { display: inline-block; padding: 12px 0; color: var(--text-2); text-underline-offset: 4px; }
+#menu { min-height: 44px; }
+.solo-video { display: inline-flex; align-items: center; gap: .45rem; color: var(--text-2); font-size: .9rem; }
+#pause nav { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 16px; padding-top: 16px; }
+#pause nav a { display: inline-flex; align-items: center; min-height: 44px; text-underline-offset: 4px; }
+#pause .sheet-stack:empty { display: none; }
+#rule-summary, #solo-rules .sheet-link .muted { display: block; margin-top: .3em; line-height: 1.5; font-weight: 400; }
 #again { margin: 10px auto; }
 #table-feedback { color: #ffe8cc; }
 #table-feedback:not(:empty) { padding: 12px; background: #672217; border-radius: 10px; }
+@media (max-width: 720px) {
+  .solo-video > span { display: none; }
+}
 @media (max-width: 480px) {
   .app-shell .topbar { min-height: 54px; gap: 4px; }
   #hand-controls { gap: 4px; flex-wrap: nowrap; }
   #hand-controls button { white-space: nowrap; padding-inline: 7px; }
   .app-shell .game-crumb strong { font-size: 1rem; }
-  .app-shell .game-crumb .crumb-phase { white-space: nowrap; }
   .app-shell .topbar-left { gap: 8px; }
 }
 @media (max-width: 640px) and (max-height: 760px) {
@@ -62,7 +65,7 @@ body.in-game, .app-shell { min-height: 100dvh; }
   .game-root:has(.pitch-tally-slip) .fch-player-dock { display: none; }
 }
 @media (max-width: 400px) {
-  .topbar:has(.pt-open) .crumb-phase { display: none; }
+  .topbar:has(.pt-open) .solo-video { display: none; }
 }
 @media (max-width: 355px) {
   .topbar:has(.pt-open) .game-crumb { display: none; }

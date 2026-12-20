@@ -105,6 +105,7 @@ export function renderCribbage(root, view, ctx) {
   board.setAttribute('aria-label', 'Open cribbage peg tally');
   board.title = 'Tap board to view peg tally';
   const openTally = () => openPaperPadOverlay(buildPegTallyPad());
+  ctx.setScoreSheet?.(openTally);
   board.onclick = openTally;
   board.onkeydown = (e) => {
     if (e.key === 'Enter' || e.key === ' ') {

@@ -848,12 +848,15 @@ fn is_allowed_tunnel_http_route(method: &str, path_only: &str) -> bool {
     match (method, path_only) {
         ("GET" | "HEAD", "/status" | "/api/status") => true,
         ("GET", "/api/invite-info" | "/api/admission" | "/api/house") => true,
-        ("POST", "/api/join" | "/api/game/start" | "/api/game/action") => true,
+        ("POST", "/api/join" | "/api/seat/name" | "/api/game/start" | "/api/game/action") => true,
         (
             "GET" | "HEAD",
             "/"
             | "/app.css"
             | "/app.js"
+            | "/rules-ui.js"
+            | "/settings.js"
+            | "/qr.js"
             | "/video.js"
             | "/icon.svg"
             | "/games/common.js"

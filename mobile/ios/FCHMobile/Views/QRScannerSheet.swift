@@ -1,7 +1,7 @@
 import SwiftUI
 import FCHMobileCore
 #if canImport(UIKit) && canImport(AVFoundation)
-import AVFoundation
+@preconcurrency import AVFoundation
 import UIKit
 #endif
 
@@ -33,21 +33,23 @@ struct QRScannerSheet: View {
                 }
                 #endif
 
-                // Subtle darkened vignette outside the brass reticle
+                // Subtle darkened vignette outside the reticle
                 if cameraAuthorized != false {
                     viewfinderOverlay
                 } else {
                     cameraPermissionFallback
                 }
             }
-            .navigationTitle("Scan Table QR")
+            .navigationTitle("Scan invitation")
             #if canImport(UIKit)
             .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(Room.sheet, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
-                        .foregroundStyle(HousePalette.textPrimary)
+                        .foregroundStyle(Room.accent)
                 }
                 #if canImport(UIKit) && canImport(AVFoundation)
                 if cameraAuthorized == true {
@@ -57,7 +59,7 @@ struct QRScannerSheet: View {
                             torchOn.toggle()
                         } label: {
                             Image(systemName: torchOn ? "flashlight.on.fill" : "flashlight.off.fill")
-                                .foregroundStyle(torchOn ? HousePalette.brass : HousePalette.textPrimary)
+                                .foregroundStyle(torchOn ? Room.accent : Room.muted)
                         }
                         .accessibilityLabel(torchOn ? "Turn flashlight off" : "Turn flashlight on")
                     }
@@ -68,7 +70,7 @@ struct QRScannerSheet: View {
                 await checkCameraAuthorization()
             }
         }
-        .preferredColorScheme(.dark)
+        .roomAppearance()
     }
 
     private var viewfinderOverlay: some View {
@@ -77,12 +79,12 @@ struct QRScannerSheet: View {
 
             ZStack {
                 RoundedRectangle(cornerRadius: 24, style: .continuous)
-                    .strokeBorder(HousePalette.brass.opacity(0.35), lineWidth: 1)
+                    .strokeBorder(HousePalette.textPrimary.opacity(0.35), lineWidth: 1)
                     .frame(width: 248, height: 248)
 
-                // Four brushed brass corner brackets
+                // Four corner brackets
                 ScannerReticleCorners()
-                    .stroke(HousePalette.brass, style: StrokeStyle(lineWidth: 3.5, lineCap: .round, lineJoin: .round))
+                    .stroke(HousePalette.textPrimary, style: StrokeStyle(lineWidth: 3.5, lineCap: .round, lineJoin: .round))
                     .frame(width: 248, height: 248)
             }
 
@@ -115,8 +117,8 @@ struct QRScannerSheet: View {
                 HStack(spacing: 9) {
                     Image(systemName: "link")
                         .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(HousePalette.brass)
-                    Text("Enter Link Instead")
+                        .foregroundStyle(HousePalette.textPrimary)
+                    Text("Use an invite link")
                         .font(.body.weight(.semibold))
                         .foregroundStyle(HousePalette.textPrimary)
                 }
@@ -130,19 +132,19 @@ struct QRScannerSheet: View {
 
     private var cameraPermissionFallback: some View {
         ZStack {
-            FeltBackgroundView()
+            Room.sheet.ignoresSafeArea()
             VStack(spacing: 18) {
                 Image(systemName: "camera.viewfinder")
                     .font(.system(size: 42, weight: .light))
-                    .foregroundStyle(HousePalette.brass)
+                    .foregroundStyle(Room.ink)
 
-                Text("Camera Access Needed")
+                Text("Allow camera access")
                     .font(.system(.title3, design: .serif, weight: .bold))
-                    .foregroundStyle(HousePalette.textPrimary)
+                    .foregroundStyle(Room.ink)
 
                 Text("Allow camera access in Settings to scan your host’s table code, or paste the link directly.")
                     .font(.subheadline)
-                    .foregroundStyle(HousePalette.textSecondary)
+                    .foregroundStyle(Room.muted)
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 300)
 
@@ -153,13 +155,13 @@ struct QRScannerSheet: View {
                             UIApplication.shared.open(url)
                         }
                     }
-                    .buttonStyle(BrassPrimaryButtonStyle())
+                    .buttonStyle(RoomButton(expanded: true))
                     #endif
 
-                    Button("Paste Invite Link") {
+                    Button("Use an invite link") {
                         dismiss()
                     }
-                    .buttonStyle(FeltRaisedButtonStyle())
+                    .buttonStyle(.plain).foregroundStyle(Room.accent)
                     .frame(height: 48)
                 }
                 .frame(maxWidth: 280)
@@ -250,6 +252,7 @@ private struct CameraQRPreviewView: UIViewControllerRepresentable {
     final class ScannerVC: UIViewController, @preconcurrency AVCaptureMetadataOutputObjectsDelegate {
         var onScannedCode: ((String) -> Void)?
         private let captureSession = AVCaptureSession()
+        private let cameraQueue = DispatchQueue(label: "com.familycardhouse.scanner", qos: .userInitiated)
         private var previewLayer: AVCaptureVideoPreviewLayer?
         private var lastHandledAt: Date = .distantPast
 
@@ -276,8 +279,14 @@ private struct CameraQRPreviewView: UIViewControllerRepresentable {
             layer.frame = view.bounds
             view.layer.addSublayer(layer)
             previewLayer = layer
+        }
 
-            Self.startCaptureSession(captureSession)
+        override func viewWillAppear(_ animated: Bool) {
+            super.viewWillAppear(animated)
+            guard previewLayer != nil else { return }
+            cameraQueue.async { [captureSession] in
+                if !captureSession.isRunning { captureSession.startRunning() }
+            }
         }
 
         override func viewDidLayoutSubviews() {
@@ -288,18 +297,8 @@ private struct CameraQRPreviewView: UIViewControllerRepresentable {
         override func viewWillDisappear(_ animated: Bool) {
             super.viewWillDisappear(animated)
             setTorch(false)
-            Self.stopCaptureSession(captureSession)
-        }
-
-        nonisolated private static func startCaptureSession(_ session: AVCaptureSession) {
-            DispatchQueue.global(qos: .userInitiated).async {
-                if !session.isRunning { session.startRunning() }
-            }
-        }
-
-        nonisolated private static func stopCaptureSession(_ session: AVCaptureSession) {
-            DispatchQueue.global(qos: .userInitiated).async {
-                if session.isRunning { session.stopRunning() }
+            cameraQueue.async { [captureSession] in
+                if captureSession.isRunning { captureSession.stopRunning() }
             }
         }
 

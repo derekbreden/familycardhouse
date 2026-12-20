@@ -1,8 +1,12 @@
 import { games } from './engine.mjs';
 import { choose } from './opponents.mjs';
 
-export function soloTable(kind, ask) {
-  const { seats } = games[kind];
+export function soloTable(kind, ask, { rules = {}, seatCount } = {}) {
+  // Computer seats cannot consent to a takeback.
+  if (kind === 'pitch') rules = { ...rules, allow_rewind: false };
+  if (kind === 'bridge') rules = { ...rules, allow_undo_agreement: false };
+  const roster = games[kind].seats;
+  const seats = kind === 'pitch' && seatCount === 4 ? roster.slice(0, 4) : roster;
   const realtime = kind === 'nerts' || kind === 'rolling_green';
   const dictionary = kind === 'tiles' ? ask({ max_len: 5 }).map(w => w.toUpperCase()) : null;
   let view, cursor;
@@ -17,7 +21,7 @@ export function soloTable(kind, ask) {
     const candidates = computerSeats();
     for (let n = 0; n < candidates.length; n++) {
       const seat = candidates[cursor++ % candidates.length];
-      const action = choose(ask({ viewer: seat }), dictionary);
+      const action = choose(ask({ viewer: seat }), dictionary, ask);
       if (action) {
         move(seat, action);
         return true;
@@ -27,11 +31,12 @@ export function soloTable(kind, ask) {
   }
   function deal(replay = false) {
     cursor = 0;
-    view = ask(replay ? { replay: kind } : { kind, seats });
+    view = ask(replay ? { replay: kind } : { kind, seats, rules });
     if (view.phase === 'cut') step();
   }
   deal();
   return {
+    seats,
     get view() { return view; },
     get delay() {
       if (!computerSeats().length) return null;

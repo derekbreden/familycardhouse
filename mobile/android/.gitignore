@@ -6,3 +6,11 @@ android/app/build/
 android/local.properties
 *.iml
 .DS_Store
+web/generated/
+web/solo/
+android/capacitor.settings.gradle
+android/capacitor-cordova-android-plugins/
+android/app/capacitor.build.gradle
+android/app/src/main/assets/capacitor.*.json
+android/app/src/main/assets/public/
+android/app/src/main/res/xml/config.xml

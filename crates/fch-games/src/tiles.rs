@@ -185,6 +185,8 @@ const BASE_TILE_DISTRIBUTION: &[(Option<char>, u8, u8)] = &[
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TilesRules {
+    /// Keep the verified count private while players keep their shared running tally.
+    pub manual_count_aloud: bool,
     /// Automatically challenge and display dictionary lookup for every submitted move to all players.
     pub auto_challenge_all_words: bool,
     /// Failed challenges cost the challenger nothing.
@@ -208,6 +210,7 @@ pub struct TilesRules {
 impl Default for TilesRules {
     fn default() -> Self {
         Self {
+            manual_count_aloud: false,
             auto_challenge_all_words: true,
             free_challenges: true,
             extra_high_value_tiles: 0,
@@ -363,6 +366,8 @@ pub struct EndgameRackAdjustment {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TilesScoreEntry {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub written_total: Option<i32>,
     pub move_number: u64,
     pub seat: SeatId,
     pub words: Vec<String>,
@@ -376,6 +381,7 @@ pub struct TilesScoreEntry {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 enum TilesAction {
+    RecordScore { move_number: u64, total: i32 },
     PlayTiles {
         placements: Vec<TilePlacementInput>,
     },
@@ -602,6 +608,7 @@ impl TilesEngine {
             if delta != 0 {
                 let cum = self.scores.get(&seat).copied().unwrap_or(0);
                 self.score_history.push(TilesScoreEntry {
+                    written_total: None,
                     move_number: self.move_number,
                     seat,
                     words: vec![if delta > 0 { "Rack bonus".into() } else { "Left on rack".into() }],
@@ -724,6 +731,7 @@ impl TilesEngine {
             let word_names: Vec<&str> = lookup_words.iter().map(|w| w.word.as_str()).collect();
             let cum_after = self.scores.get(&seat).copied().unwrap_or(0);
             self.score_history.push(TilesScoreEntry {
+                written_total: None,
                 move_number: self.move_number,
                 seat: seat.clone(),
                 words: word_names.iter().map(|w| (*w).to_string()).collect(),
@@ -750,11 +758,11 @@ impl TilesEngine {
                 self.finish_game(Some(&seat));
             } else {
                 self.advance_turn();
-                self.last_summary = format!(
-                    "{seat} played {} for {} points.",
-                    word_names.join(", "),
-                    validated.total_points
-                );
+                self.last_summary = if self.rules.manual_count_aloud {
+                    format!("{seat} played {}.", word_names.join(", "))
+                } else {
+                    format!("{seat} played {} for {} points.", word_names.join(", "), validated.total_points)
+                };
             }
 
             self.version += 1;
@@ -784,6 +792,7 @@ impl TilesEngine {
         let word_names: Vec<String> = validated.words.iter().map(|w| w.word.clone()).collect();
         let cum_after = self.scores.get(&seat).copied().unwrap_or(0);
         self.score_history.push(TilesScoreEntry {
+            written_total: None,
             move_number: self.move_number,
             seat: seat.clone(),
             words: word_names.clone(),
@@ -808,18 +817,18 @@ impl TilesEngine {
             self.advance_turn();
         }
         self.version += 1;
+        let played = word_names.join(", ");
+        let count = if self.rules.manual_count_aloud {
+            String::new()
+        } else {
+            format!(" for {} points", validated.total_points)
+        };
         self.last_summary = if would_end_game {
             format!(
-                "{seat} played out with {} for {} points. Opponents may challenge or accept to end the game.",
-                word_names.join(", "),
-                validated.total_points
+                "{seat} played out with {played}{count}. Opponents may challenge or accept to end the game."
             )
         } else {
-            format!(
-                "{seat} played {} for {} points (open to challenge).",
-                word_names.join(", "),
-                validated.total_points
-            )
+            format!("{seat} played {played}{count} (open to challenge).")
         };
 
         Ok(ActionResult {
@@ -1572,6 +1581,25 @@ impl GameEngine for TilesEngine {
             .map_err(|e| ActionError::InvalidPayload(format!("invalid tiles action: {e}")))?;
 
         match parsed {
+            TilesAction::RecordScore { move_number, total } => {
+                if !self.rules.manual_count_aloud || self.finished {
+                    return Err(ActionError::IllegalMove("The score sheet is closed.".into()));
+                }
+                if !(0..=99999).contains(&total) {
+                    return Err(ActionError::InvalidPayload("Enter a whole running total from 0 to 99999.".into()));
+                }
+                let line = self.score_history.iter_mut()
+                    .find(|e| !e.is_endgame && e.move_number == move_number)
+                    .ok_or_else(|| ActionError::IllegalMove("That play is no longer on the board.".into()))?;
+                line.written_total = Some(total);
+                self.version += 1;
+                Ok(ActionResult {
+                    version: self.version,
+                    event: "score_recorded".into(),
+                    finished: false,
+                    final_scores: None,
+                })
+            }
             TilesAction::PlayTiles { placements } => self.handle_play_tiles(seat, placements),
             TilesAction::Challenge => self.handle_challenge(seat),
             TilesAction::Accept => self.handle_accept(seat),
@@ -1676,7 +1704,13 @@ impl GameEngine for TilesEngine {
             actions.push("lookup_word");
         }
 
-        let state = json!({
+        let counting = self.rules.manual_count_aloud && !self.finished;
+        let can_record_score = counting && seat.is_some() && !self.score_history.is_empty();
+        if can_record_score {
+            actions.push("record_score");
+        }
+        let mut scores = self.scores.clone();
+        let mut state = json!({
             "rules": self.rules,
             "seats": self.seats,
             "current_turn": if self.finished { None } else { Some(self.current_seat()) },
@@ -1695,8 +1729,41 @@ impl GameEngine for TilesEngine {
             "dictionary_word_count": dictionary_word_count(),
         });
 
+        if counting {
+            // A challenged play and its pencil mark disappear together. The verified
+            // match ledger stays intact for rack deductions and the final count.
+            scores.values_mut().for_each(|total| *total = 0);
+            for (line, entry) in state["score_history"].as_array_mut().unwrap().iter_mut().zip(&self.score_history) {
+                let previous = scores[&entry.seat];
+                let total = entry.written_total.unwrap_or(previous);
+                scores.insert(entry.seat.clone(), total);
+                line["points"] = json!(total - previous);
+                line["cumulative_score"] = json!(total);
+                line["cumulative_scores"] = json!(scores);
+            }
+            let hide_count = |lookup: &mut Value| {
+                if let Some(obj) = lookup.as_object_mut() {
+                    obj.insert("total_points".into(), json!(0));
+                    obj.insert("bingo_bonus".into(), json!(0));
+                    if let Some(words) = obj.get_mut("words").and_then(Value::as_array_mut) {
+                        for word in words {
+                            if let Some(fields) = word.as_object_mut() {
+                                fields.insert("points".into(), json!(0));
+                            }
+                        }
+                    }
+                }
+            };
+            hide_count(&mut state["pending_challenge"]);
+            hide_count(&mut state["last_challenge_lookup"]);
+            for lookup in state["challenge_history"].as_array_mut().unwrap() {
+                hide_count(lookup);
+            }
+        }
+
         let legal_actions = json!({
             "actions": actions,
+            "can_record_score": can_record_score,
             "can_play_tiles": is_my_turn,
             "can_exchange": can_exchange,
             "can_pass": is_my_turn,
@@ -1712,7 +1779,7 @@ impl GameEngine for TilesEngine {
             phase,
             active_seats,
             finished: self.finished,
-            scores: self.scores.clone(),
+            scores,
             state,
             legal_actions,
             summary: self.last_summary.clone(),
@@ -1896,6 +1963,40 @@ mod tests {
             assert_eq!(lookup["outcome"], "invalid_play_returned");
             assert_eq!(lookup["words"][0]["word"], "QZX");
             assert_eq!(lookup["words"][0]["valid"], false);
+        }
+    }
+
+    #[test]
+    fn shared_pad_keeps_writing_independent_of_turn_and_checks_at_finish() {
+        for automatic in [true, false] {
+            let mut game = TilesEngine::new(seat_ids(&["may", "sam"]), TilesRules {
+                manual_count_aloud: true,
+                auto_challenge_all_words: automatic,
+                ..TilesRules::default()
+            }).unwrap();
+            let rack = rig_rack(&mut game, "may", &[Some('Q'), Some('I')]);
+            game.apply_action("may".into(), None, json!({"action":"play_tiles","placements":[
+                {"tile_id":rack[0].id,"row":7,"col":7},
+                {"tile_id":rack[1].id,"row":7,"col":8}
+            ]})).unwrap();
+            let first = game.view_for(Some("sam".into()));
+            assert_eq!(first.scores["may"], 0);
+            assert!(!first.summary.contains("22"));
+            let lookup = if automatic { "last_challenge_lookup" } else { "pending_challenge" };
+            assert_eq!(first.state[lookup]["total_points"], 0);
+            let write = |n| json!({"action":"record_score","move_number":1,"total":n});
+            assert!(game.apply_action("guest".into(), None, write(21)).is_err());
+            game.apply_action("sam".into(), Some(first.version), write(21)).unwrap();
+            assert!(game.apply_action("may".into(), Some(first.version), write(22)).is_err());
+            assert_eq!(game.view_for(Some("may".into())).scores["may"], 21);
+            game.apply_action("may".into(), None, write(20)).unwrap();
+            assert_eq!(game.current_seat(), "sam");
+            let restored = restore(game.snapshot()).unwrap().view_for(Some("sam".into()));
+            assert_eq!(restored.state["score_history"][0]["written_total"], 20);
+            assert_eq!(restored.scores["may"], 20);
+            game.finish_game(None);
+            assert_eq!(game.view_for(None).state["score_history"][0]["cumulative_score"], 22);
+            assert!(game.apply_action("may".into(), None, write(23)).is_err());
         }
     }
 

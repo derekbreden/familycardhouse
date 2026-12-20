@@ -1,0 +1,19 @@
+import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+
+// Capacitor serves the same offline tables, settings and illustrations as the site.
+await mkdir('web/generated', { recursive: true });
+await mkdir('web/solo', { recursive: true });
+for (const name of ['bridge.js', 'invite.js', 'prefs.js']) {
+  await copyFile('dist/' + name, 'web/generated/' + name);
+}
+for (const name of ['art.js', 'shelf-art.css']) {
+  await copyFile('../../site/' + name, 'web/generated/' + name);
+}
+for (const name of ['table.js', 'table.css', 'solo.wasm']) {
+  await copyFile('../../site/solo/' + name, 'web/solo/' + name);
+}
+const table = await readFile('../../site/solo/index.html', 'utf8');
+await writeFile('web/solo/index.html', table
+  .replace('  <script type="module" src="table.js">', '  <script type="module" src="../native.js"></script>\n  <script type="module" src="table.js">')
+  .replace(/ +<link rel="apple-touch-icon".*\n/, '')
+  .replace(/ +<a [^>]*>Home<\/a>\n/, ''));

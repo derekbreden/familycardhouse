@@ -262,6 +262,8 @@ export function renderPitch(root, view, ctx) {
 
     return renderPaperScorePad({ columns, rows });
   };
+  const openScore = () => openPaperPadOverlay(buildPitchPad());
+  ctx.setScoreSheet?.(openScore);
 
   const buildPitchFeltSummary = (ledger) => {
     if (!ledger) return null;
@@ -302,9 +304,10 @@ export function renderPitch(root, view, ctx) {
         const pts = a.points > 1 ? `<small>(${a.points})</small>` : '';
         const cardAttr = a.card?.id != null ? ` data-card="${Number(a.card.id)}"` : '';
         if (p?.isJoker) {
-          const jCls = p.isHighJoker ? 'is-joker-hi' : 'is-joker-lo';
+          const filled = firstJokerHigh || p.isHighJoker;
+          const jCls = filled ? 'is-joker-hi' : 'is-joker-lo';
           const jLbl = firstJokerHigh ? 'Joker' : (p.isHighJoker ? 'High Joker' : 'Low Joker');
-          return `<span${cardAttr} class="pitch-point-chip ${jCls}" aria-label="${jLbl}">${jesterHatSvg(p.isHighJoker)}${jokerStarSvg(p.isHighJoker)}${pts}</span>`;
+          return `<span${cardAttr} class="pitch-point-chip ${jCls}" aria-label="${jLbl}">${jesterHatSvg(filled)}${jokerStarSvg(filled)}${pts}</span>`;
         }
         const lbl = p ? `${p.label}${p.suit}` : a.label;
         const red = p?.red;
@@ -364,7 +367,7 @@ export function renderPitch(root, view, ctx) {
         theyScore: scores[theyRep] ?? 0,
         wePriorScores: priorsFor(weRep),
         theyPriorScores: priorsFor(theyRep),
-        onClick: () => openPaperPadOverlay(buildPitchPad()),
+        onClick: openScore,
       });
     } else {
       const { opponents } = seatsClockwiseFrom(seats, seatList, me);
@@ -377,7 +380,7 @@ export function renderPitch(root, view, ctx) {
         nextLabel: nextOpp ? cleanSeatLabel(seats, nextOpp.id, me) : '',
         nextScore: nextOpp ? (scores[nextOpp.id] ?? 0) : null,
         nextPriorScores: nextOpp ? priorsFor(nextOpp.id) : [],
-        onClick: () => openPaperPadOverlay(buildPitchPad()),
+        onClick: openScore,
       });
     }
     root.append(peekEl);
@@ -942,6 +945,7 @@ export function renderPitch(root, view, ctx) {
       twoTier.append(lbl);
       twoTier.append(renderHeldFan(part.trumpKeepers, {
         prefs,
+        equalJokers: firstJokerHigh,
         trumpSuitForAccent: st.trump,
         playableIds: discardableSet,
         markedDiscardIds: selectedDiscardIds,
@@ -953,6 +957,7 @@ export function renderPitch(root, view, ctx) {
     if (part.offSuitPool.length) {
       twoTier.append(renderHeldFan(part.offSuitPool, {
         prefs,
+        equalJokers: firstJokerHigh,
         trumpSuitForAccent: st.trump,
         playableIds: discardableSet,
         markedDiscardIds: selectedDiscardIds,
@@ -964,6 +969,7 @@ export function renderPitch(root, view, ctx) {
   } else if (orderedHand.length) {
     const renderedFan = renderHeldFan(orderedHand, {
       prefs,
+      equalJokers: firstJokerHigh,
       trumpSuitForAccent: activeSortTrump,
       playableIds: view.phase === 'play' ? playableSet : null,
       selectedIds: choice.selectedIds,
@@ -1081,7 +1087,7 @@ function pitchTricks(root, view, ctx) {
     const won = winner === play.seat;
     const role = pitchCardRole(play.card, s.trump, s.rules?.points_mode);
     const paper = ctx.trickFace?.(play.card) || renderCardEl(play.card, {
-      compact: true, pitchRole: role, trumpSuitForAccent: s.trump,
+      compact: true, pitchRole: role, trumpSuitForAccent: s.trump, equalJokers: s.rules?.first_joker_high ?? true,
     });
     const flags = [i === 0 && 'led', won && 'won'].filter(Boolean);
     el.setAttribute('role', 'img');

@@ -63,6 +63,8 @@ impl Default for HostConfig {
 struct PeerHandle {
     seat_id: SeatId,
     tx: mpsc::UnboundedSender<String>,
+    // Dropping a seat on kick, takeover or restore also shuts down its reader.
+    _disconnect: tokio::sync::oneshot::Sender<()>,
 }
 
 pub struct HostRuntime {
@@ -181,18 +183,14 @@ impl HostRuntime {
     fn persist_locked(&self, inner: &mut RuntimeInner) {
         if let Some(engine) = &inner.active_engine {
             let game = engine.kind();
-            let rules = inner
-                .house
-                .saved_rules
-                .get(&game)
-                .cloned()
-                .unwrap_or_else(|| default_rules(game));
+            let snapshot = engine.snapshot();
+            let rules = snapshot.get("rules").cloned().unwrap_or_else(|| default_rules(game));
             inner.house.active_game = Some(fch_core::house::ActiveGameSnapshot {
                 game,
                 started_at_ms: inner.active_started_ms,
                 seat_ids: engine.seats().to_vec(),
                 rules,
-                state: engine.snapshot(),
+                state: snapshot,
             });
         } else {
             inner.house.active_game = None;
@@ -271,6 +269,19 @@ impl HostRuntime {
         }
     }
 
+    fn notify_admins(inner: &RuntimeInner) {
+        for peer in inner.peers.values() {
+            if inner
+                .house
+                .seats
+                .iter()
+                .any(|s| s.id == peer.seat_id && s.active && s.role.can_manage_house())
+            {
+                let _ = peer.tx.send(r#"{"type":"admin_changed"}"#.into());
+            }
+        }
+    }
+
     fn extract_bearer(headers: &HeaderMap) -> Option<String> {
         headers
             .get(header::AUTHORIZATION)
@@ -304,7 +315,7 @@ async fn security_headers(req: axum::extract::Request, next: Next) -> Response {
         ("x-content-type-options", "nosniff"),
         (
             "content-security-policy",
-            "default-src 'self'; connect-src 'self' ws: wss: https:; media-src 'self' blob:; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'",
+            "default-src 'self'; connect-src 'self' ws: wss: https: ipc: http://ipc.localhost; media-src 'self' blob:; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'",
         ),
     ] {
         res.headers_mut().insert(k, v.parse().unwrap());
@@ -318,6 +329,8 @@ pub fn router(host: SharedHost) -> Router {
         .route("/join/{code}", get(serve_index))
         .route("/app.css", get(|| asset("text/css", include_str!("../../../web/app.css"))))
         .route("/app.js", get(|| asset("text/javascript", include_str!("../../../web/app.js"))))
+        .route("/settings.js", get(|| asset("text/javascript", include_str!("../../../web/settings.js"))))
+        .route("/qr.js", get(|| asset("text/javascript", include_str!("../../../web/qr.js"))))
         .route("/rules-ui.js", get(|| asset("text/javascript", include_str!("../../../web/rules-ui.js"))))
         .route("/video.js", get(|| asset("text/javascript", include_str!("../../../web/video.js"))))
         .route("/icon.svg", get(|| asset("image/svg+xml", include_str!("../../../site/icon.svg"))))
@@ -336,6 +349,8 @@ pub fn router(host: SharedHost) -> Router {
         .route("/api/join", post(api_join))
         .route("/api/admission", get(api_admission))
         .route("/api/house", get(api_house))
+        .route("/api/seat/name", post(api_seat_name))
+        .route("/api/admin/admission", put(api_admin_admission))
         .route("/api/game/start", post(api_game_start))
         .route("/api/game/action", post(api_game_action))
         .route("/api/admin/rules/{game}", put(api_admin_save_rules))
@@ -496,6 +511,7 @@ async fn api_join(
         }
         Ok(JoinOutcome::Pending(req)) => {
             host.persist_locked(&mut g);
+            HostRuntime::notify_admins(&g);
             Ok(Json(json!({
                 "outcome": "pending",
                 "admission_id": req.id,
@@ -552,15 +568,10 @@ async fn api_house(
         .as_ref()
         .map(|e| e.view_for(seat_id.clone()));
 
-    let invite_url = if is_admin {
-        let code = g
-            .house
-            .invites
-            .iter()
-            .rev()
-            .find(|i| !i.revoked)
-            .map(|i| i.code.as_str())
-            .unwrap_or("");
+    let now = house::now_epoch_ms();
+    let invite = g.house.invites.iter().rev().find(|i| is_admin && i.is_usable(now));
+    let invite_url = invite.map(|i| {
+        let code = &i.code;
         let base = g
             .public_base_url
             .clone()
@@ -572,15 +583,12 @@ async fn api_house(
             })
             .unwrap_or_default();
         let trimmed = base.trim_end_matches('/');
-        let formatted = if trimmed.contains("/join/") {
+        if trimmed.contains("/join/") {
             format!("{trimmed}?invite={code}")
         } else {
             format!("{trimmed}/join/{code}")
-        };
-        Some(formatted)
-    } else {
-        None
-    };
+        }
+    });
 
     let pending_admissions: Vec<Value> = if is_admin {
         g.house
@@ -601,6 +609,7 @@ async fn api_house(
         "connection_mode": g.connection_mode,
         "network_detail": g.network_detail,
         "invite_url": invite_url,
+        "require_host_admission": invite.is_some_and(|i| i.require_host_admission),
         "seats": g.house.public_seats(),
         "online_seat_ids": HostRuntime::online_seats(&g),
         "pending_admissions": pending_admissions,
@@ -611,6 +620,74 @@ async fn api_house(
         "ice_servers": g.ice_servers,
         "history": g.house.history,
     })))
+}
+
+#[derive(Deserialize)]
+struct SeatName {
+    name: String,
+}
+
+async fn api_seat_name(
+    State(host): State<SharedHost>,
+    headers: HeaderMap,
+    Json(body): Json<SeatName>,
+) -> Result<Json<Value>, StatusCode> {
+    let token = HostRuntime::extract_bearer(&headers).ok_or(StatusCode::UNAUTHORIZED)?;
+    let mut g = host.inner.lock().unwrap();
+    let (id, _) = HostRuntime::resolve_seat_or_admin(&g, &token)?;
+    let name: String = body.name.trim().chars().take(32).collect();
+    if name.is_empty() || name.chars().any(char::is_control) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let seat = g
+        .house
+        .seats
+        .iter_mut()
+        .find(|s| Some(&s.id) == id.as_ref())
+        .ok_or(StatusCode::NOT_FOUND)?;
+    seat.name = name.clone();
+    g.house.updated_at_ms = house::now_epoch_ms();
+    host.persist_locked(&mut g);
+    HostRuntime::broadcast_house_state(&g);
+    Ok(Json(json!({ "name": name })))
+}
+
+#[derive(Deserialize)]
+struct AdmissionSetting {
+    require_host_admission: bool,
+}
+
+async fn api_admin_admission(
+    State(host): State<SharedHost>,
+    headers: HeaderMap,
+    Json(body): Json<AdmissionSetting>,
+) -> Result<Json<Value>, StatusCode> {
+    let mut g = host.inner.lock().unwrap();
+    require_admin(&g, &headers)?;
+    for invite in g.house.invites.iter_mut().filter(|i| !i.revoked) {
+        invite.require_host_admission = body.require_host_admission;
+    }
+    g.house.updated_at_ms = house::now_epoch_ms();
+    host.persist_locked(&mut g);
+    HostRuntime::notify_admins(&g);
+    Ok(Json(
+        json!({ "require_host_admission": body.require_host_admission }),
+    ))
+}
+
+// The same house can play fixed partners today and call a partner tomorrow.
+// Only this deal reflects the number of players actually seated.
+fn rules_for_deal(kind: GameKind, seats: usize, mut rules: Option<Value>) -> Option<Value> {
+    if kind == GameKind::Pitch {
+        let pitch = rules.get_or_insert_with(|| default_rules(kind));
+        if let Some(values) = pitch.as_object_mut() {
+            values.insert("call_partner".into(), json!(seats == 5));
+            if seats != 5 {
+                values.insert("allow_call_joker".into(), json!(false));
+            }
+        }
+    }
+    rules
 }
 
 #[derive(Deserialize)]
@@ -630,8 +707,11 @@ async fn api_game_start(
     let token = HostRuntime::extract_bearer(&headers)
         .ok_or((StatusCode::UNAUTHORIZED, Json(json!({"error": "missing auth"}))))?;
     let mut g = host.inner.lock().unwrap();
-    let (seat_id, _) = HostRuntime::resolve_seat_or_admin(&g, &token)
+    let (seat_id, admin) = HostRuntime::resolve_seat_or_admin(&g, &token)
         .map_err(|s| (s, Json(json!({"error": "unauthorized"}))))?;
+    if !admin {
+        return Err((StatusCode::FORBIDDEN, Json(json!({"error": "Only the host can deal."}))));
+    }
 
     let seats = body.seat_ids.unwrap_or_else(|| {
         g.house
@@ -645,7 +725,8 @@ async fn api_game_start(
     let rules = body
         .rules
         .or_else(|| g.house.saved_rules.get(&body.game).cloned());
-    let engine = create_game(body.game, seats, rules.clone())
+    let deal_rules = rules_for_deal(body.game, seats.len(), rules.clone());
+    let engine = create_game(body.game, seats, deal_rules)
         .map_err(|e| (StatusCode::BAD_REQUEST, Json(json!({"error": e.to_string()}))))?;
 
     if let Some(r) = rules {
@@ -762,6 +843,7 @@ async fn api_admin_save_rules(
     require_admin(&g, &headers)?;
     g.house.save_rules(game, rules);
     host.persist_locked(&mut g);
+    HostRuntime::broadcast_house_state(&g);
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -791,6 +873,7 @@ async fn api_admin_create_invite(
         body.max_uses,
     );
     host.persist_locked(&mut g);
+    HostRuntime::notify_admins(&g);
     Ok(Json(json!({ "invite": invite })))
 }
 
@@ -800,8 +883,25 @@ async fn api_admin_reset_invites(
 ) -> Result<Json<Value>, StatusCode> {
     let mut g = host.inner.lock().unwrap();
     require_admin(&g, &headers)?;
-    let invite = g.house.reset_all_invites();
+    let guarded = g
+        .house
+        .invites
+        .iter()
+        .rev()
+        .find(|i| i.is_usable(house::now_epoch_ms()))
+        .is_some_and(|i| i.require_host_admission);
+    let mut invite = g.house.reset_all_invites();
+    invite.require_host_admission = guarded;
+    if let Some(fresh) = g.house.invites.last_mut() {
+        fresh.require_host_admission = guarded;
+    }
+    for request in &mut g.house.pending_admissions {
+        if request.status == AdmissionStatus::Pending {
+            request.status = AdmissionStatus::Denied;
+        }
+    }
     host.persist_locked(&mut g);
+    HostRuntime::notify_admins(&g);
     Ok(Json(json!({ "invite": invite })))
 }
 
@@ -815,6 +915,7 @@ async fn api_admin_admit(
     let seat = g.house.admit_guest(&id).map_err(|_| StatusCode::NOT_FOUND)?;
     host.persist_locked(&mut g);
     HostRuntime::broadcast_house_state(&g);
+    HostRuntime::notify_admins(&g);
     Ok(Json(json!({ "seat_id": seat.id, "name": seat.name })))
 }
 
@@ -827,6 +928,7 @@ async fn api_admin_deny(
     require_admin(&g, &headers)?;
     g.house.deny_guest(&id);
     host.persist_locked(&mut g);
+    HostRuntime::notify_admins(&g);
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -837,7 +939,12 @@ async fn api_admin_kick(
 ) -> Result<Json<Value>, StatusCode> {
     let mut g = host.inner.lock().unwrap();
     require_admin(&g, &headers)?;
-    g.house.kick_seat(&seat_id).map_err(|_| StatusCode::BAD_REQUEST)?;
+    g.house
+        .kick_seat(&seat_id)
+        .map_err(|_| StatusCode::BAD_REQUEST)?;
+    g.house
+        .pending_admissions
+        .retain(|r| r.seat_id.as_ref() != Some(&seat_id));
     g.peers.retain(|_, p| p.seat_id != seat_id);
     host.persist_locked(&mut g);
     HostRuntime::broadcast_house_state(&g);
@@ -851,8 +958,19 @@ async fn api_admin_takeover(
 ) -> Result<Json<Value>, StatusCode> {
     let mut g = host.inner.lock().unwrap();
     require_admin(&g, &headers)?;
-    let seat = g.house.take_over_seat(&seat_id).map_err(|_| StatusCode::NOT_FOUND)?;
+    if g.house.host_seat().is_some_and(|s| s.id == seat_id) {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let seat = g
+        .house
+        .take_over_seat(&seat_id)
+        .map_err(|_| StatusCode::NOT_FOUND)?;
+    g.house
+        .pending_admissions
+        .retain(|r| r.seat_id.as_ref() != Some(&seat_id));
+    g.peers.retain(|_, p| p.seat_id != seat_id);
     host.persist_locked(&mut g);
+    HostRuntime::broadcast_presence(&g);
     Ok(Json(json!({ "seat": seat })))
 }
 
@@ -868,6 +986,7 @@ async fn api_admin_hand_down(
         .map_err(|_| StatusCode::NOT_FOUND)?;
     host.persist_locked(&mut g);
     HostRuntime::broadcast_house_state(&g);
+    HostRuntime::notify_admins(&g);
     Ok(Json(json!({ "ok": true, "new_host_seat_id": seat_id })))
 }
 
@@ -901,16 +1020,37 @@ async fn api_admin_import(
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let mut g = host.inner.lock().unwrap();
     require_admin(&g, &headers).map_err(|s| (s, Json(json!({"error": "unauthorized"}))))?;
-    let imported = House::import_bundle(bundle)
-        .map_err(|e| (StatusCode::BAD_REQUEST, Json(json!({"error": e.to_string()}))))?;
+    let imported = House::import_bundle(bundle).map_err(|e| {
+        (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": e.to_string()})),
+        )
+    })?;
     let engine = imported
         .active_game
         .as_ref()
-        .and_then(|snap| restore_game(snap.game, snap.state.clone()).ok());
+        .map(|snap| restore_game(snap.game, snap.state.clone()))
+        .transpose()
+        .map_err(|_| {
+            (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"error": "Could not restore the saved hand."})),
+            )
+        })?;
+    if imported.host_seat().is_none() {
+        return Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "Missing host seat."})),
+        ));
+    }
+    g.active_started_ms = imported
+        .active_game
+        .as_ref()
+        .map_or(0, |snap| snap.started_at_ms);
     g.house = imported;
     g.active_engine = engine;
+    g.peers.clear();
     host.persist_locked(&mut g);
-    HostRuntime::broadcast_game_views(&g);
     Ok(Json(json!({ "ok": true, "house_name": g.house.name })))
 }
 
@@ -932,20 +1072,25 @@ async fn ws_upgrade(
         .filter(|t| !t.is_empty())
         .or_else(|| HostRuntime::extract_bearer(&headers))
         .ok_or(StatusCode::UNAUTHORIZED)?;
-    let seat_id = {
+    {
         let g = host.inner.lock().unwrap();
         let (seat, _) = HostRuntime::resolve_seat_or_admin(&g, &token)?;
-        seat.ok_or(StatusCode::UNAUTHORIZED)?
-    };
-    Ok(ws.on_upgrade(move |socket| handle_ws(host, seat_id, socket)))
+        seat.ok_or(StatusCode::UNAUTHORIZED)?;
+    }
+    Ok(ws.on_upgrade(move |socket| handle_ws(host, token, socket)))
 }
 
-async fn handle_ws(host: SharedHost, seat_id: SeatId, socket: WebSocket) {
+async fn handle_ws(host: SharedHost, token: String, socket: WebSocket) {
     let (mut sink, mut stream) = socket.split();
     let (tx, mut rx) = mpsc::unbounded_channel::<String>();
+    let (disconnect, mut disconnected) = tokio::sync::oneshot::channel();
 
-    let conn_id = {
+    let (conn_id, seat_id) = {
         let mut g = host.inner.lock().unwrap();
+        // A device transfer can land during the HTTP upgrade.
+        let Ok((Some(seat_id), _)) = HostRuntime::resolve_seat_or_admin(&g, &token) else {
+            return;
+        };
         let cid = g.next_conn_id;
         g.next_conn_id += 1;
         g.peers.insert(
@@ -953,6 +1098,7 @@ async fn handle_ws(host: SharedHost, seat_id: SeatId, socket: WebSocket) {
             PeerHandle {
                 seat_id: seat_id.clone(),
                 tx: tx.clone(),
+                _disconnect: disconnect,
             },
         );
         let init = ServerMessage::HouseState {
@@ -974,7 +1120,7 @@ async fn handle_ws(host: SharedHost, seat_id: SeatId, socket: WebSocket) {
             let _ = tx.send(text);
         }
         HostRuntime::broadcast_presence(&g);
-        cid
+        (cid, seat_id)
     };
 
     let writer = tokio::spawn(async move {
@@ -985,7 +1131,15 @@ async fn handle_ws(host: SharedHost, seat_id: SeatId, socket: WebSocket) {
         }
     });
 
-    while let Some(Ok(msg)) = stream.next().await {
+    loop {
+        let msg = tokio::select! {
+            biased;
+            _ = &mut disconnected => break,
+            next = stream.next() => match next {
+                Some(Ok(msg)) => msg,
+                _ => break,
+            },
+        };
         let text = match msg {
             Message::Text(t) => t.to_string(),
             Message::Binary(b) => match String::from_utf8(b.to_vec()) {
@@ -1010,6 +1164,13 @@ async fn handle_ws(host: SharedHost, seat_id: SeatId, socket: WebSocket) {
                 seat_ids,
             } => {
                 let mut g = host.inner.lock().unwrap();
+                if !g.peers.contains_key(&conn_id) { break; }
+                if !g.house.seats.iter().any(|s| s.id == seat_id && s.active && s.role.can_manage_house()) {
+                    let _ = tx.send(json!({
+                        "type": "action_rejected", "code": "host_only", "message": "Only the host can deal."
+                    }).to_string());
+                    continue;
+                }
                 let seats = seat_ids.unwrap_or_else(|| {
                     g.house
                         .seats
@@ -1020,7 +1181,8 @@ async fn handle_ws(host: SharedHost, seat_id: SeatId, socket: WebSocket) {
                         .collect()
                 });
                 let chosen_rules = rules.or_else(|| g.house.saved_rules.get(&game).cloned());
-                match create_game(game, seats, chosen_rules.clone()) {
+                let deal_rules = rules_for_deal(game, seats.len(), chosen_rules.clone());
+                match create_game(game, seats, deal_rules) {
                     Ok(engine) => {
                         if let Some(r) = chosen_rules {
                             g.house.save_rules(game, r);
@@ -1048,6 +1210,7 @@ async fn handle_ws(host: SharedHost, seat_id: SeatId, socket: WebSocket) {
                 action,
             } => {
                 let mut g = host.inner.lock().unwrap();
+                if !g.peers.contains_key(&conn_id) { break; }
                 if let Err(err) = apply_game_action_locked(
                     &host,
                     &mut g,
@@ -1218,6 +1381,115 @@ mod tests {
             .and_then(|s| s.parse::<u16>().ok())
             .unwrap_or(0);
         (status, stream)
+    }
+
+    #[test]
+    fn four_player_deal_keeps_the_five_player_house_choice() {
+        let mut saved = default_rules(GameKind::Pitch);
+        saved["allow_call_joker"] = json!(true);
+        for players in [5, 4, 5] {
+            let rules = rules_for_deal(GameKind::Pitch, players, Some(saved.clone())).unwrap();
+            assert_eq!(rules["call_partner"], players == 5);
+            assert_eq!(rules["allow_call_joker"], players == 5);
+        }
+    }
+
+    #[tokio::test]
+    async fn setting_the_door_guard_preserves_links_and_transfers_private_seats() {
+        fn auth(token: &str) -> HeaderMap {
+            let mut headers = HeaderMap::new();
+            headers.insert(
+                header::AUTHORIZATION,
+                format!("Bearer {token}").parse().unwrap(),
+            );
+            headers
+        }
+
+        let path =
+            std::env::temp_dir().join(format!("fch-door-{}.fchhouse", house::random_token_hex(8)));
+        let host = HostRuntime::open(HostConfig {
+            house_path: path.clone(),
+            ..HostConfig::default()
+        })
+        .unwrap();
+        let (_, _, _, token, code) = host.house_summary();
+        let _ = api_admin_admission(
+            State(host.clone()),
+            auth(&token),
+            Json(AdmissionSetting {
+                require_host_admission: true,
+            }),
+        )
+        .await
+        .unwrap();
+        let Json(knock) = api_join(
+            State(host.clone()),
+            Json(JoinBody {
+                code,
+                guest_name: "Jo".into(),
+            }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(knock["outcome"], "pending");
+        let claim = || {
+            Query(AdmissionQuery {
+                id: knock["admission_id"].as_str().unwrap().into(),
+                claim: knock["claim_token"].as_str().unwrap().into(),
+            })
+        };
+        let Json(admitted) =
+            api_admin_admit(State(host.clone()), auth(&token), Path(claim().id.clone()))
+                .await
+                .unwrap();
+        let Json(seat) = api_admission(State(host.clone()), claim()).await.unwrap();
+        let guest = auth(seat["session_token"].as_str().unwrap());
+        let Json(renamed) = api_seat_name(
+            State(host.clone()),
+            guest.clone(),
+            Json(SeatName {
+                name: " Jo Lee ".into(),
+            }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(renamed["name"], "Jo Lee");
+        let (error, _) = api_game_start(
+            State(host.clone()),
+            guest.clone(),
+            Json(StartGameBody {
+                game: GameKind::Cribbage,
+                seat_ids: None,
+                rules: None,
+            }),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(error, StatusCode::FORBIDDEN);
+
+        let Json(moved) = api_admin_takeover(
+            State(host.clone()),
+            auth(&token),
+            Path(admitted["seat_id"].as_str().unwrap().into()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(moved["seat"]["name"], "Jo Lee");
+        assert_eq!(
+            api_house(State(host.clone()), guest).await.unwrap_err(),
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            api_admission(State(host.clone()), claim())
+                .await
+                .unwrap_err(),
+            StatusCode::NOT_FOUND
+        );
+        let Json(reset) = api_admin_reset_invites(State(host), auth(&token))
+            .await
+            .unwrap();
+        assert_eq!(reset["invite"]["require_host_admission"], true);
+        let _ = std::fs::remove_file(path);
     }
 
     #[tokio::test]

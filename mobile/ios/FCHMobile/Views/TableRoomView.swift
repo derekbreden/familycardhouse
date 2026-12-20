@@ -1,8 +1,6 @@
 import SwiftUI
 import FCHMobileCore
 
-// MARK: - Contextual Per-Game Table Menu Actions (Keeps Live Felt Clean!)
-
 struct TableMenuExtraItem: Identifiable {
     let id: String
     let icon: String
@@ -19,237 +17,84 @@ final class TableMenuExtras {
     var onStartNewGame: (() -> Void)? = nil
 }
 
-/// Unified native room shell hosting BOTH offline Solo play (via `SoloTableSession`)
-/// and live family multiplayer (via `LiveHouseRoomState`) through the exact same
-/// six native SwiftUI game views — zero WKWebView, zero bottom tab bar, zero hair-trigger exits.
 struct TableRoomView: View {
     @Bindable var session: HouseSessionModel
     @Environment(\.dismiss) private var dismiss
-
     @State private var menuExtras = TableMenuExtras()
     @State private var showTableMenu = false
-    @State private var showFamilyVideoSheet = false
-    @State private var showNewDealConfirm = false
-    @State private var showLeaveConfirm = false
-    @State private var pendingSwitchGame: GameKind? = nil
+    @State private var showScores = false
+    @State private var afterMenu: (() -> Void)?
+    @State private var showHouse = false
+    @State private var showLobbyRules = false
+    @State private var selectedGame: GameKind?
+
+    private var currentGameKind: GameKind? { session.tableSnapshot?.kind }
 
     var body: some View {
         GeometryReader { geo in
             let profile = TableLayoutProfile(size: geo.size)
-            ZStack {
-                FeltBackgroundView()
-
-                switch session.activeTable {
-                case .solo(let solo):
+            switch session.activeTable {
+            case .solo(let solo):
+                VStack(spacing: 0) {
+                    quietCornerBar(profile: profile, isSolo: true, liveRoom: nil)
+                    if let error = solo.lastError { errorBanner(error) }
+                    gameCanvas(snapshot: solo.view, seatID: solo.humanSeatID, presence: .solo)
+                        .id(ObjectIdentifier(solo))
+                }
+                .background(FeltBackgroundView())
+            case .live(let room):
+                if let view = room.activeGame {
                     VStack(spacing: 0) {
-                        quietCornerBar(
-                            profile: profile,
-                            isSolo: true,
-                            liveRoom: nil
-                        )
-                        if let err = solo.lastError {
-                            errorBanner(err)
+                        quietCornerBar(profile: profile, isSolo: false, liveRoom: room)
+                        if let error = room.lastError { errorBanner(error) }
+                        if let bridge = view.bridgeState(), let proposal = bridge.pendingUndo {
+                            BridgeTakeback(session: session, proposal: proposal, legal: bridge.legal)
                         }
                         gameCanvas(
-                            snapshot: solo.view,
-                            seatID: solo.humanSeatID,
-                            presence: .solo
-                        )
-                    }
-
-                case .live(let room):
-                    VStack(spacing: 0) {
-                        quietCornerBar(
-                            profile: profile,
-                            isSolo: false,
-                            liveRoom: room
-                        )
-                        if let err = room.lastError {
-                            errorBanner(err)
-                        }
-                        if let activeView = room.activeGame {
-                            gameCanvas(
-                                snapshot: activeView,
-                                seatID: room.yourSeatID ?? activeView.seat ?? session.humanDisplayName,
-                                presence: TablePresenceContext(
-                                    isSolo: false,
-                                    onlineSeatIDs: Set(room.onlineSeatIDs),
-                                    videoEnabled: room.videoEnabled,
-                                    audioEnabled: room.audioEnabled,
-                                    inExternalCall: room.inExternalCall,
-                                    houseName: room.houseName,
-                                    peerMediaStates: session.videoManager.peerMediaStates
-                                )
+                            snapshot: view,
+                            seatID: room.yourSeatID ?? view.seat ?? session.humanDisplayName,
+                            presence: TablePresenceContext(
+                                isSolo: false, onlineSeatIDs: Set(room.onlineSeatIDs),
+                                videoEnabled: room.videoEnabled, audioEnabled: room.audioEnabled,
+                                inExternalCall: room.inExternalCall, houseName: room.houseName,
+                                peerMediaStates: session.videoManager.peerMediaStates
                             )
-                        } else {
-                            liveLobbyView(room, profile: profile)
-                        }
+                        )
                     }
-
-                case .none:
-                    VStack(spacing: 14) {
-                        Text("No table open")
-                            .font(.system(.title3, design: .serif, weight: .bold))
-                            .foregroundStyle(HousePalette.textPrimary)
-                        Button("Back to Home") {
-                            dismiss()
-                        }
-                        .buttonStyle(BrassPrimaryButtonStyle())
-                        .frame(maxWidth: 220)
-                    }
+                    .background(FeltBackgroundView())
+                } else {
+                    liveLobbyView(room, profile: profile)
                 }
+            case .none:
+                Button("Home") { dismiss() }.buttonStyle(RoomButton())
             }
         }
         .environment(session.videoManager)
         .environment(menuExtras)
-        .onAppear {
-            syncNewGameHandler()
-        }
+        .onAppear { syncNewGameHandler() }
         .onChange(of: currentGameKind) { _, _ in
             menuExtras.items = []
             syncNewGameHandler()
         }
         #if os(iOS)
         .toolbar(.hidden, for: .navigationBar)
+        .navigationBarBackButtonHidden()
         #endif
-        .sheet(isPresented: $showTableMenu) {
-            TableMenuSheet(
-                session: session,
-                currentGame: currentGameKind,
-                contextualItems: menuExtras.items,
-                onRequestNewDeal: {
-                    showTableMenu = false
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
-                        showNewDealConfirm = true
-                    }
-                },
-                onRequestSwitchGame: { kind in
-                    showTableMenu = false
-                    if isMidGame {
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
-                            pendingSwitchGame = kind
-                        }
-                    } else {
-                        performSwitchGame(to: kind)
-                    }
-                },
-                onRequestLeave: {
-                    showTableMenu = false
-                    if isMidGame {
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
-                            showLeaveConfirm = true
-                        }
-                    } else {
-                        session.leaveActiveTable()
-                    }
-                },
-                onOpenMyDeck: {
-                    showTableMenu = false
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
-                        session.showPrefsSheet = true
-                    }
-                },
-                onOpenFamilyVideo: {
-                    showTableMenu = false
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) {
-                        showFamilyVideoSheet = true
-                    }
-                }
-            )
-            .preferredColorScheme(.dark)
-            .tint(HousePalette.brass)
-        }
-        .sheet(isPresented: $showFamilyVideoSheet) {
-            FamilyVideoInfoSheet(
-                onJoinFamilyTable: {
-                    showFamilyVideoSheet = false
-                    session.leaveTableAndOpenJoin()
-                }
-            )
-            .preferredColorScheme(.dark)
-            .tint(HousePalette.brass)
-        }
-        .sheet(isPresented: $session.showQuickRulesSheet) {
-            if let kind = currentGameKind {
-                QuickRulesSheet(kind: kind)
-                    .preferredColorScheme(.dark)
-                    .tint(HousePalette.brass)
+        .sheet(isPresented: $showTableMenu, onDismiss: {
+            let pending = afterMenu
+            afterMenu = nil
+            pending?()
+        }) {
+            TableMenuSheet(session: session, contextualItems: menuExtras.items) { action in
+                afterMenu = action
+                showTableMenu = false
             }
         }
-        .confirmationDialog("Start a Fresh Deal?", isPresented: $showNewDealConfirm, titleVisibility: .visible) {
-            Button("Deal Fresh Cards", role: .destructive) {
-                session.restartSoloGame()
+        .sheet(isPresented: $showScores) { TableScoresSheet(session: session) }
+        .sheet(isPresented: $showHouse) {
+            if case .live(let room) = session.activeTable, room.isAdmin {
+                HouseSheet(session: session, room: room)
             }
-            Button("Keep Playing", role: .cancel) {}
-        } message: {
-            Text("Resets the current hand and deals fresh cards.")
-        }
-        .confirmationDialog("Leave This Table?", isPresented: $showLeaveConfirm, titleVisibility: .visible) {
-            Button("Leave Table", role: .destructive) {
-                session.leaveActiveTable()
-            }
-            Button("Stay at Table", role: .cancel) {}
-        } message: {
-            Text(leaveConfirmationMessage)
-        }
-        .confirmationDialog(
-            "Switch to \(pendingSwitchGame?.shortTitle ?? "Another Game")?",
-            isPresented: Binding(
-                get: { pendingSwitchGame != nil },
-                set: { if !$0 { pendingSwitchGame = nil } }
-            ),
-            titleVisibility: .visible
-        ) {
-            if let nextKind = pendingSwitchGame {
-                Button("Switch to \(nextKind.shortTitle)", role: .destructive) {
-                    performSwitchGame(to: nextKind)
-                    pendingSwitchGame = nil
-                }
-            }
-            Button("Stay in \(currentGameKind?.shortTitle ?? "Game")", role: .cancel) {
-                pendingSwitchGame = nil
-            }
-        } message: {
-            Text("Your current hand will end and a fresh table will be dealt.")
-        }
-    }
-
-    private var currentGameKind: GameKind? {
-        switch session.activeTable {
-        case .solo(let solo): return solo.kind
-        case .live(let room): return room.activeGame?.kind
-        case .none: return nil
-        }
-    }
-
-    private var isMidGame: Bool {
-        switch session.activeTable {
-        case .solo(let solo):
-            return !solo.view.finished && !solo.isSummaryPhase
-        case .live(let room):
-            return room.activeGame != nil
-        case .none:
-            return false
-        }
-    }
-
-    private var leaveConfirmationMessage: String {
-        switch session.activeTable {
-        case .live(let room):
-            return "You’ll leave \(room.houseName)’s table and video call. You can rejoin from the home screen anytime."
-        case .solo, .none:
-            return "Your current solo hand will close and return to the game shelf."
-        }
-    }
-
-    private func performSwitchGame(to kind: GameKind) {
-        switch session.activeTable {
-        case .solo:
-            session.switchSoloGame(to: kind)
-        case .live:
-            session.startLiveGame(kind)
-        case .none:
-            break
         }
     }
 
@@ -268,15 +113,12 @@ struct TableRoomView: View {
         }
     }
 
-    // MARK: - Calm, Grandpa-Safe Top Corners (Zero 1-Tap Exits, First-Class Video Presence)
-
     private func quietCornerBar(
         profile: TableLayoutProfile,
         isSolo: Bool,
         liveRoom: LiveHouseRoomState?
     ) -> some View {
         HStack(spacing: 8) {
-            // Top-Left: Single calm Table Menu button (never an accidental back/exit arrow!)
             Button {
                 HouseHaptics.light()
                 showTableMenu = true
@@ -291,7 +133,7 @@ struct TableRoomView: View {
                 }
                 .foregroundStyle(HousePalette.textPrimary)
                 .padding(.horizontal, profile.isWide ? 13 : 11)
-                .frame(height: 34)
+                .frame(minWidth: 44, minHeight: 40)
                 .background(HousePalette.well.opacity(0.76), in: Capsule(style: .circular))
                 .overlay(Capsule(style: .circular).strokeBorder(HousePalette.hairlineStrong, lineWidth: 1))
             }
@@ -302,7 +144,7 @@ struct TableRoomView: View {
                 // Quiet borderless house name on the felt (never looks like a second button)
                 HStack(spacing: 6) {
                     Circle()
-                        .fill(liveRoom.isConnected ? HousePalette.liveEmerald : HousePalette.brass)
+                        .fill(liveRoom.isConnected ? HousePalette.liveEmerald : HousePalette.textMuted)
                         .frame(width: 7, height: 7)
                     Text(liveRoom.houseName)
                         .font(.subheadline.weight(.semibold))
@@ -318,28 +160,10 @@ struct TableRoomView: View {
             // Quiet recessed camera-off slot in Solo so the table's video identity stays visible;
             // familiar Mic / Cam toggles with unmistakable on/off states on live family tables.
             if isSolo {
-                Button {
-                    HouseHaptics.light()
-                    showFamilyVideoSheet = true
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "video.slash.fill")
-                            .font(.system(size: 12.5, weight: .semibold))
-                        if profile.isWide {
-                            Text("Video Off")
-                                .font(.caption.weight(.semibold))
-                        }
-                    }
-                    .foregroundStyle(HousePalette.textSecondary.opacity(0.88))
-                    .padding(.horizontal, profile.isWide ? 12 : 11)
-                    .frame(height: 34)
-                    .background(HousePalette.well.opacity(0.46), in: Capsule(style: .circular))
-                    .overlay(
-                        Capsule(style: .circular).strokeBorder(HousePalette.hairline.opacity(0.85), lineWidth: 1)
-                    )
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Family video off in solo practice. Tap for family table details.")
+                Label("Video off in solo", systemImage: "video.slash.fill")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(HousePalette.textSecondary)
+                    .padding(.trailing, 4)
             } else if let room = liveRoom {
                 HStack(spacing: 8) {
                     if room.inExternalCall {
@@ -355,7 +179,7 @@ struct TableRoomView: View {
                             }
                             .foregroundStyle(HousePalette.textPrimary)
                             .padding(.horizontal, 11)
-                            .frame(height: 34)
+                            .frame(minWidth: 44, minHeight: 40)
                             .background(HousePalette.chromeBg, in: Capsule(style: .circular))
                             .overlay(Capsule(style: .circular).strokeBorder(HousePalette.chromeHairline, lineWidth: 1))
                         }
@@ -381,7 +205,7 @@ struct TableRoomView: View {
             }
         }
         .padding(.horizontal, profile.isWide ? 18 : 12)
-        .padding(.top, profile.isLandscape ? 6 : 6)
+        .padding(.top, 6)
         .padding(.bottom, profile.isLandscape ? 2 : 4)
     }
 
@@ -401,7 +225,7 @@ struct TableRoomView: View {
                 }
             }
             .padding(.horizontal, label == nil ? 11 : 12)
-            .frame(height: 34)
+            .frame(minWidth: 44, minHeight: 40)
             .background(
                 active ? HousePalette.raised.opacity(0.92) : HousePalette.well.opacity(0.82),
                 in: Capsule(style: .circular)
@@ -414,115 +238,83 @@ struct TableRoomView: View {
             )
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(icon.hasPrefix("mic") ? "Microphone" : "Camera")
+        .accessibilityValue(active ? "On" : "Off")
     }
 
-    // MARK: - Live Lobby (Seated Around the Parlor Table Before Host Deals)
-
     private func liveLobbyView(_ room: LiveHouseRoomState, profile: TableLayoutProfile) -> some View {
-        let myID = room.yourSeatID
-        let otherSeats = room.seats.filter { $0.id != myID }
-        let mySeat = room.seats.first(where: { $0.id == myID })
-
-        return GeometryReader { geo in
-            let isLandscape = profile.isLandscape
-            ScrollView(showsIndicators: false) {
-                VStack(spacing: isLandscape ? 14 : 18) {
-                    VStack(spacing: 4) {
-                        Text(room.houseName)
-                            .font(.system(size: isLandscape ? 26 : 28, weight: .bold, design: .serif))
-                            .foregroundStyle(HousePalette.textPrimary)
-                        Text(
-                            room.isAdmin
-                                ? "Pick a game to deal everyone in."
-                                : "Waiting for your host to deal."
-                        )
-                        .font(.subheadline)
-                        .foregroundStyle(HousePalette.textSecondary)
-                        .multilineTextAlignment(.center)
+        let kind = selectedGame ?? room.defaultGame
+        let rules = room.setup(for: kind)
+        let otherSeats = room.seats.filter { $0.id != room.yourSeatID }
+        let columns = min(max(1, otherSeats.count), profile.isCompact ? (otherSeats.count == 4 ? 2 : 3) : 4)
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack {
+                    Button { showTableMenu = true } label: {
+                        Label("Menu", systemImage: "line.3.horizontal").frame(minHeight: 44)
                     }
-                    .padding(.top, isLandscape ? 6 : 12)
-
-                    ZStack {
-                        TableFeltRim(cornerRadius: isLandscape ? 54 : 38)
-                            .padding(.horizontal, isLandscape ? 48 : 14)
-                            .padding(.vertical, isLandscape ? 28 : 22)
-
-                        VStack(spacing: isLandscape ? 16 : 18) {
-                            if !otherSeats.isEmpty {
-                                HStack(spacing: isLandscape ? 28 : 16) {
-                                    ForEach(otherSeats) { seat in
-                                        lobbySeatPod(seat, room: room, compact: profile.isCompact)
-                                    }
-                                }
-                            }
-
-                            if room.isAdmin {
-                                LazyVGrid(
-                                    columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: isLandscape ? 3 : 2),
-                                    spacing: 10
-                                ) {
-                                    ForEach(GameKind.allCases) { kind in
-                                        Button {
-                                            HouseHaptics.medium()
-                                            session.startLiveGame(kind)
-                                        } label: {
-                                            VStack(alignment: .leading, spacing: 5) {
-                                                Image(systemName: kind.sfSymbolName)
-                                                    .font(.headline)
-                                                    .foregroundStyle(HousePalette.brass)
-                                                Text(kind.shortTitle)
-                                                    .font(.system(size: 16, weight: .bold, design: .serif))
-                                                    .foregroundStyle(HousePalette.textPrimary)
-                                                    .lineLimit(1)
-                                                Text(
-                                                    kind.minPlayers == kind.maxPlayers
-                                                        ? "\(kind.minPlayers) players"
-                                                        : "\(kind.minPlayers)–\(kind.maxPlayers) players"
-                                                )
-                                                .font(.caption)
-                                                .foregroundStyle(HousePalette.textMuted)
-                                            }
-                                            .padding(.horizontal, 14)
-                                            .padding(.vertical, 12)
-                                            .frame(maxWidth: .infinity, alignment: .leading)
-                                            .background(HousePalette.well.opacity(0.86), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                                            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(HousePalette.hairlineStrong, lineWidth: 1))
-                                        }
-                                        .buttonStyle(.plain)
-                                    }
-                                }
-                                .frame(maxWidth: isLandscape ? 620 : 340)
-                                .padding(.horizontal, isLandscape ? 30 : 12)
-                            } else {
-                                VStack(spacing: 10) {
-                                    ZStack {
-                                        PlayingCardBackView(style: .pine, width: 46)
-                                            .rotationEffect(.degrees(-10))
-                                            .offset(x: -14, y: 2)
-                                        PlayingCardBackView(style: .midnight, width: 46)
-                                            .rotationEffect(.degrees(10))
-                                            .offset(x: 14, y: 2)
-                                        PlayingCardBackView(style: .burgundy, width: 50)
-                                    }
-                                    Text("\(room.onlineSeatIDs.count) of \(max(room.seats.count, room.onlineSeatIDs.count)) here")
-                                        .font(.subheadline.weight(.medium))
-                                        .foregroundStyle(HousePalette.textSecondary)
-                                }
-                                .padding(.vertical, 36)
-                            }
-
-                            if let me = mySeat {
-                                lobbySeatPod(me, room: room, compact: profile.isCompact, isYou: true)
-                            }
+                    Spacer()
+                    if room.isAdmin {
+                        Button { showHouse = true } label: {
+                            Text(room.pending.isEmpty ? "The House" : "At the door (\(room.pending.count))")
+                                .frame(minHeight: 44)
                         }
-                        .padding(.vertical, 12)
                     }
-                    .frame(minHeight: isLandscape ? min(560, geo.size.height - 90) : 440)
-                    .frame(maxWidth: isLandscape ? 880 : 480)
                 }
-                .padding(.horizontal, isLandscape ? 28 : 16)
-                .padding(.bottom, 24)
+                .frame(minHeight: 56)
+                .font(.body.weight(.semibold))
+                .foregroundStyle(Room.accent)
+                .buttonStyle(.plain)
+                Text(room.houseName).font(.system(.largeTitle, design: .serif, weight: .semibold))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.vertical, 16)
+                RoomLine()
+                RoomPicker(title: "Game", choices: GameKind.allCases, selection: Binding(
+                    get: { kind }, set: { selectedGame = $0 }
+                ), label: \.title)
+                RoomLine()
+                RoomRow(title: "House Rules", detail: rules.summary) { showLobbyRules = true }
+                if room.isAdmin {
+                    let ready = rules.seats >= kind.minPlayers
+                    let verb = kind == .tiles || kind == .rollingGreen ? "Start" : "Deal"
+                    Button("\(verb) \(kind.shortTitle)") { session.startLiveGame(kind) }
+                        .buttonStyle(RoomButton(expanded: true)).disabled(!ready)
+                    if !ready {
+                        Text("\(kind.shortTitle) needs at least \(kind.minPlayers) players.")
+                            .font(.subheadline).foregroundStyle(Room.muted)
+                            .padding(.top, 10)
+                    }
+                } else {
+                    Text("Waiting for the host to deal.")
+                        .font(.body).foregroundStyle(Room.muted)
+                }
+                if let error = room.lastError {
+                    Text(error).foregroundStyle(Room.warning).padding(.top, 8)
+                }
+                VStack(spacing: 22) {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: columns),
+                              spacing: 14) {
+                        ForEach(otherSeats) { seat in
+                            lobbySeatPod(seat, room: room, compact: profile.isCompact)
+                        }
+                    }
+                    if let me = room.seats.first(where: { $0.id == room.yourSeatID }) {
+                        lobbySeatPod(me, room: room, compact: profile.isCompact, isYou: true)
+                    }
+                }
+                .padding(20)
                 .frame(maxWidth: .infinity)
+                .background(HousePalette.baizeMid, in: RoundedRectangle(cornerRadius: 35))
+                .padding(.vertical, 22)
+            }
+            .padding(.horizontal, 22)
+            .frame(maxWidth: 620).frame(maxWidth: .infinity)
+        }
+        .foregroundStyle(Room.ink)
+        .background(Room.ground.ignoresSafeArea())
+        .sheet(isPresented: $showLobbyRules) {
+            HouseRulesSheetView(rules, use: room.isAdmin ? .host : .guest) {
+                try await session.saveLiveSetup($0, in: room)
             }
         }
     }
@@ -551,6 +343,7 @@ struct TableRoomView: View {
             name: seat.name,
             videoState: presence.videoState(for: seat.id),
             seatID: seat.id,
+            isSelf: isYou,
             stat: statLabel,
             compact: compact
         )
@@ -623,15 +416,21 @@ struct TableRoomView: View {
             }
         case .tiles:
             if let state = snapshot.tilesState() {
-                TilesGameView(
-                    snapshot: snapshot,
-                    state: state,
-                    seatID: seatID,
-                    isSolo: presence.isSolo,
-                    presence: presence,
-                    prefs: session.personalPrefs,
-                    onAction: { session.submitTableAction($0) }
-                )
+                VStack(spacing: 0) {
+                    if snapshot.countingTiles {
+                        CountAloudStrip(session: session, state: state, snapshot: snapshot) { showScores = true }
+                    }
+                    TilesGameView(
+                        snapshot: snapshot,
+                        state: snapshot.boardWithoutPointLabels(state),
+                        seatID: seatID,
+                        isSolo: presence.isSolo,
+                        presence: presence,
+                        prefs: session.personalPrefs,
+                        onAction: { session.submitTableAction($0) }
+                    )
+                    .environment(\.writableScoreSheet, snapshot.countingTiles ? $showScores : nil)
+                }
             }
         }
     }
@@ -652,602 +451,268 @@ struct TableRoomView: View {
     }
 }
 
-// MARK: - Calm Pause / Table Menu Sheet (Grandpa-Safe Navigation)
-
 struct TableMenuSheet: View {
     @Bindable var session: HouseSessionModel
-    let currentGame: GameKind?
     var contextualItems: [TableMenuExtraItem] = []
-    let onRequestNewDeal: () -> Void
-    let onRequestSwitchGame: (GameKind) -> Void
-    let onRequestLeave: () -> Void
-    let onOpenMyDeck: () -> Void
-    let onOpenFamilyVideo: () -> Void
+    let closeThen: (@escaping () -> Void) -> Void
+    @State private var panel: Panel?
+    @State private var confirmExit = false
+    @State private var choosingGame = false
+    @State private var pendingGame: GameKind?
+    @State private var requestTakeback = false
 
-    @Environment(\.dismiss) private var dismiss
-    @State private var showSwitchGames = false
-
-    private var isSolo: Bool {
-        session.activeTable?.isSolo ?? true
+    private enum Panel: String, Identifiable {
+        case rules, setup, guide, scores, trick, deck, house
+        var id: String { rawValue }
     }
 
-    private var canSwitchGame: Bool {
-        switch session.activeTable {
-        case .solo: return true
-        case .live(let room): return room.isAdmin
-        case .none: return false
-        }
-    }
-
-    private var houseSubtitle: String {
-        switch session.activeTable {
-        case .live(let room):
-            return "\(room.houseName) · \(room.connectionBadgeText)"
-        case .solo:
-            return "Solo practice · Computer seats"
-        case .none:
-            return "Family Card House"
-        }
-    }
+    private var solo: Bool { session.activeTable?.isSolo == true }
 
     var body: some View {
-        NavigationStack {
-            ZStack {
-                FeltBackgroundView()
-                ScrollView(showsIndicators: false) {
-                    VStack(spacing: 16) {
-                        // Game Header
-                        VStack(spacing: 4) {
-                            Text(currentGame?.title ?? "Card Table")
-                                .font(.system(size: 26, weight: .bold, design: .serif))
-                                .foregroundStyle(HousePalette.textPrimary)
-                            Text(houseSubtitle)
-                                .font(.subheadline)
-                                .foregroundStyle(HousePalette.textSecondary)
-                        }
-                        .padding(.top, 4)
-
-                        // Unmistakable, comforting Resume button right at the top of the menu
-                        Button {
-                            HouseHaptics.light()
-                            dismiss()
-                        } label: {
-                            Label("Resume \(currentGame?.shortTitle ?? "Game")", systemImage: "play.fill")
-                        }
-                        .buttonStyle(BrassPrimaryButtonStyle())
-
-                        // Contextual Game Actions (e.g., Bridge Auction Record, Tiles Word Check, Rolling Green End Round)
-                        if !contextualItems.isEmpty {
-                            VStack(spacing: 1) {
-                                ForEach(Array(contextualItems.enumerated()), id: \.element.id) { idx, item in
-                                    if idx > 0 {
-                                        menuDivider
-                                    }
-                                    Button {
-                                        HouseHaptics.light()
-                                        dismiss()
-                                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) {
-                                            item.action()
-                                        }
-                                    } label: {
-                                        HStack(spacing: 12) {
-                                            Image(systemName: item.icon)
-                                                .font(.system(size: 16, weight: .semibold))
-                                                .foregroundStyle(item.isDestructive ? HousePalette.alertCoral : HousePalette.brass)
-                                                .frame(width: 28)
-                                            VStack(alignment: .leading, spacing: 2) {
-                                                Text(item.title)
-                                                    .font(.subheadline.weight(.semibold))
-                                                    .foregroundStyle(item.isDestructive ? HousePalette.alertCoral : HousePalette.textPrimary)
-                                                Text(item.subtitle)
-                                                    .font(.caption)
-                                                    .foregroundStyle(HousePalette.textMuted)
-                                            }
-                                            Spacer()
-                                            Image(systemName: "chevron.right")
-                                                .font(.caption.weight(.bold))
-                                                .foregroundStyle(HousePalette.textMuted)
-                                        }
-                                        .padding(.horizontal, 16)
-                                        .padding(.vertical, 14)
-                                        .contentShape(Rectangle())
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                            }
-                            .background(HousePalette.well.opacity(0.84), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(HousePalette.hairline, lineWidth: 1))
-                        }
-
-                        // Group 1: Comfort, Rules & Family Video
-                        VStack(spacing: 1) {
-                            if let kind = currentGame {
-                                NavigationLink {
-                                    QuickRulesContentView(kind: kind)
-                                } label: {
-                                    menuRow(
-                                        icon: "book.closed.fill",
-                                        title: "Quick Rules",
-                                        subtitle: "How \(kind.shortTitle) is played and scored"
-                                    )
-                                }
-                                .buttonStyle(.plain)
-                                menuDivider
-                            }
-
-                            Button(action: onOpenMyDeck) {
-                                menuRow(
-                                    icon: "slider.horizontal.3",
-                                    title: "My Deck & Card Size",
-                                    subtitle: "Handedness, 4-color suits, Extra Large print"
-                                )
-                            }
-                            .buttonStyle(.plain)
-
-                            menuDivider
-
-                            if case .live(let room) = session.activeTable {
-                                liveMediaMenuSection(room)
-                            } else {
-                                Button(action: onOpenFamilyVideo) {
-                                    menuRow(
-                                        icon: "video.fill",
-                                        title: "Family Video",
-                                        subtitle: "Off in solo · Join a family table for live video"
-                                    )
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                        .background(HousePalette.well.opacity(0.84), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(HousePalette.hairline, lineWidth: 1))
-
-                        // Group 2: Table Controls (Host / Solo Switch Game & Fresh Deal)
-                        if canSwitchGame || isSolo {
-                        VStack(spacing: 1) {
-                            if canSwitchGame {
-                            Button {
-                                HouseHaptics.light()
-                                withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
-                                    showSwitchGames.toggle()
-                                }
-                            } label: {
-                                HStack(spacing: 12) {
-                                    Image(systemName: "square.grid.2x2.fill")
-                                        .font(.system(size: 16, weight: .semibold))
-                                        .foregroundStyle(HousePalette.brass)
-                                        .frame(width: 28)
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text("Switch Game")
-                                            .font(.subheadline.weight(.semibold))
-                                            .foregroundStyle(HousePalette.textPrimary)
-                                        Text("Choose another game")
-                                            .font(.caption)
-                                            .foregroundStyle(HousePalette.textMuted)
-                                    }
-                                    Spacer()
-                                    Image(systemName: showSwitchGames ? "chevron.up" : "chevron.down")
-                                        .font(.caption.weight(.bold))
-                                        .foregroundStyle(HousePalette.textMuted)
-                                }
-                                .padding(.horizontal, 16)
-                                .padding(.vertical, 14)
-                            }
-                            .buttonStyle(.plain)
-
-                            if showSwitchGames {
-                                menuDivider
-                                LazyVGrid(
-                                    columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)],
-                                    spacing: 8
-                                ) {
-                                    ForEach(GameKind.allCases) { kind in
-                                        let isCurrent = kind == currentGame
-                                        Button {
-                                            HouseHaptics.selection()
-                                            if isCurrent {
-                                                dismiss()
-                                            } else {
-                                                onRequestSwitchGame(kind)
-                                            }
-                                        } label: {
-                                            HStack(spacing: 7) {
-                                                Image(systemName: isCurrent ? "checkmark.circle.fill" : kind.sfSymbolName)
-                                                    .font(.caption.weight(.bold))
-                                                    .foregroundStyle(isCurrent ? HousePalette.brassInk : HousePalette.brass)
-                                                Text(kind.shortTitle)
-                                                    .font(.caption.weight(.bold))
-                                                    .foregroundStyle(isCurrent ? HousePalette.brassInk : HousePalette.textPrimary)
-                                                    .lineLimit(1)
-                                                Spacer(minLength: 0)
-                                            }
-                                            .padding(.horizontal, 10)
-                                            .padding(.vertical, 10)
-                                            .background(
-                                                isCurrent ? HousePalette.brass : HousePalette.raised.opacity(0.72),
-                                                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                            )
-                                        }
-                                        .buttonStyle(.plain)
-                                    }
-                                }
-                                .padding(12)
-                            }
-                            }
-
-                            if isSolo {
-                                if canSwitchGame {
-                                    menuDivider
-                                }
-                                Button(action: onRequestNewDeal) {
-                                    HStack(spacing: 12) {
-                                        Image(systemName: "arrow.clockwise")
-                                            .font(.system(size: 16, weight: .semibold))
-                                            .foregroundStyle(HousePalette.brass)
-                                            .frame(width: 28)
-                                        VStack(alignment: .leading, spacing: 2) {
-                                            Text("New Game")
-                                                .font(.subheadline.weight(.semibold))
-                                                .foregroundStyle(HousePalette.textPrimary)
-                                            Text("Reset scores and deal from scratch")
-                                                .font(.caption)
-                                                .foregroundStyle(HousePalette.textMuted)
-                                        }
-                                        Spacer()
-                                    }
-                                    .padding(.horizontal, 16)
-                                    .padding(.vertical, 14)
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                        .background(HousePalette.well.opacity(0.84), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(HousePalette.hairline, lineWidth: 1))
-                        }
-
-                        // Group 3: Deliberate Exit (Clearly Separated)
-                        Button(action: onRequestLeave) {
-                            HStack(spacing: 12) {
-                                Image(systemName: "rectangle.portrait.and.arrow.right")
-                                    .font(.system(size: 16, weight: .semibold))
-                                    .foregroundStyle(HousePalette.alertCoral)
-                                    .frame(width: 28)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("Leave Table")
-                                        .font(.subheadline.weight(.bold))
-                                        .foregroundStyle(HousePalette.alertCoral)
-                                    Text(isSolo ? "Return to the game shelf" : "Step away from this family table")
-                                        .font(.caption)
-                                        .foregroundStyle(HousePalette.textMuted)
-                                }
-                                Spacer()
-                            }
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 14)
-                            .background(HousePalette.well.opacity(0.84), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(HousePalette.alertCoral.opacity(0.32), lineWidth: 1))
-                        }
-                        .buttonStyle(.plain)
+        let snapshot = session.tableSnapshot
+        RoomSheet(title: "Table Menu", action: snapshot == nil ? "Done" : "Resume") {
+            if let view = snapshot {
+                let rules = HouseRules(active: view)
+                Text(view.kind.title)
+                    .font(.system(.title2, design: .serif, weight: .semibold))
+                    .padding(.top, 16)
+                RoomRow(title: "House Rules", detail: rules.summary, symbol: "book") { panel = .rules }
+                RoomLine()
+                RoomRow(title: "Score sheet", symbol: "pencil.and.list.clipboard") { panel = .scores }
+                RoomLine()
+                if view.pitchState()?.lastTrick != nil {
+                    RoomRow(title: "Previous trick", symbol: "rectangle.on.rectangle.angled") { panel = .trick }
+                    RoomLine()
+                }
+                ForEach(contextualItems) { item in
+                    RoomRow(title: item.title, detail: item.subtitle, symbol: item.icon, destructive: item.isDestructive) {
+                        closeThen(item.action)
                     }
-                    .padding(20)
+                    RoomLine()
+                }
+                if !solo, view.bridgeState()?.legal.canProposeUndo == true {
+                    RoomRow(title: "Ask for a takeback", symbol: "hand.raised") { requestTakeback = true }
+                        .confirmationDialog("Ask everyone to take back the last play?",
+                                            isPresented: $requestTakeback, titleVisibility: .visible) {
+                            Button("Ask the table") {
+                                guard session.tableSnapshot?.version == view.version else { return }
+                                session.submitTableAction(["action": "propose_undo"])
+                                closeThen({})
+                            }
+                            Button("Cancel", role: .cancel) {}
+                        }
+                    RoomLine()
+                }
+                RoomRow(title: "How to play", symbol: "questionmark.circle") { panel = .guide }
+                RoomLine()
+            }
+            if case .live(let room) = session.activeTable {
+                liveMedia(room)
+                if room.isAdmin {
+                    RoomRow(title: "The House", detail: room.pending.isEmpty ? nil : "\(room.pending.count) at the door", symbol: "house") {
+                        panel = .house
+                    }
+                    RoomLine()
+                }
+            } else {
+                Label("Video off in solo", systemImage: "video.slash")
+                    .font(.subheadline).foregroundStyle(Room.muted)
+                    .frame(minHeight: 50)
+                RoomLine()
+            }
+            RoomRow(title: "My Deck", symbol: "rectangle.stack") { panel = .deck }
+            if let game = snapshot?.kind {
+                if solo {
+                    RoomLine()
+                    RoomRow(title: "Start a new game", detail: "Choose rules or deal again", symbol: "shuffle") { panel = .setup }
+                } else if case .live(let room) = session.activeTable, room.isAdmin {
+                    RoomLine()
+                    RoomRow(title: "Rules for the next game", symbol: "book.closed") { panel = .setup }
+                    RoomLine()
+                    RoomRow(title: "Deal a new game", symbol: "shuffle") { choosingGame = true }
+                    .confirmationDialog("Choose a game", isPresented: $choosingGame, titleVisibility: .visible) {
+                        ForEach(GameKind.allCases) { kind in
+                            Button(kind == game ? "New \(kind.title) game" : kind.title) { pendingGame = kind }
+                                .disabled(room.setup(for: kind).seats < kind.minPlayers)
+                        }
+                        Button("Cancel", role: .cancel) {}
+                    }
+                    .confirmationDialog("Replace this game for everyone?", isPresented: Binding(
+                        get: { pendingGame != nil }, set: { if !$0 { pendingGame = nil } }
+                    ), titleVisibility: .visible, presenting: pendingGame) { next in
+                        Button("Start \(next.shortTitle)", role: .destructive) {
+                            closeThen { session.startLiveGame(next) }
+                        }
+                        Button("Cancel", role: .cancel) {}
+                    }
                 }
             }
-            .navigationTitle("Table Menu")
-            #if canImport(UIKit)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Resume") { dismiss() }
-                        .fontWeight(.semibold)
-                        .foregroundStyle(HousePalette.brass)
+            RoomLine().padding(.top, 18)
+            RoomRow(title: solo ? "Choose another game" : "Leave table",
+                    symbol: "rectangle.portrait.and.arrow.right", destructive: true) { confirmExit = true }
+                .confirmationDialog(solo ? "End this solo game?" : "Leave the table and call?",
+                                    isPresented: $confirmExit, titleVisibility: .visible) {
+                    Button(solo ? "End game" : "Leave table", role: .destructive) {
+                        closeThen { session.leaveActiveTable() }
+                    }
+                    Button("Keep playing", role: .cancel) {}
+                } message: {
+                    Text(solo ? "The current score will be cleared." : "You can return to your chair from Home.")
+                }
+        }
+        .sheet(item: $panel) { panel in
+            switch panel {
+            case .deck: MyDeckView(session: session)
+            case .scores: TableScoresSheet(session: session)
+            case .trick:
+                if let pitch = session.tableSnapshot?.pitchState(), let trick = pitch.lastTrick {
+                    RoomSheet(title: "Trick \(trick.number)") {
+                        ForEach(trick.plays) { play in
+                            HStack(spacing: 16) {
+                                PlayingCardView(card: play.card.toPitchCard(), prefs: session.personalPrefs, size: .crest)
+                                Text(session.tableName(play.seat))
+                                if play.seat == trick.winner { Text("took the trick").foregroundStyle(Room.muted) }
+                            }
+                            .padding(.vertical, 8)
+                        }
+                    }
+                    .environment(\.equalPitchJokers, pitch.rules.firstJokerHigh)
+                }
+            case .house:
+                if case .live(let room) = session.activeTable, room.isAdmin {
+                    HouseSheet(session: session, room: room)
+                }
+            case .guide:
+                if let view = session.tableSnapshot { QuickRulesContentView(rules: HouseRules(active: view)) }
+            case .rules:
+                if let view = session.tableSnapshot {
+                    HouseRulesSheetView(HouseRules(active: view), use: .inPlay)
+                }
+            case .setup:
+                if let kind = session.tableSnapshot?.kind {
+                    if case .live(let room) = session.activeTable, room.isAdmin {
+                        HouseRulesSheetView(room.setup(for: kind), use: .host) {
+                            try await session.saveLiveSetup($0, in: room)
+                        }
+                    } else if case .solo(let solo) = session.activeTable {
+                        HouseRulesSheetView(HouseRules(active: solo.view), use: .newSoloGame) { setup in
+                            panelDismissThen {
+                                session.startSoloGame(kind, setup: setup)
+                            }
+                        }
+                    }
                 }
             }
         }
     }
 
-    private func menuRow(
-        icon: String,
-        title: String,
-        subtitle: String,
-        iconColor: Color = HousePalette.brass
-    ) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: icon)
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(iconColor)
-                .frame(width: 28)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(HousePalette.textPrimary)
-                Text(subtitle)
-                    .font(.caption)
-                    .foregroundStyle(HousePalette.textMuted)
-            }
-            Spacer()
-            Image(systemName: "chevron.right")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(HousePalette.textMuted.opacity(0.7))
+    private func panelDismissThen(_ action: @escaping () -> Void) {
+        panel = nil
+        closeThen(action)
+    }
+
+    @ViewBuilder
+    private func liveMedia(_ room: LiveHouseRoomState) -> some View {
+        if !room.inExternalCall {
+            RoomSwitch(title: "Microphone", isOn: Binding(
+                get: { room.audioEnabled }, set: { session.updateLiveMediaState(audio: $0) }
+            ))
+            RoomLine()
+            RoomSwitch(title: "Camera", isOn: Binding(
+                get: { room.videoEnabled }, set: { session.updateLiveMediaState(video: $0) }
+            ))
+            RoomLine()
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 14)
-        .contentShape(Rectangle())
-    }
-
-    private var menuDivider: some View {
-        Rectangle()
-            .fill(HousePalette.hairline)
-            .frame(height: 1)
-            .padding(.leading, 56)
-    }
-
-    private func liveMediaMenuSection(_ room: LiveHouseRoomState) -> some View {
-        let micBinding = Binding<Bool>(
-            get: { room.audioEnabled && !room.inExternalCall },
-            set: { next in session.updateLiveMediaState(audio: next, externalCall: false) }
-        )
-        let camBinding = Binding<Bool>(
-            get: { room.videoEnabled && !room.inExternalCall },
-            set: { next in session.updateLiveMediaState(video: next, externalCall: false) }
-        )
-        let externalCallBinding = Binding<Bool>(
+        RoomSwitch(title: "On another call", isOn: Binding(
             get: { room.inExternalCall },
-            set: { next in
-                session.updateLiveMediaState(
-                    audio: next ? false : room.audioEnabled,
-                    video: next ? false : room.videoEnabled,
-                    externalCall: next
-                )
+            set: { external in
+                session.updateLiveMediaState(audio: false, video: false, externalCall: external)
             }
-        )
-
-        return VStack(alignment: .leading, spacing: 10) {
-            Text("Family Video & Voice")
-                .font(.caption.weight(.bold))
-                .foregroundStyle(HousePalette.textSecondary)
-
-            Toggle(isOn: micBinding) {
-                Label("Microphone", systemImage: micBinding.wrappedValue ? "mic.fill" : "mic.slash.fill")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(HousePalette.textPrimary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .toggleStyle(.switch)
-            .tint(HousePalette.liveEmerald)
-
-            Toggle(isOn: camBinding) {
-                Label("Camera", systemImage: camBinding.wrappedValue ? "video.fill" : "video.slash.fill")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(HousePalette.textPrimary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .toggleStyle(.switch)
-            .tint(HousePalette.liveEmerald)
-
-            Toggle(isOn: externalCallBinding) {
-                Label("Using FaceTime / Another Call", systemImage: "phone.fill")
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(HousePalette.textSecondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .toggleStyle(.switch)
-            .tint(HousePalette.brass)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(16)
+        ))
+        RoomLine()
     }
 }
 
-// MARK: - Calm Solo Family Video Info Sheet
-
-struct FamilyVideoInfoSheet: View {
-    let onJoinFamilyTable: () -> Void
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            ZStack {
-                FeltBackgroundView()
-                VStack(spacing: 22) {
-                    Spacer(minLength: 8)
-
-                    ZStack {
-                        RoundedRectangle(cornerRadius: 28, style: .continuous)
-                            .fill(HousePalette.baizeCenter.opacity(0.65))
-                            .frame(width: 210, height: 126)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 28, style: .continuous)
-                                    .strokeBorder(HousePalette.brass.opacity(0.45), lineWidth: 1.5)
-                            )
-
-                        HStack(spacing: -8) {
-                            PlayingCardBackView(style: .burgundy, width: 26)
-                                .rotationEffect(.degrees(-8))
-                            PlayingCardBackView(style: .midnight, width: 26)
-                                .rotationEffect(.degrees(8))
-                        }
-
-                        miniCameraChip(active: true).offset(x: -102, y: 0)
-                        miniCameraChip(active: true).offset(x: -44, y: -64)
-                        miniCameraChip(active: true).offset(x: 44, y: -64)
-                        miniCameraChip(active: true).offset(x: 102, y: 0)
-                    }
-                    .frame(height: 168)
-
-                    VStack(spacing: 8) {
-                        Text("Video is off in solo practice")
-                            .font(.system(size: 22, weight: .bold, design: .serif))
-                            .foregroundStyle(HousePalette.textPrimary)
-                            .multilineTextAlignment(.center)
-
-                        Text("Join a family table hosted on Mac or Windows to play together with live camera and voice at every chair.")
-                            .font(.subheadline)
-                            .foregroundStyle(HousePalette.textSecondary)
-                            .multilineTextAlignment(.center)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .padding(.horizontal, 12)
-
-                    VStack(spacing: 10) {
-                        Button {
-                            HouseHaptics.light()
-                            dismiss()
-                        } label: {
-                            Text("Resume Solo Game")
-                        }
-                        .buttonStyle(BrassPrimaryButtonStyle())
-
-                        Button {
-                            HouseHaptics.medium()
-                            onJoinFamilyTable()
-                        } label: {
-                            Label("Join a Family Table", systemImage: "person.2.fill")
-                                .font(.subheadline.weight(.semibold))
-                                .frame(maxWidth: .infinity)
-                                .frame(minHeight: 46)
-                        }
-                        .buttonStyle(FeltRaisedButtonStyle())
-                    }
-
-                    Spacer(minLength: 8)
-                }
-                .padding(22)
-                .frame(maxWidth: 420)
-            }
-            .navigationTitle("Family Video")
-            #if canImport(UIKit)
-            .navigationBarTitleDisplayMode(.inline)
-            #endif
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
-                        .foregroundStyle(HousePalette.brass)
-                }
-            }
-        }
-    }
-
-    private func miniCameraChip(active: Bool) -> some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                .fill(HousePalette.well)
-                .frame(width: 40, height: 30)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .strokeBorder(HousePalette.brass.opacity(0.55), lineWidth: 1)
-                )
-            Image(systemName: active ? "video.fill" : "video.slash.fill")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(active ? HousePalette.liveEmerald : HousePalette.textMuted)
-        }
-        .shadow(color: .black.opacity(0.32), radius: 4, y: 2)
-    }
-}
-
-// MARK: - Tailored Plain-Language Quick Rules Sheet
-
-private struct QuickRulesSheet: View {
-    let kind: GameKind
-    @Environment(\.dismiss) private var dismiss
+private struct BridgeTakeback: View {
+    let session: HouseSessionModel
+    let proposal: BridgeUndoProposalWire
+    let legal: BridgeLegalActions
 
     var body: some View {
-        NavigationStack {
-            QuickRulesContentView(kind: kind)
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Done") { dismiss() }
-                            .foregroundStyle(HousePalette.brass)
-                    }
-                }
+        HStack(spacing: 12) {
+            Text("Takeback · \(proposal.approvals.count) of 4 agree")
+                .font(.subheadline).foregroundStyle(HousePalette.textPrimary)
+            if legal.canApproveUndo {
+                Button("Agree") { session.submitTableAction(["action": "approve_undo"]) }
+                    .buttonStyle(IvoryCommitButtonStyle(compact: true))
+            }
+            if legal.canRejectUndo {
+                Button("Decline") { session.submitTableAction(["action": "reject_undo"]) }
+                    .buttonStyle(FeltRaisedButtonStyle())
+            }
         }
+        .padding(.horizontal, 12)
     }
 }
 
 struct QuickRulesContentView: View {
-    let kind: GameKind
-
+    let rules: HouseRules
     var body: some View {
-        ZStack {
-            FeltBackgroundView()
-            ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 16) {
-                    Text(kind.title)
-                        .font(.system(size: 28, weight: .bold, design: .serif))
-                        .foregroundStyle(HousePalette.textPrimary)
-
-                    ForEach(Array(bullets.enumerated()), id: \.offset) { idx, item in
-                        HStack(alignment: .top, spacing: 12) {
-                            Text("\(idx + 1)")
-                                .font(.caption.weight(.bold))
-                                .foregroundStyle(HousePalette.brassInk)
-                                .frame(width: 24, height: 24)
-                                .background(HousePalette.brass, in: Circle())
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(item.0)
-                                    .font(.subheadline.weight(.bold))
-                                    .foregroundStyle(HousePalette.textPrimary)
-                                Text(item.1)
-                                    .font(.subheadline)
-                                    .foregroundStyle(HousePalette.textSecondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
-                        .padding(14)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(HousePalette.well.opacity(0.78), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(HousePalette.hairline, lineWidth: 1))
-                    }
+        RoomSheet(title: rules.kind.shortTitle) {
+            ForEach(Array(bullets.enumerated()), id: \.offset) { _, item in
+                VStack(alignment: .leading, spacing: 7) {
+                    Text(item.0).font(.system(.title3, design: .serif, weight: .semibold))
+                    Text(item.1).font(.body).foregroundStyle(Room.muted)
                 }
-                .padding(20)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.vertical, 18)
+                RoomLine()
             }
         }
-        .navigationTitle("Quick Rules")
-        #if canImport(UIKit)
-        .navigationBarTitleDisplayMode(.inline)
-        #endif
     }
 
     private var bullets: [(String, String)] {
-        switch kind {
+        switch rules.kind {
         case .pitch:
-            return [
-                ("Bid out of 13 points", "High Ace (1), Low 2 (1), Jack (1), Off-Jack (1), High Joker (1), Low Joker (1), Ten (1), Trump 3 (3), and Off-3 (3). Point cards can only be discarded as an enforced last resort."),
-                ("Trump only", "Off-suit cards are discarded before play; only trump (including Jokers, Off-Jack, and Off-3) may be played. Players out of trump sit out remaining tricks."),
-                ("Secret partner", "In 5-handed Pitch, after naming trump the high bidder chooses a partner card or Play Alone. Whoever holds that card quietly teams up with the bidder."),
-                ("Make your bid or go set", "Take at least as many points as you bid; otherwise you lose your bid amount."),
-            ]
+            var guide: [(String, String)] = []
+            if rules["points_mode"] == "thirteen" {
+                guide.append(("Thirteen points", "Ace, two, jack, off-jack, both jokers and ten are each worth one. The three and off-three count three apiece. \(rules.twoRule)."))
+            }
+            if rules.hasJokers {
+                guide.append((rules.jokerOrder, rules.flag("first_joker_high")
+                    ? "Both rank between the off-jack and ten. In one trick the first joker beats the second."
+                    : "Both rank between the off-jack and ten. The high joker beats the low joker."))
+            }
+            if rules.seats == 5 && rules.flag("call_partner") {
+                let reveal = rules.flag("reveal_partner_immediately") ? "" : " The partner stays hidden until the called card appears."
+                guide.append(("Call a partner", "The bidder names trump and calls a partner card, or goes alone." + reveal))
+                if rules.canCallEqualJoker && rules.flag("allow_call_joker") {
+                    guide.append(("Calling a joker", "The first person to play a joker joins the bidder."))
+                }
+            } else if rules.seats == 4 && rules.hasJokers && rules.flag("trump_only") {
+                guide.append(("Partners", "You play with the person opposite. Only the bidding side takes the kitty. Look at the next card or pass the kitty back until it’s empty."))
+            }
+            guide.append(("Make the bid", "Fall short and lose the amount you bid. " + (rules.flag("must_bid_to_win") ? "You need to bid and make it to win." : "First to the target wins.")))
+            return guide
         case .rollingGreen:
-            return [
-                ("Swirl to mix 4 decks", "Drag across the felt circle to mix all 4 decks face down before dealing."),
-                ("Draw & build sets", "Draw from the remaining circle, lay down 3-of-a-kind sets or runs, or play cards into the center."),
-                ("Claim the center", "Grab center cards or discard to keep your hand moving until someone goes out."),
-            ]
+            return [("Wash the cards", "Everyone can push the \(rules.count("deck_count")) face-down decks around the green together. Deal \(rules.count("hand_size")) cards apiece when you’re ready."),
+                    ("Draw and play", "Take a card from the circle or the top of the discard pile. Lay cards together on the table, or add to a group already down.")]
         case .nerts:
-            return [
-                ("Empty your Nerts pile first", "Your 13-card Nerts pile is the race — empty it and tap Call Nerts to end the round."),
-                ("Build Ace → King in the center", "Everyone plays onto the shared center Ace piles at the same time (+1 point per card you play there)."),
-                ("Stack alternating colors below", "Build your 4 work columns descending in alternating red/black colors, or flip 3 cards from your Stock."),
-            ]
+            return [("Race to empty your pile", "Play together without waiting for turns. Call Nerts when you clear your pile."),
+                    ("Build from aces", "Play up in suit in the center and down in alternating colors in your four work columns.")]
         case .cribbage:
-            return [
-                ("Tuck 2 cards into the Crib", "The dealer gets the extra 4-card Crib hand at the end of the round."),
-                ("Peg up to 31", "Take turns playing cards while calling running totals. Score +2 for hitting 15 or 31, pairs, and runs; say Go when you can’t stay under 31."),
-                ("Count your hand + Starter", "Every combination adding to 15 scores 2, pairs score 2, runs score 1 per card, and Nobs (Jack matching Starter suit) scores 1."),
-            ]
+            return [("The crib", "Set cards aside for the dealer’s crib, then cut the starter."),
+                    ("Peg to 31", "Play in turn. Count pairs, runs, fifteens and 31. Say Go when you can’t play without passing 31."),
+                    ("The show", "Count each hand with the starter, then count the crib. First to \(rules.target) wins.")]
+                + (rules["scoring_mode"] == "count_aloud" ? [("Muggins", "If someone counts too few, an opponent may claim the points they missed.")] : [])
         case .bridge:
-            return [
-                ("Bid tricks above 6", "A bid of 1♥ promises 7 tricks with Hearts as trump; 3NT promises 9 tricks with no trump."),
-                ("Declarer plays Dummy (North)", "After the opening lead, Dummy lays their 13 cards face up. If you are Declarer, you tap cards for both South and Dummy (North)."),
-                ("Follow suit & make your contract", "Always follow the led suit if you can. Making your contract scores below the line toward Game (100 pts)."),
-            ]
+            return [("The auction", "A bid of 1♥ promises seven tricks with hearts as trump. 3NT promises nine tricks without trump."),
+                    ("The opening lead", "Dummy lays down a hand after the opening lead. Declarer plays both hands. Follow suit whenever possible.")]
         case .tiles:
-            return [
-                ("Place tiles & build words", "Tap a tile on your wooden rack, then tap a board square. Your first word must cover the center ★ star."),
-                ("Use bonus squares", "2L / 3L multiply a single letter; 2W / 3W multiply the whole word."),
-                ("Shared dictionary & free challenges", "Anyone can look up a word in the shared dictionary, and challenging an opponent’s word carries zero penalty."),
-            ]
+            return [("Lay a word", "The first word covers the center star. Build on letters already on the board."),
+                    ("Count the bonuses", "2L and 3L multiply one letter. 2W and 3W multiply the whole word."),
+                    (rules.wordCheck, "A bad word comes back to the rack and costs a turn.")]
+                + (rules.flag("manual_count_aloud") ? [("Count aloud", "Tap the score sheet to write or correct either player’s running total. The board checks the final count.")] : [])
         }
     }
 }

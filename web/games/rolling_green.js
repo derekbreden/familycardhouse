@@ -85,6 +85,8 @@ export function renderRollingGreen(root, view, ctx) {
     });
     return renderPaperScorePad({ columns, rows });
   };
+  const openScore = () => openPaperPadOverlay(buildRGPad());
+  ctx.setScoreSheet?.(openScore);
 
   // Peeking-Edge Score Sheet (hidden when full score sheet is already visible!)
   if (!scoring) {
@@ -103,7 +105,7 @@ export function renderRollingGreen(root, view, ctx) {
       nextLabel: nextOpp ? cleanSeatLabel(seats, nextOpp.id, me) : '',
       nextScore: nextOpp ? (playerMap.get(nextOpp.id)?.score ?? view.scores?.[nextOpp.id] ?? 0) : null,
       nextPriorScores: nextOpp ? priorsFor(nextOpp.id) : [],
-      onClick: () => openPaperPadOverlay(buildRGPad()),
+      onClick: openScore,
     }));
   }
 

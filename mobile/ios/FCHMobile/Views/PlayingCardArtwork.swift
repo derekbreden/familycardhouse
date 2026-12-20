@@ -94,7 +94,15 @@ extension WireCard {
 
 // MARK: - Ground-Up Bicycle/Kem Jumbo-Index Playing Card
 
+extension EnvironmentValues {
+    @Entry var equalPitchJokers = false
+}
+
 struct PlayingCardView: View {
+    @Environment(\.equalPitchJokers) private var equalJokers
+    private var face: PitchCard { equalJokers && card == .lowJoker ? .highJoker : card }
+    private var spokenName: String { equalJokers && face == .highJoker ? "Joker" : card.accessibleName }
+
     let card: PitchCard
     let prefs: PersonalPrefs
     var size: CardSize = .hand
@@ -166,13 +174,13 @@ struct PlayingCardView: View {
     }
 
     private var suitInk: Color {
-        switch card {
+        switch face {
         case let .standard(suit, _):
             return HousePalette.suitColor(for: suit, highContrast: prefs.highContrast)
         case .highJoker:
             return HousePalette.jokerHighPlum
         case .lowJoker:
-            return HousePalette.jokerLowTeal
+            return equalJokers ? HousePalette.jokerHighPlum : HousePalette.jokerLowTeal
         }
     }
 
@@ -186,7 +194,7 @@ struct PlayingCardView: View {
         case .highJoker:
             return HousePalette.jokerHighPlum
         case .lowJoker:
-            return HousePalette.jokerLowTeal
+            return equalJokers ? HousePalette.jokerHighPlum : HousePalette.jokerLowTeal
         default:
             return suitInk
         }
@@ -202,12 +210,12 @@ struct PlayingCardView: View {
                 cardBody
             }
             .buttonStyle(TactileCardButtonStyle())
-            .accessibilityLabel(card.accessibleName)
+            .accessibilityLabel(spokenName)
             .accessibilityAddTraits(isSelected || isMarkedForDiscard ? .isSelected : [])
         } else {
             cardBody
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel(card.accessibleName)
+                .accessibilityLabel(spokenName)
         }
     }
 
@@ -363,7 +371,7 @@ struct PlayingCardView: View {
         showMicroBadges: Bool = true
     ) -> some View {
         VStack(spacing: max(1.0, rankSize * 0.05)) {
-            switch card {
+            switch face {
             case .highJoker:
                 let hatSide = min(stripWidth * 0.94, rankSize * 0.96)
                 JesterHatIcon(isHigh: true, size: hatSide)
@@ -435,7 +443,7 @@ struct PlayingCardView: View {
 
         return VStack(spacing: 0) {
             HStack(spacing: 2) {
-                switch card {
+                switch face {
                 case .highJoker:
                     JesterHatIcon(isHigh: true, size: stripRank * 1.05)
                 case .lowJoker:
@@ -448,7 +456,7 @@ struct PlayingCardView: View {
                         .lineLimit(1)
                 }
                 Spacer(minLength: 2)
-                switch card {
+                switch face {
                 case .highJoker:
                     Image(systemName: "star.fill")
                         .font(.system(size: stripPip, weight: .bold))
@@ -472,7 +480,7 @@ struct PlayingCardView: View {
 
     @ViewBuilder
     private var centerArtwork: some View {
-        switch card {
+        switch face {
         case .highJoker:
             jokerMedallion(isHigh: true)
         case .lowJoker:
@@ -551,6 +559,7 @@ struct PlayingCardView: View {
 }
 
 struct PlayCardButton: View {
+    @Environment(\.equalPitchJokers) private var equalJokers
     let hand: [WireCard]
     let playableIDs: [UInt32]
     @Binding var selection: UInt32?
@@ -564,10 +573,10 @@ struct PlayCardButton: View {
             HouseHaptics.medium()
             onAction(["action": "play_card", "card_id": .from(card.id)])
         } label: {
-            Text(card.map { "Play \($0.buttonLabel)" } ?? "Play")
+            Text(card.map { equalJokers && $0.joker != nil ? "Play Joker" : "Play \($0.buttonLabel)" } ?? "Play")
                 .frame(minWidth: 82, minHeight: 44)
         }
-        .accessibilityLabel(card.map { "Play \($0.accessibleName)" } ?? "Play")
+        .accessibilityLabel(card.map { equalJokers && $0.joker != nil ? "Play Joker" : "Play \($0.accessibleName)" } ?? "Play")
         .disabled(card == nil)
         .buttonStyle(IvoryCommitButtonStyle(compact: true))
     }

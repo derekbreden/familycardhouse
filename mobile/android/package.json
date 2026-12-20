@@ -8,8 +8,8 @@
   "types": "dist/index.d.ts",
   "scripts": {
     "typecheck": "tsc --noEmit",
-    "build": "tsc -p tsconfig.json",
-    "test": "tsc --noEmit && tsc -p tsconfig.json && node --test tests/*.test.mjs",
+    "build": "tsc -p tsconfig.json && node build.mjs",
+    "test": "npm run build && node --test tests/*.test.mjs",
     "sync": "npm run build && cap sync android",
     "cap:open": "cap open android",
     "android:build-debug": "cd android && gradle assembleDebug",
