@@ -73,6 +73,20 @@ On Windows, use `python` or `py -3`. Three GitHub Actions workflows run on deman
 * [Windows release in Edge](https://github.com/derekbreden/familycardhouse/actions/workflows/windows-table.yml) copies the standalone release `.exe` to a Unicode directory and drives five isolated Microsoft Edge sessions across both the two-trick rehearsal (`tests/windows/table.mjs`) and the full six-game house (`tests/windows/full-house.mjs`).
 * [Multi-platform release](https://github.com/derekbreden/familycardhouse/actions/workflows/release.yml) builds and signs Windows (MSI/NSIS), macOS (DMG/App), Android (AAB), and verifies iOS.
 
+Select **video** in the Windows release workflow to exercise camera and microphone permissions, returning to a call, and reopening a saved house with a fifth player arriving. Edge uses synthetic cameras and microphones.
+
+### Try both sides of an invitation on one computer
+
+After building the workspace, run the following with Node 22.16 or newer. On Windows, append `.exe` to the program path.
+
+```sh
+node tests/visits.mjs target/debug/family-card-house
+```
+
+Open either of the two private local URLs it prints. At the **guest** link, enter your name. May deals five-handed Pitch once you sit down. At the **host** link, three players have arrived and a fourth will knock. Let Sam in and deal Pitch. The other chairs play their own hands and have no cameras. The two houses are independent, accept connections only on this computer and use temporary saves. Stop with Ctrl+C or let them close after 24 hours.
+
+### Website
+
 Only `site/` on public `main` is deployed to [familycardhouse.com](https://familycardhouse.com/). [Website privacy](https://familycardhouse.com/-/privacy) describes the underlying service.
 
 The solo page bundles the house renderers and styles from `web/` and the Rust engines from `crates/fch-games`. To refresh the published files after a table, deck or rule change, use Rust with the `wasm32-unknown-unknown` target and Node 22 or newer. Commit the generated files under `site/` with the change.
