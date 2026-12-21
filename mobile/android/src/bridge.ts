@@ -163,7 +163,7 @@ export async function installFchAndroidBridge(
   targetWindow: BridgeWindowLike,
   deps: AndroidBridgeDependencies,
 ): Promise<FchNativeBridge> {
-  const appVersion = deps.appVersion ?? "0.3.2";
+  const appVersion = deps.appVersion ?? "0.3.3";
   const now = deps.now ?? (() => new Date());
   let listenerHandle: { remove: () => Promise<void> } | null = null;
 
