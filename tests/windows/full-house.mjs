@@ -16,6 +16,54 @@ async function waitForUrl(host) {
   throw new Error('House server exited before printing its local URL');
 }
 
+async function playPitch(pages) {
+  const active = selector => Promise.any(pages.map(async page => {
+    const button = page.locator(selector).first();
+    await button.waitFor();
+    return button;
+  }));
+  for (const page of pages) {
+    await page.locator('.pc-turn').waitFor();
+    await page.waitForFunction(() => document.querySelector('.pc-held')?.clientHeight > 0);
+    const geometry = await page.evaluate(() => {
+      const boxes = selector => Array.from(document.querySelectorAll(selector), el => el.getBoundingClientRect())
+        .filter(b => b.width > 0 && b.height > 0);
+      const frames = boxes('.pc-seats .fch-seat-video-inner');
+      const labels = boxes('.pc-name,.pc-turn,.pc-bid,.pc-slip,.pc-backs,.pc-scores');
+      return {
+        cameras: frames.length, shapes: new Set(frames.map(f => [f.width, f.height].join('/'))).size,
+        obscured: frames.some(f => labels.some(l => l.left < f.right && f.left < l.right && l.top < f.bottom && f.top < l.bottom)),
+        backs: boxes('.pc-backs .back').length, hands: boxes('.pc-held').length,
+      };
+    });
+    assert.deepEqual(geometry, { cameras: 5, shapes: 1, obscured: false, backs: 36, hands: 9 });
+  }
+  for (let bid = 0; bid < 5; bid++) {
+    const button = await active(bid === 0 ? '.bid-btn' : '.bid-pass-btn');
+    await button.click();
+    await button.waitFor({state:'detached'});
+  }
+  const hearts = await active('.pc-suits button:nth-child(3)');
+  const bidder = hearts.page();
+  await hearts.click();
+  await bidder.locator('.bid-well > button.primary').click();
+  await bidder.locator('.pc-options .btn:enabled').first().click();
+  await bidder.locator('.bid-well .fch-row button.primary').last().click();
+  const card = await active('.pc-held:enabled');
+  const page = card.page();
+  const original = await card.boundingBox();
+  const x = original.x + original.width / 2, y = original.y + original.height - 12;
+  await page.mouse.click(x, y);
+  const picked = page.locator('.pc-held.chosen');
+  await picked.locator('.pc-play').waitFor();
+  const id = await picked.getAttribute('data-card');
+  await page.waitForTimeout(1700);
+  assert.deepEqual(await picked.boundingBox(), original);
+  await page.mouse.click(x, y);
+  for (const guest of pages) await guest.locator(`.pt-spot[data-card="${id}"]`).waitFor();
+  console.log('Pitch auction, partner call, camera clearance and delayed second click passed.');
+}
+
 async function main() {
   const dir = await mkdtemp(join(tmpdir(), 'Family Card House – Full '));
   const exe = join(dir, 'Family Card House.exe');
@@ -115,6 +163,7 @@ async function main() {
       if (gameName !== 'Pitch') await confirm.click();
       await desk.locator('#active-game-name', { hasText: gameName }).waitFor();
       await mobile.locator('#active-game-name', { hasText: gameName }).waitFor();
+      if (gameName === 'Pitch') await playPitch([desk, ...guests.map(g => g.page)]);
       await desk.locator('#btn-table-menu').click();
       await menu.getByRole('button', { name: 'Resume', exact: true }).waitFor();
       assert.ok((await menu.locator('#menu-rules').innerText()).trim());

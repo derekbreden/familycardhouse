@@ -134,6 +134,8 @@ const STATIC_WEB_ASSETS = new Set([
   "/icon.svg",
   "/games/common.js",
   "/games/pitch.js",
+  "/games/pitch-deck.js",
+  "/games/pitch-table.js",
   "/games/tiles.js",
   "/games/nerts.js",
   "/games/rolling_green.js",

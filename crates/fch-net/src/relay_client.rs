@@ -861,6 +861,8 @@ fn is_allowed_tunnel_http_route(method: &str, path_only: &str) -> bool {
             | "/icon.svg"
             | "/games/common.js"
             | "/games/pitch.js"
+            | "/games/pitch-deck.js"
+            | "/games/pitch-table.js"
             | "/games/tiles.js"
             | "/games/nerts.js"
             | "/games/rolling_green.js"

@@ -336,6 +336,8 @@ pub fn router(host: SharedHost) -> Router {
         .route("/icon.svg", get(|| asset("image/svg+xml", include_str!("../../../site/icon.svg"))))
         .route("/games/common.js", get(|| asset("text/javascript", include_str!("../../../web/games/common.js"))))
         .route("/games/pitch.js", get(|| asset("text/javascript", include_str!("../../../web/games/pitch.js"))))
+        .route("/games/pitch-deck.js", get(|| asset("text/javascript", include_str!("../../../web/games/pitch-deck.js"))))
+        .route("/games/pitch-table.js", get(|| asset("text/javascript", include_str!("../../../web/games/pitch-table.js"))))
         .route("/games/tiles.js", get(|| asset("text/javascript", include_str!("../../../web/games/tiles.js"))))
         .route("/games/nerts.js", get(|| asset("text/javascript", include_str!("../../../web/games/nerts.js"))))
         .route("/games/rolling_green.js", get(|| asset("text/javascript", include_str!("../../../web/games/rolling_green.js"))))

@@ -1,3 +1,4 @@
+import { mountPitch, pitchFace } from './pitch-table.js';
 import {
   SUIT_SYMBOLS,
   SUIT_NAMES,
@@ -10,18 +11,13 @@ import {
   pitchPointValue,
   renderCardEl,
   renderHeldFan,
-  cardChoice,
-  renderParlorTable,
-  renderPlayerDock,
   seatsClockwiseFrom,
   seatName,
   cleanSeatLabel,
   renderPaperScorePad,
-  renderPeekingScoreEdge,
   openPaperPadOverlay,
   jesterHatSvg,
   jokerStarSvg,
-  applyTrickCascadeSlot,
   escapeHtml,
 } from './common.js';
 
@@ -30,6 +26,7 @@ let previewTrumpSuit = null;
 let chosenSuit = null;
 let partnerStepActive = false;
 let chosenPartnerRank = null;
+const mountedTables = new WeakMap();
 let lastHandVersionKey = '';
 
 function getAllowedAction(view, name) {
@@ -129,7 +126,7 @@ function prestageOffSuitDiscards(hand, trumpSuit, pointsMode, discardAction) {
 }
 
 export function renderPitch(root, view, ctx) {
-  const { seats, onlineSeatIds, mySeatId, video, sendAction, prefs, rerender } = ctx;
+  const { seats, mySeatId, sendAction, prefs, rerender } = ctx;
   const st = view.state || {};
   const me = view.seat || mySeatId;
   const activeSeats = view.active_seats || [];
@@ -138,8 +135,6 @@ export function renderPitch(root, view, ctx) {
   const handRaw = st.your_hand || st.hand || [];
   const auc = st.auction || {};
   const scores = view.scores || {};
-  const handCounts = st.hand_counts || {};
-  const exchangeDone = st.exchange_done || {};
   const rules = st.rules || {};
   const pointsMode = rules.points_mode || 'thirteen';
   const firstJokerHigh = rules.first_joker_high ?? true;
@@ -189,31 +184,9 @@ export function renderPitch(root, view, ctx) {
   }
 
   const tricks = pitchTricks(root, view, ctx);
+  mountedTables.get(root)?.();
   root.replaceChildren();
 
-  // Quiet top status context strip (NO gold borders!)
-  const ctxParts = [];
-  if (st.trump) {
-    const sym = SUIT_SYMBOLS[st.trump] || st.trump;
-    const isRed = st.trump === 'hearts' || st.trump === 'diamonds';
-    ctxParts.push(`<strong style="color:${isRed ? '#f47c86' : 'var(--text)'}">${sym} ${SUIT_NAMES[st.trump] || st.trump}</strong>`);
-  }
-  if (auc.high_bidder && view.phase !== 'auction') {
-    const bidLabel = auc.high_bid_moon ? 'Moon' : `Bid ${auc.high_bid}`;
-    ctxParts.push(`<span>${bidLabel} (${escapeHtml(seatName(seats, auc.high_bidder))})</span>`);
-  }
-  if (st.going_alone) {
-    ctxParts.push('<span>Alone</span>');
-  } else if (st.partner_revealed && st.partner_seat) {
-    ctxParts.push(`<span style="color:var(--emerald)">Partner: ${escapeHtml(seatName(seats, st.partner_seat))}</span>`);
-  } else if (st.called_partner_label) {
-    const raw = String(st.called_partner_label);
-    const labeled = /^partner/i.test(raw) ? raw : `Partner ${raw}`;
-    const redPartner = /[♥♦]/.test(labeled);
-    ctxParts.push(
-      `<span>${escapeHtml(labeled).replace(/([♥♦])/g, '<strong style="color:#f47c86">$1</strong>')}${st.you_are_partner ? ' · You!' : ''}</span>`,
-    );
-  }
   const seatList = st.seats || seats.map((s) => s.id);
   const isFixedTeams = !st.rules?.call_partner && (seatList.length === 4 || seatList.length === 6);
   const history = (st.ledger_history && st.ledger_history.length)
@@ -260,6 +233,10 @@ export function renderPitch(root, view, ctx) {
       return { cells };
     });
 
+    if (!rows.length) {
+      const cells = Object.fromEntries(columns.map(({id}) => [id, {cumulative:scores[teamMembers[id][0]] ?? 0}]));
+      rows.push({cells});
+    }
     return renderPaperScorePad({ columns, rows });
   };
   const openScore = () => openPaperPadOverlay(buildPitchPad());
@@ -332,61 +309,6 @@ export function renderPitch(root, view, ctx) {
     return wrap;
   };
 
-  if (ctxParts.length && !scoring) {
-    const bar = document.createElement('div');
-    bar.className = 'fch-context-bar';
-    const meta = document.createElement('span');
-    meta.style.display = 'inline-flex';
-    meta.style.alignItems = 'center';
-    meta.style.gap = '6px';
-    meta.innerHTML = ctxParts.join('<span class="muted">·</span>');
-    bar.append(meta);
-    root.append(bar);
-  }
-
-  // Peeking-Edge Score Sheet (hidden when full score sheet is already visible!)
-  if (!scoring) {
-    const priorsFor = (repId) => history
-      .map((l) => l.cumulative_scores?.[repId])
-      .filter((v) => v != null)
-      .slice(0, -1)
-      .slice(-2);
-
-    let peekEl;
-    if (isFixedTeams) {
-      const teamA = seatList.filter((_, i) => i % 2 === 0);
-      const teamB = seatList.filter((_, i) => i % 2 === 1);
-      const selfInA = teamA.includes(me);
-      const weRep = (selfInA ? teamA : teamB)[0];
-      const theyRep = (selfInA ? teamB : teamA)[0];
-      peekEl = renderPeekingScoreEdge({
-        mode: 'teams',
-        weLabel: 'We',
-        theyLabel: 'They',
-        weScore: scores[weRep] ?? 0,
-        theyScore: scores[theyRep] ?? 0,
-        wePriorScores: priorsFor(weRep),
-        theyPriorScores: priorsFor(theyRep),
-        onClick: openScore,
-      });
-    } else {
-      const { opponents } = seatsClockwiseFrom(seats, seatList, me);
-      const nextOpp = opponents[0];
-      peekEl = renderPeekingScoreEdge({
-        mode: 'individual',
-        myLabel: cleanSeatLabel(seats, me, me),
-        myScore: scores[me] ?? 0,
-        myPriorScores: priorsFor(me),
-        nextLabel: nextOpp ? cleanSeatLabel(seats, nextOpp.id, me) : '',
-        nextScore: nextOpp ? (scores[nextOpp.id] ?? 0) : null,
-        nextPriorScores: nextOpp ? priorsFor(nextOpp.id) : [],
-        onClick: openScore,
-      });
-    }
-    root.append(peekEl);
-  }
-
-  // Center Felt Stage
   const centerEl = document.createElement('div');
   centerEl.style.width = '100%';
   centerEl.style.display = 'flex';
@@ -423,31 +345,18 @@ export function renderPitch(root, view, ctx) {
     const bidAction = getAllowedAction(view, 'bid');
     const passAction = getAllowedAction(view, 'pass');
     const moonAction = getAllowedAction(view, 'moon');
-    const maxBid = rules.max_bid ?? 13;
-    const minBid = rules.min_bid ?? 5;
-
     if (myTurn && (bidAction || passAction)) {
       const well = document.createElement('div');
       well.className = 'fch-panel bid-well';
-      // Compact tray — ZERO redundant "High: 5 (Grandpa)" prose (bid chip is on Grandpa's chair!)
-      const head = document.createElement('div');
-      head.className = 'bid-well-head';
-      const standingSub = auc.high_bid != null
-        ? `to beat ${auc.high_bid} · max ${maxBid}`
-        : `out of ${maxBid}`;
-      head.innerHTML = `<div class="bid-well-title"><h3>Bid</h3><span class="muted">${standingSub}</span></div>`;
-      well.append(head);
-
       const grid = document.createElement('div');
       grid.className = 'bid-grid';
       const legalMin = bidAction?.min_amount ?? 99;
       const legalMax = bidAction?.max_amount ?? -1;
-      for (let amt = minBid; amt <= maxBid; amt++) {
+      for (let amt = legalMin; amt <= legalMax; amt++) {
         const b = document.createElement('button');
         b.type = 'button';
         b.className = 'btn bid-btn';
         b.textContent = String(amt);
-        b.disabled = !bidAction || amt < legalMin || amt > legalMax;
         b.onclick = () => sendAction({ action: 'bid', amount: amt });
         grid.append(b);
       }
@@ -508,18 +417,16 @@ export function renderPitch(root, view, ctx) {
         };
         const title = document.createElement('h3');
         title.textContent = 'Call Partner';
-        const bidBadge = document.createElement('span');
-        bidBadge.className = 'fch-callout brass';
-        bidBadge.textContent = auc.high_bid_moon ? 'Moon' : `Bid ${auc.high_bid ?? ''}`;
-        head.append(backBtn, title, bidBadge);
+        head.append(backBtn, title);
         well.append(head);
 
         const pGrid = document.createElement('div');
+        pGrid.className = 'pc-options';
         pGrid.style.display = 'grid';
         pGrid.style.gridTemplateColumns = 'repeat(6, minmax(0, 1fr))';
         pGrid.style.gap = '6px';
         pGrid.style.marginBottom = '10px';
-        for (const opt of opts) {
+        for (const opt of opts.filter(o => !o.held)) {
           const b = document.createElement('button');
           b.type = 'button';
           const isPicked = chosenPartnerRank === opt.key;
@@ -531,11 +438,6 @@ export function renderPitch(root, view, ctx) {
           if (opt.red && !isPicked && !opt.held) {
             b.style.color = '#f47c86';
           }
-          if (opt.held) {
-            b.disabled = true;
-            b.style.opacity = '0.32';
-            b.title = `${opt.label} is already in your hand`;
-          }
           if (opt.joker) {
             b.setAttribute('aria-label', opt.label);
             b.innerHTML = `<span class="joker-btn-mark">${jesterHatSvg(opt.joker === 'high')}${jokerStarSvg(opt.joker === 'high')}</span>`;
@@ -543,7 +445,6 @@ export function renderPitch(root, view, ctx) {
             b.textContent = opt.label;
           }
           b.onclick = () => {
-            if (opt.held) return;
             chosenPartnerRank = opt.key;
             rerender();
           };
@@ -571,7 +472,7 @@ export function renderPitch(root, view, ctx) {
           ? `${SUIT_SYMBOLS[chosenSuit]} ${SUIT_NAMES[chosenSuit]} · Play Alone`
           : (pickedOpt
             ? `${SUIT_SYMBOLS[chosenSuit]} ${SUIT_NAMES[chosenSuit]} · Call ${pickedOpt.label}`
-            : 'Pick a Card or Play Alone');
+            : 'Call a card');
         confirm.onclick = () => {
           if (!chosenPartnerRank) return;
           sendAction({ action: 'choose_trump', suit: chosenSuit, call_partner_rank: chosenPartnerRank });
@@ -579,9 +480,8 @@ export function renderPitch(root, view, ctx) {
         footer.append(aloneBtn, confirm);
         well.append(footer);
       } else {
-        well.innerHTML = `<div class="bid-well-head"><h3>Name Trump</h3><span class="fch-callout brass">${auc.high_bid_moon ? 'Moon' : `Bid ${auc.high_bid ?? ''}`}</span></div>`;
         const suitRow = document.createElement('div');
-        suitRow.className = 'fch-row';
+        suitRow.className = 'fch-row pc-suits';
         suitRow.style.marginBottom = '10px';
         for (const s of ['clubs', 'diamonds', 'hearts', 'spades']) {
           const b = document.createElement('button');
@@ -801,99 +701,9 @@ export function renderPitch(root, view, ctx) {
     centerEl.append(summaryStack);
   }
 
-  const phaseTurnLabel = {
-    cut: 'CUT',
-    auction: 'BIDDING',
-    choose_trump: 'TRUMP',
-    choose_trump_and_partner: 'TRUMP',
-    kitty: 'KITTY',
-    exchange: 'DISCARD',
-    play: 'PLAYING',
-  }[view.phase] || 'TURN';
-
-  const myTurnLabel = {
-    cut: 'YOUR CUT',
-    auction: 'YOUR BID',
-    choose_trump: 'NAME TRUMP',
-    choose_trump_and_partner: 'NAME TRUMP',
-    kitty: 'YOUR KITTY',
-    exchange: 'DISCARD',
-    play: 'YOUR TURN',
-  }[view.phase] || 'YOUR TURN';
-
-  // Quiet table-visible summary of your own burned trumps / exchange on Trick 1 before first trick closes.
-  if (view.phase === 'play' && (st.trick_number ?? 0) <= 1 && !(st.completed_tricks?.length)) {
-    const mySum = st.seat_exchange?.[me]?.summary;
-    const burned = st.your_exchange?.burned_cards || [];
-    if (mySum || burned.length) {
-      const strip = document.createElement('div');
-      strip.className = 'muted';
-      strip.style.fontSize = '.82rem';
-      strip.style.textAlign = 'center';
-      strip.style.maxWidth = '540px';
-      const burnedText = burned.length
-        ? ` (${burned.map((c) => {
-          const p = cardParts(c);
-          return p.isJoker ? 'Joker' : `${p.label}${p.suit}`;
-        }).join(', ')})`
-        : '';
-      strip.textContent = mySum ? `You: ${mySum}${burnedText}` : `Burned${burnedText}`;
-      centerEl.append(strip);
-    }
-  }
-
-  const table = renderParlorTable({
-    seats,
-    orderedSeatIds: st.seats || seats.map((s) => s.id),
-    mySeatId: me,
-    onlineSeatIds,
-    video,
-    centerEl,
-    seatProps: (seat) => {
-      const isTurn = !scoring && activeSeats.length === 1 && activeSeats.includes(seat.id);
-      let calloutText = '';
-      let calloutKind = 'brass';
-      if (view.phase === 'auction') {
-        const b = lastBidBySeat.get(seat.id);
-        if (b) { calloutText = b.text; calloutKind = b.kind; }
-      } else if (view.phase !== 'cut' && auc.high_bidder === seat.id) {
-        calloutText = auc.high_bid_moon ? 'Moon' : `Bid ${auc.high_bid}`;
-        calloutKind = 'brass';
-      } else if (st.partner_revealed && st.partner_seat === seat.id) {
-        calloutText = 'Partner';
-        calloutKind = 'partner';
-      } else if (view.phase === 'exchange' && exchangeDone[seat.id]) {
-        calloutText = 'Ready';
-        calloutKind = 'subtle';
-      } else if (view.phase === 'play' && (st.tricks_won?.[seat.id] || 0) > 0) {
-        const t = st.tricks_won[seat.id];
-        calloutText = `${t} ${t === 1 ? 'trick' : 'tricks'}`;
-        calloutKind = 'subtle';
-      } else if ((view.phase === 'kitty' || (view.phase === 'play' && (st.trick_number ?? 0) <= 1)) && st.seat_exchange?.[seat.id]?.summary) {
-        calloutText = st.seat_exchange[seat.id].summary;
-        calloutKind = 'subtle';
-      }
-      const cnt = handCounts[seat.id] ?? 0;
-      const isOut = view.phase === 'play' && cnt === 0;
-      return {
-        isTurn,
-        turnLabel: phaseTurnLabel,
-        isDealer: st.dealer === seat.id,
-        statText: isOut ? `${scores[seat.id] ?? 0} pts · Out` : `${scores[seat.id] ?? 0} pts`,
-        cardCount: view.phase === 'cut' ? null : cnt,
-        calloutText,
-        calloutKind,
-      };
-    },
-  });
-  root.append(table);
-
-  // Bottom Player Dock: Symmetric 4:3 Self-Chair + Tight Central Jumbo Fan / 2-Tier Exchange
-  let fanEl = null;
   const playableSet = new Set(view.phase === 'play' && myTurn
     ? getAllowedAction(view, 'play_card')?.playable_card_ids : []);
-  const choice = cardChoice(root, view, ctx, handRaw, playableSet);
-  let previewBarEl = null;
+  let extra = null;
 
   if (view.phase === 'auction') {
     const bar = document.createElement('div');
@@ -914,7 +724,7 @@ export function renderPitch(root, view, ctx) {
       row.append(b);
     }
     bar.append(row);
-    previewBarEl = bar;
+    extra = bar;
   }
 
   const discAction = getAllowedAction(view, 'discard');
@@ -965,53 +775,12 @@ export function renderPitch(root, view, ctx) {
         onCardClick: toggleDisc,
       }));
     }
-    fanEl = twoTier;
-  } else if (orderedHand.length) {
-    const renderedFan = renderHeldFan(orderedHand, {
-      prefs,
-      equalJokers: firstJokerHigh,
-      trumpSuitForAccent: activeSortTrump,
-      playableIds: view.phase === 'play' ? playableSet : null,
-      selectedIds: choice.selectedIds,
-      dimNonPlayable: view.phase === 'play' && myTurn,
-      onCardClick: choice.onCardClick,
-    });
-    if (previewBarEl) {
-      const stack = document.createElement('div');
-      stack.className = 'pitch-fan-with-preview';
-      stack.append(previewBarEl, renderedFan);
-      fanEl = stack;
-    } else {
-      fanEl = renderedFan;
-    }
+    extra = twoTier;
   }
 
-  let selfCalloutText = '';
-  let selfCalloutKind = 'brass';
-  if (view.phase === 'auction') {
-    const b = lastBidBySeat.get(me);
-    if (b) { selfCalloutText = b.text; selfCalloutKind = b.kind; }
-  } else if (view.phase !== 'exchange' && view.phase !== 'cut' && auc.high_bidder === me) {
-    selfCalloutText = auc.high_bid_moon ? 'Moon' : `Bid ${auc.high_bid}`;
-    selfCalloutKind = 'brass';
-  } else if (st.you_are_partner) {
-    selfCalloutText = 'Partner';
-    selfCalloutKind = 'partner';
-  }
-
-  root.append(renderPlayerDock({
-    mySeatId: me,
-    myName: seatName(seats, me),
-    video,
-    isTurn: myTurn,
-    turnLabel: myTurnLabel,
-    isDealer: st.dealer === me,
-    statText: (view.phase === 'play' && handRaw.length === 0) ? `${scores[me] ?? 0} pts · Out` : `${scores[me] ?? 0} pts`,
-    calloutText: selfCalloutText,
-    calloutKind: selfCalloutKind,
-    fanEl,
-    utilityEl: choice.button,
-    prefs,
+  mountedTables.set(root, mountPitch(root, view, ctx, {
+    center: centerEl, ordered: orderedHand, legal: playableSet, trump: activeSortTrump,
+    bids: lastBidBySeat, partnerStep: partnerStepActive, extra, openScore,
   }));
   tricks.mount(centerEl);
 }
@@ -1086,9 +855,11 @@ function pitchTricks(root, view, ctx) {
     const who = name(play.seat);
     const won = winner === play.seat;
     const role = pitchCardRole(play.card, s.trump, s.rules?.points_mode);
-    const paper = ctx.trickFace?.(play.card) || renderCardEl(play.card, {
+    const paper = ctx.trickFace?.(play.card) || (!review
+      ? pitchFace(play.card, s.rules?.first_joker_high ?? true, role)
+      : renderCardEl(play.card, {
       compact: true, pitchRole: role, trumpSuitForAccent: s.trump, equalJokers: s.rules?.first_joker_high ?? true,
-    });
+    }));
     const flags = [i === 0 && 'led', won && 'won'].filter(Boolean);
     el.setAttribute('role', 'img');
     el.setAttribute('aria-label', [who, describe(play.card), ...flags].join(', '));
@@ -1099,7 +870,9 @@ function pitchTricks(root, view, ctx) {
       tag.textContent = '✓ ' + who;
     }
     if (i === 0) el.classList.add('pt-led');
-    el.append(paper, tag);
+    el.append(paper);
+    if (review) el.append(tag);
+    if (!review && i === 0) el.append(trickNode('span','pc-lead','Led'));
     if (review) {
       const earned = awards.filter(a => a.card?.id === play.card.id && a.won_by);
       for (const a of earned) {
@@ -1210,7 +983,7 @@ function pitchTricks(root, view, ctx) {
   function mount(center) {
     const content = Array.from(center.childNodes);
     const hand = orderPitchHand(s.your_hand, {trumpSuit: s.trump, pointsMode: s.rules?.points_mode});
-    root.querySelectorAll('.fch-fan-slot').forEach((slot, i) => snapshot.hand.set(hand[i]?.card.id, slot));
+    root.querySelectorAll('.pc-held').forEach((slot, i) => snapshot.hand.set(hand[i]?.card.id, slot));
     if (last) {
       if (ctx.setTableMenuContent) {
         const menuTricksBtn = document.createElement('button');
@@ -1228,27 +1001,20 @@ function pitchTricks(root, view, ctx) {
     const stage = trickNode('div', 'pt-stage');
     stage.setAttribute('aria-live', 'polite');
     function show(plays, won, entering) {
-      const field = trickNode('div', 'pt-field fch-trick-cascade');
+      center.closest('.pitch-surface').classList.toggle('pc-holding', won);
+      const field = trickNode('div', 'pc-trick');
       field.dataset.count = order.length;
       const number = won ? last.number : s.trick_number;
       field.setAttribute('aria-label', 'Trick ' + number);
       field.setAttribute('role', 'group');
-      const waitingCount = won
-        ? 0
-        : order.filter((id) => (s.hand_counts?.[id] || 0) > 0 && !plays.some((p) => p.seat === id)).length;
-      const totalSlots = Math.max(1, won ? plays.length : plays.length + waitingCount);
-      field.style.setProperty('--total-slots', String(totalSlots));
-      if (totalSlots >= 6) field.classList.add('is-six');
-      if (!plays.length) field.append(trickNode('span', 'pt-empty', 'Trick ' + number));
       plays.forEach((p, i) => {
         const el = spot(p, i, won ? last.winner : null, false);
         el.dataset.place = order.indexOf(p.seat);
-        applyTrickCascadeSlot(el, i);
         field.append(el);
       });
       stage.replaceChildren(field);
       if (won) {
-        const win = trickNode('strong', 'pt-result', `${name(last.winner)} won trick ${number}`);
+        const win = trickNode('strong', 'pt-result', `${name(last.winner)} won the trick`);
         stage.append(win);
       }
       center.replaceChildren(stage);
@@ -1264,6 +1030,7 @@ function pitchTricks(root, view, ctx) {
     function resume() {
       if (!stage.isConnected || pitchTables.get(root) !== snapshot) return;
       snapshot.holdUntil = 0;
+      center.closest('.pitch-surface').classList.remove('pc-holding');
       if (inPlay) show(current, false, current.length > 0);
       else center.replaceChildren(...content);
     }

@@ -1,0 +1,317 @@
+import { cardParts, cleanSeatLabel, pitchCardRole, renderSeatPod, seatsClockwiseFrom } from './common.js';
+import { back, deckDefs, face, pip } from './pitch-deck.js';
+
+function element(tag, cls, text) {
+  const node = document.createElement(tag);
+  node.className = cls;
+  if (text != null) node.textContent = text;
+  return node;
+}
+
+export function pitchFace(card, equal, role) {
+  const p = cardParts(card);
+  const paper = element('span', 'pc-paper');
+  paper.innerHTML = face({ face: p.isJoker
+    ? { joker: equal || p.isHighJoker ? 'high' : 'low' }
+    : { suit: p.suitKey, rank: p.rankKey } });
+  if (role?.kind === 'off_jack' || role?.kind === 'off_three') {
+    const suit = element('span', 'pc-off');
+    suit.innerHTML = pip(role.effectiveTrump);
+    paper.append(suit);
+  }
+  return paper;
+}
+
+// The tab occupies reserved space above the paper. Both presses hit one button,
+// even when a native double click arrives before the next frame.
+const selections = new WeakMap();
+function heldCards(root, view, ctx, ordered, legal, trump) {
+  const hand = element('div', 'pc-hand');
+  const s = view.state;
+  const turn = JSON.stringify([view.seat, s.hand_number, s.dealer, s.trick_number, view.phase,
+    s.current_trick?.map(p => p.card.id), [...legal]]);
+  const last = selections.get(root);
+  const selection = !ctx.newGame && last?.turn === turn ? last : { turn, id: null };
+  selections.set(root, selection);
+  const equal = s.rules?.first_joker_high ?? true;
+  const buttons = [];
+  const live = element('span', 'pc-announce');
+  live.setAttribute('role', 'status');
+  hand.append(live);
+  let sent = false;
+  function select(id) {
+    selection.id = id;
+    for (const { button, card, label } of buttons) {
+      const picked = card.id === id;
+      button.classList.toggle('chosen', picked);
+      button.setAttribute('aria-label', (button.disabled ? '' : picked ? 'Play ' : 'Select ') + label);
+      if (picked) live.textContent = label + ' selected. Activate again to play.';
+    }
+    if (id == null) live.textContent = 'Selection cleared';
+  }
+  function play(id) {
+    if (sent || !legal.has(id) || !hand.isConnected || root.querySelector('.pc-holding')) return;
+    sent = true;
+    select(null);
+    // A rejected live submission leaves this view mounted. Accept a fresh choice.
+    setTimeout(() => { sent = false; }, 1500);
+    ctx.sendAction({action:'play_card', card_id:id});
+  }
+  hand.onkeydown = e => {
+    if (e.key === 'Escape' && selection.id != null) {
+      e.stopPropagation();
+      select(null);
+    }
+  };
+  for (const { card } of ordered) {
+    const p = cardParts(card);
+    const role = pitchCardRole(card, trump, s.rules?.points_mode);
+    const label = p.isJoker ? (equal ? 'Joker' : p.label + ' joker') : p.rankKey + ' of ' + p.suitKey;
+    const button = element('button', 'pc-held');
+    button.type = 'button';
+    button.disabled = !legal.has(card.id);
+    button.dataset.card = card.id;
+    const tab = element('span', 'pc-play', 'Play ' + (p.isJoker ? (equal ? 'Joker' : p.label + ' ★') : p.label));
+    if (!p.isJoker) tab.insertAdjacentHTML('beforeend', pip(p.suitKey));
+    button.append(tab, pitchFace(card, equal, role));
+    buttons.push({button, card, label});
+    hand.append(button);
+    if (button.disabled) {
+      if (legal.size) button.classList.add('unavailable');
+      continue;
+    }
+    let drag, moved;
+    function move(e) {
+      if (drag?.id !== e.pointerId) return;
+      const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+      if (Math.hypot(dx,dy) > 10) moved = true;
+      drag.ready = dy < -44 && -dy > Math.abs(dx);
+      button.classList.toggle('ready', drag.ready);
+      if (moved) button.style.translate = `0 ${Math.min(0,dy)}px`;
+    }
+    function release() {
+      drag = null;
+      button.classList.remove('ready');
+      button.style.translate = '';
+    }
+    button.onpointerdown = e => {
+      if (!e.isPrimary || e.button !== 0) return;
+      drag = {id:e.pointerId, x:e.clientX, y:e.clientY};
+      moved = false;
+      button.setPointerCapture(e.pointerId);
+    };
+    button.onpointermove = move;
+    button.onpointercancel = button.onlostpointercapture = release;
+    button.onpointerup = e => {
+      if (drag?.id !== e.pointerId) return;
+      move(e);
+      const commit = drag.ready;
+      release();
+      if (commit) play(card.id);
+    };
+    button.onclick = e => {
+      if (sent || !hand.isConnected || (moved && e.detail) || root.querySelector('.pc-holding')) return;
+      if (selection.id === card.id) play(card.id);
+      else select(card.id);
+    };
+  }
+  select(selection.id);
+  if (selection.id == null) live.textContent = '';
+  return { hand, clear: () => { if (selection.id != null) select(null); } };
+}
+
+function bidSlip(s, ctx, me) {
+  const a = s.auction;
+  const slip = element('div', 'pc-slip');
+  function cell(title, value, cls = '') {
+    const field = element('span', cls, title);
+    field.append(element('b', '', value));
+    slip.append(field);
+    return field.lastChild;
+  }
+  cell('Bid', a.high_bid_moon ? 'Moon' : a.high_bid);
+  if (s.trump) {
+    const suit = cell('Trump');
+    suit.innerHTML = pip(s.trump);
+    suit.setAttribute('aria-label', s.trump);
+  }
+  if (s.going_alone) cell('Play', 'Alone');
+  else if (s.partner_revealed && s.partner_seat) cell('With', cleanSeatLabel(ctx.seats, s.partner_seat, me));
+  else if (s.called_partner_label) cell('Call', s.called_partner_label, /[♥♦]/.test(s.called_partner_label) ? 'red' : '');
+  return slip;
+}
+
+export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bids, partnerStep, extra, openScore }) {
+  const { state:s, phase, active_seats:active = [] } = view;
+  const me = view.seat || ctx.mySeatId;
+  const { opponents } = seatsClockwiseFrom(ctx.seats, s.seats, me);
+  const online = new Set(ctx.onlineSeatIds || []);
+  const a = s.auction || {};
+  const scoring = phase === 'hand_summary' || phase === 'game_over';
+  const table = element('div', 'pitch-surface');
+  table.dataset.phase = scoring ? 'score' : phase;
+  table.dataset.count = opponents.length + 1;
+  table.innerHTML = deckDefs;
+  const field = element('div', 'pc-field');
+  const myself = element('div', 'pc-self');
+  const seats = element('div', 'pc-seats');
+  const score = element('button', 'pc-scores', 'Scores');
+  score.type = 'button';
+  score.onclick = openScore;
+  score.setAttribute('aria-haspopup', 'dialog');
+  const turn = { auction:'bid', cut:'cut', play:'play', exchange:'discard', kitty:'kitty',
+    choose_trump:'trump', choose_trump_and_partner:partnerStep ? 'call' : 'trump' }[phase] || 'turn';
+  const acting = active.includes(me) ? me : active[0];
+  function details(id, chair, camera, name) {
+    if (!scoring && acting === id) {
+      const who = id === me ? 'Your' : name + (name.endsWith('s') ? '’' : '’s');
+      const beacon = element('span', 'pc-turn', who + ' ' + turn);
+      beacon.setAttribute('role', 'status');
+      camera.append(beacon);
+    }
+    if (phase === 'auction' && bids.has(id)) {
+      const bid = bids.get(id);
+      chair.append(element('span', 'pc-bid' + (a.high_bidder === id ? ' leading' : ''), bid.text));
+    } else if (!scoring && a.high_bidder === id && phase !== 'cut') {
+      chair.append(bidSlip(s, ctx, me));
+    }
+  }
+  if (a.high_bidder && !['cut','auction'].includes(phase)) {
+    table.dataset.bidder = String(opponents.findIndex(seat => seat.id === a.high_bidder) + 1);
+  }
+  opponents.forEach((seat, i) => {
+    const chair = element('div','pc-chair');
+    chair.dataset.place = i + 1;
+    const name = cleanSeatLabel(ctx.seats, seat.id, me);
+    const pod = renderSeatPod(seat, {isOnline: online.has(seat.id), mediaState:ctx.video?.getSeatMediaState?.(seat.id)});
+    const frame = pod.querySelector('.fch-seat-video-frame');
+    pod.replaceChildren(frame);
+    frame.querySelector('.fch-seat-monogram')?.remove();
+    const caption = element('div','pc-caption');
+    caption.append(element('b','pc-name',name));
+    chair.append(pod,caption);
+    const n = phase === 'cut' ? 0 : s.hand_counts?.[seat.id] ?? 0;
+    const cards = element('div', 'pc-backs');
+    cards.setAttribute('role','img');
+    cards.setAttribute('aria-label', `${name} has ${n} ${n === 1 ? 'card' : 'cards'} left`);
+    cards.innerHTML = back.repeat(n);
+    [...cards.children].forEach((node,j) => {
+      const offset = j - (n-1)/2;
+      node.style.left = `${50 + offset * Math.min(18, 66/Math.max(n-1,1))}%`;
+      node.style.rotate = `${offset * Math.min(8, 32/n)}deg`;
+    });
+    chair.append(cards);
+    details(seat.id, chair, caption, name);
+    if (chair.querySelector('.pc-slip')) chair.classList.add('pc-bidder');
+    seats.append(chair);
+  });
+  details(me, myself, myself, 'You');
+  const live = Boolean(ctx.video);
+  if (live) {
+    const local = element('div','pc-chair pc-video-self');
+    const self = renderSeatPod({id:me,name:'You'}, {isSelf:true, mediaState:ctx.video.getSeatMediaState?.(me)});
+    self.replaceChildren(self.querySelector('.fch-seat-video-frame'));
+    self.querySelector('.fch-seat-monogram')?.remove();
+    local.append(self,element('div','pc-caption','You'));
+    seats.prepend(local);
+    table.classList.add('pc-live');
+  }
+  center.className = 'pc-center';
+  field.append(seats, center, myself);
+  table.append(field);
+  if (!scoring) {
+    const bar = live && root.closest('.app-shell')?.querySelector('.topbar-left');
+    (bar || table).append(score);
+  }
+  const {hand, clear} = heldCards(root,view,ctx,ordered,legal,trump);
+  if (!scoring) {
+    if (extra?.classList.contains('pitch-two-tier')) table.append(extra);
+    else table.append(hand);
+    if (extra?.classList.contains('pitch-preview-bar')) table.append(extra);
+    table.onclick = e => { if (!e.target.closest('button, .pc-chair')) clear(); };
+  }
+  root.append(table);
+  const observer = new ResizeObserver(() => {
+    if (!table.isConnected) return;
+    const w = table.clientWidth, h = table.clientHeight;
+    const short = h < 490 && w > h;
+    const stacked = !short && (w < 740 || w < 965 && h > w * 1.24);
+    const columns = stacked ? 3 : 6;
+    const fit = (w - (stacked ? 20 : 28) - (columns-1)*8)/columns;
+    const size = Math.floor(Math.min(fit, stacked ? Math.min(w < 620 ? 116 : 150, h * (h < 710 ? .14 : .165))
+      : short ? Math.min(108, h * .25, w * .1) : Math.min(150, Math.max(h*.17,w*.13), h*.19)));
+    const label = Math.max(44, Math.round(size * .35));
+    const rowGap = phase === 'play' ? label + 11 : 9;
+    const first = stacked ? (ordered.length > 6 ? Math.floor(ordered.length/2) : Math.max(0, ordered.length - 3)) : 0;
+    const height = size * 1.4 + (first ? size * 1.4 + rowGap : 0);
+    const headroom = phase === 'play' ? label + 6 : extra ? 48 : 8;
+    const overlap = first && phase !== 'play' ? Math.max(0, Math.min(size * .76, (live ? 393 : 442) - (h - height - headroom))) : 0;
+    const space = phase === 'cut' ? 0 : extra?.classList.contains('pitch-two-tier') ? extra.offsetHeight :
+      height - overlap + headroom;
+    table.classList.toggle('pc-short',short);
+    table.classList.toggle('pc-stacked',stacked);
+    table.style.setProperty('--width', size+'px');
+    table.style.setProperty('--label', label+'px');
+    table.style.setProperty('--space', (scoring ? 0 : space)+'px');
+    // Base camera geometry on the viewport, independent of the phase, hand
+    // count, media tracks and whose name occupies the caption.
+    const row = !short && (stacked || live);
+    table.classList.toggle('pc-rails',short);
+    const count = seats.childElementCount;
+    const cameraW = Math.floor(short ? Math.min(w * .17,h * .35) : row ? Math.min((w - (count + 1)*6)/count, h*(short ? .34 : .31), 340)
+      : Math.min(w*.222,h*.308,352));
+    const cameraH = Math.round(stacked ? Math.min(cameraW*.98,h*.112)
+      : Math.min(cameraW*.64,h*(short ? .21 : .194)));
+    const head = row && !live ? 52 : 6;
+    const cap = stacked && cameraW < 89 ? 34 : stacked || short ? 25 : Math.min(36, Math.max(28,cameraW*.14));
+    const backW = Math.min(cameraW*.235, h*(stacked ? .026 : short ? .043 : .044),46);
+    const bottom = head + cameraH + cap + backW*1.55;
+    const area = field.clientHeight;
+    const low = short ? 34 : stacked ? 43 : phase === 'auction' ? 41 : 54;
+    const flyout = Boolean(seats.querySelector('.pc-slip'));
+    const captionSpace = (phase === 'auction' ? 25 : flyout && row ? (stacked ? 40 : 48) : 0);
+    const centerTop = short ? (live ? 3 : 55) : bottom + captionSpace + 3;
+    const vars = {cam:cameraW, film:cameraH, name:Math.min(21,cameraW*.16), cap, back:backW,
+      'tray-top':centerTop,'tray-bottom':low};
+    for (const [key,value] of Object.entries(vars)) table.style.setProperty('--'+key,value+'px');
+    table.classList.toggle('pc-row',row);
+    table.classList.toggle('pc-narrow',cameraW < 89 && stacked);
+    [...seats.children].forEach((chair,i) => {
+      const edge = i === 0 || i === count-1;
+      const place = Number(chair.dataset.place);
+      const side = place === 1 || place === opponents.length;
+      const left = place <= opponents.length/2;
+      const x = short ? (left ? cameraW/2+4 : w-cameraW/2-4)
+        : row ? (i+.5)*w/count : edge ? (i === 0 ? .125 : .875)*w : (.5+(i-(count-1)/2)*.25)*w;
+      chair.style.left = x+'px';
+      chair.style.top = (short ? (side ? h*.5 : 3) : row || !edge ? head : Math.max(118,h*.19))+'px';
+      const slip = chair.querySelector('.pc-slip');
+      if (slip) {
+        const width = slip.offsetWidth;
+        const origin = short || row || edge ? x : i < count/2 ? x-(cameraW+width)/2-7 : x+(cameraW+width)/2+7;
+        slip.style.left = Math.max(4,Math.min(w-width-4,origin-width/2)) - x + cameraW/2+'px';
+        slip.style.top = (short || row ? bottom-head : edge ? -slip.offsetHeight-5 : 49)+'px';
+      }
+    });
+    const top = short ? centerTop : bottom + (row && flyout ? captionSpace : 0) + 5;
+    const available = Math.max(50,area-top-low);
+    const trickW = Math.min(w*(stacked ? .167 : row ? .12 : .094),available*(stacked ? .59 : .53),148);
+    table.style.setProperty('--trick-w',trickW+'px');
+    table.style.setProperty('--trick-top',top + trickW*.74+'px');
+    table.style.setProperty('--trick-low',top + available - trickW*.74+'px');
+    table.style.setProperty('--trick-mid',top + available*.53+'px');
+    hand.style.height = height-overlap+'px';
+    const handWidth = short ? w - 2*cameraW - 16 : w;
+    hand.querySelectorAll('.pc-held').forEach((btn,i) => {
+      const top = i < first, total = top ? first : ordered.length-first;
+      const step = Math.min(size*1.16,(handWidth - 20 - size)/Math.max(total-1,1));
+      const offset = i - (top ? 0 : first);
+      const index = ctx.prefs?.handedness === 'left' ? total - 1 - offset : offset;
+      btn.style.left = (w-size)/2 + (index - (total-1)/2)*step + 'px';
+      btn.style.bottom = top ? size*1.4 + rowGap - overlap+'px' : '0';
+    });
+  });
+  observer.observe(table);
+  if (extra) observer.observe(extra);
+  return () => { observer.disconnect(); score.remove(); };
+}

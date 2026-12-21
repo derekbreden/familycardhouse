@@ -66,12 +66,6 @@ async function start() {
       setTableMenuContent: (_, nodes) => actions.replaceChildren(...[nodes].flat().filter(Boolean)),
       closeTableMenu: () => menu.close(),
     });
-    if (kind === 'pitch') {
-      // Keep the hand and the Play control steady when the first trick ends.
-      const bar = root.querySelector('.fch-context-bar');
-      $('hand-controls').replaceChildren(...root.querySelectorAll('.fch-context-bar > button'));
-      if (bar && !bar.childElementCount) bar.remove();
-    }
   }
   function schedule() {
     clearTimeout(clock);
