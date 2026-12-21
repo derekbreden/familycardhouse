@@ -127,7 +127,7 @@ export function face({ face }) {
     : `<text x="29" y="55" font-size="61" ${rank === "ten" ? 'textLength="49" lengthAdjust="spacingAndGlyphs"' : ""}>${label}</text>${spot(suit, 29, 84, 42)}`;
   const cls = suit || (isHigh ? "joker joker-hi" : "joker joker-lo");
   return `<svg class="paper ${cls}" viewBox="0 0 180 252" aria-hidden="true">
-   ${center(face)}
+   <g class="pc-art">${center(face)}</g>
    <g fill="currentColor" text-anchor="middle" font-family="Helvetica Neue,Arial,sans-serif" font-weight="700">
     <g transform="translate(0 2)">${index}</g>
     <g transform="rotate(180 90 126) scale(.51)">${index}</g>

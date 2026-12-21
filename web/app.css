@@ -2617,6 +2617,7 @@ body.in-game:has(.pitch-surface) #table-feedback:empty { display: none; }
 .pc-short .pc-scores { min-height: 38px; }
 [data-contrast="true"] .pc-paper .diamonds { color: var(--blue-suit); }
 [data-contrast="true"] .pc-paper .clubs { color: var(--green-suit); }
+body:not(.in-game) .topbar .pc-scores, .app-shell:not(:has(.pc-live)) .topbar .pc-scores { display: none; }
 .app-shell .topbar-left .pc-scores { position: static; padding: 5px 10px; font-size: 16px; border-radius: 5px; }
 body.in-game:has(.pc-rails) .topbar:has(#hand-controls) { left: 22%; }
 .pc-rails .pc-scores { right: 22%; }
@@ -2645,6 +2646,7 @@ body.in-game:has(.pc-rails) .topbar:has(#hand-controls) { left: 22%; }
 
 .pc-seats .pc-name { display: block; }
 .pc-held .paper > g:last-child > g:first-child { transform-origin: 29px 15px; scale: var(--card-scale); }
+[data-handedness=left] .pc-held .pc-art { translate: -28px 0; }
 [data-handedness=left] .pc-held .paper > g:last-child > g:first-child { translate: 122px 0; }
 [data-handedness=left] .pc-held .paper > g:last-child > g:last-child { translate: -150px 0; }
 [data-handedness=left] .pc-held .pc-off { left: auto; right: 3%; }

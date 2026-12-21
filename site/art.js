@@ -39,7 +39,7 @@ var F={clubs:"\u2663",diamonds:"\u2666",hearts:"\u2665",spades:"\u2660"},Je={clu
  </g>`;return`<g transform="translate(55 20)"><rect x=".5" y=".5" width="96" height="210" fill="none" stroke="${T}"/>${s}<g transform="rotate(180 48.5 105)">${s}</g>${B(t,83,11,15)}</g>`}function tt({rank:e,suit:t,joker:r}){if(r)return Xe(r==="high");if(["king","queen","jack"].includes(e))return et(e,t);if(e==="ace")return B(t,90,126,68);let n=Number(I[e]),a=(n>=9?[43,98,154,209]:n>=6?[43,126,209]:[48,204]).flatMap(o=>n<4?[[98,o]]:[[79,o],[131,o]]);return[3,5,9].includes(n)&&a.push([n===3?98:105,126]),[7,8,10].includes(n)&&a.push([105,n===10?70.5:84]),[8,10].includes(n)&&a.push([105,n===10?181.5:168]),a.map(([o,c])=>B(t,o,c,30,c>126)).join("")}function ue({face:e}){let{rank:t,suit:r,joker:n}=e,s=I[t],a=n==="high",o=n?`<g transform="translate(6 11) scale(1.92)">${a?Ie:Ge}</g>
     <g transform="translate(10 61) scale(1.58)">${a?Ue:Ye}</g>
     <text transform="translate(20 151) rotate(-90)" font-size="17.5" letter-spacing="1.5">JOKER</text>`:`<text x="29" y="55" font-size="61" ${t==="ten"?'textLength="49" lengthAdjust="spacingAndGlyphs"':""}>${s}</text>${B(r,29,84,42)}`;return`<svg class="paper ${r||(a?"joker joker-hi":"joker joker-lo")}" viewBox="0 0 180 252" aria-hidden="true">
-   ${tt(e)}
+   <g class="pc-art">${tt(e)}</g>
    <g fill="currentColor" text-anchor="middle" font-family="Helvetica Neue,Arial,sans-serif" font-weight="700">
     <g transform="translate(0 2)">${o}</g>
     <g transform="rotate(180 90 126) scale(.51)">${o}</g>

@@ -542,6 +542,12 @@ enum PitchScorePadBuilder {
                 cells: cells
             )
         }
+        if padRows.isEmpty {
+            let zeros = Dictionary(uniqueKeysWithValues: built.columns.map {
+                ($0.id, PaperScoreCellValue(cumulative: 0, delta: nil, isCrossedOff: false, isWinnerScore: false))
+            })
+            return (built.columns, [PaperScoreRow(id: "opening", cells: zeros)])
+        }
         return (built.columns, padRows)
     }
 

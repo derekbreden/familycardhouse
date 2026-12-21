@@ -126,7 +126,7 @@ struct TableRoomView: View {
                 HStack(spacing: 6) {
                     Image(systemName: "line.3.horizontal")
                         .font(.system(size: profile.isCompact ? 13 : 14, weight: .semibold))
-                    if profile.isWide {
+                    if profile.isWide || currentGameKind == .pitch {
                         Text("Menu")
                             .font(.subheadline.weight(.semibold))
                     }
@@ -156,10 +156,18 @@ struct TableRoomView: View {
 
             Spacer(minLength: 8)
 
-            // Top-Right: Conventional Meeting-Standard Video & Voice Dock
-            // Quiet recessed camera-off slot in Solo so the table's video identity stays visible;
-            // familiar Mic / Cam toggles with unmistakable on/off states on live family tables.
-            if isSolo {
+            if currentGameKind == .pitch {
+                Button { showScores = true } label: {
+                    Text("Scores")
+                        .font(.system(size: 17, weight: .semibold, design: .serif).italic())
+                        .foregroundStyle(ScorePadPalette.inkHeader)
+                        .padding(.horizontal, 13).frame(minHeight: 44)
+                        .background(ScorePadPalette.paperTop, in: RoundedRectangle(cornerRadius: 5))
+                        .rotationEffect(.degrees(3))
+                }
+                .buttonStyle(.plain)
+            }
+            if isSolo && currentGameKind != .pitch {
                 Label("Video off in solo", systemImage: "video.slash.fill")
                     .font(.caption.weight(.medium))
                     .foregroundStyle(HousePalette.textSecondary)

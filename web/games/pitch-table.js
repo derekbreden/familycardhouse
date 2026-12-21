@@ -213,7 +213,7 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     self.replaceChildren(self.querySelector('.fch-seat-video-frame'));
     self.querySelector('.fch-seat-monogram')?.remove();
     local.append(self,element('div','pc-caption','You'));
-    seats.prepend(local);
+    seats.insertBefore(local,seats.children[Math.ceil(opponents.length/2)] || null);
     table.classList.add('pc-live');
   }
   center.className = 'pc-center';
@@ -258,13 +258,14 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     const row = !short && (stacked || live);
     table.classList.toggle('pc-rails',short);
     const count = seats.childElementCount;
-    const cameraW = Math.floor(short ? Math.min(w * .17,h * .35) : row ? Math.min((w - (count + 1)*6)/count, h*(short ? .34 : .31), 340)
+    const cameraW = Math.floor(short ? Math.min(w * .17,h * .35) : row ? Math.min((w - (count + 1)*6)/count, h*.31, 340)
       : Math.min(w*.222,h*.308,352));
-    const cameraH = Math.round(stacked ? Math.min(cameraW*.98,h*.112)
-      : Math.min(cameraW*.64,h*(short ? .21 : .194)));
     const head = row && !live ? 52 : 6;
     const cap = stacked && cameraW < 89 ? 34 : stacked || short ? 25 : Math.min(36, Math.max(28,cameraW*.14));
     const backW = Math.min(cameraW*.235, h*(stacked ? .026 : short ? .043 : .044),46);
+    const railFilm = Math.max(28, h/2 - cap - backW*1.55 - 40);
+    const cameraH = Math.round(stacked ? Math.min(cameraW*(live ? 1.3 : .98),h*.12)
+      : short ? Math.min(cameraW*.64,h*.21,railFilm) : Math.min(cameraW*.64,h*.194));
     const bottom = head + cameraH + cap + backW*1.55;
     const area = field.clientHeight;
     const low = short ? 34 : stacked ? 43 : phase === 'auction' ? 41 : 54;
