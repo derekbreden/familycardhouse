@@ -83,7 +83,7 @@ After building the workspace, run the following with Node 22.16 or newer. On Win
 node tests/visits.mjs target/debug/family-card-house
 ```
 
-Open either of the two private local URLs it prints. At the **guest** link, enter your name. May deals five-handed Pitch once you sit down. At the **host** link, three players have arrived and a fourth will knock. Let Sam in and deal Pitch. The other chairs play their own hands and have no cameras. The two houses are independent, accept connections only on this computer and use temporary saves. Stop with Ctrl+C or let them close after 24 hours.
+Open either of the two private local URLs it prints. At the **guest** link, enter your name. May deals five-handed Pitch once you sit down. At the **host** link, reopen a house with last Sunday’s scores. Three players are already there. Let Sam in when the knock appears and deal Pitch. The practice shuffles are repeatable so even a visitor who passes gets to play cards. The other chairs play their own hands and have no cameras. The two houses are independent, accept connections only on this computer and use temporary saves. Stop with Ctrl+C or let them close after 24 hours.
 
 ### Website
 

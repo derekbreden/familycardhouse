@@ -37,12 +37,11 @@ process.once('SIGINT', stop);
 process.once('SIGTERM', stop);
 setTimeout(stop, 24 * 60 * 60 * 1000).unref();
 
-async function house(role) {
-  const invited = role === 'guest';
+async function openHouse(role) {
   const host = spawn(resolve(process.argv[2]), [
     'serve', '--house', join(directory, role + '.fchhouse'), '--offline-services',
     '--bind', '127.0.0.1', '--port', '0', '--house-name', 'Sunday House',
-    '--host-name', invited ? 'May' : 'Lou',
+    '--host-name', role === 'guest' ? 'May' : 'Grandpa',
   ], { cwd: directory, stdio: ['ignore', 'pipe', 'inherit'] });
   hosts.push(host);
   let root;
@@ -50,7 +49,12 @@ async function house(role) {
     if (line.startsWith('Local: ')) { root = line.slice(7); break; }
   }
   if (!root) throw Error('The local house could not start.');
+  return { root, host };
+}
 
+async function house(role) {
+  const invited = role === 'guest';
+  let { root, host } = await openHouse(role);
   async function request(path, token, data) {
     const response = await fetch(root + 'api/' + path, {
       method: data ? 'POST' : 'GET',
@@ -62,7 +66,11 @@ async function house(role) {
   }
   const { seat_token: admin, seat_id: owner } = await request('bootstrap');
   const info = () => request('house', admin);
-  const code = (await info()).invite_url.split('/join/').at(-1);
+  const initial = await info();
+  const code = initial.invite_url.split('/join/').at(-1);
+  // Repeatable practice shuffles give either visitor cards to play even
+  // after passing. The guest and the returning host sit in different seats.
+  const rules = { ...initial.saved_rules.pitch, seed: invited ? 14 : 13 };
   let started = false;
   let knocking = false;
   let participants = [];
@@ -89,7 +97,7 @@ async function house(role) {
       const snapshot = await info();
       if (snapshot.online_seat_ids.length !== 5) { started = false; return; }
       if (!snapshot.active_game) {
-        await request('game/start', admin, { game: 'pitch', seat_ids: snapshot.seats.map(s => s.id) });
+        await request('game/start', admin, { game: 'pitch', rules, seat_ids: snapshot.seats.map(s => s.id) });
       }
     } else if (!invited && !knocking && participants.includes(owner) && participants.length === 4) {
       knocking = true;
@@ -127,10 +135,33 @@ async function house(role) {
     await once(socket, 'open');
   }
 
-  if (invited) await sit(admin);
+  // Give the returning host real scores to look back at. No fixtures or
+  // edits to the save file. Each player sees only their own hand.
+  async function lastSunday(players) {
+    let { view } = await request('game/start', admin, { game: 'pitch', rules });
+    for (let turn = 0; !view.finished && turn < 2000; turn++) {
+      const token = players.get(view.active_seats[0]) ?? admin;
+      const { active_game } = await request('house', token);
+      const action = view.phase === 'hand_summary' ? { action: 'next_hand' } : choose(active_game);
+      if (!action) throw Error('No Pitch move during ' + view.phase);
+      ({ view } = await request('game/action', token, { action, expected_version: view.version }));
+    }
+    if (!view.finished) throw Error('First match did not finish.');
+    const exited = once(host, 'exit');
+    host.kill();
+    await exited;
+    ({ root, host } = await openHouse(role));
+    if (!(await info()).active_game?.finished) throw Error('Could not reopen the completed match.');
+  }
+
+  const players = new Map([[owner, admin]]);
   for (const guest_name of ['Jo', 'Frank', invited ? 'Lou' : 'May']) {
     const { seat } = await request('join', null, { code, guest_name });
-    await sit(seat.session_token);
+    players.set(seat.id, seat.session_token);
+  }
+  if (!invited) await lastSunday(players);
+  for (const [id, token] of players) {
+    if (invited || id !== owner) await sit(token);
   }
   return invited ? root + 'join/' + code : root;
 }
