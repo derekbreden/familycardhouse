@@ -1,5 +1,6 @@
 import '../app.css';
 import './solo.css';
+import '../games/deck.css';
 import { engine, games } from './engine.mjs';
 import { soloTable } from './session.mjs';
 import { loadSetup, saveSetup, tableSetup } from './setup.mjs';

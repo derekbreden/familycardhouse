@@ -2,6 +2,7 @@ import { resolveGameRules, summarizeRules, openRules, gamePiece } from './rules-
 import { applyPrefs, loadPrefs, savePrefs, openDeck, confirmChoice, element } from './settings.js';
 import { linkQR } from './qr.js';
 import { VideoHangout } from './video.js';
+import { roadBack } from './games/pitch-deck.js';
 import { renderSeatPod } from './games/common.js';
 import { renderPitch } from './games/pitch.js';
 import { renderTiles } from './games/tiles.js';
@@ -14,7 +15,8 @@ const renderers = {
   pitch: renderPitch, tiles: renderTiles, nerts: renderNerts,
   rolling_green: renderRollingGreen, cribbage: renderCribbage, bridge: renderBridge,
 };
-const tokenKey = 'fch_seat_token_v1';
+const housePath = location.pathname.match(/^\/v1\/managed\/[A-Za-z0-9_-]{16,64}(?=\/|$)/)?.[0] || '';
+const tokenKey = 'fch_seat_token_v1' + housePath;
 const el = id => document.getElementById(id);
 const show = (id, visible) => el(id).classList.toggle('hidden', !visible);
 const invoke = window.__TAURI__?.core?.invoke;
@@ -33,7 +35,7 @@ const myself = () => state.house.seats.find(s => s.id === state.house.your_seat_
 async function request(path, method = 'GET', body, headers = {}) {
   if (state.token) headers.Authorization = 'Bearer ' + state.token;
   if (body != null) headers['Content-Type'] = 'application/json';
-  const response = await fetch(path, {
+  const response = await fetch(housePath + path, {
     method, headers, body: body == null ? undefined : typeof body === 'string' ? body : JSON.stringify(body),
   }).catch(() => null);
   if (!response) throw new Error('Connection lost. Try again in a moment.');
@@ -147,10 +149,10 @@ function rememberSeat(token) {
 async function boot() {
   const hash = new URLSearchParams(location.hash.slice(1));
   const query = new URLSearchParams(location.search);
-  const invite = query.get('invite') ?? hash.get('invite') ?? location.pathname.match(/^\/join\/([^/]*)/)?.[1];
+  const invite = query.get('invite') ?? hash.get('invite') ?? location.pathname.slice(housePath.length).match(/^\/join\/([^/]*)/)?.[1];
   const seat = hash.get('seat') || hash.get('token') || query.get('token');
   let desktop = hash.get('desktop_token');
-  if (desktop || seat || hash.has('admin')) history.replaceState(null, '', '/');
+  if (desktop || seat || hash.has('admin')) history.replaceState(null, '', housePath + '/');
   applyPrefs(state.prefs);
   bindControls();
   if (invoke) {
@@ -195,7 +197,90 @@ async function boot() {
 
 const expired = 'This invitation has expired or been replaced. Ask the host for a fresh link.';
 const moved = 'That seat link has been replaced. Ask the host for a fresh one.';
-const claimKey = 'fch_pending_admission_v1';
+const claimKey = 'fch_pending_admission_v1' + housePath;
+
+const gameTitles = {
+  pitch: 'Pitch', rolling_green: 'Rolling Green Shuffle', nerts: 'Nerts',
+  bridge: 'Bridge', cribbage: 'Cribbage', tiles: 'Tiles',
+};
+
+function invitationSummary(plan) {
+  if (!plan?.game) return '';
+  const { game, expected_players: count, rules, in_progress: started } = plan;
+  const detail = summarizeRules(game, rules, count).split(' · ')[0];
+  const people = count && (started ? count + ' playing' : count + ' expected');
+  const named = plan.title && !plan.title.toLowerCase().includes(gameTitles[game].toLowerCase());
+  return [named && gameTitles[game], people, detail, started && 'In progress'].filter(Boolean).join(' · ');
+}
+
+function drawInvitation(house, plan) {
+  el('door-house-name').textContent = house || 'Family Card House';
+  const known = plan && Object.hasOwn(gameTitles, plan.game);
+  el('door-game').textContent = known ? plan.title || gameTitles[plan.game] : '';
+  el('door-rules').textContent = known ? invitationSummary(plan) : '';
+  el('door-art').replaceChildren();
+  if (known) el('door-art').append(gamePiece(plan.game, plan.rules));
+}
+
+function invitationForm() {
+  const house = state.house;
+  const plan = house.invitation_plan;
+  el('invite-game').replaceChildren(new Option('Just the house', ''),
+    ...house.catalog.map(g => new Option(g.name, g.kind)));
+  el('invite-game').value = plan?.game || '';
+  el('invite-title').value = plan?.title || '';
+  expectedPlayers(plan?.expected_players);
+  describeInvitation();
+}
+
+function expectedPlayers(count) {
+  const kind = el('invite-game').value;
+  const g = state.house.catalog.find(g => g.kind === kind);
+  show('invite-details', Boolean(g));
+  const field = el('invite-count');
+  field.replaceChildren();
+  if (!g) return;
+  field.append(new Option('Leave open', ''));
+  for (let n = g.min_players; n <= g.max_players; ++n) field.append(new Option(String(n), String(n)));
+  field.value = count ? String(count) : '';
+  el('invite-title').placeholder = g.name;
+}
+
+function invitationDraft() {
+  const game = el('invite-game').value || null;
+  return {
+    game, title: game && el('invite-title').value.trim() || null,
+    expected_players: game && Number(el('invite-count').value) || null,
+  };
+}
+
+function describeInvitation() {
+  const draft = invitationDraft();
+  const plan = state.house.invitation_plan;
+  const changed = Object.entries(draft).some(([key, value]) => value !== (plan?.[key] ?? null));
+  const live = state.activeView && !state.activeView.finished;
+  const rules = state.house.saved_rules?.[draft.game];
+  const summary = invitationSummary({ ...draft, rules });
+  el('invite-summary').textContent = live
+    ? 'Guests see the game in progress. For the next visit, ' + (summary || 'show just the house') + '.'
+    : summary;
+  show('invite-save', changed);
+  el('host-copy-invite').disabled = el('host-share-invite').disabled = changed || !state.house.invite_url;
+  el('host-qr').hidden = changed;
+  el('host-invite-url').hidden = changed;
+  el('host-link-status').textContent = '';
+}
+
+async function saveInvitation() {
+  const draft = invitationDraft();
+  const updated = await json('/api/admin/invitation', 'PUT', draft);
+  Object.assign(state.house, updated);
+  if (draft.game && (!state.activeView || state.activeView.finished)) state.selectedGame = draft.game;
+  invitationForm();
+  renderSeats();
+  el('host-link-status').textContent = 'Invitation updated. The same link still works.';
+}
+
 
 function notice(message, retry) {
   show('join-form', false);
@@ -205,6 +290,8 @@ function notice(message, retry) {
 }
 
 async function waitForHost(claim) {
+  drawInvitation(claim.house, claim.invitation);
+  el('door-art').innerHTML = roadBack;
   const search = new URLSearchParams({ id: claim.id, claim: claim.token });
   notice('Waiting for the host to let you in…');
   for (;;) {
@@ -235,7 +322,7 @@ async function showDoorway(code, note = '', privateSeat = null) {
   document.body.classList.remove('in-game');
   show('app-shell', false);
   show('doorway', true);
-  el('door-house-name').textContent = 'Join a family table';
+  drawInvitation();
   notice(note || 'Opening your invitation…');
   if (!code && !privateSeat) return notice(note || 'This link is incomplete. Open the full invitation from the host.');
 
@@ -243,11 +330,9 @@ async function showDoorway(code, note = '', privateSeat = null) {
   let claim;
   try { claim = JSON.parse(sessionStorage.getItem(claimKey)); } catch {}
   if (!privateSeat && claim?.code === code) {
-    el('door-house-name').textContent = claim.house;
     const token = await waitForHost(claim);
     if (!token) return;
-    rememberSeat(token);
-    state.prefs = savePrefs({ ...state.prefs, ...claim.prefs });
+    return takeSeat(code, token, claim.prefs, claim.audio, claim.camera);
   }
 
   try {
@@ -275,8 +360,10 @@ async function showDoorway(code, note = '', privateSeat = null) {
 
 async function openInvitation(code) {
   const info = await json('/api/invite-info?code=' + encodeURIComponent(code));
-  el('door-house-name').textContent = info.house_name;
-  if (!info.usable) return notice(expired);
+  if (!info.usable) {
+    drawInvitation();
+    return notice(expired);
+  }
   prepareEntry(code, info);
 }
 
@@ -286,7 +373,7 @@ function prepareEntry(code, info, seat = null, isPrivate = false) {
   const cam = el('door-auto-video');
   const button = el('btn-sit');
   const external = state.prefs.video_layout === 'external_call';
-  el('door-house-name').textContent = info.house_name;
+  drawInvitation(info.house_name, info.invitation);
   el('door-status').textContent = '';
   show('join-form', true);
   show('door-name', !seat);
@@ -326,37 +413,44 @@ function prepareEntry(code, info, seat = null, isPrivate = false) {
         }
         token = result.seat?.session_token;
         if (result.outcome === 'pending') {
-          const claim = { code, house: info.house_name, id: result.admission_id, token: result.claim_token, prefs };
+          const claim = {
+            code, house: info.house_name, invitation: info.invitation,
+            id: result.admission_id, token: result.claim_token, prefs, audio, camera,
+          };
           try { sessionStorage.setItem(claimKey, JSON.stringify(claim)); } catch {}
           token = await waitForHost(claim);
           if (!token) return;
         }
       }
       if (!token) throw new Error('Try sitting down again.');
-      state.prefs = savePrefs({ ...state.prefs, ...prefs });
-      rememberSeat(token);
-      notice('Pulling up your chair…');
-      try {
-        await enterHouse();
-      } catch (error) {
-        if (error.status === 401 || error.status === 403) {
-          rememberSeat(null);
-          return notice(moved);
-        }
-        return notice('Can’t reach the table. Your seat is saved.', () => showDoorway(code, '', token));
-      }
-      history.replaceState(null, '', '/');
-      if (audio || camera || !external) {
-        try { await joinCall(audio, camera); }
-        catch { el(inGame() ? 'table-feedback' : 'deal-status').textContent = 'Couldn’t connect the call. You can still play.'; }
-      }
+      return takeSeat(code, token, prefs, audio, camera);
     });
   };
 }
 
+async function takeSeat(code, token, prefs, audio = false, camera = false) {
+  state.prefs = savePrefs({ ...state.prefs, ...prefs });
+  rememberSeat(token);
+  notice('Pulling up your chair…');
+  try {
+    await enterHouse();
+  } catch (error) {
+    if (error.status === 401 || error.status === 403) {
+      rememberSeat(null);
+      return notice(moved);
+    }
+    return notice('Can’t reach the table. Your seat is saved.', () => showDoorway(code, '', token));
+  }
+  history.replaceState(null, '', housePath + '/');
+  if (audio || camera || state.prefs.video_layout !== 'external_call') {
+    try { await joinCall(audio, camera); }
+    catch { el(inGame() ? 'table-feedback' : 'deal-status').textContent = 'Couldn’t connect the call. You can still play.'; }
+  }
+}
+
 async function enterHouse() {
   const house = await json('/api/house');
-  state.selectedGame = house.default_game || 'pitch';
+  state.selectedGame = house.invitation?.game || house.default_game || 'pitch';
   state.viewingLobby = Boolean(house.active_game?.finished);
   state.activeView = null;
   state.joining.clear();
@@ -370,7 +464,7 @@ function connectWs() {
   clearTimeout(state.reconnectTimer);
   state.ws?.close();
   const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const ws = new WebSocket(protocol + '//' + location.host + '/ws?token=' + encodeURIComponent(state.token));
+  const ws = new WebSocket(protocol + '//' + location.host + housePath + '/ws?token=' + encodeURIComponent(state.token));
   state.ws = ws;
   ws.onopen = () => {
     if (state.ws !== ws) return;
@@ -437,7 +531,11 @@ function connectWs() {
 }
 
 function renderHouse(house) {
-  const changedCatalog = state.house?.catalog !== house.catalog;
+  const changedCatalog = state.house?.catalog !== house.catalog ||
+    state.house?.saved_rules?.pitch?.points_mode !== house.saved_rules?.pitch?.points_mode;
+  if (house.invitation?.game && house.invitation.game !== state.house?.invitation?.game) {
+    state.selectedGame = house.invitation.game;
+  }
   state.house = house;
   el('house-title').textContent = house.house_name;
   show('btn-invite', house.is_admin);
@@ -475,14 +573,16 @@ function renderSeats() {
   for (const id of state.joining.keys()) {
     if (seats.some(s => s.id === id) || !h.seats.some(s => s.id === id)) state.joining.delete(id);
   }
-  // Keep the usual empty places until someone else sits down.
-  const previous = h.active_game?.kind === game.kind ? h.active_game.state?.seats || [] : [];
+  // Only an unfinished hand reserves a particular person's place.
+  const previous = h.active_game?.kind === game.kind && !h.active_game.finished ? h.active_game.state?.seats || [] : [];
   const away = h.seats.filter(s => previous.includes(s.id) && !seats.includes(s))
     .slice(0, Math.max(0, previous.length - playing.length));
   const places = h.seats.filter(s => seats.includes(s) || away.includes(s));
   const me = Math.max(0, places.findIndex(s => s.id === h.your_seat_id));
   const clockwise = [...places.slice(me), ...places.slice(0, me)];
-  const count = Math.max(game.min_players, clockwise.length);
+  const expected = h.invitation?.game === game.kind && !h.invitation.in_progress
+    ? h.invitation.expected_players : null;
+  const count = Math.max(clockwise.length, clockwise.length > 1 ? 0 : expected || game.min_players);
   list.dataset.count = count;
   const existing = new Map([...list.children].map(node => [node.dataset.place, node]));
   for (let i = 0; i < count; ++i) {
@@ -509,7 +609,8 @@ function renderSeats() {
     if (list.children[i] !== item) list.insertBefore(item, list.children[i] || null);
   }
   for (const item of existing.values()) item.remove();
-  el('lobby-seats-line').textContent = seats.length + ' at the table';
+  el('lobby-seats-line').textContent = seats.length + ' at the table' +
+    (expected > playing.length ? ' · ' + expected + ' expected' : '');
   if (!inGame()) video.mountStreamsIntoSeats(list);
   refreshDealBar();
 }
@@ -520,7 +621,7 @@ function renderGameCatalog() {
   for (const g of state.house.catalog) {
     const btn = element('button', 'game-card');
     btn.dataset.game = g.kind;
-    btn.append(gamePiece(g.kind), element('strong', '', g.name), element('span', 'muted', playerRange(g)));
+    btn.append(gamePiece(g.kind, state.house.saved_rules?.[g.kind]), element('strong', '', g.name), element('span', 'muted', playerRange(g)));
     btn.onclick = () => {
       state.selectedGame = g.kind;
       renderSeats();
@@ -542,17 +643,25 @@ function refreshDealBar() {
     const picked = button.dataset.game === g.kind;
     button.setAttribute('aria-pressed', String(picked));
   }
-  if (el('rules-game-title').textContent !== g.name) {
-    el('rules-game-title').textContent = g.name;
-    el('lobby-pieces').replaceChildren(gamePiece(g.kind));
-  }
+  const plan = state.house.invitation_plan;
+  const title = plan?.game === g.kind && plan.title;
+  el('rules-game-title').textContent = title || g.name;
   const count = playingSeats().length;
+  const rules = state.house.saved_rules?.[g.kind];
+  const art = el('lobby-pieces');
+  const artKey = g.kind + ':' + (rules?.points_mode || '');
+  if (art.dataset.piece !== artKey) {
+    art.dataset.piece = artKey;
+    art.replaceChildren(gamePiece(g.kind, rules));
+  }
   if (!inGame() && state.lobbyRules?.open) state.lobbyRules.updateSeatCount?.(count);
-  el('rules-summary').textContent = summarizeRules(g.kind, state.house.saved_rules?.[g.kind], count);
+  const detail = summarizeRules(g.kind, rules, count).split(' · ')[0];
+  el('rules-summary').textContent = title && !title.toLowerCase().includes(g.name.toLowerCase())
+    ? g.name + ' · ' + detail : detail;
   const need = g.min_players - count;
   const host = state.house.is_admin;
   const verb = ['tiles', 'rolling_green'].includes(g.kind) ? 'Start' : 'Deal';
-  const arrangement = { 4: 'Fixed partners', 5: 'Call a partner', 6: 'Teams of three' };
+  const arrangement = { 4: 'Fixed partners', 5: 'Call a partner', 6: rules?.six_player_teams === '2v2v2' ? 'Three teams of two' : 'Two teams of three' };
   el('rules-partners').textContent = g.kind === 'pitch' ? arrangement[count] || playerRange(g) : '';
   show('btn-start-game', host && need <= 0);
   el('btn-start-game').textContent = verb + ' for ' + count;
@@ -560,6 +669,10 @@ function refreshDealBar() {
   let status = host ? '' : 'Waiting for the host to ' + verb.toLowerCase() + '.';
   if (need > 0) status = need + ' more to ' + verb.toLowerCase() + '.';
   if (state.joining.size) status = joiningNotice();
+  if (state.activeView && !state.activeView.finished && !host) {
+    status = state.activeView.state.seats?.includes(state.house.your_seat_id)
+      ? 'Your hand is still at the table.' : 'You can join the next deal.';
+  }
   if (el('deal-status').textContent !== status) el('deal-status').textContent = status;
 }
 
@@ -580,6 +693,7 @@ function editRules() {
     onSave: async rules => {
       await request('/api/admin/rules/' + kind, 'PUT', rules);
       state.house.saved_rules[kind] = rules;
+      renderGameCatalog();
       refreshDealBar();
     },
   });
@@ -603,7 +717,7 @@ async function deal() {
       if (current.length !== seats.length || current.some((s, i) => s.id !== seats[i])) return refreshDealBar();
     }
     if (seats.length < selected().min_players) return refreshDealBar();
-    const rules = resolveGameRules(kind, state.house.saved_rules?.[kind]);
+    const rules = resolveGameRules(kind, state.house.saved_rules?.[kind], seats.length);
     const data = await json('/api/game/start', 'POST', { game: kind, rules, seat_ids: seats });
     state.joining.clear();
     state.viewingLobby = false;
@@ -611,12 +725,32 @@ async function deal() {
   } finally { state.dealing = false; }
 }
 
+async function playAgain() {
+  const view = state.activeView;
+  if (!view?.finished || !state.house.is_admin || state.dealing) return;
+  state.selectedGame = view.kind;
+  const here = playingSeats();
+  const previous = view.state.seats;
+  if (here.length < selected().min_players || state.joining.size ||
+      (previous && (previous.length !== here.length || here.some(s => !previous.includes(s.id))))) {
+    state.viewingLobby = true;
+    syncModeChrome();
+    renderSeats();
+    return;
+  }
+  try { await deal(); }
+  catch (error) { el('table-feedback').textContent = error.message; }
+}
+
 function renderGameView(view) {
   const previous = state.activeView;
   if (previous?.finished && !view.finished) state.viewingLobby = false;
   const newGame = !previous || previous.kind !== view.kind || previous.seat !== view.seat || previous.version > view.version;
   if (newGame || previous.version !== view.version) el('table-feedback').textContent = '';
-  if (newGame) state.selectedGame = view.kind;
+  if (newGame && !(view.finished && state.viewingLobby)) state.selectedGame = view.kind;
+  if (newGame && !view.finished && view.state.seats && !view.state.seats.includes(state.house.your_seat_id)) {
+    state.viewingLobby = true;
+  }
   state.activeView = state.house.active_game = view;
   syncModeChrome();
   if (!inGame()) return renderSeats();
@@ -642,6 +776,7 @@ function renderGameView(view) {
     newGame, seats: state.house.seats, onlineSeatIds: state.house.online_seat_ids,
     mySeatId: view.seat || state.house.your_seat_id, isAdmin: state.house.is_admin,
     video, sendAction, prefs: state.prefs,
+    playAgain: state.house.is_admin && view.finished ? playAgain : undefined,
     rerender: () => { if (state.activeView === view) renderGameView(view); },
     setScoreSheet: fn => {
       show('menu-score', true);
@@ -689,6 +824,7 @@ async function refreshAdmin() {
 
 function openHouse() {
   el('host-link-status').textContent = el('host-status').textContent = el('backup-status').textContent = '';
+  invitationForm();
   houseDialog.showModal();
   houseDialog.querySelector('.sheet-body').scrollTop = 0;
   refreshAdmin();
@@ -766,7 +902,7 @@ function seatRow(seat, self, online) {
         message: 'The old device will disconnect. Share the new link only with ' + name + '. It opens the same hand.',
       })) return;
       const link = new URL(state.house.invite_url || location.href);
-      if (!link.searchParams.has('invite')) link.pathname = '/';
+      if (!link.searchParams.has('invite')) link.pathname = housePath + '/';
       link.search = '';
       const result = await submit();
       link.hash = new URLSearchParams({ seat: result.seat.session_token });
@@ -806,6 +942,10 @@ function admissionRow(person, inline) {
     if (result.seat_id) state.joining.set(result.seat_id, person.guest_name);
   }, false, status);
   const decline = adminButton('Decline', 'deny/' + person.id, null, true, status);
+  if (inline) {
+    admit.textContent = 'Let ' + person.guest_name + ' in';
+    admit.className = 'btn primary';
+  }
   item.append(element('strong', '', person.guest_name + (inline ? ' is at the door' : '')), decline, admit);
   return item;
 }
@@ -819,7 +959,11 @@ function renderStewardship() {
     return;
   }
   setLink('host', h.invite_url || '');
-  el('host-copy-invite').disabled = !h.invite_url;
+  if (!houseDialog.open) el('host-copy-invite').disabled = !h.invite_url;
+  show('host-share-invite', Boolean(navigator.share && h.invite_url && !invoke));
+  if (houseDialog.open && !el('host-invite-url').hidden) {
+    el('host-copy-invite').disabled = el('host-share-invite').disabled = !h.invite_url;
+  }
   el('host-invite-url').placeholder = 'Replace expired links below';
   const toggle = el('host-require-admit');
   if (!toggle.disabled) toggle.checked = Boolean(h.require_host_admission);
@@ -907,7 +1051,18 @@ async function checkForUpdates() {
 
 function bindHouse() {
   el('btn-host-drawer').onclick = el('btn-invite').onclick = el('menu-open-host').onclick = openHouse;
+  el('invite-game').onchange = () => {
+    el('invite-title').value = '';
+    expectedPlayers();
+    describeInvitation();
+  };
+  el('invite-title').oninput = el('invite-count').onchange = describeInvitation;
+  el('invite-save').onclick = e => attempt(e.currentTarget, 'invite-summary', saveInvitation);
   el('host-copy-invite').onclick = () => copyLink('host');
+  el('host-share-invite').onclick = e => attempt(e.currentTarget, 'host-link-status', async () => {
+    try { await navigator.share({ title: 'Family Card House', url: state.house.invite_url }); }
+    catch (error) { if (error.name !== 'AbortError') await copyLink('host'); }
+  });
   el('device-copy').onclick = () => copyLink('device');
   el('device-dialog').onclose = () => {
     el('device-status').textContent = '';
