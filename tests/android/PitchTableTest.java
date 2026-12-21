@@ -42,13 +42,18 @@ public class PitchTableTest {
                 tap("#open-join");
                 waitFor("document.body.dataset.view === 'join' && $('#invite').getBoundingClientRect().width > 0");
                 capture("01-join");
+                back("document.body.dataset.view === 'home'");
+                tap("#open-join");
+                waitFor("document.body.dataset.view === 'join'");
                 // The emulator has no camera. Load the decoder from the actual Scan action.
                 js("Object.defineProperty(navigator.mediaDevices, 'getUserMedia', "
                     + "{configurable:true, value:async () => {throw new DOMException('No camera','NotFoundError')}})");
                 tap("#scan-invite");
                 waitFor("typeof window.jsQR === 'function' && !$('#invite-scanner').open && $('#error').textContent");
                 js("delete navigator.mediaDevices.getUserMedia");
-                back("document.body.dataset.view === 'home'");
+                // The camera fallback opens the keyboard, which owns the first Back.
+                tap("#nav-back");
+                waitFor("document.body.dataset.view === 'home'");
                 tap("#open-play");
                 waitFor("document.body.dataset.view === 'solo' && !$('#house-rules').disabled");
                 String initialTheme = js("document.documentElement.dataset.theme");
