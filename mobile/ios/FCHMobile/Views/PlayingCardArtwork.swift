@@ -120,6 +120,7 @@ struct PlayingCardView: View {
     var explicitWidth: CGFloat? = nil
     var explicitCornerRadius: CGFloat? = nil
     var mirrorIndexRight: Bool = false
+    var pitchExchange = false
     var directionalShadowX: CGFloat = 0
     var action: (() -> Void)?
 
@@ -226,7 +227,7 @@ struct PlayingCardView: View {
             RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                 .fill(
                     LinearGradient(
-                        colors: isTrumpParchment
+                        colors: pitchExchange ? [PitchHandTone.stock, PitchHandTone.stock] : isTrumpParchment
                             ? [HousePalette.trumpParchmentTop, HousePalette.trumpParchmentBottom]
                             : [HousePalette.cardIvory, HousePalette.cardIvoryBottom],
                         startPoint: .topLeading,
@@ -247,7 +248,7 @@ struct PlayingCardView: View {
             }
 
             PlayingCardPrint(face: face, prefs: prefs, equalJokers: equalJokers,
-                             mirror: mirrorIndexRight, cascade: displayMode == .cascadeTopStrip)
+                             mirror: mirrorIndexRight, cascade: displayMode == .cascadeTopStrip, reserveEdge: pitchExchange)
             if displayMode == .cascadeTopStrip {
                 cascadeTopStripLayer
             }
@@ -420,6 +421,7 @@ struct HeldCardFan: View {
                     isSelected: selectedIDs.contains(item.card.id),
                     explicitWidth: layout.cardWidth,
                     mirrorIndexRight: isLeftHanded,
+                    pitchExchange: isPitchExchange,
                     directionalShadowX: isLeftHanded ? 4.5 : -4.5,
                     action: tap.map { handler in
                         {
@@ -428,7 +430,7 @@ struct HeldCardFan: View {
                         }
                     }
                 )
-                .modifier(PitchCardLight(tone: tone, radius: max(5, layout.cardWidth * 0.096)))
+                .modifier(PitchHandPaper(tone: tone, width: layout.cardWidth, radius: max(5, layout.cardWidth * 0.096)))
                 .rotationEffect(.degrees(position.degrees), anchor: .bottom)
                 .position(x: position.x, y: position.y + (isDiscard ? 6 : 0))
                 .zIndex(Double(idx))
@@ -534,6 +536,7 @@ struct PlayingCardPrint: View {
     let equalJokers: Bool
     let mirror: Bool
     var cascade = false
+    var reserveEdge = false
 
     var page: Int {
         if let suit = face.suit, let rank = face.rank,
@@ -566,7 +569,7 @@ struct PlayingCardPrint: View {
 
                     let anchor = mirror ? media.width - 29 * unit : 29 * unit
                     cg.saveGState()
-                    cg.translateBy(x: anchor, y: media.height)
+                    cg.translateBy(x: anchor, y: media.height - (reserveEdge ? 8 * unit : 0))
                     cg.scaleBy(x: indexScale, y: indexScale)
                     cg.translateBy(x: -29 * unit, y: -media.height)
                     cg.drawPDFPage(corner)

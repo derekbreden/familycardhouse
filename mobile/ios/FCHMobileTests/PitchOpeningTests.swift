@@ -76,6 +76,15 @@ final class PitchOpeningTests: XCTestCase {
         let seven = try id("7♥")
         XCTAssertEqual(now.setAside, [seven, nine])
         XCTAssertTrue(peer.setAside.isEmpty)
+        let choices = Set(state.legal.playableCardIDs)
+        let available = now.hand.filter {
+            PitchHandTone($0.id, choices: choices, setAside: now.setAside.contains($0.id)) == .choice
+        }
+        XCTAssertEqual(available.count, 6)
+        XCTAssertEqual(Set(available.map(\.id)), choices)
+        XCTAssertEqual(PitchHandTone(ace, choices: []), .resting)
+        XCTAssertEqual(PitchHandTone(ace, choices: [ace]), .choice)
+        XCTAssertEqual(PitchHandTone(nine, choices: [nine], setAside: true), .resting)
         XCTAssertEqual(state.legal.burnsByPlay[ace], [seven, nine])
         XCTAssertFalse(state.legal.playableCardIDs.contains(nine))
         XCTAssertNil(state.legal.burnsByPlay[nine])

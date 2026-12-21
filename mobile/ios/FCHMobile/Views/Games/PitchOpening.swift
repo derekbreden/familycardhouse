@@ -380,7 +380,13 @@ struct PitchPlayStack: View {
         let stroke: Color = won && !under ? .mint : .clear
         let rotation = angle + Angle.degrees(under && !gathered ? -2 : 0)
         return paper(card, width, !local || distance > 0.5)
-            .modifier(PitchCardLight(tone: under ? .unavailable : nil, radius: width * 0.08))
+            .overlay {
+                if under {
+                    RoundedRectangle(cornerRadius: width * 0.08, style: .continuous)
+                        .fill(Color(red: 0.06, green: 0.14, blue: 0.12).opacity(0.37))
+                        .allowsHitTesting(false)
+                }
+            }
             .overlay(RoundedRectangle(cornerRadius: width * 0.08).stroke(stroke, lineWidth: 3))
             .scaleEffect(scale * size / width)
             .rotationEffect(rotation * distance)

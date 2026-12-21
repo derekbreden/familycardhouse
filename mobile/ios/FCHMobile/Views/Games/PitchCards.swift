@@ -19,11 +19,18 @@ struct PitchPaper: View {
         let sheet = RoundedRectangle(cornerRadius: width * 0.08, style: .continuous)
         let left = !onTable && prefs.handedness == .left
         ZStack(alignment: left ? .trailing : .leading) {
-            sheet.fill(LinearGradient(colors: [Color(red: 1, green: 0.996, blue: 0.969),
-                                                Color(red: 0.965, green: 0.93, blue: 0.86)],
-                                      startPoint: .topLeading, endPoint: .bottomTrailing))
-                .shadow(color: .black.opacity(0.24), radius: 4, y: 3)
-            PlayingCardPrint(face: card.toPitchCard(), prefs: prefs, equalJokers: equalJokers, mirror: left)
+            Group {
+                if onTable {
+                    sheet.fill(LinearGradient(colors: [Color(red: 1, green: 0.996, blue: 0.969),
+                                                        Color(red: 0.965, green: 0.93, blue: 0.86)],
+                                              startPoint: .topLeading, endPoint: .bottomTrailing))
+                } else {
+                    sheet.fill(PitchHandTone.stock)
+                }
+            }
+            .shadow(color: .black.opacity(0.24), radius: 4, y: 3)
+            PlayingCardPrint(face: card.toPitchCard(), prefs: prefs, equalJokers: equalJokers,
+                             mirror: left, reserveEdge: !onTable)
         }
         .frame(width: width, height: width * 1.4)
         .accessibilityElement(children: .ignore)
@@ -37,42 +44,48 @@ struct PitchPaper: View {
 }
 
 enum PitchHandTone {
-    case resting, choice, unavailable
+    case resting, choice
+
+    static let stock = Color(red: 1, green: 249 / 255, blue: 233 / 255)
+    static let blue = Color(red: 16 / 255, green: 91 / 255, blue: 198 / 255)
 
     init(_ id: UInt32, choices: Set<UInt32>, setAside: Bool = false) {
-        if setAside { self = .unavailable }
-        else if choices.contains(id) { self = .choice }
-        else { self = choices.isEmpty ? .resting : .unavailable }
-    }
-
-    var shade: Color {
-        switch self {
-        case .resting: .black.opacity(0.2)
-        case .choice: .clear
-        case .unavailable: Color(red: 0.06, green: 0.14, blue: 0.12).opacity(0.37)
-        }
+        self = !setAside && choices.contains(id) ? .choice : .resting
     }
 }
 
-struct PitchCardLight: ViewModifier {
+struct PitchHandPaper: ViewModifier {
     let tone: PitchHandTone?
+    let width: CGFloat
     let radius: CGFloat
+    var marked = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
         if let tone {
+            let ready = tone == .choice
+            let edge = min(8, max(5, width * 0.05))
             let sheet = RoundedRectangle(cornerRadius: radius, style: .continuous)
-            content.background {
-                sheet.fill(.black)
-                    .shadow(color: .black, radius: 7, y: 4)
-                    .opacity(tone == .choice ? 0.5 : 0)
-                    .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: tone)
-            }
-            .overlay {
-                sheet.fill(tone.shade)
-                    .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: tone)
-                    .allowsHitTesting(false)
-            }
+            content
+                .saturation(ready ? 1 : 0.94)
+                .brightness(ready ? 0.022 : 0)
+                .overlay {
+                    sheet.fill(.black.opacity(ready ? 0 : 0.145))
+                        .allowsHitTesting(false)
+                }
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.4), value: tone)
+                .overlay {
+                    if ready && !marked {
+                        VStack(spacing: 0) {
+                            Color(red: 154 / 255, green: 197 / 255, blue: 253 / 255).frame(height: 1)
+                            PitchHandTone.blue.frame(height: edge - 1)
+                            Spacer(minLength: 0)
+                        }
+                        .clipShape(sheet)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                    }
+                }
         } else {
             content
         }
@@ -80,26 +93,8 @@ struct PitchCardLight: ViewModifier {
 }
 
 extension PitchPaper {
-    func inHand(_ tone: PitchHandTone? = .resting) -> some View {
-        modifier(PitchCardLight(tone: tone, radius: width * 0.08))
-    }
-}
-
-struct PitchHandLight: View {
-    let active: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        let light = Color(red: 1, green: 0.89, blue: 0.61)
-        EllipticalGradient(stops: [
-            .init(color: light.opacity(0.44), location: 0),
-            .init(color: light.opacity(0.26), location: 0.55),
-            .init(color: light.opacity(0), location: 1)
-        ], center: .center, startRadiusFraction: 0, endRadiusFraction: 0.5)
-        .opacity(active ? 1 : 0)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: active)
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
+    func inHand(_ tone: PitchHandTone? = .resting, marked: Bool = false) -> some View {
+        modifier(PitchHandPaper(tone: tone, width: width, radius: width * 0.08, marked: marked))
     }
 }
 
@@ -144,8 +139,6 @@ struct PitchHeldCard: View {
     let play: () -> Void
     @GestureState private var movement = CGSize.zero
 
-    private var blue: Color { Color(red: 0.05, green: 0.35, blue: 0.78) }
-
     private func upright(_ translation: CGSize) -> Bool {
         -translation.height > max(44, abs(translation.width))
     }
@@ -165,12 +158,12 @@ struct PitchHeldCard: View {
                         .foregroundStyle(.white)
                         .frame(width: span, height: labelHeight)
                 }
-                paper.inHand(tone)
+                paper.inHand(tone, marked: marked)
             }
             .background {
                 if marked {
                     RoundedRectangle(cornerRadius: width * 0.08 + 3)
-                        .fill(blue)
+                        .fill(PitchHandTone.blue)
                         .padding(-3)
                 }
             }
@@ -253,6 +246,7 @@ struct PitchTurn: View {
     @Environment(\.pitchTurnSpot) private var turnSpot
     let label: String
     let size: CGFloat
+    var wraps = false
 
     private var marker: some View {
         Circle()
@@ -271,7 +265,8 @@ struct PitchTurn: View {
             }
             Text(label)
                 .font(.system(size: size, weight: .bold))
-                .lineLimit(1).minimumScaleFactor(0.72)
+                .lineLimit(wraps ? 2 : 1).minimumScaleFactor(0.72)
+                .fixedSize(horizontal: false, vertical: true)
                 .foregroundStyle(Color(red: 1, green: 0.84, blue: 0.52))
                 .transition(.identity)
         }

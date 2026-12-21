@@ -191,7 +191,7 @@ struct PitchGameView: View {
         case "choose_trump", "choose_trump_and_partner": "trump"
         case "kitty": "kitty"
         case "exchange": "discard"
-        case "play": "play"
+        case "play": state.currentTrick.isEmpty ? "lead" : "play"
         default: "turn"
         }
     }
@@ -639,12 +639,6 @@ struct PitchGameView: View {
         }
         return ZStack(alignment: .topLeading) {
             Color.clear.contentShape(Rectangle()).onTapGesture { inspectedCardID = nil }
-            if count > 0 {
-                let width = card + places.spacing(first, count: count) * CGFloat(count - first - 1)
-                PitchHandLight(active: !playableIDs.isEmpty)
-                    .frame(width: width + min(140, card * 1.3), height: stepY + card * 1.48)
-                    .position(x: w / 2, y: places.top + stepY / 2 + card * 0.14)
-            }
             ForEach(Array(chairs.enumerated()), id: \.element) { i, seat in
                 let side = i == 0 || i == chairs.count - 1
                 let left = i < (threeDeep ? 2 : middle)
@@ -739,7 +733,7 @@ struct PitchGameView: View {
                             .foregroundStyle(HousePalette.textPrimary)
                     } else if !declaring {
                         if let label = turnLabel(for: seatID, during: motion) {
-                            PitchTurn(label: label, size: small ? 15 : 19)
+                            PitchTurn(label: label, size: small ? 15 : 19, wraps: tight)
                         }
                         if tight, let bidder = state.auction.highBidder {
                             bidInfo(bidder, small: true, named: true)
@@ -1060,12 +1054,6 @@ struct PitchGameView: View {
                 }
                 .zIndex(2)
             }
-        }
-        .background(alignment: .bottom) {
-            PitchHandLight(active: !choices.isEmpty)
-                .frame(height: profile.isCompact ? 154 : 210)
-                .padding(.horizontal, -48)
-                .padding(.bottom, -12)
         }
     }
 
