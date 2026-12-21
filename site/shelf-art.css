@@ -57,6 +57,7 @@
 .games .art { --width: min(11.5vw, 5.5svh, 48px); height: calc(var(--width) * 1.67); margin: 0 0 8px; }
 .games b { font-size: clamp(1rem, 4.85vw, 1.23rem); font-weight: 730; letter-spacing: -.033em; line-height: 1.08; }
 .games small { color: #3a5753; margin-top: 5px; font-size: clamp(.8rem, 3.5vw, .91rem); line-height: 1.24; font-weight: 510; letter-spacing: -.025em; }
+.games .variation { display: inline-block; }
 .games a:is(:hover, :focus-visible) { background: #fff; box-shadow: 0 3px 0 #dfceaa, 0 8px 16px #001d1a77; }
 .games a:active { background: #f3efde; box-shadow: 0 1px 0 #dfceaa, 0 3px 8px #001d1a55; }
 .shelf-family {
@@ -85,10 +86,11 @@
 }
 @media (max-height: 540px) and (min-width: 550px) {
   .games { grid-template-columns: repeat(3,minmax(0,1fr)); gap: 10px; }
-  .games a { min-height: 105px; padding: 9px 4px; }
+  .games a { min-height: 90px; padding: 5px 4px; }
   .games .art { --width: 28px; margin-bottom: 4px; }
   .games b { font-size: 1rem; }
   .games small { font-size: .8rem; }
-  .shelf-heading { margin-block: 0 10px; }
+  .shelf-heading { margin-block: 0 6px; }
   .shelf-heading h2 { font-size: 1.45rem; }
+  .shelf-family { margin-top: 4px; min-height: 44px; }
 }

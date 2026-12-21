@@ -35,15 +35,9 @@ struct AlwaysOnHouseDetailView: View {
                             }
                         } label: {
                             Label("Back", systemImage: "chevron.backward")
-                                .font(.body.weight(.semibold))
+                                .font(.body.weight(.medium))
                                 .foregroundStyle(HousePalette.brandCreamText)
-                                .padding(.horizontal, 12)
                                 .frame(minHeight: 44)
-                                .background(HousePalette.well.opacity(0.45), in: Capsule(style: .circular))
-                                .overlay(
-                                    Capsule(style: .circular)
-                                        .strokeBorder(HousePalette.brandCreamText.opacity(0.18), lineWidth: 1)
-                                )
                         }
                         .buttonStyle(.plain)
                         Spacer()

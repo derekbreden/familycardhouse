@@ -1,4 +1,5 @@
 import './illustrations.mjs';
+import { parseInviteLink } from '../../mobile/android/src/invite.ts';
 import { applyPrefs, element, loadPrefs, openDeck, sheet } from '../settings.js';
 import { openRules, summarizeRules } from '../rules-ui.js';
 import { games } from './engine.mjs';
@@ -8,11 +9,33 @@ export { confirmChoice } from '../settings.js';
 const playStyles = document.getElementById('solo-style');
 const deckButton = document.getElementById('my-deck'), rulesButton = document.getElementById('house-rules');
 const choices = [...document.querySelectorAll('#solo a[href*="?game="]')];
+const join = document.getElementById('join-table');
+
+if (join) {
+  const invite = document.getElementById('invite-link');
+  const error = document.getElementById('invite-error');
+  join.hidden = false;
+  invite.oninput = () => { error.textContent = ''; };
+  join.onsubmit = event => {
+    event.preventDefault();
+    try {
+      const { destinationURL } = parseInviteLink(invite.value);
+      invite.value = '';
+      location.assign(destinationURL);
+    } catch {
+      error.textContent = 'Paste the whole link your host sent you.';
+      invite.focus();
+    }
+  };
+}
 
 function refresh() {
   for (const link of choices) {
     const kind = new URL(link.href).searchParams.get('game');
-    link.querySelector('small').textContent = gameCaption(kind, loadSetup(kind));
+    const [players, variant] = gameCaption(kind, loadSetup(kind)).split(' · ');
+    const caption = link.querySelector('small');
+    caption.textContent = players;
+    if (variant) caption.append(' · ', element('span', 'variation', variant));
   }
 }
 

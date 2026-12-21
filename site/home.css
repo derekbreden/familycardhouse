@@ -73,73 +73,58 @@ main {
 
 #solo:not(:target), #solo:target ~ *, body:has(#solo:target) footer { display: none; }
 body:has(#solo:target) { --ink: inherit; --red: inherit; }
-#solo { padding: 64px 12px 12vh; }
-#solo h2 { color: inherit; }
-[data-theme] #solo { background: var(--room); color: var(--ink); }
-[data-theme="light"] #solo .mark { filter: drop-shadow(0 1px 2px #45371955); }
-[data-theme="light"] #solo a:focus-visible { outline-color: var(--accent); }
-[data-theme="light"] .shelf a {
-  background: var(--sheet);
-  box-shadow: 0 2px 1px #665c4330, 0 6px 16px #59422020;
+#solo {
+  --shelf-width: min(100%, 780px);
+  padding: max(68px, 8svh) 18px max(16px, 3svh);
+  background: radial-gradient(ellipse 88% 60% at 50% 18%, #11554d 0%, #0a4141 60%, #062928 100%);
 }
-[data-theme="light"] #solo .back-home:hover, [data-theme="light"] .shelf-tools button:hover { background: #14604512; }
-.shelf-tools { position: absolute; top: 14px; right: max(10px, 3vw); display: flex; }
-.shelf-tools button { padding: 10px 12px; min-height: 44px; color: inherit; font: inherit; font-weight: 650; background: none; border: 0; border-radius: 10px; }
-.shelf-tools button:hover { background: #ffffff14; }
-.back-home {
-  position: absolute; top: 14px; left: max(10px, 3vw); padding: 10px 12px;
-  min-height: 44px; border-radius: 10px; font-size: .97rem;
+#solo .shelf-tools, #solo .shelf-heading, #solo .games { width: var(--shelf-width); }
+#solo .shelf-tools {
+  position: absolute; top: 10px; width: min(calc(100% - 36px), var(--shelf-width));
+  display: flex; align-items: center; justify-content: space-between;
 }
-.back-home:hover { background: #ffffff14; }
-#solo h2 { font-size: clamp(2rem, 4vw, 3rem); margin: .2em auto 0; }
-#solo > p { margin-top: 7px; font-size: 1.1rem; }
-#solo .mark { width: clamp(72px, 12svh, 112px); }
-.shelf {
-  display: grid;
-  grid-template-columns: repeat(6, 1fr);
-  gap: .65vw;
-  width: min(92vw, 1320px);
-  margin-top: clamp(44px, 7svh, 72px);
+#solo button, #solo .back-home {
+  font: inherit; font-weight: 600; min-height: 44px;
+  color: #fff5df; background: none; border: 0; border-radius: 10px;
 }
-.shelf a {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  background: var(--cream);
-  color: var(--dark);
-  min-height: min(21.5vw, 296px);
-  padding: 16px 6px;
-  border-radius: 13px;
-  box-shadow: 0 3px #e0cca0, 0 5px 3px #011f26aa, 0 14px 20px #00252988;
-  transform: translateY(var(--lift)) rotate(var(--angle));
+#solo .shelf-tools > *, #solo .nav-action { padding-inline: 10px; margin-inline: -10px; }
+#solo .back-home { gap: 5px; }
+#solo .back-home:hover, #solo button:hover { background: #ffffff14; }
+#solo button:focus-visible { outline: 3px solid #ffc95a; }
+#solo .games a:focus-visible { outline-color: #ffc95a; }
+@media (min-width: 1121px) {
+  #solo { --shelf-width: min(90vw, 1320px); }
+  .shelf-heading { margin-bottom: clamp(25px, 4svh, 50px); }
+  .games { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: .65vw; }
+  .games a { min-height: min(21.5vw, 296px); transform: translateY(var(--lift)) rotate(var(--angle)); }
+  .games a:nth-child(1) { --angle:-10deg; --lift:13%; }
+  .games a:nth-child(2) { --angle:-6deg; --lift:5%; }
+  .games a:nth-child(3) { --angle:-2deg; --lift:1%; }
+  .games a:nth-child(4) { --angle:2deg; --lift:1%; }
+  .games a:nth-child(5) { --angle:6deg; --lift:5%; }
+  .games a:nth-child(6) { --angle:10deg; --lift:13%; }
+  .games .art { --width: min(4.5vw, 62px); }
+  .games b { font-size: clamp(1.05rem, 1.75vw, 1.44rem); }
+  .games small { font-size: clamp(.8rem, 1.14vw, .94rem); }
+  .games a:is(:hover,:focus-visible) { transform: translateY(calc(var(--lift) - 10px)) rotate(var(--angle)); z-index: 1; }
+  .shelf-family { margin-top: 4rem; }
 }
-.shelf a:nth-child(1) { --angle:-10deg; --lift:13%; }
-.shelf a:nth-child(2) { --angle:-6deg; --lift:5%; }
-.shelf a:nth-child(3) { --angle:-2deg; --lift:1%; }
-.shelf a:nth-child(4) { --angle:2deg; --lift:1%; }
-.shelf a:nth-child(5) { --angle:6deg; --lift:5%; }
-.shelf a:nth-child(6) { --angle:10deg; --lift:13%; }
-.shelf b { margin-top: .7em; font-size: clamp(1.05rem, 1.75vw, 1.44rem); line-height: 1.12; letter-spacing: -.035em; text-wrap: balance; }
-.shelf b::after { content: " ›" / ""; color: #c33724; }
-.shelf small { color: var(--felt); margin-top: .45em; font-size: clamp(.8rem, 1.18vw, .94rem); line-height: 1.35; font-weight: 500; text-wrap: balance; }
-.shelf a:is(:hover, :focus-visible) { background: #e2f2e7; outline: 3px solid #5caf8c; z-index: 1; }
-.shelf a:active { background: #b5e1c8; }
 @media (prefers-reduced-motion: no-preference) {
-  .entry a { transition: transform .15s ease-out; }
-  .shelf a { transition: background-color .15s ease-out; }
+  .entry a, .games a { transition: transform .15s ease-out; }
+}
+@media (max-width: 619px) {
+  #solo { padding: 52px 16px 12px; }
+  #solo .shelf-tools { top: 6px; }
+}
+@media (max-height: 540px) and (min-width: 550px) {
+  #solo { padding: 50px 20px 0; }
+  #solo .shelf-tools { top: 1px; }
 }
 @media (max-width: 1120px) {
   #home { --piece: min(22vw, 40svh, (100vw - 425px) * .35); }
   .entry a { min-width: 0; min-height: 56px; font-size: 1rem; padding: 10px 17px; }
   .entry { gap: 12px; }
   .joining b { display: block; }
-  #solo { padding: 58px 14px 36px; }
-  .shelf { grid-template-columns: repeat(3, 1fr); width: min(90vw, 760px); gap: 18px; margin-top: 30px; }
-  .shelf a { transform: none; min-height: clamp(175px, 26svh, 252px); }
-  .shelf b { font-size: 1.2rem; }
-  .shelf small { font-size: .88rem; }
-  .art { --width: min(7vw, 8svh, 68px); }
 }
 @media (max-width: 880px) and (orientation: portrait), (max-width: 750px) and (min-height: 561px), (max-width: 550px) {
   #home {
@@ -164,17 +149,6 @@ body:has(#solo:target) { --ink: inherit; --red: inherit; }
 }
 @media (max-width: 550px) {
   .entry { width: min(76vw, 310px); flex-direction: column; gap: 15px; }
-  .shelf { grid-template-columns: 1fr 1fr; width: 100%; gap: 13px 10px; margin-top: 22px; }
-  #solo .mark { width: 58px; }
-  #solo h2 { font-size: 1.84rem; }
-  #solo > p { font-size: .96rem; }
-  .shelf a { min-height: min(21.4svh, 200px); padding: 13px 4px; }
-  .shelf b { font-size: clamp(1.03rem,4.7vw,1.2rem); margin-top: .35em; }
-  .shelf small { font-size: clamp(.79rem,3.7vw,.88rem); }
-  .art { --width: min(6.7svh, 11vw); }
-  .back-home { top: 6px; left: 5px; }
-  .shelf-tools { top: 6px; right: 5px; }
-  .shelf-tools button { padding-inline: 9px; }
 }
 @media (max-height: 560px) and (min-width: 551px) {
   #home { padding: 18px; }
@@ -185,14 +159,6 @@ body:has(#solo:target) { --ink: inherit; --red: inherit; }
   #home .sunday { font-size: .95rem; margin-top: 9px; }
   .entry { margin: 13px 0 18px; }
   .entry a { min-height: 46px; min-width: 0; font-size: .93rem; padding: 7px 12px; }
-  #solo { padding: 56px 16px 16px; }
-  #solo .mark { display: none; }
-  #solo h2 { margin: 0; font-size: 1.55rem; }
-  #solo > p { font-size: .93rem; }
-  .shelf { margin-top: 14px; gap: 12px; }
-  .shelf a { min-height: 100px; padding: 9px 2px; }
-  .shelf b { margin-top: .22em; font-size: .98rem; }
-  .art { --width: 8.9svh; }
 }
 @media (max-width: 550px) and (max-height: 700px) {
   #home { padding-block: 26px; --piece: min(25vw, 15svh); }
@@ -200,13 +166,6 @@ body:has(#solo:target) { --ink: inherit; --red: inherit; }
   .sunday { margin-top: 10px; }
   .entry { gap: 13px; margin: 17px 0 20px; }
   .entry a { min-height: 47px; }
-  #solo { padding: 52px 10px 16px; }
-  #solo .mark { width: 46px; }
-  #solo h2 { font-size: 1.56rem; }
-  .shelf { margin-top: 16px; gap: 10px; }
-  .shelf a { padding-block: 8px; }
-  .shelf b { font-size: 1rem; }
-  .art { --width: 5.4svh; }
 }
 @media (min-width: 551px) and (max-height: 385px) {
   .joining b { display: inline; }
@@ -214,6 +173,8 @@ body:has(#solo:target) { --ink: inherit; --red: inherit; }
   #home { padding: 8px; }
 }
 #plans {
+  min-height: calc(100svh - 78px);
+  align-content: center;
   padding: clamp(40px, 5vw, 76px) 20px 34px;
   text-align: center;
   outline: none;
@@ -222,6 +183,27 @@ body:has(#solo:target) { --ink: inherit; --red: inherit; }
   max-width: 50ch;
   margin: 14px auto 0;
   text-wrap: balance;
+}
+#join-table:not([hidden]) {
+  display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: center;
+  margin: 20px auto; max-width: 620px;
+}
+#join-table label { font-weight: 600; }
+#join-table input {
+  font: inherit; color: inherit; background: transparent; border: 1px solid currentColor;
+  border-radius: 10px; padding: 8px 10px; min-height: 46px; min-width: 0; width: 13em;
+}
+#join-table input::placeholder { color: inherit; opacity: .78; }
+#join-table button {
+  border: none; border-radius: 10px; color: var(--dark); background: var(--gold);
+  font-weight: 700; padding: 8px 15px; min-height: 46px; box-shadow: 0 3px #c88534;
+}
+#join-table button:active { transform: translateY(2px); box-shadow: none; }
+#invite-error:empty { display: none; }
+#invite-error { color: var(--red); width: 100%; }
+@media (max-width: 670px) {
+  #join-table label { width: 100%; }
+  #join-table input { flex: 1; max-width: 15em; }
 }
 #plans .choices {
   display: grid;
@@ -266,6 +248,20 @@ body:has(#solo:target) { --ink: inherit; --red: inherit; }
   #plans .choices button { background: var(--gold); color: var(--dark); box-shadow: 0 3px #c88534; }
 }
 @media (max-width: 670px) {
-  #plans .choices { grid-template-columns: minmax(0,1fr); gap: 36px; }
-  #plans .choices svg { max-width: 290px; }
+  #plans { padding-inline: 14px; }
+  #plans .choices { grid-template-columns: repeat(2, minmax(0,1fr)); gap: 14px; }
+  #plans .choices svg { margin-bottom: 12px; }
+  #plans .choices h3 { font-size: clamp(1rem, 4.75vw, 1.5rem); }
+  #plans .choices strong { font-size: .96rem; min-height: 3em; text-wrap: balance; }
+  #plans .choices p { margin-top: 4px; font-size: .91rem; line-height: 1.38; }
+  #plans .choices button { font-size: .95rem; padding: 9px 6px; min-height: 4.2em; }
+  #plans .choices article > a { text-wrap: balance; min-height: calc(3em + 28px); }
+  #join-table button { padding-inline: 10px; }
+}
+@media (max-width: 350px) {
+  #join-table input { padding-inline: 7px; font-size: .94rem; }
+  #solo { padding-inline: 12px; padding-bottom: 2px; }
+  .games .art { --width: 26px; }
+  .games a { min-height: 108px; padding-block: 5px; }
+  .games small { font-size: .79rem; }
 }

@@ -13,6 +13,7 @@ import FCHMobileCore
 /// - Zero top-corner settings clutter on the front door.
 struct WelcomeHomeView: View {
     @Bindable var session: HouseSessionModel
+    var returnToPlay: (() -> Void)? = nil
 
     private var primarySavedHouse: HouseBookmark? {
         session.savedHouses.first(where: { session.houseLiveStatus[$0.id] == .online })
@@ -32,10 +33,12 @@ struct WelcomeHomeView: View {
             let isWideLandscape = geo.size.width > 820 && geo.size.width > geo.size.height
             let isTablet = geo.size.width >= 680
             let pageContent = VStack(spacing: 0) {
-                if isWideLandscape {
+                if let returnToPlay {
+                    familyLayout(isTablet: isTablet, narrow: geo.size.width < 360, back: returnToPlay)
+                } else if isWideLandscape {
                     landscapeLayout(availableHeight: max(420, geo.size.height))
                 } else {
-                    portraitLayout(isTablet: isTablet, availableHeight: max(540, geo.size.height))
+                    portraitLayout(isTablet: isTablet, narrow: geo.size.width < 360, availableHeight: geo.size.height)
                 }
             }
             .frame(minHeight: geo.size.height)
@@ -56,9 +59,40 @@ struct WelcomeHomeView: View {
         .task { await session.refreshHouseStatuses() }
     }
 
+    private func familyLayout(isTablet: Bool, narrow: Bool, back: @escaping () -> Void) -> some View {
+        VStack(spacing: 0) {
+            Button(action: back) {
+                Label("Play", systemImage: "chevron.backward").frame(minHeight: 44)
+            }
+            .font(.body.weight(.medium))
+            .foregroundStyle(HousePalette.brandCreamText)
+            .buttonStyle(.plain)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Spacer(minLength: 18)
+            Text("Play together")
+                .font(.system(.largeTitle, design: .serif, weight: .semibold))
+                .foregroundStyle(HousePalette.brandCreamText)
+                .accessibilityAddTraits(.isHeader)
+            Text("Open a house and text one link. Guests join free on video in their browser or app.")
+                .font(.body)
+                .multilineTextAlignment(.center)
+                .foregroundStyle(HousePalette.brandBridgeText)
+                .frame(maxWidth: 348)
+                .padding(.top, 8).padding(.bottom, 26)
+            if hasReturningBanner {
+                returningBannerView.padding(.bottom, 16)
+            }
+            hostContrastRow(isTablet: isTablet, narrow: narrow)
+            joinLinkFooter(isTablet: isTablet).padding(.top, 18)
+            Spacer(minLength: 24)
+        }
+        .padding(.horizontal, 20)
+        .frame(maxWidth: isTablet ? 480 : 390)
+    }
+
     // MARK: - Portrait Composition (iPhone & iPad Portrait)
 
-    private func portraitLayout(isTablet: Bool, availableHeight: CGFloat) -> some View {
+    private func portraitLayout(isTablet: Bool, narrow: Bool, availableHeight: CGFloat) -> some View {
         let contentMaxWidth: CGFloat = isTablet ? 480 : 390
         return VStack(spacing: 0) {
             if hasReturningBanner {
@@ -78,7 +112,7 @@ struct WelcomeHomeView: View {
             bridgeLine(isTablet: isTablet)
                 .padding(.bottom, isTablet ? 20 : 14)
 
-            hostContrastRow(isTablet: isTablet)
+            hostContrastRow(isTablet: isTablet, narrow: narrow)
 
             joinLinkFooter(isTablet: isTablet)
                 .padding(.top, isTablet ? 20 : 18)
@@ -265,12 +299,12 @@ struct WelcomeHomeView: View {
 
     // MARK: - Paths B & C: Side-by-Side Figure-Ground Contrast (100% Opacity)
 
-    private func hostContrastRow(isTablet: Bool) -> some View {
+    private func hostContrastRow(isTablet: Bool, narrow: Bool = false) -> some View {
         let artworkHeight: CGFloat = isTablet ? 72 : 58
-        let titleSize: CGFloat = isTablet ? 17 : 15.5
+        let titleSize: CGFloat = isTablet ? 17 : (narrow ? 13 : 15.5)
         let accentSize: CGFloat = isTablet ? 15 : 13.5
         let priceSize: CGFloat = isTablet ? 16 : 14.5
-        let detailSize: CGFloat = isTablet ? 13.5 : 12
+        let detailSize: CGFloat = isTablet ? 13.5 : (narrow ? 11.5 : 12)
 
         return HStack(alignment: .top, spacing: isTablet ? 16 : 10) {
             // LEFT (Path B): NOT A BUTTON — pure figure-ground contrast directly on felt.
@@ -300,6 +334,7 @@ struct WelcomeHomeView: View {
                 .font(.system(size: detailSize, weight: .medium))
                 .foregroundStyle(HousePalette.brandSageText)
                 .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 6)
             }
             .padding(.horizontal, 6)
@@ -325,7 +360,7 @@ struct WelcomeHomeView: View {
                     Text("Always-on house")
                         .font(.system(size: titleSize, weight: .heavy))
                         .foregroundStyle(HousePalette.brandInk)
-                        .lineLimit(1)
+                        .lineLimit(2)
                         .minimumScaleFactor(0.85)
 
                     Text(session.cloudSubscriptions.displayPrice)
@@ -342,9 +377,10 @@ struct WelcomeHomeView: View {
                     .font(.system(size: detailSize, weight: .medium))
                     .foregroundStyle(HousePalette.brandCardSubtle)
                     .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 6)
                 }
-                .padding(.horizontal, 10)
+                .padding(.horizontal, narrow ? 5 : 10)
                 .padding(.vertical, 16)
                 .frame(maxWidth: .infinity)
                 .background(

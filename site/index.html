@@ -26,44 +26,59 @@
 </head>
 <body>
   <main>
-    <section id="solo" class="felt" aria-labelledby="solo-title" tabindex="-1">
-      <a class="back-home" href="#home">
-        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24"><path d="M11 4 3 12l8 8M3 12h18"/></svg>
-        Home
-      </a>
+    <section id="solo" class="felt game-picker" aria-labelledby="solo-heading" tabindex="-1">
       <div class="shelf-tools">
-        <button id="house-rules" type="button" aria-haspopup="dialog" disabled>House Rules</button>
+        <a class="back-home" href="#home">
+          <svg aria-hidden="true" width="14" height="22" viewBox="0 0 14 22"><path d="M11 2 2 11l9 9"/></svg>
+          Home
+        </a>
         <button id="my-deck" type="button" aria-haspopup="dialog" disabled>Settings</button>
       </div>
-      <svg class="mark" viewBox="0 0 120 120" aria-hidden="true"><use href="icon.svg#cards"/></svg>
-      <h2 id="solo-title">Play solo</h2>
-      <p>Computer players fill the other seats.</p>
-      <nav class="shelf" aria-label="Solo games">
+      <div class="shelf-heading">
+        <div class="shelf-heading-row">
+          <h2 id="solo-heading">Play solo</h2>
+          <button class="nav-action" id="house-rules" type="button" aria-haspopup="dialog" disabled>House Rules</button>
+        </div>
+        <p class="shelf-sub">Computer players fill the other seats.</p>
+      </div>
+      <nav class="games" aria-label="Solo games">
         <a href="solo/index.html?game=pitch">
           <span class="art" data-art="pitch"></span>
-          <b>Pitch</b><small>5 players · 13-point to 52</small>
+          <b>Pitch</b>
+          <small>5 players · 13-point to 52</small>
         </a>
         <a href="solo/index.html?game=rolling_green">
           <span class="art" data-art="wash"></span>
-          <b>Rolling Green Shuffle</b><small>4 decks · 7 cards each</small>
+          <b>Rolling Green Shuffle</b>
+          <small>4 players · 4 decks</small>
         </a>
         <a href="solo/index.html?game=nerts">
           <span class="art" data-art="nerts"></span>
-          <b>Nerts</b><small>13-card pile · To 100</small>
+          <b>Nerts</b>
+          <small>4 players · 13-card pile</small>
         </a>
         <a href="solo/index.html?game=cribbage">
           <span class="art" data-art="crib"></span>
-          <b>Cribbage</b><small>121 holes · Automatic</small>
+          <b>Cribbage</b>
+          <small>2 players · 121 holes</small>
         </a>
         <a href="solo/index.html?game=bridge">
           <span class="art" data-art="bridge"></span>
-          <b>Bridge</b><small>Chicago · 4 players</small>
+          <b>Bridge</b>
+          <small>4 players · Chicago</small>
         </a>
         <a href="solo/index.html?game=tiles">
           <span class="art" data-art="tiles"></span>
-          <b>Tiles</b><small>Two-player crossword</small>
+          <b>Tiles</b>
+          <small>2 players</small>
         </a>
       </nav>
+      <a class="shelf-family" href="#plans">
+        <svg aria-hidden="true" width="22" height="21" viewBox="0 0 24 21" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round">
+          <circle cx="8" cy="6" r="3.6"/><path d="M1 18v-1a7 5 0 0 1 14 0v1ZM15 3a3.6 3.6 0 0 1 0 7M17.5 12.5q5 .6 5 5.5h-4.2"/>
+        </svg>
+        <span>Host or join a table</span>
+      </a>
     </section>
 
     <section id="home" class="felt" aria-labelledby="house-name" tabindex="-1">
@@ -85,7 +100,7 @@
           </svg>
           Play solo
         </a>
-        <a href="#plans">Hosting &amp; prices
+        <a href="#plans">Host or join a table
           <svg aria-hidden="true" viewBox="0 0 24 24"><path d="m5 12 7 7 7-7M12 4v15"/></svg>
         </a>
       </nav>
@@ -93,8 +108,15 @@
     </section>
 
     <section id="plans" aria-labelledby="hosting-title" tabindex="-1">
-      <h2 id="hosting-title">Host a family table</h2>
-      <p>Send your family a link. Guests join for free in their browser, with video right at the table. All six games are included.</p>
+      <h2 id="hosting-title">Play together</h2>
+      <p>Open a house and text one link. Guests join free on video in their browser or app.</p>
+      <form id="join-table" hidden>
+        <label for="invite-link">Already invited?</label>
+        <input id="invite-link" type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false"
+               aria-label="Invite link" aria-describedby="invite-error" placeholder="Paste invite link" required>
+        <button type="submit">Join a table</button>
+        <span role="alert" id="invite-error"></span>
+      </form>
       <div class="choices">
         <article>
           <svg viewBox="0 0 426 166" aria-hidden="true">
@@ -104,7 +126,7 @@
           </svg>
           <h3>At your house</h3>
           <strong>$20 once</strong>
-          <p>This app makes your laptop the server. Keep your Windows laptop or Mac awake while everyone plays.</p>
+          <p>This app makes your Mac or Windows laptop the server. Keep it awake while everyone plays.</p>
           <button type="button" data-checkout-plan="desktop_once">Buy the desktop app</button>
           <p id="checkout-status" role="status" tabindex="-1"></p>
           <a href="https://github.com/derekbreden/familycardhouse/releases/latest">Windows &amp; Mac downloads</a>
@@ -117,7 +139,7 @@
           </svg>
           <h3>Always-on house</h3>
           <strong>$20 a month · In development</strong>
-          <p>Play even when your laptop is closed. Store your house on our server — guests still join free in their browser or app. Automatic backups and mobile store billing are rolling out next.</p>
+          <p>We keep your house open on our server. Play even when your laptop is closed.</p>
           <button type="button" data-checkout-plan="managed_monthly">Subscribe to hosting</button>
           <a href="terms.html">Ownership &amp; terms</a>
         </article>
