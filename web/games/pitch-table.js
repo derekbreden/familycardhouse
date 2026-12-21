@@ -212,7 +212,8 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
   function details(id, chair, camera, name) {
     if (!scoring && acting === id) {
       const who = id === me ? 'Your' : name + (name.endsWith('s') ? '’' : '’s');
-      const beacon = element('span', 'pc-turn', who + ' ' + turn);
+      const beacon = element('span', 'pc-turn');
+      beacon.append(element('span', 'pc-actor', who), ' ', element('span', 'pc-verb', turn));
       beacon.setAttribute('role', 'status');
       camera.append(beacon);
     }

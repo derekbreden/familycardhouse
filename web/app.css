@@ -2952,7 +2952,7 @@ body.in-game:has(.pitch-surface) #table-feedback:empty { display: none; }
   display: block; color: #ffd47b; white-space: nowrap;
   font-size: clamp(16px,min(2cqw,4.3cqh),22px); font-weight: 720; line-height: 1.2;
 }
-.pc-turn::before {
+.pc-turn::before, .pc-narrow .pc-seats .pc-verb::before {
   content: ''; display: inline-block; width: .64em; height: .64em; margin-right: .34em;
   border-radius: 50%; background: currentColor; box-shadow: inset 0 1px 1px #fff2c0,0 1px 2px #06190e80;
 }
@@ -3127,12 +3127,14 @@ body.in-game:has(.pc-rails) .topbar:has(#hand-controls) { left: 22%; }
 }
 .pc-holding .pc-chair .pc-caption { height: var(--cap); }
 .pc-live.pc-stacked .pc-caption { font-size: max(12px,var(--name)); }
-.pc-live.pc-stacked .pc-seats .pc-turn { max-width: 108%; font-size: min(3vw,12px); padding-inline: 2px; }
+.pc-live.pc-stacked .pc-seats .pc-turn { font-size: 12px; }
 .pc-live .pc-chair.pc-video-self { opacity: .94; }
 .pc-live.pc-stacked .pc-slip { font-size: 10px; }
 .pc-live .pc-chair.pc-video-self .pc-caption { font-weight: 610; }
 .pc-stacked .pc-seats .pc-turn { font-size: min(12px,calc(var(--cam) * .125)); }
-.pc-narrow .pc-seats .pc-turn { font-size: 11px; line-height: 1.1; text-wrap: balance; white-space: normal; padding: 2px 4px; }
+.pc-narrow .pc-seats .pc-turn { font-size: 12px; line-height: 1.17; text-align: center; }
+.pc-narrow .pc-seats .pc-turn::before { content: none; }
+.pc-narrow .pc-seats .pc-actor { display: block; overflow: hidden; text-overflow: ellipsis; }
 .pc-center .fch-trick-slot .fch-card { width: 53px; }
 .pc-center .bid-well { padding-block: 6px; }
 .pc-center .bid-grid { margin-bottom: 5px; }
