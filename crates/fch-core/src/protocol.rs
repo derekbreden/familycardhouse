@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::engine::{GameKind, SeatView};
-use crate::house::{PublicSeat, SeatId};
+use crate::house::{InvitationPlan, PublicSeat, SeatId};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -83,6 +83,8 @@ pub enum ServerMessage {
         seats: Vec<PublicSeat>,
         online_seat_ids: Vec<SeatId>,
         default_game: GameKind,
+        invitation_plan: Option<InvitationPlan>,
+        invitation: Option<Value>,
         saved_rules: std::collections::BTreeMap<GameKind, Value>,
         active_game: Option<SeatView>,
         ice_servers: Vec<Value>,

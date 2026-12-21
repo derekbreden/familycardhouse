@@ -20,7 +20,7 @@ use fch_core::{
     AdmissionStatus, ClientMessage, ConnectionMode, ExportBundle, GameEngine, GameKind, House,
     HouseStore, JoinOutcome, MatchRecord, SeatId, ServerMessage, TelemetrySnapshot, house,
 };
-use fch_games::{catalog, create_game, default_rules, restore_game};
+use fch_games::{catalog, create_game, default_rules, invitation::rules_for_deal, restore_game};
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -507,7 +507,7 @@ async fn api_invite_info(
 
 fn invitation(g: &RuntimeInner) -> Option<Value> {
     let in_progress = g.active_engine.as_ref().is_some_and(|e| !e.is_finished());
-    fch_games::invitation::details(&g.house, in_progress, rules_for_deal)
+    fch_games::invitation::details(&g.house, in_progress)
 }
 
 async fn api_admin_invitation(
@@ -578,12 +578,15 @@ async fn api_admission(
         .iter()
         .find(|r| r.id == q.id && house::constant_time_eq(&r.claim_token, &q.claim))
         .ok_or(StatusCode::NOT_FOUND)?;
+    if req.status == AdmissionStatus::Pending && !g.house.waiting_at_door(req, house::now_epoch_ms()) {
+        return Err(StatusCode::NOT_FOUND);
+    }
     let session_token = if req.status == AdmissionStatus::Admitted {
         req.seat_id.as_ref().and_then(|sid| {
             g.house
                 .seats
                 .iter()
-                .find(|s| &s.id == sid)
+                .find(|s| s.active && &s.id == sid)
                 .map(|s| s.session_token.clone())
         })
     } else {
@@ -633,7 +636,7 @@ async fn api_house(
         g.house
             .pending_admissions
             .iter()
-            .filter(|r| r.status == AdmissionStatus::Pending)
+            .filter(|r| g.house.waiting_at_door(r, now))
             .map(|r| json!({ "id": r.id, "guest_name": r.guest_name }))
             .collect()
     } else {
@@ -714,41 +717,6 @@ async fn api_admin_admission(
     Ok(Json(
         json!({ "require_host_admission": body.require_host_admission }),
     ))
-}
-
-// The same house can play fixed partners today and call a partner tomorrow.
-// Only this deal reflects the number of players actually seated.
-fn rules_for_deal(kind: GameKind, seats: usize, mut rules: Option<Value>) -> Option<Value> {
-    if kind == GameKind::Pitch {
-        let had_saved = rules.is_some();
-        let pitch = rules.get_or_insert_with(|| default_rules(kind));
-        if let Some(values) = pitch.as_object_mut() {
-            values.insert("call_partner".into(), json!(seats == 5));
-            values.insert("allow_call_joker".into(), json!(false));
-            values.insert("enable_cut_ritual".into(), json!(false));
-            let classic = values
-                .get("points_mode")
-                .and_then(|v| v.as_str())
-                == Some("three");
-            if classic {
-                values.insert("deal_cards".into(), json!(6));
-            } else if seats == 6 {
-                let deal = values
-                    .get("deal_cards")
-                    .and_then(|v| v.as_u64())
-                    .filter(|&d| d == 8 || d == 9)
-                    .unwrap_or(9);
-                values.insert("deal_cards".into(), json!(deal));
-                if !had_saved {
-                    values.insert("min_bid".into(), json!(6));
-                    values.insert("stick_dealer".into(), json!(true));
-                }
-            } else {
-                values.insert("deal_cards".into(), json!(9));
-            }
-        }
-    }
-    rules
 }
 
 #[derive(Deserialize)]

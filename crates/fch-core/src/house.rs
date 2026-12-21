@@ -131,6 +131,48 @@ pub struct ActiveGameSnapshot {
     pub state: Value,
 }
 
+/// The guests a host expects are not reserved seats. The deal follows the people present.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InvitationPlan {
+    pub game: GameKind,
+    pub expected_players: Option<usize>,
+    pub title: Option<String>,
+}
+
+#[derive(Deserialize)]
+pub struct InvitationUpdate {
+    pub game: Option<GameKind>,
+    pub expected_players: Option<usize>,
+    pub title: Option<String>,
+}
+
+impl InvitationUpdate {
+    pub fn plan(self) -> Result<Option<InvitationPlan>, &'static str> {
+        let Some(game) = self.game else {
+            return Ok(None);
+        };
+        if let Some(count) = self.expected_players {
+            if !(game.min_players()..=game.max_players()).contains(&count) {
+                return Err("Choose a number of players for this game.");
+            }
+        }
+        let title = self
+            .title
+            .map(|text| text.trim().to_string())
+            .filter(|text| !text.is_empty());
+        if title.as_ref().is_some_and(|text| {
+            text.chars().any(char::is_control) || text.chars().count() > 48
+        }) {
+            return Err("Keep the invitation title to one line of 48 characters or fewer.");
+        }
+        Ok(Some(InvitationPlan {
+            game,
+            expected_players: self.expected_players,
+            title,
+        }))
+    }
+}
+
 /// Durable house state owned by the family.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct House {
@@ -156,6 +198,9 @@ pub struct House {
     /// Recent processed idempotency action keys (bounded).
     #[serde(default)]
     pub recent_action_ids: Vec<String>,
+    // Omitting an unset plan preserves checksums of existing portable bundles.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub invitation_plan: Option<InvitationPlan>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -218,6 +263,7 @@ impl House {
             history: Vec::new(),
             active_game: None,
             recent_action_ids: Vec::new(),
+            invitation_plan: None,
         };
         house.create_invite("Family invite", false, None, None);
         house
@@ -332,10 +378,17 @@ impl House {
             .ok_or(HouseError::InvalidInvite)?;
         let guest_name = self.pending_admissions[pos].guest_name.clone();
         let invite_code = self.pending_admissions[pos].invite_code.clone();
-        if let Some(inv) = self.invites.iter_mut().find(|i| i.code == invite_code) {
-            inv.uses += 1;
-        }
-        let seat = self.add_or_reclaim_seat(guest_name, HouseRole::Player, now);
+        let invite = self
+            .invites
+            .iter_mut()
+            .find(|i| i.code == invite_code && i.is_usable(now))
+            .ok_or(HouseError::InvalidInvite)?;
+        invite.uses += 1;
+        let role = match invite.default_role {
+            HouseRole::Spectator => HouseRole::Spectator,
+            _ => HouseRole::Player,
+        };
+        let seat = self.add_or_reclaim_seat(guest_name, role, now);
         self.pending_admissions[pos].status = AdmissionStatus::Admitted;
         self.pending_admissions[pos].seat_id = Some(seat.id.clone());
         self.updated_at_ms = now;
@@ -353,6 +406,13 @@ impl House {
             return true;
         }
         false
+    }
+
+    pub fn waiting_at_door(&self, request: &AdmissionRequest, now: u64) -> bool {
+        request.status == AdmissionStatus::Pending
+            && self.invites.iter().any(|i| {
+                i.code == request.invite_code && i.is_usable(now)
+            })
     }
 
     /// Rotate a seat's session token so a regular changing phones takes over

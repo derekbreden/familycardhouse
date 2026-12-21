@@ -853,6 +853,11 @@ fn is_allowed_tunnel_http_route(method: &str, path_only: &str) -> bool {
             "GET" | "HEAD",
             "/"
             | "/app.css"
+            | "/sunday.css"
+            | "/valley.svg"
+            | "/apple-touch-icon.png"
+            | "/games/prints.js"
+            | "/games/deck.css"
             | "/app.js"
             | "/rules-ui.js"
             | "/settings.js"

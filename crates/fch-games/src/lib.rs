@@ -3,6 +3,7 @@
 
 pub mod bridge;
 pub mod cribbage;
+pub mod invitation;
 pub mod nerts;
 pub mod pitch;
 pub mod rolling_green;
