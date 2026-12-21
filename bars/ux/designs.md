@@ -38,9 +38,13 @@ A person can hold the cards up until play comes around to them. Then they say �
 
 **Open across clients.** The engine sweeps every off-suit and skips hands without trump. Web and Swift draw and announce the resulting counts. Preserve exact physical counts everywhere, including accessible names. Check the exchange recap, turn order, trick layout, computer seats and rejoining for early disclosures of playable counts. Observe which off-suits stay when replenishing a hand from the kitty.
 
+**When the last opponent says “I’m out.”** That is the cue to show the remaining hands. The last opponent’s cards go away to the discard pile. The partners lay their hands face up together in the middle, among the loose cards. A point still in a partner’s hand comes down with that hand. Nobody needs to play it to a partner’s lead.
+
+**Counting together.** Find each scoring card and slide it a little as its value joins that side’s running count. Leave it where it moved so everyone can follow. An ace and jack sound like “1, 2”. With both threes people often start “3, 6, 7” as they find the next single point. Either order is natural. Keep the two with its player and any forced burns out of the count.
+
 **The last point and the visit.** People sometimes count aloud or read the point cards left in view by each side. Under the usual rule, the two stays with the person who played it. The room may react while the decisive trick is still in the middle and other cards remain in hand. When nobody has kept count, people may keep playing until their turns come to say they are out. Seeing the last point taken does not establish an automatic end rule. Preserve a complete scoring record and keep the conversation going through gathering the cards, starting another game or putting them away. Repeated shuffling during a lull and a small shuffling companion independent of the players’ identities are ideas to explore.
 
-**Still to observe.** Once the last opponent is out, do the remaining partners play to each other or show their hands together? What happens when just one player holds trump? Follow a conversation across two homes, including a player changing networks while muted.
+**Still to observe.** Across two homes, can someone who looks away during the count see which cards have moved and rejoin the count? Follow a conversation that includes a player changing networks while muted.
 
 ## Active cross-interface obligations (open)
 
