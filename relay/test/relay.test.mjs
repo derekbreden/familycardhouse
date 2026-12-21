@@ -2163,6 +2163,88 @@ test("Android beta request queue validates email, deduplicates, enforces admin a
   assert.ok(addedJson.requests[0].added_at_ms > 0);
 });
 
+test("iOS TestFlight beta request queue stays isolated from Android, validates email, and marks added", async () => {
+  const { env } = createHarness({ LICENSE_SIGNING_SECRET: "beta_admin_test_token" });
+
+  const badRes = await worker.fetch(
+    new Request("https://relay.familycardhouse.com/v1/ios-beta/request", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "invalid" }),
+    }),
+    env,
+  );
+  assert.equal(badRes.status, 400);
+
+  const iosRes = await worker.fetch(
+    new Request("https://relay.familycardhouse.com/v1/ios-beta/request", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "  Niece.Sam@iCloud.com " }),
+    }),
+    env,
+  );
+  assert.equal(iosRes.status, 201);
+  assert.deepEqual(await iosRes.json(), {
+    ok: true,
+    email: "niece.sam@icloud.com",
+    status: "pending",
+    already_requested: false,
+  });
+
+  const dupRes = await worker.fetch(
+    new Request("https://relay.familycardhouse.com/v1/ios-beta/request", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "niece.sam@icloud.com" }),
+    }),
+    env,
+  );
+  assert.equal(dupRes.status, 200);
+  assert.equal((await dupRes.json()).already_requested, true);
+
+  // Android queue remains completely separate
+  const androidList = await worker.fetch(
+    new Request("https://relay.familycardhouse.com/v1/android-beta/requests", {
+      headers: { Authorization: "Bearer beta_admin_test_token" },
+    }),
+    env,
+  );
+  assert.equal((await androidList.json()).count, 0);
+
+  const iosList = await worker.fetch(
+    new Request("https://relay.familycardhouse.com/v1/ios-beta/requests", {
+      headers: { Authorization: "Bearer beta_admin_test_token" },
+    }),
+    env,
+  );
+  const iosListJson = await iosList.json();
+  assert.equal(iosListJson.count, 1);
+  assert.equal(iosListJson.requests[0].email, "niece.sam@icloud.com");
+
+  const markRes = await worker.fetch(
+    new Request("https://relay.familycardhouse.com/v1/ios-beta/mark-added", {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer beta_admin_test_token",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ email: "niece.sam@icloud.com" }),
+    }),
+    env,
+  );
+  assert.equal(markRes.status, 200);
+  assert.equal((await markRes.json()).updated, 1);
+
+  const pendingAfter = await worker.fetch(
+    new Request("https://relay.familycardhouse.com/v1/ios-beta/requests?status=pending", {
+      headers: { Authorization: "Bearer beta_admin_test_token" },
+    }),
+    env,
+  );
+  assert.equal((await pendingAfter.json()).count, 0);
+});
+
 // ===========================================================================
 // 8. Apple StoreKit 2 (Real X.509/ES256 JWS), App Store Notifications v2,
 //    Google Play Billing (OAuth2 RS256 + Test Secret + RTDN), & SQLite Migration

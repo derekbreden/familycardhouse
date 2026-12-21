@@ -57,6 +57,8 @@ main {
 .entry a:active { transform: translateY(3px); box-shadow: none; }
 .joining { color: var(--mint); font-size: .97rem; font-weight: 500; line-height: 1.45; }
 .joining b { color: var(--cream); }
+.joining a { color: var(--cream); text-decoration: underline; text-underline-offset: .18em; }
+.joining a:hover { color: var(--gold); }
 .court {
   position: absolute;
   z-index: -1;

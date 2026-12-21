@@ -155,9 +155,30 @@ async function boot() {
     if (stored) state.prefs = savePrefs(stored);
   }
   video.configure({ prefs: state.prefs });
-  const mobileWeb = /iPhone|iPad|Android/i.test(navigator.userAgent) && !window.__FCH_NATIVE_PREFS__;
+  const ua = navigator.userAgent || '';
+  const isAndroid = /Android/i.test(ua);
+  const isIOS = !isAndroid && (/iPhone|iPad|iPod/i.test(ua) || (/Macintosh/i.test(ua) && navigator.maxTouchPoints > 1));
+  const mobileWeb = (isIOS || isAndroid) && !window.__FCH_NATIVE_PREFS__;
+  state.mobileWeb = mobileWeb;
+  if (mobileWeb) {
+    const appUrl = isIOS
+      ? 'https://familycardhouse.com/ios-beta.html?from=table'
+      : 'https://familycardhouse.com/android-beta.html?from=table';
+    const doorPrefix = el('door-app-prefix');
+    if (doorPrefix) doorPrefix.textContent = isIOS ? 'Play right here in Safari, or ' : 'Play right here in Chrome, or ';
+    const doorLink = el('door-app-link');
+    if (doorLink) {
+      doorLink.href = appUrl;
+      doorLink.textContent = isIOS ? 'get the iPhone & iPad beta' : 'get the Android beta';
+    }
+    const barLink = el('app-install-link');
+    if (barLink) {
+      barLink.href = appUrl;
+      barLink.textContent = isIOS ? 'Get the iPhone & iPad beta' : 'Get the Android beta';
+    }
+  }
   show('app-install-bar', mobileWeb);
-  show('door-app-hint', mobileWeb);
+  show('door-app-hint', false);
 
   if (seat) rememberSeat(seat);
   else if (hash.get('admin')) state.token = hash.get('admin');
@@ -184,6 +205,7 @@ async function showDoorway(code, note = '') {
   show('app-shell', false);
   show('doorway', true);
   show('join-form', false);
+  show('door-app-hint', false);
   el('door-status').textContent = note;
   if (!code) return;
   const info = await json('/api/invite-info?code=' + encodeURIComponent(code));
@@ -193,6 +215,7 @@ async function showDoorway(code, note = '') {
     return;
   }
   show('join-form', true);
+  show('door-app-hint', Boolean(state.mobileWeb));
   el('guest-name').value = state.prefs.display_name;
   el('door-auto-audio').checked = state.prefs.auto_join_audio;
   el('door-auto-video').checked = state.prefs.auto_join_camera && state.prefs.video_layout !== 'audio_only';

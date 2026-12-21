@@ -18,8 +18,13 @@
   const resetBtn = document.getElementById('beta-reset');
   const switchToGroup = document.getElementById('switch-to-group');
   const switchToDerek = document.getElementById('switch-to-derek');
+  const returnNote = document.getElementById('beta-return-note');
 
   let sentEmail = '';
+
+  if (returnNote && new URLSearchParams(location.search).get('from') === 'table') {
+    returnNote.hidden = false;
+  }
 
   function setError(message) {
     if (!errorEl) return;

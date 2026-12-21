@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0a4141">
+  <title>iPhone &amp; iPad Beta · Family Card House</title>
+  <meta name="description" content="Join the Family Card House iPhone and iPad beta on Apple TestFlight.">
+  <link rel="canonical" href="https://familycardhouse.com/ios-beta">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png">
+  <link rel="stylesheet" href="house.css">
+  <script defer src="ios-beta.js"></script>
+</head>
+<body>
+  <header class="masthead">
+    <h1><a href="./">
+      <img src="icon.svg" alt="" width="72" height="72">
+      <img src="wordmark.svg" alt="Family Card House" width="156" height="71">
+    </a></h1>
+  </header>
+  <main class="beta-page">
+
+    <section class="beta-wrap" aria-labelledby="beta-heading">
+      <div class="beta-intro">
+        <h2 id="beta-heading">Get the iPhone &amp; iPad beta</h2>
+        <p class="beta-lead">Install through Apple TestFlight while the app is in beta. Guests can always play in Safari with no app.</p>
+        <p class="beta-return-note" id="beta-return-note" hidden>Your family table is still open in your other tab.</p>
+      </div>
+
+      <div class="beta-card">
+        <div id="panel-derek" class="beta-panel">
+          <h3>Have Derek invite you</h3>
+          <p class="beta-copy">Derek will email your Apple TestFlight invite.</p>
+          <form id="beta-form" class="beta-form" novalidate>
+            <label class="beta-label" for="beta-email">Email</label>
+            <input
+              id="beta-email"
+              name="email"
+              type="email"
+              autocomplete="email"
+              inputmode="email"
+              placeholder="name@example.com"
+              required
+            >
+            <button type="submit" class="beta-submit" id="beta-submit">Send to Derek</button>
+          </form>
+          <p id="beta-error" class="beta-error" role="alert" aria-live="polite" hidden></p>
+        </div>
+
+        <div id="panel-sent" class="beta-panel" hidden>
+          <h3>Sent to Derek</h3>
+          <p class="beta-copy">Derek has <strong id="beta-sent-email"></strong>. Watch your inbox for an Apple TestFlight email, install <a class="beta-card-link" href="https://apps.apple.com/app/testflight/id899247664" target="_blank" rel="noopener">Apple’s free TestFlight app ↗</a> if you don’t have it yet, and tap <strong>Accept</strong>.</p>
+          <p class="beta-reset-row">
+            <button type="button" class="beta-inline-link" id="beta-reset">Send a different email</button>
+          </p>
+        </div>
+
+        <div id="panel-testflight" class="beta-panel" hidden>
+          <h3>Join through TestFlight</h3>
+          <ol class="beta-steps">
+            <li>
+              <span class="beta-step-num" aria-hidden="true">1</span>
+              <div class="beta-step-body">
+                <strong>Install Apple’s free TestFlight app</strong>
+                <p>Apple delivers beta apps for iPhone and iPad through TestFlight.</p>
+                <a class="beta-btn" href="https://apps.apple.com/app/testflight/id899247664" target="_blank" rel="noopener">Get TestFlight ↗</a>
+              </div>
+            </li>
+            <li>
+              <span class="beta-step-num" aria-hidden="true">2</span>
+              <div class="beta-step-body">
+                <strong>Open Family Card House in TestFlight</strong>
+                <p id="testflight-step2-pending">Self-serve invite opens soon. You can install TestFlight now, or <button type="button" class="beta-card-link" id="step2-ask-derek">ask Derek for an email invite</button>.</p>
+                <p id="testflight-step2-live" hidden>Tap the invite link on your iPhone or iPad, then tap Accept and Install.</p>
+                <button type="button" class="beta-btn beta-btn-disabled" id="testflight-open-disabled" disabled aria-disabled="true">Open in TestFlight</button>
+                <a class="beta-btn" id="testflight-open-link" href="#" target="_blank" rel="noopener" hidden>Open in TestFlight ↗</a>
+              </div>
+            </li>
+          </ol>
+        </div>
+      </div>
+
+      <p class="beta-alt" id="alt-to-testflight">
+        <a href="#testflight" id="switch-to-testflight">Join directly through TestFlight</a>
+      </p>
+      <p class="beta-alt" id="alt-to-derek" hidden>
+        <a href="#add-me" id="switch-to-derek">← Have Derek invite me instead</a>
+      </p>
+      <p class="beta-cross">On Android? <a href="android-beta.html">Get the Android beta</a></p>
+    </section>
+  </main>
+
+  <footer>
+    <span>Family Card House · <a href="https://derekbreden.com/">Made by Derek</a></span>
+    <a href="terms.html">Terms &amp; ownership</a>
+    <a href="https://github.com/derekbreden/familycardhouse">Follow the work</a>
+    <a href="/-/privacy">Website privacy</a>
+  </footer>
+</body>
+</html>

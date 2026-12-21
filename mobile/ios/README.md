@@ -34,4 +34,8 @@ xcodebuild \
   CODE_SIGNING_ALLOWED=NO \
   CODE_SIGNING_REQUIRED=NO \
   build
+
+# 4. Archive and upload a signed Release build to TestFlight (uses ~/.appstoreconnect/private_keys/AuthKey_<KEY_ID>.p8)
+ASC_ISSUER_ID="<uuid>" ASC_KEY_ID="<key_id>" \
+  mobile/ios/scripts/upload_testflight.sh --bump-build
 ```

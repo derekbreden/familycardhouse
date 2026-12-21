@@ -102,6 +102,8 @@ button.card:focus-visible {outline:3px solid #ffce6a;outline-offset:5px}
 .beta-intro {margin-bottom:24px}
 .beta-intro h2 {font-size:clamp(1.85rem,4.4vw,2.55rem);line-height:1.08}
 .beta-lead {margin-top:10px;font-size:1.02rem;color:var(--ink);text-wrap:balance}
+.beta-return-note {margin-top:10px;font-size:.9rem;font-weight:600;color:var(--ink);opacity:.85}
+.beta-return-note[hidden] {display:none}
 .beta-card {
   text-align:left;color:var(--cream);border-radius:20px;
   background:var(--felt);
@@ -131,6 +133,12 @@ button.card:focus-visible {outline:3px solid #ffce6a;outline-offset:5px}
   font:inherit;font-size:.92rem;font-weight:600;
   text-decoration:underline;text-underline-offset:.2em;
 }
+.beta-card-link {
+  background:none;border:0;padding:0;color:var(--gold);
+  font:inherit;font-weight:600;cursor:pointer;
+  text-decoration:underline;text-underline-offset:.18em;
+}
+.beta-card-link:hover {color:#fffaf0}
 .beta-steps {list-style:none;padding:0;margin:18px 0 0;display:flex;flex-direction:column;gap:20px}
 .beta-steps li {display:flex;gap:13px;align-items:flex-start}
 .beta-step-num {
@@ -147,11 +155,22 @@ button.card:focus-visible {outline:3px solid #ffce6a;outline-offset:5px}
   text-decoration:none;
 }
 .beta-btn:hover {filter:brightness(1.04)}
+.beta-btn[hidden], .beta-panel[hidden], .beta-alt[hidden], .beta-error[hidden] {display:none}
+.beta-btn-disabled {
+  background:#fffaf018;color:#c2dcd2;border:1.5px solid #d9c49466;
+  cursor:not-allowed;
+}
+.beta-btn-disabled:hover {filter:none}
 .beta-alt {margin-top:14px;font-size:.92rem;color:var(--ink)}
 .beta-alt a {
   display:inline-flex;align-items:center;min-height:44px;padding:8px 6px;
 }
 .beta-alt a:hover {color:var(--red);text-decoration-color:var(--red)}
+.beta-cross {margin-top:2px;font-size:.86rem;color:var(--ink);opacity:.82}
+.beta-cross a {
+  display:inline-flex;align-items:center;min-height:44px;padding:8px 4px;
+}
+.beta-cross a:hover {color:var(--red);text-decoration-color:var(--red)}
 @media (max-width:640px) {
   .beta-wrap {margin:26px auto 40px}
 }
