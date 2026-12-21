@@ -410,10 +410,10 @@ struct TilesGameView: View {
         let bannerReserve: CGFloat = hasTopBanner ? (profile.isCompact ? 56 : 52) : 0
         let chromeReserve: CGFloat = (snapshot.finished && showBoardAfterFinish)
             ? (profile.isCompact ? 176 : 210)
-            : (profile.isCompact ? 248 : 300)
+            : (profile.isCompact ? 278 : 300)
         let maxBoardByHeight = size.height - bannerReserve - chromeReserve
         let maxBoardByWidth = size.width - (profile.isCompact ? 14 : 56)
-        let boardSide = max(206, min(maxBoardByWidth, maxBoardByHeight))
+        let boardSide = max(200, min(maxBoardByWidth, maxBoardByHeight))
         let trailingClearance: CGFloat = showPeekingScore ? (profile.isCompact ? 76 : 94) : (profile.isCompact ? 10 : 20)
 
         return VStack(spacing: profile.isCompact ? 5 : 10) {
@@ -569,6 +569,7 @@ struct TilesGameView: View {
     private func crosswordBoard(side: CGFloat) -> some View {
         let cellSide = (side - 22) / 15.0
         let stagedByCoord = Dictionary(uniqueKeysWithValues: staged.map { ("\($0.row)_\($0.col)", $0) })
+        let returned = selectedRackTileID == nil && staged.isEmpty ? state.returnedTiles : []
 
         return VStack(spacing: 1) {
             ForEach(0..<15, id: \.self) { row in
@@ -576,7 +577,8 @@ struct TilesGameView: View {
                     ForEach(0..<15, id: \.self) { col in
                         let cell = (row < state.board.count && col < state.board[row].count) ? state.board[row][col] : nil
                         let draft = stagedByCoord["\(row)_\(col)"]
-                        boardCellView(cell: cell, draft: draft, row: row, col: col, size: cellSide)
+                        let trace = returned.first { $0.row == row && $0.col == col }
+                        boardCellView(cell: cell, draft: draft, returned: trace, row: row, col: col, size: cellSide)
                     }
                 }
             }
@@ -604,6 +606,7 @@ struct TilesGameView: View {
     private func boardCellAccessibilityLabel(
         cell: TilesBoardCellWire?,
         draft: StagedPlacement?,
+        returned: TilesReturnedTileWire?,
         row: Int,
         col: Int,
         bonus: TilesBonusSquareWire
@@ -622,12 +625,18 @@ struct TilesGameView: View {
                 : "Staged \(draft.assignedLetter.uppercased()), \(draft.tile.points) points"
             return bonusText.isEmpty ? "\(tileDesc), \(coord)" : "\(tileDesc), \(coord), \(bonusText)"
         }
-        return bonusText.isEmpty ? coord : "\(coord), \(bonusText)"
+        let square = bonusText.isEmpty ? coord : "\(coord), \(bonusText)"
+        if let returned {
+            let letter = returned.isBlank ? "blank as \(returned.letter)" : returned.letter
+            return "\(square), empty, returned \(letter)"
+        }
+        return square
     }
 
     private func boardCellView(
         cell: TilesBoardCellWire?,
         draft: StagedPlacement?,
+        returned: TilesReturnedTileWire?,
         row: Int,
         col: Int,
         size: CGFloat
@@ -658,6 +667,8 @@ struct TilesGameView: View {
                         underBonus: bonus,
                         size: size
                     )
+                } else if let returned {
+                    returnedLetter(returned, size: size)
                 } else {
                     RoundedRectangle(cornerRadius: 2.5, style: .continuous)
                         .fill(bonusBackground(bonus))
@@ -671,7 +682,28 @@ struct TilesGameView: View {
             .frame(width: size, height: size)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(boardCellAccessibilityLabel(cell: cell, draft: draft, row: row, col: col, bonus: bonus))
+        .accessibilityLabel(boardCellAccessibilityLabel(cell: cell, draft: draft, returned: returned, row: row, col: col, bonus: bonus))
+    }
+
+    private func returnedLetter(_ tile: TilesReturnedTileWire, size: CGFloat) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+        return ZStack {
+            shape.fill(Color(red: 0.95, green: 0.80, blue: 0.73))
+            shape.inset(by: 1).strokeBorder(
+                Color(red: 0.65, green: 0.30, blue: 0.25),
+                style: StrokeStyle(lineWidth: 1, dash: [3, 2])
+            )
+            Text(tile.letter)
+                .font(.system(size: size * 0.56, weight: .bold, design: .rounded).italic())
+        }
+        .overlay(alignment: .bottomTrailing) {
+            if tile.isBlank {
+                RoundedRectangle(cornerRadius: 1).strokeBorder(lineWidth: 1)
+                    .frame(width: size * 0.15, height: size * 0.15)
+                    .padding(size * 0.11)
+            }
+        }
+        .foregroundStyle(Color(red: 0.50, green: 0.18, blue: 0.16))
     }
 
     private func boardTileFace(
@@ -979,9 +1011,15 @@ struct TilesGameView: View {
                 }
                 .buttonStyle(FeltRaisedButtonStyle())
             } else {
-                Button("Play Word") {
+                Button {
                     submitStagedWord()
+                } label: {
+                    ViewThatFits(in: .horizontal) {
+                        Text("Play Word")
+                        Text("Play")
+                    }
                 }
+                .accessibilityLabel("Play word")
                 .buttonStyle(IvoryCommitButtonStyle(compact: compact))
                 .disabled(!state.legal.canPlayTiles || staged.isEmpty || isActionLocked)
 
@@ -1048,7 +1086,7 @@ struct TilesGameView: View {
         let who = tableSeats.displayName(lookup.playedBy, selfSeatID: seatID)
         let verdict = isValidPlay
             ? "+\(lookup.totalPoints) pts"
-            : "Returned to rack · turn passed"
+            : (profile.isCompact ? "Tiles returned" : "Returned to rack · turn passed")
 
         return HStack(spacing: 8) {
             Text(who)
@@ -1065,7 +1103,7 @@ struct TilesGameView: View {
                             Text(wordItem.valid ? "✓" : "✕")
                                 .font(.system(size: profile.isCompact ? 10.5 : 11.5, weight: .black))
                         }
-                        .foregroundStyle(wordItem.valid ? CardHandTone.feltMint : HousePalette.alertCoral)
+                        .foregroundStyle(wordItem.valid ? CardHandTone.feltMint : Color(red: 1, green: 0.65, blue: 0.59))
                         .padding(.horizontal, 7)
                         .padding(.vertical, 2.5)
                         .background(
@@ -1078,8 +1116,9 @@ struct TilesGameView: View {
 
             Text(verdict)
                 .font(.caption2.weight(.semibold))
-                .foregroundStyle(isValidPlay ? HousePalette.textSecondary : HousePalette.alertCoral)
+                .foregroundStyle(HousePalette.textSecondary)
                 .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
