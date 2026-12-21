@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
     <title>Pitch · Deal 42</title>
     <link rel="stylesheet" href="../../../web/app.css" />
+    <link rel="stylesheet" href="../../../web/games/deck.css" />
     <link rel="stylesheet" href="./tricks.css" />
   </head>
   <body class="in-game">
@@ -37,7 +38,7 @@
         <button id="next" aria-label="Next play">
           <svg viewBox="0 0 24 24"><path d="M18 5v14M6 5l10 7-10 7z" /></svg>
         </button>
-        <input id="seek" aria-label="Play number" type="range" value="5" min="0" max="18" step="1" />
+        <input id="seek" aria-label="Hand progress" type="range" value="5" min="0" max="20" step="1" />
         <output id="frame" for="seek"></output>
       </div>
       <button id="play">Play this hand</button>

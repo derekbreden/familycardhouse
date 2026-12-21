@@ -1,5 +1,5 @@
 import { practice, suits, ranks, suitMark, otherRedOrBlack, cardName, caption, allowed } from "./deal.mjs";
-import { face, pip, back, deckDefs, jesterHatSvg, jokerStarSvg } from "./deck.mjs";
+import { face, pip, back } from "./deck.mjs";
 import { portrait } from "./portraits.mjs";
 import { icon } from "./icons.mjs";
 
@@ -76,13 +76,16 @@ function people() {
     .map((name, i) => {
       const call = state.auction.history.find((item) => item.seat === name)?.bid;
       const high = state.auction.high_bidder === name;
+      const count = state.hand_counts[name];
+      const backs = `<div class="held-backs" role="img" aria-label="${name} has ${count} ${count === 1 ? "card" : "cards"} left"
+        style="--count:${count}">${back.repeat(count)}</div>`;
       const speech =
         call && view.phase === "auction"
           ? `<div class="speech ${high ? "highest" : ""}">${high ? "<small>High bid</small>" : ""}${call.kind === "pass" ? "Pass" : call.kind === "moon" ? "Moon" : call.amount}</div>`
           : "";
       return `<div class="seat s${i + 1}" id="seat-${name}">
      <div class="portrait">${portrait(name)}<span aria-label="Camera off">${icon("video")}</span></div>
-     <div class="name">${name === state.dealer ? chip : ""}${name}</div>${speech}
+     ${backs}<div class="name">${name === state.dealer ? chip : ""}${name}</div>${speech}
    </div>`;
     })
     .join("");
@@ -163,6 +166,7 @@ function showHand() {
     const raised = selected.has(c.id);
     const up = game.trumps(c, preview);
     const playable = legal.includes(c.id);
+    const aside = state.your_exchange?.set_aside_card_ids.includes(c.id);
     const disabled =
       !!result ||
       (exchange
@@ -181,7 +185,7 @@ function showHand() {
       "card",
       i + 1 < cards.length ? "covered" : "",
       raised ? "selected" : "",
-      legal.length && !playable ? "blocked" : "",
+      aside || legal.length && !playable ? "blocked" : "",
       up ? "lift" : "",
     ].join(" ");
     const action = canChoose
@@ -201,7 +205,8 @@ function showHand() {
     if (!privateCard) el.querySelector(".secret")?.remove();
     el.setAttribute(
       "aria-label",
-      action + " " + cardName(c) + (privateCard ? ", you hold the called card" : ""),
+      action + " " + cardName(c) + (aside ? ", set aside to burn" : "")
+        + (privateCard ? ", you hold the called card" : ""),
     );
     el.style.cssText = `width:${cardW}px;left:${x}px;top:${y}px;z-index:${i + 1};--tilt:${tilt}deg`;
   });
@@ -212,7 +217,7 @@ function layout() {
   table.classList.toggle("drawing", view.phase === "exchange" && isMine());
   const trickNumber = result?.number || (view.phase === "play" ? state.trick_number : null);
   $("game").innerHTML =
-    `<strong>Pitch</strong><span>Hand ${state.hand_number}${trickNumber ? " · Trick " + trickNumber : ""}</span>`;
+    `<strong>Pitch</strong><span>All suits · Hand ${state.hand_number}${trickNumber ? " · Trick " + trickNumber : ""}</span>`;
   $("score").innerHTML = `<span>${icon("pencil")} Scores</span>`;
   table.dataset.phase = view.phase;
 
@@ -239,7 +244,6 @@ function fail(e) {
 async function start() {
   size();
   texture();
-  document.body.insertAdjacentHTML("afterbegin", deckDefs);
   $("pause").innerHTML = icon("pause");
   const response = await fetch("target/pitch_study.wasm");
   if (!response.ok) throw new Error("Build the Pitch study to deal a hand.");
@@ -278,22 +282,18 @@ function call() {
    <div class="bidline">${suits.map((s) => btn("trump/" + s, pip(s) + nameOf(s), "key suit")).join("")}</div></div>`;
   const same = otherRedOrBlack[preview];
   const names = Object.keys(ranks);
-  names.splice(4, 0, "off_jack", "high_joker", "low_joker");
+  names.splice(4, 0, "off_jack");
   names.splice(-1, 0, "off_three");
-  const options = names.map((value, i) => {
-    const id = game.order[preview][i];
-    const unavailable = state.your_hand.some((c) => c.id === id);
-    const joker = value.endsWith("joker");
+  const options = names.map((value) => {
     const suit = value.startsWith("off") ? same : preview;
     const rank = value.replace("off_", "");
-    const label = joker ? value.replace("_", " ") : rank + " of " + suit;
-    const mark = joker
-      ? jesterHatSvg(value === "high_joker") + jokerStarSvg(value === "high_joker")
-      : ranks[rank] + pip(suit);
+    const unavailable = state.your_hand.some(c => c.face.suit === suit && c.face.rank === rank);
+    const label = rank + " of " + suit;
+    const mark = ranks[rank] + pip(suit);
     return btn(
       "partner/" + value,
       mark,
-      "key rank " + (joker ? (value === "high_joker" ? "wild joker-hi" : "wild joker-lo") : suit),
+      "key rank " + suit,
       `aria-pressed="${partner === value}" aria-label="${unavailable ? "Held" : "Call"} ${label}" ${unavailable ? "disabled" : ""}`,
     );
   });
@@ -320,9 +320,10 @@ function controls() {
       const kept = state.your_hand.length - selected.size;
       const suggested = game.discards(view);
       const unchanged = suggested.length === selected.size && suggested.every((id) => selected.has(id));
-      const label =
-        kept === 6 ? "Keep these 6" : kept > 6 ? `Discard ${kept - 6} more` : `Take ${6 - kept} back`;
-      return `<div class="accept">${unchanged ? "" : btn("resetSwap", icon("replay") + " Undo edits", "subtle")}${btn("keep", label + (kept === 6 ? " " + icon("check") : ""), "key acceptKey", kept === 6 ? "" : "disabled")}</div>`;
+      const target = rule.keep_cards;
+      const label = kept === target ? `Keep these ${target}`
+        : kept > target ? `Discard ${kept - target} more` : `Take ${target - kept} back`;
+      return `<div class="accept">${unchanged ? "" : btn("resetSwap", icon("replay") + " Undo edits", "subtle")}${btn("keep", label + (kept === target ? " " + icon("check") : ""), "key acceptKey", kept === target ? "" : "disabled")}</div>`;
     }
     case "play": {
       if (!isMine()) return "";
@@ -355,10 +356,12 @@ function contract() {
 
 function played(trick) {
   return trick
-    .map(({ seat, card }) => {
+    .map(({ seat, card, burned_cards: burns = [] }) => {
       const place = state.seats.indexOf(seat);
       const won = result?.winner === seat;
-      return `<div class="played p${place} ${won ? "won" : ""}" data-play="${card.id}" aria-label="${seat} played ${cardName(card)}">${face(card)}</div>`;
+      const under = burns.map((c, i) => `<span class="under" style="--depth:${burns.length - i}">${face(c)}</span>`).join("");
+      const credit = burns.length ? ", burned " + burns.map(cardName).join(", ") : "";
+      return `<div class="played p${place} ${won ? "won" : ""}" data-play="${card.id}" aria-label="${seat} played ${cardName(card)}${credit}">${under}${face(card)}</div>`;
     })
     .join("");
 }

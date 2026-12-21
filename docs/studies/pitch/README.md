@@ -7,7 +7,7 @@ From the repository root, with Rust and Node installed, run these commands.
 ```sh
 rustup target add wasm32-unknown-unknown
 ./docs/studies/pitch/build.sh
-node --test docs/studies/pitch/*.test.mjs
+node --test docs/studies/pitch/*.test.mjs docs/studies/pitch/*/*.test.mjs
 local-url --open docs/studies/pitch/tricks.html
 ```
 
@@ -15,9 +15,9 @@ Any static HTTP server rooted at the repository root also works. The build write
 
 ## [Which cards can I play?](choice/index.html)
 
-Try [calling J♥](choice/index.html#call/rim/plain), [the lead after that call](choice/index.html#pickup/rim/now) and [Jo’s lead](choice/index.html#six/rim/reach/before). Both tables share one deal and one private choice. On a narrow screen use the double arrow to switch between them. Replay starts one decision earlier. Select a card, switch tables, and press the same card again. The [findings](choice/index.html#findings) include the recommendation and comparisons with other ways to show a choice.
+Try [calling J♥](choice/index.html#call/rim/plain), [the lead after that call](choice/index.html#pickup/rim/now), [finding the called jack at the bottom of the kitty](choice/index.html#found/rim/now) and [Jo’s lead](choice/index.html#six/rim/reach/before). Both tables share one deal and one private choice. On a narrow screen use the double arrow to switch between them. Replay starts one decision earlier. Select a card, switch tables, and press the same card again. The [findings](choice/index.html#findings) include the recommendation and comparisons with other ways to show a choice.
 
-Serve from the repository root with `local-url docs/studies/pitch/choice/index.html`. This study reads the existing Solo engine in `site/solo/`. Run `node --test docs/studies/pitch/choice/deals.test.mjs` for the ten starting positions, legal replies and scoring.
+Serve from the repository root with `local-url docs/studies/pitch/choice/index.html`. This study reads the existing Solo engine in `site/solo/`. Run `node --test docs/studies/pitch/choice/deals.test.mjs` for all starting positions, legal replies and scoring.
 
 To repeat the movement comparison, use [one table](choice/index.html?single=1#six/rim/now/before). Size the inner table to 390 × 814 or 1024 × 768 CSS pixels. Use the right-handed spread. For each card, measure the center of the bounding rectangle of `.pc-indices > g:first-child` inside its button before Jo acts and again after her ace settles. Compare the largest straight-line distance for each treatment. These are layout measurements. The interruption test is whether someone returning mid-conversation knows where to press.
 
@@ -31,7 +31,7 @@ Run `node --test docs/studies/pitch/arena/deals.test.mjs` to check every legal l
 
 [Start with Play solo](hand.html?home), [watch the opening lead](hand.html?lead), [play the first trick](hand.html) or [start with the three selected](hand.html?selected). The [size comparison](sizes.html) keeps the table at one CSS pixel per pixel of the selected viewport. Rotate or change sizes during a turn to carry the same selection across layouts.
 
-The practice hand starts after the auction. Grandpa took the bid for seven, chose hearts and called the king. Open the slip at his seat to see everyone’s bid. The slip names the partner once the king is played. Open Scores for each player’s running total. Menu lets you leave the table and resume the same hand. Play solo starts this deal again.
+The practice hand starts after the auction. Grandpa took the bid for seven, chose hearts and called the queen. Open the slip at his seat to see everyone’s bid. May plays that queen on the first trick, revealing her partnership with Grandpa. Open Scores for each player’s running total. Menu lets you leave the table and resume the same hand. Play solo starts this deal again.
 
 Each seat shows one back per remaining card. The gold marker follows the player who needs to act. Select a card, wait as long as you like and press the same spot or its blue Play tab. The face stays put. Another card changes the choice. Tap the felt or press Escape to clear it. Dragging a card up and releasing also plays it.
 
@@ -49,12 +49,13 @@ The check compares the four camera frames, visible backs, bidder and active seat
 
 * [Start before the first card](tricks.html?step=0). You bid seven in hearts and called the jack of diamonds. Tap **Play this hand** to choose your own four plays. The other seats follow their own card order, and the engine decides the lead and score.
 * [Stop just before Jo plays](tricks.html?step=4). Advance once. Switch between **By seat** and **In play order** without changing the cards. Scrub to the third trick, when May leads and Grandpa is out.
-* Switch Jo’s first card. Only the order of her three and nine changes in the recording. [The three on trick one](tricks.html?step=18&focus=three) goes to your ace. [The three on trick two](tricks.html?step=18&jo=9&focus=three) goes to May’s queen. The same four tricks go to the same winners. You and Grandpa collect eight or five, scoring +8 or −7.
+* [Take the last turn](tricks.html?play&step=19). Grandpa and May have already gone out. You still hold two cards. Show the ace of spades to the table if you like, then say “I’m out.” The ace stays out of the trick and the other hands come down together.
+* Switch Jo’s first card. Only the order of her three and nine changes in the recording. [The three on trick one](tricks.html?step=20&focus=three) goes to your ace. [The three on trick two](tricks.html?step=20&jo=9&focus=three) goes to May’s queen. The same four tricks go to the same winners. You and Grandpa collect eight or five, scoring +8 or −7.
 * In the score, open either three. The winner has a check. The selected point is marked under the corresponding card. The scorekeeper uses the engine’s actual award recipient, including rules that give low to the player who played it.
 
 ### What the comparison measures
 
-Both versions reserve places before anyone plays. On a 1194 × 834 CSS pixel Chrome viewport the row moved your card center by 330 pixels between the second and third tricks. You led the second and played fourth on the third. By seat, all twelve repeat plays landed at the previous location of that player’s card to the nearest pixel. The live web table uses that layout. Review uses play order so readers can follow the sequence left to right.
+The live table uses play order. You led the second trick and played fourth on the third. Compare that movement with **By seat**, which keeps the same place for each player even as people go out. The recording includes 17 cards and three declarations. Watch Grandpa’s four backs stay up until his turn on the third trick.
 
 Distance is a layout measurement. To check comprehension, let a player miss the last card while talking, then ask who took the three, how they know and who leads next. Let them recover unaided. Alternate the order of layouts and the location of the three between players. A confident wrong answer deserves investigation even if every card rendered and every automated check passed.
 
@@ -74,4 +75,4 @@ Pass to see the off-jack and hidden partner. Bid seven and pick diamonds to see 
 
 Pause to replay the bidding, change the pace or start a shuffled game. The score sheet shows who collected each point in the latest hand. Refreshing starts over.
 
-The bidding study uses five-player, 13-point Pitch with six cards kept and off-suit play enabled. It skips the cut. The fixed opening cards and the computer players' decisions are practice examples. The family's own rules still need to be observed.
+This separate all-suits exercise lets you choose off-suit discards and follow suit. In the [family game](tricks.html?play), only trump enters a trick, and the called card has to fall on the first one.

@@ -1,5 +1,5 @@
 import { allowed, caption, cardName, practice } from "./deal.mjs";
-import { back, deckDefs, face, pip } from "./deck.mjs";
+import { back, face, pip } from "./deck.mjs";
 import { dimensions, spread } from "./spread.mjs";
 
 const $ = (q) => document.querySelector(q);
@@ -11,7 +11,6 @@ const mark = (c) => c.face.joker ? "Joker" : caption(c);
 const seatFor = (seat) => seat === "You" ? $("#self") : document.getElementById(seat);
 const turn = document.createElement("span");
 turn.className = "turn";
-document.body.insertAdjacentHTML("afterbegin", deckDefs);
 const cameraOff = `<svg viewBox="0 0 28 24" role="img" aria-label="Camera off">
   <path d="M7 4h11a2 2 0 0 1 2 2v8m0-5 6-4v13l-3-2M2 7v11a2 2 0 0 0 2 2h14M2 1l23 22"/>
 </svg>`;
@@ -40,8 +39,13 @@ function placeBid() {
 
 function showBacks(seat, n) {
   const fan = seatFor(seat).querySelector(".backs");
-  fan.setAttribute("aria-label", `${seat} has ${n} ${n === 1 ? "card" : "cards"} left`);
-  if (fan.childElementCount === n) return;
+  const out = game.view.state.out_hands.some(hand => hand.seat === seat);
+  fan.setAttribute("aria-label", `${seat} has ${n} ${n === 1 ? "card" : "cards"} left` + (out ? ", out" : ""));
+  if (out) {
+    fan.textContent = "Out";
+    return;
+  }
+  if (fan.childElementCount === n && n > 0) return;
   fan.innerHTML = back.repeat(n);
   for (const [i, card] of [...fan.children].entries()) {
     const offset = i - (n - 1) / 2;
@@ -61,7 +65,7 @@ function start(chosen = false, fromLead = false) {
   game.reset({ seed: 12356, trumpOnly: true });
   game.move({ action: "bid", amount: 7 }, "Grandpa");
   for (const s of ["May", "Frank", "Jo", "You"]) game.move({ action: "pass" }, s);
-  game.move({ action: "choose_trump", suit: "hearts", call_partner_rank: "king" }, "Grandpa");
+  game.move({ action: "choose_trump", suit: "hearts", call_partner_rank: "queen" }, "Grandpa");
   if (!fromLead) for (let i = 0; i < 4; i++) game.advance();
   if (chosen && !fromLead) selected = game.view.state.your_hand.find(c => caption(c) === "3♥").id;
   paint();
@@ -101,8 +105,9 @@ function play(id, origin) {
   if (drag || !legal.includes(id) || dialog.open) return;
   selected = null;
   const keyboard = document.activeElement?.matches(".held:focus-visible");
+  const before = game.view.state;
   game.move({ action: "play_card", card_id: id });
-  afterMove(origin ?? hand.querySelector(`[data-id="${id}"] .stock`).getBoundingClientRect());
+  afterMove(before, origin ?? hand.querySelector(`[data-id="${id}"] .stock`).getBoundingClientRect());
   if (keyboard) hand.querySelector(":enabled")?.focus({ preventScroll: true });
 }
 
@@ -162,10 +167,17 @@ function travel(node, rect, gather) {
   });
 }
 
-function afterMove(origin) {
-  if (!game.view.state.current_trick.length) showing = game.view.state.last_trick;
+function afterMove(before, origin) {
+  const { state } = game.view;
+  const out = state.out_hands.length > before.out_hands.length;
+  const laid = state.laid_hands.length > 0;
+  if (!laid && state.completed_tricks.length > before.completed_tricks.length) showing = state.last_trick;
   paint();
-  travel($("#plays .played:last-child"), origin, false);
+  if (out) {
+    const seat = state.out_hands.at(-1).seat;
+    $("#announcement").textContent = seat + " is out. " + $("#announcement").textContent;
+    travel(seatFor(seat).querySelector(".backs"), origin, false);
+  } else travel($("#plays .played:last-child"), origin, false);
 }
 
 function schedule() {
@@ -187,8 +199,9 @@ function schedule() {
   } else if (game.view.phase === "play" && !game.view.active_seats.includes("You")) {
     timer = setTimeout(() => {
       const origin = seatFor(game.view.active_seats[0]).querySelector(".back:last-child").getBoundingClientRect();
+      const before = game.view.state;
       game.advance();
-      afterMove(origin);
+      afterMove(before, origin);
     }, 1050);
   }
 }

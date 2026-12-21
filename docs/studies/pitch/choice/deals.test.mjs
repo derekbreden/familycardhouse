@@ -21,6 +21,22 @@ test('the bid of seven and the call for J♥ do not invite a play from the nine'
   assert.deepEqual(plays(lead).sort(),['A♥','K♥','J♦','Joker','3♥','2♥'].sort())
 })
 
+test('the last card in the kitty is the call, so only the jack can lead', async () => {
+  const game = await deal(bytes)
+  const before = game.start('found',true)
+  assert.equal(before.phase,'choose_trump_and_partner')
+  const hand = game.step()
+  assert.equal(name(hand.state.your_exchange.kitty_cards.at(-1)), 'J♥')
+  assert.equal(hand.state.going_alone,true)
+  assert.equal(game.see('May').state.going_alone,false)
+  assert.deepEqual(plays(hand),['J♥'])
+  const ace = hand.state.your_hand.find(card => name(card) === 'A♥')
+  assert.throws(() => game.submit({action:'play_card',card_id:ace.id}), /called card/)
+  assert.deepEqual(game.see('You'),hand)
+  game.submit({action:'play_card',card_id:legal(hand)[0]})
+  assert.equal(game.see('May').state.going_alone,true)
+})
+
 test('a reply changes what can be touched even when every face stays in place', async () => {
   const game = await deal(bytes)
   for (const [scene, lead, replies] of [
@@ -74,7 +90,7 @@ test('receiving the last kitty card gives a choice outside the hand', async () =
   assert.equal(legal(game.submit({action:'kitty_draw'})).length,6)
 })
 
-test('all ten starting positions continue through scoring with the Solo players', async () => {
+test('all starting positions continue through scoring with the Solo players', async () => {
   const game = await deal(bytes)
   for (const key of Object.keys(scenes)) {
     let view = game.start(key)

@@ -77,7 +77,8 @@ test("Stock pickup, legal discards, score and dealer rotation on fresh hands", a
     waitForSeat(p);
     p.move({ action: "choose_trump", suit: suits[i % 4], call_partner_rank: i % 2 ? "alone" : "off_three" });
     assert.equal(p.view.state.your_hand.length, 18);
-    assert.equal(p.discards(p.view).length, 12);
+    const trumps = p.view.state.your_hand.filter(c => p.trumps(c, p.view.state.trump));
+    assert.equal(p.discards(p.view).length, 18 - Math.max(6, trumps.length));
     finishHand(p);
     const scores = p.view.scores;
     p.move({ action: "next_hand" });
@@ -88,4 +89,24 @@ test("Stock pickup, legal discards, score and dealer rotation on fresh hands", a
     waitForSeat(p);
     if (p.view.phase === "exchange") finishHand(p);
   }
+});
+
+test("May shows the called queen and the other seats keep their off-suits until they go out", async () => {
+  const game = await practice(bytes);
+  game.reset({ seed: 12356, trumpOnly: true });
+  game.move({ action: "bid", amount: 7 }, "Grandpa");
+  for (const seat of ["May", "Frank", "Jo", "You"]) game.move({ action: "pass" }, seat);
+  game.move({ action: "choose_trump", suit: "hearts", call_partner_rank: "queen" }, "Grandpa");
+  for (let i = 0; i < 4; ++i) game.advance();
+  assert.equal(game.view.state.partner_seat, "May");
+  assert.equal(caption(game.view.state.current_trick[1].card), "Q♥");
+  assert.deepEqual(game.view.state.hand_counts, { Grandpa: 5, May: 5, Frank: 5, Jo: 5, You: 6 });
+  assert.equal(allowed(game.view, "play_card").playable_card_ids.length, 6);
+  for (let n = 0; game.view.phase === "play" && n < 30; ++n) {
+    if (game.view.active_seats[0] !== you) game.advance();
+    else game.move({ action: "play_card", card_id: allowed(game.view, "play_card").playable_card_ids[0] });
+  }
+  assert.equal(game.view.phase, "hand_summary");
+  assert.ok(game.view.state.out_hands.length > 0);
+  assert.equal(game.view.state.last_ledger.total_awarded_points, 13);
 });

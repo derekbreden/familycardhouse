@@ -66,7 +66,7 @@ function controls() {
   const busy = boards().some(board => board.busy)
   $('here').setAttribute('aria-pressed',beat === 'here' && !busy)
   $('here').textContent = key === 'call' ? 'Your call' : key === 'kitty' ? 'Your look'
-    : ['eight','pickup'].includes(key) ? 'Your lead' : 'Your play'
+    : ['eight','pickup','found'].includes(key) ? 'Your lead' : 'Your play'
   const active = v.active_seats[0] === 'You' ? 'Sam' : v.active_seats[0]
   $('next').textContent = end ? 'Restart' : (active || 'Next') + ' →'
   $('next').hidden = !end && game.mine
@@ -92,14 +92,14 @@ function start(before = false) {
   game.start(key,before)
   let initial = null
   if (key === 'call') initial = {suit:'hearts', rank:before ? null : 'jack'}
-  if (['eight','pickup'].includes(key) && before) initial = {suit:scenes[key].suit ?? 'hearts', rank:'jack'}
+  if (['eight','pickup','found'].includes(key) && before) initial = {suit:scenes[key].suit ?? 'hearts', rank:'jack'}
   paint(true,initial)
 }
 function submit(action) {
   stopReplay()
   if (action.action === 'next_hand') return start()
   game.submit(action)
-  beat = beat === 'before' && ['eight','pickup'].includes($('scene').value) ? 'here' : 'after'
+  beat = beat === 'before' && ['eight','pickup','found'].includes($('scene').value) ? 'here' : 'after'
   paint()
 }
 function next() {

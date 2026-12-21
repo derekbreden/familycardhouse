@@ -92,6 +92,8 @@ export async function practice(bytes) {
       case "exchange":
         return { action: "discard", card_ids: discards(view) };
       case "play": {
+        const out = allowed(view, "announce_out");
+        if (out) return out;
         const ids = allowed(view, "play_card").playable_card_ids;
         const led = current_trick[0]?.card.face.suit;
         const value = (c) =>

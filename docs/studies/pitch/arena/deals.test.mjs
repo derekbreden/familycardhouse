@@ -13,7 +13,7 @@ test('four draws join four held diamonds, with only six leads available', async 
   const v = game.start('eight')
   assert.equal(v.state.auction.high_bid, 10)
   assert.equal(v.state.trump, 'diamonds')
-  assert.deepEqual(v.state.hand_counts, {You:8, Grandpa:2, May:2, Frank:2, Jo:3})
+  assert.deepEqual(v.state.hand_counts, {You:8, Grandpa:6, May:6, Frank:6, Jo:6})
   assert.equal(v.state.called_partner_label, 'J♦')
   assert.ok(game.see('Jo').state.your_hand.map(label).includes('J♦'))
   assert.deepEqual(names(v, v.state.your_exchange.drawn_card_ids), ['J♥','7♦','5♦','4♦'].sort())
@@ -73,7 +73,8 @@ test('the same six leads in two different hands leave twelve and ten points resp
       let v = game.move({action:'play_card', card_id})
       for (let i = 0; v.phase === 'play' && i < 30; i++) {
         const turn = game.see(v.active_seats[0])
-        v = game.move({action:'play_card', card_id:leads(turn)[0]})
+        const out = turn.legal_actions.allowed.find(a => a.action === 'announce_out')
+        v = game.move(out ?? {action:'play_card', card_id:leads(turn)[0]})
       }
       assert.equal(v.phase, 'hand_summary')
       assert.equal(v.state.last_ledger.total_awarded_points, total)

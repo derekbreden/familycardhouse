@@ -9,10 +9,12 @@ export function checkHand() {
   if (frames.length !== 4 || frames.some(r => !r.width || r.width !== first.width || r.height !== first.height)) {
     throw new Error("The video frames differ in size");
   }
-  const counts = { Grandpa: 3, May: 1, Frank: 1, Jo: 2 };
+  const counts = { Grandpa: 5, May: 5, Frank: 5, Jo: 5 };
   for (const chair of chairs) {
     const cardsLeft = chair.querySelectorAll(".back");
     if (cardsLeft.length !== counts[chair.id]) throw new Error("Wrong hand count for " + chair.id);
+    const label = chair.querySelector(".backs").getAttribute("aria-label");
+    if (label !== chair.id + " has 5 cards left") throw new Error("Wrong accessible count for " + chair.id);
     for (const back of cardsLeft) {
       const r = back.getBoundingClientRect();
       const top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);

@@ -141,6 +141,8 @@ button:focus-visible { outline: 3px solid white; outline-offset: 3px }
 .camera > svg { width: 22%; height: 30%; color: #afc2bb }
 .backs {
   position: relative;
+  font-weight: 650;
+  line-height: 1.8;
   margin-top: calc(var(--back) * -.12);
   height: calc(1.55 * var(--back));
 }
@@ -375,7 +377,7 @@ li { padding: 9px 0; border-bottom: 1px solid #dfedd228; font-size: 18px }
 .banks #seats {
   --cam: clamp(62px, min(19.5cqw, 23cqh), 126px);
   --name: clamp(13px, min(3.8cqw, 4.8cqh), 18px);
-  --back: clamp(15px, min(5.8cqw, 6.9cqh), 34px);
+  --back: min(3.65cqw, 6.9cqh, 34px);
   --side: 14.75%;
   --north: 11.5%;
 }
@@ -417,7 +419,7 @@ li { padding: 9px 0; border-bottom: 1px solid #dfedd228; font-size: 18px }
   .banks .Grandpa, .banks .Jo { top: max(78%, 179px) }
   .banks .turn { padding-block: .22em }
   .banks .backs { margin-top: -2px }
-  .banks #seats { --back: 5.6cqh; --cam: min(20cqw,23.5cqh); --name: clamp(11px,4.7cqh,14px) }
+  .banks #seats { --back: min(3.65cqw, 5.6cqh); --cam: min(20cqw,23.5cqh); --name: clamp(11px,4.7cqh,14px) }
   .banks .You { --trick-w: 17cqh }
   .banks #outcome { font-size: clamp(14px,4.2cqw,18px) }
 }

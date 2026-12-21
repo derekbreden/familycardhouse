@@ -19,7 +19,7 @@ export async function deal42(bytes, nineFirst = false) {
   }
   const hands = {
     You: ["A♥", "3♦", "K♥", "Low joker"],
-    Grandpa: ["8♥", "J♦"],
+    Grandpa: ["J♦", "8♥"],
     May: ["2♥", "Q♥", "5♥"],
     Frank: ["4♥", "High joker", "10♥", "6♥"],
     Jo: [...(nineFirst ? ["9♥", "3♥"] : ["3♥", "9♥"]), "J♥", "7♥"],
@@ -27,7 +27,9 @@ export async function deal42(bytes, nineFirst = false) {
   function play(cardId) {
     const seat = game.view.active_seats[0];
     const view = game.look(seat);
-    const legal = allowed(view, "play_card").playable_card_ids;
+    const out = allowed(view, "announce_out");
+    if (out && cardId == null) return game.move(out, seat);
+    const legal = allowed(view, "play_card")?.playable_card_ids ?? [];
     const cards = view.state.your_hand.filter((c) => legal.includes(c.id));
     const card =
       cardId == null

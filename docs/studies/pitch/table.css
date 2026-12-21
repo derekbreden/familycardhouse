@@ -200,6 +200,29 @@ svg {
 .s4 {
   left: 90%;
 }
+.held-backs {
+  position: absolute;
+  top: 71px;
+  left: 10%;
+  width: 58%;
+  height: 23px;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+.held-backs .back {
+  height: 100%;
+  width: auto;
+  flex-shrink: 0;
+  box-shadow: 0 1px 2px #0005;
+}
+.held-backs .back + .back {
+  margin-left: min(-5px, calc((100% - 16px) / max(1, var(--count) - 1) - 16px));
+}
+.phone .held-backs { top: 44px; height: 16px; left: 0; }
+.phone .held-backs .back + .back {
+  margin-left: min(-3px, calc((100% - 11px) / max(1, var(--count) - 1) - 11px));
+}
 .portrait {
   width: 106px;
   aspect-ratio: 5/4;
@@ -797,6 +820,23 @@ svg {
   box-shadow:
     0 2px 0 #b6ae9b,
     0 9px 16px #041f2899;
+}
+.played > .paper {
+  position: relative;
+  display: block;
+  border-radius: inherit;
+  background: var(--paper);
+  box-shadow: -1px 0 5px #0002;
+}
+.played .under {
+  position: absolute;
+  inset: 0;
+  translate: calc(-30% * var(--depth)) calc(4% * var(--depth));
+  z-index: -1;
+  background: var(--paper);
+  border-radius: inherit;
+  filter: brightness(.8);
+  box-shadow: -1px 2px 5px #0004;
 }
 .p0 {
   left: 50%;

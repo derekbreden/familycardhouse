@@ -11,6 +11,7 @@ export const scenes = {
   call:   {title: 'Calling the jack', seed: 28, bid: 7, call: 'jack'},
   eight:  {title: 'Eight trumps', seed: 4282918995, bid: 10, suit: 'diamonds', call: 'jack'},
   pickup: {title: 'After calling J♥', seed: 28, bid: 7, call: 'jack'},
+  found:  {title: 'The called jack is in the kitty', seed: 64, bid: 7, call: 'jack'},
   last:   {title: 'The last card', seed: 22, classic: true, skip: 26},
   catch:  {title: 'Across from the ace', seed: 4282918995, bid: 10, suit: 'diamonds', call: 'jack', viewer: 'Grandpa'},
   twins:  {title: 'Two jokers', seed: 40},
@@ -49,7 +50,7 @@ export async function deal(bytes) {
     if (seats === 5) trump.call_partner_rank = call ?? 'alone'
     next = null
     if (key === 'call') return view
-    if (key === 'eight' || key === 'pickup') next = trump
+    if (['eight','pickup','found'].includes(key)) next = trump
     else {
       play(trump)
       for (let i = 0; i < (scenes[key].skip ?? 0); i++) step()
