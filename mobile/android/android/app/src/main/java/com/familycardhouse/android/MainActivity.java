@@ -7,6 +7,7 @@ import android.os.Bundle;
 import android.util.Rational;
 import android.view.View;
 import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.webkit.PermissionRequest;
 import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
@@ -29,6 +30,13 @@ public class MainActivity extends BridgeActivity {
             WebView page = getBridge().getWebView();
             if (page != null && page.getParent() instanceof View container) {
                 container.setBackgroundResource(R.color.ic_launcher_background);
+                // The navigation strip stays dark green in both room appearances.
+                container.post(() -> {
+                    WindowInsetsController bars = container.getWindowInsetsController();
+                    if (bars != null) {
+                        bars.setSystemBarsAppearance(0, WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
+                    }
+                });
                 container.setOnApplyWindowInsetsListener((view, insets) -> {
                     int edges = WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout();
                     Insets bars = insets.getInsets(edges);
