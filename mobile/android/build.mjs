@@ -3,6 +3,8 @@ import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 // Capacitor serves the same offline tables, settings and illustrations as the site.
 await mkdir('web/generated', { recursive: true });
 await mkdir('web/solo', { recursive: true });
+await copyFile('node_modules/jsqr/dist/jsQR.js', 'web/generated/jsQR.js');
+await copyFile('node_modules/jsqr/LICENSE', 'web/generated/jsQR-LICENSE.txt');
 for (const name of ['bridge.js', 'invite.js', 'prefs.js']) {
   await copyFile('dist/' + name, 'web/generated/' + name);
 }

@@ -17,7 +17,6 @@ function currentViewFromHash() {
 }
 
 function renderView(name) {
-  if (name === 'join') void checkScanner();
   if (name !== 'join' && $('invite-scanner').open) $('invite-scanner').close();
   const active = name === 'family' ? 'home' : name;
   document.body.dataset.view = name;
@@ -253,46 +252,50 @@ function stopCamera() {
 scanner.onclose = stopCamera;
 window.addEventListener('pagehide', stopCamera);
 $('scan-cancel').onclick = () => scanner.close();
-async function checkScanner() {
-  if (!$('scan-invite').hidden || !window.BarcodeDetector?.getSupportedFormats || !navigator.mediaDevices?.getUserMedia) return;
-  try {
-    const formats = await BarcodeDetector.getSupportedFormats();
-    if (!formats.includes('qr_code')) return;
-    $('scan-invite').hidden = false;
-    $('camera-hint').hidden = true;
-    $('invite-label').textContent = 'Or paste an invite link';
-    updateLinkActions();
-  } catch {
-    // The camera app and paste field remain available without an in-app scanner.
-  }
+if (navigator.mediaDevices?.getUserMedia) {
+  $('scan-invite').hidden = false;
+  $('camera-hint').hidden = true;
+  $('invite-label').textContent = 'Or paste an invite link';
+  updateLinkActions();
 }
 $('scan-invite').onclick = async () => {
   $('error').textContent = '';
   scanner.showModal();
-  let detector;
+  const frame = document.createElement('canvas');
+  scanning = frame;
   try {
-    detector = new BarcodeDetector({ formats: ['qr_code'] });
-    scanning = detector;
+    // Some Android WebViews crash in the native barcode provider before JS can catch a failure.
+    await import('./generated/jsQR.js');
+    if (scanning !== frame || !scanner.open) return;
+    const context = frame.getContext('2d', { willReadFrequently: true });
     const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
-    if (scanning !== detector || !scanner.open) {
+    if (scanning !== frame || !scanner.open) {
       stream.getTracks().forEach(track => track.stop());
       return;
     }
     preview.srcObject = stream;
     await preview.play();
-    while (scanning === detector && scanner.open) {
-      const [code] = await detector.detect(preview);
-      if (scanning !== detector || !scanner.open) return;
-      if (code?.rawValue) {
-        stopCamera();
-        scanner.close();
-        await join(code.rawValue);
-        return;
+    while (scanning === frame && scanner.open) {
+      if (preview.readyState >= 2 && preview.videoWidth && preview.videoHeight) {
+        const scale = Math.min(1, 960 / Math.max(preview.videoWidth, preview.videoHeight));
+        const width = Math.round(preview.videoWidth * scale);
+        const height = Math.round(preview.videoHeight * scale);
+        if (frame.width !== width) frame.width = width;
+        if (frame.height !== height) frame.height = height;
+        context.drawImage(preview, 0, 0, width, height);
+        const pixels = context.getImageData(0, 0, width, height);
+        const code = window.jsQR(pixels.data, width, height, { inversionAttempts: 'dontInvert' });
+        if (code?.data) {
+          stopCamera();
+          scanner.close();
+          await join(code.data);
+          return;
+        }
       }
       await new Promise(resolve => setTimeout(resolve, 180));
     }
   } catch {
-    if (!scanner.open || (detector && scanning !== detector)) return;
+    if (!scanner.open || scanning !== frame) return;
     scanner.close();
     $('error').textContent = 'Camera unavailable. Paste your host’s invitation instead.';
     invite.focus();

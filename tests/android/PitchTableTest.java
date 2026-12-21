@@ -40,6 +40,8 @@ public class PitchTableTest {
                 capture("01-home");
                 tap("#open-join");
                 waitFor("document.body.dataset.view === 'join' && $('#invite').getBoundingClientRect().width > 0");
+                js("void import('./generated/jsQR.js')");
+                waitFor("typeof window.jsQR === 'function'");
                 capture("01-join");
                 tap("#nav-back");
                 waitFor("document.body.dataset.view === 'home'");
