@@ -15,9 +15,14 @@ struct TableRoomView: View {
     @State private var showScores = false
     @State private var review: PitchTrickReview?
     @State private var afterMenu: (() -> Void)?
-    @State private var showHouse = false
+    private struct SheetRoom: Identifiable {
+        let id = UUID()
+        let room: LiveHouseRoomState
+    }
+
+    @State private var houseSheetRoom: SheetRoom?
     @State private var showLobbyRules = false
-    @State private var showOpenGames = false
+    @State private var openGamesRoom: SheetRoom?
     @State private var answeringKnock = false
 
     private var currentGameKind: GameKind? { session.tableSnapshot?.kind }
@@ -64,12 +69,14 @@ struct TableRoomView: View {
                             )
                         )
                         .id(room.gameID)
-                        if view.finished && room.isAdmin {
-                            Button("Open a game") { showOpenGames = true }
-                                .buttonStyle(InvitationButton())
-                                .frame(maxWidth: 400)
-                                .padding(.horizontal, 16).padding(.bottom, 10)
-                                .disabled(!room.isConnected)
+                        if view.finished {
+                            Button(room.isAdmin ? "Next game" : "Back to everyone") {
+                                HouseHaptics.light()
+                                session.returnToLobbyAfterGame()
+                            }
+                            .buttonStyle(InvitationButton())
+                            .frame(maxWidth: 400)
+                            .padding(.horizontal, 16).padding(.bottom, 10)
                         }
                     }
                     .background(FeltBackgroundView())
@@ -88,13 +95,19 @@ struct TableRoomView: View {
                 menuExtras.onStartNewGame = { session.restartSoloGame() }
             }
         }
-        .onChange(of: liveRoom?.gameID) { _, _ in
+        .onChange(of: liveRoom?.gameID) { _, newGameID in
             showTableMenu = false
-            showHouse = false
+            houseSheetRoom = nil
             showLobbyRules = false
             showScores = false
-            showOpenGames = false
+            if newGameID != nil { openGamesRoom = nil }
             review = nil
+        }
+        .onChange(of: liveRoom?.isAdmin) { _, isAdmin in
+            if isAdmin != true {
+                houseSheetRoom = nil
+                openGamesRoom = nil
+            }
         }
         .alert(session.activeTable?.isSolo == true ? "End this solo game?" : "Leave this table?",
                isPresented: Binding(get: { session.incomingInvite != nil },
@@ -127,17 +140,31 @@ struct TableRoomView: View {
         }
         .sheet(item: $review, onDismiss: session.resumeSoloAfterMenu) { $0 }
         .sheet(isPresented: $showScores) { TableScoresSheet(session: session).environment(\.tableSeats, tableSeats) }
-        .sheet(isPresented: $showOpenGames) {
-            if let liveRoom, liveRoom.isAdmin, liveRoom.gameID == nil {
-                LiveGameShelf(room: liveRoom) { game in
-                    showOpenGames = false
-                    session.changeGame(.invitation(game: game), in: liveRoom)
+        .sheet(item: $openGamesRoom) { target in
+            if target.room.isAdmin, target.room.gameID == nil {
+                LiveGameShelf(room: target.room, prefs: session.personalPrefs) { game in
+                    openGamesRoom = nil
+                    session.changeGame(.invitation(game: game), in: target.room)
                 }
+            } else {
+                RoomSheet(title: "Open a game") {
+                    Text("A game is already open.")
+                        .foregroundStyle(Room.muted)
+                        .padding(.top, 16)
+                }
+                .onAppear { openGamesRoom = nil }
             }
         }
-        .sheet(isPresented: $showHouse) {
-            if case .live(let room) = session.activeTable, room.isAdmin {
+        .sheet(item: $houseSheetRoom) { target in
+            if case .live(let room) = session.activeTable, room === target.room, room.isAdmin {
                 HouseSheet(session: session, room: room)
+            } else {
+                RoomSheet(title: "The House") {
+                    Text("Only the host can manage house settings.")
+                        .foregroundStyle(Room.muted)
+                        .padding(.top, 16)
+                }
+                .onAppear { houseSheetRoom = nil }
             }
         }
     }
@@ -153,28 +180,16 @@ struct TableRoomView: View {
                 session.pauseSoloForMenu()
                 showTableMenu = true
             } label: {
-                if currentGameKind == .pitch {
-                    pitchTool("Menu", icon: "line.3.horizontal")
-                } else {
-                    HStack(spacing: 6) {
-                        Image(systemName: "line.3.horizontal")
-                            .font(.system(size: profile.isCompact ? 13 : 14, weight: .semibold))
-                        if profile.isWide { Text("Menu").font(.subheadline.weight(.semibold)) }
-                    }
-                    .foregroundStyle(HousePalette.textPrimary)
-                    .padding(.horizontal, profile.isWide ? 13 : 11)
-                    .frame(minWidth: 44, minHeight: 40)
-                    .background(HousePalette.well.opacity(0.76), in: Capsule(style: .circular))
-                    .overlay(Capsule(style: .circular).strokeBorder(HousePalette.hairlineStrong, lineWidth: 1))
-                }
+                topbarTool("Menu", icon: "line.3.horizontal")
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Table Menu")
+            .accessibilityLabel("Table menu")
 
             if let liveRoom, liveRoom.isAdmin, !liveRoom.pending.isEmpty {
-                Button { showHouse = true } label: {
+                Button { houseSheetRoom = SheetRoom(room: liveRoom) } label: {
                     Label("\(liveRoom.pending.count)", systemImage: "door.left.hand.open")
-                        .foregroundStyle(HousePalette.brandCreamText).frame(minHeight: 44)
+                        .foregroundStyle(HousePalette.brandCreamText)
+                        .frame(minWidth: 44, minHeight: 44)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("\(liveRoom.pending.count) waiting to join")
@@ -198,18 +213,13 @@ struct TableRoomView: View {
                 Spacer(minLength: 8)
             }
 
-            if currentGameKind == .pitch {
+            if currentGameKind != nil {
                 Button { showScores = true } label: {
-                    pitchTool("Scores", icon: "list.number")
+                    topbarTool("Scores", icon: "list.number")
                 }
                 .buttonStyle(.plain)
             }
-            if isSolo && currentGameKind != .pitch {
-                Label("Video off in solo", systemImage: "video.slash.fill")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(HousePalette.textSecondary)
-                    .padding(.trailing, 4)
-            } else if let room = liveRoom {
+            if let room = liveRoom {
                 HStack(spacing: 8) {
                     if room.inExternalCall {
                         Button {
@@ -219,12 +229,12 @@ struct TableRoomView: View {
                             HStack(spacing: 5) {
                                 Image(systemName: "phone.fill")
                                     .font(.system(size: 11, weight: .semibold))
-                                Text("On Another Call")
+                                Text("On another call")
                                     .font(.caption.weight(.semibold))
                             }
                             .foregroundStyle(HousePalette.textPrimary)
                             .padding(.horizontal, 11)
-                            .frame(minWidth: 44, minHeight: 40)
+                            .frame(minWidth: 44, minHeight: 44)
                             .background(HousePalette.chromeBg, in: Capsule(style: .circular))
                             .overlay(Capsule(style: .circular).strokeBorder(HousePalette.chromeHairline, lineWidth: 1))
                         }
@@ -240,7 +250,7 @@ struct TableRoomView: View {
 
                         mediaTogglePill(
                             icon: room.videoEnabled ? "video.fill" : "video.slash.fill",
-                            label: profile.isWide ? (room.videoEnabled ? "Cam" : "Cam Off") : nil,
+                            label: profile.isWide ? (room.videoEnabled ? "Camera" : "Camera off") : nil,
                             active: room.videoEnabled
                         ) {
                             session.updateLiveMediaState(video: !room.videoEnabled, externalCall: false)
@@ -280,14 +290,14 @@ struct TableRoomView: View {
         .accessibilityLabel("On the call")
     }
 
-    private func pitchTool(_ title: String, icon: String) -> some View {
+    private func topbarTool(_ title: String, icon: String) -> some View {
         HStack(spacing: 7) {
             Image(systemName: icon).font(.system(size: 15, weight: .medium))
             Text(title).font(.system(size: 16, weight: .semibold)).lineLimit(1)
         }
         .foregroundStyle(HousePalette.textPrimary)
         .padding(.horizontal, 4)
-        .frame(minHeight: 44)
+        .frame(minWidth: 44, minHeight: 44)
         .contentShape(Rectangle())
     }
 
@@ -307,7 +317,7 @@ struct TableRoomView: View {
                 }
             }
             .padding(.horizontal, label == nil ? 11 : 12)
-            .frame(minWidth: 44, minHeight: 40)
+            .frame(minWidth: 44, minHeight: 44)
             .background(
                 active ? HousePalette.raised.opacity(0.92) : HousePalette.well.opacity(0.82),
                 in: Capsule(style: .circular)
@@ -374,7 +384,7 @@ struct TableRoomView: View {
                         }
                         if room.isAdmin && room.gameID != nil {
                             Spacer(minLength: 0)
-                            Button { showHouse = true } label: {
+                            Button { houseSheetRoom = SheetRoom(room: room) } label: {
                                 Label("Invite", systemImage: "qrcode").frame(minHeight: 44)
                             }
                         }
@@ -401,7 +411,7 @@ struct TableRoomView: View {
                                 }
                                 .buttonStyle(InvitationButton())
                                 .disabled(answeringKnock || !room.isConnected)
-                                Button { showHouse = true } label: {
+                                Button { houseSheetRoom = SheetRoom(room: room) } label: {
                                     Image(systemName: "ellipsis").frame(width: 44, height: 44)
                                 }
                                 .accessibilityLabel("At the door")
@@ -482,7 +492,7 @@ struct TableRoomView: View {
                            invitation.inProgress == true ? "In progress" : ""]
                 .filter { !$0.isEmpty }.joined(separator: " · ")
             HStack(spacing: 18) {
-                GameMiniature(rules: rules, cardWidth: 34)
+                GameMiniature(rules: rules, cardWidth: 34, prefs: session.personalPrefs)
                     .frame(width: 92).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 5) {
                     Text(title).font(.system(.title2, design: .serif, weight: .semibold))
@@ -537,7 +547,11 @@ struct TableRoomView: View {
                 }
             }
         } else if room.isAdmin {
-            Button("Open a game") { showOpenGames = true }
+            Button("Open a game") {
+                if room.isAdmin, room.gameID == nil {
+                    openGamesRoom = SheetRoom(room: room)
+                }
+            }
                 .buttonStyle(InvitationButton())
                 .disabled(!room.isConnected || room.updatingGame)
         }
@@ -747,6 +761,7 @@ struct QuickRulesContentView: View {
 
 struct LiveGameShelf: View {
     let room: LiveHouseRoomState
+    var prefs: PersonalPrefs = .default
     let open: (GameKind) -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.dismiss) private var dismiss
@@ -770,7 +785,7 @@ struct LiveGameShelf: View {
                             let rules = HouseRules(kind, saved: room.savedRules[kind.rawValue])
                             Button { open(kind) } label: {
                                 GameChoice(rules: rules, cardWidth: compact ? 32 : 42,
-                                           rowHeight: compact ? 134 : 176, live: true)
+                                           rowHeight: compact ? 134 : 176, live: true, prefs: prefs)
                             }
                             .buttonStyle(FirstSightPressButtonStyle())
                             .accessibilityHint("Open \(kind.shortTitle) for family to join")

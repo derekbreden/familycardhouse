@@ -5,8 +5,9 @@ import FCHMobileCore
 /// Full-bleed radial baize, symmetric 4:3 Opponent & Self chairs wearing the ONE exclusive
 /// `#F4B942` Turn Beacon (ZERO competing peg-color rings around video frames!), sculpted
 /// 2-peg leapfrog walnut 121-hole board in 5-hole streets, Starter card ON TOP of the Stock Deck,
-/// Crib physically beside the Dealer's chair, owner-offset pegging cards (ZERO gold glows!),
-/// and strict Ace-Low ascending (`A=1 .. K=13`) Bicycle/Kem Jumbo hand fan.
+/// Crib physically beside the Dealer's chair, owner-offset pegging cards with adaptive spacing,
+/// Pitch-elevated warm-stock Ace-Low hand fan with blue top rim + attached Play tab + swipe-up,
+/// interactive Show combo card highlights + CountAloud/Muggins clarity, and iPhone Landscape support.
 struct CribbageGameView: View {
     @Environment(\.tableSeats) private var tableSeats
     let snapshot: SeatViewSnapshot
@@ -23,13 +24,26 @@ struct CribbageGameView: View {
     @State private var inspectedCardID: UInt32? = nil
     @State private var claimedPoints: Int = 0
     @State private var showPegLogSheet = false
+    @State private var submittedVersion: UInt64? = nil
+    @State private var inspectedShowIndex: Int? = nil
+    @State private var highlightedComboKey: String? = nil
 
+    /// Clockwise seating order starting from the seat to your left.
     private var opponents: [String] {
-        state.seats.filter { $0 != seatID }
+        guard let myIdx = state.seats.firstIndex(of: seatID) else {
+            return state.seats.filter { $0 != seatID }
+        }
+        return (1..<state.seats.count).map { step in
+            state.seats[(myIdx + step) % state.seats.count]
+        }
     }
 
     private var isMyTurn: Bool {
         snapshot.activeSeats.contains(seatID)
+    }
+
+    private var isActionLocked: Bool {
+        submittedVersion == snapshot.version
     }
 
     private var orderedHand: [OrderedHandCard] {
@@ -82,10 +96,30 @@ struct CribbageGameView: View {
         "\(state.handNumber)|\(snapshot.phase)|\(state.currentShow?.owner ?? "")|\(state.currentShow?.isCrib ?? false)"
     }
 
+    private func commitPegCard(_ card: WireCard) {
+        guard snapshot.phase == "pegging",
+              isMyTurn,
+              !isActionLocked,
+              state.legal.playableCardIDs.contains(card.id)
+        else { return }
+        inspectedCardID = nil
+        submittedVersion = snapshot.version
+        HouseHaptics.medium()
+        onAction(["action": "play_card", "card_id": .from(card.id)])
+    }
+
     var body: some View {
         GeometryReader { geo in
             let profile = TableLayoutProfile(size: geo.size)
             ZStack {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        if inspectedCardID != nil {
+                            inspectedCardID = nil
+                        }
+                    }
+
                 if snapshot.finished {
                     summaryPhase(profile: profile)
                 } else {
@@ -93,7 +127,11 @@ struct CribbageGameView: View {
                     case "hand_summary", "game_over", "finished":
                         summaryPhase(profile: profile)
                     default:
-                        activeCribbageTable(size: geo.size, profile: profile)
+                        if profile.isPhoneLandscape {
+                            phoneLandscapeCribbageTable(size: geo.size, profile: profile)
+                        } else {
+                            activeCribbageTable(size: geo.size, profile: profile)
+                        }
                     }
                 }
             }
@@ -113,20 +151,40 @@ struct CribbageGameView: View {
                 )
             }
         }
+        .task(id: submittedVersion) {
+            guard submittedVersion != nil else { return }
+            try? await Task.sleep(for: .milliseconds(1800))
+            if !Task.isCancelled {
+                submittedVersion = nil
+            }
+        }
+        .onChange(of: snapshot.version) { _, _ in
+            submittedVersion = nil
+        }
         .onChange(of: snapshot.phase) { _, _ in
             selectedDiscardIDs.removeAll()
             inspectedCardID = nil
+            inspectedShowIndex = nil
+            highlightedComboKey = nil
         }
         .onChange(of: state.handNumber) { _, _ in
             selectedDiscardIDs.removeAll()
             inspectedCardID = nil
+            inspectedShowIndex = nil
+            highlightedComboKey = nil
+        }
+        .onChange(of: state.scoredShows.count) { _, newCount in
+            if newCount > 0 {
+                inspectedShowIndex = newCount - 1
+                highlightedComboKey = nil
+            }
         }
         .onChange(of: showResetKey) { _, _ in
             claimedPoints = 0
         }
     }
 
-    // MARK: - Active Full-Bleed Cribbage Parlor Table
+    // MARK: - Active Full-Bleed Cribbage Parlor Table (Portrait + iPad)
 
     private func activeCribbageTable(size: CGSize, profile: TableLayoutProfile) -> some View {
         let fanBudgetWidth: CGFloat = profile.isCompact
@@ -135,12 +193,12 @@ struct CribbageGameView: View {
         let dealerIsOpponent = state.dealer != nil && state.dealer != seatID
 
         return VStack(spacing: 0) {
-            // Top Zone: Opponent Chair(s) + Crib tucked beside Dealer when Opponent deals
-            HStack(alignment: .center, spacing: profile.isCompact ? 14 : 24) {
+            // Top Zone: Opponent Chair(s) rotated clockwise + Crib tucked beside Dealer when Opponent deals
+            HStack(alignment: .center, spacing: profile.isCompact ? 12 : 24) {
                 Spacer(minLength: 4)
                 ForEach(opponents, id: \.self) { opp in
-                    let isActive = snapshot.activeSeats.count == 1 && snapshot.activeSeats.contains(opp)
-                    HStack(alignment: .center, spacing: profile.isCompact ? 10 : 16) {
+                    let isActive = snapshot.activeSeats.contains(opp)
+                    HStack(alignment: .center, spacing: profile.isCompact ? 8 : 16) {
                         TableSeatPod(
                             name: tableSeats.displayName(opp, selfSeatID: seatID),
                             videoState: presence.videoState(for: opp, isActiveTurn: isActive),
@@ -185,48 +243,153 @@ struct CribbageGameView: View {
                 isDealer: state.dealer == seatID,
                 isActiveTurn: isMyTurn,
                 turnLabel: myTurnLabel,
-                selfCallout: (state.dealer == seatID && state.cribCount == 0) ? .subtle("Your Crib") : nil,
+                selfCallout: (state.dealer == seatID && state.cribCount == 0) ? .subtle("Your crib") : nil,
                 accentRing: pegDotColor(for: seatID),
                 selfCompanion: (state.dealer == seatID && state.cribCount > 0)
-                    ? AnyView(cribPileToken(owner: "Your", compact: profile.isCompact))
+                    ? AnyView(cribPileToken(owner: seatID, compact: profile.isCompact))
                     : nil,
-                utility: {
-                    if snapshot.phase == "pegging", isMyTurn, !state.legal.playableCardIDs.isEmpty {
-                        PlayCardButton(hand: state.myHand,
-                                       playableIDs: state.legal.playableCardIDs,
-                                       selection: $inspectedCardID, onAction: onAction)
-                    }
-                },
+                utility: { EmptyView() },
                 fan: {
-                    if !orderedHand.isEmpty {
-                        let isDiscard = snapshot.phase == "discard_to_crib" && state.legal.canDiscard
-                        let isPegPlay = snapshot.phase == "pegging" && !state.legal.playableCardIDs.isEmpty
-                        HeldCardFan(
-                            cards: orderedHand,
-                            prefs: prefs,
-                            profile: profile,
-                            availableWidth: fanBudgetWidth,
-                            playableIDs: isDiscard
-                                ? Set(state.myHand.map(\.id))
-                                : Set(state.legal.playableCardIDs),
-                            selectedIDs: isDiscard
-                                ? selectedDiscardIDs
-                                : (inspectedCardID.map { [$0] } ?? []),
-                            dimNonPlayable: isPegPlay,
-                            onCardTap: { card in
-                                if isDiscard {
-                                    toggleCribDiscard(card)
-                                } else {
-                                    inspectedCardID = (inspectedCardID == card.id) ? nil : card.id
-                                }
-                            }
-                        )
-                    } else {
-                        EmptyView()
-                    }
+                    cribbageHandFan(availableWidth: fanBudgetWidth, profile: profile)
                 }
             )
             .padding(.bottom, profile.isLandscape ? 8 : (profile.isWide ? 14 : 6))
+        }
+    }
+
+    // MARK: - Compact iPhone Landscape Table (`size.height < 470 && width > height`)
+
+    private func phoneLandscapeCribbageTable(size: CGSize, profile: TableLayoutProfile) -> some View {
+        let dealerIsOpponent = state.dealer != nil && state.dealer != seatID
+        let fanBudgetWidth = max(240, size.width - 176)
+
+        return VStack(spacing: 4) {
+            // Top Row: Opponents + Sculpted Walnut Board side-by-side!
+            HStack(alignment: .center, spacing: 10) {
+                HStack(spacing: 8) {
+                    ForEach(opponents, id: \.self) { opp in
+                        let isActive = snapshot.activeSeats.contains(opp)
+                        HStack(spacing: 6) {
+                            TableSeatPod(
+                                name: tableSeats.displayName(opp, selfSeatID: seatID),
+                                videoState: presence.videoState(for: opp, isActiveTurn: isActive),
+                                seatID: opp,
+                                isSelf: false,
+                                cardCount: state.handCounts[opp],
+                                isActiveTurn: isActive,
+                                turnLabel: activeTurnLabel,
+                                beaconDirection: .down,
+                                isDealer: state.dealer == opp,
+                                accentRing: pegDotColor(for: opp),
+                                callout: opponentCallout(for: opp),
+                                calloutPlacement: .below,
+                                compact: true,
+                                horizontalCompact: true
+                            )
+                            if dealerIsOpponent && state.dealer == opp && state.cribCount > 0 {
+                                cribPileToken(owner: opp, compact: true)
+                            }
+                        }
+                    }
+                }
+
+                tappableWalnutBoard(compact: true)
+                    .frame(maxWidth: .infinity)
+            }
+            .padding(.horizontal, 10)
+            .padding(.top, 2)
+
+            // Center Felt Stage
+            centerCribbagePlayFelt(tableWidth: size.width, profile: profile)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            // Bottom Horizontal Row: Compact Self-Chair + Crib + Single-Row Hand Fan
+            HStack(alignment: .bottom, spacing: 10) {
+                if prefs.handedness == .left {
+                    Spacer(minLength: 4)
+                    cribbageHandFan(availableWidth: fanBudgetWidth, profile: profile)
+                    Spacer(minLength: 4)
+                    landscapeSelfChair
+                } else {
+                    landscapeSelfChair
+                    Spacer(minLength: 4)
+                    cribbageHandFan(availableWidth: fanBudgetWidth, profile: profile)
+                    Spacer(minLength: 4)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.bottom, 4)
+        }
+    }
+
+    private var landscapeSelfChair: some View {
+        HStack(alignment: .bottom, spacing: 6) {
+            TableSeatPod(
+                name: tableSeats.displayName(seatID, selfSeatID: seatID),
+                videoState: presence.selfVideoState(isActiveTurn: isMyTurn),
+                seatID: seatID,
+                isSelf: true,
+                isActiveTurn: isMyTurn,
+                turnLabel: myTurnLabel,
+                beaconDirection: .up,
+                isDealer: state.dealer == seatID,
+                accentRing: pegDotColor(for: seatID),
+                callout: (state.dealer == seatID && state.cribCount == 0) ? .subtle("Your crib") : nil,
+                calloutPlacement: .above,
+                compact: true,
+                horizontalCompact: true
+            )
+            if state.dealer == seatID && state.cribCount > 0 {
+                cribPileToken(owner: seatID, compact: true)
+            }
+        }
+    }
+
+    // MARK: - Pitch-Elevated Cribbage Hand Fan (Pegging Focus vs. Multi-Select Crib Discard)
+
+    @ViewBuilder
+    private func cribbageHandFan(availableWidth: CGFloat, profile: TableLayoutProfile) -> some View {
+        if orderedHand.isEmpty {
+            EmptyView()
+        } else if snapshot.phase == "discard_to_crib" {
+            let canDiscard = state.legal.canDiscard && !isActionLocked
+            CribbageDiscardFanView(
+                cards: orderedHand,
+                prefs: prefs,
+                profile: profile,
+                availableWidth: availableWidth,
+                canDiscard: canDiscard,
+                selectedIDs: canDiscard ? selectedDiscardIDs : [],
+                onToggleCard: { card in
+                    guard canDiscard else { return }
+                    HouseHaptics.selection()
+                    toggleCribDiscard(card)
+                }
+            )
+        } else {
+            let canPegNow = snapshot.phase == "pegging" && isMyTurn && !isActionLocked
+            let playableSet: Set<UInt32> = canPegNow ? Set(state.legal.playableCardIDs) : []
+            let activeSelection: Set<UInt32> = {
+                guard canPegNow, let id = inspectedCardID, playableSet.contains(id) else { return [] }
+                return [id]
+            }()
+            HeldCardFan(
+                cards: orderedHand,
+                prefs: prefs,
+                profile: profile,
+                availableWidth: availableWidth,
+                playableIDs: playableSet,
+                selectedIDs: activeSelection,
+                usePitchFocus: true,
+                actionLabel: { "Play \($0.shortLabel)" },
+                onSwipeCommit: { card in
+                    commitPegCard(card)
+                },
+                onCardTap: { card in
+                    guard canPegNow, playableSet.contains(card.id) else { return }
+                    inspectedCardID = card.id
+                }
+            )
         }
     }
 
@@ -244,6 +407,7 @@ struct CribbageGameView: View {
         WalnutCribbageBoardView(
             tracks: state.tracks,
             targetScore: state.rules.targetScore,
+            selfSeatID: seatID,
             compact: compact
         )
         .contentShape(Rectangle())
@@ -261,18 +425,22 @@ struct CribbageGameView: View {
     private func centerCribbagePlayFelt(tableWidth: CGFloat, profile: TableLayoutProfile) -> some View {
         switch snapshot.phase {
         case "cut_for_dealer":
-            cutFanTray(title: "Cut for Dealer", subtitle: "Low card deals first", actionName: "cut_for_dealer", enabled: state.legal.canCutForDealer, profile: profile)
+            cutFanTray(title: "Cut for Dealer", subtitle: "Low card deals first", actionName: "cut_for_dealer", enabled: state.legal.canCutForDealer && !isActionLocked, profile: profile)
 
         case "cut_starter":
-            cutFanTray(title: "Cut the Starter Card", subtitle: "Tap anywhere in the deck", actionName: "cut_starter", enabled: state.legal.canCutStarter, profile: profile)
+            cutFanTray(title: "Cut the Starter Card", subtitle: "Tap anywhere in the deck", actionName: "cut_starter", enabled: state.legal.canCutStarter && !isActionLocked, profile: profile)
 
         case "discard_to_crib":
             let needed = max(1, state.legal.requiredDiscards)
-            VStack(spacing: 8) {
-                stockDeckWithStarter(profile: profile)
+            let stack = Group {
+                if !profile.isPhoneLandscape {
+                    stockDeckWithStarter(profile: profile)
+                }
                 if state.legal.canDiscard {
                     Button {
+                        guard !isActionLocked, selectedDiscardIDs.count == needed else { return }
                         HouseHaptics.medium()
+                        submittedVersion = snapshot.version
                         let ids = state.myHand.map(\.id).filter { selectedDiscardIDs.contains($0) }
                         onAction(["action": "discard_to_crib", "card_ids": .array(ids.map { .from($0) })])
                         selectedDiscardIDs.removeAll()
@@ -281,8 +449,20 @@ struct CribbageGameView: View {
                         Text("Send \(selectedDiscardIDs.count)/\(needed) to \(cribOwner)")
                     }
                     .buttonStyle(IvoryCommitButtonStyle(compact: profile.isCompact))
-                    .disabled(selectedDiscardIDs.count != needed)
+                    .disabled(selectedDiscardIDs.count != needed || isActionLocked)
+                } else {
+                    Text("Waiting for others to discard to crib")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(HousePalette.textSecondary)
                 }
+            }
+            if profile.isPhoneLandscape {
+                HStack(spacing: 14) {
+                    stockDeckWithStarter(profile: profile)
+                    stack
+                }
+            } else {
+                VStack(spacing: 8) { stack }
             }
 
         case "pegging":
@@ -297,9 +477,10 @@ struct CribbageGameView: View {
     }
 
     /// Physical Stock Deck with the Cut Starter card sitting cleanly ON TOP of the stock!
-    private func stockDeckWithStarter(profile: TableLayoutProfile) -> some View {
-        let cardW: CGFloat = profile.isCompact ? 56 : 72
-        return VStack(spacing: 4) {
+    private func stockDeckWithStarter(profile: TableLayoutProfile, highlightedStarterIDs: Set<UInt32> = []) -> some View {
+        let cardW: CGFloat = profile.isPhoneLandscape ? 46 : (profile.isCompact ? 54 : 72)
+        let starterLit = state.starter.map { highlightedStarterIDs.contains($0.id) } ?? false
+        return VStack(spacing: 3.5) {
             ZStack {
                 CardBackView(width: cardW)
                     .offset(x: -3, y: 3)
@@ -309,13 +490,19 @@ struct CribbageGameView: View {
                         card: starter.toPitchCard(),
                         prefs: prefs,
                         size: .table,
-                        explicitWidth: cardW
+                        isWinnerHighlighted: starterLit,
+                        explicitWidth: cardW,
+                        useWarmStock: starterLit
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: max(5, cardW * 0.096), style: .continuous)
+                            .strokeBorder(starterLit ? CardHandTone.blueHighlight : Color.clear, lineWidth: 2.2)
                     )
                     .offset(x: 4, y: -4)
                 }
             }
             Text(state.starter != nil ? "Starter" : "Deck (\(state.deckCount))")
-                .font(.system(size: profile.isCompact ? 11 : 12.5, weight: .bold))
+                .font(.system(size: profile.isCompact ? 10.5 : 12.5, weight: .bold))
                 .foregroundStyle(HousePalette.textPrimary.opacity(0.92))
 
             if let heels = state.hisHeelsEvent {
@@ -331,122 +518,110 @@ struct CribbageGameView: View {
         }
     }
 
-    /// Physical face-down Crib pile placed beside the Dealer's chair.
+    /// Physical face-down Crib pile placed beside the Dealer's chair, showing whose crib it is.
     private func cribPileToken(owner: String, compact: Bool) -> some View {
-        VStack(spacing: 3.5) {
+        let cribLabel = tableSeats.possessive(owner, selfSeatID: seatID, noun: "crib")
+        return VStack(spacing: 3) {
             ZStack {
                 ForEach(0..<min(4, max(1, state.cribCount)), id: \.self) { i in
-                    CardBackView(width: compact ? 34 : 44)
+                    CardBackView(width: compact ? 32 : 44)
                         .rotationEffect(.degrees(Double(i - 1) * 4))
                         .offset(x: CGFloat(i) * 2.5, y: CGFloat(-i) * 1.2)
                 }
             }
-            Text("Crib (\(state.cribCount))")
-                .font(.system(size: compact ? 10.5 : 11.5, weight: .bold))
+            Text("\(cribLabel) (\(state.cribCount))")
+                .font(.system(size: compact ? 10 : 11.5, weight: .bold))
                 .foregroundStyle(HousePalette.textPrimary.opacity(0.92))
+                .lineLimit(1)
+                .minimumScaleFactor(0.76)
         }
     }
 
-    /// Pegging Stream: Stock/Starter on left, owner-offset played cards across center
-    /// (opponent cards nudged up, your cards nudged down — ZERO rogue gold glows!),
-    /// quiet smoked-baize `COUNT / 31` dial + `Say Go` button when required.
+    /// Pegging Stream: Stock/Starter on left, owner-offset played cards across center with adaptive
+    /// step sizing for long low-card runs (even 9-10 cards on 375pt iPhones!), quiet Count Dial + `Say Go`.
     private func peggingFeltRow(tableWidth: CGFloat, profile: TableLayoutProfile) -> some View {
-        let cardW: CGFloat = profile.isCompact ? 58 : (profile.isLandscape ? 78 : 70)
-        let baseOverlapStep: CGFloat = profile.isCompact ? 26 : 36
-        let hPadding: CGFloat = profile.isCompact ? 10 : 12
-        let rowSpacing: CGFloat = profile.isCompact ? 10 : 22
-        let stockFootprint: CGFloat = profile.isCompact ? 63 : 79
-        let dialWidth: CGFloat = profile.isCompact ? 56 : 70
         let residue = state.peggingPile.isEmpty ? state.lastPeggingSequence : nil
         let visiblePlays: [CribbagePegPlayCardWire] = !state.peggingPile.isEmpty
             ? state.peggingPile
             : (residue?.plays ?? [])
-        let availableWidth = max(cardW + 44, tableWidth - (hPadding * 2) - (rowSpacing * 2) - stockFootprint - dialWidth)
-        let overlapStep: CGFloat = {
-            if profile.isCompact && visiblePlays.count >= 6 {
-                let adaptive = (availableWidth - cardW) / CGFloat(max(1, visiblePlays.count - 1))
-                return min(baseOverlapStep, max(22, adaptive))
-            }
-            return baseOverlapStep
+        let playCount = visiblePlays.count
+        let cardW: CGFloat = {
+            if profile.isPhoneLandscape { return playCount >= 8 ? 44 : 50 }
+            if profile.isCompact { return playCount >= 8 ? 48 : 56 }
+            return profile.isLandscape ? 78 : 70
         }()
+        let baseOverlapStep: CGFloat = profile.isPhoneLandscape ? 22 : (profile.isCompact ? 26 : 36)
+        let hPadding: CGFloat = profile.isCompact ? 8 : 12
+        let rowSpacing: CGFloat = profile.isCompact ? 8 : 22
+        let stockFootprint: CGFloat = profile.isPhoneLandscape ? 54 : (profile.isCompact ? 62 : 79)
+        let dialWidth: CGFloat = profile.isPhoneLandscape ? 52 : (profile.isCompact ? 54 : 70)
+        let availableWidth = max(cardW + 24, tableWidth - (hPadding * 2) - (rowSpacing * 2) - stockFootprint - dialWidth)
+        let overlapStep: CGFloat = {
+            guard playCount > 1 else { return baseOverlapStep }
+            let adaptive = floor((availableWidth - cardW) / CGFloat(playCount - 1))
+            return min(baseOverlapStep, max(12, adaptive))
+        }()
+        let streamW = cardW + CGFloat(max(0, playCount - 1)) * overlapStep
+        let needsHorizontalScroll = streamW > availableWidth + 1
 
-        return VStack(spacing: profile.isCompact ? 8 : 10) {
+        return VStack(spacing: profile.isPhoneLandscape ? 4 : (profile.isCompact ? 8 : 10)) {
             HStack(alignment: .center, spacing: rowSpacing) {
                 stockDeckWithStarter(profile: profile)
 
-                // Owner-offset played cards stream (holds connected last-sequence residue after 31 / Go until next lead)
-                ZStack(alignment: .leading) {
+                // Owner-offset played cards stream (never pushes Stock or Count Dial off screen!)
+                Group {
                     if !state.peggingPile.isEmpty {
-                        let count = state.peggingPile.count
-                        let streamW = cardW + CGFloat(max(0, count - 1)) * overlapStep
-                        ZStack(alignment: .leading) {
-                            ForEach(Array(state.peggingPile.enumerated()), id: \.element.id) { idx, item in
-                                let isMine = item.seat == seatID
-                                PlayingCardView(
-                                    card: item.card.toPitchCard(),
-                                    prefs: prefs,
-                                    size: .table,
-                                    explicitWidth: cardW,
-                                    directionalShadowX: -4
-                                )
-                                .offset(x: CGFloat(idx) * overlapStep, y: isMine ? 10 : -10)
-                                .zIndex(Double(idx))
-                            }
+                        let stack = peggingCardStrip(plays: state.peggingPile, cardW: cardW, step: overlapStep)
+                        if needsHorizontalScroll {
+                            ScrollView(.horizontal, showsIndicators: false) { stack }
+                                .frame(maxWidth: availableWidth)
+                        } else {
+                            stack
                         }
-                        .frame(width: streamW, height: cardW * 1.404 + 26, alignment: .leading)
                     } else if let residue, !residue.plays.isEmpty {
-                        let count = residue.plays.count
-                        let streamW = cardW + CGFloat(max(0, count - 1)) * overlapStep
                         let who = tableSeats.displayName(residue.winnerSeat, selfSeatID: seatID)
                         let detail = residue.reasons.isEmpty
                             ? "Count \(residue.count)"
                             : residue.reasons.joined(separator: " · ")
-                        VStack(spacing: 4) {
-                            ZStack(alignment: .leading) {
-                                ForEach(Array(residue.plays.enumerated()), id: \.element.id) { idx, item in
-                                    let isMine = item.seat == seatID
-                                    PlayingCardView(
-                                        card: item.card.toPitchCard(),
-                                        prefs: prefs,
-                                        size: .table,
-                                        explicitWidth: cardW,
-                                        directionalShadowX: -4
-                                    )
-                                    .offset(x: CGFloat(idx) * overlapStep, y: isMine ? 10 : -10)
-                                    .zIndex(Double(idx))
-                                }
+                        VStack(spacing: 3) {
+                            let stack = peggingCardStrip(plays: residue.plays, cardW: cardW, step: overlapStep)
+                                .opacity(0.86)
+                            if needsHorizontalScroll {
+                                ScrollView(.horizontal, showsIndicators: false) { stack }
+                                    .frame(maxWidth: availableWidth)
+                            } else {
+                                stack
                             }
-                            .frame(width: streamW, height: cardW * 1.404 + 26, alignment: .leading)
-                            .opacity(0.86)
 
                             Text("\(who) · \(detail)")
                                 .font(.system(size: profile.isCompact ? 10.5 : 11.5, weight: .semibold))
                                 .foregroundStyle(HousePalette.textSecondary)
                                 .lineLimit(1)
-                                .minimumScaleFactor(0.8)
+                                .minimumScaleFactor(0.78)
                         }
                     } else {
                         Text("Lead any card")
                             .font(.caption.weight(.medium))
                             .foregroundStyle(HousePalette.textMuted.opacity(0.75))
-                            .frame(minWidth: profile.isCompact ? 110 : 180)
+                            .frame(minWidth: profile.isCompact ? 96 : 180)
                     }
                 }
+                .frame(maxWidth: availableWidth)
 
                 // Quiet smoked-baize Count Dial (NO gold border or glow!)
                 VStack(spacing: 1) {
                     Text("COUNT")
-                        .font(.system(size: 9, weight: .heavy))
+                        .font(.system(size: 8.5, weight: .heavy))
                         .tracking(0.8)
                         .foregroundStyle(HousePalette.textMuted)
                     Text("\(state.runningCount)")
-                        .font(.system(size: profile.isCompact ? 24 : 30, weight: .black, design: .rounded).monospacedDigit())
+                        .font(.system(size: profile.isPhoneLandscape ? 20 : (profile.isCompact ? 24 : 30), weight: .black, design: .rounded).monospacedDigit())
                         .foregroundStyle(HousePalette.textPrimary)
                     Text("of 31")
-                        .font(.system(size: 9.5, weight: .semibold))
+                        .font(.system(size: 9, weight: .semibold))
                         .foregroundStyle(HousePalette.textSecondary)
                 }
-                .frame(width: dialWidth, height: profile.isCompact ? 62 : 76)
+                .frame(width: dialWidth, height: profile.isPhoneLandscape ? 54 : (profile.isCompact ? 62 : 76))
                 .background(HousePalette.chromeBg, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(HousePalette.chromeHairline, lineWidth: 1))
                 .layoutPriority(1)
@@ -454,15 +629,38 @@ struct CribbageGameView: View {
 
             if state.legal.canGo {
                 Button {
+                    guard !isActionLocked else { return }
                     HouseHaptics.medium()
+                    submittedVersion = snapshot.version
                     onAction(["action": "go"])
                 } label: {
                     Label("Say Go", systemImage: "hand.raised.fill")
                 }
                 .buttonStyle(IvoryCommitButtonStyle(compact: profile.isCompact))
+                .disabled(isActionLocked)
             }
         }
         .padding(.horizontal, hPadding)
+    }
+
+    private func peggingCardStrip(plays: [CribbagePegPlayCardWire], cardW: CGFloat, step: CGFloat) -> some View {
+        let count = plays.count
+        let streamW = cardW + CGFloat(max(0, count - 1)) * step
+        return ZStack(alignment: .leading) {
+            ForEach(Array(plays.enumerated()), id: \.element.id) { idx, item in
+                let isMine = item.seat == seatID
+                PlayingCardView(
+                    card: item.card.toPitchCard(),
+                    prefs: prefs,
+                    size: .table,
+                    explicitWidth: cardW,
+                    directionalShadowX: -4
+                )
+                .offset(x: CGFloat(idx) * step, y: isMine ? 9 : -9)
+                .zIndex(Double(idx))
+            }
+        }
+        .frame(width: streamW, height: cardW * 1.404 + 22, alignment: .leading)
     }
 
     private func cutFanTray(
@@ -486,10 +684,10 @@ struct CribbageGameView: View {
             ? (!state.currentCuts.isEmpty ? state.currentCuts : state.lastCutResult)
             : []
 
-        return VStack(spacing: 10) {
+        return VStack(spacing: profile.isPhoneLandscape ? 6 : 10) {
             VStack(spacing: 2) {
                 Text(title)
-                    .font(.system(size: profile.isCompact ? 16 : 19, weight: .bold, design: .serif))
+                    .font(.system(size: profile.isCompact ? 15 : 19, weight: .bold, design: .serif))
                     .foregroundStyle(HousePalette.textPrimary)
                 Text(subtitle)
                     .font(.caption)
@@ -504,7 +702,7 @@ struct CribbageGameView: View {
                                 card: cut.card.toPitchCard(),
                                 prefs: prefs,
                                 size: .table,
-                                explicitWidth: profile.isCompact ? 42 : 52
+                                explicitWidth: profile.isCompact ? 40 : 52
                             )
                             Text(tableSeats.displayName(cut.seat, selfSeatID: seatID))
                                 .font(.caption2.weight(.semibold))
@@ -521,114 +719,357 @@ struct CribbageGameView: View {
                         : Int(round(Double(i + 1) * Double(maxCutIndex) / Double(slices + 1)))
                     let idx = min(maxCutIndex, max(0, rawIdx))
                     Button {
+                        guard enabled else { return }
                         HouseHaptics.medium()
+                        submittedVersion = snapshot.version
                         onAction(["action": .string(actionName), "index": .from(idx)])
                     } label: {
-                        CardBackView(width: profile.isCompact ? 46 : 58)
+                        CardBackView(width: profile.isPhoneLandscape ? 40 : (profile.isCompact ? 46 : 58))
                     }
                     .buttonStyle(.plain)
                     .disabled(!enabled)
                 }
             }
         }
-        .padding(profile.isCompact ? 12 : 16)
+        .padding(profile.isPhoneLandscape ? 9 : (profile.isCompact ? 12 : 16))
         .background(HousePalette.chromeBg, in: RoundedRectangle(cornerRadius: 16))
         .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(HousePalette.chromeHairline, lineWidth: 1))
     }
 
-    private func showCountingStage(profile: TableLayoutProfile) -> some View {
-        let cardW: CGFloat = profile.isCompact ? 56 : 74
-        return VStack(spacing: profile.isCompact ? 10 : 14) {
-            if let show = state.currentShow {
-                let title = tableSeats.possessive(show.owner, selfSeatID: seatID, noun: show.isCrib ? "Crib" : "Hand")
-                Text(title)
-                    .font(.system(size: profile.isCompact ? 16 : 19, weight: .bold, design: .serif))
-                    .foregroundStyle(HousePalette.textPrimary)
+    // MARK: - Show Counting Stage (Combo Card Highlights + Custom High-Contrast Stepper + Muggins/Claim)
 
-                // Lay the 4 active show cards + Starter directly on the green baize (like a real Cribbage table!)
-                HStack(alignment: .center, spacing: profile.isCompact ? 6 : 10) {
-                    if let cards = show.cards, !cards.isEmpty {
-                        let ordered = CardHandOrdering.orderCribbageHand(cards)
-                        HStack(spacing: profile.isCompact ? 5 : 8) {
-                            ForEach(ordered) { item in
-                                PlayingCardView(
-                                    card: item.card.toPitchCard(),
-                                    prefs: prefs,
-                                    size: .table,
-                                    explicitWidth: cardW
-                                )
-                            }
+    private func showCountingStage(profile: TableLayoutProfile) -> some View {
+        let cardW: CGFloat = profile.isPhoneLandscape ? 46 : (profile.isCompact ? 52 : 72)
+        let activeScored: CribbageScoredShowWire? = {
+            guard !state.scoredShows.isEmpty else { return nil }
+            if let idx = inspectedShowIndex, state.scoredShows.indices.contains(idx) {
+                return state.scoredShows[idx]
+            }
+            return state.scoredShows.last
+        }()
+
+        return ScrollView(showsIndicators: false) {
+            VStack(spacing: profile.isPhoneLandscape ? 6 : (profile.isCompact ? 9 : 13)) {
+                if let show = state.currentShow {
+                    let title = tableSeats.possessive(show.owner, selfSeatID: seatID, noun: show.isCrib ? "Crib" : "Hand")
+                    HStack(spacing: 8) {
+                        Text(title)
+                            .font(.system(size: profile.isCompact ? 16 : 19, weight: .bold, design: .serif))
+                            .foregroundStyle(HousePalette.textPrimary)
+
+                        if let claimed = show.claimedPoints {
+                            Text("Claimed \(claimed)")
+                                .font(.caption.weight(.bold).monospacedDigit())
+                                .foregroundStyle(HousePalette.selectedChipInk)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(HousePalette.parchmentChip, in: Capsule())
                         }
                     }
-                    if state.starter != nil {
-                        Rectangle()
-                            .fill(HousePalette.hairlineStrong)
-                            .frame(width: 1, height: cardW * 1.1)
-                            .padding(.horizontal, 2)
-                        stockDeckWithStarter(profile: profile)
-                    }
-                }
 
-                if state.legal.canClaimCount {
-                    HStack(spacing: 12) {
-                        Stepper("Claim: \(claimedPoints)", value: $claimedPoints, in: 0...29)
-                            .labelsHidden()
-                        Text("\(claimedPoints) pts")
-                            .font(.headline.monospacedDigit())
-                            .foregroundStyle(HousePalette.textPrimary)
-                        Button("Claim") {
+                    // Lay the 4 active show cards + Starter directly on the green baize
+                    HStack(alignment: .center, spacing: profile.isCompact ? 6 : 10) {
+                        if let cards = show.cards, !cards.isEmpty {
+                            let ordered = CardHandOrdering.orderCribbageHand(cards)
+                            HStack(spacing: profile.isCompact ? 4 : 8) {
+                                ForEach(ordered) { item in
+                                    PlayingCardView(
+                                        card: item.card.toPitchCard(),
+                                        prefs: prefs,
+                                        size: .table,
+                                        explicitWidth: cardW,
+                                        useWarmStock: true
+                                    )
+                                }
+                            }
+                        }
+                        if state.starter != nil {
+                            Rectangle()
+                                .fill(HousePalette.hairlineStrong)
+                                .frame(width: 1, height: cardW * 1.1)
+                                .padding(.horizontal, 2)
+                            stockDeckWithStarter(profile: profile)
+                        }
+                    }
+
+                    if state.legal.canClaimCount {
+                        // Custom high-contrast stepper (`>= 44pt` hit targets, crisp in BOTH Light & Dark!)
+                        HStack(spacing: 10) {
+                            HStack(spacing: 6) {
+                                Button {
+                                    HouseHaptics.selection()
+                                    claimedPoints = max(0, claimedPoints - 1)
+                                } label: {
+                                    Image(systemName: "minus")
+                                        .font(.system(size: 16, weight: .bold))
+                                        .foregroundStyle(claimedPoints > 0 ? HousePalette.selectedChipInk : HousePalette.disabledInk)
+                                        .frame(width: 44, height: 44)
+                                        .background(
+                                            claimedPoints > 0 ? HousePalette.selectedChipBg : HousePalette.disabledSurface,
+                                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        )
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                                .strokeBorder(HousePalette.dealerDiscBorder.opacity(0.7), lineWidth: 1)
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(claimedPoints <= 0)
+                                .accessibilityLabel("Decrease claimed points")
+
+                                Text("\(claimedPoints) pts")
+                                    .font(.system(size: 17, weight: .black, design: .rounded).monospacedDigit())
+                                    .foregroundStyle(CardHandTone.feltMint)
+                                    .frame(minWidth: 66)
+
+                                Button {
+                                    HouseHaptics.selection()
+                                    claimedPoints = min(29, claimedPoints + 1)
+                                } label: {
+                                    Image(systemName: "plus")
+                                        .font(.system(size: 16, weight: .bold))
+                                        .foregroundStyle(claimedPoints < 29 ? HousePalette.selectedChipInk : HousePalette.disabledInk)
+                                        .frame(width: 44, height: 44)
+                                        .background(
+                                            claimedPoints < 29 ? HousePalette.selectedChipBg : HousePalette.disabledSurface,
+                                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        )
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                                .strokeBorder(HousePalette.dealerDiscBorder.opacity(0.7), lineWidth: 1)
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(claimedPoints >= 29)
+                                .accessibilityLabel("Increase claimed points")
+                            }
+                            .padding(4)
+                            .background(HousePalette.chromeBg, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous).strokeBorder(HousePalette.chromeHairline, lineWidth: 1))
+
+                            Button("Claim") {
+                                guard !isActionLocked else { return }
+                                HouseHaptics.medium()
+                                submittedVersion = snapshot.version
+                                onAction(["action": "claim_count", "points": .from(claimedPoints)])
+                            }
+                            .buttonStyle(IvoryCommitButtonStyle(compact: false))
+                            .disabled(isActionLocked)
+                        }
+                    } else if state.legal.canAcceptCount || state.legal.canMuggins {
+                        HStack(spacing: 10) {
+                            if state.legal.canAcceptCount {
+                                Button("Accept \(show.claimedPoints ?? 0)") {
+                                    guard !isActionLocked else { return }
+                                    HouseHaptics.medium()
+                                    submittedVersion = snapshot.version
+                                    onAction(["action": "accept_count"])
+                                }
+                                .buttonStyle(IvoryCommitButtonStyle(compact: profile.isCompact))
+                                .disabled(isActionLocked)
+                            }
+                            if state.legal.canMuggins {
+                                Button("Muggins!") {
+                                    guard !isActionLocked else { return }
+                                    HouseHaptics.warning()
+                                    submittedVersion = snapshot.version
+                                    onAction(["action": "muggins"])
+                                }
+                                .buttonStyle(FeltRaisedButtonStyle())
+                                .disabled(isActionLocked)
+                            }
+                        }
+                    } else if state.legal.canAdvanceShow {
+                        Button("Count \(title)") {
+                            guard !isActionLocked else { return }
                             HouseHaptics.medium()
-                            onAction(["action": "claim_count", "points": .from(claimedPoints)])
+                            submittedVersion = snapshot.version
+                            onAction(["action": "advance_show"])
                         }
                         .buttonStyle(IvoryCommitButtonStyle(compact: profile.isCompact))
-                    }
-                } else if state.legal.canAcceptCount || state.legal.canMuggins {
-                    HStack(spacing: 10) {
-                        if state.legal.canAcceptCount {
-                            Button("Accept \(show.claimedPoints ?? 0)") {
-                                HouseHaptics.medium()
-                                onAction(["action": "accept_count"])
-                            }
-                            .buttonStyle(IvoryCommitButtonStyle(compact: profile.isCompact))
-                        }
-                        if state.legal.canMuggins {
-                            Button("Muggins!") {
-                                HouseHaptics.warning()
-                                onAction(["action": "muggins"])
-                            }
-                            .buttonStyle(FeltRaisedButtonStyle())
-                        }
+                        .disabled(isActionLocked)
                     }
                 } else if state.legal.canAdvanceShow {
-                    Button("Count \(title)") {
+                    Button("Count Hands") {
+                        guard !isActionLocked else { return }
                         HouseHaptics.medium()
+                        submittedVersion = snapshot.version
                         onAction(["action": "advance_show"])
                     }
                     .buttonStyle(IvoryCommitButtonStyle(compact: profile.isCompact))
+                    .disabled(isActionLocked)
                 }
-            } else if state.legal.canAdvanceShow {
-                Button("Count Hands") {
-                    HouseHaptics.medium()
-                    onAction(["action": "advance_show"])
-                }
-                .buttonStyle(IvoryCommitButtonStyle(compact: profile.isCompact))
-            }
 
-            if !state.scoredShows.isEmpty {
-                HStack(spacing: 10) {
-                    ForEach(Array(state.scoredShows.enumerated()), id: \.offset) { _, scored in
-                        let lbl = tableSeats.possessive(scored.owner, selfSeatID: seatID, noun: scored.isCrib ? "Crib" : "Hand")
-                        Text("\(lbl): \(scored.awardedPoints)")
-                            .font(.caption.weight(.semibold).monospacedDigit())
-                            .foregroundStyle(ScorePadPalette.inkPrimary)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(ScorePadPalette.paperTop.opacity(0.92), in: Capsule())
+                // Horizontally scrollable scored shows strip (4P can have 5 capsules: 4 hands + crib!)
+                if !state.scoredShows.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(Array(state.scoredShows.enumerated()), id: \.offset) { idx, scored in
+                                let lbl = tableSeats.possessive(scored.owner, selfSeatID: seatID, noun: scored.isCrib ? "Crib" : "Hand")
+                                let isInspected = activeScored == scored
+                                Button {
+                                    HouseHaptics.selection()
+                                    inspectedShowIndex = idx
+                                    highlightedComboKey = nil
+                                } label: {
+                                    HStack(spacing: 4) {
+                                        Text("\(lbl): \(scored.awardedPoints)")
+                                            .font(.caption.weight(.bold).monospacedDigit())
+                                        if scored.mugginsPoints > 0 {
+                                            Text("· Mug +\(scored.mugginsPoints)")
+                                                .font(.caption2.weight(.heavy).monospacedDigit())
+                                                .foregroundStyle(HousePalette.alertCoral)
+                                        }
+                                    }
+                                    .foregroundStyle(isInspected ? Color.white : ScorePadPalette.inkPrimary)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(
+                                        isInspected ? CardHandTone.blue : ScorePadPalette.paperTop.opacity(0.92),
+                                        in: Capsule()
+                                    )
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.horizontal, 4)
+                    }
+
+                    // Show combo card highlights & Muggins/Claim breakdown for the latest/selected scored show!
+                    if let scored = activeScored {
+                        scoredShowBreakdownCard(
+                            scored: scored,
+                            showKey: "live_\(scored.owner)_\(scored.isCrib)",
+                            cardW: min(cardW, profile.isCompact ? 42 : 52),
+                            profile: profile,
+                            showCardsInline: state.currentShow == nil || inspectedShowIndex != nil
+                        )
                     }
                 }
             }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 4)
         }
-        .padding(.horizontal, 12)
+    }
+
+    private func scoredShowBreakdownCard(
+        scored: CribbageScoredShowWire,
+        showKey: String,
+        cardW: CGFloat,
+        profile: TableLayoutProfile,
+        showCardsInline: Bool
+    ) -> some View {
+        let ownerLabel = tableSeats.possessive(scored.owner, selfSeatID: seatID, noun: scored.isCrib ? "Crib" : "Hand")
+        let allScoringCardIDs = Set(scored.score.items.flatMap(\.cardIDs))
+        let activeCardIDs: Set<UInt32> = {
+            for (idx, item) in scored.score.items.enumerated() {
+                if highlightedComboKey == "\(showKey)_\(idx)" {
+                    return Set(item.cardIDs)
+                }
+            }
+            return allScoringCardIDs
+        }()
+
+        return VStack(alignment: .leading, spacing: 7) {
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(ownerLabel)
+                    .font(.system(size: profile.isCompact ? 14 : 16, weight: .bold, design: .serif))
+                    .foregroundStyle(HousePalette.textPrimary)
+                Text("·")
+                    .font(.system(size: profile.isCompact ? 14 : 15, weight: .bold))
+                    .foregroundStyle(HousePalette.textMuted)
+                Text(scored.awardedPoints > 0 ? "+\(scored.awardedPoints)" : "0")
+                    .font(.system(size: profile.isCompact ? 14.5 : 16.5, weight: .black, design: .rounded).monospacedDigit())
+                    .foregroundStyle(scored.awardedPoints > 0 ? CardHandTone.feltMint : HousePalette.textSecondary)
+
+                if let claimed = scored.claimedPoints {
+                    Text("Claimed \(claimed)")
+                        .font(.caption2.weight(.bold).monospacedDigit())
+                        .foregroundStyle(HousePalette.parchmentInk)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 2)
+                        .background(HousePalette.parchmentChip, in: Capsule())
+                }
+
+                if let mugger = scored.mugginsBy, scored.mugginsPoints > 0 {
+                    let muggerName = tableSeats.displayName(mugger, selfSeatID: seatID)
+                    Text("Muggins +\(scored.mugginsPoints) · \(muggerName)")
+                        .font(.caption2.weight(.heavy).monospacedDigit())
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(HousePalette.alertCoral, in: Capsule())
+                }
+
+                Spacer(minLength: 0)
+            }
+
+            if showCardsInline {
+                HStack(alignment: .center, spacing: profile.isCompact ? 4 : 7) {
+                    ForEach(CardHandOrdering.orderCribbageHand(scored.cards)) { item in
+                        let lit = activeCardIDs.contains(item.card.id)
+                        PlayingCardView(
+                            card: item.card.toPitchCard(),
+                            prefs: prefs,
+                            size: .table,
+                            explicitWidth: cardW,
+                            useWarmStock: true,
+                            handTone: allScoringCardIDs.isEmpty ? nil : (lit ? .choice : .resting)
+                        )
+                    }
+                    Rectangle()
+                        .fill(HousePalette.hairlineStrong)
+                        .frame(width: 1, height: cardW * 1.05)
+                        .padding(.horizontal, profile.isCompact ? 2 : 4)
+                    let starterLit = activeCardIDs.contains(scored.starter.id)
+                    PlayingCardView(
+                        card: scored.starter.toPitchCard(),
+                        prefs: prefs,
+                        size: .table,
+                        explicitWidth: cardW,
+                        useWarmStock: true,
+                        handTone: allScoringCardIDs.isEmpty ? nil : (starterLit ? .choice : .resting)
+                    )
+                }
+            }
+
+            // Interactive combo breakdown chips reading `CribbageScoreItemWire.cardIDs`!
+            if !scored.score.items.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(Array(scored.score.items.enumerated()), id: \.offset) { idx, item in
+                            let key = "\(showKey)_\(idx)"
+                            let selected = highlightedComboKey == key
+                            Button {
+                                HouseHaptics.selection()
+                                highlightedComboKey = selected ? nil : key
+                            } label: {
+                                Text("\(item.label) +\(item.points)")
+                                    .font(.system(size: profile.isCompact ? 11 : 12, weight: .semibold).monospacedDigit())
+                                    .foregroundStyle(selected ? Color.white : HousePalette.textPrimary)
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 4)
+                                    .background(
+                                        selected ? CardHandTone.blue : HousePalette.raised.opacity(0.92),
+                                        in: Capsule()
+                                    )
+                                    .overlay(
+                                        Capsule().strokeBorder(
+                                            selected ? CardHandTone.blueHighlight : HousePalette.hairlineStrong,
+                                            lineWidth: 1
+                                        )
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            } else {
+                Text(scored.score.breakdown.isEmpty ? "Nineteen (0 points)" : scored.score.breakdown.joined(separator: " · "))
+                    .font(.system(size: profile.isCompact ? 11.5 : 12.5, weight: .medium))
+                    .foregroundStyle(HousePalette.textSecondary)
+            }
+        }
     }
 
     private func toggleCribDiscard(_ card: WireCard) {
@@ -709,68 +1150,32 @@ struct CribbageGameView: View {
 
                     tappableWalnutBoard(compact: profile.isCompact)
 
-                    // Bare-felt Cribbage hand show — cards rest directly on the green baize (no paper box or rules!)
+                    // Bare-felt Cribbage hand show with interactive combo highlights + CountAloud/Muggins display
                     VStack(alignment: .leading, spacing: profile.isCompact ? 12 : (profile.isLandscape ? 10 : 15)) {
-                        ForEach(Array(state.scoredShows.enumerated()), id: \.offset) { _, scored in
-                            let ownerLabel = tableSeats.possessive(
-                                scored.owner,
-                                selfSeatID: seatID,
-                                noun: scored.isCrib ? "Crib" : "Hand"
+                        ForEach(Array(state.scoredShows.enumerated()), id: \.offset) { idx, scored in
+                            scoredShowBreakdownCard(
+                                scored: scored,
+                                showKey: "sum_\(idx)",
+                                cardW: cardW,
+                                profile: profile,
+                                showCardsInline: true
                             )
-                            let pointsText = scored.awardedPoints > 0 ? "+\(scored.awardedPoints)" : "0"
-
-                            VStack(alignment: .leading, spacing: profile.isCompact ? 6 : 6) {
-                                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                                    Text(ownerLabel)
-                                        .font(.system(size: profile.isCompact ? 15 : 16.5, weight: .bold, design: .serif))
-                                        .foregroundStyle(HousePalette.textPrimary)
-                                    Text("·")
-                                        .font(.system(size: profile.isCompact ? 14.5 : 16, weight: .bold))
-                                        .foregroundStyle(HousePalette.textMuted)
-                                    Text(pointsText)
-                                        .font(.system(size: profile.isCompact ? 15.5 : 17.5, weight: .black, design: .rounded).monospacedDigit())
-                                        .foregroundStyle(scored.awardedPoints > 0 ? HousePalette.parchmentChip : HousePalette.textSecondary)
-                                    Spacer(minLength: 0)
-                                }
-
-                                HStack(alignment: .center, spacing: profile.isCompact ? 5 : 7) {
-                                    ForEach(CardHandOrdering.orderCribbageHand(scored.cards)) { item in
-                                        PlayingCardView(
-                                            card: item.card.toPitchCard(),
-                                            prefs: prefs,
-                                            size: .table,
-                                            explicitWidth: cardW
-                                        )
-                                    }
-                                    Rectangle()
-                                        .fill(HousePalette.hairlineStrong)
-                                        .frame(width: 1, height: cardW * 1.05)
-                                        .padding(.horizontal, profile.isCompact ? 2 : 4)
-                                    PlayingCardView(
-                                        card: scored.starter.toPitchCard(),
-                                        prefs: prefs,
-                                        size: .table,
-                                        explicitWidth: cardW
-                                    )
-                                }
-
-                                Text(scored.score.breakdown.isEmpty ? "Nineteen (0 points)" : scored.score.breakdown.joined(separator: " · "))
-                                    .font(.system(size: profile.isCompact ? 11.5 : 12.5, weight: .medium))
-                                    .foregroundStyle(HousePalette.textSecondary)
-                            }
                         }
                     }
                     .padding(.horizontal, 4)
 
                     if state.legal.canNextHand && !snapshot.finished {
                         Button {
+                            guard !isActionLocked else { return }
                             HouseHaptics.medium()
+                            submittedVersion = snapshot.version
                             onAction(["action": "next_hand"])
                         } label: {
                             Text("Deal Next Hand")
                                 .frame(maxWidth: profile.isCompact ? .infinity : 260)
                         }
                         .buttonStyle(IvoryCommitButtonStyle(compact: false))
+                        .disabled(isActionLocked)
                     } else if snapshot.finished || state.winnerTeam != nil {
                         if let restart = menuExtras?.onStartNewGame {
                             DealAgainButton(restart: restart)
@@ -803,11 +1208,65 @@ struct CribbageGameView: View {
     }
 }
 
+// MARK: - Pitch-Elevated Multi-Select Cribbage Crib Discard Fan
+
+private struct CribbageDiscardFanView: View {
+    let cards: [OrderedHandCard]
+    let prefs: PersonalPrefs
+    let profile: TableLayoutProfile
+    let availableWidth: CGFloat
+    let canDiscard: Bool
+    let selectedIDs: Set<UInt32>
+    let onToggleCard: (WireCard) -> Void
+
+    private var isLeftHanded: Bool { prefs.handedness == .left }
+
+    var body: some View {
+        let layout = HeldHandLayout(
+            gaps: cards.map(\.gapBefore),
+            availableWidth: max(80, availableWidth),
+            compact: profile.isCompact,
+            tier: false,
+            leftHanded: isLeftHanded
+        )
+        ZStack(alignment: .topLeading) {
+            ForEach(Array(cards.enumerated()), id: \.element.id) { idx, item in
+                let position = layout.positions[idx]
+                let isSelected = canDiscard && selectedIDs.contains(item.card.id)
+                let tone: CardHandTone = canDiscard ? .choice : .resting
+                PlayingCardView(
+                    card: item.card.toPitchCard(),
+                    prefs: prefs,
+                    size: .hand,
+                    displayMode: .fanSideIndex,
+                    isPlayable: canDiscard,
+                    isDimmed: false,
+                    isSelected: isSelected,
+                    explicitWidth: layout.cardWidth,
+                    mirrorIndexRight: isLeftHanded,
+                    useWarmStock: true,
+                    handTone: tone,
+                    directionalShadowX: isLeftHanded ? 4.5 : -4.5,
+                    action: canDiscard ? { onToggleCard(item.card) } : nil
+                )
+                .offset(y: isSelected ? -10 : 0)
+                .rotationEffect(.degrees(position.degrees), anchor: .bottom)
+                .position(x: position.x, y: position.y)
+                .zIndex(Double(idx))
+            }
+        }
+        .frame(width: layout.width, height: layout.height)
+        .animation(.spring(response: 0.22, dampingFraction: 0.80), value: selectedIDs)
+    }
+}
+
 // MARK: - Sculpted 2-Peg Leapfrog Walnut 121-Hole Board (Grouped into 5-Hole Streets!)
 
 struct WalnutCribbageBoardView: View {
+    @Environment(\.tableSeats) private var tableSeats
     let tracks: [CribbagePegTrackWire]
     let targetScore: Int
+    var selfSeatID: String = ""
     var compact: Bool = false
 
     private var boardMax: Int { max(61, targetScore) }
@@ -815,7 +1274,7 @@ struct WalnutCribbageBoardView: View {
     private var streetHoleCount: Int { hasGameHole ? (boardMax - 1) : boardMax }
     private var streetCount: Int { max(1, streetHoleCount / 5) }
 
-    private var nameColWidth: CGFloat { compact ? 50 : 76 }
+    private var nameColWidth: CGFloat { compact ? 54 : 78 }
     private var scoreColWidth: CGFloat { compact ? 24 : 34 }
     private var startBoxWidth: CGFloat { compact ? 20 : 32 }
     private var gameHoleZone: CGFloat { hasGameHole ? (compact ? 6.5 : 11.0) : 0 }
@@ -825,18 +1284,15 @@ struct WalnutCribbageBoardView: View {
         max(1, w - startBoxWidth - laneTrailingInset - gameHoleZone)
     }
 
-    /// Exact x-coordinate of the divider line after street `streetIdx` (1-based: 1 = hole 5, 6 = hole 30, 24 = hole 120).
     private func streetBoundaryX(afterStreet streetIdx: Int, laneWidth w: CGFloat) -> CGFloat {
         let totalW = streetsSpanWidth(laneWidth: w)
         return startBoxWidth + (CGFloat(streetIdx) / CGFloat(streetCount)) * totalW
     }
 
-    /// Exact x-coordinate of the winning game hole (`121` or `61`) past the final 5-hole street.
     private func gameHoleX(laneWidth w: CGFloat) -> CGFloat {
         startBoxWidth + streetsSpanWidth(laneWidth: w) + gameHoleZone * 0.62
     }
 
-    /// Exact x-coordinate for hole `hole` (`1...boardMax`) inside its 5-hole street group.
     private func holeX(hole: Int, laneWidth w: CGFloat) -> CGFloat {
         let clamped = min(boardMax, max(1, hole))
         if hasGameHole && clamped == boardMax {
@@ -851,14 +1307,17 @@ struct WalnutCribbageBoardView: View {
         return streetOrigin + edgeInset + (CGFloat(inStreetIdx) / 4.0) * innerSpan
     }
 
-    /// Exact x-coordinate along a lane of width `w`:
-    /// - score 0 rests in the dedicated Start Box (`x < startBoxWidth`)
-    /// - score 1..boardMax lands dead-center on its genuine drilled hole inside its 5-hole street!
     private func pegX(score: Int, laneWidth w: CGFloat, isBackAtZero: Bool) -> CGFloat {
         if score <= 0 {
             return isBackAtZero ? (compact ? 5.5 : 9) : (compact ? 13.5 : 21)
         }
         return holeX(hole: score, laneWidth: w)
+    }
+
+    private func trackDisplayLabel(_ track: CribbagePegTrackWire) -> String {
+        track.members
+            .map { tableSeats.displayName($0, selfSeatID: selfSeatID) }
+            .joined(separator: "/")
     }
 
     var body: some View {
@@ -908,17 +1367,17 @@ struct WalnutCribbageBoardView: View {
                 Color.clear.frame(width: scoreColWidth, height: 14)
             }
 
-            // Walnut peg lanes with Start Box + 5-hole streets + 2-peg positions (distinct peg color per track!)
+            // Walnut peg lanes with resolved display names (never raw seat IDs!)
             VStack(spacing: compact ? 6 : 8) {
                 ForEach(Array(tracks.enumerated()), id: \.element.id) { idx, track in
                     let pegColor: Color = CribbageGameView.trackPegColor(for: idx)
                     HStack(spacing: compact ? 6 : 8) {
-                        Text(track.members.joined(separator: "/"))
+                        Text(trackDisplayLabel(track))
                             .font(.system(size: compact ? 11 : 12.5, weight: .bold))
                             .foregroundStyle(HousePalette.parchmentChip)
                             .frame(width: nameColWidth, alignment: .leading)
                             .lineLimit(1)
-                            .minimumScaleFactor(0.8)
+                            .minimumScaleFactor(0.75)
 
                         GeometryReader { laneGeo in
                             let w = laneGeo.size.width
@@ -931,7 +1390,6 @@ struct WalnutCribbageBoardView: View {
                                 : rawFx
 
                             ZStack(alignment: .leading) {
-                                // Recessed walnut groove
                                 Capsule(style: .circular)
                                     .fill(HousePalette.walnutGroove)
                                     .frame(height: compact ? 12 : 14)
@@ -940,13 +1398,11 @@ struct WalnutCribbageBoardView: View {
                                             .strokeBorder(Color(red: 226.0 / 255.0, green: 204.0 / 255.0, blue: 170.0 / 255.0).opacity(0.14), lineWidth: 0.7)
                                     )
 
-                                // Crisp Start Box + 5-hole street brass ticks + 120 genuine 5-hole street pinholes + 121 game hole
                                 Canvas { ctx, size in
                                     let midY = size.height / 2
                                     let brassHighlight = Color(red: 242.0 / 255.0, green: 232.0 / 255.0, blue: 210.0 / 255.0)
                                     let brassRim = Color(red: 226.0 / 255.0, green: 196.0 / 255.0, blue: 146.0 / 255.0)
 
-                                    // 2 recessed start-box pinholes
                                     let startHoleXs: [CGFloat] = [compact ? 5.5 : 9, compact ? 13.5 : 21]
                                     let startPitR: CGFloat = compact ? 1.15 : 1.5
                                     for sx in startHoleXs {
@@ -960,7 +1416,6 @@ struct WalnutCribbageBoardView: View {
                                         )
                                     }
 
-                                    // Start gate line (Hole 0 -> Hole 1)
                                     var startLine = Path()
                                     startLine.move(to: CGPoint(x: startBoxWidth, y: midY - 6.5))
                                     startLine.addLine(to: CGPoint(x: startBoxWidth, y: midY + 6.5))
@@ -970,7 +1425,6 @@ struct WalnutCribbageBoardView: View {
                                         lineWidth: 1.4
                                     )
 
-                                    // 5-hole street dividers at 5, 10, ..., 120 (major ticks at 15s on 61-hole board, 30s on 121-hole)
                                     let majorStep = boardMax <= 65 ? 15 : 30
                                     for g in 1...streetCount {
                                         let holeVal = g * 5
@@ -991,7 +1445,6 @@ struct WalnutCribbageBoardView: View {
                                         )
                                     }
 
-                                    // Genuine 5-hole street groups (5 recessed pinholes per street with clear street gaps!)
                                     let streetW = streetsSpanWidth(laneWidth: size.width) / CGFloat(streetCount)
                                     let pitDiameter = min(compact ? 1.12 : 1.95, max(0.95, streetW * 0.115))
                                     let pitR = pitDiameter / 2.0
@@ -1009,7 +1462,6 @@ struct WalnutCribbageBoardView: View {
                                         )
                                     }
 
-                                    // Dedicated brass-rimmed 121st (or 61st) Game Hole at the end of the track
                                     if hasGameHole {
                                         let gx = gameHoleX(laneWidth: size.width)
                                         let gPitR: CGFloat = compact ? 1.35 : 1.9
@@ -1025,14 +1477,12 @@ struct WalnutCribbageBoardView: View {
                                     }
                                 }
 
-                                // Trailing Back Peg
                                 Circle()
                                     .fill(pegColor.opacity(0.76))
                                     .frame(width: compact ? 8.5 : 10.5, height: compact ? 8.5 : 10.5)
                                     .overlay(Circle().strokeBorder(Color.black.opacity(0.55), lineWidth: 1.1))
                                     .position(x: bx, y: h / 2)
 
-                                // Leading Front Peg (distinct position for 0 vs 2!)
                                 Circle()
                                     .fill(pegColor)
                                     .frame(width: compact ? 11 : 13.5, height: compact ? 11 : 13.5)

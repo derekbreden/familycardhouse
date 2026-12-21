@@ -8,6 +8,7 @@ export function tableSetup(kind, saved = {}) {
   // Persist table choices only. A view may also include the deal seed or engine-only fields.
   const rules = {};
   for (const [name, fallback] of Object.entries(resolveGameRules(kind))) {
+    if (kind === 'pitch' && seatCount !== 6 && name === 'stick_dealer') continue;
     const value = saved?.rules?.[name];
     if (typeof value === typeof fallback) rules[name] = value;
   }

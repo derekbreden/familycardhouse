@@ -540,8 +540,8 @@ mod tests {
         let initial_view = call_view(handle, Some("p1"));
         assert_eq!(initial_view["ok"], true);
         assert_eq!(initial_view["view"]["kind"], "pitch");
-        assert_eq!(initial_view["view"]["phase"], "cut");
-        let cutter = initial_view["view"]["active_seats"][0]
+        assert_eq!(initial_view["view"]["phase"], "auction");
+        let bidder = initial_view["view"]["active_seats"][0]
             .as_str()
             .unwrap()
             .to_string();
@@ -551,27 +551,18 @@ mod tests {
         assert_eq!(spectator["ok"], true);
         assert!(spectator["view"]["seat"].is_null());
 
-        // Illegal action by non-cutter is rejected atomically.
-        let non_cutter = if cutter == "p1" { "p2" } else { "p1" };
-        let rejected = call_action(handle, non_cutter, json!({ "action": "decline" }));
+        // Illegal action by non-active bidder is rejected atomically.
+        let non_bidder = if bidder == "p1" { "p2" } else { "p1" };
+        let rejected = call_action(handle, non_bidder, json!({ "action": "pass" }));
         assert_eq!(rejected["ok"], false);
 
-        // Cutter declines the cut -> advances to auction.
-        let after_cut = call_action(handle, &cutter, json!({ "action": "decline" }));
-        assert_eq!(after_cut["ok"], true, "cut decline failed: {after_cut}");
-        assert_eq!(after_cut["view"]["phase"], "auction");
-        assert_eq!(after_cut["views"].as_object().unwrap().len(), 5);
-
         // Active bidder bids 5.
-        let bidder = after_cut["view"]["active_seats"][0]
-            .as_str()
-            .unwrap()
-            .to_string();
         let after_bid = call_action(handle, &bidder, json!({ "action": "bid", "amount": 5 }));
         assert_eq!(after_bid["ok"], true, "bid failed: {after_bid}");
+        assert_eq!(after_bid["views"].as_object().unwrap().len(), 5);
         assert!(
             after_bid["view"]["version"].as_u64().unwrap()
-                > after_cut["view"]["version"].as_u64().unwrap()
+                > initial_view["view"]["version"].as_u64().unwrap()
         );
 
         fch_ffi_destroy_game(handle);

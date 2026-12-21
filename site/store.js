@@ -55,9 +55,13 @@
     showStatus('Your desktop installers are ready.', win, mac);
   }
 
-  async function setUpHouse(sessionId) {
+  async function setUpHouse(sessionId, button) {
     const unconfirmed = 'We couldn’t confirm your house setup. Check your Stripe receipt before paying again.';
-    if (!sessionId?.startsWith('cs_')) return showStatus(unconfirmed);
+    const fail = () => {
+      if (button) button.hidden = false;
+      showStatus(unconfirmed);
+    };
+    if (!sessionId?.startsWith('cs_')) return fail();
     showStatus('Setting up your hosted house…');
     try {
       const res = await fetch(`${RELAY_BASE}/v1/managed/create`, {
@@ -66,7 +70,7 @@
         body: JSON.stringify({ stripe_session_id: sessionId }),
       });
       const data = await res.json();
-      if (!res.ok || !/^[A-Za-z0-9_-]{16,64}$/.test(data.house_id || '')) return showStatus(unconfirmed);
+      if (!res.ok || !/^[A-Za-z0-9_-]{16,64}$/.test(data.house_id || '')) return fail();
       const open = document.createElement('a');
       open.href = RELAY_BASE + '/v1/managed/' + data.house_id + '/';
       open.textContent = 'Open your house';
@@ -90,7 +94,7 @@
       }
       history.replaceState(null, '', location.pathname + '#plans');
     } catch {
-      showStatus(unconfirmed);
+      fail();
     }
   }
 
@@ -105,7 +109,7 @@
     button.after(statusEl);
     button.hidden = true;
     if (plan === 'managed_monthly') {
-      setUpHouse(params.get('session_id'));
+      setUpHouse(params.get('session_id'), button);
     } else {
       history.replaceState(null, '', location.pathname + '#plans');
       showDownloadLinks();

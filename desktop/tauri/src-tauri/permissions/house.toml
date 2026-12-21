@@ -3,6 +3,7 @@ identifier = "house-controls"
 description = "Read the sidecar endpoint, handle house files and invitations, and check for signed updates."
 commands.allow = [
   "get_house_endpoint",
+  "retry_house_startup",
   "read_deck",
   "save_deck",
   "export_house_dialog",

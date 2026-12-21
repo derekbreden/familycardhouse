@@ -7,8 +7,13 @@ const table = document.getElementById('menu');
 // Register a listener before requesting data. Capacitor attaches its reply channel
 // to a newly navigated WebView when it handles the page's first plugin message.
 App?.addListener('backButton', () => {
-  if (window.fchTableBack?.() || table) return;
-  if (location.hash && location.hash !== '#home') document.getElementById('nav-back').click();
+  if (window.fchTableBack?.()) return;
+  if (table) {
+    if (!table.disabled) return;
+    location.replace('../index.html#solo');
+    return;
+  }
+  if (location.hash && location.hash !== '#home') document.getElementById('nav-back')?.click();
   else App.minimizeApp();
 });
 
@@ -58,7 +63,7 @@ window.fchNativeReady = installFchAndroidBridge(window, {
     },
   },
   onNavigateToHouse(invite) {
-    if (table) window.dispatchEvent(new CustomEvent('fch:join', { detail: invite.destinationURL }));
+    if (table && !table.disabled) window.dispatchEvent(new CustomEvent('fch:join', { detail: invite.destinationURL }));
     else location.assign(invite.destinationURL);
   },
   onInvalidDeepLink(_, error) {

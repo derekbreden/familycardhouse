@@ -12,17 +12,29 @@ enum FeltStyle: Sendable {
 /// Overlaid with quiet non-repeating brushed wool fiber grain.
 struct FeltBackgroundView: View {
     var style: FeltStyle = .parlor
+    @Environment(\.colorScheme) private var colorScheme
+
+    private static let lightParlorCenter = Color(red: 46.0 / 255.0, green: 108.0 / 255.0, blue: 83.0 / 255.0) // #2E6C53
+    private static let lightParlorMid = Color(red: 34.0 / 255.0, green: 86.0 / 255.0, blue: 64.0 / 255.0)     // #225640
+    private static let lightParlorEdge = Color(red: 23.0 / 255.0, green: 66.0 / 255.0, blue: 49.0 / 255.0)    // #174231
 
     var body: some View {
         GeometryReader { geo in
-            let maxSpan = max(geo.size.width, geo.size.height)
+            let maxSpan = max(1, max(geo.size.width, geo.size.height))
+            let isLightParlor = style == .parlor && colorScheme == .light
             let stops: [Gradient.Stop] = switch style {
             case .parlor:
-                [
-                    .init(color: HousePalette.baizeCenter, location: 0.0),
-                    .init(color: HousePalette.baizeMid, location: 0.54),
-                    .init(color: HousePalette.baizeEdge, location: 1.0),
-                ]
+                isLightParlor
+                    ? [
+                        .init(color: Self.lightParlorCenter, location: 0.0),
+                        .init(color: Self.lightParlorMid, location: 0.54),
+                        .init(color: Self.lightParlorEdge, location: 1.0),
+                    ]
+                    : [
+                        .init(color: HousePalette.baizeCenter, location: 0.0),
+                        .init(color: HousePalette.baizeMid, location: 0.54),
+                        .init(color: HousePalette.baizeEdge, location: 1.0),
+                    ]
             case .house:
                 [
                     .init(color: HousePalette.brandFeltGlow, location: 0.0),
@@ -31,6 +43,7 @@ struct FeltBackgroundView: View {
                 ]
             }
             let centerPoint = style == .house ? UnitPoint(x: 0.5, y: 0.24) : UnitPoint(x: 0.5, y: 0.44)
+            let lampOpacity = isLightParlor ? 0.032 : 0.045
             ZStack {
                 RadialGradient(
                     gradient: Gradient(stops: stops),
@@ -41,11 +54,12 @@ struct FeltBackgroundView: View {
 
                 // Soft overhead parlor-lamp pool & brushed wool felt micro-grain
                 Canvas(opaque: false, rendersAsynchronously: true) { ctx, size in
+                    guard size.width > 0, size.height > 0 else { return }
                     ctx.fill(
                         Path(CGRect(origin: .zero, size: size)),
                         with: .radialGradient(
                             Gradient(colors: [
-                                Color(red: 244.0 / 255.0, green: 224.0 / 255.0, blue: 178.0 / 255.0).opacity(0.045),
+                                Color(red: 244.0 / 255.0, green: 224.0 / 255.0, blue: 178.0 / 255.0).opacity(lampOpacity),
                                 .clear,
                             ]),
                             center: CGPoint(x: size.width * 0.5, y: size.height * 0.40),

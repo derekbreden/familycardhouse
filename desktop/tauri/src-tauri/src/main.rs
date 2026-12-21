@@ -64,6 +64,7 @@ pub struct ImportedHouseFile {
 
 #[derive(Debug)]
 struct InnerServerState {
+    generation: u64,
     port: Option<u16>,
     house_path: PathBuf,
     relay_url: String,
@@ -135,56 +136,79 @@ struct AppServerState {
     inner: Arc<Mutex<InnerServerState>>,
 }
 
+fn prepare_launch(house_path: &Path) -> Result<(String, String, u16, PathBuf), String> {
+    if let Some(parent) = house_path.parent() {
+        ensure_private_dir(parent)?;
+    }
+
+    let desktop_token = generate_desktop_token()?;
+    let relay_url = env::var("FCH_RELAY_URL")
+        .ok()
+        .map(|v| v.trim().to_owned())
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| DEFAULT_RELAY_URL.to_owned());
+
+    let configured_port = env::var("FCH_PORT")
+        .ok()
+        .and_then(|v| v.trim().parse::<u16>().ok())
+        .unwrap_or(0);
+
+    let sidecar_bin = resolve_sidecar_binary();
+    Ok((desktop_token, relay_url, configured_port, sidecar_bin))
+}
+
+fn spawn_sidecar_command(
+    sidecar_bin: &Path,
+    house_path: &Path,
+    configured_port: u16,
+    relay_url: &str,
+    desktop_token: &str,
+) -> std::io::Result<Child> {
+    let cors_origins = [
+        "tauri://localhost",
+        "https://tauri.localhost",
+        "http://tauri.localhost",
+    ]
+    .join(",");
+
+    let mut cmd = Command::new(sidecar_bin);
+    cmd.arg("serve")
+        .arg("--house")
+        .arg(house_path)
+        .arg("--port")
+        .arg(configured_port.to_string())
+        .arg("--relay")
+        .arg(relay_url)
+        // Pass the 256-bit desktop bootstrap token exclusively via environment (never argv).
+        .env("FCH_DESKTOP_TOKEN", desktop_token)
+        .env("FCH_CORS_ORIGINS", cors_origins)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+
+    cmd.spawn()
+}
+
 impl AppServerState {
     fn launch(app: AppHandle, house_path: PathBuf) -> Result<Self, String> {
-        if let Some(parent) = house_path.parent() {
-            ensure_private_dir(parent)?;
-        }
+        let (desktop_token, relay_url, configured_port, sidecar_bin) =
+            prepare_launch(&house_path)?;
 
-        let desktop_token = generate_desktop_token()?;
-        let relay_url = env::var("FCH_RELAY_URL")
-            .ok()
-            .map(|v| v.trim().to_owned())
-            .filter(|v| !v.is_empty())
-            .unwrap_or_else(|| DEFAULT_RELAY_URL.to_owned());
+        let spawn_result = spawn_sidecar_command(
+            &sidecar_bin,
+            &house_path,
+            configured_port,
+            &relay_url,
+            &desktop_token,
+        );
 
-        let configured_port = env::var("FCH_PORT")
-            .ok()
-            .and_then(|v| v.trim().parse::<u16>().ok())
-            .unwrap_or(0);
-
-        let sidecar_bin = resolve_sidecar_binary();
-        let cors_origins = [
-            "tauri://localhost",
-            "https://tauri.localhost",
-            "http://tauri.localhost",
-        ]
-        .join(",");
-
-        let mut cmd = Command::new(&sidecar_bin);
-        cmd.arg("serve")
-            .arg("--house")
-            .arg(&house_path)
-            .arg("--port")
-            .arg(configured_port.to_string())
-            .arg("--relay")
-            .arg(&relay_url)
-            // Pass the 256-bit desktop bootstrap token exclusively via environment (never argv).
-            .env("FCH_DESKTOP_TOKEN", &desktop_token)
-            .env("FCH_CORS_ORIGINS", cors_origins)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(CREATE_NO_WINDOW);
-        }
-
-        let spawn_result = cmd.spawn();
-
-        let (child, startup_error) = match spawn_result {
+        let (mut child, startup_error) = match spawn_result {
             Ok(child) => (Some(child), None),
             Err(err) => (
                 None,
@@ -195,12 +219,13 @@ impl AppServerState {
             ),
         };
 
-        let mut child = child;
         let stdout = child.as_mut().and_then(|c| c.stdout.take());
         let stderr = child.as_mut().and_then(|c| c.stderr.take());
+        let has_child = child.is_some();
 
         let state = Self {
             inner: Arc::new(Mutex::new(InnerServerState {
+                generation: 1,
                 port: None,
                 house_path,
                 relay_url,
@@ -213,28 +238,106 @@ impl AppServerState {
         };
 
         if let Some(pipe) = stdout {
-            spawn_pipe_reader(pipe, Arc::clone(&state.inner));
+            spawn_pipe_reader(pipe, Arc::clone(&state.inner), 1);
         }
         if let Some(pipe) = stderr {
-            spawn_pipe_reader(pipe, Arc::clone(&state.inner));
+            spawn_pipe_reader(pipe, Arc::clone(&state.inner), 1);
         }
 
-        if state
-            .inner
-            .lock()
-            .map(|g| g.child.is_some())
-            .unwrap_or(false)
-        {
+        if has_child {
             let monitor_state = state.clone();
             thread::spawn(move || {
-                monitor_state.wait_until_ready(&app, STARTUP_TIMEOUT);
+                monitor_state.wait_until_ready(&app, STARTUP_TIMEOUT, 1);
             });
         }
 
         Ok(state)
     }
 
-    fn wait_until_ready(&self, app: &AppHandle, timeout: Duration) {
+    fn retry(&self, app: AppHandle) -> Result<HouseEndpointInfo, String> {
+        let (generation, stdout, stderr, snap) = {
+            let mut guard = self
+                .inner
+                .lock()
+                .map_err(|_| "failed to lock local house server state".to_owned())?;
+
+            if guard.ready {
+                return Ok(guard.snapshot());
+            }
+
+            // If a spawn attempt is already cleanly in flight, keep waiting on it.
+            if guard.startup_error.is_none()
+                && guard
+                    .child
+                    .as_mut()
+                    .is_some_and(|child| matches!(child.try_wait(), Ok(None)))
+            {
+                return Ok(guard.snapshot());
+            }
+
+            guard.shutdown();
+            guard.generation += 1;
+            let generation = guard.generation;
+            guard.port = None;
+            guard.ready = false;
+            guard.startup_error = None;
+
+            let house_path = guard.house_path.clone();
+            let (desktop_token, relay_url, configured_port, sidecar_bin) =
+                match prepare_launch(&house_path) {
+                    Ok(cfg) => cfg,
+                    Err(err) => {
+                        guard.startup_error = Some(err);
+                        let snap = guard.snapshot();
+                        let _ = app.emit("fch://house-error", guard.startup_error.clone());
+                        return Ok(snap);
+                    }
+                };
+
+            guard.desktop_token = desktop_token.clone();
+            guard.relay_url = relay_url.clone();
+
+            match spawn_sidecar_command(
+                &sidecar_bin,
+                &house_path,
+                configured_port,
+                &relay_url,
+                &desktop_token,
+            ) {
+                Ok(mut child) => {
+                    let stdout = child.stdout.take();
+                    let stderr = child.stderr.take();
+                    guard.child = Some(child);
+                    (generation, stdout, stderr, guard.snapshot())
+                }
+                Err(err) => {
+                    guard.startup_error = Some(format!(
+                        "Could not start the local Family Card House server (`{}`): {err}",
+                        sidecar_bin.display()
+                    ));
+                    let snap = guard.snapshot();
+                    let _ = app.emit("fch://house-error", guard.startup_error.clone());
+                    return Ok(snap);
+                }
+            }
+        };
+
+        if let Some(pipe) = stdout {
+            spawn_pipe_reader(pipe, Arc::clone(&self.inner), generation);
+        }
+        if let Some(pipe) = stderr {
+            spawn_pipe_reader(pipe, Arc::clone(&self.inner), generation);
+        }
+
+        let monitor_state = self.clone();
+        thread::spawn(move || {
+            monitor_state.wait_until_ready(&app, STARTUP_TIMEOUT, generation);
+        });
+
+        Ok(snap)
+    }
+
+    fn wait_until_ready(&self, app: &AppHandle, timeout: Duration, generation: u64) {
         let deadline = Instant::now() + timeout;
 
         while Instant::now() < deadline {
@@ -242,6 +345,9 @@ impl AppServerState {
                 let Ok(mut guard) = self.inner.lock() else {
                     return;
                 };
+                if guard.generation != generation {
+                    return;
+                }
                 if let Some(ref mut child) = guard.child {
                     if let Ok(Some(status)) = child.try_wait() {
                         guard.startup_error = Some(format!(
@@ -259,13 +365,17 @@ impl AppServerState {
             if let Some(bound_port) = port {
                 if probe_loopback_health(bound_port) {
                     if let Ok(mut guard) = self.inner.lock() {
+                        if guard.generation != generation {
+                            return;
+                        }
                         // The sidecar is a remote origin to Tauri. Grant its exact
                         // bound port access before the launcher redirects there.
                         let controls = tauri::ipc::CapabilityBuilder::new("running-house")
                             .window("main")
                             .local(false)
                             .remote(format!("http://{LOOPBACK_HOST}:{bound_port}"))
-                            .permission("house-controls");
+                            .permission("house-controls")
+                            .permission("desktop-links");
                         if let Err(err) = app.add_capability(controls) {
                             guard.startup_error = Some(format!("Could not open house controls: {err}"));
                             let _ = app.emit("fch://house-error", guard.startup_error.clone());
@@ -283,6 +393,9 @@ impl AppServerState {
         }
 
         if let Ok(mut guard) = self.inner.lock() {
+            if guard.generation != generation {
+                return;
+            }
             guard.startup_error =
                 Some("Timed out waiting for the local house server to answer /api/status.".to_owned());
             guard.shutdown();
@@ -336,18 +449,24 @@ impl Drop for AppServerState {
 
 /// Drains child stdout/stderr pipes continuously so the sidecar never blocks on a full OS pipe,
 /// learning the bound ephemeral loopback port and any authoritative emitted desktop token.
-fn spawn_pipe_reader<R: Read + Send + 'static>(pipe: R, state: Arc<Mutex<InnerServerState>>) {
+fn spawn_pipe_reader<R: Read + Send + 'static>(
+    pipe: R,
+    state: Arc<Mutex<InnerServerState>>,
+    generation: u64,
+) {
     thread::spawn(move || {
         let reader = BufReader::new(pipe);
         for line in reader.lines().map_while(Result::ok) {
             if let Some(emitted_token) = parse_emitted_desktop_token(&line) {
                 if let Ok(mut guard) = state.lock() {
-                    guard.desktop_token = emitted_token;
+                    if guard.generation == generation {
+                        guard.desktop_token = emitted_token;
+                    }
                 }
             }
             if let Some(bound_port) = parse_bound_loopback_port(&line) {
                 if let Ok(mut guard) = state.lock() {
-                    if guard.port.is_none() {
+                    if guard.generation == generation && guard.port.is_none() {
                         guard.port = Some(bound_port);
                     }
                 }
@@ -444,10 +563,21 @@ fn sidecar_triple_name() -> Option<&'static str> {
     }
 }
 
+fn is_nonempty_file(path: &Path) -> bool {
+    path.is_file() && fs::metadata(path).map(|m| m.len() > 0).unwrap_or(false)
+}
+
 /// Resolves the `family-card-house` sidecar path:
 /// env override -> packaged sidecar -> target-triple sidecar -> dev repo target -> PATH.
 fn resolve_sidecar_binary() -> PathBuf {
-    if let Ok(explicit) = env::var("FCH_BIN") {
+    resolve_sidecar_binary_from(env::current_exe().ok(), env::var("FCH_BIN").ok())
+}
+
+fn resolve_sidecar_binary_from(
+    current_exe: Option<PathBuf>,
+    explicit_env: Option<String>,
+) -> PathBuf {
+    if let Some(explicit) = explicit_env {
         let trimmed = explicit.trim();
         if !trimmed.is_empty() {
             return PathBuf::from(trimmed);
@@ -461,28 +591,28 @@ fn resolve_sidecar_binary() -> PathBuf {
     };
     let triple_name = sidecar_triple_name();
 
-    if let Ok(current_exe) = env::current_exe() {
+    if let Some(current_exe) = current_exe {
         if let Some(parent) = current_exe.parent() {
             let bundled = parent.join(exe_name);
-            if bundled.is_file() {
+            if is_nonempty_file(&bundled) {
                 return bundled;
             }
             if let Some(sidecar) = triple_name {
                 let triple_bundled = parent.join(sidecar);
-                if triple_bundled.is_file() {
+                if is_nonempty_file(&triple_bundled) {
                     return triple_bundled;
                 }
             }
-            for ancestor in parent.ancestors().take(6) {
+            for ancestor in parent.ancestors().take(7) {
                 if let Some(sidecar) = triple_name {
                     let staged = ancestor.join("binaries").join(sidecar);
-                    if staged.is_file() {
+                    if is_nonempty_file(&staged) {
                         return staged;
                     }
                 }
                 for profile in ["release", "debug"] {
                     let candidate = ancestor.join("target").join(profile).join(exe_name);
-                    if candidate.is_file() {
+                    if is_nonempty_file(&candidate) {
                         return candidate;
                     }
                 }
@@ -604,6 +734,15 @@ fn dispatch_deep_link(app: &AppHandle, raw_url: &str) {
 #[tauri::command]
 fn get_house_endpoint(state: tauri::State<'_, AppServerState>) -> Result<HouseEndpointInfo, String> {
     state.info()
+}
+
+/// Clears any cached startup error and re-attempts launching the local House sidecar.
+#[tauri::command]
+fn retry_house_startup(
+    app: AppHandle,
+    state: tauri::State<'_, AppServerState>,
+) -> Result<HouseEndpointInfo, String> {
+    state.retry(app)
 }
 
 // Each launch binds a fresh port. WebView storage belongs to an origin, so
@@ -852,6 +991,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             get_house_endpoint,
+            retry_house_startup,
             read_deck,
             save_deck,
             export_house_dialog,
@@ -952,5 +1092,49 @@ mod tests {
         assert!(validate_invite_link("familycardhouse://join?code=abcd1234").is_ok());
         assert!(validate_invite_link("javascript:alert(1)").is_err());
         assert!(validate_invite_link("https://familycardhouse.com/join/a b").is_err());
+    }
+
+    #[test]
+    fn resolve_sidecar_skips_zero_byte_placeholders() {
+        let root = std::env::temp_dir().join(format!(
+            "fch-sidecar-resolve-{}",
+            generate_desktop_token().unwrap()
+        ));
+        let exe_name = if cfg!(windows) {
+            "family-card-house.exe"
+        } else {
+            "family-card-house"
+        };
+        let tauri_debug = root.join("desktop/tauri/src-tauri/target/debug");
+        let staged_dir = root.join("desktop/tauri/src-tauri/binaries");
+        let workspace_debug = root.join("target/debug");
+
+        fs::create_dir_all(&tauri_debug).unwrap();
+        fs::create_dir_all(&staged_dir).unwrap();
+        fs::create_dir_all(&workspace_debug).unwrap();
+
+        // Simulate 0-byte build.rs placeholder and its copy next to the debug desktop binary.
+        fs::write(tauri_debug.join(exe_name), b"").unwrap();
+        if let Some(triple) = sidecar_triple_name() {
+            fs::write(staged_dir.join(triple), b"").unwrap();
+        }
+
+        // Real built sidecar lives in the workspace target/debug directory.
+        let real_bin = workspace_debug.join(exe_name);
+        fs::write(&real_bin, b"#!/bin/sh\necho real\n").unwrap();
+
+        let fake_desktop_exe = tauri_debug.join("family-card-house-desktop");
+        let resolved = resolve_sidecar_binary_from(Some(fake_desktop_exe.clone()), None);
+        assert_eq!(resolved, real_bin);
+
+        // Once a real non-empty staged sidecar exists, it takes precedence over workspace target.
+        if let Some(triple) = sidecar_triple_name() {
+            let staged = staged_dir.join(triple);
+            fs::write(&staged, b"#!/bin/sh\necho staged\n").unwrap();
+            let resolved_staged = resolve_sidecar_binary_from(Some(fake_desktop_exe), None);
+            assert_eq!(resolved_staged, staged);
+        }
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

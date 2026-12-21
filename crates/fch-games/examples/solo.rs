@@ -68,8 +68,14 @@ fn answer(request: Request) -> Result<Value, String> {
         let mut save_deal = false;
         match request {
             Request::Deal { kind, seats, rules } => {
+                *slot = Some(
+                    create_game(kind, seats, Some(Value::Object(rules)))
+                        .map_err(|e| e.to_string())?,
+                );
                 save_deal = matches!(kind, GameKind::Pitch | GameKind::Bridge);
-                *slot = Some(create_game(kind, seats, Some(Value::Object(rules))).map_err(|e| e.to_string())?);
+                if !save_deal {
+                    START.with_borrow_mut(|saved| *saved = None);
+                }
             }
             Request::Move {
                 seat,
@@ -99,8 +105,26 @@ fn answer(request: Request) -> Result<Value, String> {
                 return Ok(json!(words));
             }
             Request::CheckWords { check_words } => {
+                let custom_words: Vec<String> = slot
+                    .as_ref()
+                    .filter(|game| game.kind() == GameKind::Tiles)
+                    .and_then(|game| {
+                        game.snapshot()
+                            .get("rules")
+                            .and_then(|rules| rules.get("allow_custom_house_words"))
+                            .and_then(Value::as_array)
+                            .map(|words| {
+                                words
+                                    .iter()
+                                    .filter_map(|w| w.as_str().map(str::to_owned))
+                                    .collect()
+                            })
+                    })
+                    .unwrap_or_default();
                 return Ok(json!(
-                    check_words.iter().all(|w| tiles::is_valid_word(w, &[]))
+                    check_words
+                        .iter()
+                        .all(|w| tiles::is_valid_word(w, &custom_words))
                 ));
             }
             Request::Count {
@@ -152,3 +176,67 @@ pub extern "C" fn response() -> *const u8 {
 }
 
 fn main() {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn seats(names: &[&str]) -> Vec<SeatId> {
+        names.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn non_replayable_deal_clears_stale_start_snapshot() {
+        let pitch_rules = serde_json::from_value(json!({ "seed": 11 })).unwrap();
+        answer(Request::Deal {
+            kind: GameKind::Pitch,
+            seats: seats(&["You", "May", "Frank", "Jo", "Sam"]),
+            rules: pitch_rules,
+        })
+        .unwrap();
+        assert!(START.with_borrow(|saved| saved.is_some()));
+
+        answer(Request::Deal {
+            kind: GameKind::Tiles,
+            seats: seats(&["You", "May"]),
+            rules: serde_json::Map::new(),
+        })
+        .unwrap();
+        assert!(START.with_borrow(|saved| saved.is_none()));
+        assert!(
+            answer(Request::Replay {
+                replay: GameKind::Pitch,
+            })
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn check_words_uses_active_tiles_custom_words() {
+        let tiles_rules = serde_json::from_value(json!({
+            "allow_custom_house_words": ["qz", "blorpt"]
+        }))
+        .unwrap();
+        answer(Request::Deal {
+            kind: GameKind::Tiles,
+            seats: seats(&["You", "May"]),
+            rules: tiles_rules,
+        })
+        .unwrap();
+
+        assert_eq!(
+            answer(Request::CheckWords {
+                check_words: vec!["QZ".into(), "blorpt".into()],
+            })
+            .unwrap(),
+            json!(true)
+        );
+        assert_eq!(
+            answer(Request::CheckWords {
+                check_words: vec!["notawordxyz".into()],
+            })
+            .unwrap(),
+            json!(false)
+        );
+    }
+}

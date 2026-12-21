@@ -37,7 +37,12 @@ const dark = globalThis.matchMedia?.('(prefers-color-scheme: dark)');
 function applyRoom(appearance) {
   const theme = appearance === 'system' ? (dark?.matches ? 'dark' : 'light') : appearance;
   document.documentElement.dataset.theme = theme;
-  document.querySelector('meta[name=theme-color]')?.setAttribute('content', theme === 'dark' ? '#0b251e' : '#f1ede4');
+  const darkFeltSurface = document.body?.classList.contains('companion')
+    || document.body?.classList.contains('in-game')
+    || Boolean(document.getElementById('home')?.classList.contains('felt') || document.getElementById('solo')?.classList.contains('felt'));
+  if (!darkFeltSurface) {
+    document.querySelector('meta[name=theme-color]')?.setAttribute('content', theme === 'dark' ? '#0b251e' : '#f1ede4');
+  }
 }
 dark?.addEventListener('change', () => {
   if (document.documentElement.dataset.appearance === 'system') applyRoom('system');
@@ -183,7 +188,9 @@ export function openDeck({ prefs = loadPrefs(), kind, onChange, solo = false } =
     reset.onclick = async () => {
       if (await confirmChoice({
         title: 'Reset settings?', action: 'Reset settings', danger: true,
-        message: 'Clear your saved name and restore card, appearance, and video settings on this device?',
+        message: solo
+          ? 'Clear your saved name and restore card and appearance settings on this device?'
+          : 'Clear your saved name and restore card, appearance, and video settings on this device?',
       })) {
         change();
         draw();
@@ -344,15 +351,19 @@ export function tableMenu(dialog, { solo = false, gamePiece, summarizeRules }) {
     body.append(group('menu-group', call, row('home', 'menu-open-host', 'The House', 'Invitations & guests', 'menu-at-door')));
   }
   const exit = row('exit', 'menu-exit', '');
+  const exitStatus = element('p', 'status-note');
+  exitStatus.id = 'menu-exit-status';
+  exitStatus.setAttribute('role', 'status');
   function setExitLabel(label) {
     exit.querySelector('.menu-row-title').textContent = label;
   }
-  body.append(exit);
+  body.append(exit, exitStatus);
   dialog.classList.add('table-menu');
   dialog.replaceChildren(head, body);
   let illustration, expanded, lookup, editing;
   return {
     open() {
+      exitStatus.textContent = '';
       dialog.showModal();
       body.scrollTop = 0;
     },

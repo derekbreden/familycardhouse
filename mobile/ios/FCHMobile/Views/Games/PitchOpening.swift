@@ -78,11 +78,11 @@ struct PitchPiles {
             .position(x: center.x, y: center.y + size * 0.7 + 13)
     }
 
-    @MainActor @ViewBuilder func pile(_ card: WireCard?, paper: (WireCard, CGFloat) -> PitchPaper) -> some View {
+    @MainActor @ViewBuilder func pile(_ card: WireCard?, label: String = "Discard", paper: (WireCard, CGFloat) -> PitchPaper) -> some View {
         if let card {
             let top = paper(card, size)
-            top.position(discard).accessibilityLabel("Discarded " + top.spokenName)
-            caption("Discard", at: discard).accessibilityHidden(true)
+            top.position(discard).accessibilityLabel("\(label), " + top.spokenName)
+            caption(label, at: discard).accessibilityHidden(true)
         }
     }
 }
@@ -92,6 +92,7 @@ struct PitchPeerExchange: Identifiable {
     let name: String
     let draws: Int
     let burns: Int
+    var looked: Int = 0
 }
 
 struct PitchBackTrace: View {
@@ -102,14 +103,21 @@ struct PitchBackTrace: View {
     var body: some View {
         VStack(spacing: 0) {
             ForEach(peers) { entry in
-                let summary = (entry.draws > 0 ? " drew \(entry.draws)" : "") + (entry.burns > 0 ? " burned \(entry.burns)" : "")
+                let keptNone = entry.draws == 0 && entry.burns == 0 && entry.looked > 0
+                let summary = keptNone
+                    ? " kept none"
+                    : (entry.draws > 0 ? " drew \(entry.draws)" : "") + (entry.burns > 0 ? " burned \(entry.burns)" : "")
                 HStack(spacing: min(10, width * 0.017)) {
                     Text(entry.name).bold().lineLimit(1).minimumScaleFactor(0.72)
-                    if entry.draws > 0 {
-                        tally("drew", entry.draws, total: entry.draws + entry.burns)
-                    }
-                    if entry.burns > 0 {
-                        tally("burned", entry.burns, total: entry.draws + entry.burns)
+                    if keptNone {
+                        Text("kept none").lineLimit(1).fixedSize()
+                    } else {
+                        if entry.draws > 0 {
+                            tally("drew", entry.draws, total: entry.draws + entry.burns)
+                        }
+                        if entry.burns > 0 {
+                            tally("burned", entry.burns, total: entry.draws + entry.burns)
+                        }
                     }
                 }
                 .font(.system(size: min(19, max(13, width * 0.042)), weight: .medium))
@@ -141,12 +149,13 @@ struct PitchRestingExchange: View {
     let peers: [PitchPeerExchange]
     let stock: Int
     let piles: PitchPiles
+    var discardLabel: String = "Discard"
     let paper: (WireCard, CGFloat) -> PitchPaper
 
     var body: some View {
         ZStack(alignment: .topLeading) {
             piles.deck(stock)
-            piles.pile(top, paper: paper)
+            piles.pile(top, label: discardLabel, paper: paper)
             if !peers.isEmpty {
                 let rect = piles.remaining
                 let height = min(42, rect.height / CGFloat(max(1, peers.count)))
@@ -165,6 +174,7 @@ struct PitchOpeningCards: View {
     let peers: [PitchPeerExchange]
     let space: CGRect
     let piles: PitchPiles
+    var discardLabel: String = "Discard"
     let handPosition: (String) -> CGPoint
     let paper: (WireCard, CGFloat, Bool) -> PitchPaper
 
@@ -247,16 +257,17 @@ struct PitchOpeningCards: View {
         let grow = min(1, max(0, (step - 0.77) / 0.22))
         let slide = travel * travel * (3 - 2 * travel)
         let missed = passed.last { !current.draws.contains($0.id) } ?? before.lastMiss
+        let topPile = missed ?? (initial ? nil : before.initialDiscard)
         let remaining = current.kitty + opening.looks - exposed
         let handoff = opening.kind == .handoff ? opening.progress(now, 0, Double(PitchPace.handoff) / 1000) : 1
         if handoff < 1, let transfer = current.lastPass {
             pass(transfer, travel: handoff)
         }
         piles.deck(remaining - (step > 0.15 ? 1 : 0))
-        if let missed {
-            piles.pile(missed, paper: { paper($0, $1, true) })
+        if let topPile {
+            piles.pile(topPile, label: discardLabel, paper: { paper($0, $1, true) })
         } else if !tossed.isEmpty {
-            piles.caption("Discard", at: piles.discard).opacity(Double(opening.progress(now, 0.80, 1)))
+            piles.caption(discardLabel, at: piles.discard).opacity(Double(opening.progress(now, 0.80, 1)))
         }
         if handoff == 1 && exposed == opening.looks && !peers.isEmpty {
             let area = piles.remaining
@@ -339,7 +350,7 @@ struct PitchPlayStack: View {
                 stack(opening, now: tick.date)
             }
         } else {
-            stack(nil, now: .now)
+            stack(nil, now: .distantPast)
         }
     }
 
@@ -387,7 +398,7 @@ struct PitchPlayStack: View {
         } else {
             depth = 0
         }
-        let stroke: Color = won && !under ? .mint : .clear
+        let stroke: Color = won && !under ? CardHandTone.feltMint : .clear
         let rotation = angle + Angle.degrees(under && !gathered ? -2 : 0)
         return paper(card, width, !local || distance > 0.5)
             .overlay {

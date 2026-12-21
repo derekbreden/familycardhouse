@@ -7,13 +7,13 @@ main {
 .felt {
   position: relative;
   isolation: isolate;
-  overflow: hidden;
+  overflow-x: clip;
   min-height: 100vh;
   min-height: 100svh;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
+  justify-content: safe center;
   text-align: center;
   color: var(--cream);
   background: radial-gradient(ellipse at 50% 39%, #136253, var(--felt) 67%, #052c32);
@@ -24,6 +24,7 @@ main {
 .felt p { text-wrap: balance; }
 #home {
   --piece: min(22.9vw, 49svh, 424px, (100vw - 530px) * .36);
+  overflow: clip;
   padding: clamp(35px, 6svh, 84px) 18px clamp(45px, 9svh, 110px);
 }
 #house-name { line-height: 0; }
@@ -75,14 +76,17 @@ main {
 body:has(#solo:target) { --ink: inherit; --red: inherit; }
 #solo {
   --shelf-width: min(100%, 780px);
-  padding: max(68px, 8svh) 18px max(16px, 3svh);
+  justify-content: flex-start;
+  padding: 10px 18px max(16px, 3svh);
   background: radial-gradient(ellipse 88% 60% at 50% 18%, #11554d 0%, #0a4141 60%, #062928 100%);
 }
 #solo .shelf-tools, #solo .shelf-heading, #solo .games { width: var(--shelf-width); }
 #solo .shelf-tools {
-  position: absolute; top: 10px; width: min(calc(100% - 36px), var(--shelf-width));
   display: flex; align-items: center; justify-content: space-between;
+  flex: none; margin-bottom: 8px;
 }
+#solo .shelf-heading { margin-top: auto; }
+#solo .shelf-family { margin-bottom: auto; }
 #solo button, #solo .back-home {
   font: inherit; font-weight: 600; min-height: 44px;
   color: #fff5df; background: none; border: 0; border-radius: 10px;
@@ -113,12 +117,11 @@ body:has(#solo:target) { --ink: inherit; --red: inherit; }
   .entry a, .games a { transition: transform .15s ease-out; }
 }
 @media (max-width: 619px) {
-  #solo { padding: 52px 16px 12px; }
-  #solo .shelf-tools { top: 6px; }
+  #solo { padding: 6px 16px 16px; }
 }
 @media (max-height: 540px) and (min-width: 550px) {
-  #solo { padding: 50px 20px 0; }
-  #solo .shelf-tools { top: 1px; }
+  #solo { padding: 4px 20px 14px; }
+  #solo .shelf-tools { margin-bottom: 4px; }
 }
 @media (max-width: 1120px) {
   #home { --piece: min(22vw, 40svh, (100vw - 425px) * .35); }
@@ -260,7 +263,7 @@ body:has(#solo:target) { --ink: inherit; --red: inherit; }
 }
 @media (max-width: 350px) {
   #join-table input { padding-inline: 7px; font-size: .94rem; }
-  #solo { padding-inline: 12px; padding-bottom: 2px; }
+  #solo { padding-inline: 12px; padding-bottom: 12px; }
   .games .art { --width: 26px; }
   .games a { min-height: 108px; padding-block: 5px; }
   .games small { font-size: .79rem; }

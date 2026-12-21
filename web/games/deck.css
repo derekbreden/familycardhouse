@@ -1,10 +1,11 @@
 /* The same inks are used in the invitation, the held fan and the played card. */
-.pc-paper .paper { color: #0b2931; }
-.pc-paper .paper:is(.hearts, .diamonds) { color: #b61d2a; }
-.pc-paper .paper.joker-hi { color: #50236f; }
-.pc-paper .paper.joker-lo { color: #353535; }
-[data-contrast="true"] .pc-paper .paper.diamonds { color: var(--blue-suit); }
-[data-contrast="true"] .pc-paper .paper.clubs { color: var(--green-suit); }
+:where(.paper) { color: #0b2931; }
+:where(.paper:is(.hearts, .diamonds)) { color: #b61d2a; }
+:where(.paper.joker-hi) { color: #50236f; }
+:where(.paper.joker-lo) { color: #353535; }
+[data-contrast="true"] :where(.paper.diamonds) { color: var(--blue-suit); }
+[data-contrast="true"] :where(.paper.clubs) { color: var(--green-suit); }
+.fch-card > .paper { color: inherit; }
 
 .fch-card > :is(.paper, .back) {
   position: absolute;
@@ -21,13 +22,10 @@
 .fch-card.cascade-top .sp .pip { display: block; width: 1em; }
 .fch-card.marked-discard .pc-art { opacity: .4; }
 .fch-card.is-trump .pc-indices > g:first-child { translate: 6px 0; }
-.fch-card.selected .pc-indices { color: inherit; }
 :is(.fch-fan.left-handed, [data-handedness=left] .deck-preview) .pc-art { translate: -28px 0; }
 :is(.fch-fan.left-handed, [data-handedness=left] .deck-preview) .pc-indices > g:first-child { translate: 122px 0; }
 :is(.fch-fan.left-handed, [data-handedness=left] .deck-preview) .pc-indices > g:last-child { translate: -150px 0; }
 .fch-fan.left-handed .fch-card.is-trump .pc-indices > g:first-child { translate: 116px 0; }
-[data-contrast=true] .fch-card.diamonds .paper { color: var(--blue-suit); }
-[data-contrast=true] .fch-card.clubs .paper { color: var(--green-suit); }
 
 .deal-again:not(.btn) {
   display: grid;
@@ -251,10 +249,10 @@
 }
 .pc-field > .pc-pocket > .pc-waste[data-label]::after { margin-top:4px; }
 .pc-stacked .pc-field:has(> .pc-slip) > .pc-pocket > .pc-waste {
-  left: 12px; bottom: calc(var(--tray-bottom) + 6%);
+  left: 12px; bottom: calc(var(--tray-bottom) + max(26px, 6%));
 }
 .pc-stacked .pc-field:has(> .pc-slip) > .pc-pocket > .pc-stock {
-  left: calc(24px + var(--pile));
+  left: calc(24px + var(--pile)); bottom: calc(var(--tray-bottom) + max(26px, 6%));
 }
 .pc-rails .pc-field > .pc-pocket > .pc-waste {
   left:calc(var(--cam) + 23px); bottom:calc(var(--tray-bottom) + 14px);

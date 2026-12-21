@@ -1,6 +1,7 @@
 import { confirmChoice } from '../settings.js';
-import { back } from './pitch-deck.js';
+import { nertsBack, pip } from './pitch-deck.js';
 import {
+  cardParts,
   orderRollingGreenHand,
   cardName,
   renderCardEl,
@@ -14,33 +15,67 @@ import {
   renderPeekingScoreEdge,
   openPaperPadOverlay,
   replayOnTable,
+  getRootState,
+  lockActionButtons,
+  attachCardInteractions,
+  escapeHtml,
 } from './common.js';
 
-let handSortMode = 'bySuit';
-let selectedCardIds = new Set();
-let lastRoundKey = '';
 const washes = new WeakMap();
+const washPrintCache = new Map();
+
+function deckPrintUrl(deckIndex) {
+  const idx = ((Number(deckIndex) || 0) % 8 + 8) % 8;
+  if (!washPrintCache.has(idx)) {
+    washPrintCache.set(idx, `url("data:image/svg+xml,${encodeURIComponent(nertsBack(idx))}")`);
+  }
+  return washPrintCache.get(idx);
+}
+
+function rgStateFor(root) {
+  return getRootState(root, () => ({
+    handSortMode: 'bySuit',
+    selectedCardIds: new Set(),
+    lastRoundKey: '',
+  }), 'rolling_green');
+}
+
+function signedPoints(n) {
+  if (n == null) return '';
+  if (n < 0) return `−${Math.abs(n)}`;
+  if (n > 0) return `+${n}`;
+  return '0';
+}
 
 // Every push brings another view. Update the same cards in place to preserve
-// the overlapping pile, pointer capture and any movement still in progress.
+// the overlapping pile, pointer capture, distinct deck backs, and movement in progress.
 function washArena(signature, circle, legal, sendAction) {
   const arena = document.createElement('div');
   arena.className = 'wash-arena';
   arena.setAttribute('role', 'img');
   arena.setAttribute('aria-label', `${circle.length} cards face down`);
-  arena.style.setProperty('--wash-print', `url("data:image/svg+xml,${encodeURIComponent(back)}")`);
   const cards = new Map();
   const wash = {
-    signature, arena, sendAction,
+    signature,
+    arena,
+    sendAction,
+    quickBtn: null,
+    dealBtn: null,
     move(next) {
+      const nextIds = new Set();
       for (const c of next) {
+        nextIds.add(c.id);
         let card = cards.get(c.id);
         if (!card) {
           const node = document.createElement('div');
           node.className = 'wash-card';
+          node.style.setProperty('--wash-print', deckPrintUrl(c.deck_index));
           arena.append(node);
-          card = { node, angle: c.angle };
+          card = { node, angle: c.angle, deckIndex: c.deck_index };
           cards.set(c.id, card);
+        } else if (card.deckIndex !== c.deck_index) {
+          card.deckIndex = c.deck_index;
+          card.node.style.setProperty('--wash-print', deckPrintUrl(c.deck_index));
         }
         const delta = c.angle - card.angle;
         card.angle += Math.atan2(Math.sin(delta), Math.cos(delta));
@@ -50,29 +85,40 @@ function washArena(signature, circle, legal, sendAction) {
         style.rotate = `${card.angle}rad`;
         style.zIndex = c.z_order;
       }
+      // Prune removed cards from the DOM and map
+      for (const [id, entry] of cards) {
+        if (!nextIds.has(id)) {
+          entry.node.remove();
+          cards.delete(id);
+        }
+      }
+      arena.setAttribute('aria-label', `${next.length} cards face down`);
     },
   };
   wash.move(circle);
   if (legal.push_wash) {
     arena.classList.add('can-wash');
-    const position = e => {
+    const position = (e) => {
       const r = arena.getBoundingClientRect();
-      return { x: ((e.clientX - r.left) / r.width - .5) / .43,
-        y: ((e.clientY - r.top) / r.height - .5) / .43 };
+      return {
+        x: ((e.clientX - r.left) / r.width - 0.5) / 0.43,
+        y: ((e.clientY - r.top) / r.height - 0.5) / 0.43,
+      };
     };
     let start;
-    arena.onpointerdown = e => {
+    arena.onpointerdown = (e) => {
       if (!e.isPrimary || e.button !== 0) return;
       arena.setPointerCapture(e.pointerId);
       start = position(e);
     };
-    arena.onpointermove = e => {
+    arena.onpointermove = (e) => {
       if (!start || !arena.hasPointerCapture(e.pointerId)) return;
       const pt = position(e);
-      const dx = pt.x - start.x, dy = pt.y - start.y;
-      if (Math.hypot(dx, dy) <= .06) return;
+      const dx = pt.x - start.x;
+      const dy = pt.y - start.y;
+      if (Math.hypot(dx, dy) <= 0.06) return;
       if (Math.hypot(start.x, start.y) <= 1.32) {
-        wash.sendAction({ action: 'push_wash', ...start, dx, dy, radius: .32 });
+        wash.sendAction({ action: 'push_wash', ...start, dx, dy, radius: 0.32 });
       }
       start = pt;
     };
@@ -87,7 +133,8 @@ export function renderRollingGreen(root, view, ctx) {
   const me = view.seat || mySeatId;
   const circle = st.circle || st.wash_circle || [];
   const handRaw = st.your_hand || st.hand || [];
-  const orderedHand = orderRollingGreenHand(handRaw, handSortMode);
+  const rgState = rgStateFor(root);
+  const orderedHand = orderRollingGreenHand(handRaw, rgState.handSortMode);
   const centerCards = st.center_cards || st.table_cards || [];
   const melds = st.melds || [];
   const players = st.players || [];
@@ -96,26 +143,33 @@ export function renderRollingGreen(root, view, ctx) {
   const activeSeats = view.active_seats || [];
   const usesTurnBeacon = view.phase === 'play' && Boolean(st.rules?.turn_based_play);
   const myTurn = usesTurnBeacon && activeSeats.includes(me);
+  const canActPlay = view.phase === 'play' && !view.finished && (!st.rules?.turn_based_play || activeSeats.includes(me));
 
   const roundKey = `${me}:${st.round || 1}:${view.phase}`;
-  if (ctx.newGame || roundKey !== lastRoundKey) {
-    lastRoundKey = roundKey;
-    selectedCardIds.clear();
+  if (ctx.newGame || roundKey !== rgState.lastRoundKey) {
+    rgState.lastRoundKey = roundKey;
+    rgState.selectedCardIds.clear();
   }
   const handIds = new Set(handRaw.map((c) => c.id));
-  for (const id of [...selectedCardIds]) {
-    if (!handIds.has(id)) selectedCardIds.delete(id);
+  for (const id of [...rgState.selectedCardIds]) {
+    if (!handIds.has(id)) rgState.selectedCardIds.delete(id);
   }
 
   const playerMap = new Map(players.map((p) => [p.seat_id, p]));
-
   const history = (st.round_history && st.round_history.length)
     ? st.round_history
     : (st.last_round_summary ? [st.last_round_summary] : []);
   const scoring = view.phase !== 'wash' && view.phase !== 'play';
 
+  const sendLocked = (container, payload) => {
+    lockActionButtons(container);
+    sendAction(payload);
+  };
+
   const buildRGPad = () => {
-    const maxScore = Math.max(...players.map((p) => p.score ?? 0), 0);
+    const maxScore = players.length
+      ? Math.max(...players.map((p) => p.score ?? 0))
+      : 0;
     const winnerSet = new Set(view.finished ? players.filter((p) => (p.score ?? 0) === maxScore).map((p) => p.seat_id) : []);
     const columns = players.map((p) => ({
       id: p.seat_id,
@@ -128,8 +182,10 @@ export function renderRollingGreen(root, view, ctx) {
       const isLatest = idx === lastIdx;
       const cells = {};
       for (const p of players) {
+        const delta = r.round_scores?.[p.seat_id];
         cells[p.seat_id] = {
           cumulative: r.cumulative_scores?.[p.seat_id] ?? p.score ?? 0,
+          note: delta != null ? signedPoints(delta) : '',
           isCrossedOff: !isLatest,
           isWinnerScore: isLatest && winnerSet.has(p.seat_id),
         };
@@ -143,12 +199,19 @@ export function renderRollingGreen(root, view, ctx) {
 
   let wash;
   if (view.phase === 'wash') {
-    const signature = JSON.stringify([roundKey, seats, onlineSeatIds, legal, prefs, circle.length,
-      orderedSeats.map(id => [id, playerMap.get(id)?.score, video?.getSeatMediaState?.(id)])]);
+    // Keep wash teardown signature strictly independent of peer online/media toggles so active drags never break
+    const signature = JSON.stringify([
+      roundKey,
+      seats.map((s) => s.id),
+      Boolean(legal.push_wash),
+      orderedSeats.map((id) => [id, playerMap.get(id)?.score]),
+    ]);
     const prior = washes.get(root);
     if (!ctx.newGame && prior?.signature === signature && root.contains(prior.arena)) {
       prior.sendAction = sendAction;
       prior.move(circle);
+      if (prior.quickBtn) prior.quickBtn.disabled = !legal.quick_wash;
+      if (prior.dealBtn) prior.dealBtn.disabled = !legal.start_deal;
       return;
     }
     wash = washArena(signature, circle, legal, sendAction);
@@ -158,7 +221,7 @@ export function renderRollingGreen(root, view, ctx) {
   }
   root.replaceChildren();
 
-  // Peeking-Edge Score Sheet (hidden when full score sheet is already visible!)
+  // Peeking-Edge Score Sheet (hidden when full score sheet is already visible)
   if (!scoring) {
     const priorsFor = (sid) => history
       .map((r) => r.cumulative_scores?.[sid])
@@ -185,11 +248,15 @@ export function renderRollingGreen(root, view, ctx) {
     endBtn.className = 'danger menu-row-btn';
     endBtn.textContent = 'End round & score';
     endBtn.onclick = async () => {
-      if (!await confirmChoice({ title: 'End this round?', action: 'End round & score',
-        message: 'Everyone stops playing. Cards left in hand count against each player’s score.', danger: true })) return;
+      if (!await confirmChoice({
+        title: 'End this round?',
+        action: 'End round & score',
+        message: 'Everyone stops playing. Cards left in hand count against each player’s score.',
+        danger: true,
+      })) return;
       if (!endBtn.isConnected) return;
       ctx.closeTableMenu?.();
-      sendAction({ action: 'end_round' });
+      sendLocked(endBtn, { action: 'end_round' });
     };
     ctx.setTableMenuContent('This Round', [endBtn]);
   }
@@ -200,6 +267,13 @@ export function renderRollingGreen(root, view, ctx) {
   centerEl.style.flexDirection = 'column';
   centerEl.style.alignItems = 'center';
   centerEl.style.gap = '10px';
+
+  const selList = canActPlay ? [...rgState.selectedCardIds] : [];
+  const canCenter = Boolean(canActPlay && legal.play_to_center);
+  const canDiscard = Boolean(canActPlay && legal.discard);
+  const unambiguousSingleAction = (canCenter && !canDiscard)
+    ? 'play_to_center'
+    : (canDiscard && !canCenter ? 'discard' : null);
 
   if (view.phase === 'wash') {
     centerEl.append(wash.arena);
@@ -219,8 +293,13 @@ export function renderRollingGreen(root, view, ctx) {
     deal.className = 'btn primary';
     deal.disabled = !legal.start_deal;
     deal.textContent = 'Deal Hands';
-    deal.onclick = () => wash.sendAction({ action: 'start_deal' });
+    deal.onclick = () => {
+      lockActionButtons(deal);
+      wash.sendAction({ action: 'start_deal' });
+    };
 
+    wash.quickBtn = quick;
+    wash.dealBtn = deal;
     washControls.append(quick, deal);
     centerEl.append(washControls);
   } else if (view.phase === 'play') {
@@ -233,12 +312,14 @@ export function renderRollingGreen(root, view, ctx) {
     drawSlot.className = 'fch-trick-slot';
     const circlePile = document.createElement('div');
     circlePile.className = 'fch-pile-stack' + (circle.length > 1 ? ' is-stacked' : '');
+    const topCircleDeck = circle.length ? circle[circle.length - 1].deck_index : null;
     circlePile.append(renderCardEl(null, {
       back: true,
       compact: true,
+      deckIndex: topCircleDeck,
       playable: Boolean(legal.draw_from_circle) && circle.length > 0,
       onClick: legal.draw_from_circle && circle.length > 0
-        ? () => sendAction({ action: 'draw_from_circle', card_id: null })
+        ? () => sendLocked(circlePile, { action: 'draw_from_circle', card_id: null })
         : null,
     }));
     drawSlot.append(circlePile);
@@ -262,7 +343,7 @@ export function renderRollingGreen(root, view, ctx) {
         claim.style.padding = '4px 10px';
         claim.style.fontSize = '.8rem';
         claim.textContent = `Claim (${centerCards.length})`;
-        claim.onclick = () => sendAction({ action: 'claim_center' });
+        claim.onclick = () => sendLocked(claim, { action: 'claim_center' });
         centerSlot.append(claim);
       } else {
         const cLbl = document.createElement('span');
@@ -281,7 +362,7 @@ export function renderRollingGreen(root, view, ctx) {
       discPile.append(renderCardEl(st.discard_top, {
         compact: true,
         playable: Boolean(legal.draw_from_discard),
-        onClick: legal.draw_from_discard ? () => sendAction({ action: 'draw_from_discard' }) : null,
+        onClick: legal.draw_from_discard ? () => sendLocked(discPile, { action: 'draw_from_discard' }) : null,
       }));
       discSlot.append(discPile);
     } else {
@@ -301,62 +382,150 @@ export function renderRollingGreen(root, view, ctx) {
     if (melds.length) {
       const mRow = document.createElement('div');
       mRow.className = 'fch-row rg-melds-row';
+      const canExtendMeld = Boolean(canActPlay && legal.play_meld && selList.length >= 1);
       for (const m of melds) {
-        const fan = document.createElement('div');
-        fan.className = 'rg-meld-fan';
+        const fan = document.createElement(canExtendMeld ? 'button' : 'div');
+        if (canExtendMeld) {
+          fan.type = 'button';
+          fan.className = 'rg-meld-fan is-targetable';
+          fan.setAttribute('aria-label', `Add ${selList.length} selected ${selList.length === 1 ? 'card' : 'cards'} to meld`);
+          fan.onclick = () => {
+            const ids = [...rgState.selectedCardIds];
+            rgState.selectedCardIds.clear();
+            sendLocked(mRow, { action: 'play_meld', card_ids: ids, target_meld_id: m.id, shared: Boolean(m.shared) });
+          };
+        } else {
+          fan.className = 'rg-meld-fan';
+        }
         for (const c of m.cards || []) {
           fan.append(renderCardEl(c, { compact: true }));
+        }
+        if (canExtendMeld) {
+          const addChip = document.createElement('span');
+          addChip.className = 'rg-meld-add-chip';
+          addChip.textContent = `+ Add ${selList.length}`;
+          fan.append(addChip);
         }
         mRow.append(fan);
       }
       centerEl.append(mRow);
     }
 
-    // Compact action strip (tapping Circle draws directly; End Round lives in Table Menu)
+    // Compact action strip + clear 2-card meld hint
     const actRow = document.createElement('div');
-    actRow.className = 'fch-row';
-    actRow.style.justifyContent = 'center';
-    const selList = [...selectedCardIds];
-    const chosen = handRaw.find(c => c.id === selList[0]);
-    if (legal.play_to_center && selList.length === 1) {
+    actRow.className = 'fch-row rg-action-row';
+    const chosen = handRaw.find((c) => c.id === selList[0]);
+    if (canCenter && selList.length === 1) {
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'btn primary';
       b.textContent = `Center ${cardName(chosen)}`;
-      b.onclick = () => { sendAction({ action: 'play_to_center', card_id: selList[0] }); selectedCardIds.clear(); };
+      b.onclick = () => {
+        const id = selList[0];
+        rgState.selectedCardIds.clear();
+        sendLocked(actRow, { action: 'play_to_center', card_id: id });
+      };
       actRow.append(b);
     }
-    if (legal.play_meld && selList.length >= 3) {
+    if (canActPlay && legal.play_meld && selList.length >= 3) {
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'btn primary';
       b.textContent = `Lay Meld (${selList.length})`;
-      b.onclick = () => { sendAction({ action: 'play_meld', card_ids: selList, shared: false }); selectedCardIds.clear(); };
+      b.onclick = () => {
+        const ids = [...selList];
+        rgState.selectedCardIds.clear();
+        sendLocked(actRow, { action: 'play_meld', card_ids: ids, shared: false });
+      };
       actRow.append(b);
     }
-    if (legal.discard && selList.length === 1) {
+    if (canDiscard && selList.length === 1) {
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'btn';
       b.textContent = `Discard ${cardName(chosen)}`;
-      b.onclick = () => { sendAction({ action: 'discard', card_id: selList[0] }); selectedCardIds.clear(); };
+      b.onclick = () => {
+        const id = selList[0];
+        rgState.selectedCardIds.clear();
+        sendLocked(actRow, { action: 'discard', card_id: id });
+      };
       actRow.append(b);
+    }
+    if (canActPlay && selList.length === 2) {
+      const hint = document.createElement('span');
+      hint.className = 'rg-selection-hint';
+      hint.textContent = 'Pick 1 more card for a meld, or keep 1 card to play/discard';
+      actRow.append(hint);
+    }
+    if (canActPlay && selList.length >= 2) {
+      const clr = document.createElement('button');
+      clr.type = 'button';
+      clr.className = 'btn subtle';
+      clr.textContent = 'Clear';
+      clr.onclick = () => { rgState.selectedCardIds.clear(); rerender(); };
+      actRow.append(clr);
     }
     if (actRow.childNodes.length) centerEl.append(actRow);
   } else {
     const wrap = document.createElement('div');
-    wrap.style.width = 'min(560px, 100%)';
-    wrap.style.display = 'grid';
-    wrap.style.gap = '12px';
+    wrap.className = 'rg-summary-wrap';
+
+    // Show revealed hands from round end for transparent family verification
+    if (st.revealed_hands && typeof st.revealed_hands === 'object') {
+      const entries = orderedSeats
+        .filter((sid) => Object.prototype.hasOwnProperty.call(st.revealed_hands, sid))
+        .map((sid) => [sid, st.revealed_hands[sid] || []]);
+      if (entries.length) {
+        const revBox = document.createElement('div');
+        revBox.className = 'rg-revealed-hands';
+        for (const [sid, cards] of entries) {
+          const row = document.createElement('div');
+          row.className = 'rg-revealed-row';
+          const lbl = document.createElement('span');
+          lbl.className = 'rg-revealed-name';
+          lbl.textContent = cleanSeatLabel(seats, sid, me);
+          row.append(lbl);
+          if (!cards.length) {
+            const out = document.createElement('span');
+            out.className = 'rg-revealed-out';
+            out.textContent = 'Out!';
+            row.append(out);
+          } else {
+            const fan = document.createElement('div');
+            fan.className = 'rg-meld-fan rg-revealed-fan';
+            for (const item of orderRollingGreenHand(cards, 'bySuit')) {
+              fan.append(renderCardEl(item.card, { compact: true }));
+            }
+            row.append(fan);
+          }
+          revBox.append(row);
+        }
+        wrap.append(revBox);
+      }
+    }
+
     wrap.append(buildRGPad());
-    if (legal.next_wash) {
-      const next = document.createElement('button');
-      next.type = 'button';
-      next.className = 'btn primary';
-      next.style.width = '100%';
-      next.textContent = 'Wash Next Round';
-      next.onclick = () => sendAction({ action: 'next_wash' });
-      wrap.append(next);
+
+    if (legal.next_wash || legal.finish_session) {
+      const btnRow = document.createElement('div');
+      btnRow.className = 'fch-row rg-summary-actions';
+      if (legal.next_wash) {
+        const next = document.createElement('button');
+        next.type = 'button';
+        next.className = 'btn primary';
+        next.textContent = 'Wash Next Round';
+        next.onclick = () => sendLocked(btnRow, { action: 'next_wash' });
+        btnRow.append(next);
+      }
+      if (legal.finish_session) {
+        const fin = document.createElement('button');
+        fin.type = 'button';
+        fin.className = 'btn subtle';
+        fin.textContent = 'Finish Session';
+        fin.onclick = () => sendLocked(btnRow, { action: 'finish_session' });
+        btnRow.append(fin);
+      }
+      wrap.append(btnRow);
     }
     replayOnTable(wrap, view, ctx);
     centerEl.append(wrap);
@@ -382,17 +551,17 @@ export function renderRollingGreen(root, view, ctx) {
   });
   root.append(table);
 
-  // Ceramic-Ivory `Suit | Rank` Sort Toggle Pill beside the Jumbo Hand Fan!
+  // Ceramic-Ivory `Suit | Rank` Sort Toggle Pill beside the Jumbo Hand Fan
   let sortPill = null;
-  if (orderedHand.length) {
+  if (orderedHand.length && view.phase === 'play') {
     sortPill = document.createElement('div');
     sortPill.className = 'sort-pill-group';
     for (const [modeKey, label] of [['bySuit', 'Suit'], ['byRank', 'Rank']]) {
       const b = document.createElement('button');
       b.type = 'button';
-      b.className = 'sort-pill-btn' + (handSortMode === modeKey ? ' active' : '');
+      b.className = 'sort-pill-btn' + (rgState.handSortMode === modeKey ? ' active' : '');
       b.textContent = label;
-      b.onclick = () => { handSortMode = modeKey; rerender(); };
+      b.onclick = () => { rgState.handSortMode = modeKey; rerender(); };
       sortPill.append(b);
     }
   }
@@ -400,15 +569,75 @@ export function renderRollingGreen(root, view, ctx) {
   const fanEl = orderedHand.length
     ? renderHeldFan(orderedHand, {
         prefs,
-        playableIds: new Set(handRaw.map((c) => c.id)),
-        selectedIds: selectedCardIds,
-        onCardClick: (card) => {
-          if (selectedCardIds.has(card.id)) selectedCardIds.delete(card.id);
-          else selectedCardIds.add(card.id);
-          rerender();
-        },
+        playableIds: canActPlay ? new Set(handRaw.map((c) => c.id)) : new Set(),
+        selectedIds: canActPlay ? rgState.selectedCardIds : new Set(),
+        dimNonPlayable: false,
+        handFocus: true,
+        onCardClick: canActPlay
+          ? (card) => {
+              if (rgState.selectedCardIds.has(card.id)) {
+                if (rgState.selectedCardIds.size === 1 && unambiguousSingleAction) {
+                  rgState.selectedCardIds.clear();
+                  sendAction({ action: unambiguousSingleAction, card_id: card.id });
+                  return;
+                }
+                rgState.selectedCardIds.delete(card.id);
+              } else {
+                rgState.selectedCardIds.add(card.id);
+              }
+              rerender();
+            }
+          : null,
       })
     : null;
+
+  // Wire upward swipe quick-play & stationary blue tab when unambiguous single-card commit is active
+  if (fanEl && canActPlay && (canCenter || canDiscard)) {
+    const handById = new Map(handRaw.map((c) => [c.id, c]));
+    const swipeAction = unambiguousSingleAction || (canCenter ? 'play_to_center' : 'discard');
+    if (unambiguousSingleAction) fanEl.classList.add('has-choice');
+    for (const el of fanEl.querySelectorAll('.fch-card.playable[data-card]')) {
+      const cid = Number(el.dataset.card);
+      const card = handById.get(cid);
+      if (!card) continue;
+      if (unambiguousSingleAction) {
+        el.classList.add('has-play-tab');
+        if (!el.querySelector('.fch-play-tab')) {
+          const p = cardParts(card);
+          const verb = unambiguousSingleAction === 'discard' ? 'Discard' : 'Center';
+          const tab = document.createElement('span');
+          tab.className = 'fch-play-tab';
+          tab.setAttribute('aria-hidden', 'true');
+          tab.innerHTML = p.isJoker
+            ? `<span class="fch-play-tab-text">${verb} Joker</span>`
+            : `<span class="fch-play-tab-text">${verb} ${escapeHtml(p.label)}</span>${pip(p.suitKey)}`;
+          el.prepend(tab);
+        }
+      }
+      el.onclick = null;
+      attachCardInteractions(el, {
+        card,
+        getSelectedId: () => (
+          unambiguousSingleAction && rgState.selectedCardIds.size === 1 && rgState.selectedCardIds.has(card.id)
+            ? card.id
+            : null
+        ),
+        onSelect: (_id, opts) => {
+          if (opts?.preview) return;
+          if (rgState.selectedCardIds.has(card.id)) rgState.selectedCardIds.delete(card.id);
+          else rgState.selectedCardIds.add(card.id);
+          rerender();
+        },
+        onCommit: (c) => {
+          rgState.selectedCardIds.clear();
+          fanEl.inert = true;
+          lockActionButtons(fanEl);
+          sendAction({ action: swipeAction, card_id: c.id });
+        },
+        isLocked: () => Boolean(fanEl.inert),
+      });
+    }
+  }
 
   const myP = playerMap.get(me);
   root.append(renderPlayerDock({

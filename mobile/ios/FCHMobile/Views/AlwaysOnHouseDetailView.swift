@@ -122,7 +122,7 @@ struct AlwaysOnHouseDetailView: View {
                         HouseHaptics.medium()
                         session.openHostedCloudHouse()
                     } label: {
-                        Text("Open Always-on House")
+                        Text("Open always-on house")
                             .font(.system(size: 17, weight: .bold))
                             .foregroundStyle(HousePalette.brandCreamText)
                             .frame(maxWidth: .infinity, minHeight: 54)
@@ -134,7 +134,7 @@ struct AlwaysOnHouseDetailView: View {
                         HouseHaptics.light()
                         Task { await subscriptions.showManageSubscriptions() }
                     } label: {
-                        Text("Manage Subscription")
+                        Text("Manage subscription")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(HousePalette.brandFelt)
                             .frame(minHeight: 44)
@@ -198,49 +198,70 @@ struct AlwaysOnHouseDetailView: View {
     }
 
     private var footerLinks: some View {
-        HStack(spacing: 10) {
-            Button {
-                HouseHaptics.light()
-                Task { await session.restoreAlwaysOnHouse() }
-            } label: {
-                Text("Restore Purchases")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(HousePalette.brandCreamText.opacity(0.90))
-                    .frame(minHeight: 44)
-            }
-            .buttonStyle(.plain)
-            .disabled(subscriptions.isBusy)
-
-            Text("·")
-                .foregroundStyle(HousePalette.brandBridgeText.opacity(0.6))
-                .accessibilityHidden(true)
-
-            Button {
-                openURL(CloudSubscriptionManager.termsURL)
-            } label: {
-                Text("Terms")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(HousePalette.brandCreamText.opacity(0.90))
-                    .frame(minHeight: 44)
-            }
-            .buttonStyle(.plain)
-            .accessibilityAddTraits(.isLink)
-
-            Text("·")
-                .foregroundStyle(HousePalette.brandBridgeText.opacity(0.6))
-                .accessibilityHidden(true)
-
-            Button {
-                openURL(CloudSubscriptionManager.privacyURL)
-            } label: {
-                Text("Privacy")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(HousePalette.brandCreamText.opacity(0.90))
-                    .frame(minHeight: 44)
-            }
-            .buttonStyle(.plain)
-            .accessibilityAddTraits(.isLink)
+        let restore = Button {
+            HouseHaptics.light()
+            Task { await session.restoreAlwaysOnHouse() }
+        } label: {
+            Text("Restore Purchases")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(HousePalette.brandCreamText.opacity(0.90))
+                .frame(minHeight: 44)
         }
+        .buttonStyle(.plain)
+        .disabled(subscriptions.isBusy)
+
+        let terms = Button {
+            openURL(CloudSubscriptionManager.termsURL)
+        } label: {
+            Text("Terms")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(HousePalette.brandCreamText.opacity(0.90))
+                .frame(minHeight: 44)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(.isLink)
+
+        let privacy = Button {
+            openURL(CloudSubscriptionManager.privacyURL)
+        } label: {
+            Text("Privacy")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(HousePalette.brandCreamText.opacity(0.90))
+                .frame(minHeight: 44)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(.isLink)
+
+        let dot = Text("·")
+            .foregroundStyle(HousePalette.brandBridgeText.opacity(0.6))
+            .accessibilityHidden(true)
+
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) {
+                restore
+                dot
+                terms
+                dot
+                privacy
+            }
+            .fixedSize(horizontal: true, vertical: false)
+
+            VStack(spacing: 4) {
+                restore
+                HStack(spacing: 14) {
+                    terms
+                    dot
+                    privacy
+                }
+            }
+
+            VStack(spacing: 2) {
+                restore
+                terms
+                privacy
+            }
+        }
+        .padding(.horizontal, 20)
     }
 }
 
@@ -280,9 +301,15 @@ struct AtYourHouseContrastCanvasView: View {
                     .padding(.horizontal, 6)
 
                     // Open felt counterbalance matching Shot 3's disclosure + CTA height (zero box, zero button)
-                    Color.clear
-                        .frame(height: isWideLandscape ? 104 : 112)
-                        .accessibilityHidden(true)
+                    VStack(spacing: 0) {
+                        Text(verbatim: "Get the desktop app at familycardhouse.com")
+                            .font(.system(size: 13.5, weight: .medium))
+                            .foregroundStyle(HousePalette.brandSageText)
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                    }
+                    .frame(height: isWideLandscape ? 104 : 112)
                 }
                 .padding(.horizontal, 22)
                 .padding(.vertical, isWideLandscape ? 20 : 24)

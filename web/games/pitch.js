@@ -8,7 +8,6 @@ import {
   orderPitchHand,
   pitchExchangePartition,
   pitchCardRole,
-  renderCardEl,
   renderHeldFan,
   seatsClockwiseFrom,
   seatName,
@@ -19,15 +18,24 @@ import {
   jokerStarSvg,
   escapeHtml,
   replayOnTable,
+  getRootState,
+  lockActionButtons,
+  prefersReducedMotion,
 } from './common.js';
 
-let selectedDiscardIds = new Set();
-let previewTrumpSuit = null;
-let chosenSuit = null;
-let partnerStepActive = false;
-let chosenPartnerRank = null;
 const mountedTables = new WeakMap();
-let lastHandVersionKey = '';
+
+function pitchStateFor(root) {
+  return getRootState(root, () => ({
+    selectedDiscardIds: new Set(),
+    previewTrumpSuit: null,
+    chosenSuit: null,
+    partnerStepActive: false,
+    chosenPartnerRank: null,
+    lastHandVersionKey: '',
+    bookDialog: null,
+  }), 'pitch');
+}
 
 function getAllowedAction(view, name) {
   const allowed = view.legal_actions?.allowed;
@@ -88,8 +96,8 @@ function partnerCardOptions(suit, hand, pointsMode = 'thirteen', firstJokerHigh 
 
 const pendingChoices = new WeakMap();
 
-function buildTrumpChoice(root, view, ctx, callPartner, options) {
-  const calling = callPartner && partnerStepActive && chosenSuit;
+function buildTrumpChoice(root, view, ctx, callPartner, options, pState) {
+  const calling = callPartner && pState.partnerStepActive && pState.chosenSuit;
   const well = document.createElement('div');
   well.className = 'bid-well pc-decision';
   const heading = document.createElement('div');
@@ -117,45 +125,45 @@ function buildTrumpChoice(root, view, ctx, callPartner, options) {
     for (const control of well.querySelectorAll('button')) control.disabled = true;
   }
   const commit = button('primary pc-commit', '', event => {
-    if (!chosenSuit || pendingChoices.has(root) || !well.isConnected) return;
+    if (!pState.chosenSuit || pendingChoices.has(root) || !well.isConnected) return;
     if (callPartner && !calling) {
-      partnerStepActive = true;
-      chosenPartnerRank = null;
+      pState.partnerStepActive = true;
+      pState.chosenPartnerRank = null;
       redraw(event, '.pc-options button');
       return;
     }
-    if (calling && !chosenPartnerRank) return;
-    const action = { action: 'choose_trump', suit: chosenSuit };
-    if (calling) action.call_partner_rank = chosenPartnerRank;
+    if (calling && !pState.chosenPartnerRank) return;
+    const action = { action: 'choose_trump', suit: pState.chosenSuit };
+    if (calling) action.call_partner_rank = pState.chosenPartnerRank;
     lock();
     pendingChoices.set(root, view.version);
     ctx.sendAction(action);
   });
   function updateCall() {
-    const selected = options.find(opt => opt.key === chosenPartnerRank);
-    const alone = chosenPartnerRank === 'alone';
+    const selected = options.find(opt => opt.key === pState.chosenPartnerRank);
+    const alone = pState.chosenPartnerRank === 'alone';
     commit.disabled = !selected && !alone;
     commit.textContent = alone ? 'Play alone' : selected ? 'Call ' + selected.label : 'Call a card';
     if (selected && !selected.joker) commit.setAttribute('aria-label', 'Call ' + selected.name);
     else commit.removeAttribute('aria-label');
-    for (const b of group.children) b.setAttribute('aria-pressed', String(b.value === chosenPartnerRank));
+    for (const b of group.children) b.setAttribute('aria-pressed', String(b.value === pState.chosenPartnerRank));
   }
   if (calling) {
     const suit = document.createElement('span');
     suit.className = 'pc-trump-name';
-    suit.innerHTML = pip(chosenSuit);
+    suit.innerHTML = pip(pState.chosenSuit);
     const name = document.createElement('span');
-    name.textContent = SUIT_NAMES[chosenSuit];
+    name.textContent = SUIT_NAMES[pState.chosenSuit];
     suit.append(name);
     const change = button('pc-change', 'Change', event => {
-      chosenPartnerRank = chosenSuit = previewTrumpSuit = null;
-      partnerStepActive = false;
+      pState.chosenPartnerRank = pState.chosenSuit = pState.previewTrumpSuit = null;
+      pState.partnerStepActive = false;
       redraw(event, '.pc-suits button');
     });
     change.setAttribute('aria-label', 'Change trump suit');
     heading.append(suit, change);
     const select = event => {
-      chosenPartnerRank = event.currentTarget.value;
+      pState.chosenPartnerRank = event.currentTarget.value;
       updateCall();
     };
     for (const opt of options) {
@@ -182,18 +190,18 @@ function buildTrumpChoice(root, view, ctx, callPartner, options) {
   } else {
     for (const suit of ['clubs', 'diamonds', 'hearts', 'spades']) {
       const option = button('pc-suit', '', event => {
-        chosenSuit = suit;
-        chosenPartnerRank = null;
+        pState.chosenSuit = suit;
+        pState.chosenPartnerRank = null;
         redraw(event, '.pc-suits [aria-pressed=true]');
       });
       option.innerHTML = pip(suit);
       option.append(SUIT_NAMES[suit]);
-      option.setAttribute('aria-pressed', String(chosenSuit === suit));
+      option.setAttribute('aria-pressed', String(pState.chosenSuit === suit));
       group.append(option);
     }
-    commit.disabled = !chosenSuit;
-    commit.textContent = callPartner ? 'Choose a card' : chosenSuit
-      ? 'Make ' + SUIT_NAMES[chosenSuit].toLowerCase() + ' trump' : 'Choose trump';
+    commit.disabled = !pState.chosenSuit;
+    commit.textContent = callPartner ? 'Choose a card' : pState.chosenSuit
+      ? 'Make ' + SUIT_NAMES[pState.chosenSuit].toLowerCase() + ' trump' : 'Choose trump';
     well.append(commit);
   }
   if (pendingChoices.has(root)) lock();
@@ -201,8 +209,8 @@ function buildTrumpChoice(root, view, ctx, callPartner, options) {
 }
 
 
-function prestageOffSuitDiscards(hand, trumpSuit, pointsMode, discardAction) {
-  selectedDiscardIds.clear();
+function prestageOffSuitDiscards(targetSet, hand, trumpSuit, pointsMode, discardAction) {
+  targetSet.clear();
   if (!discardAction) return;
   const discardable = new Set(discardAction.discardable_card_ids || hand.map((c) => c.id));
   const mandatory = new Set(discardAction.mandatory_discard_card_ids || []);
@@ -211,18 +219,18 @@ function prestageOffSuitDiscards(hand, trumpSuit, pointsMode, discardAction) {
 
   for (const c of hand) {
     if (discardable.has(c.id) && mandatory.has(c.id)) {
-      selectedDiscardIds.add(c.id);
+      targetSet.add(c.id);
     }
   }
 
   const offSuits = hand
-    .filter((c) => discardable.has(c.id) && !selectedDiscardIds.has(c.id) && !pitchCardRole(c, trumpSuit, pointsMode).isTrump)
+    .filter((c) => discardable.has(c.id) && !targetSet.has(c.id) && !pitchCardRole(c, trumpSuit, pointsMode).isTrump)
     .sort((a, b) => (a.id || 0) - (b.id || 0));
 
-  const target = Math.max(minDiscard, Math.min(maxDiscard, selectedDiscardIds.size + offSuits.length));
+  const target = Math.max(minDiscard, Math.min(maxDiscard, targetSet.size + offSuits.length));
   for (const c of offSuits) {
-    if (selectedDiscardIds.size >= target) break;
-    selectedDiscardIds.add(c.id);
+    if (targetSet.size >= target) break;
+    targetSet.add(c.id);
   }
 }
 
@@ -276,24 +284,28 @@ export function renderPitch(root, view, ctx) {
   const firstJokerHigh = rules.first_joker_high ?? true;
   const allowCallJoker = rules.allow_call_joker ?? false;
 
-  const handKey = `${me}:${st.hand_number || 0}:${view.phase}`;
-  if (ctx.newGame) previewTrumpSuit = null;
-  if (ctx.newGame || handKey !== lastHandVersionKey) {
-    lastHandVersionKey = handKey;
+  const pState = pitchStateFor(root);
+  const handKey = `${me}:${st.hand_number || 0}:${st.dealer || ''}:${view.phase}`;
+  if (ctx.newGame) pState.previewTrumpSuit = null;
+  if (ctx.newGame || handKey !== pState.lastHandVersionKey) {
+    pState.lastHandVersionKey = handKey;
+    if (view.phase === 'auction') {
+      pState.previewTrumpSuit = null;
+    }
     if (view.phase === 'choose_trump' || view.phase === 'choose_trump_and_partner') {
-      chosenSuit = previewTrumpSuit;
-      partnerStepActive = false;
-      chosenPartnerRank = null;
+      pState.chosenSuit = pState.previewTrumpSuit;
+      pState.partnerStepActive = false;
+      pState.chosenPartnerRank = null;
     }
     if (view.phase === 'exchange') {
-      prestageOffSuitDiscards(handRaw, st.trump, pointsMode, getAllowedAction(view, 'discard'));
+      prestageOffSuitDiscards(pState.selectedDiscardIds, handRaw, st.trump, pointsMode, getAllowedAction(view, 'discard'));
     } else {
-      selectedDiscardIds.clear();
+      pState.selectedDiscardIds.clear();
       if (view.phase === 'play' || view.phase === 'cut') {
-        previewTrumpSuit = null;
-        chosenSuit = null;
-        partnerStepActive = false;
-        chosenPartnerRank = null;
+        pState.previewTrumpSuit = null;
+        pState.chosenSuit = null;
+        pState.partnerStepActive = false;
+        pState.chosenPartnerRank = null;
       }
     }
   }
@@ -301,9 +313,9 @@ export function renderPitch(root, view, ctx) {
   const isChooseTrumpPhase = view.phase === 'choose_trump' || view.phase === 'choose_trump_and_partner';
   if (ctx.newGame || !isChooseTrumpPhase || pendingChoices.get(root) !== view.version) pendingChoices.delete(root);
   const activeSortTrump = st.trump
-    || (isChooseTrumpPhase && myTurn ? chosenSuit : null)
-    || previewTrumpSuit;
-  const orderedHand = orderPitchHand(handRaw, { trumpSuit: activeSortTrump, pointsMode });
+    || (isChooseTrumpPhase && myTurn ? pState.chosenSuit : null)
+    || pState.previewTrumpSuit;
+  const orderedHand = orderPitchHand(handRaw, { trumpSuit: activeSortTrump, pointsMode, firstJokerHigh });
 
   const lastBidBySeat = new Map();
   for (const entry of auc.history || []) {
@@ -320,7 +332,7 @@ export function renderPitch(root, view, ctx) {
     }
   }
 
-  const tricks = pitchTricks(root, view, ctx);
+  const tricks = pitchTricks(root, view, ctx, pState);
   mountedTables.get(root)?.();
   root.replaceChildren();
 
@@ -389,9 +401,10 @@ export function renderPitch(root, view, ctx) {
       for (const col of columns) {
         const rep = teamMembers[col.id]?.[0];
         if (!rep) continue;
+        const delta = ledger.score_deltas?.[rep];
         cells[col.id] = {
           cumulative: ledger.cumulative_scores?.[rep] ?? scores[rep] ?? 0,
-          note: summary ? signedPoints(ledger.score_deltas[rep]) : null,
+          note: summary && delta != null ? signedPoints(delta) : null,
           isCrossedOff: !isLatest,
           isWinnerScore: isLatest && col.isWinner,
         };
@@ -408,7 +421,9 @@ export function renderPitch(root, view, ctx) {
       const cells = {};
       for (const {id} of columns) {
         const rep = teamMembers[id][0];
-        cells[id] = {cumulative: ledger.cumulative_scores[rep] - ledger.score_deltas[rep], isCrossedOff:true};
+        const cum = ledger.cumulative_scores?.[rep] ?? scores[rep] ?? 0;
+        const delta = ledger.score_deltas?.[rep] ?? 0;
+        cells[id] = {cumulative: cum - delta, isCrossedOff:true};
       }
       rows.unshift({cells});
     }
@@ -417,7 +432,7 @@ export function renderPitch(root, view, ctx) {
     if (summary) {
       sheet.querySelectorAll('tbody tr:last-child td').forEach((cell, i) => {
         const { id } = columns[i];
-        if (history.at(-1)?.score_deltas[teamMembers[id][0]] < 0) cell.classList.add('pitch-minus');
+        if ((history.at(-1)?.score_deltas?.[teamMembers[id][0]] ?? 0) < 0) cell.classList.add('pitch-minus');
       });
     }
     return sheet;
@@ -433,7 +448,7 @@ export function renderPitch(root, view, ctx) {
     const bidder = ledger.high_bidder;
     const name = id => cleanSeatLabel(seats, id, me);
     const contract = ledger.bid_moon ? 'Moon' : ledger.bid_amount;
-    const delta = ledger.score_deltas[bidder];
+    const delta = ledger.score_deltas?.[bidder] ?? 0;
     const headline = trickNode('div','pitch-felt-headline' + (ledger.bid_made ? '' : ' is-set'));
     const bid = trickNode('span', '', name(bidder) + ' bid ' + contract);
     const suit = trickNode('span','pitch-felt-suit ' + ledger.trump, SUIT_SYMBOLS[ledger.trump]);
@@ -500,6 +515,7 @@ export function renderPitch(root, view, ctx) {
   centerEl.style.flexDirection = 'column';
   centerEl.style.alignItems = 'center';
   centerEl.style.gap = '10px';
+  let extra = null;
 
   if (view.phase === 'cut') {
     const well = document.createElement('div');
@@ -518,7 +534,11 @@ export function renderPitch(root, view, ctx) {
         b.type = 'button';
         b.className = cls;
         b.textContent = label;
-        b.onclick = () => sendAction(payload);
+        b.onclick = () => {
+          if (well.getAttribute('aria-busy') === 'true') return;
+          lockActionButtons(well);
+          sendAction(payload);
+        };
         row.append(b);
       }
       well.append(row);
@@ -533,6 +553,11 @@ export function renderPitch(root, view, ctx) {
     if (myTurn && (bidAction || passAction)) {
       const well = document.createElement('div');
       well.className = 'pc-offers';
+      const submitOffer = (payload) => {
+        if (well.getAttribute('aria-busy') === 'true' || !well.isConnected) return;
+        lockActionButtons(well);
+        sendAction(payload);
+      };
       const grid = document.createElement('div');
       grid.className = 'bid-grid';
       const legalMin = bidAction?.min_amount ?? 99;
@@ -543,7 +568,7 @@ export function renderPitch(root, view, ctx) {
         b.className = 'btn bid-btn';
         b.textContent = String(amt);
         b.setAttribute('aria-label','Bid ' + amt);
-        b.onclick = () => sendAction({ action: 'bid', amount: amt });
+        b.onclick = () => submitOffer({ action: 'bid', amount: amt });
         grid.append(b);
       }
       well.append(grid);
@@ -556,7 +581,7 @@ export function renderPitch(root, view, ctx) {
           pBtn.type = 'button';
           pBtn.className = 'btn bid-pass-btn';
           pBtn.textContent = 'Pass';
-          pBtn.onclick = () => sendAction({ action: 'pass' });
+          pBtn.onclick = () => submitOffer({ action: 'pass' });
           bottomRow.append(pBtn);
         }
         if (moonAction) {
@@ -564,7 +589,7 @@ export function renderPitch(root, view, ctx) {
           mBtn.type = 'button';
           mBtn.className = 'btn bid-moon-btn';
           mBtn.textContent = 'Shoot the Moon';
-          mBtn.onclick = () => sendAction({ action: 'moon' });
+          mBtn.onclick = () => submitOffer({ action: 'moon' });
           bottomRow.append(mBtn);
         }
         well.append(bottomRow);
@@ -584,10 +609,10 @@ export function renderPitch(root, view, ctx) {
   } else if (isChooseTrumpPhase) {
     const chooseAction = getAllowedAction(view, 'choose_trump');
     if (myTurn && chooseAction) {
-      const options = partnerStepActive && chosenSuit
-        ? partnerCardOptions(chosenSuit, handRaw, pointsMode, firstJokerHigh, allowCallJoker).filter(opt => !opt.held)
+      const options = pState.partnerStepActive && pState.chosenSuit
+        ? partnerCardOptions(pState.chosenSuit, handRaw, pointsMode, firstJokerHigh, allowCallJoker).filter(opt => !opt.held)
         : [];
-      centerEl.append(buildTrumpChoice(root, view, ctx, chooseAction.call_partner, options));
+      centerEl.append(buildTrumpChoice(root, view, ctx, chooseAction.call_partner, options, pState));
     }
   } else if (view.phase === 'kitty') {
     const kit = document.createElement('div');
@@ -614,15 +639,15 @@ export function renderPitch(root, view, ctx) {
         const kept = prior.slice(prior.findLastIndex(e => e.kind === 'kitty_pass') + 1)
           .reduce((n,e) => n + (e.drew_trumps || Number(e.found_trump === true)), 0);
         if (kept && kept <= 6) {
-          const extra = document.createElement('span');
-          extra.className = 'pc-kept';
+          const keptWrap = document.createElement('span');
+          keptWrap.className = 'pc-kept';
           const fan = document.createElement('span');
           fan.className = 'pc-tally';
           fan.setAttribute('role','img');
           fan.setAttribute('aria-label', kept + (kept === 1 ? ' card' : ' cards'));
           fan.innerHTML = back.repeat(kept);
-          extra.append(' kept ', fan, ' and');
-          route.append(extra);
+          keptWrap.append(' kept ', fan, ' and');
+          route.append(keptWrap);
         }
       }
       route.append(returned ? ' passed back' : ' passed to ' + (to === me ? 'you' : seatName(seats, to)));
@@ -643,7 +668,11 @@ export function renderPitch(root, view, ctx) {
         button.type = 'button';
         button.className = 'btn' + (prominent ? ' primary' : '');
         button.textContent = label;
-        button.onclick = () => sendAction(action);
+        button.onclick = () => {
+          if (actions.getAttribute('aria-busy') === 'true' || !actions.isConnected) return;
+          lockActionButtons(actions);
+          sendAction(action);
+        };
         actions.append(button);
       }
       const pass = getAllowedAction(view,'kitty_pass');
@@ -660,7 +689,7 @@ export function renderPitch(root, view, ctx) {
       const minD = discAction.min_cards ?? 0;
       const maxD = discAction.max_cards ?? handRaw.length;
       const keepTarget = discAction.keep_cards ?? rules.keep_cards ?? 6;
-      const remaining = handRaw.length - selectedDiscardIds.size;
+      const remaining = handRaw.length - pState.selectedDiscardIds.size;
       const stockAvail = discAction.stock_available ?? st.stock_count ?? 0;
       const drawCount = Math.min(stockAvail, Math.max(0, (rules.keep_cards ?? 6) - remaining));
       const effectiveTrumpOnly = (rules.trump_only ?? true) && pointsMode !== 'three';
@@ -675,7 +704,7 @@ export function renderPitch(root, view, ctx) {
       well.className = 'fch-panel bid-well';
       well.innerHTML = `
         <div class="bid-well-head">
-          <h3>Keep ${remaining} · Discard ${selectedDiscardIds.size}</h3>
+          <h3>Keep ${remaining} · Discard ${pState.selectedDiscardIds.size}</h3>
           ${kittyAloneNote ? `<span style="color:var(--brass,#f4b942);font-size:.82rem;font-weight:600">${kittyAloneNote}</span>` : (drawCount > 0 ? `<span class="muted">Draw ${drawCount} from kitty</span>` : '')}
         </div>
       `;
@@ -686,38 +715,39 @@ export function renderPitch(root, view, ctx) {
       commit.type = 'button';
       commit.className = 'btn primary';
       commit.style.flex = '1';
-      commit.disabled = selectedDiscardIds.size < minD || selectedDiscardIds.size > maxD;
-      commit.textContent = selectedDiscardIds.size === 0
+      commit.disabled = pState.selectedDiscardIds.size < minD || pState.selectedDiscardIds.size > maxD;
+      commit.textContent = pState.selectedDiscardIds.size === 0
         ? `Keep All ${handRaw.length}`
         : (drawCount > 0
-          ? `Discard ${selectedDiscardIds.size} & Draw ${drawCount}`
+          ? `Discard ${pState.selectedDiscardIds.size} & Draw ${drawCount}`
           : (remaining === 0
             ? 'Discard All (No Trump)'
             : (effectiveTrumpOnly && remaining < (rules.keep_cards ?? 6)
               ? `Confirm ${remaining} ${remaining === 1 ? 'Trump' : 'Trumps'}`
               : `Confirm ${keepTarget}-Card Hand`)));
       commit.onclick = () => {
-        if (extra.inert || !extra.isConnected) return;
-        extra.inert = well.inert = true;
-        setTimeout(() => { extra.inert = well.inert = false; }, 1500);
-        sendAction({ action: 'discard', card_ids: [...selectedDiscardIds] });
+        if (well.getAttribute('aria-busy') === 'true' || !well.isConnected) return;
+        if (extra) extra.inert = true;
+        lockActionButtons(well, {
+          timeout: 1500,
+          onUnlock: () => { if (extra?.isConnected) extra.inert = false; },
+        });
+        sendAction({ action: 'discard', card_ids: [...pState.selectedDiscardIds] });
       };
 
       actions.append(commit);
 
       const defaultSet = new Set();
-      const prevSet = new Set(selectedDiscardIds);
-      prestageOffSuitDiscards(handRaw, st.trump, pointsMode, discAction);
-      for (const id of selectedDiscardIds) defaultSet.add(id);
-      selectedDiscardIds = prevSet;
-      const differs = defaultSet.size !== selectedDiscardIds.size || [...defaultSet].some((id) => !selectedDiscardIds.has(id));
+      prestageOffSuitDiscards(defaultSet, handRaw, st.trump, pointsMode, discAction);
+      const differs = defaultSet.size !== pState.selectedDiscardIds.size
+        || [...defaultSet].some((id) => !pState.selectedDiscardIds.has(id));
       if (differs) {
         const dropOff = document.createElement('button');
         dropOff.type = 'button';
         dropOff.className = 'btn';
         dropOff.textContent = 'Reset Off-Suit';
         dropOff.onclick = () => {
-          prestageOffSuitDiscards(handRaw, st.trump, pointsMode, discAction);
+          prestageOffSuitDiscards(pState.selectedDiscardIds, handRaw, st.trump, pointsMode, discAction);
           rerender();
         };
         actions.append(dropOff);
@@ -748,7 +778,11 @@ export function renderPitch(root, view, ctx) {
       next.type = 'button';
       next.className = 'btn primary pitch-next-hand-btn';
       next.textContent = ctx.nextHandLabel || 'Deal Next Hand';
-      next.onclick = () => sendAction({ action: 'next_hand' });
+      next.onclick = () => {
+        if (next.disabled || !next.isConnected) return;
+        lockActionButtons(next);
+        sendAction({ action: 'next_hand' });
+      };
       summaryStack.append(next);
     } else {
       replayOnTable(summaryStack, view, ctx);
@@ -758,7 +792,6 @@ export function renderPitch(root, view, ctx) {
 
   const playableSet = new Set(view.phase === 'play' && myTurn
     ? getAllowedAction(view, 'play_card')?.playable_card_ids : []);
-  let extra = null;
 
   if (view.phase === 'auction') {
     const bar = document.createElement('div');
@@ -769,11 +802,11 @@ export function renderPitch(root, view, ctx) {
     for (const s of ['spades', 'hearts', 'clubs', 'diamonds']) {
       const b = document.createElement('button');
       b.type = 'button';
-      b.className = 'pitch-suit-dot' + ((s === 'hearts' || s === 'diamonds') ? ' red' : '') + (previewTrumpSuit === s ? ' active' : '');
+      b.className = 'pitch-suit-dot ' + s + ((s === 'hearts' || s === 'diamonds') ? ' red' : '') + (pState.previewTrumpSuit === s ? ' active' : '');
       b.textContent = SUIT_SYMBOLS[s];
       b.title = `Preview ${SUIT_NAMES[s]} as trump`;
       b.onclick = () => {
-        previewTrumpSuit = previewTrumpSuit === s ? null : s;
+        pState.previewTrumpSuit = pState.previewTrumpSuit === s ? null : s;
         rerender();
       };
       row.append(b);
@@ -788,16 +821,16 @@ export function renderPitch(root, view, ctx) {
     const mandatoryDiscardSet = new Set(discAction.mandatory_discard_card_ids || []);
     const mandatorySet = new Set(handRaw.map((c) => c.id).filter((id) => !discardableSet.has(id)));
     const maxD = discAction.max_cards ?? discardableSet.size;
-    const part = pitchExchangePartition(handRaw, { trumpSuit: st.trump, pointsMode });
+    const part = pitchExchangePartition(handRaw, { trumpSuit: st.trump, pointsMode, firstJokerHigh });
     const choices = new Set([...discardableSet].filter(id => !mandatoryDiscardSet.has(id) &&
-      (selectedDiscardIds.has(id) || selectedDiscardIds.size < maxD)));
+      (pState.selectedDiscardIds.has(id) || pState.selectedDiscardIds.size < maxD)));
     const fan = {
       prefs, equalJokers: firstJokerHigh, trumpSuitForAccent: st.trump,
-      playableIds: choices, markedDiscardIds: selectedDiscardIds, mandatoryKeeperIds: mandatorySet,
+      playableIds: choices, markedDiscardIds: pState.selectedDiscardIds, mandatoryKeeperIds: mandatorySet,
       compactTier: true, allowPreselect: false,
       onCardClick(card) {
-        if (extra.inert || !extra.isConnected) return;
-        if (!selectedDiscardIds.delete(card.id)) selectedDiscardIds.add(card.id);
+        if (extra?.inert || !extra?.isConnected) return;
+        if (!pState.selectedDiscardIds.delete(card.id)) pState.selectedDiscardIds.add(card.id);
         rerender();
       },
     };
@@ -817,7 +850,7 @@ export function renderPitch(root, view, ctx) {
 
   const unmount = mountPitch(root, view, ctx, {
     center: centerEl, ordered: orderedHand, legal: playableSet, trump: activeSortTrump,
-    bids: lastBidBySeat, partnerStep: partnerStepActive, extra, openScore, holding: tricks.holding,
+    bids: lastBidBySeat, partnerStep: pState.partnerStepActive, extra, openScore, holding: tricks.holding,
   });
   // Live WebSocket sends finish before the server accepts or rejects the move.
   const feedback = isChooseTrumpPhase && myTurn && document.getElementById('table-feedback');
@@ -941,7 +974,7 @@ function landPlay(spot, flight, table, hand) {
   return animations;
 }
 
-function pitchTricks(root, view, ctx) {
+function pitchTricks(root, view, ctx, pState) {
   const s = view.state;
   const me = view.seat || ctx.mySeatId;
   const handKey = JSON.stringify([me, s.seats, s.hand_number, s.dealer]);
@@ -949,20 +982,35 @@ function pitchTricks(root, view, ctx) {
   const scoring = ['hand_summary', 'game_over'].includes(view.phase);
   const prior = pitchTables.get(root);
   if (prior) clearTimeout(prior.timer);
+  const closeBookDialog = () => {
+    if (pState.bookDialog) {
+      const dlg = pState.bookDialog;
+      pState.bookDialog = null;
+      if (dlg.open) dlg.close();
+      dlg.remove();
+    }
+  };
   if (!inPlay && !scoring) {
     pitchTables.delete(root);
-    return { mount() {} };
+    closeBookDialog();
+    return { mount() {}, linkAwards() {}, holding: false };
   }
   const previous = prior?.handKey === handKey && !ctx.seek && !ctx.newGame ? prior : null;
+  if (!previous) closeBookDialog();
   const history = s.completed_tricks ?? (s.last_trick ? [s.last_trick] : []);
   const current = s.current_trick || [];
   const last = history.at(-1);
   const key = trickKey(last);
   const now = performance.now();
+  const motion = !prefersReducedMotion();
   // A card already led to the next trick always takes precedence.
   const fresh = previous && last && last.number > previous.number && !current.length;
-  const collecting = pitchPace.land + pitchPace.read;
-  const duration = collecting + pitchPace.sweep + (scoring ? pitchPace.linger : 0);
+  const landMs = motion ? pitchPace.land : 0;
+  const readMs = motion ? pitchPace.read : 900;
+  const sweepMs = motion ? pitchPace.sweep : 0;
+  const lingerMs = scoring ? (motion ? pitchPace.linger : 1100) : 0;
+  const collecting = landMs + readMs;
+  const duration = collecting + sweepMs + lingerMs;
   let holdUntil = 0;
   if (fresh || (previous?.paused && !ctx.holdResult && !current.length)) holdUntil = now + duration;
   else if (last && !current.length && previous?.key === key) holdUntil = previous.holdUntil;
@@ -973,14 +1021,19 @@ function pitchTricks(root, view, ctx) {
     sweep: previous?.key === key ? previous?.sweep : null,
   };
   pitchTables.set(root, snapshot);
+  const isSeated = (s.seats || []).includes(me);
   const name = seat => seat === me ? 'You' : seatName(ctx.seats, seat);
+  const joinTeamNames = (ids) => {
+    const list = ids.map(name);
+    if (list.length <= 2) return list.join(' & ');
+    return list.slice(0, -1).join(', ') + ' & ' + list.at(-1);
+  };
   const { opponents } = seatsClockwiseFrom(ctx.seats, s.seats, me);
-  const order = [me, ...opponents.map(o => o.id)];
-  const motion = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const order = isSeated ? [me, ...opponents.map(o => o.id)] : opponents.map(o => o.id);
   const arriving = fresh ? last.plays.at(-1) : current.at(-1);
   const entering = previous && arriving && !previous.current.includes(playKey(arriving));
   if (motion && entering) {
-    const place = order.indexOf(arriving.seat);
+    const place = isSeated ? order.indexOf(arriving.seat) : order.indexOf(arriving.seat) + 1;
     snapshot.flights.set(arriving.card.id, releasePositions(root, arriving, place));
   }
   const ledger = scoring ? s.last_ledger : null;
@@ -997,12 +1050,8 @@ function pitchTricks(root, view, ctx) {
     el.dataset.card = play.card.id;
     const who = name(play.seat);
     const won = winner === play.seat;
-    const role = pitchCardRole(play.card, s.trump, s.rules?.points_mode);
-    const paper = ctx.trickFace?.(play.card) || (!review
-      ? pitchFace(play.card, s.rules?.first_joker_high ?? true)
-      : renderCardEl(play.card, {
-      compact: true, pitchRole: role, trumpSuitForAccent: s.trump, equalJokers: s.rules?.first_joker_high ?? true,
-    }));
+    const eqJ = s.rules?.first_joker_high ?? true;
+    const paper = ctx.trickFace?.(play.card) || pitchFace(play.card, eqJ);
     const flags = [i === 0 && 'led', won && 'won'].filter(Boolean);
     const under = play.burned_cards || [];
     if (under.length) flags.push('burned ' + under.map(describe).join(', '));
@@ -1019,7 +1068,7 @@ function pitchTricks(root, view, ctx) {
     if (under.length) {
       el.style.setProperty('--tucked',under.length);
       under.forEach((card, j) => {
-        const sheet = pitchFace(card, s.rules?.first_joker_high ?? true);
+        const sheet = pitchFace(card, eqJ);
         sheet.classList.add('pc-under');
         sheet.dataset.card = card.id;
         sheet.style.setProperty('--depth',under.length - j);
@@ -1044,9 +1093,14 @@ function pitchTricks(root, view, ctx) {
 
   const trickFor = card => card && history.find(t => t.plays.some(p => p.card.id === card.id));
   function openBook(number, selected, source = null) {
-    const book = document.createElement('dialog');
-    book.className = 'pt-book';
-    book.setAttribute('aria-label', 'Tricks this hand');
+    const existing = pState.bookDialog && pState.bookDialog.isConnected && pState.bookDialog.open
+      ? pState.bookDialog : null;
+    const savedScroll = existing ? existing.scrollTop : 0;
+    const book = existing || document.createElement('dialog');
+    if (!existing) {
+      book.className = 'pt-book';
+      book.setAttribute('aria-label', 'Tricks this hand');
+    }
     const close = trickButton('Done', () => book.close());
     const header = trickNode('div', 'pt-book-head');
     header.append(trickNode('h2', '', 'Hand ' + s.hand_number), close);
@@ -1056,6 +1110,7 @@ function pitchTricks(root, view, ctx) {
     const left = trickNode('div', 'pt-overview');
     const tally = trickNode('div', 'pt-tally');
     function read(t, cardId) {
+      if (!t) return;
       snapshot.review = { number: t.number, cardId };
       for (const b of pages.children) b.setAttribute('aria-pressed', String(b.value === String(t.number)));
       for (const b of tally.querySelectorAll('button')) {
@@ -1082,7 +1137,7 @@ function pitchTricks(root, view, ctx) {
       pages.append(button);
     });
     left.append(pages, detail);
-    book.append(header, left);
+    const bodyNodes = [header, left];
     if (ledger) {
       const total = ledger.bidding_team_points;
       const points = total === 1 ? '1 point' : total + ' points';
@@ -1094,15 +1149,18 @@ function pitchTricks(root, view, ctx) {
       const teamIds = fixedBook && bIdx >= 0
         ? bookSeats.filter((_, i) => i % bookMod === bIdx % bookMod)
         : [ledger.high_bidder, ledger.partner].filter(Boolean);
-      const teamList = teamIds.map(name);
-      const team = teamList.length <= 2 ? teamList.join(' & ') : teamList.slice(0, -1).join(', ') + ' & ' + teamList.at(-1);
+      const team = joinTeamNames(teamIds);
       const contract = ledger.bid_moon ? 'Moon' : 'Bid ' + ledger.bid_amount;
       const result = ledger.bid_made ? 'Made' : 'Set';
       const summary = trickNode('div', 'pt-contract');
       summary.append(trickNode('span', '', team + '  ·  ' + contract),
         trickNode('b', '', `${points}  ·  ${result}${delta == null ? '' : '  ' + (delta >= 0 ? '+' : '−') + Math.abs(delta)}`));
       left.append(summary);
-      tally.append(trickNode('b', '', `Bidders ${total}  ·  Defenders ${ledger.defending_team_points}`));
+      const sides = pitchScoreSides(s);
+      const tallyTitle = sides.length > 2
+        ? sides.map(side => `${joinTeamNames(side.members)} ${side.points}`).join('  ·  ')
+        : `Bidders ${total}  ·  Defenders ${ledger.defending_team_points}`;
+      tally.append(trickNode('b', '', tallyTitle));
       for (const a of awards) {
         const found = trickFor(a.card);
         const text = a.card && !cardParts(a.card).isJoker ? `${a.label} ${describe(a.card)}` : a.label;
@@ -1120,21 +1178,30 @@ function pitchTricks(root, view, ctx) {
           trickNode('span', '', found ? `Trick ${found.number} ›` : ''));
         tally.append(item);
       }
-      book.append(tally);
+      bodyNodes.push(tally);
     }
+    book.replaceChildren(...bodyNodes);
     read(history.find(t => t.number === number) || last, selected);
+    const returnFocusTo = source ?? book._source ?? null;
+    book._source = returnFocusTo;
     book.onclose = () => {
       snapshot.review = null;
+      if (pState.bookDialog === book) pState.bookDialog = null;
       book.remove();
-      if (source?.isConnected) source.focus({preventScroll: true});
+      if (book._source?.isConnected) book._source.focus({preventScroll: true});
     };
     book.onclick = e => {
       if (e.target !== book) return;
       const b = book.getBoundingClientRect();
       if (e.clientX < b.left || e.clientX > b.right || e.clientY < b.top || e.clientY > b.bottom) book.close();
     };
-    root.append(book);
-    book.showModal();
+    pState.bookDialog = book;
+    if (existing) {
+      book.scrollTop = savedScroll;
+    } else {
+      document.body.append(book);
+      book.showModal();
+    }
   }
 
   function countUnder(plays) {
@@ -1168,12 +1235,17 @@ function pitchTricks(root, view, ctx) {
       const places = plays.length + pending.length;
       field.style.setProperty('--steps', Math.max(1, places - 1));
       if (won) {
-        const i = order.indexOf(last.winner);
-        field.classList.toggle('pc-mine', i === 0);
-        const chairs = [...root.querySelectorAll('.pc-seats > .pc-chair')];
-        const position = chairs.findIndex(chair => Number(chair.dataset.place) === i);
-        field.style.setProperty('--toward', i === 0 ? 0 : position < 0 ? (i - .5) / (order.length - 1) - .5
-          : (position + .5) / chairs.length - .5);
+        const wonByMe = isSeated && last.winner === me;
+        const chairPlace = opponents.findIndex(o => o.id === last.winner) + 1;
+        field.classList.toggle('pc-mine', wonByMe);
+        const isRails = table.classList.contains('pc-rails');
+        const chairs = [...root.querySelectorAll('.pc-seats > .pc-chair')]
+          .filter(c => !isRails || !c.classList.contains('pc-video-self'));
+        const position = chairs.findIndex(chair => Number(chair.dataset.place) === chairPlace);
+        const denom = Math.max(1, chairs.length);
+        field.style.setProperty('--toward', wonByMe ? 0 : position < 0
+          ? (chairPlace - .5) / Math.max(1, opponents.length) - .5
+          : (position + .5) / denom - .5);
       }
       const number = won ? last.number : s.trick_number;
       field.setAttribute('aria-label', 'Trick ' + number);
@@ -1290,16 +1362,18 @@ function pitchTricks(root, view, ctx) {
           if (motion) content[0]?.classList.add('pitch-counting');
           center.replaceChildren(...content);
         }
+        table._relayout?.();
       }
       if (ctx.holdResult) reveal();
-      else after(pitchPace.land, reveal);
+      else after(landMs, reveal);
     } else if (inPlay) {
       show(current, false);
     }
   }
   function linkAwards(slip) {
     for (const chip of slip.querySelectorAll('.pitch-point-chip[data-card]')) {
-      const award = awards.find(a => a.category === chip.dataset.category);
+      const cardId = Number(chip.dataset.card);
+      const award = awards.find(a => a.card?.id === cardId);
       const t = trickFor(award?.card);
       if (!t) continue;
       const button = trickButton('', () => openBook(t.number, award.card.id, button));

@@ -126,7 +126,7 @@ struct PitchCall: View {
                 } label: {
                     HStack(spacing: 5) {
                         Image(systemName: trump.playingSuit.sfSymbolName)
-                            .foregroundStyle(trump.isRed ? Color(red: 1, green: 0.55, blue: 0.56) : stock)
+                            .foregroundStyle(trump.feltTint(highContrast: fourColor))
                         if !layout.inlineAction || layout.width >= 443 {
                             Text(trump.playingSuit.spokenName.capitalized).fontWeight(.semibold)
                         }
@@ -206,23 +206,26 @@ struct PitchCall: View {
         }
     }
 
+    @ViewBuilder
     private func miniCard(_ card: PitchCallChoice) -> some View {
         let compact = layout.tile < 43
-        let size = compact ? min(17, layout.cellWidth * 0.32) : min(24, layout.tile * 0.4)
-        let line = compact ? AnyLayout(HStackLayout(spacing: 1)) : AnyLayout(VStackLayout(spacing: 0))
-        return line {
-            Text(card.rank).font(.system(size: size, weight: .bold))
-                .lineLimit(1).minimumScaleFactor(0.7)
-            if let suit = card.suit {
+        if let suit = card.suit {
+            let size = compact ? min(17, layout.cellWidth * 0.32) : min(24, layout.tile * 0.4)
+            let line = compact ? AnyLayout(HStackLayout(spacing: 1)) : AnyLayout(VStackLayout(spacing: 0))
+            line {
+                Text(card.rank).font(.system(size: size, weight: .bold))
+                    .lineLimit(1).minimumScaleFactor(0.7)
                 Image(systemName: suit.playingSuit.sfSymbolName)
                     .font(.system(size: size * 0.83))
-            } else {
-                Image(systemName: card.id == "low_joker" ? "star" : "star.fill")
-                    .font(.system(size: size * 0.8))
             }
+            .offset(x: layout.cellWidth < 45 && selected == card.id ? -2 : 0)
+            .foregroundStyle(ink(suit))
+        } else {
+            let isHigh = card.id != "low_joker"
+            let hatSize = compact ? min(22, layout.tile * 0.62) : min(30, layout.tile * 0.54)
+            JesterHatIcon(isHigh: isHigh, size: hatSize)
+                .foregroundStyle(isHigh ? HousePalette.jokerHighPlum : HousePalette.jokerLowTeal)
         }
-        .offset(x: layout.cellWidth < 45 && selected == card.id ? -2 : 0)
-        .foregroundStyle(card.suit.map(ink) ?? Color(red: 0.31, green: 0.14, blue: 0.43))
     }
 
     private func choice<Content: View>(width: CGFloat, isPicked: Bool, label: String, outline: Bool = false,

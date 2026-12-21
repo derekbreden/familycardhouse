@@ -6,17 +6,31 @@ struct PitchRulesView: View {
     let editable: Bool
     let trump: WireSuit?
     @Binding var invalidTarget: Bool
+    var prefs: PersonalPrefs? = nil
+    @Environment(\.personalPrefs) private var envPrefs
+    @AppStorage(PersonalPrefsStore.defaultKey) private var savedPrefsData: Data?
     @State private var editedTarget = false
     @State private var draft: String?
     @FocusState private var typing: Bool
 
-    init(rules: Binding<HouseRules>, editable: Bool, invalidTarget: Binding<Bool>, trump: WireSuit?) {
+    init(rules: Binding<HouseRules>, editable: Bool, invalidTarget: Binding<Bool>, trump: WireSuit?,
+         prefs: PersonalPrefs? = nil) {
         _rules = rules
         self.editable = editable
         self.trump = trump
         _invalidTarget = invalidTarget
+        self.prefs = prefs
         let initial = rules.wrappedValue
         _editedTarget = State(initialValue: initial.target != initial.pitchDefaultTarget)
+    }
+
+    private var cardPrefs: PersonalPrefs {
+        if let prefs { return prefs }
+        if let envPrefs { return envPrefs }
+        if let savedPrefsData, let decoded = try? JSONDecoder().decode(PersonalPrefs.self, from: savedPrefsData) {
+            return decoded
+        }
+        return .default
     }
 
     private var targetText: Binding<String> {
@@ -44,7 +58,9 @@ struct PitchRulesView: View {
                         #if os(iOS)
                         .keyboardType(.numberPad)
                         .onReceive(NotificationCenter.default.publisher(for: UITextField.textDidBeginEditingNotification)) { notice in
-                            if let field = notice.object as? UITextField, field.keyboardType == .numberPad {
+                            guard let field = notice.object as? UITextField, field.keyboardType == .numberPad else { return }
+                            DispatchQueue.main.async {
+                                guard typing, field.isFirstResponder else { return }
                                 field.selectAll(nil)
                             }
                         }
@@ -79,7 +95,7 @@ struct PitchRulesView: View {
                 .contentShape(Rectangle())
                 .onTapGesture { typing = true }
             } else {
-                Text("\(rules.target) points").font(.headline)
+                Text("\(rules.target) \(rules.target == 1 ? "point" : "points")").font(.headline)
             }
         }
         .padding(.vertical, 12)
@@ -94,16 +110,16 @@ struct PitchRulesView: View {
             draft = nil
             rules.choosePitchPoints(choices[index], keepTarget: editedTarget)
         } content: {
-            ScoringSpread(rules: rules, trump: trump)
+            ScoringSpread(rules: rules, trump: trump, prefs: cardPrefs)
         }
-        if rules.isSixHanded {
+        if rules.showsSixHandedRules {
             RuleFolder(title: "Teams",
                        choices: ["Two teams of 3", "Three teams of 2"],
-                       selected: rules.isThreePairs ? 1 : 0, editable: editable) { index in
+                       selected: rules.showsThreePairs ? 1 : 0, editable: editable) { index in
                 typing = false
                 rules.chooseSixPlayerTeams(index == 1 ? "2v2v2" : "3v3")
             } content: {
-                SixTeamsExample(threePairs: rules.isThreePairs)
+                SixTeamsExample(threePairs: rules.showsThreePairs)
             }
             if rules.hasJokers {
                 RuleFolder(title: "The deal",
@@ -112,12 +128,12 @@ struct PitchRulesView: View {
                     typing = false
                     rules["deal_cards"] = .from(index == 1 ? 8 : 9)
                 } content: {
-                    SixDealExample(dealCards: rules.count("deal_cards") == 8 ? 8 : 9, threePairs: rules.isThreePairs)
+                    SixDealExample(dealCards: rules.count("deal_cards") == 8 ? 8 : 9, threePairs: rules.showsThreePairs)
                 }
             } else {
                 RuleFolder(title: "The deal", choices: ["6 each · 16 undealt"], selected: 0,
                            editable: false, choose: { _ in }) {
-                    SixDealExample(dealCards: 6, threePairs: rules.isThreePairs)
+                    SixDealExample(dealCards: 6, threePairs: rules.showsThreePairs)
                 }
             }
         }
@@ -127,7 +143,7 @@ struct PitchRulesView: View {
             typing = false
             rules["low_to_captor"] = .bool(index == 1)
         } content: {
-            LowExample(classic: !rules.hasJokers, toCaptor: rules.flag("low_to_captor"), suit: trump ?? .hearts)
+            LowExample(classic: !rules.hasJokers, toCaptor: rules.flag("low_to_captor"), suit: trump ?? .hearts, prefs: cardPrefs)
         }
         .padding(.bottom, 18)
     }
@@ -236,14 +252,15 @@ private struct RuleFolder<Content: View>: View {
     }
 }
 
-private func paper(_ face: WireCardFace, _ width: CGFloat, equal: Bool = true) -> PitchPaper {
-    PitchPaper(card: WireCard(id: 0, face: face), prefs: .default, equalJokers: equal,
+private func paper(_ face: WireCardFace, _ width: CGFloat, prefs: PersonalPrefs = .default, equal: Bool = true) -> PitchPaper {
+    PitchPaper(card: WireCard(id: 0, face: face), prefs: prefs, equalJokers: equal,
                width: width)
 }
 
 private struct ScoringSpread: View {
     let rules: HouseRules
     let trump: WireSuit?
+    var prefs: PersonalPrefs = .default
     private var suit: WireSuit { trump ?? .hearts }
     private var off: WireSuit { suit.sameColorPartner }
     private func card(_ rank: WireRank) -> WireCardFace { .standard(suit: suit, rank: rank) }
@@ -322,7 +339,7 @@ private struct ScoringSpread: View {
                                 if ghost {
                                     GhostThree(width: proxy.size.width, suit: off)
                                 } else {
-                                    paper(faces[index], proxy.size.width, equal: rules.flag("first_joker_high"))
+                                    paper(faces[index], proxy.size.width, prefs: prefs, equal: rules.flag("first_joker_high"))
                                 }
                             }
                         }
@@ -361,7 +378,7 @@ private struct ScoringSpread: View {
         HStack(spacing: 10) {
             ForEach(Array(["High", "Jack", "Low"].enumerated()), id: \.offset) { i, name in
                 VStack(spacing: 5) {
-                    paper(card([.ace, .jack, .two][i]), 51)
+                    paper(card([.ace, .jack, .two][i]), 51, prefs: prefs)
                     Text("\(name) +1").font(.subheadline.weight(.semibold))
                 }.accessibilityElement(children: .combine)
             }
@@ -381,7 +398,7 @@ private struct ScoringSpread: View {
                 ForEach(faces.indices, id: \.self) { i in
                     VStack(spacing: 4) {
                         Color.clear.aspectRatio(5.0 / 7, contentMode: .fit)
-                            .overlay { GeometryReader { proxy in paper(faces[i], proxy.size.width) } }
+                            .overlay { GeometryReader { proxy in paper(faces[i], proxy.size.width, prefs: prefs) } }
                         Text(["10 pips", "4 pips", "3 pips", "2 pips", "1 pip"][i])
                             .font(.caption.weight(.semibold))
                     }.frame(maxWidth: 51).accessibilityElement(children: .combine)
@@ -442,6 +459,7 @@ private struct LowExample: View {
     let classic: Bool
     let toCaptor: Bool
     let suit: WireSuit
+    var prefs: PersonalPrefs = .default
 
     var body: some View {
         let low = classic ? "the lowest trump" : "the two"
@@ -452,8 +470,8 @@ private struct LowExample: View {
             HStack(spacing: 6) {
                 player("May", classic ? "plays low" : "plays 2\(suit.symbol)", scores: !toCaptor)
                 HStack(spacing: 6) {
-                    paper(.standard(suit: suit, rank: .two), 44)
-                    paper(.standard(suit: suit, rank: .ace), 44)
+                    paper(.standard(suit: suit, rank: .two), 44, prefs: prefs)
+                    paper(.standard(suit: suit, rank: .ace), 44, prefs: prefs)
                 }
                 .padding(.bottom, 14)
                 .overlay(alignment: .bottom) {
@@ -498,8 +516,19 @@ struct PitchVariationsView: View {
     @Binding var rules: HouseRules
     let editable: Bool
     let suit: WireSuit
+    var prefs: PersonalPrefs? = nil
+    @Environment(\.personalPrefs) private var envPrefs
+    @AppStorage(PersonalPrefsStore.defaultKey) private var savedPrefsData: Data?
     private var equal: Bool { rules.flag("first_joker_high") }
     private var bid: Bool { rules.flag("must_bid_to_win") }
+    private var cardPrefs: PersonalPrefs {
+        if let prefs { return prefs }
+        if let envPrefs { return envPrefs }
+        if let savedPrefsData, let decoded = try? JSONDecoder().decode(PersonalPrefs.self, from: savedPrefsData) {
+            return decoded
+        }
+        return .default
+    }
 
     var body: some View {
         if rules.hasJokers {
@@ -522,7 +551,7 @@ struct PitchVariationsView: View {
                     HStack(spacing: -10) {
                         ForEach(Array(WireSuit.allCases.enumerated()), id: \.offset) { i, suit in
                             let angle = Double(i) * 16 - 24
-                            paper(.standard(suit: suit, rank: .ace), 52)
+                            paper(.standard(suit: suit, rank: .ace), 52, prefs: cardPrefs)
                                 .rotationEffect(.degrees(angle))
                                 .offset(y: abs(angle) * 0.55)
                         }
@@ -530,7 +559,7 @@ struct PitchVariationsView: View {
                 }
             }
         }
-        if rules.isSixHanded {
+        if rules.showsSixHandedRules {
             let minOpts = rules.pitchSixMinBidOptions
             RuleFolder(title: "Minimum bid",
                        choices: minOpts.map(String.init),
@@ -560,10 +589,10 @@ struct PitchVariationsView: View {
     private var jokerLine: some View {
         VStack(spacing: 6) {
             HStack(spacing: 6) {
-                paper(.standard(suit: suit.sameColorPartner, rank: .jack), 52)
-                paper(.joker(.high), 52).offset(y: equal ? 0 : -5)
-                paper(.joker(.low), 52, equal: equal)
-                paper(.standard(suit: suit, rank: .ten), 52)
+                paper(.standard(suit: suit.sameColorPartner, rank: .jack), 52, prefs: cardPrefs)
+                paper(.joker(.high), 52, prefs: cardPrefs).offset(y: equal ? 0 : -5)
+                paper(.joker(.low), 52, prefs: cardPrefs, equal: equal)
+                paper(.standard(suit: suit, rank: .ten), 52, prefs: cardPrefs)
             }
             HStack(spacing: 6) {
                 Text("Off-jack").frame(width: 52)
@@ -583,8 +612,8 @@ private struct ScoreExample: View {
     let rules: HouseRules
 
     var body: some View {
-        let teams = rules.seats == 4 || rules.seats == 6
-        let threePairs = rules.isThreePairs
+        let teams = rules.seats == 4 || rules.showsSixHandedRules
+        let threePairs = rules.showsThreePairs
         let bidToWin = rules.flag("must_bid_to_win")
         let goal = rules.target
         let bid = rules.pitchPoints == 13 ? 8 : rules.pitchPoints == 10 ? 6 : 2
@@ -870,7 +899,7 @@ private struct SixMinBidExample: View {
         let classic = !rules.hasJokers
         let detail = classic
             ? "With four points in the hand, opening at \(minBid) keeps the auction brisk across six seats."
-            : rules.isThreePairs
+            : rules.showsThreePairs
                 ? "With three pairs splitting the trump suit, opening at \(minBid) lets a pair bid realistic hands."
                 : "With three teammates pooling trump, opening at \(minBid) discourages cheap bids and rewards honest hands."
         let chips: [String] = {

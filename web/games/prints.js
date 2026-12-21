@@ -339,51 +339,61 @@ export const shortPrint = `<rect width="112" height="156" rx="7" fill="#fff7de"/
 export const short = `<svg class="back short-back" aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 112 156">${shortPrint}</svg>`;
 
 // Pattern, badge and ink follow DECK_BACKS in fch-games.
+// Luminance, ink-to-ground polarity, stripe axis and medallion shape all vary so even 17px grayscale swatches stay distinct.
 const prints = [
   {
-    ink: '#bf3424', scale: 2.05,
-    motif: `<path fill="#fff0cd" d="M0 -3C-16-21 16-21 0-3M-3 0C-21-16-21 16-3 0M0 3C16 21-16 21 0 3M3 0C21 16 21-16 3 0"/><circle fill="#ffc654" r="3.2"/>`,
+    ink: '#b82722', ring: '#9c1e1a', rim: '#fff0cd', border: '#9c1e1a', scale: 2.1,
+    motif: `<path fill="#fff0cd" d="M0 -3C-16-21 16-21 0-3M-3 0C-21-16-21 16-3 0M0 3C16 21-16 21 0 3M3 0C21 16 21-16 3 0"/><circle fill="#ffc654" r="3.6"/>`,
     field: `<g transform="translate(24 24)"><use href="#m"/></g>`,
   },
   {
-    ink: '#2e446f', scale: 2.05,
-    motif: `<path fill="#fff0cd" d="M-14 -6L-6 -14H3L-14 3ZM-14 11L11 -14H14V-7L-7 14H-14ZM1 14L14 1V10L10 14Z"/>`,
-    field: `<path stroke="#fff0cd" stroke-width="11" d="M-24 24L24 -24M-24 72L72 -24M24 72L72 24"/><path stroke="#8bbad4" stroke-width="3" d="M-12 24L24 -12M-12 72L72 -12M36 72L72 36"/>`,
+    ink: '#162748', ring: '#162748', rim: '#fff0cd', border: '#162748', scale: 2.05,
+    motif: `<path fill="#fff0cd" d="M-15 -7L-7 -15H4L-15 4ZM-15 12L12 -15H15V-6L-6 15H-15ZM2 15L15 2V11L11 15Z"/>`,
+    field: `<path stroke="#fff0cd" stroke-width="14" d="M-24 24L24 -24M-24 72L72 -24M24 72L72 24"/><path stroke="#7eb4d6" stroke-width="3" d="M-10 24L24 -10M-10 72L72 -10M38 72L72 38"/>`,
   },
   {
-    ink: '#155951', scale: 2.05,
+    ink: '#145944', ring: '#145944', rim: '#fff0cd', border: '#145944', shape: 'diamond', scale: 2.0,
     motif: `<path fill="#fff0cd" d="M-14-14H0V0H14V14H0V0H-14Z"/>`,
-    field: `<path d="M0 10H48M10 0V48" stroke="#54a48c" stroke-width="18"/><path d="M33 0V48M0 33H48" stroke="#fff0cd" stroke-width="2.8"/><rect x="1" y="1" width="18" height="18" fill="#98c8a7"/>`,
+    field: `<rect x="0" y="0" width="24" height="24" fill="#fff0cd"/><rect x="24" y="24" width="24" height="24" fill="#63b599"/><path d="M0 24H48M24 0V48" stroke="#0d3d2f" stroke-width="2.5"/>`,
   },
   {
-    ink: '#ad5818', scale: 1.6,
-    motif: `<g fill="#fff1ca"><circle r="8"/>${repeat(12, i => `<path transform="rotate(${i*30})" d="M0-13L3-19L0-23L-3-19Z"/>`)}</g>`,
-    field: `<use href="#m" transform="translate(24 24) scale(.83)"/>`,
+    ink: '#e6a635', ring: '#fff4d6', rim: '#3a1e08', border: '#75400e', scale: 1.65,
+    motif: `<g fill="#3a1e08"><circle r="8.5"/>${repeat(12, i => `<path transform="rotate(${i*30})" d="M0-12L3.3-19L0-23.5L-3.3-19Z"/>`)}</g>`,
+    field: `<use href="#m" transform="translate(24 24) scale(.72)"/><circle cx="0" cy="0" r="3.2" fill="#3a1e08"/><circle cx="48" cy="0" r="3.2" fill="#3a1e08"/><circle cx="0" cy="48" r="3.2" fill="#3a1e08"/><circle cx="48" cy="48" r="3.2" fill="#3a1e08"/>`,
   },
   {
-    ink: '#733556', scale: 2.05,
-    motif: `<path fill="#fff0cd" fill-rule="evenodd" d="M-16 0L0-15L16 0H12V13H-12V0ZM0 8C-12 -1 -4 -4 0 0C4 -4 12 -1 0 8Z"/>`,
-    field: `<g transform="translate(24 24)"><use href="#m"/><g transform="rotate(180) translate(-24 24) scale(.6)"><path fill="#dd9079" fill-rule="evenodd" d="M-16 0L0-15L16 0H12V13H-12V0ZM0 8C-12 -1 -4 -4 0 0C4 -4 12 -1 0 8Z"/></g></g><g transform="translate(0 0) rotate(180) scale(.6)"><path fill="#dd9079" fill-rule="evenodd" d="M-16 0L0-15L16 0H12V13H-12V0ZM0 8C-12 -1 -4 -4 0 0C4 -4 12 -1 0 8Z"/></g><g transform="translate(0 48) rotate(180) scale(.6)"><path fill="#dd9079" fill-rule="evenodd" d="M-16 0L0-15L16 0H12V13H-12V0ZM0 8C-12 -1 -4 -4 0 0C4 -4 12 -1 0 8Z"/></g><g transform="translate(48 48) rotate(180) scale(.6)"><path fill="#dd9079" fill-rule="evenodd" d="M-16 0L0-15L16 0H12V13H-12V0ZM0 8C-12 -1 -4 -4 0 0C4 -4 12 -1 0 8Z"/></g>`,
+    ink: '#481b3a', ring: '#fff0cd', rim: '#481b3a', border: '#481b3a', scale: 2.05,
+    motif: `<path fill="#481b3a" fill-rule="evenodd" d="M-16 0L0-15L16 0H12V13H-12V0ZM0 8C-12 -1 -4 -4 0 0C4 -4 12 -1 0 8Z"/>`,
+    field: `<g transform="translate(24 24) scale(.75)"><path fill="#b96d88" fill-rule="evenodd" d="M-16 0L0-15L16 0H12V13H-12V0ZM0 8C-12 -1 -4 -4 0 0C4 -4 12 -1 0 8Z"/></g><circle cx="6" cy="6" r="2.2" fill="#fff0cd"/><circle cx="42" cy="42" r="2.2" fill="#fff0cd"/>`,
   },
   {
-    ink: '#066367', scale: 1.6,
+    ink: '#3a9c9e', ring: '#094448', rim: '#fff2cd', border: '#094448', scale: 1.65,
     motif: `<path d="M-2 11Q-18 7-16-13Q3-12-2 11M4-7Q15-17 18-7Q17 5 3 10ZM-2-2Q1 4 0 18" fill="#fff2cd" stroke="#fff2cd" stroke-width="2" stroke-linecap="round"/>`,
-    field: `<path d="M24 0V48" stroke="#87ceae" stroke-width="3"/><use href="#m" transform="translate(24 24)"/>`,
+    field: `<path d="M12 0V48M36 0V48" stroke="#083e42" stroke-width="10"/><path d="M24 0V48" stroke="#fff2cd" stroke-width="3.2"/>`,
   },
   {
-    ink: '#993927', scale: 1.6,
-    motif: `<path d="M-21 14L-3-15L5-2L11-10L23 14Z" fill="#ffefcb"/><path d="M-10 14L-4 5L3 14Z" fill="#993927"/>`,
-    field: `<path d="M-3 28L24 1L51 28M-3 52L24 25L51 52M-3 4L24-23L51 4" fill="none" stroke="#f4ad60" stroke-width="9"/>`,
+    ink: '#d87a4a', ring: '#5c2110', rim: '#ffefcb', border: '#5c2110', scale: 1.65,
+    motif: `<path d="M-21 14L-3-15L5-2L11-10L23 14Z" fill="#ffefcb"/><path d="M-10 14L-4 5L3 14Z" fill="#5c2110"/>`,
+    field: `<path d="M-3 28L24 1L51 28M-3 52L24 25L51 52M-3 4L24-23L51 4" fill="none" stroke="#561f0d" stroke-width="10"/>`,
   },
   {
-    ink: '#404566', scale: 1.6,
+    ink: '#c8d1da', ring: '#1f283b', rim: '#fff2cf', border: '#273046', scale: 1.65,
     motif: `<path fill="#fff2cf" d="M0-23Q5-2 23 0Q4 5 0 23Q-4 4-23 0Q-5-3 0-23ZM13-18L15-14L19-12L15-10L13-5L11-10L7-12L11-14Z"/>`,
-    field: `<use href="#m" transform="translate(24 24) scale(.83)"/>`,
+    field: `<path d="M0 0L48 48M48 0L0 48M24 0L48 24L24 48L0 24Z" fill="none" stroke="#2c354c" stroke-width="3.2"/><circle cx="24" cy="24" r="3.5" fill="#1f283b"/>`,
   },
 ];
 
 export function fabric(index) {
-  const { ink, scale, field, motif } = prints[index];
+  const safe = Number.isFinite(index)
+    ? ((Math.trunc(index) % prints.length) + prints.length) % prints.length
+    : 0;
+  const { ink, ring = ink, rim = '#fff0cd', border = ink, shape = 'circle', scale, field, motif } = prints[safe];
+  const medallion = shape === 'diamond'
+    ? `<rect x="-49" y="-49" width="98" height="98" rx="10" transform="rotate(45)" fill="${ring}"/>
+       <rect x="-42" y="-42" width="84" height="84" rx="7" transform="rotate(45)" stroke="${rim}" stroke-width="3.5" fill="none"/>`
+    : `<circle r="61" fill="${ring}"/>
+       <circle r="54" stroke="${rim}" stroke-width="3.5" fill="none"/>
+       ${repeat(24, i => `<circle transform="rotate(${i * 15})" cy="47" r="2.1" fill="${rim}"/>`)}`;
   return isolate(`<svg xmlns="http://www.w3.org/2000/svg" class="back nerts-back" aria-hidden="true" viewBox="0 0 240 336">
     <defs>
       <g id="m">${motif}</g>
@@ -392,12 +402,10 @@ export function fabric(index) {
       </pattern>
     </defs>
     <rect width="240" height="336" rx="16" fill="#fff4df"/>
-    <rect x="9" y="9" width="222" height="318" rx="10" fill="url(#fabric)" stroke="${ink}" stroke-width="3"/>
-    <rect x="15" y="15" width="210" height="306" rx="8" fill="none" stroke="#fff0cd" stroke-width="2"/>
+    <rect x="9" y="9" width="222" height="318" rx="10" fill="url(#fabric)" stroke="${border}" stroke-width="3"/>
+    <rect x="15" y="15" width="210" height="306" rx="8" fill="none" stroke="${rim}" stroke-width="2"/>
     <g transform="translate(120 168)">
-      <circle r="61" fill="${ink}"/>
-      <circle r="54" stroke="#fff0cd" stroke-width="3.5" fill="none"/>
-      ${repeat(24, i => `<circle transform="rotate(${i * 15})" cy="47" r="2.1" fill="#fff0cd"/>`)}
+      ${medallion}
       <use href="#m" transform="scale(${scale})"/>
     </g>
   </svg>`);

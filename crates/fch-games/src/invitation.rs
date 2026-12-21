@@ -30,7 +30,12 @@ fn public_rules(game: GameKind, rules: Value) -> Value {
         json!(serde_json::from_value::<T>(rules).unwrap_or_default())
     }
     let mut values = match game {
-        GameKind::Pitch => typed::<crate::pitch::PitchRules>(rules),
+        GameKind::Pitch => {
+            let mut pitch = serde_json::from_value::<crate::pitch::PitchRules>(rules).unwrap_or_default();
+            pitch.allow_call_joker = false;
+            pitch.enable_cut_ritual = false;
+            json!(pitch)
+        }
         GameKind::Bridge => typed::<crate::bridge::BridgeRules>(rules),
         GameKind::Cribbage => typed::<crate::cribbage::CribbageRules>(rules),
         GameKind::Nerts => typed::<crate::nerts::NertsRules>(rules),

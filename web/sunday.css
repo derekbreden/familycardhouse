@@ -122,10 +122,16 @@
 #invite-details label { display: block; min-width: 0; }
 #invite-details :is(input,select) { width: 100%; display: block; margin-top: 4px; }
 #invite-summary { margin: 10px 0; text-wrap: pretty; }
-#host-share-invite { margin-left: 1em; }
+.invite-pair > div:first-child { display: flex; flex-wrap: wrap; align-items: center; column-gap: 1em; }
+.invite-pair > div:first-child > :is(textarea, p) { flex: 1 0 100%; }
+#menu-exit-status { margin: 6px 0 0; text-align: center; }
 @media (max-width: 475px) {
   #invite-options .sheet-row { display: grid; padding-bottom: 8px; }
   #invite-details { grid-template-columns: 100%; }
+}
+@media (max-width: 360px) {
+  .invite-pair { grid-template-columns: minmax(0, 1fr); }
+  .invite-pair > :last-child { width: min(100%, 166px); justify-self: center; }
 }
 
 .lobby-table-rim {

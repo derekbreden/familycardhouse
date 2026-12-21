@@ -43,58 +43,9 @@ struct PitchPaper: View {
     }
 }
 
-enum PitchHandTone {
-    case resting, choice
-
-    static let stock = Color(red: 1, green: 249 / 255, blue: 233 / 255)
-    static let blue = Color(red: 16 / 255, green: 91 / 255, blue: 198 / 255)
-
-    init(_ id: UInt32, choices: Set<UInt32>, setAside: Bool = false) {
-        self = !setAside && choices.contains(id) ? .choice : .resting
-    }
-}
-
-struct PitchHandPaper: ViewModifier {
-    let tone: PitchHandTone?
-    let width: CGFloat
-    let radius: CGFloat
-    var marked = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    func body(content: Content) -> some View {
-        if let tone {
-            let ready = tone == .choice
-            let edge = min(8, max(5, width * 0.05))
-            let sheet = RoundedRectangle(cornerRadius: radius, style: .continuous)
-            content
-                .saturation(ready ? 1 : 0.94)
-                .brightness(ready ? 0.022 : 0)
-                .overlay {
-                    sheet.fill(.black.opacity(ready ? 0 : 0.145))
-                        .allowsHitTesting(false)
-                }
-                .animation(reduceMotion ? nil : .easeInOut(duration: 0.4), value: tone)
-                .overlay {
-                    if ready && !marked {
-                        VStack(spacing: 0) {
-                            Color(red: 154 / 255, green: 197 / 255, blue: 253 / 255).frame(height: 1)
-                            PitchHandTone.blue.frame(height: edge - 1)
-                            Spacer(minLength: 0)
-                        }
-                        .clipShape(sheet)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
-                    }
-                }
-        } else {
-            content
-        }
-    }
-}
-
 extension PitchPaper {
     func inHand(_ tone: PitchHandTone? = .resting, marked: Bool = false) -> some View {
-        modifier(PitchHandPaper(tone: tone, width: width, radius: width * 0.08, marked: marked))
+        cardHandTone(tone, width: width, radius: width * 0.08, marked: marked)
     }
 }
 
@@ -140,45 +91,73 @@ struct PitchHeldCard: View {
     let play: (CGFloat) -> Void
     @GestureState private var movement = CGSize.zero
 
+    private func draggingUp(_ translation: CGSize) -> Bool {
+        translation.height < -6 && abs(translation.height) >= abs(translation.width) * 0.5
+    }
+
     private func upright(_ translation: CGSize) -> Bool {
         -translation.height > max(44, abs(translation.width))
     }
 
     var body: some View {
         let width = paper.width
+        let height = width * 1.4
+        let radius = width * 0.08
         let playable = tone == .choice
         let value = paper.card.joker != nil && paper.equalJokers ? "Joker" : paper.card.shortLabel
-        let marked = selected || upright(movement)
+        let isDragging = draggingUp(movement)
+        let showTab = selected && playable && !isDragging
+        let marked = showTab || (playable && upright(movement))
         let left = paper.prefs.handedness == .left
+        let tabRadius = min(8, radius)
         Button(action: { if playable { selected ? play(0) : select() } }) {
-            VStack(alignment: left ? .trailing : .leading, spacing: 0) {
-                if selected {
+            VStack(alignment: left ? .trailing : .leading, spacing: -2) {
+                if showTab {
                     Text("Play \(value)")
                         .font(.system(size: min(21, width * 0.17), weight: .bold))
                         .lineLimit(1).minimumScaleFactor(0.56)
                         .foregroundStyle(.white)
+                        .padding(.horizontal, 4)
                         .frame(width: span, height: labelHeight)
+                        .background(
+                            UnevenRoundedRectangle(
+                                topLeadingRadius: tabRadius,
+                                bottomLeadingRadius: 0,
+                                bottomTrailingRadius: 0,
+                                topTrailingRadius: tabRadius,
+                                style: .continuous
+                            )
+                            .fill(PitchHandTone.blue)
+                        )
                 }
                 paper.inHand(tone, marked: marked)
+                    .overlay {
+                        if marked {
+                            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                                .strokeBorder(PitchHandTone.blue, lineWidth: 3)
+                                .allowsHitTesting(false)
+                        }
+                    }
             }
-            .background {
-                if marked {
-                    RoundedRectangle(cornerRadius: width * 0.08 + 3)
-                        .fill(PitchHandTone.blue)
-                        .padding(-3)
-                }
-            }
-            .contentShape(Rectangle())
+            .contentShape(
+                CardWithTabShape(
+                    cardWidth: width,
+                    cardHeight: height,
+                    tabWidth: showTab ? span : 0,
+                    tabHeight: showTab ? labelHeight : 0,
+                    alignTrailing: left
+                )
+            )
         }
         .buttonStyle(.plain)
         .accessibilityLabel((playable ? (selected ? "Play " : "Select ") : "") + paper.spokenName)
         .highPriorityGesture(DragGesture(minimumDistance: 12, coordinateSpace: .global)
             .updating($movement) { drag, value, _ in if playable { value = drag.translation } }
             .onEnded { if playable && upright($0.translation) { play($0.translation.height) } })
-        .onChange(of: upright(movement)) { _, lifted in tracking(lifted) }
+        .onChange(of: draggingUp(movement)) { _, active in tracking(active && playable) }
         .accessibilityRemoveTraits(playable ? [] : .isButton)
         .offset(y: min(heldOffset, movement.height))
-        .frame(width: width, height: width * 1.4, alignment: .bottom)
+        .frame(width: width, height: height, alignment: .bottom)
     }
 }
 
@@ -219,6 +198,7 @@ struct PitchCamera: View {
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 10)
+        let narrow = width < 102
         VStack(spacing: 0) {
             videoLayer
                 .frame(width: width, height: height)
@@ -226,11 +206,12 @@ struct PitchCamera: View {
                 .overlay(shape.strokeBorder(.white.opacity(0.22)))
             Group {
                 if let turn {
-                    PitchTurn(label: turn, size: min(width * 0.138, caption * 0.54))
+                    let turnSize = max(10, min(width * (narrow ? 0.16 : 0.138), caption * (narrow ? 0.44 : 0.54)))
+                    PitchTurn(label: turn, size: turnSize, wraps: narrow)
                 } else {
                     Text(name)
-                        .font(.system(size: min(21, width * 0.16), weight: .semibold))
-                        .lineLimit(1).minimumScaleFactor(0.65)
+                        .font(.system(size: max(10.5, min(21, width * 0.16)), weight: .semibold))
+                        .lineLimit(1).minimumScaleFactor(0.75)
                         .foregroundStyle(.white)
                 }
             }
@@ -250,23 +231,25 @@ struct PitchTurn: View {
     var wraps = false
 
     private var marker: some View {
-        Circle()
+        let dot = max(6, size * (wraps ? 0.58 : 0.65))
+        return Circle()
             .fill(Color(red: 1, green: 0.77, blue: 0.29))
             .overlay(Circle().strokeBorder(.white.opacity(0.45), lineWidth: 1))
-            .frame(width: size * 0.65, height: size * 0.65)
+            .frame(width: dot, height: dot)
             .accessibilityHidden(true)
     }
 
     var body: some View {
-        HStack(spacing: size * 0.38) {
+        HStack(spacing: max(3, size * (wraps ? 0.30 : 0.38))) {
             if let turnSpot {
                 marker.matchedGeometryEffect(id: "turn", in: turnSpot, properties: .position)
             } else {
                 marker
             }
             Text(label)
-                .font(.system(size: size, weight: .bold))
-                .lineLimit(wraps ? 2 : 1).minimumScaleFactor(0.72)
+                .font(.system(size: max(10, size), weight: .bold))
+                .lineLimit(wraps ? 2 : 1).minimumScaleFactor(0.75)
+                .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
                 .foregroundStyle(Color(red: 1, green: 0.84, blue: 0.52))
                 .transition(.identity)

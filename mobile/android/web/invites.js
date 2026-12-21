@@ -34,8 +34,10 @@ function renderView(name) {
 function navigateTo(view) {
   if (currentViewFromHash() !== view) {
     history.pushState({ from: currentViewFromHash() }, '', '#' + view);
+    window.dispatchEvent(new Event('hashchange'));
+  } else {
+    renderView(view);
   }
-  renderView(view);
 }
 
 function returnTo(house) {

@@ -94,6 +94,7 @@ function syncMediaUI() {
   el('vc-mic').setAttribute('aria-pressed', String(video.audioEnabled));
   el('vc-cam').setAttribute('aria-pressed', String(video.videoEnabled));
   el('vc-audio-only').setAttribute('aria-pressed', String(!video.videoEnabled));
+  el('vc-external-call').setAttribute('aria-pressed', String(video.inExternalCall));
   el('vc-mic').textContent = video.audioEnabled ? 'Mic' : 'Muted';
   el('vc-cam').textContent = video.videoEnabled ? 'Camera' : 'Camera off';
   el('menu-mic-toggle').checked = joined && video.audioEnabled;
@@ -740,7 +741,7 @@ function refreshDealBar() {
   }
   const players = live ? h.invitation.expected_players : count;
   const visiting = open && presentSeats().some(s => !h.playing_seat_ids.includes(s.id));
-  const names = h.seats.filter(s => h.playing_seat_ids.includes(s.id) && (live || h.online_seat_ids.includes(s.id)))
+  const names = h.seats.filter(s => h.playing_seat_ids.includes(s.id) && (live || s.id === h.your_seat_id || h.online_seat_ids.includes(s.id)))
     .map(s => s.id === h.your_seat_id ? 'You' : s.name);
   el('who-plays').textContent = visiting && names.length ? new Intl.ListFormat('en').format(names) : '';
   if (!inGame() && state.lobbyRules?.open) state.lobbyRules.updateSeatCount?.(players);
@@ -749,7 +750,7 @@ function refreshDealBar() {
     ? g.name + ' · ' + detail : detail;
   const need = g.min_players - count;
   const verb = ['tiles', 'rolling_green'].includes(g.kind) ? 'Start' : 'Deal';
-  const arrangement = { 4: 'Fixed partners', 5: 'Call a partner', 6: rules?.six_player_teams === '2v2v2' ? 'Three teams of two' : 'Two teams of three' };
+  const arrangement = { 4: 'Fixed partners', 5: 'Call a partner', 6: rules?.six_player_teams === '2v2v2' ? 'Three teams of 2' : 'Two teams of 3' };
   el('rules-partners').textContent = g.kind === 'pitch' && arrangement[players] || (live ? '' : playerRange(g));
   show('btn-start-game', host && open && !live && need <= 0);
   el('btn-start-game').textContent = verb + ' for ' + count;
@@ -928,7 +929,8 @@ function renderGameView(view) {
   if (!inGame()) return renderSeats();
   const gameName = state.house.catalog.find(g => g.kind === view.kind)?.name || 'Game';
   el('active-game-name').textContent = gameName;
-  el('active-game-summary').textContent = (state.house.seats || []).reduce(
+  const summary = el('active-game-summary');
+  summary.textContent = (state.house.seats || []).reduce(
     (text, seat) => text.replaceAll(seat.id, seat.name), view.summary || '',
   );
   el('menu-open-rules').onclick = () => openRules({
@@ -940,7 +942,7 @@ function renderGameView(view) {
   tools.update(view, gameName, count, state.house.house_name, newGame, state.prefs, state.house.is_admin, leaveLabel());
   const root = el('game-root');
   renderers[view.kind](root, view, {
-    newGame, seats: state.house.seats, onlineSeatIds: state.house.online_seat_ids,
+    newGame, summary, seats: state.house.seats, onlineSeatIds: state.house.online_seat_ids,
     mySeatId: view.seat || state.house.your_seat_id, isAdmin: state.house.is_admin,
     video, sendAction: action => sendAction(view, gameId, action), previousGames, prefs: state.prefs,
     playAgain: state.house.is_admin && view.finished ? afterGame : undefined,
@@ -1282,10 +1284,18 @@ function myDeck() {
 
 async function joinCall(audio = state.prefs.auto_join_audio, camera = state.prefs.auto_join_camera) {
   const { video_layout } = state.prefs;
+  const returningFromExternal = video.inExternalCall;
+  const prior = video.savedMediaBeforeExternalCall;
   if (video_layout === 'external_call' || (camera && video_layout === 'audio_only')) {
     updatePrefs(savePrefs({ ...state.prefs, video_layout: 'around_table' }));
   }
   if (video.inExternalCall) video.setExternalCall(false);
+  if (returningFromExternal && video.joined) {
+    const wantAudio = prior ? prior.audio : audio;
+    const wantVideo = state.prefs.video_layout === 'audio_only' ? false : (prior ? prior.video : camera);
+    if (wantAudio && !video.audioEnabled) await video.setTrackEnabled('audio', true).catch(() => {});
+    if (wantVideo && !video.videoEnabled) await video.setTrackEnabled('video', true).catch(() => {});
+  }
   if (!video.joined && !await video.join({ audio, video: camera })) return;
   if (state.ws?.readyState === WebSocket.OPEN) video.syncOnlinePeers(state.house.online_seat_ids);
 }
@@ -1334,7 +1344,7 @@ function bindControls() {
   el('btn-leave').onclick = e => attempt(e.currentTarget, 'deal-status', leaveTable);
   el('menu-exit').onclick = e => {
     if (state.activeView?.finished) return afterGame();
-    return attempt(e.currentTarget, 'menu-media-status', state.house.is_admin ? endGame : leaveTable);
+    return attempt(e.currentTarget, 'menu-exit-status', state.house.is_admin ? endGame : leaveTable);
   };
   el('btn-previous-games').onclick = () => openPaperPadOverlay(null, previousGames);
   el('btn-return-table').onclick = () => {

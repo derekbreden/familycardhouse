@@ -3,6 +3,7 @@ import FCHMobileCore
 
 struct MyDeckView: View {
     @Bindable var session: HouseSessionModel
+    var isSolo: Bool = false
     @AppStorage(RoomAppearance.key) private var appearance = RoomAppearance.device
     @State private var originalName: String?
     @State private var confirmingReset = false
@@ -26,7 +27,7 @@ struct MyDeckView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.bottom, 8)
             }
-            RoomChoices(title: "Card size", choices: IndexSize.allCases,
+            RoomChoices(title: "Card & tile size", choices: IndexSize.allCases,
                         selection: $session.personalPrefs.indexSize, label: \.label)
             RoomLine()
             RoomChoices(title: "Suit colors", choices: [false, true],
@@ -38,13 +39,23 @@ struct MyDeckView: View {
             RoomPicker(title: "Appearance", choices: RoomAppearance.allCases,
                        selection: $appearance, label: \.label)
 
-            Text("Your seat & video")
-                .font(.system(.title2, design: .serif, weight: .semibold))
-                .padding(.top, 24).padding(.bottom, 4)
+            if !isSolo {
+                Text("Your seat & video")
+                    .font(.system(.title2, design: .serif, weight: .semibold))
+                    .padding(.top, 24).padding(.bottom, 4)
+            } else {
+                RoomLine()
+            }
             HStack(spacing: 12) {
                 Text("Your name")
-                TextField("Name", text: $session.personalPrefs.displayName)
+                TextField(
+                    "Name",
+                    text: $session.personalPrefs.displayName,
+                    prompt: Text("Name").foregroundStyle(Room.muted)
+                )
                     .focused($editingName)
+                    .foregroundStyle(Room.ink)
+                    .tint(Room.accent)
                     .textFieldStyle(.plain)
                     .multilineTextAlignment(.trailing)
                     .autocorrectionDisabled()
@@ -61,17 +72,21 @@ struct MyDeckView: View {
             .frame(minHeight: 54)
             .contentShape(Rectangle())
             .onTapGesture { editingName = true }
-            RoomLine()
-            RoomPicker(title: "Video layout", choices: VideoLayoutPref.mobileCases,
-                       selection: $session.personalPrefs.videoLayout, label: \.label)
-            if session.personalPrefs.videoLayout != .externalCall {
+            if !isSolo {
                 RoomLine()
-                RoomSwitch(title: "Join with microphone on", isOn: $session.personalPrefs.autoJoinAudio)
-                if session.personalPrefs.videoLayout != .audioOnly {
+                RoomPicker(title: "Video layout", choices: VideoLayoutPref.mobileCases,
+                           selection: $session.personalPrefs.videoLayout) {
+                    $0 == .externalCall ? "On another call" : $0.label
+                }
+                if session.personalPrefs.videoLayout != .externalCall {
                     RoomLine()
-                    RoomSwitch(title: "Join with camera on", isOn: $session.personalPrefs.autoJoinCamera)
-                    RoomLine()
-                    RoomSwitch(title: "Use less data", isOn: $session.personalPrefs.preferLowBandwidth)
+                    RoomSwitch(title: "Join with microphone", isOn: $session.personalPrefs.autoJoinAudio)
+                    if session.personalPrefs.videoLayout != .audioOnly {
+                        RoomLine()
+                        RoomSwitch(title: "Join with camera", isOn: $session.personalPrefs.autoJoinCamera)
+                        RoomLine()
+                        RoomSwitch(title: "Use less data for video", isOn: $session.personalPrefs.preferLowBandwidth)
+                    }
                 }
             }
             RoomLine()
@@ -84,7 +99,9 @@ struct MyDeckView: View {
                     }
                     Button("Cancel", role: .cancel) {}
                 } message: {
-                    Text("Clear your name and restore the original card, appearance, and video settings on this device?")
+                    Text(isSolo
+                         ? "Clear your name and restore the original card and appearance settings on this device?"
+                         : "Clear your name and restore the original card, appearance, and video settings on this device?")
                 }
         }
         .onAppear { originalName = session.personalPrefs.displayName }

@@ -5,11 +5,11 @@ import { choice, element, sheet, toggle } from './settings.js';
 
 const pitchModes = {
   thirteen: {
-    total: '13', target: 52, title: 'Both threes score 3.', math: [7, 3, 3], bid: 8,
+    total: '13', target: 52, title: 'Both threes count for 3.', math: [7, 3, 3], bid: 8,
     minBids: [5, 6, 7], minDefault: { '3v3': 6, '2v2v2': 5 },
   },
   ten: {
-    total: '10', target: 52, title: 'Only the trump three scores 3.', math: [7, 3], bid: 6,
+    total: '10', target: 52, title: 'Only the trump three counts.', math: [7, 3], bid: 6,
     minBids: [4, 5, 6], minDefault: { '3v3': 5, '2v2v2': 4 },
   },
   three: {
@@ -68,6 +68,8 @@ export function resolveGameRules(kind, saved, seatCount) {
     if (seatCount === 6) {
       if (saved?.stick_dealer == null) rules.stick_dealer = true;
       if (saved?.min_bid == null) rules.min_bid = pitchSixDefaultMinBid(mode, rules.six_player_teams);
+    } else if (seatCount != null) {
+      delete rules.stick_dealer;
     }
     applyPitchMode(rules, mode, seatCount);
   }
@@ -219,8 +221,13 @@ function pitchSettings({ body, head, done, hasChanges, rules, readOnly, solo, se
   let customTarget = saved.target_score !== pitchModes[saved.points_mode].target;
   let customMinBid = seats === 6 && saved.min_bid !== pitchSixDefaultMinBid(saved.points_mode, saved.six_player_teams);
   let customStickDealer = seats === 6 && saved.stick_dealer === false;
+  let sixStickDealer = seats === 6 ? Boolean(saved.stick_dealer) : true;
   root.innerHTML = String.raw`
     <svg class="defs" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <style>
+      :is(.pitch-rules,.pitch-settings){--pr-ink-H:#c12e3e;--pr-ink-D:#c12e3e;--pr-ink-S:#172e28;--pr-ink-C:#172e28}
+      [data-contrast="true"] :is(.pitch-rules,.pitch-settings){--pr-ink-H:var(--red,#c41e2e);--pr-ink-D:var(--blue-suit,#1a53a6);--pr-ink-S:var(--card-ink,#151918);--pr-ink-C:var(--green-suit,#146c3e)}
+    </style>
     <defs>
       <symbol id="pr-down" viewBox="0 0 24 24"><path d="m5 9 7 7 7-7"/></symbol>
 
@@ -724,7 +731,7 @@ function pitchSettings({ body, head, done, hasChanges, rules, readOnly, solo, se
               </svg>
             </figure>
             <div class="stack">
-              <div class="pane" data-when="bid"><h3>Win on your own bid.</h3><p id="pr-bid-story"></p></div>
+              <div class="pane" data-when="bid"><h3>You must bid to win.</h3><p id="pr-bid-story"></p></div>
               <div class="pane" data-when="first"><h3 id="pr-first-title"></h3><p id="pr-first-story"></p></div>
             </div>
           </div>
@@ -758,7 +765,7 @@ function pitchSettings({ body, head, done, hasChanges, rules, readOnly, solo, se
       if (key==='joker'||key==='low') return '<use href="#pr-motley"'+(key==='low'?' filter="url(#pr-mono)"':'')+'/>';
       const small = key.startsWith('pip-');
       const rank = key.slice(small?4:0,-1), suit = key.at(-1);
-      const color = 'HD'.includes(suit) ? 'var(--pr-card-ink,#c12e3e)' : 'var(--pr-card-ink,#172e28)';
+      const color = `var(--pr-card-ink,var(--pr-ink-${suit},${'HD'.includes(suit) ? '#c12e3e' : '#172e28'}))`;
       function pip(x,y,w) {
         return '<use fill="'+color+'" x="'+(x-w/2)+'" y="'+(y-w/2)+'" width="'+w+'" height="'+w+'" href="#pr-'+suits[suit]+'"/>';
       }
@@ -988,11 +995,13 @@ function pitchSettings({ body, head, done, hasChanges, rules, readOnly, solo, se
   }
 
   function restore() {
+    for (const key of Object.keys(rules)) delete rules[key];
     Object.assign(rules, saved);
     if (solo) seats = savedSeats;
     customTarget = saved.target_score !== pitchModes[saved.points_mode].target;
     customMinBid = seats === 6 && saved.min_bid !== pitchSixDefaultMinBid(saved.points_mode, saved.six_player_teams);
     customStickDealer = seats === 6 && saved.stick_dealer === false;
+    sixStickDealer = seats === 6 ? Boolean(saved.stick_dealer) : true;
     target.value = String(saved.target_score);
     syncMinBidChoices();
     syncRadios();
@@ -1057,6 +1066,7 @@ function pitchSettings({ body, head, done, hasChanges, rules, readOnly, solo, se
         customMinBid = true;
       } else if (name === 'stick_dealer') {
         rules.stick_dealer = value === 'true';
+        sixStickDealer = rules.stick_dealer;
         customStickDealer = true;
       } else {
         rules[name] = value === 'true';
@@ -1069,8 +1079,10 @@ function pitchSettings({ body, head, done, hasChanges, rules, readOnly, solo, se
         seats = count;
         rules.call_partner = count === 5;
         if (count === 6 && !wasSix) {
-          if (!customStickDealer) rules.stick_dealer = true;
+          rules.stick_dealer = customStickDealer ? sixStickDealer : true;
           if (!customMinBid) rules.min_bid = pitchSixDefaultMinBid(rules.points_mode, rules.six_player_teams);
+        } else if (count !== 6 && wasSix) {
+          delete rules.stick_dealer;
         }
         applyPitchMode(rules, rules.points_mode, seats);
         syncMinBidChoices();
@@ -1102,8 +1114,13 @@ function pitchSettings({ body, head, done, hasChanges, rules, readOnly, solo, se
     const wasSix = seats === 6;
     seats = count;
     if (!readOnly && count === 6 && !wasSix) {
-      if (!customStickDealer) rules.stick_dealer = true;
+      rules.stick_dealer = customStickDealer ? sixStickDealer : true;
       if (!customMinBid) rules.min_bid = pitchSixDefaultMinBid(rules.points_mode, rules.six_player_teams);
+      applyPitchMode(rules, rules.points_mode, seats);
+      syncMinBidChoices();
+      syncRadios();
+    } else if (!readOnly && count !== 6 && wasSix) {
+      delete rules.stick_dealer;
       applyPitchMode(rules, rules.points_mode, seats);
       syncMinBidChoices();
       syncRadios();
@@ -1158,7 +1175,9 @@ export function openRules(options) {
     done.disabled = true;
     error.textContent = '';
     try {
-      const accepted = await onSave({ ...r }, seats);
+      const toSave = { ...r };
+      if (kind === 'pitch' && seats !== 6) delete toSave.stick_dealer;
+      const accepted = await onSave(toSave, seats);
       if (accepted !== false) dialog.close();
     } catch (err) {
       error.textContent = err.message;

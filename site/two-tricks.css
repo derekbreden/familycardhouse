@@ -1,3 +1,15 @@
+:where(.paper) {
+  color: #0b2931;
+}
+:where(.paper:is(.hearts, .diamonds)) {
+  color: #b61d2a;
+}
+:where(.paper.joker-hi) {
+  color: #50236f;
+}
+:where(.paper.joker-lo) {
+  color: #353535;
+}
 #two-tricks[hidden],
 #after[hidden],
 #reset[hidden] {
@@ -70,6 +82,13 @@
 .eyeline b {
   font-size: 0.9em;
   color: var(--gold);
+  display: inline-flex;
+  align-items: center;
+}
+.eyeline b .pip {
+  width: 1em;
+  height: 1em;
+  display: block;
 }
 #ace-title {
   font: normal clamp(62px, 6.55vw, 106px) / 1.015 var(--face);
@@ -265,6 +284,13 @@
   border-radius: 1.9cqw 1.9cqw 0 0;
   padding-top: 0.85cqw;
   white-space: nowrap;
+}
+.down span .pip {
+  display: inline-block;
+  width: 0.85em;
+  height: 0.85em;
+  vertical-align: -0.08em;
+  margin-left: 0.08em;
 }
 .down.picked span {
   display: block;

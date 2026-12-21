@@ -27,6 +27,7 @@ struct TableMenuSheet: View {
     let session: HouseSessionModel
     let closeThen: (@escaping () -> Void) -> Void
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.tableSeats) private var tableSeats
     @State private var panel: Panel?
     @State private var endingID: String?
     @State private var confirmExit = false
@@ -81,8 +82,12 @@ struct TableMenuSheet: View {
         #endif
         .sheet(item: $panel) { destination in
             subview(destination)
+                .environment(\.tableSeats, tableSeats)
         }
         .onChange(of: snapshot?.kind) { _, _ in panel = nil }
+        .onChange(of: live?.isAdmin) { _, isAdmin in
+            if panel == .house && isAdmin != true { panel = nil }
+        }
     }
 
     private func menuHeading(_ snapshot: SeatViewSnapshot?) -> some View {
@@ -95,7 +100,7 @@ struct TableMenuSheet: View {
         let detail = rules.map { "\(live?.houseName ?? "Solo") · \($0.seats) players" }
         let heading = HStack(spacing: 12) {
             if let rules {
-                GameMiniature(rules: rules, cardWidth: 31)
+                GameMiniature(rules: rules, cardWidth: 31, prefs: session.personalPrefs)
                     .frame(width: 86, height: 60)
                     .accessibilityHidden(true)
             }
@@ -112,7 +117,7 @@ struct TableMenuSheet: View {
             }
             .fixedSize(horizontal: false, vertical: true)
         }
-        let back = live == nil && session.tableSnapshot?.finished == false ? "Resume" : "Back to table"
+        let back = "Back to table"
         let resume = Button(back) { dismiss() }
             .buttonStyle(RoomButton())
             .fixedSize(horizontal: true, vertical: false)
@@ -170,12 +175,18 @@ struct TableMenuSheet: View {
                     guide
                 }
             }
-            if let trick = view.pitchState()?.lastTrick {
+            if let pitch = view.pitchState(), let trick = pitch.lastTrick {
+                let count = pitch.completedTricks.count
                 divider
-                row("Previous trick", "rectangle.on.rectangle.angled",
+                row(count > 1 ? "Tricks this hand (\(count))" : "Previous trick", "rectangle.on.rectangle.angled",
                     detail: "\(session.tableName(trick.winner)) took trick \(trick.number)") { panel = .trick }
             }
             if let bridge = view.bridgeState() {
+                if let trick = bridge.lastTrick {
+                    divider
+                    row("Previous trick", "rectangle.on.rectangle.angled",
+                        detail: "\(session.tableName(trick.winner)) took trick \(trick.number)") { panel = .trick }
+                }
                 if !bridge.auction.history.isEmpty {
                     divider
                     row("Auction record", "list.bullet.rectangle") { panel = .auction }
@@ -261,17 +272,30 @@ struct TableMenuSheet: View {
     }
 
     private func leaveSolo(_ view: SeatViewSnapshot) -> some View {
-        section {
-            row(view.finished ? "Leave table" : "End game", "rectangle.portrait.and.arrow.right",
-                destructive: true) {
-                if view.finished { closeThen { session.endSoloGame() } }
-                else { confirmExit = true }
+        VStack(spacing: 14) {
+            if view.finished && session.canReplaySoloDeal {
+                section {
+                    row("Replay this deal", "arrow.counterclockwise", detail: "Same cards") {
+                        closeThen { session.replaySoloDeal() }
+                    }
+                }
             }
-            .alert("End this \(view.kind.shortTitle) game?", isPresented: $confirmExit) {
-                Button("End game", role: .destructive) { closeThen { session.endSoloGame() } }
-                Button("Keep playing", role: .cancel) {}
-            } message: {
-                Text("Your current score will be cleared. You’ll return to the game list.")
+            section {
+                if view.finished {
+                    row("Done", "rectangle.portrait.and.arrow.right", destructive: false) {
+                        closeThen { session.endSoloGame() }
+                    }
+                } else {
+                    row("End game", "rectangle.portrait.and.arrow.right", destructive: true) {
+                        confirmExit = true
+                    }
+                    .alert("End this \(view.kind.shortTitle) game?", isPresented: $confirmExit) {
+                        Button("End game", role: .destructive) { closeThen { session.endSoloGame() } }
+                        Button("Keep playing", role: .cancel) {}
+                    } message: {
+                        Text("Your current score will be cleared. You’ll return to the game list.")
+                    }
+                }
             }
         }
     }
@@ -294,6 +318,12 @@ struct TableMenuSheet: View {
 
     private func leaveTable(_ room: LiveHouseRoomState) -> some View {
         section {
+            if room.activeGame?.finished == true {
+                row(room.isAdmin ? "Next game" : "Back to everyone", "person.2", destructive: false) {
+                    closeThen { session.returnToLobbyAfterGame() }
+                }
+                divider
+            }
             if room.isAdmin, let gameID = room.gameID, let game = room.invitation?.game {
                 let playing = room.invitation?.inProgress == true
                 let action = playing ? "End game for everyone" : "Cancel invitation"
@@ -330,12 +360,55 @@ struct TableMenuSheet: View {
     @ViewBuilder private func subview(_ destination: Panel) -> some View {
         let view = session.tableSnapshot
         switch destination {
-        case .settings: MyDeckView(session: session)
+        case .settings: MyDeckView(session: session, isSolo: live == nil)
         case .scores: TableScoresSheet(session: session)
         case .trick:
-            if let pitch = view?.pitchState(), let trick = pitch.lastTrick {
-                PitchTrickReview(trick: trick, prefs: session.personalPrefs,
-                                 equalJokers: pitch.rules.firstJokerHigh, name: session.tableName)
+            if let pitch = view?.pitchState(), !pitch.completedTricks.isEmpty {
+                PitchTrickBookView(
+                    handNumber: pitch.handNumber,
+                    tricks: pitch.completedTricks,
+                    initialTrickNumber: pitch.lastTrick?.number,
+                    seatID: view?.seat ?? "",
+                    prefs: session.personalPrefs,
+                    equalJokers: pitch.rules.firstJokerHigh,
+                    ledger: pitch.lastLedger,
+                    name: session.tableName
+                )
+            } else if let bridge = view?.bridgeState(), let trick = bridge.lastTrick {
+                RoomSheet(title: "Trick \(trick.number)") {
+                    VStack(alignment: .leading, spacing: 14) {
+                        Text("\(session.tableName(trick.winner)) took trick \(trick.number)")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(Room.muted)
+                        ForEach(Array(trick.plays.enumerated()), id: \.offset) { _, play in
+                            HStack(spacing: 12) {
+                                PitchPaper(card: play.card, prefs: session.personalPrefs, equalJokers: true, width: 46, onTable: true)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(session.tableName(play.seat))
+                                        .font(.body.weight(.semibold))
+                                        .foregroundStyle(Room.ink)
+                                    Text(play.compass.capitalized)
+                                        .font(.caption)
+                                        .foregroundStyle(Room.muted)
+                                }
+                                Spacer()
+                                if play.seat == trick.winner {
+                                    Text("Won")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(Room.accent)
+                                }
+                            }
+                            .padding(.vertical, 4)
+                        }
+                    }
+                }
+            } else {
+                RoomSheet(title: "Previous trick") {
+                    Text("No completed trick to review yet.")
+                        .foregroundStyle(Room.muted)
+                        .padding(.top, 16)
+                }
+                .onAppear { panel = nil }
             }
         case .auction:
             if let bridge = view?.bridgeState() {
@@ -343,20 +416,69 @@ struct TableMenuSheet: View {
                     BridgeCompassAuctionPadView(history: bridge.auction.history, compassSeats: bridge.compassSeats,
                         seatID: view?.seat ?? "", compact: true)
                 }
+            } else {
+                RoomSheet(title: "Auction record") {
+                    Text("No auction record available.")
+                        .foregroundStyle(Room.muted)
+                        .padding(.top, 16)
+                }
+                .onAppear { panel = nil }
             }
         case .lookup:
             if let tiles = view?.tilesState() {
                 TileWordLookup(state: tiles, name: session.tableName, onAction: session.submitTableAction)
+            } else {
+                RoomSheet(title: "Check a word") {
+                    Text("Word lookup isn’t available right now.")
+                        .foregroundStyle(Room.muted)
+                        .padding(.top, 16)
+                }
+                .onAppear { panel = nil }
             }
         case .house:
-            if let live, live.isAdmin { HouseSheet(session: session, room: live) }
+            if let live, live.isAdmin {
+                HouseSheet(session: session, room: live)
+            } else {
+                RoomSheet(title: "The House") {
+                    Text("Only the host can manage house settings.")
+                        .foregroundStyle(Room.muted)
+                        .padding(.top, 16)
+                }
+                .onAppear { panel = nil }
+            }
         case .call:
-            if let live { callSettings(live) }
+            if let live {
+                callSettings(live)
+            } else {
+                RoomSheet(title: "Call controls") {
+                    Text("You’re not in a live call.")
+                        .foregroundStyle(Room.muted)
+                        .padding(.top, 16)
+                }
+                .onAppear { panel = nil }
+            }
         case .guide:
-            if let view { QuickRulesContentView(rules: HouseRules(active: view)) }
+            if let view {
+                QuickRulesContentView(rules: HouseRules(active: view))
+            } else {
+                RoomSheet(title: "How to play") {
+                    Text("Open a game to see its rules.")
+                        .foregroundStyle(Room.muted)
+                        .padding(.top, 16)
+                }
+                .onAppear { panel = nil }
+            }
         case .rules:
             if let view {
                 HouseRulesSheetView(HouseRules(active: view), use: .inPlay, trump: view.pitchState()?.trump)
+                    .environment(\.personalPrefs, session.personalPrefs)
+            } else {
+                RoomSheet(title: "House Rules") {
+                    Text("Open a game to inspect its rules.")
+                        .foregroundStyle(Room.muted)
+                        .padding(.top, 16)
+                }
+                .onAppear { panel = nil }
             }
         }
     }

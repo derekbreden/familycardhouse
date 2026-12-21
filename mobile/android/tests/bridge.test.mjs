@@ -309,7 +309,18 @@ test("bundled web/index.html matches the 4-path cold launch and Google Play revi
   assert.ok(html.includes("Join a table"));
   assert.ok(html.includes("Cancel anytime in Google Play Subscriptions"));
   assert.ok(html.includes("Subscribe · $20 / month"));
+  assert.ok(html.includes("Guests still play free"));
   assert.ok(html.includes(CLOUD_HOUSE_PRODUCT_ID));
+
+  // Fixed legal URLs matching familycardhouse.com & iOS CloudSubscriptionManager
+  assert.ok(html.includes('href="https://familycardhouse.com/terms.html"'));
+  assert.ok(html.includes('href="https://familycardhouse.com/-/privacy"'));
+  assert.equal(html.includes('href="https://familycardhouse.com/terms"'), false);
+  assert.equal(html.includes('href="https://familycardhouse.com/privacy"'), false);
+
+  // Offline Solo picker marks solo mode for shelf.mjs without disabling solo/table.css
+  assert.ok(html.includes('id="solo-style"'));
+  assert.match(html, /<link rel="stylesheet" href="solo\/table\.css">/);
 
   // No external demo button dependency for Play Store review
   assert.equal(html.includes("Try Live Demo Table"), false);
@@ -449,4 +460,141 @@ test("managed invitations and private returns keep houses on the same server sep
   assert.equal(first.housePath, "/v1/managed/" + prefix);
   assert.ok(!JSON.stringify(first).includes(ticket));
   assert.throws(() => parseInviteLink(host + "short/#seat=" + ticket), InviteLinkError);
+});
+
+test("native.js hardware Back returns to Solo picker when #menu is disabled after a failed load", async () => {
+  const savedGlobals = {
+    window: globalThis.window,
+    document: globalThis.document,
+    location: globalThis.location,
+    localStorage: globalThis.localStorage,
+    sessionStorage: globalThis.sessionStorage,
+  };
+
+  async function runNativeCase({ menuDisabled, hasMenu, hash, tableBackHandled = false }) {
+    let backHandler = null;
+    const replaced = [];
+    let navBackClicks = 0;
+    let minimized = 0;
+    const navBack = { click() { navBackClicks += 1; } };
+    const menuEl = hasMenu ? { disabled: menuDisabled } : null;
+    const mem = new Map();
+    const sess = new Map();
+
+    const loc = {
+      href: "https://app.familycardhouse.local/" + (hasMenu ? "solo/index.html" : "index.html") + hash,
+      hash,
+      assign(url) { this.href = url; },
+      replace(url) { replaced.push(url); this.href = url; },
+    };
+    const doc = {
+      documentElement: { setAttribute() {} },
+      getElementById(id) {
+        if (id === "menu") return menuEl;
+        if (id === "nav-back") return navBack;
+        return null;
+      },
+    };
+    const win = {
+      Capacitor: {
+        Plugins: {
+          App: {
+            addListener(name, fn) {
+              if (name === "backButton") backHandler = fn;
+              return Promise.resolve({ remove: async () => {} });
+            },
+            minimizeApp() { minimized += 1; },
+            getLaunchUrl: async () => ({}),
+          },
+        },
+      },
+      matchMedia: () => ({ matches: false }),
+      location: loc,
+      document: doc,
+      dispatchEvent: () => true,
+      fchTableBack: () => tableBackHandled,
+    };
+
+    globalThis.window = win;
+    globalThis.document = doc;
+    globalThis.location = loc;
+    globalThis.localStorage = {
+      getItem: (k) => (mem.has(k) ? mem.get(k) : null),
+      setItem: (k, v) => { mem.set(k, String(v)); },
+      removeItem: (k) => { mem.delete(k); },
+    };
+    globalThis.sessionStorage = {
+      getItem: (k) => (sess.has(k) ? sess.get(k) : null),
+      setItem: (k, v) => { sess.set(k, String(v)); },
+    };
+
+    const suffix = `${hasMenu}-${menuDisabled}-${hash}-${tableBackHandled}-${Math.random()}`;
+    await import(new URL(`../web/native.js?case=${suffix}`, import.meta.url).href);
+    await win.fchNativeReady;
+    assert.ok(backHandler, "expected backButton listener to register");
+    backHandler();
+    return { replaced, navBackClicks, minimized };
+  }
+
+  try {
+    const failedWasm = await runNativeCase({ hasMenu: true, menuDisabled: true, hash: "" });
+    assert.deepEqual(failedWasm.replaced, ["../index.html#solo"]);
+    assert.equal(failedWasm.minimized, 0);
+
+    const activeSolo = await runNativeCase({ hasMenu: true, menuDisabled: false, hash: "" });
+    assert.deepEqual(activeSolo.replaced, []);
+    assert.equal(activeSolo.minimized, 0);
+
+    const subView = await runNativeCase({ hasMenu: false, menuDisabled: false, hash: "#solo" });
+    assert.equal(subView.navBackClicks, 1);
+    assert.equal(subView.minimized, 0);
+
+    const homeView = await runNativeCase({ hasMenu: false, menuDisabled: false, hash: "" });
+    assert.equal(homeView.navBackClicks, 0);
+    assert.equal(homeView.minimized, 1);
+  } finally {
+    for (const [k, v] of Object.entries(savedGlobals)) {
+      if (v === undefined) delete globalThis[k];
+      else globalThis[k] = v;
+    }
+  }
+});
+
+test("Android shell config, manifest, styling, and MainActivity enforce security and UX guards", () => {
+  const mainActivity = readFileSync(
+    new URL("../android/app/src/main/java/com/familycardhouse/android/MainActivity.java", import.meta.url),
+    "utf8",
+  );
+  assert.ok(mainActivity.includes("new BridgeWebChromeClient(bridge)"));
+  assert.equal(mainActivity.includes("new WebChromeClient()"), false);
+  assert.ok(mainActivity.includes("extends BridgeWebViewClient"));
+  assert.equal(mainActivity.includes("public void onStart()"), false);
+  assert.ok(mainActivity.includes("origin.getHost()"));
+  assert.ok(mainActivity.includes("fch-relay.derekbreden.workers.dev"));
+  assert.ok(mainActivity.includes("liveCallActive"));
+  assert.ok(mainActivity.includes("Leave the call?"));
+
+  const manifest = readFileSync(
+    new URL("../android/app/src/main/AndroidManifest.xml", import.meta.url),
+    "utf8",
+  );
+  assert.ok(manifest.includes('android:pathPrefix="/v1/managed/"'));
+
+  const capConfig = readFileSync(new URL("../capacitor.config.ts", import.meta.url), "utf8");
+  assert.ok(capConfig.includes('"fch-relay.derekbreden.workers.dev"'));
+  assert.ok(capConfig.includes('"FamilyCardHouseAndroid/0.3.6"'));
+
+  const netSec = readFileSync(
+    new URL("../android/app/src/main/res/xml/network_security_config.xml", import.meta.url),
+    "utf8",
+  );
+  assert.ok(netSec.includes('cleartextTrafficPermitted="false"'));
+  assert.ok(netSec.includes("familycardhouse.com"));
+
+  const css = readFileSync(new URL("../web/companion.css", import.meta.url), "utf8");
+  assert.ok(css.includes(':root[data-theme="dark"] .view-join'));
+  assert.ok(css.includes(':root:not([data-theme="light"]) .view-join'));
+
+  const invitesJs = readFileSync(new URL("../web/invites.js", import.meta.url), "utf8");
+  assert.ok(invitesJs.includes("dispatchEvent(new Event('hashchange'))"));
 });

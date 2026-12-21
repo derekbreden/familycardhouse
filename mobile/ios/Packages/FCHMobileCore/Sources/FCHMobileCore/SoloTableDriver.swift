@@ -109,6 +109,24 @@ public enum SoloGameBot {
         seatView: SeatViewSnapshot,
         humanSeatID: String? = nil
     ) -> JSONValue? {
+        chooseAction(
+            for: seatID,
+            kind: kind,
+            seatView: seatView,
+            humanSeatID: humanSeatID,
+            nertsFlipTracker: legacyStaticNertsFlipTracker
+        )
+    }
+
+    /// Session-scoped overload accepting a per-session `NertsIdleFlipTracker` so concurrent or
+    /// restarted `SoloTableSession` instances never share or leak Nerts idle-flip state.
+    internal static func chooseAction(
+        for seatID: String,
+        kind: GameKind,
+        seatView: SeatViewSnapshot,
+        humanSeatID: String? = nil,
+        nertsFlipTracker: NertsIdleFlipTracker
+    ) -> JSONValue? {
         guard !seatView.finished else { return nil }
         switch kind {
         case .pitch:
@@ -116,7 +134,7 @@ public enum SoloGameBot {
         case .rollingGreen:
             return chooseRollingGreenAction(seatID: seatID, view: seatView)
         case .nerts:
-            return chooseNertsAction(seatID: seatID, view: seatView)
+            return chooseNertsAction(seatID: seatID, view: seatView, tracker: nertsFlipTracker)
         case .cribbage:
             return chooseCribbageAction(seatID: seatID, view: seatView)
         case .bridge:
@@ -144,26 +162,77 @@ public enum SoloGameBot {
             return nil
 
         case "auction":
-            let mode = state.rules.pointsMode
-            let (_, bestScore) = evaluateBestPitchSuit(hand: state.yourHand, mode: mode)
-            // In 5-handed 13-point Pitch the bidder picks up 9 stock cards + a called partner,
-            // so a hand scoring ~8+ warrants bidding 6–9.
+            let mode = state.rules.pointsMode.lowercased()
+            let (_, bestScore) = evaluateBestPitchSuit(
+                hand: state.yourHand,
+                mode: mode,
+                awardGamePoint: state.rules.awardGamePoint,
+                firstJokerHigh: state.rules.firstJokerHigh
+            )
             let targetBid: Int
             if mode == "three" {
-                targetBid = bestScore >= 7.5 ? 3 : (bestScore >= 5.0 ? 2 : 0)
-            } else {
-                if bestScore >= 13.5 {
-                    targetBid = 9
-                } else if bestScore >= 11.0 {
-                    targetBid = 8
-                } else if bestScore >= 9.0 {
-                    targetBid = 7
-                } else if bestScore >= 7.0 {
-                    targetBid = 6
-                } else if bestScore >= 5.5 && state.auction.highBid == nil {
-                    targetBid = max(5, legal.minBid ?? 5)
+                let maxModeBid = state.rules.awardGamePoint ? 4 : 3
+                if bestScore >= 7.8 {
+                    targetBid = min(4, maxModeBid)
+                } else if bestScore >= 6.2 {
+                    targetBid = 3
+                } else if bestScore >= 4.3 {
+                    targetBid = 2
                 } else {
                     targetBid = 0
+                }
+            } else {
+                // Adjust expectations when there is no kitty pickup (6-player 9-each) or a smaller kitty / 2v2v2 table.
+                let isSixHanded = state.seats.count == 6
+                let isThreePairs = isSixHanded && state.rules.sixPlayerTeams == "2v2v2"
+                let kittyPenalty: Double
+                if state.stockCount == 0 {
+                    kittyPenalty = isThreePairs ? 2.4 : 1.8
+                } else if state.stockCount < 9 {
+                    kittyPenalty = isThreePairs ? 1.2 : 0.6
+                } else {
+                    kittyPenalty = 0.0
+                }
+                let effectiveScore = bestScore - kittyPenalty
+                let openingMin = legal.minBid ?? state.rules.minBid
+
+                if mode == "ten" {
+                    // Scale thresholds for 10 available points and honor legal.minBid (e.g. 4 in 6p 2v2v2).
+                    if effectiveScore >= 13.5 {
+                        targetBid = 7
+                    } else if effectiveScore >= 10.8 {
+                        targetBid = 6
+                    } else if effectiveScore >= 7.5 {
+                        targetBid = 5
+                    } else if effectiveScore >= 5.5 && state.auction.highBid == nil {
+                        if openingMin <= 4 || effectiveScore >= 6.5 {
+                            targetBid = openingMin
+                        } else {
+                            targetBid = 0
+                        }
+                    } else {
+                        targetBid = 0
+                    }
+                } else {
+                    // In 5-handed 13-point Pitch the bidder picks up 9 stock cards + a called partner,
+                    // so a hand scoring ~8+ warrants bidding 6–9.
+                    if effectiveScore >= 13.5 {
+                        targetBid = 9
+                    } else if effectiveScore >= 11.0 {
+                        targetBid = 8
+                    } else if effectiveScore >= 9.0 {
+                        targetBid = 7
+                    } else if effectiveScore >= 7.0 {
+                        targetBid = 6
+                    } else if effectiveScore >= 5.5 && state.auction.highBid == nil {
+                        if openingMin <= 5 || effectiveScore >= Double(openingMin) {
+                            targetBid = openingMin
+                        } else {
+                            targetBid = 0
+                        }
+                    } else {
+                        targetBid = 0
+                    }
                 }
             }
 
@@ -171,8 +240,8 @@ public enum SoloGameBot {
                 if !legal.canPass {
                     return ["action": "bid", "amount": .from(minB)]
                 }
-                if targetBid >= minB && targetBid <= maxB {
-                    return ["action": "bid", "amount": .from(targetBid)]
+                if targetBid >= minB {
+                    return ["action": "bid", "amount": .from(min(targetBid, maxB))]
                 }
             }
             if legal.canPass {
@@ -185,8 +254,13 @@ public enum SoloGameBot {
 
         case "choose_trump_and_partner":
             guard legal.canChooseTrump else { return nil }
-            let mode = state.rules.pointsMode
-            let (bestSuit, _) = evaluateBestPitchSuit(hand: state.yourHand, mode: mode)
+            let mode = state.rules.pointsMode.lowercased()
+            let (bestSuit, _) = evaluateBestPitchSuit(
+                hand: state.yourHand,
+                mode: mode,
+                awardGamePoint: state.rules.awardGamePoint,
+                firstJokerHigh: state.rules.firstJokerHigh
+            )
             if legal.callPartnerRequired {
                 let partnerRank = chooseBestPitchPartnerCall(
                     hand: state.yourHand,
@@ -232,6 +306,7 @@ public enum SoloGameBot {
                 }
                 return ["action": "kitty_pass"]
             }
+            if legal.canKittyDone { return ["action": "kitty_done"] }
             return nil
 
         case "exchange":
@@ -384,14 +459,59 @@ public enum SoloGameBot {
         return (card.rank?.numericRank ?? 0)
     }
 
-    private static func evaluateBestPitchSuit(hand: [WireCard], mode: String) -> (WireSuit, Double) {
+    private static func evaluateBestPitchSuit(
+        hand: [WireCard],
+        mode: String,
+        awardGamePoint: Bool = true,
+        firstJokerHigh: Bool = true
+    ) -> (WireSuit, Double) {
+        let normalizedMode = mode.lowercased()
         var bestSuit: WireSuit = .hearts
         var bestScore: Double = -1.0
+
+        if normalizedMode == "three" {
+            for suit in WireSuit.allCases {
+                var score = 0.0
+                var trumpCount = 0
+                for card in hand {
+                    guard case let .standard(cardSuit, rank) = card.face else { continue }
+                    if cardSuit == suit {
+                        trumpCount += 1
+                        switch rank {
+                        case .ace: score += 2.2 // High + trick winner + 4 Game pips
+                        case .king: score += 1.6 // High contender + 3 Game pips
+                        case .queen: score += 1.1 // Winner + 2 Game pips
+                        case .jack: score += 1.4 // Jack point + 1 Game pip
+                        case .ten: score += awardGamePoint ? 1.1 : 0.7 // 10 Game pips
+                        case .two: score += 1.2 // Low point
+                        case .nine, .eight, .seven: score += 0.55
+                        case .six, .five, .four, .three: score += 0.50 // 3 is worth 0 in 4-point Pitch
+                        }
+                    } else {
+                        switch rank {
+                        case .ace: score += awardGamePoint ? 0.60 : 0.35
+                        case .king: score += awardGamePoint ? 0.25 : 0.15
+                        case .ten: score += awardGamePoint ? 0.15 : 0.0
+                        default: break
+                        }
+                    }
+                }
+                if trumpCount >= 3 {
+                    score += 0.6 + Double(trumpCount - 3) * 1.0
+                }
+                if score > bestScore {
+                    bestScore = score
+                    bestSuit = suit
+                }
+            }
+            return (bestSuit, bestScore)
+        }
+
         for suit in WireSuit.allCases {
             var score = 0.0
             var trumpCount = 0
             for card in hand {
-                if let str = pitchTrumpStrength(card, trump: suit, mode: mode) {
+                if let str = pitchTrumpStrength(card, trump: suit, mode: normalizedMode, firstJokerHigh: firstJokerHigh) {
                     trumpCount += 1
                     switch str {
                     case 17: score += 2.6 // Ace
@@ -400,7 +520,7 @@ public enum SoloGameBot {
                     case 14: score += 1.7 // Jack (+1)
                     case 13: score += 1.5 // Off-Jack (+1)
                     case 12: score += 2.0 // High Joker (+1)
-                    case 11: score += 1.7 // Low Joker (+1)
+                    case 11: score += 1.7 // Low/Equal Joker (+1)
                     case 10: score += 1.2 // 10 (+1 + game)
                     case 3:  score += 1.3 // 3 (+3)
                     case 2:  score += 1.1 // Off-3 (+3)
@@ -541,13 +661,24 @@ public enum SoloGameBot {
         }
 
         if partnerIsWinning {
-            // Feed a 10 or point card if we are last or partner holds boss trump, otherwise duck cheaply.
-            if state.currentTrick.count == state.seats.count - 1 {
-                if let ten = legalCards.first(where: { $0.rank == .ten }) {
-                    return ten
+            // Account for seats that are out of trump / skipped (handCounts == 0), not just seats.count - 1.
+            let alreadyPlayed = Set(state.currentTrick.map(\.seat))
+            let isPlayingLast = !state.seats.contains { seat in
+                seat != seatID && !alreadyPlayed.contains(seat) && (state.handCounts[seat] ?? 0) > 0
+            }
+            let partnerHoldsBossAce = winningPlay.card.suit == trump && winningPlay.card.rank == .ace
+            if isPlayingLast || partnerHoldsBossAce {
+                let feedable = legalCards.compactMap { card -> (WireCard, Int)? in
+                    guard let priority = pitchFeedPriority(card, trump: trump, mode: mode, lowToCaptor: lowToCaptor) else {
+                        return nil
+                    }
+                    return (card, priority)
                 }
-                if let three = legalCards.first(where: { pitchIsNamedPointCard($0, trump: trump, mode: mode) }) {
-                    return three
+                if let bestFeed = feedable.max(by: { lhs, rhs in
+                    if lhs.1 != rhs.1 { return lhs.1 < rhs.1 }
+                    return pitchCardKeepScore(lhs.0, trump: trump, mode: mode) > pitchCardKeepScore(rhs.0, trump: trump, mode: mode)
+                }) {
+                    return bestFeed.0
                 }
             }
             if let lowNonPoint = orderedLow.first(where: { !pitchIsNamedPointCard($0, trump: trump, mode: mode) }) {
@@ -576,6 +707,36 @@ public enum SoloGameBot {
         return orderedLow.first!
     }
 
+    private static func pitchFeedPriority(
+        _ card: WireCard,
+        trump: WireSuit,
+        mode: String,
+        lowToCaptor: Bool
+    ) -> Int? {
+        // Never feed the boss Ace of trump onto partner's already-winning trick.
+        if card.suit == trump && card.rank == .ace {
+            return nil
+        }
+        let normalizedMode = mode.lowercased()
+        if normalizedMode == "three" {
+            if card.rank == .ten { return 30 }
+            if card.suit == trump && card.rank == .jack { return 25 }
+            if lowToCaptor && card.suit == trump && card.rank == .two { return 20 }
+            return nil
+        }
+        let pts = CardHandOrdering.pitchPointValue(card, trump: trump, pointsMode: normalizedMode)
+        if pts >= 3 { return 40 }
+        if card.suit == trump && card.rank == .ten { return 30 }
+        guard pts > 0 else { return nil }
+        if card.suit == trump && card.rank == .two {
+            return lowToCaptor ? 28 : 10
+        }
+        if card.suit == trump.sameColorPartner && card.rank == .jack { return 22 }
+        if card.suit == trump && card.rank == .jack { return 18 }
+        if card.joker != nil { return 15 }
+        return 12
+    }
+
     // MARK: 2. Rolling Green Shuffle AI
 
     private static func chooseRollingGreenAction(seatID: String, view: SeatViewSnapshot) -> JSONValue? {
@@ -585,7 +746,7 @@ public enum SoloGameBot {
         switch view.phase {
         case "wash":
             if state.washEnergy < state.washEnergyTarget && legal.pushWash {
-                let angle = Double((view.version * 53 + UInt64(abs(seatID.hashValue))) % 360) * .pi / 180.0
+                let angle = Double((view.version * 53 + UInt64(seatID.hashValue.magnitude)) % 360) * .pi / 180.0
                 let x = cos(angle) * 0.35
                 let y = sin(angle) * 0.35
                 let dx = -sin(angle) * 0.28
@@ -654,18 +815,29 @@ public enum SoloGameBot {
                 byRank[rank, default: []].append(card.id)
             }
         }
-        if let set = byRank.values.first(where: { $0.count >= 3 }) {
-            return Array(set.prefix(3))
+        for rank in WireRank.allCases {
+            if let set = byRank[rank], set.count >= 3 {
+                return Array(set.prefix(3))
+            }
         }
-        // Check 3-card same-suit runs.
+        // Check 3-card same-suit runs (supporting both Ace-low A-2-3 and Ace-high Q-K-A).
         var bySuit: [WireSuit: [(Int, UInt32)]] = [:]
         for card in hand {
             if let suit = card.suit, let rank = card.rank {
-                bySuit[suit, default: []].append((rank.numericRank, card.id))
+                if rank == .ace {
+                    bySuit[suit, default: []].append((1, card.id))
+                    bySuit[suit, default: []].append((14, card.id))
+                } else {
+                    bySuit[suit, default: []].append((rank.numericRank, card.id))
+                }
             }
         }
-        for cards in bySuit.values where cards.count >= 3 {
-            let sorted = cards.sorted { $0.0 < $1.0 }
+        for suit in WireSuit.allCases {
+            guard let cards = bySuit[suit], cards.count >= 3 else { continue }
+            let sorted = cards.sorted { lhs, rhs in
+                if lhs.0 != rhs.0 { return lhs.0 < rhs.0 }
+                return lhs.1 < rhs.1
+            }
             var run: [(Int, UInt32)] = []
             for item in sorted {
                 if let last = run.last {
@@ -688,7 +860,7 @@ public enum SoloGameBot {
 
     // MARK: 3. Nerts AI
 
-    private final class NertsIdleFlipTracker: @unchecked Sendable {
+    internal final class NertsIdleFlipTracker: @unchecked Sendable {
         private struct Entry {
             var flips: Int
             var round: Int
@@ -697,6 +869,8 @@ public enum SoloGameBot {
 
         private let lock = NSLock()
         private var entries: [String: Entry] = [:]
+
+        internal init() {}
 
         func currentFlips(for seatID: String, round: Int, foundationSeq: UInt64) -> Int {
             lock.withLock {
@@ -737,58 +911,72 @@ public enum SoloGameBot {
         }
     }
 
-    private static let nertsFlipTracker = NertsIdleFlipTracker()
+    // Legacy fallback used only by direct stateless `SoloGameBot.chooseAction` callers;
+    // `SoloTableSession` owns an isolated per-session `NertsIdleFlipTracker` instance.
+    private static let legacyStaticNertsFlipTracker = NertsIdleFlipTracker()
 
     internal static func resetNertsBotState() {
-        nertsFlipTracker.resetAll()
+        legacyStaticNertsFlipTracker.resetAll()
     }
 
-    private static func chooseNertsAction(seatID: String, view: SeatViewSnapshot) -> JSONValue? {
+    private static func chooseNertsAction(
+        seatID: String,
+        view: SeatViewSnapshot,
+        tracker: NertsIdleFlipTracker
+    ) -> JSONValue? {
         guard let state = view.nertsState() else { return nil }
         let legal = state.legal
 
         if view.phase == "round_summary" {
-            nertsFlipTracker.reset(for: seatID)
+            tracker.reset(for: seatID)
             return legal.canNextRound ? ["action": "next_round"] : nil
         }
 
         // 1. Immediately call Nerts whenever our pile hits 0!
         if legal.canCallNerts {
-            nertsFlipTracker.reset(for: seatID)
+            tracker.reset(for: seatID)
             return ["action": "call_nerts"]
         }
 
         // 2. Always play to a shared foundation first — prioritize Nerts pile, then Aces, then work, then waste.
         if !legal.foundationPlays.isEmpty {
-            nertsFlipTracker.reset(for: seatID)
+            tracker.reset(for: seatID)
             let prioritized = legal.foundationPlays.sorted { a, b in
                 nertsFoundationPriority(a) < nertsFoundationPriority(b)
             }
             return prioritized[0].actionJSON()
         }
 
-        // 3. If another player (such as the human!) already voted stuck and we have no foundation play, agree!
+        let myBoard = state.board(for: seatID)
+        let alreadyVotedStuck = myBoard?.stuckVoted == true
+
+        // 3. If another player (such as the human!) already voted stuck and we have no foundation play, agree
+        //    and hold our stuck vote without undoing it via work moves or stock flips.
         let someoneElseVotedStuck = state.players.contains { $0.seatID != seatID && $0.stuckVoted }
-        if someoneElseVotedStuck && legal.canVoteStuck {
-            nertsFlipTracker.reset(for: seatID)
-            return ["action": "vote_stuck"]
+        if someoneElseVotedStuck {
+            if legal.canVoteStuck {
+                tracker.reset(for: seatID)
+                return ["action": "vote_stuck"]
+            }
+            if alreadyVotedStuck {
+                return nil
+            }
         }
 
         // 4. Move cards from Nerts pile to work piles to uncover the next Nerts card!
         if let nertsToWork = legal.workMoves.first(where: { $0.source == .nerts }) {
-            nertsFlipTracker.reset(for: seatID)
+            tracker.reset(for: seatID)
             return nertsToWork.actionJSON()
         }
 
         // 5. Move waste top to a work column if helpful.
         if let wasteToWork = legal.workMoves.first(where: { $0.source == .waste }) {
-            nertsFlipTracker.reset(for: seatID)
+            tracker.reset(for: seatID)
             return wasteToWork.actionJSON()
         }
 
         // 6. Move a full work column onto another non-empty work column to free an empty slot for Nerts
         //    BEFORE flipping stock, so work-freeing moves actually execute.
-        let myBoard = state.board(for: seatID)
         if let myBoard, myBoard.nertsCount > 0 {
             if let freeingMove = legal.workMoves.first(where: { move in
                 guard case let .work(col, count) = move.source,
@@ -797,27 +985,33 @@ public enum SoloGameBot {
                 else { return false }
                 return count == myBoard.workPiles[col].count && !myBoard.workPiles[move.destCol].isEmpty
             }) {
-                nertsFlipTracker.reset(for: seatID)
+                tracker.reset(for: seatID)
                 return freeingMove.actionJSON()
             }
         }
 
-        // 7. Vote stuck if we cannot flip stock OR we have already cycled through our stock/waste
+        // 7. If we already voted stuck and no productive foundation/work move opened up, stay stuck!
+        //    Falling through to flip_stock would clear `stuck_voted` in the Rust engine.
+        if alreadyVotedStuck {
+            return nil
+        }
+
+        // 8. Vote stuck if we cannot flip stock OR we have already cycled through our stock/waste
         //    with zero board or foundation progress (breaks infinite flip_stock loops).
         let foundationSeq = state.lastFoundationPlay?.seq ?? 0
-        let idleFlips = nertsFlipTracker.currentFlips(for: seatID, round: state.round, foundationSeq: foundationSeq)
+        let idleFlips = tracker.currentFlips(for: seatID, round: state.round, foundationSeq: foundationSeq)
         let deckCards = (myBoard?.stockCount ?? 0) + (myBoard?.wasteCount ?? 0)
         let flipCount = max(1, state.rules.flipCount)
         let cycleThreshold = max(4, Int(ceil(Double(deckCards) / Double(flipCount))) + 1)
 
         if legal.canVoteStuck && (!legal.canFlipStock || idleFlips >= cycleThreshold) {
-            nertsFlipTracker.reset(for: seatID)
+            tracker.reset(for: seatID)
             return ["action": "vote_stuck"]
         }
 
-        // 8. Flip stock to bring new cards into waste.
+        // 9. Flip stock to bring new cards into waste.
         if legal.canFlipStock {
-            nertsFlipTracker.recordFlip(for: seatID, round: state.round, foundationSeq: foundationSeq)
+            tracker.recordFlip(for: seatID, round: state.round, foundationSeq: foundationSeq)
             return ["action": "flip_stock"]
         }
 
@@ -846,16 +1040,27 @@ public enum SoloGameBot {
         switch view.phase {
         case "cut_for_dealer":
             guard legal.canCutForDealer else { return nil }
-            let idx = Int((view.version * 11 + UInt64(abs(seatID.hashValue)) + 7) % 40) + 4
+            let idx = Int((view.version * 11 + UInt64(seatID.hashValue.magnitude) + 7) % 40) + 4
             return ["action": "cut_for_dealer", "index": .from(idx)]
 
         case "discard_to_crib":
             guard legal.canDiscard, legal.requiredDiscards > 0 else { return nil }
-            let isDealer = (state.dealer == seatID)
+            let isFriendlyCrib: Bool
+            if let dealer = state.dealer {
+                if dealer == seatID {
+                    isFriendlyCrib = true
+                } else if let myTrack = state.tracks.first(where: { $0.members.contains(seatID) }) {
+                    isFriendlyCrib = myTrack.members.contains(dealer)
+                } else {
+                    isFriendlyCrib = false
+                }
+            } else {
+                isFriendlyCrib = false
+            }
             let discardIDs = chooseBestCribbageDiscards(
                 hand: state.myHand,
                 requiredDiscards: legal.requiredDiscards,
-                isDealer: isDealer
+                isDealer: isFriendlyCrib
             )
             return [
                 "action": "discard_to_crib",
@@ -868,8 +1073,8 @@ public enum SoloGameBot {
             return ["action": "cut_starter", "index": .from(idx)]
 
         case "pegging":
-            if legal.canGo || legal.playableCardIDs.isEmpty {
-                return ["action": "go"]
+            if legal.playableCardIDs.isEmpty {
+                return legal.canGo ? ["action": "go"] : nil
             }
             let playableSet = Set(legal.playableCardIDs)
             let playableCards = state.myHand.filter { playableSet.contains($0.id) }
@@ -896,19 +1101,19 @@ public enum SoloGameBot {
                 }
                 return ["action": "claim_count", "points": 0]
             }
-            if legal.canAcceptCount {
-                if legal.canMuggins,
-                   let show = state.currentShow,
-                   let cards = show.cards,
-                   let claimed = show.claimedPoints,
-                   let starter = state.starter,
-                   cards.count == 4
-                {
-                    let exact = scoreCribbageHand(hand: cards, starter: starter, isCrib: show.isCrib)
-                    if claimed < exact {
-                        return ["action": "muggins"]
-                    }
+            if legal.canMuggins,
+               let show = state.currentShow,
+               let cards = show.cards,
+               let claimed = show.claimedPoints,
+               let starter = state.starter,
+               cards.count == 4
+            {
+                let exact = scoreCribbageHand(hand: cards, starter: starter, isCrib: show.isCrib)
+                if claimed != exact {
+                    return ["action": "muggins"]
                 }
+            }
+            if legal.canAcceptCount {
                 return ["action": "accept_count"]
             }
             return nil
@@ -1157,11 +1362,13 @@ public enum SoloGameBot {
             return chooseBridgeAuctionAction(seatID: seatID, state: state, legal: legal)
 
         case "play":
-            if legal.canAcceptClaim, let claim = state.pendingClaim {
-                // Accept reasonable claims or reject overly optimistic ones.
-                return claim.tricksClaimed <= claim.remainingTricks
-                    ? ["action": "accept_claim"]
-                    : ["action": "reject_claim"]
+            if (legal.canAcceptClaim || legal.canRejectClaim), let claim = state.pendingClaim {
+                if shouldAcceptBridgeClaim(seatID: seatID, state: state, claim: claim) {
+                    if legal.canAcceptClaim { return ["action": "accept_claim"] }
+                } else if legal.canRejectClaim {
+                    return ["action": "reject_claim"]
+                }
+                return legal.canAcceptClaim ? ["action": "accept_claim"] : nil
             }
             guard !legal.playableCardIDs.isEmpty else { return nil }
             let pool = state.yourHand + (state.dummyHand ?? [])
@@ -1233,11 +1440,30 @@ public enum SoloGameBot {
         {
             let partnerBid = (myIdx % 2) == (highIdx % 2) && (myIdx != highIdx)
             if partnerBid {
+                let isMajor = (high.strain == .hearts || high.strain == .spades)
+                let isMinor = (high.strain == .clubs || high.strain == .diamonds)
+                let hasShortness = lengthsSorted[0] <= 1
+
                 if high.level == 1 {
-                    if let trumpSuit = high.strain.trumpSuit, suitLengths[trumpSuit, default: 0] >= 3 {
+                    if isMajor, let trumpSuit = high.strain.trumpSuit, suitLengths[trumpSuit, default: 0] >= 3 {
                         if hcp >= 13, let game = legalOption(4, high.strain) { return game }
                         if hcp >= 10, let invite = legalOption(3, high.strain) { return invite }
                         if hcp >= 6, let raise = legalOption(2, high.strain) { return raise }
+                    }
+                    if isMinor, let trumpSuit = high.strain.trumpSuit {
+                        let trumpLen = suitLengths[trumpSuit, default: 0]
+                        if hcp >= 13 && (isBalanced || (!hasShortness && trumpLen < 6)),
+                           let gnt = legalOption(3, .notrump) {
+                            return gnt
+                        }
+                        if ((trumpLen >= 6 && hcp >= 13) || (trumpLen >= 5 && hasShortness && hcp >= 15)),
+                           let minorGame = legalOption(5, high.strain) {
+                            return minorGame
+                        }
+                        if trumpLen >= 4 {
+                            if hcp >= 10, let invite = legalOption(3, high.strain) { return invite }
+                            if hcp >= 6, let raise = legalOption(2, high.strain) { return raise }
+                        }
                     }
                     if hcp >= 13 && isBalanced, let gnt = legalOption(3, .notrump) { return gnt }
                     if hcp >= 6 && hcp <= 10, let rnt = legalOption(1, .notrump) { return rnt }
@@ -1246,11 +1472,25 @@ public enum SoloGameBot {
                         if let b2 = legalOption(2, longestStrain) { return b2 }
                     }
                 } else if high.level == 2 && hcp >= 13 {
-                    if let trumpSuit = high.strain.trumpSuit, suitLengths[trumpSuit, default: 0] >= 3,
+                    if isMajor, let trumpSuit = high.strain.trumpSuit, suitLengths[trumpSuit, default: 0] >= 3,
                        let game = legalOption(4, high.strain) {
                         return game
                     }
-                    if isBalanced, let gnt = legalOption(3, .notrump) { return gnt }
+                    if isMinor, let trumpSuit = high.strain.trumpSuit {
+                        let trumpLen = suitLengths[trumpSuit, default: 0]
+                        let strongDistributionalFit =
+                            (trumpLen >= 6) || (trumpLen >= 5 && hasShortness && hcp >= 15)
+                        if strongDistributionalFit, let minorGame = legalOption(5, high.strain) {
+                            return minorGame
+                        }
+                        if isBalanced || !hasShortness, let gnt = legalOption(3, .notrump) {
+                            return gnt
+                        }
+                        if trumpLen >= 4, let invite = legalOption(3, high.strain) {
+                            return invite
+                        }
+                    }
+                    if isBalanced || !hasShortness, let gnt = legalOption(3, .notrump) { return gnt }
                 }
             } else if myIdx != highIdx {
                 // Modest overcall on a strong 5+ suit if level <= 2.
@@ -1262,6 +1502,129 @@ public enum SoloGameBot {
         }
 
         return legal.canPass ? ["action": "pass"] : nil
+    }
+
+    private static func shouldAcceptBridgeClaim(
+        seatID: String,
+        state: BridgeSeatState,
+        claim: BridgeClaimProposalWire
+    ) -> Bool {
+        guard claim.tricksClaimed >= 0 && claim.tricksClaimed <= claim.remainingTricks else {
+            return false
+        }
+        if claim.tricksClaimed == 0 {
+            return true
+        }
+        let offeredToUs = claim.remainingTricks - claim.tricksClaimed
+        let defensiveTricks = estimateBridgeDefensiveTricks(seatID: seatID, state: state)
+        return defensiveTricks <= offeredToUs
+    }
+
+    private static func estimateBridgeDefensiveTricks(
+        seatID: String,
+        state: BridgeSeatState
+    ) -> Int {
+        let trumpSuit = state.contract?.strain.trumpSuit
+        let dummyCards = state.dummyExposed ? (state.dummyHand ?? []) : nil
+        let dummyTrumpCount = trumpSuit.flatMap { t in dummyCards?.filter { $0.suit == t }.count } ?? 0
+
+        var tricks = 0
+        var consumedTrickCardID: UInt32? = nil
+
+        // 1. In-progress trick: count if our side is already locked into winning it, or we play 4th and can win it now.
+        if let firstPlay = state.currentTrick.first {
+            let ledSuit = firstPlay.card.suit
+            var winningPlay = firstPlay
+            for play in state.currentTrick.dropFirst() {
+                if bridgeBeats(candidate: play.card, over: winningPlay.card, ledSuit: ledSuit, trump: trumpSuit) {
+                    winningPlay = play
+                }
+            }
+            let mySide = bridgeSide(for: seatID, seats: state.seats)
+            let winnerSide = bridgeSide(for: winningPlay.seat, seats: state.seats)
+            if mySide != nil && mySide == winnerSide {
+                let isLockedWinner = (winningPlay.card.suit == trumpSuit && winningPlay.card.rank == .ace)
+                    || (trumpSuit == nil && winningPlay.card.suit == ledSuit && winningPlay.card.rank == .ace)
+                    || state.currentTrick.count == 4
+                    || (winningPlay.card.suit == trumpSuit && state.currentTrick.count >= 3)
+                if isLockedWinner {
+                    tricks += 1
+                }
+            } else if state.currentTrick.count == 3,
+                      !state.currentTrick.contains(where: { $0.seat == seatID })
+            {
+                let followers = state.yourHand.filter { $0.suit == ledSuit }
+                let legalCandidates = followers.isEmpty ? state.yourHand : followers
+                let cheapWinner = legalCandidates
+                    .filter { bridgeBeats(candidate: $0, over: winningPlay.card, ledSuit: ledSuit, trump: trumpSuit) }
+                    .min { ($0.rank?.numericRank ?? 0) < ($1.rank?.numericRank ?? 0) }
+                if let winner = cheapWinner {
+                    tricks += 1
+                    consumedTrickCardID = winner.id
+                }
+            }
+        }
+
+        var bySuit: [WireSuit: [WireRank]] = [:]
+        for card in state.yourHand where card.id != consumedTrickCardID {
+            if let suit = card.suit, let rank = card.rank {
+                bySuit[suit, default: []].append(rank)
+            }
+        }
+
+        // 2. Trump winners and live trump stoppers in our hand.
+        if let trump = trumpSuit, let ranks = bySuit[trump], !ranks.isEmpty {
+            let rankSet = Set(ranks)
+            let topOrder: [WireRank] = [.ace, .king, .queen, .jack, .ten]
+            var contiguousTop = 0
+            for r in topOrder {
+                if rankSet.contains(r) {
+                    contiguousTop += 1
+                } else {
+                    break
+                }
+            }
+            var trumpTricks = contiguousTop
+            if !rankSet.contains(.ace) && rankSet.contains(.king) && ranks.count >= 2 {
+                trumpTricks += 1
+            }
+            if !rankSet.contains(.ace) && !rankSet.contains(.king) && rankSet.contains(.queen) && ranks.count >= 3 {
+                trumpTricks += 1
+            }
+            if !rankSet.contains(.ace) && rankSet.contains(.king) && rankSet.contains(.queen) && rankSet.contains(.jack) && ranks.count >= 4 {
+                trumpTricks = max(trumpTricks, 2)
+            }
+            tricks += trumpTricks
+        }
+
+        // 3. High-card winners and stoppers in non-trump suits (or all 4 suits in No-Trump).
+        for suit in WireSuit.allCases where suit != trumpSuit {
+            guard let ranks = bySuit[suit], !ranks.isEmpty else { continue }
+            let rankSet = Set(ranks)
+            let dummySuitCount = dummyCards?.filter { $0.suit == suit }.count
+            let dummyCanRuffFirstRound = (trumpSuit != nil) && (dummySuitCount == 0) && (dummyTrumpCount > 0)
+
+            if !dummyCanRuffFirstRound {
+                if rankSet.contains(.ace) {
+                    tricks += 1
+                    let dummyCanRuffSecondRound = (trumpSuit != nil) && ((dummySuitCount ?? 2) <= 1) && (dummyTrumpCount > 0)
+                    if rankSet.contains(.king) && !dummyCanRuffSecondRound {
+                        tricks += 1
+                        let dummyCanRuffThirdRound = (trumpSuit != nil) && ((dummySuitCount ?? 3) <= 2) && (dummyTrumpCount > 0)
+                        if rankSet.contains(.queen) && !dummyCanRuffThirdRound {
+                            tricks += 1
+                        }
+                    }
+                } else if rankSet.contains(.king) && ranks.count >= 2 {
+                    let dummyHasAce = dummyCards?.contains { $0.suit == suit && $0.rank == .ace } ?? false
+                    if !dummyHasAce && (trumpSuit == nil || rankSet.contains(.queen)) {
+                        tricks += 1
+                    }
+                }
+            }
+        }
+
+        return min(tricks, state.yourHand.count + (state.currentTrick.isEmpty ? 0 : 1))
     }
 
     private static func bridgeSuitPriority(_ suit: WireSuit) -> Int {
@@ -1475,6 +1838,7 @@ public enum SoloGameBot {
             // Opening move MUST cover center star (7, 7) and have length >= 2.
             for word in curatedTilesWords {
                 guard word.count >= 2 && word.count <= rack.count else { continue }
+                guard isFamilySafeBotWord(word) else { continue }
                 guard canPossiblyForm(word, nil) else { continue }
                 guard let matched = matchRackLetters(for: word, rack: rack) else { continue }
                 let startCol = max(0, min(7, 7 - (word.count / 2)))
@@ -1506,56 +1870,89 @@ public enum SoloGameBot {
             return bestMove
         }
 
-        // Non-empty board: try anchoring curated words across existing letters (both horizontally & vertically).
-        let maxAnchors = min(occupied.count, 14)
-        let anchorsToCheck = occupied.suffix(maxAnchors)
+        // Non-empty board: sample frontier anchors evenly across the ENTIRE 15x15 board (rows 0–14)
+        // so the top half is never ignored once >14 tiles are placed, while keeping turns fast.
+        let deltas = [(-1, 0), (1, 0), (0, -1), (0, 1)]
+        let frontier = occupied.filter { (r, c, _) in
+            deltas.contains { dr, dc in
+                let nr = r + dr
+                let nc = c + dc
+                return (0..<15).contains(nr) && (0..<15).contains(nc) && board[nr][nc].tile == nil
+            }
+        }
+        let activeAnchors = frontier.isEmpty ? occupied : frontier
+        let maxPrimaryAnchors = 24
+        let primaryAnchors: [(Int, Int, String)]
+        let fallbackAnchors: [(Int, Int, String)]
+        if activeAnchors.count <= maxPrimaryAnchors {
+            primaryAnchors = activeAnchors
+            fallbackAnchors = []
+        } else {
+            var pickedIndices = Set<Int>()
+            var primaryList: [(Int, Int, String)] = []
+            primaryList.reserveCapacity(maxPrimaryAnchors)
+            for i in 0..<maxPrimaryAnchors {
+                let idx = (i * (activeAnchors.count - 1)) / (maxPrimaryAnchors - 1)
+                if pickedIndices.insert(idx).inserted {
+                    primaryList.append(activeAnchors[idx])
+                }
+            }
+            var fallbackList: [(Int, Int, String)] = []
+            for (idx, item) in activeAnchors.enumerated() where !pickedIndices.contains(idx) {
+                fallbackList.append(item)
+            }
+            primaryAnchors = primaryList
+            fallbackAnchors = fallbackList
+        }
 
-        anchorLoop: for (anchorR, anchorC, anchorLetter) in anchorsToCheck {
-            let anchorByte = anchorLetter.utf8.first
-            let candidates = curatedWordsByLetter[anchorLetter] ?? []
-            for word in candidates {
-                let len = word.utf8.count
-                guard len >= 2 && len <= rack.count + 1 else { continue }
-                guard canPossiblyForm(word, anchorByte) else { continue }
-                let chars = Array(word).map(String.init)
+        let searchCuratedAnchors: ([(Int, Int, String)], Int) -> Void = { anchors, earlyStopScore in
+            for (anchorR, anchorC, anchorLetter) in anchors {
+                let anchorByte = anchorLetter.utf8.first
+                let candidates = curatedWordsByLetter[anchorLetter] ?? []
+                for word in candidates {
+                    let len = word.utf8.count
+                    guard len >= 2 && len <= rack.count + 1 else { continue }
+                    guard canPossiblyForm(word, anchorByte) else { continue }
+                    let chars = Array(word).map(String.init)
 
-                for (pos, ch) in chars.enumerated() where ch == anchorLetter {
-                    // Horizontal placement along row = anchorR
-                    let startC = anchorC - pos
-                    if startC >= 0 && startC + len <= 15 {
-                        if let move = validateWordPlacement(
-                            chars: chars,
-                            startRow: anchorR,
-                            startCol: startC,
-                            dr: 0,
-                            dc: 1,
-                            rack: rack,
-                            board: board,
-                            rules: state.rules
-                        ) {
-                            if bestMove == nil || move.score > bestMove!.score {
-                                bestMove = move
-                                if move.score >= 22 { break anchorLoop }
+                    for (pos, ch) in chars.enumerated() where ch == anchorLetter {
+                        // Horizontal placement along row = anchorR
+                        let startC = anchorC - pos
+                        if startC >= 0 && startC + len <= 15 {
+                            if let move = validateWordPlacement(
+                                chars: chars,
+                                startRow: anchorR,
+                                startCol: startC,
+                                dr: 0,
+                                dc: 1,
+                                rack: rack,
+                                board: board,
+                                rules: state.rules
+                            ) {
+                                if bestMove == nil || move.score > bestMove!.score {
+                                    bestMove = move
+                                    if move.score >= earlyStopScore { return }
+                                }
                             }
                         }
-                    }
 
-                    // Vertical placement along col = anchorC
-                    let startR = anchorR - pos
-                    if startR >= 0 && startR + len <= 15 {
-                        if let move = validateWordPlacement(
-                            chars: chars,
-                            startRow: startR,
-                            startCol: anchorC,
-                            dr: 1,
-                            dc: 0,
-                            rack: rack,
-                            board: board,
-                            rules: state.rules
-                        ) {
-                            if bestMove == nil || move.score > bestMove!.score {
-                                bestMove = move
-                                if move.score >= 22 { break anchorLoop }
+                        // Vertical placement along col = anchorC
+                        let startR = anchorR - pos
+                        if startR >= 0 && startR + len <= 15 {
+                            if let move = validateWordPlacement(
+                                chars: chars,
+                                startRow: startR,
+                                startCol: anchorC,
+                                dr: 1,
+                                dc: 0,
+                                rack: rack,
+                                board: board,
+                                rules: state.rules
+                            ) {
+                                if bestMove == nil || move.score > bestMove!.score {
+                                    bestMove = move
+                                    if move.score >= earlyStopScore { return }
+                                }
                             }
                         }
                     }
@@ -1563,48 +1960,58 @@ public enum SoloGameBot {
             }
         }
 
-        // Also try single-tile hooks adjacent to existing tiles (fast & finds great 2-letter parallel/extension plays).
+        searchCuratedAnchors(primaryAnchors, 22)
+        if bestMove == nil && !fallbackAnchors.isEmpty {
+            searchCuratedAnchors(fallbackAnchors, 12)
+        }
+
+        // Also try single-tile hooks adjacent to existing tiles across the board.
         if bestMove == nil || bestMove!.score < 12 {
             var checkedCells = Set<Int>()
-            let deltas = [(-1, 0), (1, 0), (0, -1), (0, 1)]
-            for (r, c, _) in anchorsToCheck {
-                for (dr, dc) in deltas {
-                    let nr = r + dr
-                    let nc = c + dc
-                    guard (0..<15).contains(nr), (0..<15).contains(nc), board[nr][nc].tile == nil else { continue }
-                    let key = nr * 15 + nc
-                    if !checkedCells.insert(key).inserted { continue }
+            let tryHookAnchors: ([(Int, Int, String)]) -> Void = { anchors in
+                for (r, c, _) in anchors {
+                    for (dr, dc) in deltas {
+                        let nr = r + dr
+                        let nc = c + dc
+                        guard (0..<15).contains(nr), (0..<15).contains(nc), board[nr][nc].tile == nil else { continue }
+                        let key = nr * 15 + nc
+                        if !checkedCells.insert(key).inserted { continue }
 
-                    var seenLetters = Set<String>()
-                    for tile in rack {
-                        let lettersToTry: [String]
-                        if let l = tile.letter?.uppercased() {
-                            lettersToTry = [l]
-                        } else {
-                            lettersToTry = ["S", "E", "A", "R", "T", "O"]
-                        }
-                        for letter in lettersToTry {
-                            if !tile.isBlank && !seenLetters.insert(letter).inserted { continue }
-                            let p = TilesCandidatePlacement(
-                                tileID: tile.id,
-                                row: nr,
-                                col: nc,
-                                assignedLetter: letter,
-                                points: tile.points,
-                                isBlank: tile.isBlank
-                            )
-                            if let move = validateExactPlacements(
-                                [p],
-                                board: board,
-                                rules: state.rules
-                            ) {
-                                if bestMove == nil || move.score > bestMove!.score {
-                                    bestMove = move
+                        var seenLetters = Set<String>()
+                        for tile in rack {
+                            let lettersToTry: [String]
+                            if let l = tile.letter?.uppercased() {
+                                lettersToTry = [l]
+                            } else {
+                                lettersToTry = ["S", "E", "A", "R", "T", "O"]
+                            }
+                            for letter in lettersToTry {
+                                if !tile.isBlank && !seenLetters.insert(letter).inserted { continue }
+                                let p = TilesCandidatePlacement(
+                                    tileID: tile.id,
+                                    row: nr,
+                                    col: nc,
+                                    assignedLetter: letter,
+                                    points: tile.points,
+                                    isBlank: tile.isBlank
+                                )
+                                if let move = validateExactPlacements(
+                                    [p],
+                                    board: board,
+                                    rules: state.rules
+                                ) {
+                                    if bestMove == nil || move.score > bestMove!.score {
+                                        bestMove = move
+                                    }
                                 }
                             }
                         }
                     }
                 }
+            }
+            tryHookAnchors(primaryAnchors)
+            if bestMove == nil && !fallbackAnchors.isEmpty {
+                tryHookAnchors(fallbackAnchors)
             }
         }
 
@@ -2248,6 +2655,7 @@ public final class SoloTableSession {
 
     private var engine: RustGameSession
     private let rules: JSONValue?
+    private let nertsFlipTracker = SoloGameBot.NertsIdleFlipTracker()
 
     public init(
         kind: GameKind,
@@ -2321,7 +2729,13 @@ public final class SoloTableSession {
 
         do {
             let aiView = try engine.view(for: aiSeat)
-            guard let action = SoloGameBot.chooseAction(for: aiSeat, kind: kind, seatView: aiView, humanSeatID: humanSeatID) else {
+            guard let action = SoloGameBot.chooseAction(
+                for: aiSeat,
+                kind: kind,
+                seatView: aiView,
+                humanSeatID: humanSeatID,
+                nertsFlipTracker: nertsFlipTracker
+            ) else {
                 return false
             }
             let outcome = try engine.applyAction(seatID: aiSeat, action: action)
@@ -2376,15 +2790,20 @@ public final class SoloTableSession {
         guard kind.isRealtime, !view.finished, !isSummaryPhase else { return false }
         let candidates = view.activeSeats.filter { $0 != humanSeatID }
         guard !candidates.isEmpty else { return false }
-        let idx = (seatIndexHint ?? Int(view.version)) % candidates.count
-        return stepSingleAIAction(preferredSeatID: candidates[idx])
+        let rawStart = seatIndexHint ?? Int(view.version % UInt64(candidates.count))
+        let startIdx = ((rawStart % candidates.count) + candidates.count) % candidates.count
+        for offset in 0..<candidates.count {
+            let seat = candidates[(startIdx + offset) % candidates.count]
+            if stepSingleAIAction(preferredSeatID: seat) {
+                return true
+            }
+        }
+        return false
     }
 
     /// Starts a fresh match with the same seats and rules.
     public func reset(seed: UInt64? = nil) throws {
-        if kind == .nerts {
-            SoloGameBot.resetNertsBotState()
-        }
+        nertsFlipTracker.resetAll()
         engine.destroy()
         let fresh = try RustGameSession(kind: kind, seatIDs: seatIDs, rules: rules, seed: seed)
         let freshView = try fresh.view(for: humanSeatID)

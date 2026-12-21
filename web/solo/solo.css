@@ -2,7 +2,6 @@
 body.in-game, .app-shell { min-height: 100dvh; }
 .app-shell .topbar { min-height: 58px; }
 .app-shell .game-crumb { flex-wrap: wrap; line-height: 1.15; }
-.app-shell .fch-score-peek { top: 4px; }
 #hand-controls button { min-height: 44px; }
 #hand-controls:empty { display: none; }
 .opening { margin: auto; text-align: center; }
@@ -31,28 +30,6 @@ body.in-game, .app-shell { min-height: 100dvh; }
   .game-root:has(.pt-stage) .fch-player-dock { padding-bottom: 0; }
   .game-root:has(.pt-stage) .fch-fan { padding-bottom: 7px; }
 }
-.paper-summary-grid:has(.pitch-tally-slip) .paper-pad { flex: 1 1 442px; min-width: 0; }
-.paper-pad:has(th:nth-child(6)) .paper-cell-main { max-width: 100%; flex-wrap: wrap; row-gap: 2px; }
-.paper-pad:has(th:nth-child(6)) .paper-delta-ring { transform: none; color: #525957; }
-.paper-pad:has(th:nth-child(6)) .paper-delta-ring.neg { color: #992925; }
-@media (max-width: 1170px) {
-  .paper-summary-grid:has(.pitch-tally-slip) { gap: 8px; }
-  .paper-summary-grid:has(.pitch-tally-slip) .paper-spare-row { display: none; }
-  .game-root:has(.pitch-tally-slip) { gap: 4px; }
-  .game-root:has(.pitch-tally-slip) .fch-player-dock .fch-seat-pod { flex-direction: row; }
-  .game-root:has(.pitch-tally-slip) .fch-context-bar { min-height: 0; margin-bottom: 2px; }
-  .game-root:has(.pitch-tally-slip) .pitch-tally-slip { padding: 8px; }
-}
 @media (max-width: 640px) {
-  .paper-pad:has(th:nth-child(6)) .paper-pad-table th { font-size: clamp(10px, 3.25vw, 14px); padding-inline: 1px; }
-  .paper-pad:has(th:nth-child(6)) .paper-cell-main { flex-direction: column; }
-  .paper-pad:has(th:nth-child(6)) .paper-pad-table td { padding: 4px 1px; }
-  .pitch-tally-cols { column-gap: 5px; }
-  .pitch-tally-col + .pitch-tally-col { padding-left: 5px; }
-  .pitch-tally-chips { gap: 3px; }
   .pt-stage .pt-field:not(.fch-trick-cascade) .pt-owner { max-width: none; padding-inline: 3px; }
-  .game-root:has(.pitch-tally-slip) .fch-player-dock { display: none; }
-}
-@media (max-width: 355px) {
-  .topbar:has(.pt-open) .game-crumb { display: none; }
 }

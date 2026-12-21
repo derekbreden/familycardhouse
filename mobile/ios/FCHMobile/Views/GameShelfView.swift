@@ -77,7 +77,8 @@ struct GameShelfView: View {
                                 HouseHaptics.medium()
                                 session.startSoloGame(kind)
                             } label: {
-                                GameChoice(rules: rules, cardWidth: cardWidth, rowHeight: rowHeight)
+                                GameChoice(rules: rules, cardWidth: cardWidth, rowHeight: rowHeight,
+                                           prefs: session.personalPrefs)
                             }
                             .buttonStyle(FirstSightPressButtonStyle())
                             .accessibilityHint("Start a solo game")
@@ -113,6 +114,7 @@ struct GameChoice: View {
     let cardWidth: CGFloat
     let rowHeight: CGFloat
     var live = false
+    var prefs: PersonalPrefs = .default
     @ScaledMetric(relativeTo: .headline) private var titleSize: CGFloat = 19
     @ScaledMetric(relativeTo: .subheadline) private var captionSize: CGFloat = 14
 
@@ -120,7 +122,7 @@ struct GameChoice: View {
         let compact = rowHeight < 150
         let textScale: CGFloat = compact ? 0.9 : (cardWidth > 50 ? 1.15 : 1)
         VStack(spacing: compact ? 3 : 5) {
-            GameMiniature(rules: rules, cardWidth: cardWidth)
+            GameMiniature(rules: rules, cardWidth: cardWidth, prefs: prefs)
                 .padding(.bottom, rowHeight < 160 ? 0 : 5)
                 .accessibilityHidden(true)
             Text(rules.kind.title)
@@ -151,12 +153,13 @@ struct GameChoice: View {
 
 struct GameRow: View {
     let rules: HouseRules
+    var prefs: PersonalPrefs = .default
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: 14) {
-                GameMiniature(rules: rules, cardWidth: 21)
+                GameMiniature(rules: rules, cardWidth: 21, prefs: prefs)
                     .frame(width: 60, height: 60)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
@@ -183,6 +186,9 @@ struct GameRow: View {
 
 extension HouseRules {
     func shortDescription(players: Int?) -> String {
+        let teams: String? = (kind == .pitch && players == 6)
+            ? (isThreePairs ? "2 vs 2 vs 2" : "3 vs 3")
+            : nil
         let details: String = switch kind {
         case .pitch: "\(pitchMode) to \(target)"
         case .rollingGreen: "\(count("deck_count")) decks"
@@ -191,7 +197,7 @@ extension HouseRules {
         case .bridge: bridgeScore
         case .tiles: extraTiles == "Standard bag" ? "" : extraTiles
         }
-        return [players.map { "\($0) players" }, details].compactMap { $0 }
+        return [players.map { "\($0) players" }, teams, details].compactMap { $0 }
             .filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
@@ -214,6 +220,7 @@ extension HouseRules {
 struct GameMiniature: View {
     let rules: HouseRules
     let cardWidth: CGFloat
+    var prefs: PersonalPrefs = .default
 
     var body: some View {
         let jack = WireCardFace.standard(suit: .diamonds, rank: .jack)
@@ -254,10 +261,12 @@ struct GameMiniature: View {
     }
 
     private func fan(_ faces: [WireCardFace], spread: Double) -> some View {
-        ZStack {
+        var displayPrefs = prefs
+        displayPrefs.handedness = .right
+        return ZStack {
             ForEach(faces.indices, id: \.self) { index in
                 let angle = (Double(index) - Double(faces.count - 1) / 2) * spread
-                PitchPaper(card: WireCard(id: UInt32(index), face: faces[index]), prefs: .default,
+                PitchPaper(card: WireCard(id: UInt32(index), face: faces[index]), prefs: displayPrefs,
                            equalJokers: true, width: cardWidth)
                     .rotationEffect(.degrees(angle), anchor: UnitPoint(x: 0.5, y: 2.1))
             }

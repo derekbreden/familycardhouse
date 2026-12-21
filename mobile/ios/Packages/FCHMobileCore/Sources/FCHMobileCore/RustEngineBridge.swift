@@ -39,7 +39,7 @@ public enum GameKind: String, CaseIterable, Codable, Equatable, Hashable, Sendab
     public var tagline: String {
         switch self {
         case .pitch:
-            return "Five-handed 13-point 54-card Pitch with hidden called partner and cut ritual."
+            return "13-point 54-card Pitch with partnerships or hidden called partner."
         case .rollingGreen:
             return "Four decks face down in a green felt circle — push the wash together between hands."
         case .nerts:
@@ -1517,6 +1517,7 @@ public struct PitchSeatState: Codable, Equatable, Sendable {
     public let trickNumber: Int
     public let currentTrick: [PitchTrickPlayWire]
     public let lastTrick: PitchCompletedTrickWire?
+    public let completedTricks: [PitchCompletedTrickWire]
     public let tricksWon: [String: Int]
     public let lastLedger: PitchHandLedgerWire?
     public let ledgerHistory: [PitchHandLedgerWire]
@@ -1578,6 +1579,7 @@ public struct PitchSeatState: Codable, Equatable, Sendable {
         case trickNumber = "trick_number"
         case currentTrick = "current_trick"
         case lastTrick = "last_trick"
+        case completedTricks = "completed_tricks"
         case tricksWon = "tricks_won"
         case lastLedger = "last_ledger"
         case ledgerHistory = "ledger_history"
@@ -1612,6 +1614,7 @@ public struct PitchSeatState: Codable, Equatable, Sendable {
         trickNumber = try c.decode(Int.self, forKey: .trickNumber)
         currentTrick = try c.decode([PitchTrickPlayWire].self, forKey: .currentTrick)
         lastTrick = try c.decodeIfPresent(PitchCompletedTrickWire.self, forKey: .lastTrick)
+        completedTricks = try c.decodeIfPresent([PitchCompletedTrickWire].self, forKey: .completedTricks) ?? (lastTrick.map { [$0] } ?? [])
         tricksWon = try c.decode([String: Int].self, forKey: .tricksWon)
         lastLedger = try c.decodeIfPresent(PitchHandLedgerWire.self, forKey: .lastLedger)
         ledgerHistory = try c.decodeIfPresent([PitchHandLedgerWire].self, forKey: .ledgerHistory) ?? (lastLedger.map { [$0] } ?? [])

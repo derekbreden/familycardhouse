@@ -795,7 +795,20 @@ impl BridgeEngine {
         }
         match self.phase {
             BridgePhase::Auction => vec![self.turn_idx],
-            BridgePhase::Play => vec![self.controlling_seat_idx(self.turn_idx)],
+            BridgePhase::Play => {
+                if let Some(claim) = &self.pending_claim {
+                    let pending: Vec<usize> = (0..4)
+                        .filter(|&idx| {
+                            Partnership::from_seat_idx(idx) != claim.proposer_side
+                                && !claim.acceptances.contains(&self.seats[idx])
+                        })
+                        .collect();
+                    if !pending.is_empty() {
+                        return pending;
+                    }
+                }
+                vec![self.controlling_seat_idx(self.turn_idx)]
+            }
             BridgePhase::HandSummary => vec![0, 1, 2, 3],
         }
     }

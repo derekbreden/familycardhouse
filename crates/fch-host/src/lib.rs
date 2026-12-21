@@ -477,7 +477,12 @@ async fn api_bootstrap(
         .get(header::HOST)
         .and_then(|h| h.to_str().ok())
         .is_some_and(|h| {
-            h.starts_with("127.0.0.1") || h.starts_with("localhost") || h.starts_with("[::1]")
+            h == "127.0.0.1"
+                || h.starts_with("127.0.0.1:")
+                || h == "localhost"
+                || h.starts_with("localhost:")
+                || h == "[::1]"
+                || h.starts_with("[::1]:")
         });
     if !peer_ok || !host_ok {
         return Err(StatusCode::FORBIDDEN);
@@ -1104,6 +1109,22 @@ async fn api_admin_export(
     ))
 }
 
+fn is_stale_relay_base_url(mode: ConnectionMode, url: &str, old_house_id: &str) -> bool {
+    if mode == ConnectionMode::AssistedRelay {
+        return true;
+    }
+    if old_house_id.is_empty() {
+        return false;
+    }
+    let lower = url.to_ascii_lowercase();
+    let old_lower = old_house_id.to_ascii_lowercase();
+    let old_slug: String = old_lower
+        .chars()
+        .map(|c| if c == '_' { '-' } else { c })
+        .collect();
+    lower.contains(&old_lower) || (!old_slug.is_empty() && lower.contains(&old_slug))
+}
+
 async fn api_admin_import(
     State(host): State<SharedHost>,
     headers: HeaderMap,
@@ -1135,6 +1156,9 @@ async fn api_admin_import(
             Json(json!({"error": "Missing host seat."})),
         ));
     }
+    let old_house_id = g.house.id.clone();
+    let identity_changed =
+        imported.id != old_house_id || imported.relay_auth != g.house.relay_auth;
     g.active_started_ms = imported
         .active_game
         .as_ref()
@@ -1142,6 +1166,25 @@ async fn api_admin_import(
     g.house = imported;
     g.active_engine = engine;
     g.peers.clear();
+    if identity_changed {
+        let stale_public_url = g
+            .public_base_url
+            .as_deref()
+            .is_some_and(|url| is_stale_relay_base_url(g.connection_mode, url, &old_house_id));
+        if stale_public_url || g.connection_mode == ConnectionMode::AssistedRelay {
+            g.public_base_url = None;
+            if g.connection_mode == ConnectionMode::AssistedRelay {
+                g.connection_mode = ConnectionMode::LanLocal;
+            }
+            g.network_detail =
+                "Imported a different house; restart the app to reconnect remote invites."
+                    .to_string();
+            eprintln!(
+                "House import replaced relay identity ({old_house_id} -> {}); cleared stale public invite URL.",
+                g.house.id
+            );
+        }
+    }
     host.persist_locked(&mut g);
     Ok(Json(json!({ "ok": true, "house_name": g.house.name })))
 }
@@ -2047,5 +2090,127 @@ mod tests {
 
         server.abort();
         let _ = std::fs::remove_file(&tmp_path);
+    }
+
+    #[tokio::test]
+    async fn bootstrap_rejects_lookalike_localhost_host_headers() {
+        let tmp_path = std::env::temp_dir().join(format!(
+            "fch-host-boot-{}.fchhouse",
+            house::random_token_hex(8)
+        ));
+        let runtime = HostRuntime::open(HostConfig {
+            house_path: tmp_path.clone(),
+            ..HostConfig::default()
+        })
+        .unwrap();
+
+        for allowed_host in [
+            "localhost",
+            "localhost:8080",
+            "127.0.0.1",
+            "127.0.0.1:8080",
+            "[::1]",
+            "[::1]:8080",
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.insert(header::HOST, allowed_host.parse().unwrap());
+            let res = api_bootstrap(State(runtime.clone()), headers, OptionalPeerAddr(None)).await;
+            assert!(res.is_ok(), "expected Host `{allowed_host}` to pass bootstrap");
+        }
+
+        for rejected_host in [
+            "localhost.evil.com",
+            "localhost.evil.com:8080",
+            "127.0.0.1.evil.com",
+            "[::1].evil.com",
+            "example.com",
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.insert(header::HOST, rejected_host.parse().unwrap());
+            let err = api_bootstrap(State(runtime.clone()), headers, OptionalPeerAddr(None))
+                .await
+                .unwrap_err();
+            assert_eq!(
+                err,
+                StatusCode::FORBIDDEN,
+                "expected Host `{rejected_host}` to be rejected"
+            );
+        }
+
+        let _ = std::fs::remove_file(&tmp_path);
+    }
+
+    #[tokio::test]
+    async fn importing_different_house_clears_stale_relay_public_base_url() {
+        let path_a = std::env::temp_dir().join(format!(
+            "fch-import-a-{}.fchhouse",
+            house::random_token_hex(8)
+        ));
+        let path_b = std::env::temp_dir().join(format!(
+            "fch-import-b-{}.fchhouse",
+            house::random_token_hex(8)
+        ));
+
+        let host_a = HostRuntime::open(HostConfig {
+            house_path: path_a.clone(),
+            house_name: "House A".into(),
+            host_name: "Alice".into(),
+            ..HostConfig::default()
+        })
+        .unwrap();
+        let (id_a, _, _, token_a, _) = host_a.house_summary();
+        let old_relay_url = format!("https://relay.familycardhouse.com/join/{id_a}");
+        host_a.set_network_state(
+            ConnectionMode::AssistedRelay,
+            Some(old_relay_url.clone()),
+            "Connected via relay.".into(),
+            None,
+        );
+        let _ = open_game(&host_a, &token_a, GameKind::Pitch).await;
+
+        // Re-importing the SAME house preserves its active relay URL.
+        let same_bundle = host_a.inner.lock().unwrap().house.export_bundle(false).unwrap();
+        let _ = api_admin_import(State(host_a.clone()), auth(&token_a), Json(same_bundle))
+            .await
+            .unwrap();
+        assert_eq!(
+            host_a.inner.lock().unwrap().public_base_url.as_deref(),
+            Some(old_relay_url.as_str())
+        );
+
+        // Importing a DIFFERENT house (new house ID & relay auth) clears the stale relay URL.
+        let host_b = HostRuntime::open(HostConfig {
+            house_path: path_b.clone(),
+            house_name: "House B".into(),
+            host_name: "Bob".into(),
+            ..HostConfig::default()
+        })
+        .unwrap();
+        let (_, _, _, token_b, _) = host_b.house_summary();
+        let _ = open_game(&host_b, &token_b, GameKind::Pitch).await;
+        let bundle_b = host_b.inner.lock().unwrap().house.export_bundle(false).unwrap();
+
+        let _ = api_admin_import(State(host_a.clone()), auth(&token_a), Json(bundle_b))
+            .await
+            .unwrap();
+
+        {
+            let g = host_a.inner.lock().unwrap();
+            assert_eq!(g.public_base_url, None);
+            assert_eq!(g.connection_mode, ConnectionMode::LanLocal);
+        }
+
+        let mut headers = auth(&token_b);
+        headers.insert(header::HOST, "127.0.0.1:41234".parse().unwrap());
+        let Json(state) = api_house(State(host_a), headers).await.unwrap();
+        let invite_url = state["invite_url"].as_str().unwrap();
+        assert!(
+            invite_url.starts_with("http://127.0.0.1:41234/join/"),
+            "expected local fallback invite URL, got {invite_url}"
+        );
+        assert!(!invite_url.contains(&id_a));
+
+        let _ = std::fs::remove_file(&path_a);
+        let _ = std::fs::remove_file(&path_b);
     }
 }

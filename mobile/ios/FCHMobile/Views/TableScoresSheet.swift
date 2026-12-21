@@ -19,17 +19,18 @@ struct TableScoresSheet: View {
         .alert("Running total", isPresented: Binding(
             get: { editMove != nil }, set: { if !$0 { editMove = nil } }
         ), presenting: editMove) { move in
+            let parsedTotal = Int(total.trimmingCharacters(in: .whitespacesAndNewlines))
             TextField("Total", text: $total)
                 #if os(iOS)
-                .keyboardType(.numberPad)
+                .keyboardType(.numbersAndPunctuation)
                 #endif
             Button("Write") {
-                if let score = Int(total) {
+                if let score = parsedTotal {
                     session.submitTableAction(["action": "record_score", "move_number": .from(move),
                                                "total": .from(score)])
                 }
             }
-            .disabled(!(0...99999).contains(Int(total) ?? -1))
+            .disabled(parsedTotal == nil)
             Button("Cancel", role: .cancel) {}
         }
     }
@@ -115,7 +116,7 @@ struct TableScoresSheet: View {
                         ForEach(state.board.flatMap { $0 }.filter { $0.tile?.moveNumber == entry.moveNumber }) { cell in
                             if let tile = cell.tile {
                                 VStack(spacing: 6) {
-                                    WoodenLetter(tile.letter, tile.points, side: 36)
+                                    WoodenLetter(tile.letter, tile.points, side: 36, isBlank: tile.isBlank)
                                     Text(cell.bonus == .start ? "2W" : cell.bonus.badgeLabel)
                                         .font(.caption.weight(.bold))
                                 }

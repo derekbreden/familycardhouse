@@ -30,7 +30,7 @@ struct HouseRulesSheetView: View {
     }
 
     private var editing: Bool {
-        use.editable && (rules.kind != .pitch || invalidTarget || rules != original)
+        use.editable && (invalidTarget || rules != original)
     }
 
     private var subtitle: String? {
@@ -296,11 +296,13 @@ struct WoodenLetter: View {
     let letter: String
     let points: Int
     let side: CGFloat
+    let isBlank: Bool
 
-    init(_ letter: String, _ points: Int, side: CGFloat = 40) {
+    init(_ letter: String, _ points: Int, side: CGFloat = 40, isBlank: Bool = false) {
         self.letter = letter
         self.points = points
         self.side = side
+        self.isBlank = isBlank
     }
 
     var body: some View {
@@ -312,13 +314,16 @@ struct WoodenLetter: View {
             .background(shape.fill(HousePalette.walnutLight).offset(y: 2))
             .overlay {
                 Text(letter).font(.system(size: side * 0.56, weight: .semibold))
-                    .offset(x: -side * 0.06, y: -side * 0.03)
+                    .foregroundStyle(isBlank ? HousePalette.cardCrimson : HousePalette.cardInk)
+                    .offset(x: isBlank ? 0 : -side * 0.06, y: -side * 0.03)
             }
             .overlay(alignment: .bottomTrailing) {
-                Text("\(points)").font(.system(size: side * 0.27, weight: .bold))
-                    .padding(.trailing, 3).padding(.bottom, 2)
+                if !isBlank && points > 0 {
+                    Text("\(points)").font(.system(size: side * 0.27, weight: .bold))
+                        .foregroundStyle(HousePalette.cardInk)
+                        .padding(.trailing, 3).padding(.bottom, 2)
+                }
             }
-            .foregroundStyle(HousePalette.cardInk)
             .frame(width: side, height: side)
             .shadow(color: .black.opacity(0.16), radius: 2, y: 3)
     }

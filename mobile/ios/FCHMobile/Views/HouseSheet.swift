@@ -26,23 +26,69 @@ struct HouseSheet: View {
         room.isCloudHosted || session.cloudSubscriptions.isSubscribed
     }
 
+    private var sheetTitle: String {
+        room.isCloudHosted ? room.houseName : "The House"
+    }
+
     var body: some View {
-        RoomSheet(
-            title: room.isCloudHosted ? room.houseName : "The House",
-            action: showDoneButton ? "Done" : "Close",
-            scrollable: scrollable
-        ) {
-            if room.isCloudHosted {
-                HStack(spacing: 8) {
-                    Circle()
-                        .fill(HousePalette.liveEmerald)
-                        .frame(width: 8, height: 8)
-                    Text("Always-on house · Guests play free")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Room.muted)
-                }
-                .padding(.top, 10)
+        if showDoneButton {
+            RoomSheet(
+                title: sheetTitle,
+                action: "Done",
+                scrollable: scrollable
+            ) {
+                houseBodyContent
             }
+        } else {
+            VStack(spacing: 0) {
+                HStack(spacing: 12) {
+                    Text(sheetTitle)
+                        .font(.system(.title, design: .serif, weight: .semibold))
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: 10)
+                }
+                .padding(.vertical, 15)
+                .padding(.horizontal, 22)
+                .frame(maxWidth: 600)
+                RoomLine()
+                let sheetBody = VStack(alignment: .leading, spacing: 0) {
+                    houseBodyContent
+                }
+                .padding(.horizontal, 22)
+                .padding(.bottom, 28)
+                .frame(maxWidth: 600)
+                .frame(maxWidth: .infinity)
+
+                if scrollable {
+                    ScrollView {
+                        sheetBody
+                    }
+                } else {
+                    sheetBody
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .background(Room.sheet.ignoresSafeArea())
+            .foregroundStyle(Room.ink)
+            .roomAppearance()
+        }
+    }
+
+    @ViewBuilder
+    private var houseBodyContent: some View {
+        if room.isCloudHosted {
+            HStack(spacing: 8) {
+                Circle()
+                    .fill(HousePalette.liveEmerald)
+                    .frame(width: 8, height: 8)
+                Text("Always-on house · Guests play free")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Room.muted)
+            }
+            .padding(.top, 10)
+            .padding(.bottom, room.gameID == nil ? 10 : 0)
+        }
 
             if let gameID = room.gameID, let invitation = room.invitation, let link = room.inviteURL {
                 let game = invitation.title ?? invitation.game.title
@@ -116,13 +162,6 @@ struct HouseSheet: View {
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 12)
-
-                RoomLine()
-                RoomSwitch(title: "Ask before sitting down", isOn: Binding(
-                    get: { room.askFirst },
-                    set: { update(.askFirst($0)) }
-                ))
-                .disabled(busy)
             } else if room.gameID != nil {
                 Button("Get invitation") {
                     Task {
@@ -133,6 +172,15 @@ struct HouseSheet: View {
                 .buttonStyle(RoomButton())
                 .padding(.vertical, 12)
             }
+
+            if room.isCloudHosted || room.gameID != nil {
+                RoomLine()
+            }
+            RoomSwitch(title: "Ask before sitting down", isOn: Binding(
+                get: { room.askFirst },
+                set: { update(.askFirst($0)) }
+            ))
+            .disabled(busy)
 
             if failed {
                 Text("Couldn’t save that change right now. Try again in a moment.")
@@ -147,17 +195,35 @@ struct HouseSheet: View {
                     .padding(.top, 10)
                     .padding(.bottom, 6)
                 ForEach(room.pending) { knock in
-                    HStack {
-                        Text(knock.guestName)
-                            .font(.body.weight(.medium))
-                        Spacer()
-                        Button { update(.answerKnock(id: knock.id, admit: false)) } label: {
-                            Text("Decline").frame(minHeight: 44)
+                    let decline = Button { update(.answerKnock(id: knock.id, admit: false)) } label: {
+                        Text("Decline").frame(minHeight: 44)
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Room.warning)
+
+                    let admit = Button("Let \(knock.guestName) in") {
+                        update(.answerKnock(id: knock.id, admit: true))
+                    }
+                    .buttonStyle(RoomButton())
+
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 12) {
+                            Text(knock.guestName)
+                                .font(.body.weight(.medium))
+                                .fixedSize(horizontal: true, vertical: false)
+                            Spacer(minLength: 8)
+                            decline.fixedSize(horizontal: true, vertical: false)
+                            admit.fixedSize(horizontal: true, vertical: false)
                         }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(Room.warning)
-                        Button("Admit") { update(.answerKnock(id: knock.id, admit: true)) }
-                            .buttonStyle(RoomButton())
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(knock.guestName)
+                                .font(.body.weight(.medium))
+                            HStack(spacing: 12) {
+                                decline
+                                Spacer(minLength: 8)
+                                admit
+                            }
+                        }
                     }
                     .disabled(busy)
                     .padding(.bottom, 6)
@@ -170,7 +236,8 @@ struct HouseSheet: View {
                 .padding(.top, 10)
                 .padding(.bottom, 4)
 
-            ForEach(room.seats) { seat in
+            ForEach(Array(room.seats.enumerated()), id: \.element.id) { index, seat in
+                if index > 0 { RoomLine() }
                 HStack {
                     Text(seat.name)
                         .font(.subheadline.weight(.medium))
@@ -190,7 +257,6 @@ struct HouseSheet: View {
                         .foregroundStyle(here ? Room.accent : Room.muted)
                 }
                 .padding(.vertical, 6)
-                RoomLine()
             }
 
             if isCloudManaged {
@@ -238,14 +304,13 @@ struct HouseSheet: View {
 
                 RoomLine()
                 RoomRow(
-                    title: "Manage Subscription",
+                    title: "Manage subscription",
                     detail: "Cancel anytime in Apple Settings",
                     symbol: "creditcard"
                 ) {
                     Task { await session.cloudSubscriptions.showManageSubscriptions() }
                 }
             }
-        }
     }
 
     private func update(_ update: LiveHouseClient.SeatUpdate) {
@@ -316,7 +381,7 @@ struct InvitationEditor: View {
     var body: some View {
         RoomSheet(title: "Invitation", subtitle: game.title,
                   action: saving ? "Saving…" : "Save", canFinish: !saving, onFinish: save,
-                  secondaryAction: "Cancel") {
+                  secondaryAction: "Cancel", onSecondary: { if !saving { dismiss() } }) {
             Text("Game name").font(.subheadline.weight(.medium)).foregroundStyle(Room.muted).padding(.top, 16)
             TextField(game.title, text: $title)
                 .textFieldStyle(.plain)
@@ -332,7 +397,7 @@ struct InvitationEditor: View {
                 Text(room.houseName).font(.subheadline.weight(.medium))
                 Text(title.isEmpty ? game.title : title)
                     .font(.system(.title2, design: .serif, weight: .semibold))
-                GameMiniature(rules: rules, cardWidth: 40)
+                GameMiniature(rules: rules, cardWidth: 40, prefs: session.personalPrefs)
                     .accessibilityHidden(true).padding(.vertical, 10)
                 Text(rules.invitationSummary(players: expected, inProgress: false))
                     .font(.subheadline.bold()).padding(.bottom, 14)
@@ -346,6 +411,8 @@ struct InvitationEditor: View {
                 Text("Couldn’t update this invitation. Try again.").foregroundStyle(Room.warning)
             }
         }
+        .disabled(saving)
+        .interactiveDismissDisabled(saving)
     }
 
     private func save() {

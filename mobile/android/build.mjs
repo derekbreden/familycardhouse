@@ -27,5 +27,4 @@ for (const name of ['table.js', 'table.css', 'solo.wasm']) {
 const table = await readFile('../../site/solo/index.html', 'utf8');
 await writeFile('web/solo/index.html', table
   .replace('  <script type="module" src="table.js">', '  <script type="module" src="../native.js"></script>\n  <script type="module" src="table.js">')
-  .replace(/ +<link rel="apple-touch-icon".*\n/, '')
-  .replace(/ +<a [^>]*>Home<\/a>\n/, ''));
+  .replace(/ +<link rel="apple-touch-icon".*\n/, ''));

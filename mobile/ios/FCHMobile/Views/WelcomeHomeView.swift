@@ -159,7 +159,7 @@ struct WelcomeHomeView: View {
             returningCard(
                 title: hosted.houseName,
                 subtitle: "Always open",
-                cta: "Open House",
+                cta: "Open house",
                 isLive: true
             ) {
                 HouseHaptics.light()
@@ -170,7 +170,7 @@ struct WelcomeHomeView: View {
             returningCard(
                 title: house.name,
                 subtitle: returningStatusText(for: house, status: live),
-                cta: "Sit Down",
+                cta: "Sit down",
                 isLive: live == .online
             ) {
                 HouseHaptics.light()
@@ -336,12 +336,19 @@ struct WelcomeHomeView: View {
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 6)
+
+                Text(verbatim: "Get the desktop app at familycardhouse.com")
+                    .font(.system(size: max(11, detailSize - 0.5), weight: .medium))
+                    .foregroundStyle(HousePalette.brandBridgeText.opacity(0.88))
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 6)
             }
             .padding(.horizontal, 6)
             .padding(.vertical, 16)
             .frame(maxWidth: .infinity)
             .accessibilityElement(children: .combine)
-            .accessibilityLabel("At your house. Mac or Windows. Laptop is the server. Keep it awake.")
+            .accessibilityLabel("At your house. Mac or Windows. Laptop is the server. Keep it awake. Get the desktop app at familycardhouse.com.")
 
             // RIGHT (Path C): IS A BUTTON — elevated warm cream card at 100% opacity.
             Button {

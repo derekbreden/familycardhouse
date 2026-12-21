@@ -1,5 +1,10 @@
 import Foundation
 import Observation
+#if canImport(UIKit)
+import UIKit
+#elseif canImport(AppKit)
+import AppKit
+#endif
 import FCHMobileCore
 
 // MARK: - Live House Presence & Doorway State
@@ -78,6 +83,7 @@ final class LiveHouseRoomState {
     var gameID: String?
     var playingSeatIDs: [String] = []
     var updatingGame = false
+    var viewingLobby: Bool = false
 
     var hasSeat: Bool {
         guard let yourSeatID else { return false }
@@ -122,9 +128,17 @@ final class LiveHouseRoomState {
 
     private func personalGame(_ view: SeatViewSnapshot?) -> SeatViewSnapshot? {
         guard let view, isPlaying(view) else { return nil }
-        if view.finished && gameID == nil { return view }
+        if view.finished {
+            return gameID == nil && !viewingLobby ? view : nil
+        }
         guard hasSeat, gameID != nil, invitation?.game == view.kind else { return nil }
         return view
+    }
+
+    func returnToLobbyAfterGame() {
+        guard activeGame?.finished == true else { return }
+        viewingLobby = true
+        activeGame = nil
     }
 
     func receive(_ state: LiveHouseStatePayload) {
@@ -140,6 +154,9 @@ final class LiveHouseRoomState {
         gameID = state.gameID
         playingSeatIDs = state.playingSeatIDs
         savedRules = state.savedRules
+        if state.activeGame == nil || state.activeGame?.finished == false {
+            viewingLobby = false
+        }
         activeGame = personalGame(state.activeGame)
         lastError = nil
     }
@@ -156,6 +173,9 @@ final class LiveHouseRoomState {
         playingSeatIDs = snapshot.playingSeatIDs
         invitation = snapshot.invitation
         invitationPlan = snapshot.invitationPlan
+        if snapshot.activeGame == nil || snapshot.activeGame?.finished == false {
+            viewingLobby = false
+        }
         activeGame = personalGame(snapshot.activeGame)
         refreshHostInfo(snapshot)
     }
@@ -273,6 +293,8 @@ final class HouseSessionModel {
 
     private var skipNetworkProbing: Bool = false
     @ObservationIgnored private weak var pausedSolo: SoloTableSession?
+    @ObservationIgnored private var pausedPitch: PitchSeatState?
+    @ObservationIgnored private var currentSoloSeed: UInt64?
     private var aiLoopTask: Task<Void, Never>?
     private var liveEventTask: Task<Void, Never>?
     private var doorwayTask: Task<Void, Never>?
@@ -563,12 +585,16 @@ final class HouseSessionModel {
             for i in seats.indices.dropFirst() where seats[i] == human { seats[i] += " 2" }
         }
         do {
+            let dealSeed = seed ?? UInt64.random(in: 1...UInt64.max)
             let solo = try SoloTableSession(
                 kind: kind, humanName: human, seatIDs: seats, humanSeatID: human,
-                rules: rules.payload, seed: seed
+                rules: rules.payload, seed: dealSeed
             )
             if case .live = activeTable { stopLiveRoomTasks() }
             aiLoopTask?.cancel()
+            pausedSolo = nil
+            pausedPitch = nil
+            currentSoloSeed = dealSeed
             soloError = nil
             if let setup { saveSoloSetup(setup) }
             activeTable = .solo(solo)
@@ -581,16 +607,45 @@ final class HouseSessionModel {
         }
     }
 
+    var canReplaySoloDeal: Bool {
+        guard case .solo(let solo) = activeTable, solo.view.finished else { return false }
+        return (solo.kind == .pitch || solo.kind == .bridge) && currentSoloSeed != nil
+    }
+
     func restartSoloGame() {
         guard case .solo(let solo) = activeTable, solo.view.finished else { return }
         aiLoopTask?.cancel()
         aiLoopTask = nil
+        pausedSolo = nil
+        pausedPitch = nil
         do {
-            try solo.reset()
+            let dealSeed = UInt64.random(in: 1...UInt64.max)
+            try solo.reset(seed: dealSeed)
+            currentSoloSeed = dealSeed
             scheduleSoloAILoop(for: solo)
         } catch {
             soloError = error.localizedDescription
         }
+    }
+
+    func replaySoloDeal() {
+        guard case .solo(let solo) = activeTable, solo.view.finished,
+              let seed = currentSoloSeed else { return }
+        aiLoopTask?.cancel()
+        aiLoopTask = nil
+        pausedSolo = nil
+        pausedPitch = nil
+        do {
+            try solo.reset(seed: seed)
+            scheduleSoloAILoop(for: solo)
+        } catch {
+            soloError = error.localizedDescription
+        }
+    }
+
+    func returnToLobbyAfterGame() {
+        guard case .live(let room) = activeTable else { return }
+        room.returnToLobbyAfterGame()
     }
 
     func submitTableAction(_ action: JSONValue) {
@@ -646,6 +701,9 @@ final class HouseSessionModel {
     func leaveActiveTable() {
         aiLoopTask?.cancel()
         aiLoopTask = nil
+        pausedSolo = nil
+        pausedPitch = nil
+        currentSoloSeed = nil
         stopLiveRoomTasks()
         activeTable = nil
         if navigationPath.last == .table {
@@ -656,6 +714,9 @@ final class HouseSessionModel {
     func leaveTableAndOpenJoin() {
         aiLoopTask?.cancel()
         aiLoopTask = nil
+        pausedSolo = nil
+        pausedPitch = nil
+        currentSoloSeed = nil
         stopLiveRoomTasks()
         activeTable = nil
         navigationPath = [.joinTable]
@@ -664,21 +725,61 @@ final class HouseSessionModel {
     func pauseSoloForMenu() {
         guard case .solo(let solo) = activeTable else { return }
         pausedSolo = solo
+        pausedPitch = solo.view.pitchState()
         aiLoopTask?.cancel()
         aiLoopTask = nil
     }
 
     func resumeSoloAfterMenu() {
         guard let paused = pausedSolo else { return }
+        let priorPitch = pausedPitch
         pausedSolo = nil
+        pausedPitch = nil
         guard case .solo(let solo) = activeTable, solo === paused else { return }
-        scheduleSoloAILoop(for: solo)
+        scheduleSoloAILoop(for: solo, after: priorPitch ?? solo.view.pitchState())
     }
 
     func endSoloGame() {
         guard case .solo = activeTable else { return }
         leaveActiveTable()
         openGameShelf()
+    }
+
+    private static var reduceMotionEnabled: Bool {
+        #if canImport(UIKit)
+        UIAccessibility.isReduceMotionEnabled
+        #elseif canImport(AppKit)
+        NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        #else
+        false
+        #endif
+    }
+
+    static func soloAIDelay(
+        for view: SeatViewSnapshot,
+        after previousPitch: PitchSeatState?,
+        reduceMotion: Bool? = nil
+    ) -> Int {
+        let reduced = reduceMotion ?? reduceMotionEnabled
+        if let pitch = view.pitchState() {
+            return PitchPace.computerDelay(pitch, phase: view.phase, after: previousPitch)
+        }
+        if view.kind == .bridge, view.phase == "play",
+           let bridge = view.bridgeState(),
+           bridge.currentTrick.isEmpty,
+           bridge.lastTrick?.plays.count == 4
+        {
+            return reduced ? 460 : 1800
+        }
+        if view.kind == .cribbage,
+           let crib = view.cribbageState()
+        {
+            let completedPegging = crib.peggingPile.isEmpty && !(crib.lastPeggingSequence?.plays.isEmpty ?? true)
+            if completedPegging || crib.hisHeelsEvent != nil {
+                return reduced ? 460 : 1800
+            }
+        }
+        return 460
     }
 
     private func scheduleSoloAILoop(for solo: SoloTableSession, after previousPitch: PitchSeatState? = nil) {
@@ -719,9 +820,7 @@ final class HouseSessionModel {
                     }
 
                     let pitch = solo.view.pitchState()
-                    let delay = pitch.map {
-                        PitchPace.computerDelay($0, phase: solo.view.phase, after: before)
-                    } ?? 460
+                    let delay = Self.soloAIDelay(for: solo.view, after: before)
                     try? await Task.sleep(for: .milliseconds(delay))
                     guard !Task.isCancelled, case .solo(let current) = self.activeTable,
                           current === solo else { return }
@@ -921,7 +1020,12 @@ final class HouseSessionModel {
         }
     }
 
-    func confirmDoorwayJoin(guestName: String, callOnly: Bool = false) {
+    func confirmDoorwayJoin(
+        guestName: String,
+        callOnly: Bool = false,
+        joinAudio: Bool? = nil,
+        joinCamera: Bool? = nil
+    ) {
         guard let ctx = doorway else { return }
         let invite = ctx.invite
         let houseName: String
@@ -939,6 +1043,18 @@ final class HouseSessionModel {
             existingToken = token
         default:
             return
+        }
+        let external = personalPrefs.videoLayout == .externalCall
+        if let joinAudio, !external {
+            personalPrefs.autoJoinAudio = joinAudio
+        }
+        if let joinCamera, !external {
+            if joinCamera && personalPrefs.videoLayout == .audioOnly {
+                personalPrefs.videoLayout = .aroundTable
+            }
+            if personalPrefs.videoLayout != .audioOnly || joinCamera {
+                personalPrefs.autoJoinCamera = joinCamera
+            }
         }
         doorway?.stage = .submitting
         doorwayTask = Task { [weak self] in
@@ -1067,14 +1183,14 @@ final class HouseSessionModel {
             live.lastError = "Check the number of players for \(kind.shortTitle)."
             return
         }
+        let resolvedRules = HouseRules(kind, seats: seats.count, saved: live.savedRules[kind.rawValue]).payload
         live.updatingGame = true
         Task {
             defer { live.updatingGame = false }
             do {
-                let firstDeal = live.savedRules[kind.rawValue] == nil ? live.setup(for: kind).payload : nil
                 _ = try await liveClient.startGame(
                     origin: live.bookmark.origin, housePath: live.bookmark.housePath, token: token,
-                    gameID: gameID, game: kind, rules: firstDeal, seatIDs: seats
+                    gameID: gameID, game: kind, rules: resolvedRules, seatIDs: seats
                 )
             } catch {
                 live.lastError = error.localizedDescription
@@ -1086,11 +1202,9 @@ final class HouseSessionModel {
         guard case .live(let live) = activeTable else { return }
         if let audio {
             live.audioEnabled = audio
-            personalPrefs.autoJoinAudio = audio
         }
         if let video {
             live.videoEnabled = video
-            personalPrefs.autoJoinCamera = video
         }
         if let externalCall { live.inExternalCall = externalCall }
         let a = live.audioEnabled
@@ -1338,6 +1452,7 @@ final class HouseSessionModel {
             case .gameView(let view):
                 guard room.gameID != nil, room.hasSeat, room.isPlaying(view),
                       room.invitation?.game == view.kind else { return }
+                if !view.finished { room.viewingLobby = false }
                 room.activeGame = view
                 room.lastError = nil
             case .peerPresence(let onlineIDs):

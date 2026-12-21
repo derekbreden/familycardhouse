@@ -3,9 +3,10 @@ import FCHMobileCore
 
 /// Phase 2 Sunday Parlor Arc — Nerts (Real-Time Multiplayer Solitaire).
 /// ZERO turn beacon (simultaneous play!), opponent 4:3 chairs showing deck-back color swatch
-/// + bold Nerts countdown badge (`13` → `1` crimson), shared center Ace foundation rivers,
-/// personal Nerts pile, 4 `.cascadeTopStrip` vertical work columns, and 3-card overlapped
-/// horizontal Waste fan beside your symmetric 4:3 Self-Chair.
+/// + bold Nerts countdown badge (`13` → `1` crimson), shared center Ace foundation rivers with
+/// collapsed `A..K` King stacks, Pitch-elevated warm-stock playable rim ONLY on cards with a real
+/// legal move, 2nd-tap & swipe-up instant foundation commit, full-column work drop targets,
+/// adaptive work-column cascade preventing dock collisions, and compact iPhone Landscape layout.
 struct NertsGameView: View {
     @Environment(\.tableSeats) private var tableSeats
     let snapshot: SeatViewSnapshot
@@ -39,16 +40,40 @@ struct NertsGameView: View {
         !(snapshot.phase == "round_summary" || snapshot.phase == "game_over" || snapshot.finished)
     }
 
+    private var activeFoundations: [NertsFoundationPileWire] {
+        state.foundations.filter { !isCompletedFoundation($0) }
+    }
+
+    private var completedFoundations: [NertsFoundationPileWire] {
+        state.foundations.filter { isCompletedFoundation($0) }
+    }
+
+    private func isCompletedFoundation(_ pile: NertsFoundationPileWire) -> Bool {
+        pile.count >= 13 || pile.topRank == .king
+    }
+
     var body: some View {
         GeometryReader { geo in
             let profile = TableLayoutProfile(size: geo.size)
             ZStack {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        if selection != nil {
+                            selection = nil
+                        }
+                    }
+
                 switch snapshot.phase {
                 case "round_summary", "game_over":
                     summaryPhase(profile: profile)
                 default:
                     if let board = myBoard {
-                        activeNertsArena(board: board, size: geo.size, profile: profile)
+                        if profile.isPhoneLandscape {
+                            phoneLandscapeNertsArena(board: board, size: geo.size, profile: profile)
+                        } else {
+                            activeNertsArena(board: board, size: geo.size, profile: profile)
+                        }
                     }
                 }
             }
@@ -67,7 +92,7 @@ struct NertsGameView: View {
             .peekingPaperOverlay(isPresented: $showScoreSheet) {
                 let built = MultiRoundPadBuilders.nertsPad(state: state, seatID: seatID, tableSeats: tableSeats)
                 PaperScorePadView(
-                    title: "Nerts Score Pad",
+                    title: "",
                     subtitle: "Round \(state.round)",
                     columns: built.columns,
                     rows: built.rows,
@@ -91,35 +116,55 @@ struct NertsGameView: View {
         }
     }
 
-    // MARK: - Active Real-Time Nerts Parlor Table (ZERO Turn Beacon!)
+    // MARK: - Active Real-Time Nerts Parlor Table (Portrait & iPad)
 
     private func activeNertsArena(board: NertsPlayerBoardWire, size: CGSize, profile: TableLayoutProfile) -> some View {
-        let cardW: CGFloat = profile.isCompact ? 62 : (profile.isLandscape ? 82 : 74)
-        let cascadeStep: CGFloat = profile.isCompact ? 22 : (profile.isLandscape ? 26 : 24)
+        let hPad: CGFloat = profile.isCompact ? 8 : 20
+        let colSpacing: CGFloat = profile.isCompact ? 6 : 16
+        let baseCardW: CGFloat = profile.isCompact ? 62 : (profile.isLandscape ? 82 : 74)
+        let cardW = max(46, min(baseCardW, floor((size.width - hPad * 2 - colSpacing * 4) / 5.0)))
+        let baseCascadeStep: CGFloat = profile.isCompact ? 22 : (profile.isLandscape ? 26 : 24)
 
         return VStack(spacing: 0) {
-            // Top Opponent Chairs (ZERO turn beacon! Each wears distinct 8-deck swatch + Nerts countdown badge!)
+            // Top Opponent Chairs (ZERO turn beacon! Top inset protects NertsCountdownBadge, trailing clears peeking score!)
             opponentChairsStrip(profile: profile)
                 .padding(.top, 2)
 
-            // Shared Center Ace Foundation Rivers
+            // Shared Center Ace Foundation Rivers (completed A..K piles collapsed cleanly!)
             sharedFoundationsStrip(profile: profile)
-                .padding(.vertical, profile.isCompact ? 8 : 12)
+                .padding(.vertical, profile.isCompact ? 6 : 12)
 
-            // Personal Nerts Tableau: Nerts Pile + 4 Vertical `.cascadeTopStrip` Work Columns
-            HStack(alignment: .top, spacing: profile.isCompact ? 6 : 16) {
-                // Personal Nerts Pile (leftmost)
-                personalNertsPile(board: board, cardW: cardW, profile: profile)
+            // Personal Nerts Tableau: dynamically compressed cascadeStep + scroll fallback so 8-12 cards NEVER collide with dock!
+            GeometryReader { tableauGeo in
+                let maxPileLen = max(1, board.workPiles.map(\.count).max() ?? 1)
+                let cardH = cardW * 1.404
+                let usableH = max(cardH + 20, tableauGeo.size.height - 8)
+                let adaptiveStep: CGFloat = maxPileLen <= 1
+                    ? baseCascadeStep
+                    : min(baseCascadeStep, max(13, floor((usableH - cardH) / CGFloat(maxPileLen - 1))))
+                let maxStackH = cardH + CGFloat(max(0, maxPileLen - 1)) * adaptiveStep + 18
 
-                // 4 Vertical Cascade Work Columns (`.cascadeTopStrip`!)
-                ForEach(0..<min(4, board.workPiles.count), id: \.self) { col in
-                    workColumn(col: col, pile: board.workPiles[col], cardW: cardW, step: cascadeStep, profile: profile)
+                let row = HStack(alignment: .top, spacing: colSpacing) {
+                    personalNertsPile(board: board, cardW: cardW, profile: profile)
+
+                    ForEach(0..<min(4, board.workPiles.count), id: \.self) { col in
+                        workColumn(col: col, pile: board.workPiles[col], cardW: cardW, step: adaptiveStep, profile: profile)
+                    }
+                }
+                .padding(.horizontal, hPad)
+                .frame(maxWidth: .infinity, alignment: .center)
+
+                if maxStackH > tableauGeo.size.height {
+                    ScrollView(.vertical, showsIndicators: false) {
+                        row.padding(.bottom, 8)
+                    }
+                } else {
+                    row
                 }
             }
-            .padding(.horizontal, profile.isCompact ? 8 : 20)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            // Bottom Dock: Symmetric 4:3 Self-Chair (NO Turn Beacon, NO duplicate Nerts badge!) + Stock/Waste + Stuck?
+            // Bottom Dock: Symmetric 4:3 Self-Chair + Stock/Waste + Stuck?
             ParlorPlayerDock(
                 profile: profile,
                 handedness: prefs.handedness,
@@ -131,52 +176,133 @@ struct NertsGameView: View {
                 nertsCount: nil,
                 deckSwatch: board.deckBack,
                 utility: {
-                    VStack(alignment: prefs.handedness == .left ? .leading : .trailing, spacing: 6) {
-                        if board.stuckVoted {
-                            HStack(spacing: 4) {
-                                Image(systemName: "hand.raised.fill")
-                                    .font(.system(size: 10.5, weight: .bold))
-                                Text("Stuck ✓")
-                                    .font(.caption.weight(.semibold))
-                            }
-                            .foregroundStyle(HousePalette.selectedChipInk)
-                            .padding(.horizontal, 10)
-                            .frame(height: profile.isCompact ? 32 : 34)
-                            .background(HousePalette.selectedChipBg, in: Capsule())
-                            .overlay(Capsule().strokeBorder(HousePalette.dealerDiscBorder, lineWidth: 1))
-                            .accessibilityLabel("Voted stuck")
-                        } else if state.legal.canVoteStuck {
-                            Button {
-                                HouseHaptics.light()
-                                onAction(["action": "vote_stuck"])
-                            } label: {
-                                HStack(spacing: 4) {
-                                    Image(systemName: "hand.raised")
-                                        .font(.system(size: 10.5, weight: .bold))
-                                    Text("Stuck?")
-                                        .font(.caption.weight(.semibold))
-                                }
-                                .foregroundStyle(HousePalette.textSecondary)
-                                .padding(.horizontal, 10)
-                                .frame(height: profile.isCompact ? 32 : 34)
-                                .background(HousePalette.chromeBg, in: Capsule())
-                                .overlay(Capsule().strokeBorder(HousePalette.chromeHairline, lineWidth: 1))
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
+                    stuckUtilityButton(board: board, compact: profile.isCompact)
                 },
                 fan: {
-                    stockAndWasteFan(board: board, cardW: profile.isCompact ? 58 : 74, profile: profile)
+                    stockAndWasteFan(board: board, cardW: profile.isCompact ? 56 : 74, profile: profile)
                 }
             )
             .padding(.bottom, profile.isLandscape ? 10 : (profile.isWide ? 14 : 8))
         }
     }
 
+    // MARK: - Compact iPhone Landscape Layout (`size.height < 470 && width > height`)
+
+    private func phoneLandscapeNertsArena(board: NertsPlayerBoardWire, size: CGSize, profile: TableLayoutProfile) -> some View {
+        let rightRailW: CGFloat = min(228, max(188, size.width * 0.28))
+        let leftAreaW = max(280, size.width - rightRailW - 24)
+        let colSpacing: CGFloat = 5
+        let cardW = max(44, min(54, floor((leftAreaW - colSpacing * 4 - 8) / 5.0)))
+
+        return VStack(spacing: 4) {
+            opponentChairsStrip(profile: profile)
+
+            HStack(alignment: .top, spacing: 10) {
+                // Left Main Zone: Shared Foundations + 5-Column Personal Tableau
+                VStack(spacing: 6) {
+                    sharedFoundationsStrip(profile: profile)
+
+                    GeometryReader { tableauGeo in
+                        let maxPileLen = max(1, board.workPiles.map(\.count).max() ?? 1)
+                        let cardH = cardW * 1.404
+                        let usableH = max(cardH + 16, tableauGeo.size.height - 6)
+                        let adaptiveStep: CGFloat = maxPileLen <= 1
+                            ? 18
+                            : min(18, max(11, floor((usableH - cardH) / CGFloat(maxPileLen - 1))))
+                        let maxStackH = cardH + CGFloat(max(0, maxPileLen - 1)) * adaptiveStep + 16
+
+                        let row = HStack(alignment: .top, spacing: colSpacing) {
+                            personalNertsPile(board: board, cardW: cardW, profile: profile)
+                            ForEach(0..<min(4, board.workPiles.count), id: \.self) { col in
+                                workColumn(col: col, pile: board.workPiles[col], cardW: cardW, step: adaptiveStep, profile: profile)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, alignment: .center)
+
+                        if maxStackH > tableauGeo.size.height {
+                            ScrollView(.vertical, showsIndicators: false) {
+                                row.padding(.bottom, 6)
+                            }
+                        } else {
+                            row
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                .frame(maxWidth: .infinity)
+
+                // Right Rail: Compact Self-Chair + Stuck + Stock/Waste Fan
+                VStack(alignment: .center, spacing: 8) {
+                    HStack(spacing: 8) {
+                        TableSeatPod(
+                            name: tableSeats.displayName(seatID, selfSeatID: seatID),
+                            videoState: presence.selfVideoState(isActiveTurn: false),
+                            seatID: seatID,
+                            isSelf: true,
+                            stat: "\(board.score) pts",
+                            isActiveTurn: false,
+                            nertsCount: nil,
+                            deckSwatch: board.deckBack,
+                            compact: true,
+                            horizontalCompact: true
+                        )
+                        stuckUtilityButton(board: board, compact: true)
+                    }
+
+                    Spacer(minLength: 2)
+
+                    stockAndWasteFan(board: board, cardW: 46, profile: profile)
+                }
+                .frame(width: rightRailW)
+                .padding(.bottom, 4)
+            }
+            .padding(.horizontal, 10)
+            .frame(maxHeight: .infinity)
+        }
+    }
+
+    @ViewBuilder
+    private func stuckUtilityButton(board: NertsPlayerBoardWire, compact: Bool) -> some View {
+        VStack(alignment: prefs.handedness == .left ? .leading : .trailing, spacing: 6) {
+            if board.stuckVoted {
+                HStack(spacing: 4) {
+                    Image(systemName: "hand.raised.fill")
+                        .font(.system(size: 10.5, weight: .bold))
+                    Text("Stuck ✓")
+                        .font(.caption.weight(.semibold))
+                }
+                .foregroundStyle(HousePalette.selectedChipInk)
+                .padding(.horizontal, 10)
+                .frame(height: compact ? 32 : 34)
+                .background(HousePalette.selectedChipBg, in: Capsule())
+                .overlay(Capsule().strokeBorder(HousePalette.dealerDiscBorder, lineWidth: 1))
+                .accessibilityLabel("Voted stuck")
+            } else if state.legal.canVoteStuck {
+                Button {
+                    HouseHaptics.light()
+                    onAction(["action": "vote_stuck"])
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "hand.raised")
+                            .font(.system(size: 10.5, weight: .bold))
+                        Text("Stuck?")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .foregroundStyle(HousePalette.textSecondary)
+                    .padding(.horizontal, 10)
+                    .frame(height: compact ? 32 : 34)
+                    .background(HousePalette.chromeBg, in: Capsule())
+                    .overlay(Capsule().strokeBorder(HousePalette.chromeHairline, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
     @ViewBuilder
     private func opponentChairsStrip(profile: TableLayoutProfile) -> some View {
-        let chairs = HStack(spacing: profile.isCompact ? 14 : (state.players.count > 4 ? 20 : 36)) {
+        let trailingClearance: CGFloat = showPeekingScore ? (profile.isCompact ? 76 : 96) : (profile.isWide ? 24 : 12)
+        let chairs = HStack(spacing: profile.isPhoneLandscape ? 10 : (profile.isCompact ? 14 : (state.players.count > 4 ? 20 : 36))) {
             ForEach(opponentBoards) { opp in
                 TableSeatPod(
                     name: tableSeats.displayName(opp.seatID, selfSeatID: seatID),
@@ -189,15 +315,19 @@ struct NertsGameView: View {
                     deckSwatch: opp.deckBack,
                     callout: opp.stuckVoted ? .subtle("Stuck") : nil,
                     calloutPlacement: .below,
-                    compact: profile.isCompact
+                    compact: profile.isCompact,
+                    horizontalCompact: profile.isPhoneLandscape
                 )
             }
         }
+        // Top inset ensures NertsCountdownBadge (`offset y: -7`) is NEVER clipped inside ScrollView!
+        .padding(.top, 8)
 
-        if state.players.count > 4 {
+        if state.players.count > 4 || (profile.isCompact && opponentBoards.count >= 3) {
             ScrollView(.horizontal, showsIndicators: false) {
                 chairs
-                    .padding(.horizontal, profile.isWide ? 24 : 12)
+                    .padding(.leading, profile.isWide ? 24 : 12)
+                    .padding(.trailing, trailingClearance)
             }
         } else {
             HStack(spacing: 0) {
@@ -205,11 +335,13 @@ struct NertsGameView: View {
                 chairs
                 Spacer(minLength: 4)
             }
+            .padding(.leading, 8)
+            .padding(.trailing, trailingClearance)
         }
     }
 
     private func sharedFoundationsStrip(profile: TableLayoutProfile) -> some View {
-        let cardW: CGFloat = profile.isCompact ? 50 : (profile.isLandscape ? 66 : 60)
+        let cardW: CGFloat = profile.isPhoneLandscape ? 42 : (profile.isCompact ? 50 : (profile.isLandscape ? 66 : 60))
         let canLaunchNewAce = foundationMove(to: nil) != nil
 
         let river = HStack(spacing: profile.isCompact ? 7 : 11) {
@@ -218,29 +350,30 @@ struct NertsGameView: View {
                 playToFoundation(nil)
             } label: {
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(canLaunchNewAce ? HousePalette.selectedChipBg.opacity(0.16) : HousePalette.chromeBg)
+                    .fill(canLaunchNewAce ? CardHandTone.blue.opacity(0.24) : HousePalette.chromeBg)
                     .frame(width: cardW, height: cardW * 1.404)
                     .overlay(
                         RoundedRectangle(cornerRadius: 7, style: .continuous)
                             .strokeBorder(
-                                canLaunchNewAce ? HousePalette.cardLiftRim : HousePalette.chromeHairline,
-                                style: StrokeStyle(lineWidth: canLaunchNewAce ? 1.8 : 1, dash: [4, 3])
+                                canLaunchNewAce ? CardHandTone.blueHighlight : HousePalette.chromeHairline,
+                                style: StrokeStyle(lineWidth: canLaunchNewAce ? 2.0 : 1, dash: [4, 3])
                             )
                     )
                     .overlay(
                         VStack(spacing: 2) {
                             Text("A")
-                                .font(.system(size: profile.isCompact ? 18 : 22, weight: .heavy, design: .rounded))
+                                .font(.system(size: profile.isPhoneLandscape ? 15 : (profile.isCompact ? 18 : 22), weight: .heavy, design: .rounded))
                             Text("NEW")
                                 .font(.system(size: 8.5, weight: .bold))
                         }
-                        .foregroundStyle(canLaunchNewAce ? HousePalette.textPrimary : HousePalette.textMuted)
+                        .foregroundStyle(canLaunchNewAce ? Color.white : HousePalette.textMuted)
                     )
             }
             .buttonStyle(.plain)
             .disabled(!canLaunchNewAce)
 
-            ForEach(state.foundations) { pile in
+            // Active open foundation piles
+            ForEach(activeFoundations) { pile in
                 let accepts = foundationMove(to: pile.index) != nil
                 if let top = pile.cards.last {
                     let justLanded = state.lastFoundationPlay?.foundationIndex == pile.index
@@ -251,6 +384,8 @@ struct NertsGameView: View {
                         size: .table,
                         isPlayable: accepts,
                         explicitWidth: cardW,
+                        useWarmStock: accepts,
+                        handTone: accepts ? .choice : nil,
                         action: accepts ? { playToFoundation(pile.index) } : nil
                     )
                     .overlay(
@@ -276,8 +411,34 @@ struct NertsGameView: View {
                     }
                 }
             }
+
+            // Collapsed finished A..K (13-card) foundation piles so 8-player lanes stay scannable!
+            if !completedFoundations.isEmpty {
+                HStack(spacing: 5) {
+                    ForEach(completedFoundations) { pile in
+                        let suitColor = pile.suit.feltTint(highContrast: prefs.highContrast)
+                        VStack(spacing: 2) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.system(size: profile.isCompact ? 10 : 11.5, weight: .bold))
+                                .foregroundStyle(CardHandTone.feltMint)
+                            Text("K\(pile.suit.symbol)")
+                                .font(.system(size: profile.isCompact ? 11.5 : 13, weight: .black, design: .rounded))
+                                .foregroundStyle(suitColor)
+                        }
+                        .frame(width: profile.isCompact ? 34 : 40, height: cardW * 1.15)
+                        .background(HousePalette.chromeBg, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .strokeBorder(CardHandTone.feltMint.opacity(0.45), lineWidth: 1)
+                        )
+                        .accessibilityLabel("Completed \(pile.suit.rawValue) foundation, Ace through King")
+                    }
+                }
+                .padding(.leading, 4)
+            }
         }
         .padding(.horizontal, profile.isWide ? 24 : 12)
+
         return ViewThatFits(in: .horizontal) {
             river
             ScrollView(.horizontal, showsIndicators: false) { river }
@@ -286,15 +447,48 @@ struct NertsGameView: View {
 
     private var dropMark: some View {
         Image(systemName: "arrow.down.circle.fill")
-            .font(.system(size: 22, weight: .bold))
+            .font(.system(size: 20, weight: .bold))
             .symbolRenderingMode(.palette)
-            .foregroundStyle(.white, HousePalette.well)
+            .foregroundStyle(.white, CardHandTone.blue)
             .padding(3)
             .allowsHitTesting(false)
     }
 
+    // MARK: - Legal Move Queries for Playable Rim vs. Resting Shade
+
+    private func hasAnyLegalMove(for source: NertsSelection) -> Bool {
+        if !foundationPlays(for: source).isEmpty { return true }
+        switch source {
+        case .nerts:
+            return state.legal.workMoves.contains { $0.source == .nerts }
+        case .waste:
+            return state.legal.workMoves.contains { $0.source == .waste }
+        case let .work(col, count):
+            return state.legal.workMoves.contains { $0.source == .work(col: col, count: count) }
+        }
+    }
+
+    private func foundationPlays(for source: NertsSelection) -> [NertsFoundationPlayOption] {
+        state.legal.foundationPlays.filter { matchesSource($0.source, source) }
+    }
+
+    private func preferredFoundationPlay(for source: NertsSelection) -> NertsFoundationPlayOption? {
+        let plays = foundationPlays(for: source)
+        guard !plays.isEmpty else { return nil }
+        return plays.first(where: { $0.foundationIndex == nil }) ?? plays.first
+    }
+
+    private func fireFoundationPlay(_ play: NertsFoundationPlayOption) {
+        selection = nil
+        HouseHaptics.medium()
+        onAction(play.actionJSON())
+    }
+
     private func personalNertsPile(board: NertsPlayerBoardWire, cardW: CGFloat, profile: TableLayoutProfile) -> some View {
         let isSelected = selection == .nerts
+        let canMove = hasAnyLegalMove(for: .nerts)
+        let quickFoundation = preferredFoundationPlay(for: .nerts)
+
         return VStack(spacing: 4) {
             if let top = board.nertsTop {
                 ZStack {
@@ -308,15 +502,24 @@ struct NertsGameView: View {
                             .offset(x: -1.8, y: 1.8)
                             .allowsHitTesting(false)
                     }
-                    PlayingCardView(
-                        card: top.toPitchCard(),
+                    NertsSwipeableCard(
+                        card: top,
                         prefs: prefs,
-                        size: .table,
                         displayMode: .fanSideIndex,
-                        isPlayable: true,
+                        cardWidth: cardW,
+                        cornerRadius: profile.isCompact ? 6.5 : 8,
+                        tone: canMove ? .choice : .resting,
                         isSelected: isSelected,
-                        explicitWidth: cardW,
-                        action: { toggle(.nerts) }
+                        showFoundationHint: isSelected && quickFoundation != nil,
+                        canSwipeUp: quickFoundation != nil,
+                        onTap: {
+                            handleSourceTap(.nerts, canMove: canMove)
+                        },
+                        onSwipeUp: {
+                            if let play = preferredFoundationPlay(for: .nerts) {
+                                fireFoundationPlay(play)
+                            }
+                        }
                     )
                 }
             } else {
@@ -370,41 +573,68 @@ struct NertsGameView: View {
                     handleWorkTap(col: col, cardIndex: nil, pile: pile)
                 } label: {
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(acceptsDrop ? HousePalette.cardLiftRim.opacity(0.24) : HousePalette.chromeBg)
+                        .fill(acceptsDrop ? CardHandTone.blue.opacity(0.24) : HousePalette.chromeBg)
                         .frame(width: cardW, height: cardH)
                         .overlay(
                             RoundedRectangle(cornerRadius: 8, style: .continuous)
                                 .strokeBorder(
-                                    acceptsDrop ? HousePalette.cardLiftRim : HousePalette.chromeHairline,
-                                    style: StrokeStyle(lineWidth: acceptsDrop ? 1.8 : 1, dash: [4, 3])
+                                    acceptsDrop ? CardHandTone.blueHighlight : HousePalette.chromeHairline,
+                                    style: StrokeStyle(lineWidth: acceptsDrop ? 2.0 : 1, dash: [4, 3])
                                 )
                         )
+                        .overlay {
+                            if acceptsDrop { dropMark }
+                        }
                 }
                 .buttonStyle(.plain)
             } else {
                 ZStack(alignment: .top) {
                     ForEach(Array(pile.enumerated()), id: \.element.id) { idx, card in
                         let isTop = idx == pile.count - 1
+                        let countFromBottom = pile.count - idx
+                        let source = NertsSelection.work(col: col, count: countFromBottom)
                         let isSelected: Bool = {
                             if case let .work(sCol, sCount) = selection, sCol == col {
                                 return idx >= pile.count - sCount
                             }
                             return false
                         }()
-                        PlayingCardView(
-                            card: card.toPitchCard(),
+                        let isSelectionHead: Bool = {
+                            if case let .work(sCol, sCount) = selection, sCol == col {
+                                return idx == pile.count - sCount
+                            }
+                            return false
+                        }()
+                        let canMove = hasAnyLegalMove(for: source)
+                        let quickFoundation = isTop ? preferredFoundationPlay(for: source) : nil
+
+                        NertsSwipeableCard(
+                            card: card,
                             prefs: prefs,
-                            size: .table,
                             displayMode: .cascadeTopStrip,
-                            isPlayable: true,
+                            cardWidth: cardW,
+                            cornerRadius: profile.isCompact ? 6.5 : 8,
+                            tone: canMove ? .choice : .resting,
                             isSelected: isSelected,
-                            explicitWidth: cardW,
-                            explicitCornerRadius: profile.isCompact ? 6.5 : 8,
-                            action: { handleWorkTap(col: col, cardIndex: idx, pile: pile) }
+                            showFoundationHint: isSelectionHead && isTop && quickFoundation != nil,
+                            canSwipeUp: quickFoundation != nil,
+                            onTap: {
+                                handleWorkTap(col: col, cardIndex: idx, pile: pile)
+                            },
+                            onSwipeUp: {
+                                if let play = preferredFoundationPlay(for: source) {
+                                    fireFoundationPlay(play)
+                                }
+                            }
                         )
                         .overlay(alignment: .bottomTrailing) {
                             if isTop && acceptsDrop { dropMark }
                         }
+                        .overlay(
+                            RoundedRectangle(cornerRadius: profile.isCompact ? 6.5 : 8, style: .continuous)
+                                .strokeBorder(isTop && acceptsDrop ? CardHandTone.blueHighlight : Color.clear, lineWidth: 2)
+                                .allowsHitTesting(false)
+                        )
                         .offset(y: CGFloat(idx) * step)
                         .zIndex(Double(idx))
                     }
@@ -417,8 +647,10 @@ struct NertsGameView: View {
     /// Stock Flip Deck + authentic 3-Card Overlapped Horizontal Waste Fan!
     private func stockAndWasteFan(board: NertsPlayerBoardWire, cardW: CGFloat, profile: TableLayoutProfile) -> some View {
         let fanCards = Array(board.wasteFan.suffix(3))
-        let fanStep: CGFloat = profile.isCompact ? 23 : 30
+        let fanStep: CGFloat = profile.isPhoneLandscape ? 18 : (profile.isCompact ? 22 : 30)
         let fanW = cardW + CGFloat(max(0, fanCards.count - 1)) * fanStep
+        let wasteCanMove = hasAnyLegalMove(for: .waste)
+        let wasteQuickFoundation = preferredFoundationPlay(for: .waste)
 
         return HStack(alignment: .center, spacing: profile.isCompact ? 10 : 14) {
             // Flip Stock
@@ -458,19 +690,44 @@ struct NertsGameView: View {
                     } else {
                         ForEach(Array(fanCards.enumerated()), id: \.element.id) { idx, card in
                             let isTop = idx == fanCards.count - 1
-                            PlayingCardView(
-                                card: card.toPitchCard(),
-                                prefs: prefs,
-                                size: .table,
-                                displayMode: .fanSideIndex,
-                                isPlayable: isTop,
-                                isSelected: isTop && selection == .waste,
-                                explicitWidth: cardW,
-                                directionalShadowX: -4,
-                                action: isTop ? { toggle(.waste) } : nil
-                            )
-                            .offset(x: CGFloat(idx) * fanStep)
-                            .zIndex(Double(idx))
+                            if isTop {
+                                NertsSwipeableCard(
+                                    card: card,
+                                    prefs: prefs,
+                                    displayMode: .fanSideIndex,
+                                    cardWidth: cardW,
+                                    cornerRadius: profile.isCompact ? 6.5 : 8,
+                                    tone: wasteCanMove ? .choice : .resting,
+                                    isSelected: selection == .waste,
+                                    showFoundationHint: selection == .waste && wasteQuickFoundation != nil,
+                                    canSwipeUp: wasteQuickFoundation != nil,
+                                    directionalShadowX: -4,
+                                    onTap: {
+                                        handleSourceTap(.waste, canMove: wasteCanMove)
+                                    },
+                                    onSwipeUp: {
+                                        if let play = preferredFoundationPlay(for: .waste) {
+                                            fireFoundationPlay(play)
+                                        }
+                                    }
+                                )
+                                .offset(x: CGFloat(idx) * fanStep)
+                                .zIndex(Double(idx))
+                            } else {
+                                PlayingCardView(
+                                    card: card.toPitchCard(),
+                                    prefs: prefs,
+                                    size: .table,
+                                    displayMode: .fanSideIndex,
+                                    isPlayable: false,
+                                    explicitWidth: cardW,
+                                    useWarmStock: true,
+                                    handTone: .resting,
+                                    directionalShadowX: -4
+                                )
+                                .offset(x: CGFloat(idx) * fanStep)
+                                .zIndex(Double(idx))
+                            }
                         }
                     }
                 }
@@ -483,7 +740,7 @@ struct NertsGameView: View {
         }
     }
 
-    // MARK: - Nerts Fast-Tap Interactions
+    // MARK: - Nerts Fast-Tap & Swipe-Up Interactions
 
     private func matchingWorkMove(from sel: NertsSelection, toCol: Int) -> NertsWorkMoveOption? {
         switch sel {
@@ -514,9 +771,24 @@ struct NertsGameView: View {
         return Pick(source: selection, ids: cards.map(\.id))
     }
 
-    private func toggle(_ source: NertsSelection) {
+    /// 2nd tap auto-commits an unambiguous Ace-to-new-foundation or open-foundation play!
+    /// If no foundation play exists, 2nd tap deselects cleanly.
+    private func handleSourceTap(_ source: NertsSelection, canMove: Bool) {
+        if selection == source {
+            if let play = preferredFoundationPlay(for: source) {
+                fireFoundationPlay(play)
+            } else {
+                HouseHaptics.selection()
+                selection = nil
+            }
+            return
+        }
+        guard canMove else {
+            selection = nil
+            return
+        }
         HouseHaptics.selection()
-        selection = selection == source ? nil : source
+        selection = source
     }
 
     private func foundationMove(to index: Int?) -> NertsFoundationPlayOption? {
@@ -526,13 +798,13 @@ struct NertsGameView: View {
 
     private func playToFoundation(_ index: Int?) {
         guard let play = foundationMove(to: index) else { return }
-        selection = nil
-        HouseHaptics.medium()
-        onAction(play.actionJSON())
+        fireFoundationPlay(play)
     }
 
+    /// When a card is already selected and can legally drop onto `col`, tapping ANY card
+    /// in `col` (or empty `col`) executes the work drop instead of abandoning the pick!
     private func handleWorkTap(col: Int, cardIndex: Int?, pile: [WireCard]) {
-        if let sel = selection, cardIndex == pile.indices.last,
+        if let sel = selection,
            let move = matchingWorkMove(from: sel, toCol: col) {
             HouseHaptics.medium()
             onAction(move.actionJSON())
@@ -543,7 +815,8 @@ struct NertsGameView: View {
             selection = nil
             return
         }
-        toggle(.work(col: col, count: pile.count - cardIndex))
+        let source = NertsSelection.work(col: col, count: pile.count - cardIndex)
+        handleSourceTap(source, canMove: hasAnyLegalMove(for: source))
     }
 
     private func matchesSource(_ source: NertsFoundationSourceWire, _ sel: NertsSelection) -> Bool {
@@ -566,7 +839,7 @@ struct NertsGameView: View {
                 }
 
                 PaperScorePadView(
-                    title: "Nerts Score Pad",
+                    title: "",
                     subtitle: "Round \(state.round)",
                     columns: built.columns,
                     rows: built.rows,
@@ -590,8 +863,102 @@ struct NertsGameView: View {
                     DealAgainButton(restart: restart)
                 }
             }
-            .frame(maxWidth: 560)
+            .frame(maxWidth: state.players.count >= 6 ? 760 : 560)
             .padding(profile.isWide ? 22 : 14)
         }
+    }
+}
+
+// MARK: - Nerts Pitch-Elevated Card (Zero -6pt Shift, Playable Rim, Swipe-Up Foundation Commit)
+
+private struct NertsSwipeableCard: View {
+    let card: WireCard
+    let prefs: PersonalPrefs
+    let displayMode: CardDisplayMode
+    let cardWidth: CGFloat
+    let cornerRadius: CGFloat
+    let tone: CardHandTone
+    let isSelected: Bool
+    let showFoundationHint: Bool
+    let canSwipeUp: Bool
+    var directionalShadowX: CGFloat = 0
+    let onTap: () -> Void
+    let onSwipeUp: () -> Void
+
+    @GestureState private var drag = CGSize.zero
+
+    private var cardHeight: CGFloat { cardWidth * 1.404 }
+    private var tabHeight: CGFloat { 19 }
+
+    private func commitsSwipe(_ t: CGSize) -> Bool {
+        -t.height > max(36, abs(t.width))
+    }
+
+    var body: some View {
+        let swiping = canSwipeUp && drag.height < -6 && abs(drag.height) >= abs(drag.width) * 0.5
+        let showTab = showFoundationHint && !swiping
+        let marked = isSelected || (canSwipeUp && commitsSwipe(drag))
+        let cancelCascadeShift: CGFloat = (displayMode == .cascadeTopStrip && marked) ? 6 : 0
+        let tabRadius = min(7, cardWidth * 0.12)
+
+        Button(action: onTap) {
+            VStack(spacing: -2) {
+                if showTab {
+                    Text("↑ Play")
+                        .font(.system(size: min(11, max(8.5, cardWidth * 0.19)), weight: .bold))
+                        .foregroundStyle(.white)
+                        .frame(width: cardWidth, height: tabHeight)
+                        .background(
+                            UnevenRoundedRectangle(
+                                topLeadingRadius: tabRadius,
+                                bottomLeadingRadius: 0,
+                                bottomTrailingRadius: 0,
+                                topTrailingRadius: tabRadius,
+                                style: .continuous
+                            )
+                            .fill(CardHandTone.blue)
+                        )
+                }
+
+                PlayingCardView(
+                    card: card.toPitchCard(),
+                    prefs: prefs,
+                    size: .table,
+                    displayMode: displayMode,
+                    isPlayable: tone == .choice,
+                    isDimmed: false,
+                    isSelected: marked,
+                    explicitWidth: cardWidth,
+                    explicitCornerRadius: cornerRadius,
+                    useWarmStock: true,
+                    handTone: tone,
+                    directionalShadowX: directionalShadowX
+                )
+                .offset(x: cancelCascadeShift)
+            }
+            .contentShape(
+                CardWithTabShape(
+                    cardWidth: cardWidth,
+                    cardHeight: cardHeight,
+                    tabWidth: showTab ? cardWidth : 0,
+                    tabHeight: showTab ? tabHeight : 0,
+                    alignTrailing: false
+                )
+            )
+        }
+        .buttonStyle(.plain)
+        .highPriorityGesture(
+            DragGesture(minimumDistance: 12, coordinateSpace: .global)
+                .updating($drag) { value, state, _ in
+                    if canSwipeUp { state = value.translation }
+                }
+                .onEnded { value in
+                    if canSwipeUp && commitsSwipe(value.translation) {
+                        onSwipeUp()
+                    }
+                }
+        )
+        .offset(y: canSwipeUp ? min(0, drag.height) : 0)
+        .frame(width: cardWidth, height: cardHeight, alignment: .bottom)
     }
 }

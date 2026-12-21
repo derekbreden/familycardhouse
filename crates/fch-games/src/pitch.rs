@@ -129,7 +129,7 @@ impl Default for PitchRules {
             auto_discard: true,
             call_partner: true,
             reveal_partner_immediately: false,
-            enable_cut_ritual: true,
+            enable_cut_ritual: false,
             trump_only: true,
             award_game_point: false,
             allow_rewind: true,
@@ -3520,6 +3520,7 @@ mod tests {
     #[test]
     fn full_five_handed_hand_scoring_rewind_and_snapshot_roundtrip() {
         let mut rules = PitchRules::default();
+        rules.enable_cut_ritual = true;
         rules.seed = Some(42);
         let mut engine = PitchEngine::new(five_seats(), rules).unwrap();
         assert_card_conservation(&engine);
@@ -4382,6 +4383,7 @@ mod tests {
         // Stress test across 20 deterministic seeds: conservation + secrecy + full 13-point ledger!
         for seed in 1..=20u64 {
             let mut rules = PitchRules::default();
+            rules.enable_cut_ritual = true;
             rules.seed = Some(seed);
             let mut engine = PitchEngine::new(five_seats(), rules).unwrap();
             assert_card_conservation(&engine);
@@ -6341,5 +6343,24 @@ mod tests {
         let l_tie = tie_e.last_ledger.as_ref().unwrap();
         let tie_game = l_tie.awards.iter().find(|a| a.category == "game").unwrap();
         assert!(tie_game.won_by.is_none(), "tied top pairs (4 vs 4) must not award Game");
+    }
+
+    #[test]
+    fn default_rules_retire_cut_ritual_and_start_in_auction() {
+        let defaults = PitchRules::default();
+        assert!(!defaults.enable_cut_ritual);
+
+        let engine = PitchEngine::new(five_seats(), defaults).unwrap();
+        assert_eq!(engine.phase, PitchPhase::Auction);
+        let view = engine.view_for(Some("may".into()));
+        assert_eq!(view.phase, "auction");
+        assert_eq!(view.state["your_hand"].as_array().unwrap().len(), 9);
+        assert_eq!(view.state["stock_count"], 9);
+
+        // Explicit opt-in remains functional for legacy rules or tests.
+        let mut with_cut = PitchRules::default();
+        with_cut.enable_cut_ritual = true;
+        let cut_engine = PitchEngine::new(five_seats(), with_cut).unwrap();
+        assert_eq!(cut_engine.phase, PitchPhase::Cut);
     }
 }

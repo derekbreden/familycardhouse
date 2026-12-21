@@ -26,6 +26,9 @@ export class VideoHangout {
     this.audioEnabled = true;
     this.videoEnabled = true;
     this.inExternalCall = false;
+    this.savedMediaBeforeExternalCall = null;
+    this.preferredAudio = true;
+    this.preferredVideo = true;
     this.lowBandwidth = false;
     this.layout = 'around_table';
     this.mySeatId = null;
@@ -50,6 +53,13 @@ export class VideoHangout {
     });
   }
 
+  formatSelfLabel(name) {
+    const trimmed = String(name || '').trim();
+    if (!trimmed || trimmed.toLowerCase() === 'you') return 'You';
+    if (/\(you\)$/i.test(trimmed)) return trimmed;
+    return `${trimmed} (You)`;
+  }
+
   configure({ mySeatId, myName, seats, iceServers, prefs }) {
     if (mySeatId !== undefined) this.mySeatId = mySeatId;
     if (myName) this.myName = myName;
@@ -58,13 +68,15 @@ export class VideoHangout {
       for (const s of seats) {
         this.seatNames.set(s.id, s.name);
         const label = this.tiles.get(s.id)?.querySelector('.tile-label span');
-        if (label) label.textContent = s.id === this.mySeatId ? s.name + ' (You)' : s.name;
+        if (label) label.textContent = s.id === this.mySeatId ? this.formatSelfLabel(s.name) : s.name;
       }
     }
     if (Array.isArray(iceServers)) {
       this.iceServers = iceServers;
     }
     if (prefs) {
+      if (typeof prefs.auto_join_audio === 'boolean') this.preferredAudio = prefs.auto_join_audio;
+      if (typeof prefs.auto_join_camera === 'boolean') this.preferredVideo = prefs.auto_join_camera;
       if (this.lowBandwidth !== Boolean(prefs.prefer_low_bandwidth)) {
         this.lowBandwidth = Boolean(prefs.prefer_low_bandwidth);
         for (const track of this.localStream?.getVideoTracks() || []) {
@@ -136,8 +148,10 @@ export class VideoHangout {
     let slot = 0;
     for (const tile of this.tiles.values()) {
       const column = Math.floor(slot / rows);
-      const x = Number.parseFloat(tile.style.left) || innerWidth - (column + 1) * (width + gap);
-      const y = Number.parseFloat(tile.style.top) || 72 + (slot % rows) * (height + gap);
+      const parsedX = Number.parseFloat(tile.style.left);
+      const parsedY = Number.parseFloat(tile.style.top);
+      const x = Number.isFinite(parsedX) ? parsedX : innerWidth - (column + 1) * (width + gap);
+      const y = Number.isFinite(parsedY) ? parsedY : 72 + (slot % rows) * (height + gap);
       tile.style.left = Math.max(gap, Math.min(x, innerWidth - width - gap)) + 'px';
       tile.style.top = Math.max(gap, Math.min(y, innerHeight - height - gap)) + 'px';
       slot++;
@@ -149,6 +163,7 @@ export class VideoHangout {
     if (this.localStream) return false;
 
     this.inExternalCall = false;
+    this.savedMediaBeforeExternalCall = null;
     const stream = this.localStream = new MediaStream();
     const videoConstraints = video && !audioOnly && this.videoConstraints();
     const audioConstraints = audio
@@ -189,7 +204,7 @@ export class VideoHangout {
       return false;
     }
     this.joined = true;
-    const selfLabel = (this.myName || '').trim().toLowerCase() === 'you' ? 'You' : `${this.myName} (You)`;
+    const selfLabel = this.formatSelfLabel(this.myName);
     this.ensureTile(this.mySeatId || 'self', selfLabel, this.localStream, true);
     await this.populateAudioOutputs();
     if (stream !== this.localStream) return false;
@@ -201,6 +216,7 @@ export class VideoHangout {
 
   leave() {
     this.joined = false;
+    this.savedMediaBeforeExternalCall = null;
     this.rejoining = new Set(this.peers.keys());
     for (const [, entry] of this.peers) {
       try { entry.pc.close(); } catch {}
@@ -279,10 +295,17 @@ export class VideoHangout {
   }
 
   setExternalCall(onExternal) {
-    this.inExternalCall = onExternal;
-    if (onExternal && !this.joined && this.localStream) return this.leave();
-    if (onExternal && this.joined) {
+    const wasExternal = this.inExternalCall;
+    this.inExternalCall = Boolean(onExternal);
+    if (this.inExternalCall && !this.joined && this.localStream) return this.leave();
+    if (this.inExternalCall && this.joined) {
       // Do not clobber the user's active FaceTime/Discord/phone call.
+      if (!wasExternal) {
+        this.savedMediaBeforeExternalCall = {
+          audio: this.audioEnabled,
+          video: this.videoEnabled,
+        };
+      }
       this.audioEnabled = false;
       this.videoEnabled = false;
       if (this.localStream) {
@@ -292,7 +315,19 @@ export class VideoHangout {
         const v = tile.querySelector('video');
         if (v) v.muted = true;
       }
-    } else if (!onExternal && this.joined) {
+    } else if (!this.inExternalCall && this.joined) {
+      if (wasExternal) {
+        const prior = this.savedMediaBeforeExternalCall;
+        this.savedMediaBeforeExternalCall = null;
+        const wantAudio = prior ? prior.audio : this.preferredAudio;
+        const wantVideo = this.layout === 'audio_only' ? false : (prior ? prior.video : this.preferredVideo);
+        const audioTracks = this.localStream?.getAudioTracks().filter(t => t.readyState === 'live') || [];
+        const videoTracks = this.localStream?.getVideoTracks().filter(t => t.readyState === 'live') || [];
+        for (const t of audioTracks) t.enabled = wantAudio;
+        for (const t of videoTracks) t.enabled = wantVideo;
+        this.audioEnabled = wantAudio && audioTracks.length > 0;
+        this.videoEnabled = wantVideo && videoTracks.length > 0;
+      }
       for (const [id, tile] of this.tiles) {
         const v = tile.querySelector('video');
         if (v && id !== (this.mySeatId || 'self')) v.muted = false;

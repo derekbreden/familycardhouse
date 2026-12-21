@@ -20,19 +20,22 @@ const config: CapacitorConfig = {
     allowNavigation: [
       "familycardhouse.com",
       "*.familycardhouse.com",
+      "fch-relay.derekbreden.workers.dev",
       "*.local",
       "*.lan",
       "*.home.arpa",
       "localhost",
       "127.0.0.1",
       "10.0.2.2",
+      "10.*.*.*",
+      "192.168.*.*",
     ],
   },
   android: {
     allowMixedContent: true,
     captureInput: true,
     webContentsDebuggingEnabled: false,
-    appendUserAgent: "FamilyCardHouseAndroid/0.2",
+    appendUserAgent: "FamilyCardHouseAndroid/0.3.6",
   },
 };
 

@@ -1,6 +1,111 @@
 import { RANK_LABELS, jesterHatSvg, jokerStarSvg, face, pip, roadBack, nertsBack } from './pitch-deck.js';
 export { RANK_LABELS, jesterHatSvg, jokerStarSvg };
 
+export function prefersReducedMotion() {
+  return typeof window !== 'undefined'
+    && typeof window.matchMedia === 'function'
+    && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+const rootStates = new WeakMap();
+export function getRootState(root, init = () => ({}), scope = 'default') {
+  if (!root || (typeof root !== 'object' && typeof root !== 'function')) {
+    return typeof init === 'function' ? init() : init;
+  }
+  let bucket = rootStates.get(root);
+  if (!bucket) {
+    bucket = new Map();
+    rootStates.set(root, bucket);
+  }
+  if (!bucket.has(scope)) {
+    bucket.set(scope, typeof init === 'function' ? init() : init);
+  }
+  return bucket.get(scope);
+}
+
+export function lockActionButtons(container, { timeout = 1500, feedbackEl = null, onUnlock = null } = {}) {
+  if (!container) return () => {};
+  const targets = container.matches?.('button')
+    ? (container.disabled ? [] : [container])
+    : [...container.querySelectorAll('button:not(:disabled)')];
+  container.setAttribute?.('aria-busy', 'true');
+  for (const btn of targets) btn.disabled = true;
+  let done = false;
+  let timer = null;
+  let observer = null;
+  function unlock() {
+    if (done) return;
+    done = true;
+    if (timer != null) clearTimeout(timer);
+    observer?.disconnect();
+    if (container.isConnected) {
+      container.removeAttribute?.('aria-busy');
+      for (const btn of targets) {
+        if (btn.isConnected) btn.disabled = false;
+      }
+      onUnlock?.();
+    }
+  }
+  if (timeout > 0) timer = setTimeout(unlock, timeout);
+  const fb = feedbackEl || (typeof document !== 'undefined' ? document.getElementById('table-feedback') : null);
+  if (fb && typeof MutationObserver !== 'undefined') {
+    observer = new MutationObserver(() => {
+      if (fb.textContent && fb.textContent.trim()) unlock();
+    });
+    observer.observe(fb, { childList: true, characterData: true, subtree: true });
+  }
+  return unlock;
+}
+
+export function captureCardPositions(root, selector = '[data-card]') {
+  const map = new Map();
+  if (!root) return map;
+  for (const el of root.querySelectorAll(selector)) {
+    const key = el.dataset.card;
+    if (key == null) continue;
+    const rect = el.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0) map.set(String(key), rect);
+  }
+  return map;
+}
+
+export function animateCardFlight(el, fromRect, {
+  duration = 360,
+  easing = 'cubic-bezier(.22,.64,.27,1)',
+  delay = 0,
+} = {}) {
+  if (!el || !fromRect?.width || prefersReducedMotion() || typeof el.animate !== 'function') return null;
+  const toRect = el.getBoundingClientRect();
+  if (!toRect.width || !toRect.height) return null;
+  const dx = (fromRect.left + fromRect.width / 2) - (toRect.left + toRect.width / 2);
+  const dy = (fromRect.top + fromRect.height / 2) - (toRect.top + toRect.height / 2);
+  const scale = fromRect.width / toRect.width;
+  if (Math.hypot(dx, dy) < 1 && Math.abs(scale - 1) < 0.02) return null;
+  return el.animate(
+    [
+      { transform: `translate(${dx}px, ${dy}px) scale(${scale})` },
+      { transform: 'none' },
+    ],
+    { duration, delay, easing, fill: delay > 0 ? 'backwards' : 'none' },
+  );
+}
+
+export function animateHandReflow(container, prevPositions, {
+  selector = '[data-card]',
+  duration = 260,
+  easing = 'cubic-bezier(.22,.64,.27,1)',
+} = {}) {
+  if (!container || !prevPositions?.size || prefersReducedMotion()) return [];
+  const anims = [];
+  for (const el of container.querySelectorAll(selector)) {
+    const prev = prevPositions.get(String(el.dataset.card));
+    if (!prev) continue;
+    const anim = animateCardFlight(el, prev, { duration, easing });
+    if (anim) anims.push(anim);
+  }
+  return anims;
+}
+
 export const SUIT_SYMBOLS = {
   clubs: '♣',
   diamonds: '♦',
@@ -167,7 +272,7 @@ export function pitchCardRole(card, trumpSuit, pointsMode = 'thirteen') {
   }
   if (!trumpSuit) return { kind: 'off', isTrump: false };
   if (p.suitKey === trumpSuit) {
-    if (p.rankKey === 'three' && mode === 'thirteen') {
+    if (p.rankKey === 'three' && mode !== 'three') {
       return { kind: 'on_three', isTrump: true, effectiveTrump: trumpSuit, threePt: true };
     }
     return { kind: 'natural_trump', isTrump: true, effectiveTrump: trumpSuit };
@@ -183,7 +288,7 @@ export function pitchCardRole(card, trumpSuit, pointsMode = 'thirteen') {
   return { kind: 'off', isTrump: false };
 }
 
-export function orderPitchHand(cards, { trumpSuit = null, pointsMode = 'thirteen' } = {}) {
+export function orderPitchHand(cards, { trumpSuit = null, pointsMode = 'thirteen', firstJokerHigh = true } = {}) {
   const list = [...(cards || [])];
   if (!list.length) return [];
 
@@ -191,11 +296,13 @@ export function orderPitchHand(cards, { trumpSuit = null, pointsMode = 'thirteen
     const trumps = [];
     const offs = [];
     for (const c of list) {
-      const s = pitchTrumpStrength(c, trumpSuit, pointsMode);
+      const s = pitchTrumpStrength(c, trumpSuit, pointsMode, firstJokerHigh);
       if (s !== null) trumps.push({ card: c, strength: s });
       else offs.push(c);
     }
-    trumps.sort((a, b) => (b.strength - a.strength) || ((a.card.id || 0) - (b.card.id || 0)));
+    trumps.sort((a, b) => (b.strength - a.strength)
+      || ((cardParts(b.card).isHighJoker ? 1 : 0) - (cardParts(a.card).isHighJoker ? 1 : 0))
+      || ((a.card.id || 0) - (b.card.id || 0)));
 
     const offSuitSet = new Set(offs.map((c) => cardParts(c).suitKey).filter(Boolean));
     const orderedOffSuits = alternatingRemaining(offSuitSet, !SUIT_IS_RED[trumpSuit]);
@@ -262,8 +369,8 @@ export function orderPitchHand(cards, { trumpSuit = null, pointsMode = 'thirteen
   return out;
 }
 
-export function pitchExchangePartition(cards, { trumpSuit = null, pointsMode = 'thirteen' } = {}) {
-  const ordered = orderPitchHand(cards, { trumpSuit, pointsMode });
+export function pitchExchangePartition(cards, { trumpSuit = null, pointsMode = 'thirteen', firstJokerHigh = true } = {}) {
+  const ordered = orderPitchHand(cards, { trumpSuit, pointsMode, firstJokerHigh });
   const trumpKeepers = [];
   const offSuitPool = [];
   for (const item of ordered) {
@@ -336,12 +443,27 @@ export function orderCribbageHand(cards) {
 }
 
 export function orderRollingGreenHand(cards, mode = 'bySuit') {
-  if (mode === 'byRank') return orderCribbageHand(cards);
   const list = [...(cards || [])];
   if (!list.length) return [];
-  const suitOrder = alternatingSuitOrder(list.map((c) => cardParts(c).suitKey));
+  const jokers = list
+    .filter((c) => cardParts(c).isJoker)
+    .sort((a, b) => ((cardParts(b).isHighJoker ? 2 : 1) - (cardParts(a).isHighJoker ? 2 : 1))
+      || ((a.id || 0) - (b.id || 0)));
+  const suited = list.filter((c) => !cardParts(c).isJoker);
+
+  if (mode === 'byRank') {
+    const orderedSuited = orderCribbageHand(suited);
+    const orderedJokers = jokers.map((card, idx) => ({
+      card,
+      gapBefore: idx === 0 && orderedSuited.length ? 'suit' : 'none',
+      pitchRole: { kind: 'off', isTrump: false },
+    }));
+    return [...orderedSuited, ...orderedJokers];
+  }
+
+  const suitOrder = alternatingSuitOrder(suited.map((c) => cardParts(c).suitKey));
   const suitIdx = Object.fromEntries(suitOrder.map((s, i) => [s, i]));
-  list.sort((a, b) => {
+  suited.sort((a, b) => {
     const pa = cardParts(a);
     const pb = cardParts(b);
     const sa = suitIdx[pa.suitKey] ?? 99;
@@ -349,20 +471,27 @@ export function orderRollingGreenHand(cards, mode = 'bySuit') {
     if (sa !== sb) return sa - sb;
     return (RANK_ORDER_ACE_LOW[pa.rankKey] ?? 99) - (RANK_ORDER_ACE_LOW[pb.rankKey] ?? 99);
   });
+
+  const out = jokers.map((card) => ({
+    card,
+    gapBefore: 'none',
+    pitchRole: { kind: 'off', isTrump: false },
+  }));
   let prevSuit = null;
-  return list.map((card) => {
+  suited.forEach((card, idx) => {
     const sk = cardParts(card).suitKey;
-    const gap = prevSuit && prevSuit !== sk ? 'suit' : 'none';
+    const gap = idx === 0 && jokers.length ? 'suit' : (prevSuit && prevSuit !== sk ? 'suit' : 'none');
     prevSuit = sk;
-    return { card, gapBefore: gap, pitchRole: { kind: 'off', isTrump: false } };
+    out.push({ card, gapBefore: gap, pitchRole: { kind: 'off', isTrump: false } });
   });
+  return out;
 }
 
 // Legacy alias kept compatible if referenced anywhere
-export function sortHandCards(cards, { trumpSuit = null, mode = 'trump_first', pointsMode = 'thirteen' } = {}) {
+export function sortHandCards(cards, { trumpSuit = null, mode = 'trump_first', pointsMode = 'thirteen', firstJokerHigh = true } = {}) {
   if (mode === 'rank_then_suit') return orderCribbageHand(cards).map((x) => x.card);
   if (mode === 'suit_then_rank') return orderBridgeHand(cards, { trumpSuit }).map((x) => x.card);
-  return orderPitchHand(cards, { trumpSuit, pointsMode }).map((x) => x.card);
+  return orderPitchHand(cards, { trumpSuit, pointsMode, firstJokerHigh }).map((x) => x.card);
 }
 
 export function replayOnTable(parent, view, ctx) {
@@ -432,6 +561,7 @@ export function renderCardEl(
   if (dimmed) cls += ' dimmed';
   if (isMarkedDiscard) cls += ' marked-discard';
   node.className = cls;
+  if (card?.id != null) node.dataset.card = String(card.id);
   node.setAttribute(
     'aria-label',
     p.isJoker
@@ -464,43 +594,351 @@ export function cardName(card, equalJokers = false) {
   return p.isJoker ? (p.isHighJoker ? 'High Joker' : 'Low Joker') : p.label + p.suit;
 }
 
-// A card always toggles a local choice, even when the turn passes to this seat.
+function describeCardSpoken(card, equalJokers = false) {
+  const p = cardParts(card);
+  if (p.isJoker) return equalJokers ? 'Joker' : (p.isHighJoker ? 'High Joker' : 'Low Joker');
+  return `${p.label} of ${SUIT_NAMES[p.suitKey] || p.suit}`;
+}
+
+function playTabMarkup(card, equalJokers = false, playLabel = null) {
+  if (typeof playLabel === 'function') return playLabel(card, equalJokers);
+  const p = cardParts(card);
+  if (p.isJoker) {
+    return `<span class="fch-play-tab-text">Play ${escapeHtml(equalJokers ? 'Joker' : `${p.label} ★`)}</span>`;
+  }
+  return `<span class="fch-play-tab-text">Play ${escapeHtml(p.label)}</span>${pip(p.suitKey)}`;
+}
+
+// Multi-generation card input: slow click-click, fast double-click, and upward swipe
+// with primary-pointer tracking, lostpointercapture cleanup, and upward-only jitter gating.
+export function attachCardInteractions(button, {
+  card,
+  getSelectedId,
+  onSelect,
+  onCommit,
+  isLocked = () => false,
+  swipeThreshold = 44,
+} = {}) {
+  if (!button || !card) return () => {};
+  let drag = null;
+  let lifted = false;
+  let dragged = false;
+
+  function release() {
+    if (!drag) return;
+    drag = null;
+    const wasLifted = lifted;
+    lifted = false;
+    button.classList.remove('ready', 'pulling');
+    button.style.translate = '';
+    if (wasLifted) onSelect?.(getSelectedId?.() ?? null, { preview: false });
+  }
+
+  function onPointerDown(e) {
+    if (isLocked() || !e.isPrimary || e.button !== 0) return;
+    drag = { id: e.pointerId, x: e.clientX, y: e.clientY, ready: false };
+    lifted = false;
+    dragged = false;
+    button.setPointerCapture?.(e.pointerId);
+  }
+
+  function onPointerMove(e) {
+    if (drag?.id !== e.pointerId) return;
+    const dx = e.clientX - drag.x;
+    const dy = e.clientY - drag.y;
+    // Upward-only jitter gate: horizontal or downward hand tremor never swallows clicks.
+    if (!lifted && dy < -12 && -dy > Math.abs(dx) * 0.6) {
+      lifted = true;
+      dragged = true;
+      button.classList.add('pulling');
+      onSelect?.(card.id, { preview: true });
+    }
+    if (lifted) {
+      drag.ready = dy < -swipeThreshold && -dy > Math.abs(dx);
+      button.classList.toggle('ready', drag.ready);
+      button.style.translate = `0 ${Math.min(0, dy)}px`;
+    }
+  }
+
+  function onPointerUp(e) {
+    if (drag?.id !== e.pointerId) return;
+    onPointerMove(e);
+    if (!drag.ready) {
+      release();
+      return;
+    }
+    drag = null;
+    lifted = false;
+    button.classList.remove('ready');
+    onCommit?.(card, button);
+  }
+
+  function onClick(e) {
+    if (isLocked() || !button.isConnected) return;
+    if (dragged && e.detail) {
+      dragged = false;
+      return;
+    }
+    dragged = false;
+    if (getSelectedId?.() === card.id) onCommit?.(card, null);
+    else onSelect?.(card.id, { preview: false });
+  }
+
+  button.addEventListener('pointerdown', onPointerDown);
+  button.addEventListener('pointermove', onPointerMove);
+  button.addEventListener('pointerup', onPointerUp);
+  button.addEventListener('pointercancel', release);
+  button.addEventListener('lostpointercapture', release);
+  button.addEventListener('click', onClick);
+
+  return () => {
+    button.removeEventListener('pointerdown', onPointerDown);
+    button.removeEventListener('pointermove', onPointerMove);
+    button.removeEventListener('pointerup', onPointerUp);
+    button.removeEventListener('pointercancel', release);
+    button.removeEventListener('lostpointercapture', release);
+    button.removeEventListener('click', onClick);
+  };
+}
+
+// Per-root delegated empty-felt & Escape clear handler so listeners never accumulate across renders.
+const rootClearHandlers = new WeakMap();
+function bindRootClear(root, clearFn) {
+  if (!root || typeof root.addEventListener !== 'function') return;
+  let entry = rootClearHandlers.get(root);
+  if (!entry) {
+    entry = { clear: clearFn };
+    const onClick = (e) => {
+      if (!e.target?.closest?.('.fch-card.playable, .fch-play-card, .fch-play-tab')) {
+        entry.clear?.();
+      }
+    };
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape') entry.clear?.();
+    };
+    root.addEventListener('click', onClick);
+    root.addEventListener('keydown', onKeyDown);
+    rootClearHandlers.set(root, entry);
+  } else {
+    entry.clear = clearFn;
+  }
+}
+
 const raisedCards = new WeakMap();
 
-export function cardChoice(root, view, ctx, cards, playableIds) {
-  const st = view.state;
+export function createCardChoice(root, view, ctx, cards, playableIds, {
+  actionBuilder = (card) => ({ action: 'play_card', card_id: card.id }),
+  playLabel = null,
+  equalJokers = null,
+  showFallbackButton = false,
+  onSelectionChange = null,
+} = {}) {
+  const st = view.state || {};
+  const playable = playableIds instanceof Set ? playableIds : new Set(playableIds || []);
+  const eqJokers = equalJokers ?? (view.kind === 'pitch' && (st.rules?.first_joker_high ?? true));
   const key = JSON.stringify([view.kind, view.seat, view.phase, st.hand_number ?? st.deal_number]);
   const previous = ctx.newGame ? null : raisedCards.get(root);
-  const id = previous?.key === key && previous.version <= view.version ? previous.id : null;
-  const selected = cards.find(c => c.id === id);
-  const choice = { key, version: view.version, id: selected?.id ?? null };
+  const prevId = previous?.key === key && previous.version <= view.version ? previous.id : null;
+  const cardById = new Map((cards || []).map((c) => [c.id, c]));
+  const initialSelected = prevId != null && playable.has(prevId) ? cardById.get(prevId) : null;
+  const choice = {
+    key,
+    version: view.version,
+    id: initialSelected?.id ?? null,
+    locked: false,
+    fanEl: null,
+    dummyEl: null,
+    liveEl: null,
+    unlockLock: null,
+  };
   raisedCards.set(root, choice);
 
   let button = null;
-  if (playableIds.size) {
-    const ready = selected && playableIds.has(selected.id);
+  if (playable.size) {
     button = document.createElement('button');
     button.type = 'button';
     button.className = 'btn primary fch-play-card';
-    button.disabled = !ready;
-    const equalJokers = view.kind === 'pitch' && (st.rules?.first_joker_high ?? true);
-    button.textContent = ready ? `Play ${cardName(selected, equalJokers)}` : 'Play';
     button.onclick = () => {
-      if (!ready || button.disabled || raisedCards.get(root) !== choice || !root.contains(button)) return;
-      button.disabled = true;
-      choice.id = null;
-      ctx.sendAction({ action: 'play_card', card_id: selected.id });
+      const cur = choice.id != null ? cardById.get(choice.id) : null;
+      if (!cur || !playable.has(cur.id)) return;
+      commit(cur, null);
     };
   }
-  return {
-    button,
-    selectedIds: new Set(selected ? [selected.id] : []),
-    onCardClick(card) {
-      if (raisedCards.get(root) !== choice) return;
-      choice.id = card.id === choice.id ? null : card.id;
+
+  function syncButton() {
+    if (!button) return;
+    const cur = choice.id != null ? cardById.get(choice.id) : null;
+    const ready = Boolean(cur && playable.has(cur.id) && !choice.locked);
+    button.disabled = !ready;
+    button.textContent = ready ? `Play ${cardName(cur, eqJokers)}` : 'Play';
+    if (choice.fanEl && !showFallbackButton) button.hidden = true;
+  }
+
+  function announce(text) {
+    if (choice.liveEl) choice.liveEl.textContent = text;
+  }
+
+  function syncContainer(container, activeId) {
+    if (!container) return;
+    for (const el of container.querySelectorAll('.fch-card.playable[data-card]')) {
+      const cid = Number(el.dataset.card);
+      const card = cardById.get(cid);
+      const picked = activeId != null && cid === activeId;
+      el.classList.toggle('selected', picked);
+      el.closest('.fch-fan-slot')?.classList.toggle('is-selected', picked);
+      el.setAttribute('aria-pressed', String(picked));
+      if (card) {
+        const spoken = describeCardSpoken(card, eqJokers);
+        el.setAttribute('aria-label', (picked ? 'Play ' : 'Select ') + spoken);
+      }
+    }
+  }
+
+  function select(id, { preview = false } = {}) {
+    if (raisedCards.get(root) !== choice || choice.locked) return;
+    const nextId = id != null && playable.has(id) ? id : null;
+    if (!preview) {
+      const changed = choice.id !== nextId;
+      choice.id = nextId;
+      syncContainer(choice.fanEl, nextId);
+      syncContainer(choice.dummyEl, nextId);
+      syncButton();
+      if (changed) {
+        const card = nextId != null ? cardById.get(nextId) : null;
+        announce(card ? `${describeCardSpoken(card, eqJokers)} selected. Activate again to play.` : 'Selection cleared.');
+        onSelectionChange?.(nextId, card);
+      }
+    } else {
+      syncContainer(choice.fanEl, nextId);
+    }
+  }
+
+  function clear() {
+    if (choice.id != null) select(null);
+  }
+
+  function commit(card, liftedBtn = null) {
+    if (!card || choice.locked || !playable.has(card.id) || raisedCards.get(root) !== choice) return;
+    choice.locked = true;
+    choice.id = null;
+    syncContainer(choice.fanEl, null);
+    syncContainer(choice.dummyEl, null);
+    syncButton();
+    if (choice.fanEl) choice.fanEl.inert = true;
+    if (choice.dummyEl) choice.dummyEl.inert = true;
+    const lockTarget = choice.fanEl || choice.dummyEl || button;
+    choice.unlockLock?.();
+    choice.unlockLock = lockActionButtons(lockTarget, {
+      timeout: 1500,
+      onUnlock: () => {
+        if (raisedCards.get(root) !== choice) return;
+        choice.locked = false;
+        if (choice.fanEl?.isConnected) choice.fanEl.inert = false;
+        if (choice.dummyEl?.isConnected) choice.dummyEl.inert = false;
+        if (liftedBtn?.isConnected) {
+          liftedBtn.style.translate = '';
+          liftedBtn.classList.remove('pulling', 'ready');
+        }
+        syncButton();
+      },
+    });
+    ctx.sendAction(actionBuilder(card));
+  }
+
+  function ensureLiveRegion(container) {
+    if (!container) return;
+    if (!choice.liveEl || !choice.liveEl.isConnected) {
+      const live = document.createElement('span');
+      live.className = 'fch-announce';
+      live.setAttribute('role', 'status');
+      live.setAttribute('aria-live', 'polite');
+      container.prepend(live);
+      choice.liveEl = live;
+    }
+  }
+
+  function attachFan(fanEl) {
+    choice.fanEl = fanEl;
+    if (!fanEl) return;
+    fanEl.classList.add('fch-hand-focus', 'has-choice');
+    ensureLiveRegion(fanEl);
+    for (const el of fanEl.querySelectorAll('.fch-card.playable[data-card]')) {
+      const cid = Number(el.dataset.card);
+      const card = cardById.get(cid);
+      if (!card || !playable.has(cid)) continue;
+      el.classList.add('has-play-tab');
+      if (!el.querySelector('.fch-play-tab')) {
+        const tab = document.createElement('span');
+        tab.className = 'fch-play-tab';
+        tab.setAttribute('aria-hidden', 'true');
+        tab.innerHTML = playTabMarkup(card, eqJokers, playLabel);
+        el.prepend(tab);
+      }
+      el.onclick = null;
+      attachCardInteractions(el, {
+        card,
+        getSelectedId: () => choice.id,
+        onSelect: (id, opts) => select(id, opts),
+        onCommit: (c, lifted) => commit(c, lifted),
+        isLocked: () => choice.locked || fanEl.inert,
+      });
+    }
+    syncContainer(fanEl, choice.id);
+    syncButton();
+    bindRootClear(root, clear);
+  }
+
+  function attachDummy(dummyEl) {
+    choice.dummyEl = dummyEl;
+    if (!dummyEl) return;
+    ensureLiveRegion(dummyEl);
+    for (const el of dummyEl.querySelectorAll('.fch-card.playable[data-card]')) {
+      const cid = Number(el.dataset.card);
+      const card = cardById.get(cid);
+      if (!card || !playable.has(cid)) continue;
+      el.onclick = () => {
+        if (choice.locked || !el.isConnected) return;
+        if (choice.id === card.id) commit(card, null);
+        else select(card.id);
+      };
+    }
+    syncContainer(dummyEl, choice.id);
+    syncButton();
+    bindRootClear(root, clear);
+  }
+
+  function onCardClick(card) {
+    if (!card || raisedCards.get(root) !== choice || choice.locked) return;
+    if (!playable.has(card.id)) return;
+    if (choice.id === card.id) commit(card, null);
+    else if (choice.fanEl || choice.dummyEl) select(card.id);
+    else {
+      choice.id = card.id;
       ctx.rerender();
+    }
+  }
+
+  const api = {
+    button,
+    playableIds: playable,
+    get selectedIds() {
+      return new Set(choice.id != null ? [choice.id] : []);
     },
+    getSelectedId: () => choice.id,
+    onCardClick,
+    select,
+    clear,
+    commit,
+    attachFan,
+    attachDummy,
   };
+  onCardClick._choice = api;
+  syncButton();
+  return api;
+}
+
+export function cardChoice(root, view, ctx, cards, playableIds, opts) {
+  return createCardChoice(root, view, ctx, cards, playableIds, opts);
 }
 
 // MARK: - Physical Curved Overlapping Held Hand Fan (`.fch-fan`)
@@ -516,15 +954,21 @@ export function renderHeldFan(
     markedDiscardIds = null,
     mandatoryKeeperIds = null,
     dimNonPlayable = false,
-    allowPreselect = true,
+    allowPreselect = false,
     compactTier = false,
+    handFocus = null,
+    choice = null,
     onCardClick = null,
   } = {},
 ) {
+  const boundChoice = choice || onCardClick?._choice || null;
+  const effectivePlayable = playableIds ?? (boundChoice ? boundChoice.playableIds : null);
+  const useHandFocus = handFocus ?? Boolean(boundChoice);
   const fan = document.createElement('div');
   const count = orderedItems.length;
   const isLeft = prefs?.handedness === 'left';
   let cls = 'fch-fan';
+  if (useHandFocus) cls += ' fch-hand-focus';
   if (compactTier) cls += ' compact-tier';
   if (count >= 10) cls += ' count-13';
   else if (count >= 7) cls += ' count-9';
@@ -545,9 +989,9 @@ export function renderHeldFan(
     const t = count > 1 ? (idx / (count - 1)) * 2 - 1 : 0;
     const isSel = selectedIds?.has?.(card.id) || false;
     const isDisc = markedDiscardIds?.has?.(card.id) || false;
-    const isPlay = playableIds ? playableIds.has(card.id) : Boolean(onCardClick);
-    const canChoose = onCardClick && (isPlay || allowPreselect);
-    const isDim = dimNonPlayable && (!playableIds || !isPlay);
+    const isPlay = effectivePlayable ? effectivePlayable.has(card.id) : Boolean(onCardClick);
+    const canChoose = Boolean(onCardClick || boundChoice) && (isPlay || allowPreselect);
+    const isDim = dimNonPlayable && (!effectivePlayable || !isPlay);
     const angle = (isLeft ? -t : t) * maxTilt;
     const yDrop = t * t * archDrop;
 
@@ -571,16 +1015,20 @@ export function renderHeldFan(
       trumpSuitForAccent,
       isMandatoryKeeper: mandatoryKeeperIds?.has?.(card.id) || false,
       isMarkedDiscard: isDisc,
-      playable: isPlay || Boolean(canChoose),
+      playable: canChoose,
       selected: isSel,
       dimmed: isDim,
-      onClick: canChoose ? () => onCardClick(card) : null,
+      onClick: !boundChoice && canChoose && onCardClick ? () => onCardClick(card) : null,
     });
     if (canChoose) el.setAttribute('aria-pressed', String(isSel || isDisc));
     if (isDisc) el.setAttribute('aria-label', el.getAttribute('aria-label') + ', marked for discard');
     slot.append(el);
     fan.append(slot);
   });
+
+  if (boundChoice && boundChoice.playableIds.size > 0) {
+    boundChoice.attachFan(fan);
+  }
 
   return fan;
 }
@@ -593,9 +1041,11 @@ export function renderBridgeDummyColumns(
     playableIds = null,
     isDeclarerTurn = false,
     selectedIds = null,
+    choice = null,
     onCardClick = null,
   } = {},
 ) {
+  const boundChoice = choice || onCardClick?._choice || null;
   const wrap = document.createElement('div');
   wrap.className = 'bridge-dummy-columns';
 
@@ -618,7 +1068,7 @@ export function renderBridgeDummyColumns(
         playable: canPlay,
         selected: canPlay && selectedIds?.has(card.id),
         dimmed,
-        onClick: canPlay && onCardClick ? () => onCardClick(card) : null,
+        onClick: !boundChoice && canPlay && onCardClick ? () => onCardClick(card) : null,
       });
       if (canPlay) el.setAttribute('aria-pressed', String(selectedIds?.has(card.id) ?? false));
       el.style.setProperty('--stack-idx', String(idx));
@@ -626,6 +1076,9 @@ export function renderBridgeDummyColumns(
     });
     colEl.append(stack);
     wrap.append(colEl);
+  }
+  if (boundChoice && isDeclarerTurn && boundChoice.playableIds.size > 0) {
+    boundChoice.attachDummy(wrap);
   }
   return wrap;
 }
@@ -765,7 +1218,10 @@ export function renderSeatPod(
     nameRow.append(sw);
   }
   const cleanSelfName = (seat.name || '').trim().toLowerCase() === 'you' ? 'You' : seat.name;
-  nameRow.append(document.createTextNode(isSelf ? cleanSelfName : seat.name));
+  const nameText = document.createElement('span');
+  nameText.className = 'fch-seat-name-text';
+  nameText.textContent = isSelf ? cleanSelfName : seat.name;
+  nameRow.append(nameText);
 
   identity.append(frame, nameRow);
 
@@ -979,7 +1435,7 @@ export function cleanSeatLabel(seats, seatId, mySeatId = null) {
 export function possessiveSeatLabel(seats, seatId, mySeatId, noun) {
   const clean = cleanSeatLabel(seats, seatId, mySeatId);
   if (seatId === mySeatId && clean.toLowerCase() === 'you') return `Your ${noun}`;
-  return `${clean}${clean.endsWith('s') ? '’' : '’s'} ${noun}`;
+  return `${clean}${/[sS]$/.test(clean) ? '’' : '’s'} ${noun}`;
 }
 
 const SLASH_SVG = `<svg class="paper-slash-svg" viewBox="0 0 44 24" preserveAspectRatio="none" aria-hidden="true"><path d="M -2 19 Q 22 12 46 6" fill="none" stroke="rgba(78,68,58,0.82)" stroke-width="1.85" stroke-linecap="round"/></svg>`;
@@ -1127,8 +1583,9 @@ export function renderPaperScorePad({
 /// Pure unlined cream Bridge T-Pad (WE | THEY, ONE vertical center pen line, ONE horizontal T-bar).
 export function renderBridgeTPad({ state, scores, seats, mySeatId, isFinished = false }) {
   const partnerships = state.partnerships || {};
-  const nsSeats = partnerships.NS || [state.compass_seats?.N || 'North', state.compass_seats?.S || 'South'];
-  const ewSeats = partnerships.EW || [state.compass_seats?.E || 'East', state.compass_seats?.W || 'West'];
+  const cs = state.compass_seats || {};
+  const nsSeats = partnerships.NS || [cs.north || cs.N || 'North', cs.south || cs.S || 'South'];
+  const ewSeats = partnerships.EW || [cs.east || cs.E || 'East', cs.west || cs.W || 'West'];
   const viewerIsNS = nsSeats.includes(mySeatId);
   const weSide = viewerIsNS ? 'NS' : 'EW';
   const theySide = viewerIsNS ? 'EW' : 'NS';
@@ -1167,20 +1624,24 @@ export function renderBridgeTPad({ state, scores, seats, mySeatId, isFinished = 
   const theyAbove = aboveFor(theySide);
 
   const below = [];
+  const isChicago = state.rules?.scoring_mode !== 'rubber';
   let wePart = 0;
   let theyPart = 0;
   for (const d of deals) {
     if (d.passed_out || !d.made || !(d.contract_trick_score > 0)) continue;
     const side = d.awarded_to;
     let closesGame = false;
-    if (side === weSide) {
+    if (isChicago) {
+      // Chicago deals are scored individually; part-scores never carry across deals.
+      closesGame = d.contract_trick_score >= 100;
+    } else if (side === weSide) {
       wePart += d.contract_trick_score;
-      if (wePart >= 100 || (state.rules?.scoring_mode === 'chicago' && d.contract_trick_score >= 100)) {
+      if (wePart >= 100) {
         closesGame = true; wePart = 0; theyPart = 0;
       }
     } else {
       theyPart += d.contract_trick_score;
-      if (theyPart >= 100 || (state.rules?.scoring_mode === 'chicago' && d.contract_trick_score >= 100)) {
+      if (theyPart >= 100) {
         closesGame = true; wePart = 0; theyPart = 0;
       }
     }

@@ -1,22 +1,38 @@
 import { games, seatRoster } from './engine.mjs';
 import { choose } from './opponents.mjs';
 import { pitchPace, pitchActivity } from '../games/pitch-table.js';
+import { prefersReducedMotion } from '../games/common.js';
 
-export function pitchDelay(view, previous, elapsed = 0) {
+export function pitchDelay(view, previous, elapsed = 0, { reduced = prefersReducedMotion() } = {}) {
+  if (reduced) {
+    if (view.phase === 'auction') return 650;
+    if (view.phase.startsWith('choose_trump')) return 650;
+    if (view.phase === 'exchange') return 550;
+    if (view.phase !== 'play' && view.phase !== 'kitty') return 550;
+    const { initial, turned, burned, pass } = pitchActivity(previous, view);
+    if (burned && view.state.current_trick?.length) return Math.max(0, 850 - elapsed);
+    if (view.phase === 'play' && !view.state.current_trick.length && view.state.last_trick) {
+      return Math.max(0, 1100 - elapsed);
+    }
+    if (initial || turned || pass) return Math.max(0, 850 - elapsed);
+    return Math.max(0, 650 - elapsed);
+  }
   if (view.phase === 'auction')
     return pitchPace.bid + (view.state.auction?.history?.length ? 0 : pitchPace.deal);
   if (view.phase.startsWith('choose_trump')) return pitchPace.winner;
   if (view.phase === 'exchange') return pitchPace.bid;
   if (view.phase !== 'play' && view.phase !== 'kitty') return 950;
   const { initial, turned, burned, pass } = pitchActivity(previous, view);
-  if (burned && view.state.current_trick?.length) return 2600;
-  if (view.phase === 'play' && !view.state.current_trick.length && view.state.last_trick) return pitchPace.nextLead;
+  if (burned && view.state.current_trick?.length) return Math.max(0, 2600 - elapsed);
+  if (view.phase === 'play' && !view.state.current_trick.length && view.state.last_trick) {
+    return Math.max(0, pitchPace.nextLead - elapsed);
+  }
   if (initial || turned || pass) {
     const motion = (initial ? pitchPace.drop : pass ? pitchPace.pass : 0) + turned * pitchPace.flip;
     // Returning to the table shouldn't replay time already spent turning cards.
     return Math.max(0, motion - elapsed) + pitchPace.settle;
   }
-  return view.phase === 'kitty' ? pitchPace.bid : 1350;
+  return view.phase === 'kitty' ? pitchPace.bid : Math.max(0, 1350 - elapsed);
 }
 
 export function soloTable(kind, ask, { rules = {}, seatCount } = {}) {
@@ -63,11 +79,27 @@ export function soloTable(kind, ask, { rules = {}, seatCount } = {}) {
     get delay() {
       if (!computerSeats().length) return null;
       if (realtime) return 850;
-      if (kind === 'pitch') return pitchDelay(view, previous, view.phase === 'kitty' ? performance.now() - movedAt : 0);
-      if (view.phase === 'play' && view.state.last_trick && !view.state.current_trick.length) return 2400;
-      if (view.phase === 'show') return 1850;
-      if (view.phase === 'exchange' || view.phase === 'kitty') return 550;
-      return 950;
+      const elapsed = Math.max(0, performance.now() - movedAt);
+      const reduced = prefersReducedMotion();
+      if (kind === 'pitch') {
+        const useElapsed = view.phase === 'kitty' || view.phase === 'play';
+        return pitchDelay(view, previous, useElapsed ? elapsed : 0, { reduced });
+      }
+      // Give Bridge Card 4 and Cribbage 31/Go a readable dwell so AI doesn't wipe transient beats.
+      if (view.phase === 'play' && view.state.last_trick && !view.state.current_trick?.length) {
+        return Math.max(0, (reduced ? 900 : 1900) - elapsed);
+      }
+      if (
+        kind === 'cribbage'
+        && view.phase === 'pegging'
+        && view.state.last_pegging_sequence?.plays?.length
+        && !view.state.pegging_pile?.length
+      ) {
+        return Math.max(0, (reduced ? 900 : 1850) - elapsed);
+      }
+      if (view.phase === 'show') return Math.max(0, (reduced ? 900 : 1850) - elapsed);
+      if (view.phase === 'exchange' || view.phase === 'kitty') return reduced ? 350 : 550;
+      return reduced ? 550 : 950;
     },
     play(action) { move('You', action); },
     step, deal,

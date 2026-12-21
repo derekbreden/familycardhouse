@@ -1,4 +1,4 @@
-import { face, roadBack, RANK_LABELS } from '../games/pitch-deck.js';
+import { face, pip, roadBack, RANK_LABELS } from '../games/pitch-deck.js';
 
 const section = document.getElementById('two-tricks');
 if (section) {
@@ -14,8 +14,13 @@ if (section) {
     hint = $('.instruction'),
     label = $('.eyeline');
   const players = ['Grandpa', 'May', 'Frank', 'Jo', 'You'];
+  const heartPip = pip('hearts');
   const art = (r) => face({ face: { rank: ranks[r], suit: 'hearts' } }),
     caption = (r) => ranks[r] + ' of hearts';
+  const reducedMotion = () =>
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   let selected,
     first,
     generation = 0,
@@ -76,44 +81,56 @@ if (section) {
   }
   function button(r, x) {
     let b = document.createElement('button');
+    b.type = 'button';
     b.dataset.rank = r;
     b.className = 'down';
     b.style.setProperty('--x', x + '%');
-    b.innerHTML = '<span>Play ' + r + '♥</span>' + art(r);
+    b.innerHTML = '<span>Play ' + r + heartPip + '</span>' + art(r);
     hand.append(b);
-    let start,
+    let start = null,
+      lifted = false,
       block = false;
+    function resetDrag() {
+      start = null;
+      lifted = false;
+      b.style.translate = '';
+    }
     b.onpointerdown = (e) => {
-      if (busy || e.button !== 0) return;
+      if (busy || !e.isPrimary || e.button !== 0) return;
       block = false;
-      start = [e.clientX, e.clientY];
+      lifted = false;
+      start = { id: e.pointerId, x: e.clientX, y: e.clientY };
       b.setPointerCapture(e.pointerId);
     };
     b.onpointermove = (e) => {
-      if (!start) return;
-      const d = e.clientY - start[1];
-      if (d < -10) b.style.translate = '0 ' + Math.max(-140, d) + 'px';
+      if (!start || e.pointerId !== start.id) return;
+      const dx = e.clientX - start.x,
+        dy = e.clientY - start.y;
+      if (!lifted && dy < -12 && -dy > Math.abs(dx) * 0.6) lifted = true;
+      if (lifted) b.style.translate = '0 ' + Math.max(-140, Math.min(0, dy)) + 'px';
     };
     b.onpointerup = (e) => {
-      b.style.translate = '';
-      if (!start) return;
-      const y = start[1] - e.clientY,
-        x = Math.abs(e.clientX - start[0]);
+      if (!start || e.pointerId !== start.id) return;
+      const y = start.y - e.clientY,
+        x = Math.abs(e.clientX - start.x);
+      const wasLifted = lifted;
       start = null;
+      lifted = false;
       if (y > 44 && y > x) {
         block = true;
         play(r);
-      } else if (Math.abs(y) > 18 || x > 24) block = true;
-    };
-    b.onpointercancel = () => {
-      start = null;
+        return;
+      }
       b.style.translate = '';
+      if (wasLifted) block = true;
     };
-    b.onclick = () => {
-      if (block) {
+    b.onpointercancel = b.onlostpointercapture = resetDrag;
+    b.onclick = (e) => {
+      if (block && e.detail) {
         block = false;
         return;
       }
+      block = false;
       if (!busy) selected === r ? play(r) : select(r);
     };
   }
@@ -123,19 +140,19 @@ if (section) {
     busy = false;
     table.replaceChildren();
     hand.replaceChildren();
-    ['K', '10', '8', '6'].forEach((r, i) => card(r, i, i, 4));
+    ['K', '10', '8', '6'].forEach((r, i) => card(r, i, i, 5));
     button('A', 34);
     button('4', 66);
     select(null);
     $('#after').hidden = reset.hidden = true;
     text.textContent =
       'Grandpa called the ace of hearts. You hold it, so you’re partners. His king is winning.';
-    label.innerHTML = 'Five-handed Pitch <b>♥</b> Two tricks left';
+    label.innerHTML = 'Five-handed Pitch <b>' + heartPip + '</b> Two tricks left';
     hint.textContent = 'Choose a card, then tap it again to play.';
     status('Your play', true);
   }
-  function wait(ms) {
-    return new Promise((res) => setTimeout(res, ms));
+  function wait(ms, reducedMs = Math.min(ms, 320)) {
+    return new Promise((res) => setTimeout(res, reducedMotion() ? reducedMs : ms));
   }
   function home(el, b) {
     let a = b.getBoundingClientRect(),
@@ -160,8 +177,6 @@ if (section) {
       win = one ? (r === 'A' ? 4 : 0) : first === 'A' ? 2 : 4;
     if (one) first = r;
     const b = hand.querySelector('[data-rank="' + r + '"]');
-    const others = Array.from(table.children);
-    if (one) others.forEach((el, i) => locate(el, i, 5));
     const lead = !one && first === 'A',
       i = lead ? 0 : 4;
     const c = card(r, 4, i);
@@ -178,12 +193,12 @@ if (section) {
     if (lead) {
       for (const [seat, other] of ['9', '5', 'Q', '7'].entries()) {
         status(players[seat] + '’s play', true);
-        await wait(1150);
+        await wait(1150, 260);
         if (!ok()) return;
         card(other, seat, seat + 1, 5, true);
       }
     }
-    await wait(1150);
+    await wait(1150, 220);
     if (!ok()) return;
     const winner = players[win],
       papers = Array.from(table.children);
@@ -198,32 +213,32 @@ if (section) {
         win === 4
           ? 'You took Grandpa’s king with the ace. That puts you on lead with the four.'
           : 'Grandpa’s king stands. He leads again, and you still have the ace.';
-      label.innerHTML = 'Five-handed Pitch <b>♥</b> One trick left';
+      label.innerHTML = 'Five-handed Pitch <b>' + heartPip + '</b> One trick left';
     }
-    await wait(2100);
+    await wait(2100, 750);
     if (!ok()) return;
     const cx = win === 0 ? 15 : win === 2 ? 56 : 50;
     papers.forEach((el, j) => {
       el.classList.add('settled');
       place(el, cx + (j - 2) * 0.7, win === 4 ? 21 : 9, 12, (j - 2) * 3, el === won ? 8 : j);
     });
-    await wait(1850);
+    await wait(1850, 120);
     if (!ok()) return;
     papers.forEach((el) => (el.style.opacity = 0));
-    await wait(420);
+    await wait(420, 60);
     if (!ok()) return;
     table.replaceChildren();
     if (one) {
       if (first === '4') {
         for (const [seat, other] of ['9', '5', 'Q', '7'].entries()) {
           status(players[seat] + '’s play', true);
-          await wait(1080);
+          await wait(1080, 260);
           if (!ok()) return;
-          card(other, seat, seat, 4, true);
+          card(other, seat, seat, 5, true);
         }
       }
       if (first === '4') {
-        await wait(630);
+        await wait(630, 160);
         if (!ok()) return;
       }
       status(first === '4' ? 'Your play' : 'Your lead', true);
@@ -236,7 +251,7 @@ if (section) {
         first === '4'
           ? 'Grandpa’s king took the first trick. You saved the ace for Frank’s queen.'
           : 'Your ace beat Grandpa’s king. When you led the four, Frank’s queen took the last trick.';
-      label.innerHTML = 'Five-handed Pitch <b>♥</b> Both tricks played';
+      label.innerHTML = 'Five-handed Pitch <b>' + heartPip + '</b> Both tricks played';
       status('');
       turn.className = 'end';
       turn.innerHTML =

@@ -634,8 +634,18 @@ body:not([data-view="family"]) .family-heading,
   justify-content: center;
 }
 
+:root[data-theme="dark"] .view-join {
+  --paper: #13352b;
+  --paper-ink: #f8f4e9;
+  --paper-muted: #b5c9be;
+  --paper-primary: #96dbb7;
+  --paper-field: #0b251e;
+  --paper-rail: #759488;
+  --paper-warning: #ffaaa3;
+}
+
 @media (prefers-color-scheme: dark) {
-  .view-join {
+  :root:not([data-theme="light"]) .view-join {
     --paper: #13352b;
     --paper-ink: #f8f4e9;
     --paper-muted: #b5c9be;

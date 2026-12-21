@@ -2,16 +2,25 @@
 <!--
   Family Card House Android Network Security Policy
 
-  - Enforces HTTPS for all public internet hosts (`cleartextTrafficPermitted="false"`).
-  - Permits cleartext HTTP only for loopback and local home Wi-Fi mDNS/LAN suffixes
-    when a player joins a house running on the same home network.
+  - Android's `<domain-config>` does not support IPv4 wildcards or CIDR ranges, so
+    `<base-config cleartextTrafficPermitted="true">` allows home Wi-Fi RFC1918 LAN
+    addresses (`http://192.168.x.x`, `http://10.x.x.x`, `http://172.16-31.x.x`)
+    alongside loopback and `.local`/`.lan`/`.home.arpa` hosts.
+  - First-party public hosts strictly enforce HTTPS (`cleartextTrafficPermitted="false"`),
+    and `MainActivity.java` (`HouseWebViewClient`) + `invite.ts` reject plain HTTP to
+    all non-local public hosts so cleartext never leaves the local network.
 -->
 <network-security-config>
-    <base-config cleartextTrafficPermitted="false">
+    <base-config cleartextTrafficPermitted="true">
         <trust-anchors>
             <certificates src="system" />
         </trust-anchors>
     </base-config>
+
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">familycardhouse.com</domain>
+        <domain includeSubdomains="true">derekbreden.workers.dev</domain>
+    </domain-config>
 
     <domain-config cleartextTrafficPermitted="true">
         <domain includeSubdomains="false">localhost</domain>

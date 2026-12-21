@@ -6,10 +6,17 @@ struct HouseRules: Equatable, Codable {
     let kind: GameKind
     var seats: Int
     private var fields: [String: JSONValue]
+    /// Preserves and exposes 6-player Pitch house rules in a live lobby before all 6 seats join.
+    var preserveSixPlayer: Bool = false
 
-    init(_ kind: GameKind, seats: Int? = nil, saved: JSONValue? = nil) {
+    enum CodingKeys: String, CodingKey {
+        case kind, seats, fields
+    }
+
+    init(_ kind: GameKind, seats: Int? = nil, saved: JSONValue? = nil, preserveSixPlayer: Bool = false) {
         self.kind = kind
         self.seats = seats ?? kind.defaultSoloPlayerCount
+        self.preserveSixPlayer = kind == .pitch && preserveSixPlayer
         fields = (try? RustGameSession.defaultRules(for: kind).objectValue) ?? [:]
         let savedObj = saved?.objectValue ?? [:]
         fields.merge(savedObj) { _, saved in saved }
@@ -18,7 +25,7 @@ struct HouseRules: Equatable, Codable {
             fields["enable_cut_ritual"] = false
             let teams = fields["six_player_teams"]?.stringValue == "2v2v2" ? "2v2v2" : "3v3"
             fields["six_player_teams"] = .string(teams)
-            if self.seats == 6 {
+            if self.seats == 6 || self.preserveSixPlayer {
                 if savedObj["stick_dealer"] == nil {
                     fields["stick_dealer"] = true
                 }
@@ -57,8 +64,10 @@ struct HouseRules: Equatable, Codable {
     var target: Int { count("target_score") }
     var hasJokers: Bool { kind == .pitch && self["points_mode"] != "three" }
     var isSixHanded: Bool { kind == .pitch && seats == 6 }
+    var showsSixHandedRules: Bool { kind == .pitch && (seats == 6 || preserveSixPlayer) }
     var sixPlayerTeams: String { self["six_player_teams"].stringValue == "2v2v2" ? "2v2v2" : "3v3" }
     var isThreePairs: Bool { isSixHanded && sixPlayerTeams == "2v2v2" }
+    var showsThreePairs: Bool { showsSixHandedRules && sixPlayerTeams == "2v2v2" }
 
     static func sixMinBidOptions(for points: Int) -> [Int] {
         switch points {
@@ -84,13 +93,13 @@ struct HouseRules: Equatable, Codable {
         // A seed in a dealt hand describes that shuffle only.
         values.removeValue(forKey: "seed")
         if kind == .pitch {
-            values["call_partner"] = .bool(seats == 5)
+            values["call_partner"] = .bool(preserveSixPlayer ? (seats != 4 && seats != 6) : seats == 5)
             values["allow_call_joker"] = false
             values["enable_cut_ritual"] = false
             values["six_player_teams"] = .string(sixPlayerTeams)
             if pitchPoints == 4 {
                 values["deal_cards"] = 6
-            } else if seats == 6 {
+            } else if showsSixHandedRules {
                 values["deal_cards"] = .from(count("deal_cards") == 8 ? 8 : 9)
             } else {
                 values["deal_cards"] = 9
@@ -133,7 +142,7 @@ struct HouseRules: Equatable, Codable {
         let normalized = teams == "2v2v2" ? "2v2v2" : "3v3"
         let wasDefault = count("min_bid") == pitchSixDefaultMinBid
         self["six_player_teams"] = .string(normalized)
-        if seats == 6 && !keepMinBid && wasDefault {
+        if showsSixHandedRules && !keepMinBid && wasDefault {
             self["min_bid"] = .from(Self.sixDefaultMinBid(points: pitchPoints, teams: normalized))
         }
     }
@@ -146,9 +155,9 @@ struct HouseRules: Equatable, Codable {
         self["points_mode"] = classic ? "three" : (points == 10 ? "ten" : "thirteen")
         self["award_game_point"] = .bool(classic)
         self["trump_only"] = .bool(!classic)
-        self["deal_cards"] = classic ? 6 : (seats == 6 && count("deal_cards") == 8 ? 8 : 9)
+        self["deal_cards"] = classic ? 6 : (showsSixHandedRules && count("deal_cards") == 8 ? 8 : 9)
         self["keep_cards"] = 6
-        if seats == 6 {
+        if showsSixHandedRules {
             let opts = Self.sixMinBidOptions(for: points)
             let cur = count("min_bid")
             self["min_bid"] = .from((!useDefaultMin && opts.contains(cur)) ? cur : Self.sixDefaultMinBid(points: points, teams: sixPlayerTeams))
@@ -219,10 +228,14 @@ struct HouseRules: Equatable, Codable {
 extension LiveHouseRoomState {
     func setup(for kind: GameKind) -> HouseRules {
         let count = invitation?.game == kind ? gamePlayers.count : 0
-        let saved = invitation?.game == kind && invitation?.inProgress == true
-            ? invitation?.rules : savedRules[kind.rawValue]
-        var setup = HouseRules(kind, seats: count, saved: saved)
-        if kind == .pitch { setup["call_partner"] = .bool(count == 5) }
+        let inProgress = invitation?.game == kind && invitation?.inProgress == true
+        let saved = inProgress ? invitation?.rules : savedRules[kind.rawValue]
+        let expected = !inProgress && invitation?.game == kind ? invitation?.expectedPlayers : nil
+        let preserveSix = !inProgress && kind == .pitch && (expected == nil || expected == 6 || count >= 6)
+        var setup = HouseRules(kind, seats: count, saved: saved, preserveSixPlayer: preserveSix)
+        if kind == .pitch {
+            setup["call_partner"] = .bool(preserveSix ? (count != 4 && count != 6) : count == 5)
+        }
         return setup
     }
 }

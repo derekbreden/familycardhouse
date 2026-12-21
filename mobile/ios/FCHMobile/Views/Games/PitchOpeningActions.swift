@@ -57,7 +57,7 @@ struct PitchBids: View {
                 if action == "moon" { Image(systemName: "moon.stars").accessibilityHidden(true) }
                 Text(title).lineLimit(1).minimumScaleFactor(0.8)
             }
-            .font(.system(size: min(18, width * 0.042), weight: .semibold))
+            .font(.system(size: max(13, min(18, width * 0.042)), weight: .semibold))
             .foregroundStyle(.white)
             .frame(maxWidth: .infinity, minHeight: size)
             .background(.white.opacity(0.065), in: RoundedRectangle(cornerRadius: 6))

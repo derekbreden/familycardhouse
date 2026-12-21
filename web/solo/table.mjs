@@ -49,8 +49,18 @@ async function start() {
     const summary = $('summary');
     if (kind === 'pitch' && view.phase.startsWith('choose_trump')) {
       const winner = view.active_seats[0];
-      summary.textContent = winner === 'You' ? 'You won the bid. Choose trump.' : winner + ' won the bid and is choosing trump.';
-    } else summary.textContent = view.summary;
+      const winnerName = players.find(p => p.id === winner)?.name || winner;
+      summary.textContent = winner === 'You'
+        ? (prefs.display_name ? prefs.display_name + ' won the bid. Choose trump.' : 'You won the bid. Choose trump.')
+        : winnerName + ' won the bid and is choosing trump.';
+    } else {
+      summary.textContent = players.reduce(
+        (text, seat) => seat.id === seat.name
+          ? text
+          : text.replace(new RegExp('\\b' + seat.id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b', 'g'), () => seat.name),
+        view.summary || '',
+      );
+    }
     $('again').hidden = !view.finished || kind === 'pitch';
     tools.update(view, name, seats.length, null, newGame, prefs);
     renderers[kind](root, view, {

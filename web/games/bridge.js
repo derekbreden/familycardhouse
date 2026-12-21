@@ -1,24 +1,30 @@
+import { pip } from './pitch-deck.js';
 import {
   SUIT_SYMBOLS,
+  cardParts,
   orderBridgeHand,
   bridgeDummyColumns,
   renderCardEl,
   renderHeldFan,
-  cardChoice,
+  createCardChoice,
+  attachCardInteractions,
   renderBridgeDummyColumns,
   renderParlorTable,
   renderPlayerDock,
   seatName,
+  cleanSeatLabel,
   renderBridgeTPad,
   renderPeekingScoreEdge,
   openPaperPadOverlay,
   applyTrickCascadeSlot,
   escapeHtml,
   replayOnTable,
+  getRootState,
+  lockActionButtons,
+  captureCardPositions,
+  animateCardFlight,
+  animateHandReflow,
 } from './common.js';
-
-let selectedLevel = 1;
-let lastBridgeDealKey = '';
 
 const STRAINS = [
   ['clubs', '♣', false],
@@ -29,6 +35,18 @@ const STRAINS = [
 ];
 
 const COMPASS_SHORT = { north: 'N', east: 'E', south: 'S', west: 'W' };
+
+function bridgeStateFor(root) {
+  return getRootState(root, () => ({
+    selectedLevel: 1,
+    lastDealKey: '',
+    lastTurnKey: '',
+    lastVersion: -1,
+    reviewingLastTrick: false,
+    claimOpen: false,
+    claimTricks: null,
+  }), 'bridge');
+}
 
 function getAllowed(view, name) {
   const allowed = view.legal_actions?.allowed;
@@ -62,8 +80,9 @@ function vulnerabilityLabel(vul) {
 
 function bridgeSideTotals(st, scores, mySeatId) {
   const partnerships = st.partnerships || {};
-  const nsSeats = partnerships.NS || [st.compass_seats?.N || 'North', st.compass_seats?.S || 'South'];
-  const ewSeats = partnerships.EW || [st.compass_seats?.E || 'East', st.compass_seats?.W || 'West'];
+  const cs = st.compass_seats || {};
+  const nsSeats = partnerships.NS || [cs.north || cs.N || 'North', cs.south || cs.S || 'South'];
+  const ewSeats = partnerships.EW || [cs.east || cs.E || 'East', cs.west || cs.W || 'West'];
   const viewerIsNS = nsSeats.includes(mySeatId);
   const weSide = viewerIsNS ? 'NS' : 'EW';
   const theySide = viewerIsNS ? 'EW' : 'NS';
@@ -82,44 +101,106 @@ function bridgeSideTotals(st, scores, mySeatId) {
   return { weTotal, theyTotal };
 }
 
+function renderTrickReviewStrip(lastTrick, seats, me) {
+  const box = document.createElement('div');
+  box.className = 'bridge-last-trick-review';
+  const wName = lastTrick.winner === me ? 'You' : seatName(seats, lastTrick.winner);
+  const head = document.createElement('div');
+  head.className = 'bridge-last-trick-head';
+  head.innerHTML = `<span>Trick ${lastTrick.number ?? ''}</span><span>Won by <strong>${escapeHtml(wName)}</strong></span>`;
+  box.append(head);
+  const row = document.createElement('div');
+  row.className = 'fch-row bridge-last-trick-cards';
+  for (const play of lastTrick.plays || []) {
+    const slot = document.createElement('div');
+    slot.className = 'fch-trick-slot';
+    slot.append(renderCardEl(play.card, { compact: true, winner: play.seat === lastTrick.winner }));
+    const who = document.createElement('span');
+    who.className = 'fch-felt-label';
+    who.textContent = play.seat === me ? 'You' : cleanSeatLabel(seats, play.seat, me);
+    slot.append(who);
+    row.append(slot);
+  }
+  box.append(row);
+  return box;
+}
+
 export function renderBridge(root, view, ctx) {
   const { seats, onlineSeatIds, mySeatId, video, sendAction, prefs, rerender } = ctx;
   const st = view.state || {};
   const me = view.seat || mySeatId;
   const activeSeats = view.active_seats || [];
+  const bState = bridgeStateFor(root);
   const dealKey = `${me}:${st.deal_number || 1}`;
-  if (ctx.newGame || dealKey !== lastBridgeDealKey) {
-    lastBridgeDealKey = dealKey;
-    selectedLevel = 1;
-  }
   const contractObj = st.contract || null;
+  const declarerSeat = contractObj?.declarer || st.declarer;
+  const dummySeat = contractObj?.dummy || st.dummy_seat;
+  const actor = view.phase === 'play' ? st.controlling_seat : activeSeats.length === 1 ? activeSeats[0] : null;
+  const auctionHistory = st.auction?.history || [];
+  const turnKey = `${dealKey}:${view.phase}:${auctionHistory.length}:${actor || ''}`;
+
+  const sameDeal = !ctx.newGame && dealKey === bState.lastDealKey;
+  const versionChanged = bState.lastVersion !== view.version;
+  const prevPositions = sameDeal && versionChanged ? captureCardPositions(root) : new Map();
+
+  if (ctx.newGame || dealKey !== bState.lastDealKey) {
+    bState.lastDealKey = dealKey;
+    bState.lastTurnKey = turnKey;
+    bState.selectedLevel = 1;
+    bState.reviewingLastTrick = false;
+    bState.claimOpen = false;
+    bState.claimTricks = null;
+  } else if (turnKey !== bState.lastTurnKey) {
+    bState.lastTurnKey = turnKey;
+    bState.selectedLevel = 1;
+  }
+  if (view.phase !== 'play' || st.pending_claim) {
+    bState.claimOpen = false;
+  }
+  if (view.phase !== 'play') {
+    bState.reviewingLastTrick = false;
+  }
+  bState.lastVersion = view.version;
+
   const trumpStrain = contractObj?.strain && contractObj.strain !== 'notrump' ? contractObj.strain : null;
-  const orderedHand = orderBridgeHand(st.your_hand || st.hand || [], { trumpSuit: view.phase === 'play' ? trumpStrain : null });
+  const ownHand = st.your_hand || st.hand || [];
+  const orderedHand = orderBridgeHand(ownHand, { trumpSuit: view.phase === 'play' ? trumpStrain : null });
   const dummyCols = st.dummy_exposed && st.dummy_hand?.length
     ? bridgeDummyColumns(st.dummy_hand, { trumpSuit: trumpStrain })
     : [];
   const trick = st.current_trick || [];
   const tricksWon = st.tricks_won || {};
-  const declarerSeat = contractObj?.declarer || st.declarer;
-  const dummySeat = contractObj?.dummy || st.dummy_seat;
-  const actor = view.phase === 'play' ? st.controlling_seat : activeSeats.length === 1 ? activeSeats[0] : null;
   const playAction = view.phase === 'play' && actor === me ? getAllowed(view, 'play_card') : null;
   const fromDummy = st.dummy_exposed && st.turn_hand_seat === dummySeat;
-  const canPlayDummy = fromDummy && playAction?.from_seat === dummySeat;
-  const canPlayOwn = playAction?.from_seat === me;
-  const playableSet = new Set(playAction?.playable_card_ids);
-  const choice = cardChoice(root, view, ctx, canPlayDummy ? st.dummy_hand : (st.your_hand || st.hand || []), playableSet);
+  const canPlayDummy = Boolean(fromDummy && playAction?.from_seat === dummySeat);
+  const canPlayOwn = Boolean(playAction?.from_seat === me);
+  const playableSet = new Set(playAction?.playable_card_ids || []);
+  const choice = createCardChoice(
+    root,
+    view,
+    ctx,
+    canPlayDummy ? (st.dummy_hand || []) : ownHand,
+    playableSet,
+    { showFallbackButton: false },
+  );
   const orderedSeats = st.seats || seats.map((s) => s.id);
   const handCounts = st.hand_counts || {};
+
+  const proposeClaimAction = getAllowed(view, 'propose_claim');
+  const maxClaimTricks = proposeClaimAction?.max_tricks ?? view.legal_actions?.max_claim_tricks ?? 0;
 
   const seatCompass = new Map();
   for (const [comp, sid] of Object.entries(st.compass_seats || {})) {
     seatCompass.set(sid, COMPASS_SHORT[comp.toLowerCase()] || comp.toUpperCase());
   }
 
+  const sendLocked = (container, payload) => {
+    lockActionButtons(container);
+    sendAction(payload);
+  };
+
   root.replaceChildren();
 
-  // Quiet context bar: contract + tricks during Play; quiet vulnerability ONLY when vulnerable!
   const myCompass = seatCompass.get(me) || 'S';
   const scoring = view.phase === 'hand_summary' || view.phase === 'game_over' || Boolean(view.finished);
   const vulText = vulnerabilityLabel(st.vulnerability);
@@ -151,7 +232,7 @@ export function renderBridge(root, view, ctx) {
   function buildAuction() {
     const cols = ['north', 'east', 'south', 'west'];
     const dealerIdx = Math.max(0, cols.findIndex((c) => st.compass_seats?.[c] === st.dealer));
-    const history = st.auction?.history || [];
+    const history = auctionHistory;
     const tbl = document.createElement('table');
     tbl.className = 'bridge-auction-table';
     const thead = document.createElement('thead');
@@ -187,29 +268,39 @@ export function renderBridge(root, view, ctx) {
     state: st, scores: view.scores || {}, seats, mySeatId: me, isFinished: Boolean(view.finished),
   }), ctx.previousGames);
   ctx.setScoreSheet?.(openScore);
+
   if (ctx.setTableMenuContent) {
     const auction = document.createElement('details');
     const title = document.createElement('summary');
     title.textContent = 'Auction';
     auction.append(title, buildAuction());
     const tools = [auction];
+
+    if (st.last_trick?.plays?.length) {
+      const lastTrickDet = document.createElement('details');
+      const ltSum = document.createElement('summary');
+      ltSum.textContent = `Last trick (#${st.last_trick.number ?? ''})`;
+      lastTrickDet.append(ltSum, renderTrickReviewStrip(st.last_trick, seats, me));
+      tools.push(lastTrickDet);
+    }
+
     if (st.pending_undo) {
       const note = document.createElement('p');
-      note.textContent = seatName(seats, st.pending_undo.proposer) + ' asked to take back the last play.';
+      note.textContent = `${st.pending_undo.proposer === me ? 'You' : seatName(seats, st.pending_undo.proposer)} asked to take back the last play.`;
       tools.push(note);
     }
     for (const [action, label] of [['propose_undo', 'Ask for a takeback'], ['approve_undo', 'Agree to takeback'], ['reject_undo', 'Keep the play']]) {
       if (!getAllowed(view, action)) continue;
       const button = document.createElement('button');
+      button.type = 'button';
       button.className = 'plain';
       button.textContent = label;
-      button.onclick = () => sendAction({ action });
+      button.onclick = () => sendLocked(button, { action });
       tools.push(button);
     }
     ctx.setTableMenuContent('This deal', tools);
   }
 
-  // Peeking-Edge Bridge T-Mark Score Sheet (hidden when full T-Pad is already visible!)
   if (!scoring) {
     const { weTotal, theyTotal } = bridgeSideTotals(st, view.scores || {}, me);
     root.append(renderPeekingScoreEdge({
@@ -227,7 +318,82 @@ export function renderBridge(root, view, ctx) {
   centerEl.style.alignItems = 'center';
   centerEl.style.gap = '10px';
 
+  // Tabletop banners for pending_claim and pending_undo (never hidden only inside Table Menu)
+  const tabletopBanners = [];
+  if (st.pending_claim && view.phase === 'play') {
+    const claim = st.pending_claim;
+    const banner = document.createElement('div');
+    banner.className = 'fch-panel bridge-table-banner bridge-claim-banner';
+    const who = claim.proposer === me ? 'You' : seatName(seats, claim.proposer);
+    const rem = claim.remaining_tricks ?? 0;
+    const trk = claim.tricks_claimed ?? 0;
+    const accCount = (claim.acceptances || []).length;
+    const noteHtml = claim.note ? `<div class="muted bridge-banner-note">“${escapeHtml(claim.note)}”</div>` : '';
+    const statusHtml = accCount > 0 ? `<div class="muted bridge-banner-sub">${accCount} of 2 opponents accepted</div>` : '';
+    banner.innerHTML = `
+      <div class="bridge-banner-copy">
+        <strong>${escapeHtml(who)} claimed ${trk} of the remaining ${rem} ${rem === 1 ? 'trick' : 'tricks'}</strong>
+        ${noteHtml}
+        ${statusHtml}
+      </div>
+    `;
+    const btnRow = document.createElement('div');
+    btnRow.className = 'fch-row bridge-banner-actions';
+    if (getAllowed(view, 'accept_claim')) {
+      const acc = document.createElement('button');
+      acc.type = 'button';
+      acc.className = 'btn primary';
+      acc.textContent = 'Accept claim';
+      acc.onclick = () => sendLocked(btnRow, { action: 'accept_claim' });
+      btnRow.append(acc);
+    }
+    if (getAllowed(view, 'reject_claim')) {
+      const rej = document.createElement('button');
+      rej.type = 'button';
+      rej.className = 'btn subtle';
+      rej.textContent = claim.proposer === me ? 'Cancel claim' : 'Reject';
+      rej.onclick = () => sendLocked(btnRow, { action: 'reject_claim' });
+      btnRow.append(rej);
+    }
+    if (btnRow.childNodes.length) banner.append(btnRow);
+    tabletopBanners.push(banner);
+  }
+
+  if (st.pending_undo) {
+    const prop = st.pending_undo;
+    const banner = document.createElement('div');
+    banner.className = 'fch-panel bridge-table-banner bridge-undo-banner';
+    const who = prop.proposer === me ? 'You' : seatName(seats, prop.proposer);
+    banner.innerHTML = `
+      <div class="bridge-banner-copy">
+        <strong>${escapeHtml(who)} asked to take back the last play</strong>
+      </div>
+    `;
+    const btnRow = document.createElement('div');
+    btnRow.className = 'fch-row bridge-banner-actions';
+    if (getAllowed(view, 'approve_undo')) {
+      const acc = document.createElement('button');
+      acc.type = 'button';
+      acc.className = 'btn primary';
+      acc.textContent = 'Agree to takeback';
+      acc.onclick = () => sendLocked(btnRow, { action: 'approve_undo' });
+      btnRow.append(acc);
+    }
+    if (getAllowed(view, 'reject_undo')) {
+      const rej = document.createElement('button');
+      rej.type = 'button';
+      rej.className = 'btn subtle';
+      rej.textContent = prop.proposer === me ? 'Cancel takeback' : 'Keep the play';
+      rej.onclick = () => sendLocked(btnRow, { action: 'reject_undo' });
+      btnRow.append(rej);
+    }
+    if (btnRow.childNodes.length) banner.append(btnRow);
+    tabletopBanners.push(banner);
+  }
+
   if (view.phase === 'auction') {
+    for (const banner of tabletopBanners) centerEl.append(banner);
+
     const split = document.createElement('div');
     split.className = 'bridge-auction-split';
 
@@ -236,7 +402,6 @@ export function renderBridge(root, view, ctx) {
     histBox.append(buildAuction());
     split.append(histBox);
 
-    // Bidding Box with ceramic ivory selected level + permanent X / XX slots
     const bidBox = document.createElement('div');
     bidBox.className = 'fch-panel';
     const bidAction = getAllowed(view, 'bid');
@@ -246,7 +411,9 @@ export function renderBridge(root, view, ctx) {
     const legalBids = bidAction?.options || [];
     const legalBidSet = new Set(legalBids.map((o) => `${o.level}:${o.strain}`));
     const minLevel = legalBids.length ? Math.min(...legalBids.map((o) => o.level)) : 1;
-    if (selectedLevel < minLevel) selectedLevel = minLevel;
+    if (bState.selectedLevel < minLevel || !legalBids.some((o) => o.level === bState.selectedLevel)) {
+      bState.selectedLevel = minLevel;
+    }
 
     const lvlRow = document.createElement('div');
     lvlRow.className = 'bridge-levels';
@@ -254,10 +421,10 @@ export function renderBridge(root, view, ctx) {
       const hasLvl = legalBids.some((o) => o.level === lvl);
       const b = document.createElement('button');
       b.type = 'button';
-      b.className = 'btn bridge-level-btn' + (selectedLevel === lvl ? ' active' : '');
+      b.className = 'btn bridge-level-btn' + (bState.selectedLevel === lvl ? ' active' : '');
       b.textContent = String(lvl);
       b.disabled = !hasLvl;
-      b.onclick = () => { selectedLevel = lvl; rerender(); };
+      b.onclick = () => { bState.selectedLevel = lvl; rerender(); };
       lvlRow.append(b);
     }
     bidBox.append(lvlRow);
@@ -268,9 +435,9 @@ export function renderBridge(root, view, ctx) {
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'bridge-strain-btn' + (isRed ? ' red' : '');
-      b.textContent = `${selectedLevel}${sym}`;
-      b.disabled = !legalBidSet.has(`${selectedLevel}:${strainKey}`);
-      b.onclick = () => sendAction({ action: 'bid', level: selectedLevel, strain: strainKey });
+      b.textContent = `${bState.selectedLevel}${sym}`;
+      b.disabled = !legalBidSet.has(`${bState.selectedLevel}:${strainKey}`);
+      b.onclick = () => sendLocked(bidBox, { action: 'bid', level: bState.selectedLevel, strain: strainKey });
       strRow.append(b);
     }
     bidBox.append(strRow);
@@ -283,27 +450,29 @@ export function renderBridge(root, view, ctx) {
     passBtn.className = 'btn';
     passBtn.disabled = !passAction;
     passBtn.textContent = 'Pass';
-    passBtn.onclick = () => sendAction({ action: 'pass' });
+    passBtn.onclick = () => sendLocked(bidBox, { action: 'pass' });
 
     const xBtn = document.createElement('button');
     xBtn.type = 'button';
     xBtn.className = 'btn bridge-double';
     xBtn.disabled = !dblAction;
     xBtn.textContent = 'X';
-    xBtn.onclick = () => sendAction({ action: 'double' });
+    xBtn.onclick = () => sendLocked(bidBox, { action: 'double' });
 
     const xxBtn = document.createElement('button');
     xxBtn.type = 'button';
     xxBtn.className = 'btn bridge-redouble';
     xxBtn.disabled = !rdblAction;
     xxBtn.textContent = 'XX';
-    xxBtn.onclick = () => sendAction({ action: 'redouble' });
+    xxBtn.onclick = () => sendLocked(bidBox, { action: 'redouble' });
 
     callRow.append(passBtn, xBtn, xxBtn);
     bidBox.append(callRow);
     split.append(bidBox);
     centerEl.append(split);
   } else if (view.phase === 'play') {
+    for (const banner of tabletopBanners) centerEl.append(banner);
+
     if (dummyCols.length) {
       centerEl.className = 'bridge-play';
       const dummyWrap = document.createElement('div');
@@ -313,12 +482,45 @@ export function renderBridge(root, view, ctx) {
       const ownerName = dummySeat === me ? 'Your hand (Dummy)' : `${seatName(seats, dummySeat)} · Dummy`;
       dLbl.textContent = canPlayDummy ? `${seatName(seats, dummySeat)} · Play from dummy` : ownerName;
       dummyWrap.append(dLbl);
-      dummyWrap.append(renderBridgeDummyColumns(dummyCols, {
+
+      const dummyEl = renderBridgeDummyColumns(dummyCols, {
         playableIds: playableSet,
         isDeclarerTurn: canPlayDummy,
         selectedIds: choice.selectedIds,
-        onCardClick: choice.onCardClick,
-      }));
+        choice: canPlayDummy ? choice : null,
+      });
+      dummyEl.classList.add('fch-hand-focus');
+      // Use Pitch warm-paper waiting shade instead of grey .dimmed on unplayable dummy cards
+      for (const dimCard of dummyEl.querySelectorAll('.fch-card.dimmed')) {
+        dimCard.classList.remove('dimmed');
+      }
+      if (canPlayDummy && playableSet.size > 0) {
+        dummyEl.classList.add('has-choice');
+        const dummyById = new Map((st.dummy_hand || []).map((c) => [c.id, c]));
+        for (const el of dummyEl.querySelectorAll('.fch-card.playable[data-card]')) {
+          const cid = Number(el.dataset.card);
+          const card = dummyById.get(cid);
+          if (!card || !playableSet.has(cid)) continue;
+          el.classList.add('has-play-tab');
+          if (!el.querySelector('.fch-play-tab')) {
+            const p = cardParts(card);
+            const tab = document.createElement('span');
+            tab.className = 'fch-play-tab';
+            tab.setAttribute('aria-hidden', 'true');
+            tab.innerHTML = `<span class="fch-play-tab-text">Play ${escapeHtml(p.label)}</span>${pip(p.suitKey)}`;
+            el.prepend(tab);
+          }
+          el.onclick = null;
+          attachCardInteractions(el, {
+            card,
+            getSelectedId: () => choice.getSelectedId(),
+            onSelect: (id, opts) => choice.select(id, opts),
+            onCommit: (c, lifted) => choice.commit(c, lifted),
+            isLocked: () => Boolean(dummyEl.inert),
+          });
+        }
+      }
+      dummyWrap.append(dummyEl);
       centerEl.append(dummyWrap);
     }
 
@@ -365,12 +567,90 @@ export function renderBridge(root, view, ctx) {
       const note = document.createElement('span');
       note.className = 'fch-felt-label bridge-residue-note';
       const wName = lastTrick.winner === me ? 'You' : seatName(seats, lastTrick.winner);
-      note.textContent = `Won by ${wName}`;
+      note.textContent = `Trick ${lastTrick.number ?? ''} · Won by ${wName}`;
       stage.append(field, note);
     } else {
       field.innerHTML = `<span class="fch-felt-label">Trick ${st.trick_number || 1}</span>`;
     }
     if (!lastTrick) stage.append(field);
+
+    // Quiet tabletop utility links below trick stage: Last trick review + Claim remaining for declarer
+    const showLastTrickBtn = Boolean(trick.length && st.last_trick?.plays?.length);
+    const showClaimControl = Boolean(!st.pending_claim && st.dummy_exposed && maxClaimTricks > 0 && declarerSeat === me);
+    if (showLastTrickBtn || showClaimControl) {
+      const quietBar = document.createElement('div');
+      quietBar.className = 'fch-row bridge-quiet-bar';
+      if (showLastTrickBtn) {
+        const ltBtn = document.createElement('button');
+        ltBtn.type = 'button';
+        ltBtn.className = 'pill bridge-quiet-btn';
+        ltBtn.setAttribute('aria-pressed', String(bState.reviewingLastTrick));
+        ltBtn.textContent = bState.reviewingLastTrick ? 'Hide last trick' : 'Last trick';
+        ltBtn.onclick = () => {
+          bState.reviewingLastTrick = !bState.reviewingLastTrick;
+          rerender();
+        };
+        quietBar.append(ltBtn);
+      }
+      if (showClaimControl) {
+        if (!bState.claimOpen) {
+          const clBtn = document.createElement('button');
+          clBtn.type = 'button';
+          clBtn.className = 'pill bridge-quiet-btn';
+          clBtn.textContent = 'Claim remaining';
+          clBtn.onclick = () => {
+            bState.claimOpen = true;
+            bState.claimTricks = maxClaimTricks;
+            rerender();
+          };
+          quietBar.append(clBtn);
+        } else {
+          const curTricks = Math.max(0, Math.min(maxClaimTricks, bState.claimTricks ?? maxClaimTricks));
+          bState.claimTricks = curTricks;
+          const claimRow = document.createElement('div');
+          claimRow.className = 'fch-row bridge-claim-picker';
+          const dec = document.createElement('button');
+          dec.type = 'button';
+          dec.className = 'btn subtle bridge-claim-step';
+          dec.textContent = '−';
+          dec.disabled = curTricks <= 0;
+          dec.setAttribute('aria-label', 'Fewer claimed tricks');
+          dec.onclick = () => { bState.claimTricks = Math.max(0, curTricks - 1); rerender(); };
+
+          const inc = document.createElement('button');
+          inc.type = 'button';
+          inc.className = 'btn subtle bridge-claim-step';
+          inc.textContent = '+';
+          inc.disabled = curTricks >= maxClaimTricks;
+          inc.setAttribute('aria-label', 'More claimed tricks');
+          inc.onclick = () => { bState.claimTricks = Math.min(maxClaimTricks, curTricks + 1); rerender(); };
+
+          const submit = document.createElement('button');
+          submit.type = 'button';
+          submit.className = 'btn primary';
+          submit.textContent = `Claim ${curTricks} of ${maxClaimTricks}`;
+          submit.onclick = () => {
+            bState.claimOpen = false;
+            sendLocked(claimRow, { action: 'propose_claim', tricks: curTricks });
+          };
+
+          const cancel = document.createElement('button');
+          cancel.type = 'button';
+          cancel.className = 'btn subtle';
+          cancel.textContent = 'Cancel';
+          cancel.onclick = () => { bState.claimOpen = false; rerender(); };
+
+          claimRow.append(dec, submit, inc, cancel);
+          quietBar.append(claimRow);
+        }
+      }
+      stage.append(quietBar);
+    }
+
+    if (bState.reviewingLastTrick && trick.length && st.last_trick?.plays?.length) {
+      stage.append(renderTrickReviewStrip(st.last_trick, seats, me));
+    }
+
     centerEl.append(stage);
   } else if (view.phase === 'hand_summary' || view.phase === 'game_over') {
     const bd = st.last_breakdown;
@@ -381,12 +661,17 @@ export function renderBridge(root, view, ctx) {
     wrap.style.gap = '12px';
     wrap.style.justifyItems = 'center';
 
+    // Trick 13 persistence: keep the closing trick readable above the deal score sheet
+    if (st.last_trick?.plays?.length && !bd?.passed_out && !bd?.claimed) {
+      wrap.append(renderTrickReviewStrip(st.last_trick, seats, me));
+    }
+
     if (bd) {
       const hdr = document.createElement('div');
       hdr.style.textAlign = 'center';
       hdr.innerHTML = `
         <h3 style="margin:0;font-family:ui-serif,Georgia,serif">${bd.passed_out ? `Deal ${bd.deal_number} · Passed Out` : `Deal ${bd.deal_number} · ${escapeHtml(contractText)} ${bd.made ? 'Made' : `Down ${bd.undertricks ?? 0}`}`}</h3>
-        ${!bd.passed_out ? `<div class="muted" style="font-size:.82rem;margin-top:3px">Declarer won ${bd.declarer_tricks} of 13 tricks</div>` : ''}
+        ${!bd.passed_out ? `<div class="muted" style="font-size:.82rem;margin-top:3px">Declarer won ${bd.declarer_tricks} of 13 tricks${bd.claimed ? ' (claimed)' : ''}</div>` : ''}
       `;
       wrap.append(hdr);
     }
@@ -405,7 +690,7 @@ export function renderBridge(root, view, ctx) {
       next.className = 'btn primary';
       next.style.width = '100%';
       next.textContent = 'Deal Next Deal';
-      next.onclick = () => sendAction({ action: 'next_hand' });
+      next.onclick = () => sendLocked(next, { action: 'next_hand' });
       wrap.append(next);
     }
     replayOnTable(wrap, view, ctx);
@@ -413,7 +698,7 @@ export function renderBridge(root, view, ctx) {
   }
 
   const lastCallBySeat = new Map();
-  for (const rec of st.auction?.history || []) {
+  for (const rec of auctionHistory) {
     const c = rec.call || rec;
     const tag = String(c.call || '').toLowerCase();
     if (tag === 'pass') lastCallBySeat.set(rec.seat, { text: 'Pass', kind: 'subtle' });
@@ -461,15 +746,17 @@ export function renderBridge(root, view, ctx) {
   const fanEl = !iAmExposedDummy && orderedHand.length
     ? renderHeldFan(orderedHand, {
         prefs,
-        playableIds: canPlayOwn ? playableSet : null,
-        selectedIds: choice.selectedIds,
-        dimNonPlayable: canPlayOwn || canPlayDummy,
-        onCardClick: canPlayOwn ? choice.onCardClick : null,
+        playableIds: canPlayOwn ? playableSet : new Set(),
+        selectedIds: canPlayOwn ? choice.selectedIds : null,
+        dimNonPlayable: false,
+        handFocus: true,
+        choice: canPlayOwn ? choice : null,
+        onCardClick: null,
       })
     : null;
 
   const myCall = view.phase === 'auction' ? lastCallBySeat.get(me) : null;
-  root.append(renderPlayerDock({
+  const dock = renderPlayerDock({
     mySeatId: me,
     myName: `${seatName(seats, me)} (${myCompass})`,
     video,
@@ -480,7 +767,19 @@ export function renderBridge(root, view, ctx) {
     calloutText: myCall?.text || '',
     calloutKind: myCall?.kind || 'brass',
     fanEl,
-    utilityEl: iAmExposedDummy ? null : choice.button,
+    utilityEl: null,
     prefs,
-  }));
+  });
+  dock.classList.add('bridge-dock');
+  if (iAmExposedDummy) dock.classList.add('is-dummy-viewer');
+  root.append(dock);
+
+  // Smooth card flight into the trick + hand reflow on state updates
+  if (prevPositions.size > 0 && view.phase === 'play') {
+    for (const el of root.querySelectorAll('.bridge-trick-cascade .fch-card[data-card]')) {
+      const from = prevPositions.get(String(el.dataset.card));
+      if (from) animateCardFlight(el, from, { duration: 320 });
+    }
+    if (fanEl) animateHandReflow(fanEl, prevPositions, { duration: 240 });
+  }
 }

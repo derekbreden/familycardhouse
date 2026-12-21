@@ -255,10 +255,11 @@ struct PaperScorePadView: View {
         compact && columns.count >= 5
     }
 
-    var body: some View {
-        VStack(spacing: 0) {
+    private var padTableContent: some View {
+        let spacing: CGFloat = isDensePhoneGrid ? 6 : (compact ? 8 : 14)
+        return VStack(spacing: 0) {
             // Column Headers across the TOP — each individually underlined in pen (zero box or double rule!)
-            HStack(alignment: .bottom, spacing: isDensePhoneGrid ? 4 : (compact ? 8 : 14)) {
+            HStack(alignment: .bottom, spacing: spacing) {
                 ForEach(columns) { col in
                     VStack(spacing: 2) {
                         Text(col.title)
@@ -295,7 +296,7 @@ struct PaperScorePadView: View {
             if !rows.isEmpty {
                 VStack(spacing: pitchSummary ? 2 : (compact ? 4 : 6)) {
                     ForEach(rows) { row in
-                        HStack(alignment: .center, spacing: isDensePhoneGrid ? 4 : (compact ? 8 : 14)) {
+                        HStack(alignment: .center, spacing: spacing) {
                             ForEach(columns) { col in
                                 scoreCellView(cell: row.cells[col.id])
                                     .frame(maxWidth: .infinity)
@@ -307,7 +308,7 @@ struct PaperScorePadView: View {
 
             // Optional playful pen rocket-and-moon doodle when someone shoots the moon in Pitch
             if let moonColID = moonShotColumnID, columns.contains(where: { $0.id == moonColID }) {
-                HStack(spacing: isDensePhoneGrid ? 4 : (compact ? 8 : 14)) {
+                HStack(spacing: spacing) {
                     ForEach(columns) { col in
                         Group {
                             if col.id == moonColID {
@@ -327,6 +328,29 @@ struct PaperScorePadView: View {
         }
         .padding(.horizontal, pitchSummary ? 8 : (isDensePhoneGrid ? 12 : (compact ? 18 : 28)))
         .padding(.bottom, compact ? 10 : 14)
+        .frame(maxWidth: .infinity)
+    }
+
+    var body: some View {
+        let horizontalPad = pitchSummary ? 16 : (isDensePhoneGrid ? 24 : (compact ? 36 : 56))
+        let colGap: CGFloat = isDensePhoneGrid ? 6 : (compact ? 8 : 14)
+        let minColWidth: CGFloat = compact ? 58 : 74
+        let minNeededWidth = CGFloat(columns.count) * minColWidth
+            + CGFloat(max(0, columns.count - 1)) * colGap
+            + CGFloat(horizontalPad)
+
+        Group {
+            if !pitchSummary && columns.count >= 5 {
+                ViewThatFits(in: .horizontal) {
+                    padTableContent.frame(minWidth: minNeededWidth)
+                    ScrollView(.horizontal, showsIndicators: true) {
+                        padTableContent.frame(width: minNeededWidth)
+                    }
+                }
+            } else {
+                padTableContent
+            }
+        }
         .frame(maxWidth: .infinity)
         .background(
             LinearGradient(
@@ -700,7 +724,7 @@ struct PitchHandTallySlipView: View {
             HStack(alignment: .firstTextBaseline, spacing: 2) {
                 Text("\(name(bidder)) bid \(contract)")
                 Text(ledger.trump.symbol)
-                    .foregroundStyle(ledger.trump.isRed ? Color(red: 1, green: 0.65, blue: 0.67) : HousePalette.textPrimary)
+                    .foregroundStyle(ledger.trump.feltTint(highContrast: prefs.highContrast))
                     .accessibilityLabel("Trump \(ledger.trump.rawValue)")
                 Spacer(minLength: 5)
                 Text((ledger.bidMade ? "Made " : "Set ") + PitchScorePadBuilder.signed(delta))
@@ -725,9 +749,19 @@ struct PitchHandTallySlipView: View {
         .foregroundStyle(HousePalette.textPrimary)
         .onAppear { counted = true }
         .sheet(item: $review) { selected in
-            trickReview(selected)
-                .presentationDetents([.medium, .large])
-                .presentationDragIndicator(.visible)
+            PitchTrickBookView(
+                handNumber: state.handNumber,
+                tricks: tricks.isEmpty ? [selected.trick] : tricks,
+                initialTrickNumber: selected.trick.number,
+                selectedCardID: selected.card.id,
+                seatID: seatID,
+                prefs: prefs,
+                equalJokers: state.rules.firstJokerHigh,
+                ledger: ledger,
+                name: name
+            )
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
         }
     }
 
@@ -822,31 +856,229 @@ struct PitchHandTallySlipView: View {
         .accessibilityLabel("\(title), \(points(total))\(credit)")
     }
 
-    private func trickReview(_ selected: Selection) -> some View {
-        let trick = selected.trick
-        return GeometryReader { box in
-            ScrollView {
-                VStack(spacing: 16) {
-                    HStack {
-                        Text("Trick \(trick.number)").font(.title3.bold())
-                        Spacer()
-                        Button("Done") { review = nil }.frame(minHeight: 44)
+}
+
+/// Tabbed multi-trick book matching Web's `pt-book`, wrapped in `RoomSheet` so Light & Dark
+/// contrast and the `"Done"` button stay sharp in every appearance mode.
+struct PitchTrickBookView: View {
+    let handNumber: Int
+    let tricks: [PitchCompletedTrickWire]
+    let seatID: String
+    let prefs: PersonalPrefs
+    let equalJokers: Bool
+    var ledger: PitchHandLedgerWire? = nil
+    var nextLeaderFallback: String? = nil
+    let name: (String) -> String
+
+    @State private var currentNumber: Int
+    @State private var highlightedCardID: UInt32?
+
+    init(
+        handNumber: Int,
+        tricks: [PitchCompletedTrickWire],
+        initialTrickNumber: Int? = nil,
+        selectedCardID: UInt32? = nil,
+        seatID: String,
+        prefs: PersonalPrefs,
+        equalJokers: Bool,
+        ledger: PitchHandLedgerWire? = nil,
+        nextLeaderFallback: String? = nil,
+        name: @escaping (String) -> String
+    ) {
+        self.handNumber = handNumber
+        self.tricks = tricks
+        self.seatID = seatID
+        self.prefs = prefs
+        self.equalJokers = equalJokers
+        self.ledger = ledger
+        self.nextLeaderFallback = nextLeaderFallback
+        self.name = name
+        let start = initialTrickNumber ?? tricks.last?.number ?? 1
+        _currentNumber = State(initialValue: start)
+        _highlightedCardID = State(initialValue: selectedCardID)
+    }
+
+    private var activeTrick: PitchCompletedTrickWire? {
+        tricks.first(where: { $0.number == currentNumber }) ?? tricks.last
+    }
+
+    private func nextLeader(after trick: PitchCompletedTrickWire) -> String? {
+        if let following = tricks.first(where: { $0.number == trick.number + 1 })?.plays.first?.seat {
+            return following
+        }
+        return nextLeaderFallback
+    }
+
+    private func trickFor(cardID: UInt32) -> PitchCompletedTrickWire? {
+        tricks.first(where: { $0.plays.contains(where: { $0.card.id == cardID }) })
+    }
+
+    private func pointsText(_ n: Int) -> String {
+        "\(n) " + (n == 1 ? "point" : "points")
+    }
+
+    var body: some View {
+        let subtitle: String? = activeTrick.map { "Trick \($0.number) of \(max(tricks.count, $0.number))" }
+        RoomSheet(title: "Hand \(handNumber)", subtitle: subtitle) {
+            VStack(alignment: .leading, spacing: 14) {
+                if tricks.count > 1 {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(tricks, id: \.number) { trick in
+                                let selected = trick.number == activeTrick?.number
+                                Button {
+                                    HouseHaptics.selection()
+                                    currentNumber = trick.number
+                                    if let hid = highlightedCardID,
+                                       !trick.plays.contains(where: { $0.card.id == hid }) {
+                                        highlightedCardID = nil
+                                    }
+                                } label: {
+                                    Text("Trick \(trick.number)")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(selected ? Room.onAccent : Room.accent)
+                                        .padding(.horizontal, 12)
+                                        .frame(minHeight: 40)
+                                        .background(
+                                            selected ? Room.accent : Room.accent.opacity(0.10),
+                                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        )
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Trick \(trick.number), won by \(name(trick.winner))")
+                                .accessibilityAddTraits(selected ? .isSelected : [])
+                            }
+                        }
                     }
-                    .padding(.horizontal, 8)
-                    Text(name(trick.winner) + " won the trick")
-                        .font(.system(size: 22, weight: .bold, design: .serif))
-                    PitchScoreReviewPlays(trick: trick, selectedID: selected.card.id, prefs: prefs,
-                                          equalJokers: state.rules.firstJokerHigh, name: name, width: box.size.width - 20)
-                    ForEach(ledger.awards.filter { $0.card == selected.card }, id: \.category) { award in
-                        Text("\(award.label) · \(points(award.points)) to \(name(award.wonBy ?? trick.winner))")
-                            .font(.headline)
+                    .padding(.top, 14)
+                }
+
+                if let trick = activeTrick {
+                    VStack(spacing: 14) {
+                        Text("\(name(trick.winner)) won trick \(trick.number)")
+                            .font(.system(size: 20, weight: .bold, design: .serif))
+                            .foregroundStyle(.white)
+                            .multilineTextAlignment(.center)
+
+                        GeometryReader { box in
+                            PitchScoreReviewPlays(
+                                trick: trick,
+                                selectedID: highlightedCardID ?? UInt32.max,
+                                prefs: prefs,
+                                equalJokers: equalJokers,
+                                name: name,
+                                width: max(120, box.size.width)
+                            )
+                            .frame(maxWidth: .infinity)
+                        }
+                        .frame(height: trickStageHeight(for: trick))
+
+                        if let next = nextLeader(after: trick), next != trick.winner {
+                            Text("\(name(next)) \(next == seatID ? "lead next" : "leads next")")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(CardHandTone.feltMint)
+                        }
+
+                        if let ledger {
+                            let trickAwards = ledger.awards.filter { award in
+                                if let hid = highlightedCardID, award.card?.id == hid { return true }
+                                guard let cid = award.card?.id else { return false }
+                                return trick.plays.contains(where: { $0.card.id == cid })
+                            }
+                            if !trickAwards.isEmpty {
+                                VStack(spacing: 4) {
+                                    ForEach(trickAwards, id: \.category) { award in
+                                        let cardLabel = award.card.map {
+                                            $0.joker != nil && equalJokers ? "Joker" : $0.shortLabel
+                                        } ?? award.label
+                                        let label = award.card != nil && award.card?.joker == nil
+                                            ? "\(award.label) \(cardLabel)"
+                                            : award.label
+                                        Text("\(label) · \(pointsText(award.points)) to \(name(award.wonBy ?? trick.winner))")
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundStyle(.white.opacity(0.94))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 16)
+                    .frame(maxWidth: .infinity)
+                    .background(
+                        Color(red: 0.085, green: 0.314, blue: 0.25),
+                        in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    )
+                    .padding(.top, tricks.count > 1 ? 0 : 14)
+                }
+
+                if let ledger, !ledger.awards.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text("Hand points")
+                                .font(.system(.headline, design: .serif, weight: .semibold))
+                            Spacer()
+                            Text("Bidders \(ledger.biddingTeamPoints) · Defenders \(ledger.defendingTeamPoints)")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(Room.muted)
+                        }
+
+                        VStack(spacing: 0) {
+                            ForEach(Array(ledger.awards.enumerated()), id: \.element.category) { idx, award in
+                                if idx > 0 { RoomLine() }
+                                let found = award.card.flatMap { trickFor(cardID: $0.id) }
+                                let isSelected = award.card?.id != nil && highlightedCardID == award.card?.id
+                                let title = award.card.map { c in
+                                    c.joker != nil ? award.label : "\(award.label) \(c.shortLabel)"
+                                } ?? award.label
+                                let row = HStack(spacing: 8) {
+                                    Text(title)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(isSelected ? Room.onAccent : Room.ink)
+                                    Spacer(minLength: 4)
+                                    Text(award.wonBy.map(name) ?? "Unclaimed")
+                                        .font(.subheadline)
+                                        .foregroundStyle(isSelected ? Room.onAccent.opacity(0.9) : Room.muted)
+                                    Text(award.wonBy != nil ? "+\(award.points)" : "–")
+                                        .font(.subheadline.bold().monospacedDigit())
+                                        .foregroundStyle(isSelected ? Room.onAccent : Room.ink)
+                                        .frame(minWidth: 26, alignment: .trailing)
+                                    if let found {
+                                        Text("T\(found.number) ›")
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(isSelected ? Room.onAccent : Room.accent)
+                                    }
+                                }
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 10)
+                                .frame(minHeight: 44)
+                                .background(isSelected ? Room.accent : Color.clear)
+                                .contentShape(Rectangle())
+
+                                if let found, let card = award.card {
+                                    Button {
+                                        HouseHaptics.selection()
+                                        currentNumber = found.number
+                                        highlightedCardID = card.id
+                                    } label: { row }
+                                    .buttonStyle(.plain)
+                                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                                } else {
+                                    row
+                                }
+                            }
+                        }
+                        .background(Room.ground.opacity(0.55), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     }
                 }
-                .frame(maxWidth: .infinity).padding(10)
             }
-            .foregroundStyle(.white)
-            .background(Color(red: 0.07, green: 0.22, blue: 0.17).ignoresSafeArea())
         }
+    }
+
+    private func trickStageHeight(for trick: PitchCompletedTrickWire) -> CGFloat {
+        let split = trick.plays.count > 4
+        return split ? 255 : 165
     }
 }
 
@@ -884,9 +1116,12 @@ struct PitchScoreReviewPlays: View {
                     PitchReviewStack(play: play, won: play.seat == trick.winner, prefs: prefs,
                                      equalJokers: equalJokers, width: width)
                     Text(name(play.seat)).font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(play.seat == trick.winner ? CardHandTone.feltMint : .white)
                         .minimumScaleFactor(0.72).lineLimit(1).frame(width: width)
                     if selected {
-                        Image(systemName: "arrow.up").frame(width: width).accessibilityHidden(true)
+                        Image(systemName: "arrow.up")
+                            .foregroundStyle(CardHandTone.feltMint)
+                            .frame(width: width).accessibilityHidden(true)
                     }
                 }
                 .accessibilityElement(children: .combine)
@@ -907,7 +1142,10 @@ struct BridgePaperTPadView: View {
     var compact: Bool = false
 
     private var viewerIsNS: Bool {
-        let nsSeats = state.partnerships["NS"] ?? [state.compassSeats["N"] ?? "North", state.compassSeats["S"] ?? "South"]
+        let nsSeats = state.partnerships["NS"] ?? [
+            state.compassSeats["north"] ?? state.compassSeats["N"] ?? state.compassSeats["North"] ?? "North",
+            state.compassSeats["south"] ?? state.compassSeats["S"] ?? state.compassSeats["South"] ?? "South",
+        ]
         return nsSeats.contains(seatID)
     }
 
@@ -970,25 +1208,30 @@ struct BridgePaperTPadView: View {
 
     private var belowEntries: [BelowEntry] {
         var out: [BelowEntry] = []
+        let isRubber = state.rules.scoringMode == "rubber"
         var wePart = 0
         var theyPart = 0
         for d in deals where !d.passedOut && d.made && d.contractTrickScore > 0 {
             guard let side = d.awardedTo else { continue }
             var closesGame = false
-            if side == weSide {
-                wePart += d.contractTrickScore
-                if wePart >= 100 || (state.rules.scoringMode == "chicago" && d.contractTrickScore >= 100) {
-                    closesGame = true
-                    wePart = 0
-                    theyPart = 0
+            if isRubber {
+                if side == weSide {
+                    wePart += d.contractTrickScore
+                    if wePart >= 100 {
+                        closesGame = true
+                        wePart = 0
+                        theyPart = 0
+                    }
+                } else {
+                    theyPart += d.contractTrickScore
+                    if theyPart >= 100 {
+                        closesGame = true
+                        wePart = 0
+                        theyPart = 0
+                    }
                 }
             } else {
-                theyPart += d.contractTrickScore
-                if theyPart >= 100 || (state.rules.scoringMode == "chicago" && d.contractTrickScore >= 100) {
-                    closesGame = true
-                    wePart = 0
-                    theyPart = 0
-                }
+                closesGame = d.contractTrickScore >= 100
             }
             out.append(BelowEntry(
                 id: "below_\(d.dealNumber)",
@@ -1095,9 +1338,9 @@ struct BridgePaperTPadView: View {
                 .frame(height: 1.4)
 
             HStack(spacing: 0) {
-                totalCell(value: weTotal, isWinner: isFinished && weTotal >= theyTotal && weTotal > 0)
+                totalCell(value: weTotal, isWinner: isFinished && weTotal > theyTotal && weTotal > 0)
                 Rectangle().fill(ScorePadPalette.headerRule).frame(width: 2)
-                totalCell(value: theyTotal, isWinner: isFinished && theyTotal >= weTotal && theyTotal > 0)
+                totalCell(value: theyTotal, isWinner: isFinished && theyTotal > weTotal && theyTotal > 0)
             }
             .fixedSize(horizontal: false, vertical: true)
             .padding(.bottom, compact ? 10 : 14)
@@ -1307,15 +1550,23 @@ enum MultiRoundPadBuilders {
             let isLatest = idx == lastIdx
             var cells: [String: PaperScoreCellValue] = [:]
             for s in round.seatScores {
+                let penalty = s.remainingNerts * 2
+                let mathNote = penalty > 0 ? "+\(s.foundationCards) −\(penalty)" : "+\(s.foundationCards)"
                 cells[s.seatID] = PaperScoreCellValue(
                     cumulative: s.cumulativeScore,
-                    delta: nil,
-                    note: nil,
+                    delta: s.roundDelta,
+                    note: mathNote,
                     isCrossedOff: !isLatest,
                     isWinnerScore: isLatest && winnerSet.contains(s.seatID)
                 )
             }
             return PaperScoreRow(id: "nerts_r\(round.round)_\(idx)", cells: cells)
+        }
+        if rows.isEmpty {
+            let zeros = Dictionary(uniqueKeysWithValues: state.players.map { p in
+                (p.seatID, PaperScoreCellValue(cumulative: p.score, isCrossedOff: false, isWinnerScore: false))
+            })
+            return (cols, [PaperScoreRow(id: "nerts_opening", cells: zeros)])
         }
         return (cols, rows)
     }
@@ -1356,15 +1607,22 @@ enum MultiRoundPadBuilders {
             var cells: [String: PaperScoreCellValue] = [:]
             for p in state.players {
                 let cum = round.cumulativeScores[p.seatID] ?? p.score
+                let delta = round.roundScores[p.seatID]
                 cells[p.seatID] = PaperScoreCellValue(
                     cumulative: cum,
-                    delta: nil,
-                    note: nil,
+                    delta: delta,
+                    note: delta.map { PitchScorePadBuilder.signed($0) },
                     isCrossedOff: !isLatest,
                     isWinnerScore: isLatest && winnerSet.contains(p.seatID)
                 )
             }
             return PaperScoreRow(id: "rg_r\(round.round)_\(idx)", cells: cells)
+        }
+        if rows.isEmpty {
+            let zeros = Dictionary(uniqueKeysWithValues: state.players.map { p in
+                (p.seatID, PaperScoreCellValue(cumulative: p.score, isCrossedOff: false, isWinnerScore: false))
+            })
+            return (cols, [PaperScoreRow(id: "rg_opening", cells: zeros)])
         }
         return (cols, rows)
     }
@@ -1414,7 +1672,7 @@ enum MultiRoundPadBuilders {
                 guard let entries = perSeatEntries[seat], turnIdx < entries.count else { continue }
                 let entry = entries[turnIdx]
                 let isSeatLatest = turnIdx == entries.count - 1
-                let wordLabel = entry.words.first ?? ""
+                let wordLabel = entry.words.joined(separator: ", ")
                 cells[seat] = PaperScoreCellValue(
                     cumulative: entry.cumulativeScore,
                     delta: nil,
@@ -1424,6 +1682,12 @@ enum MultiRoundPadBuilders {
                 )
             }
             return PaperScoreRow(id: "tiles_turn_\(turnIdx)", cells: cells)
+        }
+        if rows.isEmpty {
+            let zeros = Dictionary(uniqueKeysWithValues: state.seats.map { s in
+                (s, PaperScoreCellValue(cumulative: scores[s] ?? 0, isCrossedOff: false, isWinnerScore: false))
+            })
+            return (cols, [PaperScoreRow(id: "tiles_opening", cells: zeros)])
         }
         return (cols, rows)
     }
@@ -1464,6 +1728,7 @@ enum MultiRoundPadBuilders {
         }
         let maxCount = cols.map { perTeam[$0.id]?.count ?? 0 }.max() ?? 0
 
+        let memberCounts = Dictionary(uniqueKeysWithValues: state.tracks.map { ($0.teamID, $0.members.count) })
         let rows: [PaperScoreRow] = (0..<maxCount).map { idx in
             var cells: [String: PaperScoreCellValue] = [:]
             for col in cols {
@@ -1474,9 +1739,11 @@ enum MultiRoundPadBuilders {
                     .replacingOccurrences(of: " +\(ev.points)", with: "")
                     .replacingOccurrences(of: " (+\(ev.points))", with: "")
                     .replacingOccurrences(of: " (claimed +\(ev.points))", with: "")
-                if let range = cleanReason.range(of: "'s ") {
-                    let tail = String(cleanReason[range.upperBound...])
-                    cleanReason = tail.prefix(1).uppercased() + tail.dropFirst()
+                if (memberCounts[col.id] ?? 1) <= 1 {
+                    if let range = cleanReason.range(of: "'s ") ?? cleanReason.range(of: "’s ") {
+                        let tail = String(cleanReason[range.upperBound...])
+                        cleanReason = tail.prefix(1).uppercased() + tail.dropFirst()
+                    }
                 }
                 cells[col.id] = PaperScoreCellValue(
                     cumulative: ev.toScore,

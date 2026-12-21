@@ -4,6 +4,9 @@ import FCHMobileCore
 struct JoinFamilyTableView: View {
     @Bindable var session: HouseSessionModel
     @State private var name = ""
+    @State private var joinAudio = true
+    @State private var joinCamera = true
+    @State private var nameError: String? = nil
     @State private var renaming: HouseBookmark?
     @State private var renameText = ""
     @State private var removing: HouseBookmark?
@@ -11,6 +14,16 @@ struct JoinFamilyTableView: View {
 
     @FocusState private var focused: Field?
     private enum Field { case invite, name }
+
+    private static let feltWarning = Color(red: 1, green: 170.0 / 255.0, blue: 163.0 / 255.0)
+
+    private func syncDoorwayDefaults() {
+        let prefs = session.personalPrefs
+        let external = prefs.videoLayout == .externalCall
+        joinAudio = !external && prefs.autoJoinAudio
+        joinCamera = !external && prefs.videoLayout != .audioOnly && prefs.autoJoinCamera
+        nameError = nil
+    }
 
     var body: some View {
         GeometryReader { geo in
@@ -43,53 +56,70 @@ struct JoinFamilyTableView: View {
                     .frame(maxWidth: .infinity)
                     .foregroundStyle(HousePalette.brandCreamText)
                 } else {
-                    VStack(alignment: .leading, spacing: 0) {
-                        HStack(spacing: 10) {
-                            HouseAceMarkView().frame(width: 32, height: 32)
-                                .background(HousePalette.brandFelt, in: RoundedRectangle(cornerRadius: 8))
-                            Text("Family Card House").font(.body.weight(.semibold)).foregroundStyle(Room.accent)
+                    VStack(spacing: 0) {
+                        HStack {
+                            Button { dismiss() } label: {
+                                Label("Back", systemImage: "chevron.backward")
+                                    .font(.body.weight(.medium))
+                                    .foregroundStyle(HousePalette.brandCreamText)
+                                    .frame(minHeight: 44)
+                            }
+                            .buttonStyle(.plain)
+                            Spacer()
                         }
-                        invitation
-                        if !session.savedHouses.isEmpty {
-                            Text("Saved tables")
-                                .font(.system(.title2, design: .serif, weight: .semibold))
-                                .padding(.top, 30).padding(.bottom, 12)
-                            ForEach(session.savedHouses) { house in
-                                RoomLine()
-                                bookmark(house)
+                        .padding(.horizontal, 20)
+                        .padding(.top, 10)
+
+                        Spacer(minLength: 14)
+
+                        VStack(alignment: .leading, spacing: 0) {
+                            HStack(spacing: 10) {
+                                HouseAceMarkView().frame(width: 32, height: 32)
+                                    .background(HousePalette.brandFelt, in: RoundedRectangle(cornerRadius: 8))
+                                Text("Family Card House").font(.body.weight(.semibold)).foregroundStyle(Room.accent)
+                            }
+                            invitation
+                            if !session.savedHouses.isEmpty {
+                                Text("Saved tables")
+                                    .font(.system(.title2, design: .serif, weight: .semibold))
+                                    .padding(.top, 30).padding(.bottom, 12)
+                                ForEach(session.savedHouses) { house in
+                                    RoomLine()
+                                    bookmark(house)
+                                }
                             }
                         }
+                        .padding(geo.size.width >= 600 ? 34 : 22)
+                        .frame(maxWidth: 430, alignment: .leading)
+                        .background {
+                            RoundedRectangle(cornerRadius: 22)
+                                .fill(Room.sheet)
+                                .shadow(color: .black.opacity(0.12), radius: 16, y: 6)
+                        }
+                        .padding(.horizontal, 16)
+
+                        Spacer(minLength: 24)
                     }
-                    .padding(geo.size.width >= 600 ? 34 : 22)
-                    .frame(maxWidth: 430, alignment: .leading)
-                    .background {
-                        RoundedRectangle(cornerRadius: 22)
-                            .fill(Room.sheet)
-                            .shadow(color: .black.opacity(0.12), radius: 16, y: 6)
-                    }
-                    .padding(.horizontal, 16).padding(.bottom, 44)
                     .frame(maxWidth: .infinity, minHeight: geo.size.height)
                 }
             }
             .scrollBounceBehavior(.basedOnSize)
             .scrollDismissesKeyboard(.interactively)
         }
-        .safeAreaInset(edge: .top, spacing: 0) {
-            if session.doorway == nil {
-                Button { dismiss() } label: {
-                    Label("Back", systemImage: "chevron.backward").frame(minHeight: 48)
-                }
-                .foregroundStyle(HousePalette.brandCreamText).buttonStyle(.plain)
-                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20)
-            }
-        }
         .background {
             if session.doorway == nil { FeltBackgroundView(style: .house) }
             else { HousePalette.brandFelt.ignoresSafeArea() }
         }
         .foregroundStyle(Room.ink)
-        .onAppear { name = session.personalPrefs.displayName }
+        .onAppear {
+            name = session.personalPrefs.displayName
+            syncDoorwayDefaults()
+        }
         .onChange(of: session.personalPrefs.displayName) { _, next in name = next }
+        .onChange(of: session.doorway?.id) { _, _ in syncDoorwayDefaults() }
+        .onChange(of: name) { _, _ in
+            if nameError != nil { nameError = nil }
+        }
         .alert("Rename saved table", isPresented: Binding(
             get: { renaming != nil }, set: { if !$0 { renaming = nil } }
         ), presenting: renaming) { house in
@@ -108,6 +138,7 @@ struct JoinFamilyTableView: View {
         }
         #if os(iOS)
         .toolbar(.hidden, for: .navigationBar)
+        .navigationBarBackButtonHidden()
         #endif
     }
 
@@ -143,19 +174,27 @@ struct JoinFamilyTableView: View {
         Text("Or paste an invite link").font(.body.weight(.medium))
             .padding(.top, 24).padding(.bottom, 8)
         HStack(spacing: 6) {
-            TextField("Invite link", text: $session.inviteInput)
-                .textFieldStyle(.plain).focused($focused, equals: .invite)
-                .autocorrectionDisabled()
-                #if os(iOS)
-                .keyboardType(.URL).textInputAutocapitalization(.never)
-                #endif
-                .submitLabel(.go)
-                .onSubmit { session.joinFromInput() }
-                .onChange(of: session.inviteInput) { _, _ in session.inviteErrorMessage = nil }
+            TextField(
+                "Invite link",
+                text: $session.inviteInput,
+                prompt: Text("Invite link").foregroundStyle(Room.muted)
+            )
+            .textFieldStyle(.plain).focused($focused, equals: .invite)
+            .foregroundStyle(Room.ink)
+            .tint(Room.accent)
+            .autocorrectionDisabled()
+            #if os(iOS)
+            .keyboardType(.URL).textInputAutocapitalization(.never)
+            #endif
+            .submitLabel(.go)
+            .onSubmit { session.joinFromInput() }
+            .onChange(of: session.inviteInput) { _, _ in session.inviteErrorMessage = nil }
             if session.inviteInput.isEmpty {
                 PasteButton(payloadType: String.self) { values in
                     session.inviteInput = values.first?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 }
+                .tint(Room.accent)
+                .foregroundStyle(Room.onAccent)
                 .fixedSize()
             } else {
                 Button {
@@ -191,7 +230,7 @@ struct JoinFamilyTableView: View {
                 Text(plan.title ?? plan.game.title)
                     .font(.system(.largeTitle, design: .serif, weight: .semibold))
                     .accessibilityAddTraits(.isHeader)
-                GameMiniature(rules: rules, cardWidth: 54)
+                GameMiniature(rules: rules, cardWidth: 54, prefs: session.personalPrefs)
                     .accessibilityHidden(true)
                     .padding(.vertical, 12)
                 let details = rules.invitationSummary(players: plan.expectedPlayers, inProgress: plan.inProgress == true)
@@ -216,11 +255,13 @@ struct JoinFamilyTableView: View {
 
     private func submit(callOnly: Bool) {
         if case .readyToEnter = session.doorway?.stage, PersonalPrefs.sanitizeDisplayName(name).isEmpty {
+            nameError = "Enter your name so the table knows who’s joining."
             focused = .name
             return
         }
+        nameError = nil
         focused = nil
-        session.confirmDoorwayJoin(guestName: name, callOnly: callOnly)
+        session.confirmDoorwayJoin(guestName: name, callOnly: callOnly, joinAudio: joinAudio, joinCamera: joinCamera)
     }
 
     @ViewBuilder private func entry(_ title: String) -> some View {
@@ -228,10 +269,8 @@ struct JoinFamilyTableView: View {
             Text("On another call").foregroundStyle(HousePalette.brandSageText)
         } else {
             HStack(spacing: 10) {
-                InvitationSwitch(title: "Mic", enabled: $session.personalPrefs.autoJoinAudio)
-                if session.personalPrefs.videoLayout != .audioOnly {
-                    InvitationSwitch(title: "Camera", enabled: $session.personalPrefs.autoJoinCamera)
-                }
+                InvitationSwitch(title: "Mic", enabled: $joinAudio)
+                InvitationSwitch(title: "Camera", enabled: $joinCamera)
             }
         }
         Button(title, action: submit)
@@ -253,25 +292,46 @@ struct JoinFamilyTableView: View {
                 .padding(.horizontal, 12).frame(minHeight: 50)
                 .background(HousePalette.brandCreamCard, in: RoundedRectangle(cornerRadius: 8))
                 .overlay(RoundedRectangle(cornerRadius: 8)
-                    .strokeBorder(focused == .name ? HousePalette.brandPlayGold : .clear, lineWidth: 3))
+                    .strokeBorder(
+                        nameError != nil ? Self.feltWarning : (focused == .name ? HousePalette.brandPlayGold : .clear),
+                        lineWidth: 3
+                    ))
                 .environment(\.colorScheme, .light)
-                .padding(.bottom, 12)
+                .padding(.bottom, nameError == nil ? 12 : 6)
                 .submitLabel(.go).onSubmit(submit)
                 #if os(iOS)
                 .textContentType(.givenName)
                 #endif
+            if let nameError {
+                Text(nameError)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(Self.feltWarning)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.bottom, 12)
+            }
             let destination = context.joinsGame ? context.invitation?.game.shortTitle ?? "game" : "the call"
             entry(knock ? "Knock to join \(destination)" : "Join \(destination)")
             if context.joinsGame {
-                Button(knock ? "Knock to join the call only" : "Just join the call") { submit(callOnly: true) }
-                    .buttonStyle(.plain).padding(.top, 8).frame(minHeight: 46)
+                Button { submit(callOnly: true) } label: {
+                    Text(knock ? "Knock to join the call only" : "Just join the call")
+                        .underline()
+                        .frame(maxWidth: .infinity, minHeight: 46)
+                }
+                .buttonStyle(.plain).padding(.top, 8)
             }
         case let .returning(house, seat, _):
             game(context, house: house)
             if context.joinsGame, let game = context.invitation?.game {
                 entry("Join \(game.shortTitle) as \(seat)")
-                Button("Just join the call") { session.confirmDoorwayJoin(guestName: seat, callOnly: true) }
-                    .buttonStyle(.plain).frame(minHeight: 46)
+                Button {
+                    session.confirmDoorwayJoin(guestName: seat, callOnly: true, joinAudio: joinAudio, joinCamera: joinCamera)
+                } label: {
+                    Text("Just join the call")
+                        .underline()
+                        .frame(maxWidth: .infinity, minHeight: 46)
+                }
+                .buttonStyle(.plain)
             } else {
                 entry(context.invitation == nil || context.returningPlayer ? "Return as \(seat)" : "Join the call as \(seat)")
             }

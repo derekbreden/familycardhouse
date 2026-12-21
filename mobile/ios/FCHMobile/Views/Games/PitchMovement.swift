@@ -138,11 +138,23 @@ struct PitchPresentation {
     let motion: PitchOpening?
 
     init(_ next: PitchOpening.Position, after previous: Self?, swipe: PitchSwipe? = nil, start: Date = .now) {
-        position = next
         if let previous, previous.position.table == next.table, previous.position.version == next.version {
+            position = next.withInitialDiscard(next.initialDiscard ?? previous.position.initialDiscard)
             motion = previous.motion
         } else {
-            motion = PitchOpening(from: previous?.position ?? next, to: next, swipe: swipe, start: start)
+            let opening = PitchOpening(from: previous?.position ?? next, to: next, swipe: swipe, start: start)
+            let carriedDiscard: WireCard? = {
+                if let explicit = next.initialDiscard { return explicit }
+                if let opening, opening.kind == .exchange, let tossed = opening.discarded(in: next).last {
+                    return tossed
+                }
+                if let previous, previous.position.table == next.table, next.exchanging, next.firstTrick {
+                    return previous.position.initialDiscard
+                }
+                return nil
+            }()
+            position = next.withInitialDiscard(carriedDiscard)
+            motion = opening
         }
     }
 }
@@ -181,6 +193,57 @@ struct PitchOpening {
         let firstBid: Bool
         let firstTrick: Bool
         let exchanging: Bool
+        let initialDiscard: WireCard?
+
+        func withInitialDiscard(_ card: WireCard?) -> Position {
+            var copy = self
+            copy = Position(
+                table: table, version: version, phase: phase, hand: hand, counts: counts,
+                layout: layout, discard: discard, seatCenter: seatCenter, back: back,
+                lastPlay: lastPlay, lifted: lifted, draws: draws, setAside: setAside,
+                drawOrder: drawOrder, kittyCards: kittyCards, publicBurns: publicBurns,
+                burned: burned, kitty: kitty, holder: holder, lastPass: lastPass,
+                trump: trump, firstBid: firstBid, firstTrick: firstTrick,
+                exchanging: exchanging, initialDiscard: card
+            )
+            return copy
+        }
+
+        private init(
+            table: Table, version: UInt64, phase: String, hand: [WireCard], counts: [String: Int],
+            layout: PitchHandPlaces, discard: CGPoint?, seatCenter: CGPoint, back: CGFloat,
+            lastPlay: PitchTrickPlayWire?, lifted: Bool, draws: [UInt32], setAside: Set<UInt32>,
+            drawOrder: [UInt32], kittyCards: [WireCard], publicBurns: [String: Int],
+            burned: [UInt32], kitty: Int, holder: String?, lastPass: PitchKittyPass?,
+            trump: WireSuit?, firstBid: Bool, firstTrick: Bool, exchanging: Bool,
+            initialDiscard: WireCard?
+        ) {
+            self.table = table
+            self.version = version
+            self.phase = phase
+            self.hand = hand
+            self.counts = counts
+            self.layout = layout
+            self.discard = discard
+            self.seatCenter = seatCenter
+            self.back = back
+            self.lastPlay = lastPlay
+            self.lifted = lifted
+            self.draws = draws
+            self.setAside = setAside
+            self.drawOrder = drawOrder
+            self.kittyCards = kittyCards
+            self.publicBurns = publicBurns
+            self.burned = burned
+            self.kitty = kitty
+            self.holder = holder
+            self.lastPass = lastPass
+            self.trump = trump
+            self.firstBid = firstBid
+            self.firstTrick = firstTrick
+            self.exchanging = exchanging
+            self.initialDiscard = initialDiscard
+        }
 
         func raised(_ card: WireCard) -> Bool {
             lifted && draws.contains(card.id)
@@ -195,7 +258,8 @@ struct PitchOpening {
         }
 
         init(_ snapshot: SeatViewSnapshot, _ state: PitchSeatState, viewer: String,
-             cards: [WireCard], layout: PitchHandPlaces, back: CGFloat, discard: CGPoint? = nil, seatCenter: CGPoint = .zero) {
+             cards: [WireCard], layout: PitchHandPlaces, back: CGFloat, discard: CGPoint? = nil,
+             seatCenter: CGPoint = .zero, initialDiscard: WireCard? = nil) {
             table = Table(seat: viewer, viewer: snapshot.seat, players: state.seats, hand: state.handNumber,
                           dealer: state.dealer)
             version = snapshot.version
@@ -223,6 +287,7 @@ struct PitchOpening {
             firstBid = snapshot.phase == "auction" && state.auction.history.isEmpty
             firstTrick = state.lastTrick == nil && state.currentTrick.isEmpty
             exchanging = state.rules.effectiveTrumpOnly && !state.exchangeLog.isEmpty
+            self.initialDiscard = initialDiscard
         }
     }
 
@@ -252,15 +317,15 @@ struct PitchOpening {
             kind = .deal
             return
         }
-        // No reconstructed private cards on a reconnect. Visible draw marks and
-        // the burn pile can still be restored directly from the owner's view.
-        guard old.table == new.table, old.version < new.version,
-              new.version - old.version == 1 else { return nil }
+        // Diff against the last presented state (allowing coalesced live frames where version jumps > 1),
+        // while refusing to reconstruct private exchange discards across a reconnect that skipped the auction.
+        guard old.table == new.table, old.version < new.version else { return nil }
         before = old
         if let play, (old.counts[play.seat] ?? 0) > (new.counts[play.seat] ?? 0) {
             kind = play.burnedCards.isEmpty ? .play : .burn
         } else if new.exchanging && new.firstTrick && (new.phase == "kitty" || new.phase == "play") {
-            if old.trump == nil && new.trump != nil {
+            let fromDeclare = old.phase == "choose_trump" || old.phase == "choose_trump_and_partner" || old.phase == "exchange"
+            if old.trump == nil && new.trump != nil && fromDeclare {
                 kind = .exchange
             } else if old.phase == "kitty", let pass = new.lastPass, old.lastPass != pass, old.holder == pass.from {
                 kind = .handoff

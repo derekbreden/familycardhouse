@@ -249,12 +249,27 @@ body.is-blind .outer-utility { display: none !important; }
 
 /* Real mobile viewport: go full-bleed */
 @media (max-width: 500px) {
-  body.stage-wrap { padding: 0; background: var(--store-bg); display: block; }
-  .phone-shell { width: 100vw; height: 100dvh; border-radius: 0; padding: 0; box-shadow: none; background: var(--store-bg); }
+  body.stage-wrap {
+    padding: 0; background: var(--store-bg);
+    display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start;
+    height: 100dvh; min-height: 100dvh;
+  }
+  .phone-shell {
+    width: 100%; flex: 1 1 auto; min-height: 0; height: auto;
+    border-radius: 0; padding: 0; box-shadow: none; background: var(--store-bg);
+  }
   .phone-screen { border-radius: 0; }
-  .dynamic-island, .ios-status, .outer-utility { display: none; }
+  .dynamic-island, .ios-status { display: none; }
   .ios-search-overlay { top: 12px; }
   .ios-detail-nav { padding-top: 14px; }
+  .outer-utility {
+    flex: none; margin: 0; justify-content: center;
+    padding: 8px 12px max(8px, env(safe-area-inset-bottom));
+    background: var(--store-bg); border-top: 1px solid var(--divider);
+  }
+  .outer-utility button {
+    background: var(--pill-bg); color: var(--store-fg); border-color: rgba(255,255,255,0.2);
+  }
 }
 </style>
 </head>
@@ -296,7 +311,7 @@ body.is-blind .outer-utility { display: none !important; }
           <div class="ios-chips"><span class="ios-chip">Card</span><span class="ios-chip">Family</span><span class="ios-chip">Derek Bredensteiner</span></div>
           <div class="ios-shots"><button type="button" class="ios-shot-btn" data-open-detail="1" aria-label="View screenshot 1"><img src="assets/screen-welcome.jpg" alt=""></button><button type="button" class="ios-shot-btn" data-open-detail="1" aria-label="View screenshot 2"><img src="assets/screen-play-solo.jpg" alt=""></button><button type="button" class="ios-shot-btn" data-open-detail="1" aria-label="View screenshot 3"><img src="assets/screen-always-on-nav.jpg" alt=""></button></div>
         </article>
-        <article class="ios-listing ios-rival" data-rival="UNO!™"><div class="ios-row"><div class="ios-app-icon ios-icon-text" style="background:#d62828;color:#ffd60a">UNO</div><div class="ios-info"><div class="ios-name">UNO!™</div><div class="ios-sub">Classic Card Game with Friends</div><div class="ios-stars">★★★★★ <span>612K</span></div></div><button type="button" class="ios-get-btn rival-btn" data-rival="UNO!™">Get</button></div><div class=ios-chips>#4 in Card · Mattel163 Limited</div></article><article class="ios-listing ios-rival" data-rival="Plato — Games to Play Together"><div class="ios-row"><div class="ios-app-icon ios-icon-text" style="background:#2563eb;color:#ffffff">P</div><div class="ios-info"><div class="ios-name">Plato — Games to Play Together</div><div class="ios-sub">Multiplayer Chat &amp; Classic Games</div><div class="ios-stars">★★★★★ <span>184K</span></div></div><button type="button" class="ios-get-btn rival-btn" data-rival="Plato — Games to Play Together">Get</button></div><div class=ios-chips>Board &amp; Card · Plato Team Inc.</div></article>
+        <article class="ios-listing ios-rival" data-rival="UNO!™"><div class="ios-row"><div class="ios-app-icon ios-icon-text" style="background:#d62828;color:#ffd60a">UNO</div><div class="ios-info"><div class="ios-name">UNO!™</div><div class="ios-sub">Classic Card Game with Friends</div><div class="ios-stars">★★★★★ <span>612K</span></div></div><button type="button" class="ios-get-btn rival-btn" data-rival="UNO!™">Get</button></div><div class="ios-chips">#4 in Card · Mattel163 Limited</div></article><article class="ios-listing ios-rival" data-rival="Plato — Games to Play Together"><div class="ios-row"><div class="ios-app-icon ios-icon-text" style="background:#2563eb;color:#ffffff">P</div><div class="ios-info"><div class="ios-name">Plato — Games to Play Together</div><div class="ios-sub">Multiplayer Chat &amp; Classic Games</div><div class="ios-stars">★★★★★ <span>184K</span></div></div><button type="button" class="ios-get-btn rival-btn" data-rival="Plato — Games to Play Together">Get</button></div><div class="ios-chips">Board &amp; Card · Plato Team Inc.</div></article>
       </div>
       <nav class="ios-tabbar" aria-label="App Store tabs">
         <span class="ios-tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="3" width="16" height="18" rx="3"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>Today</span>

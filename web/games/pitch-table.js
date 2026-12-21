@@ -1,5 +1,7 @@
-import { cardName, cardParts, cleanSeatLabel, pitchCardRole, renderSeatPod, seatsClockwiseFrom } from './common.js';
+import { cardName, cardParts, cleanSeatLabel, lockActionButtons, pitchCardRole, prefersReducedMotion, renderSeatPod, seatsClockwiseFrom } from './common.js';
 import { back, face, pip } from './pitch-deck.js';
+
+const possessive = name => name + (/[sS]$/.test(name) ? '’' : '’s');
 
 export const pitchPace = {
   deal: 2400, bid: 1800, winner: 2400, drop: 1000, pass: 700, flip: 850, settle: 1800, land: 1500, read: 2850, sweep: 700, linger: 6000,
@@ -60,15 +62,18 @@ function heldCards(root, view, ctx, ordered, legal, trump) {
     if (hand.inert || !legal.has(id) || !hand.isConnected) return;
     hand.inert = true;
     select(null);
-    // A rejected live submission leaves this view mounted. Accept a fresh choice.
-    setTimeout(() => {
-      if (!hand.isConnected) return;
-      if (lifted) {
-        lifted.style.translate = '';
-        lifted.classList.remove('pulling');
-      }
-      hand.inert = false;
-    }, 1500);
+    // A rejected live submission leaves this view mounted. Unlock immediately on feedback or after 1.5s.
+    lockActionButtons(hand, {
+      timeout: 1500,
+      onUnlock: () => {
+        if (!hand.isConnected) return;
+        if (lifted?.isConnected) {
+          lifted.style.translate = '';
+          lifted.classList.remove('pulling', 'ready');
+        }
+        hand.inert = false;
+      },
+    });
     ctx.sendAction({action:'play_card', card_id:id});
   }
   hand.onkeydown = e => {
@@ -89,8 +94,14 @@ function heldCards(root, view, ctx, ordered, legal, trump) {
     if (arrived.has(card.id)) button.classList.add('pc-arrived');
     if (aside.has(card.id)) button.classList.add('pc-burning');
     button.dataset.card = card.id;
-    const tab = element('span', 'pc-play', 'Play ' + (p.isJoker ? (equal ? 'Joker' : p.label + ' ★') : p.label));
-    if (!p.isJoker) tab.insertAdjacentHTML('beforeend', pip(p.suitKey));
+    const tab = element('span', 'pc-play' + (p.isJoker ? ' is-joker' : ''));
+    if (p.isJoker) {
+      const full = equal ? 'Joker' : p.label + ' ★';
+      const compact = equal ? 'Jkr' : (p.isHighJoker ? 'Hi ★' : 'Lo ☆');
+      tab.innerHTML = `<span class="pc-play-verb">Play </span><span class="pc-play-full">${full}</span><span class="pc-play-short">${compact}</span>`;
+    } else {
+      tab.innerHTML = `<span class="pc-play-verb">Play </span><span class="pc-play-rank">${p.label}</span>${pip(p.suitKey)}`;
+    }
     button.append(tab, pitchFace(card, equal));
     buttons.push({button, card, label});
     hand.append(button);
@@ -98,20 +109,22 @@ function heldCards(root, view, ctx, ordered, legal, trump) {
       if (legal.size) button.classList.add('unavailable');
       continue;
     }
-    let drag, moved, lifted;
+    let drag, dragged, lifted;
     function move(e) {
       if (drag?.id !== e.pointerId) return;
       const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
-      if (Math.hypot(dx,dy) > 10) moved = true;
-      drag.ready = dy < -44 && -dy > Math.abs(dx);
-      button.classList.toggle('ready', drag.ready);
-      const lifting = moved && dy < 0;
-      if (lifting !== lifted) {
-        lifted = lifting;
-        button.classList.toggle('pulling', lifted);
-        indicate(lifted ? card.id : selection.id);
+      // Upward-only jitter gate: horizontal or downward hand tremor never swallows clicks.
+      if (!lifted && dy < -12 && -dy > Math.abs(dx) * 0.6) {
+        lifted = true;
+        dragged = true;
+        button.classList.add('pulling');
+        indicate(card.id);
       }
-      if (moved) button.style.translate = `0 ${Math.min(0,dy)}px`;
+      if (lifted) {
+        drag.ready = dy < -44 && -dy > Math.abs(dx);
+        button.classList.toggle('ready', drag.ready);
+        button.style.translate = `0 ${Math.min(0,dy)}px`;
+      }
     }
     function release() {
       if (!drag) return;
@@ -123,8 +136,8 @@ function heldCards(root, view, ctx, ordered, legal, trump) {
     }
     button.onpointerdown = e => {
       if (!e.isPrimary || e.button !== 0) return;
-      drag = {id:e.pointerId, x:e.clientX, y:e.clientY};
-      moved = lifted = false;
+      drag = {id:e.pointerId, x:e.clientX, y:e.clientY, ready:false};
+      dragged = lifted = false;
       button.setPointerCapture(e.pointerId);
     };
     button.onpointermove = move;
@@ -135,11 +148,17 @@ function heldCards(root, view, ctx, ordered, legal, trump) {
       if (!drag.ready) return release();
       // Keep the card at the release point until the dealer accepts it.
       drag = null;
+      lifted = false;
       button.classList.remove('ready');
       play(card.id, button);
     };
     button.onclick = e => {
-      if (hand.inert || !hand.isConnected || (moved && e.detail)) return;
+      if (hand.inert || !hand.isConnected) return;
+      if (dragged && e.detail) {
+        dragged = false;
+        return;
+      }
+      dragged = false;
       if (selection.id === card.id) play(card.id);
       else select(card.id);
     };
@@ -169,23 +188,32 @@ function bidSlip(s, ctx, me) {
     const others = s.bidding_team.filter(id => id !== a.high_bidder).map(id => cleanSeatLabel(ctx.seats, id, me));
     if (others.length) cell('With', others.join(' · '));
   }
-  else if (s.called_partner_label) cell('Call', s.called_partner_label, /[♥♦]/.test(s.called_partner_label) ? 'red' : '');
+  else if (s.called_partner_label) {
+    const lbl = s.called_partner_label;
+    const suitCls = lbl.includes('♥') ? 'red hearts'
+      : lbl.includes('♦') ? 'red diamonds'
+      : lbl.includes('♣') ? 'clubs'
+      : lbl.includes('♠') ? 'spades' : '';
+    cell('Call', lbl, suitCls);
+  }
   return slip;
 }
 
 function fitDecision(well, available) {
   const choices = well.querySelector('.pc-options, .pc-suits');
-  const gap = parseFloat(getComputedStyle(choices).rowGap);
+  if (!choices || !choices.children.length) return;
+  const gap = parseFloat(getComputedStyle(choices).rowGap) || 4;
   const width = well.clientWidth;
-  const slots = choices.children.length + 1; // Alone occupies two card widths.
-  const canFit = min => Math.max(1, Math.floor((width + gap) / (min + gap)));
   const call = choices.classList.contains('pc-options');
+  const hasAlone = call && [...choices.children].some(b => b.value === 'alone');
+  const slots = choices.children.length + (hasAlone ? 1 : 0); // Alone occupies two card widths when present.
+  const canFit = min => Math.max(1, Math.floor((width + gap) / (min + gap)));
   const minimumRows = slots > 8 ? 2 : 1;
   const tightRows = call ? Math.max(minimumRows, Math.ceil(slots / canFit(37))) : 1;
   const inline = available < (tightRows + 2) * (44 + gap) - gap;
   well.classList.toggle('pc-inline', inline);
-  const header = well.querySelector('.pc-decision-head').offsetHeight;
-  const action = well.querySelector('.pc-commit').offsetHeight;
+  const header = well.querySelector('.pc-decision-head')?.offsetHeight || 0;
+  const action = well.querySelector('.pc-commit')?.offsetHeight || 0;
   const fixed = inline ? Math.max(header, action) + gap : header + action + 2 * gap;
   const room = Math.max(1, Math.floor((available - fixed + gap) / (44 + gap)));
   let rows = call ? Math.max(minimumRows, Math.ceil(slots / canFit(42))) : 1;
@@ -199,14 +227,16 @@ function fitDecision(well, available) {
     choices.style.gridTemplateColumns = 'repeat(' + 2 * columns + ', minmax(0,1fr))';
     // Half-column tracks keep the short rows centered without changing target sizes.
     let index = 0;
-    for (let row = 0; row < rows; row++) {
+    for (let row = 0; row < rows && index < choices.children.length; row++) {
       const count = Math.floor(slots / rows) + (row < slots % rows ? 1 : 0);
       let start = columns - count + 1;
-      for (let i = 0; i < count;) {
+      for (let i = 0; i < count && index < choices.children.length;) {
         const button = choices.children[index++];
+        if (!button) break;
         const span = button.value === 'alone' ? 2 : 1;
-        button.style.gridColumn = start + ' / span ' + 2 * span;
-        start += 2 * span;
+        const clampedSpan = Math.min(span, Math.max(1, columns - Math.floor((start - 1) / 2)));
+        button.style.gridColumn = start + ' / span ' + 2 * clampedSpan;
+        start += 2 * clampedSpan;
         i += span;
       }
     }
@@ -248,7 +278,7 @@ function remember(root, view, me, reset) {
   const fresh = reset || previous?.id !== id || view.version < previous.version;
   const h = fresh ? { id, poses:new Map() } : previous;
   const now = performance.now();
-  if (phase === 'auction' && !s.auction?.history?.length && (reset || previous?.phase !== phase))
+  if (phase === 'auction' && !s.auction?.history?.length && (fresh || previous?.phase !== phase))
     h.dealt = now;
   if (h.phase === 'auction' && s.auction?.history?.length > h.bids)
     h.bid = { seat: s.auction.history.at(-1).seat, time: now };
@@ -272,6 +302,7 @@ function remember(root, view, me, reset) {
     h.poses = new Map();
     h.before = phase === 'auction' || phase.startsWith('choose_trump') || opening(view) || phase === 'exchange' ? s : null;
     if (phase === 'play' && s.current_trick?.length || !h.before) h.discards = null;
+    if (phase !== 'play' && phase !== 'kitty' || (s.current_trick?.length || 0) > 1) h.lastWaste = null;
   }
   h.phase = phase;
   h.version = view.version;
@@ -290,7 +321,7 @@ function faceAt(from, to) {
 }
 
 function turnMarker(name, verb) {
-  const who = name == null ? 'Your' : name + (name.endsWith('s') ? '’' : '’s');
+  const who = name == null ? 'Your' : possessive(name);
   const beacon = element('span', 'pc-turn');
   beacon.append(element('span', 'pc-actor', who), ' ', element('span', 'pc-verb', verb));
   beacon.setAttribute('role', 'status');
@@ -307,8 +338,13 @@ function backsFor(name, n) {
 }
 
 function handAt(field, seat, s, me) {
-  const index = (s.seats.indexOf(seat) - s.seats.indexOf(me) + s.seats.length) % s.seats.length;
-  return field.querySelector('[data-place="' + index + '"] .pc-backs');
+  const seatIdx = s.seats.indexOf(seat);
+  if (seatIdx < 0) return null;
+  const myIdx = s.seats.indexOf(me);
+  const place = myIdx >= 0
+    ? (seatIdx - myIdx + s.seats.length) % s.seats.length
+    : seatIdx + 1;
+  return field.querySelector('[data-place="' + place + '"] .pc-backs');
 }
 
 function placeKitty(field, deck, panel, holder, s, me) {
@@ -329,8 +365,16 @@ function placeKitty(field, deck, panel, holder, s, me) {
       return deck.getBoundingClientRect();
     }
     const room = panel.closest('.pc-center').getBoundingClientRect();
-    const left = Math.max(room.left+4, Math.min(backs.left + backs.width/2 - box.width/2,
-      box.left + box.width*.20));
+    const waste = deck.parentElement?.querySelector('.pc-waste');
+    const hasWaste = Boolean(waste && waste.childElementCount > 0);
+    let maxRight = room.right - box.width - 4;
+    if (hasWaste) {
+      const wasteRect = waste.getBoundingClientRect();
+      if (wasteRect.width > 0 && wasteRect.left >= box.left) {
+        maxRight = Math.min(maxRight, Math.max(box.left, wasteRect.left - box.width - 6));
+      }
+    }
+    const left = Math.max(room.left + 4, Math.min(backs.left + backs.width / 2 - box.width / 2, maxRight));
     const top = Math.min(box.top, room.top + 11);
     deck.style.translate = (left - box.left) + 'px ' + (top - box.top) + 'px';
   }
@@ -365,7 +409,7 @@ function kittyTable(field, hand, view, h, ctx, me, motion, waitingForCards) {
   const pocket = element('div', 'pc-pocket');
   let deck, waste;
   if (waiting || !occupied && finalDiscards.length) {
-    if (view.phase !== 'kitty' || stock || batch?.turned) {
+    if (stock || batch?.turned || batch?.pass) {
       deck = element('span','pc-stock');
       deck.innerHTML = back;
       deck.setAttribute('role', 'img');
@@ -384,11 +428,13 @@ function kittyTable(field, hand, view, h, ctx, me, motion, waitingForCards) {
     pocket.append(waste);
     if (view.phase === 'kitty') field.querySelector('.pc-kitty')?.prepend(pocket);
     else field.append(pocket);
+    h.lastWaste = top && waste ? { card: top, label: waste.dataset.label, rect: waste.getBoundingClientRect(), equal } : null;
+  } else {
+    h.lastWaste = null;
   }
   const receipt = element('div', 'pc-trace');
   receipt.setAttribute('role', 'status');
-  const filled = !stock && !occupied && !batch?.initial &&
-    batch?.changes.find(c => c.seat !== me && c.turned);
+  const filled = !stock && !occupied && batch?.changes.find(c => c.seat !== me && c.turned);
   if (filled && !filled.kept) {
     receipt.append(cleanSeatLabel(ctx.seats, filled.seat, me) + ' kept none');
   } else if (filled) {
@@ -396,10 +442,10 @@ function kittyTable(field, hand, view, h, ctx, me, motion, waitingForCards) {
     const backs = element('span','pc-tally');
     backs.innerHTML = back.repeat(count);
     backs.setAttribute('role','img');
-    backs.setAttribute('aria-label', count + ' cards');
+    backs.setAttribute('aria-label', count + (count === 1 ? ' card' : ' cards'));
     receipt.append(cleanSeatLabel(ctx.seats,filled.seat,me) + ' drew', backs);
   }
-  if (view.phase !== 'kitty' && receipt.childNodes.length) {
+  if (view.phase !== 'kitty' && receipt.childNodes.length && hand) {
     hand.append(receipt);
     reveal(receipt, end);
   }
@@ -444,7 +490,7 @@ function kittyTable(field, hand, view, h, ctx, me, motion, waitingForCards) {
     reveal(deck,begin-60);
   }
   let restoreTurn;
-  if (filled && deck && elapsed < end) {
+  if (filled && !batch?.initial && deck && elapsed < end) {
     const next = field.querySelector('.pc-turn');
     const caption = handAt(field, filled.seat, s, me)?.parentElement.querySelector('.pc-caption');
     if (next && caption) {
@@ -474,7 +520,7 @@ function kittyTable(field, hand, view, h, ctx, me, motion, waitingForCards) {
       else timers.push(setTimeout(show,time));
     }
   }
-  const targets = new Map([...hand.querySelectorAll('.pc-held')].map(b => [Number(b.dataset.card),b]));
+  const targets = new Map([...(hand?.querySelectorAll('.pc-held') || [])].map(b => [Number(b.dataset.card),b]));
   function flight(card, from, to, start, ms, turn = false, stays = false) {
     if (!from || !to || !from.width || !to.width || elapsed >= start + ms && !stays) return;
     const piece = element('span', 'pc-flight');
@@ -624,7 +670,7 @@ function kittyTable(field, hand, view, h, ctx, me, motion, waitingForCards) {
     batch.done = true;
     restoreTurn?.();
     for (const control of waitingForCards) control.disabled = false;
-    if (!field.closest('.pc-landing')) hand.inert = false;
+    if (hand && !field.closest('.pc-landing')) hand.inert = false;
     if (ctx.summary && (batch.turned || outgoing.length)) ctx.summary.textContent = view.summary;
     for (const a of animations) a.cancel();
     for (const p of moving) p.remove();
@@ -644,28 +690,33 @@ function dealAndBid(table, view, me, h, hand, seats, center, myself) {
   const chairs = new Map();
   const players = s.seats || [];
   const start = players.indexOf(me);
-  for (const chair of seats.querySelectorAll('[data-place]'))
-    chairs.set(players[(start + Number(chair.dataset.place)) % players.length], chair);
-  chairs.set(me, myself);
+  for (const chair of seats.querySelectorAll('[data-place]')) {
+    const place = Number(chair.dataset.place);
+    const pIdx = start >= 0 ? (start + place) % players.length : place - 1;
+    if (players[pIdx] != null) chairs.set(players[pIdx], chair);
+  }
+  if (start >= 0) chairs.set(me, myself);
   const current = table.querySelector('.pc-turn');
   const spot = current?.getBoundingClientRect();
   const previous = h.lastSpot;
   h.lastSpot = spot;
   const elapsed = now - h.dealt;
-  const dealing = view.phase === 'auction' && !h.bids && elapsed < pitchPace.deal;
+  const dealing = view.phase === 'auction' && !h.bids && Number.isFinite(elapsed) && elapsed < pitchPace.deal;
+  let dealTimer = null;
   const wait = (node, delay) => {
     if (node && delay > 0) node.animate([{ opacity: 0, visibility: 'hidden' }, { opacity: 0, visibility: 'hidden' }],
       {duration:delay});
   };
   if (dealing) {
     const dealer = players.indexOf(s.dealer);
-    const source = (chairs.get(s.dealer)?.querySelector('.pc-backs') || hand).getBoundingClientRect();
+    const sourceNode = chairs.get(s.dealer)?.querySelector('.pc-backs') || hand || seats;
+    const source = sourceNode.getBoundingClientRect();
     const origin = { x:source.left + source.width / 2, y: source.top + 20 };
     const count = Math.max(1, players.length * (s.your_hand?.length || s.rules?.deal_cards || 9) - 1);
     const flights = [];
     for (const [id, chair] of chairs) {
       const held = id === me;
-      const cards = held ? hand.querySelectorAll('.pc-held') : chair.querySelectorAll('.pc-backs .back');
+      const cards = held ? (hand?.querySelectorAll('.pc-held') || []) : chair.querySelectorAll('.pc-backs .back');
       const place = (players.indexOf(id) - dealer - 1 + players.length) % players.length;
       cards.forEach((card, i) => {
         const index = i * players.length + place;
@@ -681,13 +732,13 @@ function dealAndBid(table, view, me, h, hand, seats, center, myself) {
       card.animate([{ transform, opacity:0 }, { opacity:1, offset:.25 }, { transform:'none', opacity:1 }],
         { delay, duration:470, fill:'backwards', easing:'cubic-bezier(.22,.64,.27,1)' });
     const pause = pitchPace.deal - elapsed;
-    wait(current, pause);
     wait(center, pause);
     wait(table.querySelector('.pitch-preview-bar'), pause);
-    const name = current?.closest('.pc-caption')?.querySelector('.pc-name');
-    if (name) {
-      current.animate([{display:'none'},{display:'none'}], {duration:pause});
-      name.animate([{display:'block'},{display:'block'}], {duration:pause});
+    if (pause > 0) {
+      table.classList.add('pc-dealing');
+      dealTimer = window.setTimeout(() => {
+        if (table.isConnected) table.classList.remove('pc-dealing');
+      }, pause);
     }
   }
   const bid = h.bid;
@@ -695,14 +746,25 @@ function dealAndBid(table, view, me, h, hand, seats, center, myself) {
   if (note && now - bid.time < 380)
     note.animate([{opacity:0,transform:'translateY(-11px)'},{opacity:1,transform:'none'}],
       {delay:bid.time-now,duration:380,easing:'ease-out'});
-  if (s.auction?.high_bidder && view.phase === 'auction')
+  if (s.auction?.high_bidder && view.phase === 'auction') {
     h.high = table.querySelector('.pc-bid.leading')?.getBoundingClientRect();
+    h.highBidder = s.auction.high_bidder;
+  }
   if (view.phase.startsWith('choose_trump') && now - h.won < 500) {
     const win = table.querySelector('.pc-slip') || table.querySelector('.pc-amount');
-    if (win && h.high) {
+    const bidder = s.auction?.high_bidder;
+    // Anchor to the actual winning bidder's chair when Moon or dealer wins on the final call.
+    const bidderChair = bidder ? chairs.get(bidder) : null;
+    const fromRect = (h.highBidder === bidder && h.high?.width)
+      ? h.high
+      : (bidderChair?.querySelector('.pc-caption') || bidderChair)?.getBoundingClientRect();
+    if (win && fromRect?.width) {
       const dest = win.getBoundingClientRect();
-      win.animate([{transform:faceAt(h.high, dest)},{transform:'none'}],
-        {duration:500,delay:h.won-now,easing:'ease-out'});
+      if (dest.width) {
+        win.style.transformOrigin = 'top left';
+        win.animate([{transform:faceAt(fromRect, dest)},{transform:'none'}],
+          {duration:500,delay:h.won-now,easing:'ease-out'});
+      }
     }
   }
   if (spot && previous && !dealing && (note || now - h.won < 500) &&
@@ -717,6 +779,7 @@ function dealAndBid(table, view, me, h, hand, seats, center, myself) {
     current.classList.add('pc-arriving');
     travel.onfinish = () => { pip.remove(); current.classList.remove('pc-arriving'); };
   }
+  return () => { if (dealTimer != null) clearTimeout(dealTimer); };
 }
 
 
@@ -726,12 +789,13 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
   const { opponents } = seatsClockwiseFrom(ctx.seats, s.seats, me);
   const online = new Set(ctx.onlineSeatIds || []);
   const a = s.auction || {};
+  const isSeated = s.seats.includes(me);
   const scoring = phase === 'hand_summary' || phase === 'game_over';
   const playing = phase === 'play' || holding;
   const table = element('div', 'pitch-surface');
   table.classList.toggle('pc-holding', !!holding);
   table.dataset.phase = scoring ? 'score' : phase;
-  table.dataset.count = opponents.length + 1;
+  table.dataset.count = isSeated ? opponents.length + 1 : opponents.length;
   const field = element('div', 'pc-field');
   const myself = element('div', 'pc-self');
   const seats = element('div', 'pc-seats');
@@ -758,8 +822,8 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     table.dataset.bidder = String(opponents.findIndex(seat => seat.id === a.high_bidder) + 1);
   }
   const history = remember(root, view, me, ctx.newGame);
-  const motion = !matchMedia('(prefers-reduced-motion: reduce)').matches;
-  let cleanUp;
+  const motion = !prefersReducedMotion();
+  let cleanUp, dealCleanUp;
   opponents.forEach((seat, i) => {
     const chair = element('div','pc-chair');
     chair.dataset.place = i + 1;
@@ -785,7 +849,7 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     decision.querySelector('.pc-decision-head').prepend(beacon, amount);
     table.classList.add('pc-choosing');
   } else details(me, myself, myself, 'You');
-  const ownSeat = playing && s.seats.includes(me) ? element('div','pc-home') : null;
+  const ownSeat = playing && isSeated ? element('div','pc-home') : null;
   if (ownSeat) {
     const contract = myself.querySelector('.pc-slip');
     if (contract) ownSeat.append(contract);
@@ -795,7 +859,7 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     field.append(ownSeat);
   }
   const live = Boolean(ctx.video);
-  if (live) {
+  if (live && isSeated) {
     const local = element('div','pc-chair pc-video-self');
     const self = renderSeatPod({id:me,name:'You'}, {isSelf:true, mediaState:ctx.video.getSeatMediaState?.(me)});
     self.replaceChildren(self.querySelector('.fch-seat-video-frame'));
@@ -803,27 +867,36 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     local.append(self,element('div','pc-caption','You'));
     seats.append(local);
     table.classList.add('pc-live');
+  } else if (live) {
+    table.classList.add('pc-live');
   }
   center.className = 'pc-center';
   field.append(seats, center, myself);
   table.append(field);
   const bar = live && root.closest('.app-shell')?.querySelector('.topbar-left');
   (bar || table).append(score);
-  const {hand, clear} = heldCards(root,view,ctx,ordered,legal,trump);
+  const isManualExchange = Boolean(extra?.classList.contains('pitch-two-tier'));
+  const mountHand = !scoring && !isManualExchange && (isSeated || ordered.length > 0);
+  const { hand, clear } = mountHand
+    ? heldCards(root, view, ctx, ordered, legal, trump)
+    : { hand: null, clear: () => {} };
   // A first click must still land on the same card after a long pause.
   // The final hand already exists in the view while the kitty is turning.
   const batch = history.batch;
+  const hasTrickPlays = (s.current_trick?.length || 0) > 0;
   const waitingForCards = [];
-  if (motion && batch && !batch.done && (batch.initial || batch.turned || batch.pass)) {
-    hand.inert = true;
-    waitingForCards.push(...hand.querySelectorAll('button:enabled'),
-      ...center.querySelectorAll('.pc-kitty-actions button:enabled'));
+  if (motion && !hasTrickPlays && batch && !batch.done && (batch.initial || batch.turned || batch.pass)) {
+    if (hand) {
+      hand.inert = true;
+      waitingForCards.push(...hand.querySelectorAll('button:enabled'));
+    }
+    waitingForCards.push(...center.querySelectorAll('.pc-kitty-actions button:enabled'));
     for (const control of waitingForCards) control.disabled = true;
   }
   let entered = false;
   if (!scoring) {
-    if (extra?.classList.contains('pitch-two-tier')) table.append(extra);
-    else table.append(hand);
+    if (isManualExchange) table.append(extra);
+    else if (hand) table.append(hand);
     if (extra?.classList.contains('pitch-preview-bar')) table.append(extra);
     table.onclick = e => { if (!e.target.closest('button, .pc-chair')) clear(); };
   }
@@ -832,6 +905,8 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
   const slip = bidder?.querySelector('.pc-slip');
   function layout() {
     if (!table.isConnected) return;
+    const isHolding = table.classList.contains('pc-holding');
+    const isPlaying = phase === 'play' || isHolding;
     const w = table.clientWidth, h = table.clientHeight;
     const short = h < 490 && w > h;
     const stacked = !short && (w < 740 || w < 965 && h > w * 1.24);
@@ -840,7 +915,7 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     const size = Math.floor(Math.min(fit, stacked ? Math.min(w < 620 ? 116 : 150, h * (h < 710 ? .14 : .165))
       : short ? Math.min(108, h * .25, w * .1) : Math.min(150, Math.max(h*.17,w*.13), h*.19)));
     const label = Math.max(44, Math.round(size * .35));
-    const first = (stacked && ordered.length > 6 || w < 990 && !short && phase !== 'kitty' && ordered.length > 10) ?
+    const first = (stacked && ordered.length > 6 || w < 990 && !short && ordered.length > 10) ?
       Math.floor(ordered.length / 2) : 0;
     table.classList.toggle('pc-short',short);
     table.classList.toggle('pc-stacked',stacked);
@@ -849,7 +924,10 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     // Base camera geometry on the viewport, independent of the phase, hand
     // count, media tracks and whose name occupies the caption.
     const row = !short && (stacked || live || opponents.length > 4);
-    const threeDeep = short && opponents.length > 4;
+    const leftCount = Math.floor(opponents.length / 2);
+    const rightCount = opponents.length - leftCount;
+    const maxRailCol = Math.max(leftCount, rightCount);
+    const threeDeep = short && maxRailCol >= 3;
     table.classList.toggle('pc-rails',short);
     const count = seats.childElementCount;
     const cameraW = Math.floor(short ? Math.min(w * .17,h * .35) : row ? Math.min((w - (count + 1)*4)/count, h*.31, 340)
@@ -857,7 +935,7 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     const head = row && !live ? 52 : 6;
     const cap = threeDeep ? 18 : stacked && cameraW < 102 ? 34 : stacked || short ? 25 : Math.min(36, Math.max(28,cameraW*.14));
     const backW = Math.min(cameraW*.235, h*(stacked ? .026 : threeDeep ? .034 : short ? .043 : .044),46);
-    const railFilm = Math.max(28, (threeDeep ? h/3 - 5 : h/2 - 40) - cap - backW*1.55);
+    const railFilm = Math.max(28, (threeDeep ? h/maxRailCol - 5 : h/2 - 40) - cap - backW*1.55);
     const lift = Math.min(14, Math.round(size * .1));
     const tab = label + lift + 6;
     const twoRows = Math.round(size * .96) + Math.ceil(size * .60 + tab) + tab;
@@ -871,13 +949,13 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     const caption = w < 740 || short ? 36 : 28;
     const maxTrick = Math.min(lane * .35,160);
     const trace = batch?.closing && batch.changes.some(c => c.seat !== me && c.turned);
-    const headroom = phase === 'kitty' ? 30 : playing ?
+    const headroom = phase === 'kitty' ? 30 : isPlaying ?
       tab + (trace && !short ? 26 : 0) : extra ? 48 : 8;
     const fullHeight = bottom + low + caption + headroom + size * (1.4 + 1.46) + 14 + Math.min(26,h*.03);
     // Reserve the same row for peer bids throughout the auction. A short
     // window needs the exposed corners of the hand from the deal onward.
     const bidRoom = h - bottom - 42 - 41 - 48 - size*1.4 - Math.min(26,h*.03);
-    const crop = stacked || short || bidRoom < 100 || playing && h < 950 && h < fullHeight ||
+    const crop = stacked || short || bidRoom < 100 || isPlaying && h < 950 && h < fullHeight ||
       phase === 'kitty' && h - bottom - size * 1.4 < 280;
     table.classList.toggle('pc-cropped',crop);
     // Only the part inside the hand is a target. The entire paper emerges as
@@ -886,23 +964,23 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     const upperHeight = !first ? 0 : phase === 'play'
       ? Math.ceil(size * .60 + tab) : Math.round(size * .74);
     const height = lowerHeight + upperHeight;
-    const space = phase === 'cut' ? 0 : height + headroom;
-    table.style.setProperty('--space', (scoring && !holding ? 0 : space)+'px');
+    const space = phase === 'cut' || (!ordered.length && !isSeated) ? 0 : height + headroom;
+    table.style.setProperty('--space', (scoring && !isHolding ? 0 : space)+'px');
     // Keep the next draw under the pointer as the seventh trump opens a new row.
     const reserve = phase === 'kitty' && !first && stacked ? Math.round(size * .74) : 0;
-    const lead = (holding ? s.last_trick?.plays : s.current_trick)?.[0]?.card.id;
+    const lead = (isHolding ? s.last_trick?.plays : s.current_trick)?.[0]?.card.id;
     const layoutKey = [lead,w,h].join('/');
     const fixed = lead != null && history.trick?.key === layoutKey ? history.trick : null;
     const tight = fixed ? fixed.tight : threeDeep || phase === 'kitty' && row && slip && field.clientHeight - bottom - reserve < 250 ||
-      playing && row && slip &&
+      isPlaying && row && slip &&
       field.clientHeight - bottom < maxTrick * 1.46 + caption + low + 52;
     if (slip) {
-      const host = !tight ? bidder : playing ? field : myself;
+      const host = !tight ? bidder : isPlaying ? field : myself;
       if (host !== slip.parentElement) {
         slip.style.removeProperty('left');
         slip.style.removeProperty('top');
         host.append(slip);
-        slip.firstChild.firstChild.nodeValue = tight ? bidder.querySelector('.pc-name').textContent + '’s bid' : 'Bid';
+        slip.firstChild.firstChild.nodeValue = tight ? possessive(bidder.querySelector('.pc-name').textContent) + ' bid' : 'Bid';
       }
     }
     const flyout = slip && !tight;
@@ -914,21 +992,23 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     for (const [key,value] of Object.entries(vars)) table.style.setProperty('--'+key,value+'px');
     table.classList.toggle('pc-row',row);
     table.classList.toggle('pc-narrow',cameraW < 102 && stacked);
-    if (extra?.classList.contains('pitch-two-tier')) {
+    if (isManualExchange) {
       // Reserve the confirmation and turn before fitting a full kitty into the hand.
-      const needed = centerTop + Math.max(tray, myself.offsetHeight + 10) + center.firstElementChild.offsetHeight + 7;
+      const needed = centerTop + Math.max(tray, myself.offsetHeight + 10) + (center.firstElementChild?.offsetHeight || 0) + 7;
       extra.style.setProperty('--controls', Math.ceil(needed)+'px');
       extra.style.setProperty('--fan-inset', (short ? cameraW + 8 : 0)+'px');
       table.style.setProperty('--space', extra.offsetHeight+'px');
     }
     if (phase === 'kitty') {
       const kit = center.querySelector('.pc-kitty');
-      const room = center.clientHeight;
-      kit.classList.toggle('pc-side',room < 190);
-      kit.classList.toggle('pc-slim',room < 132);
-      kit.classList.toggle('pc-flat',room < 99);
-      const allowance = room < 99 ? 12 : room < 132 ? 62 : room < 190 ? 85 : 118;
-      kit.style.setProperty('--pack-size', Math.max(22,Math.min(50,(room-allowance)/1.4)) + 'px');
+      if (kit) {
+        const room = center.clientHeight;
+        kit.classList.toggle('pc-side',room < 190);
+        kit.classList.toggle('pc-slim',room < 132);
+        kit.classList.toggle('pc-flat',room < 99);
+        const allowance = room < 99 ? 12 : room < 132 ? 62 : room < 190 ? 85 : 118;
+        kit.style.setProperty('--pack-size', Math.max(22,Math.min(50,(room-allowance)/1.4)) + 'px');
+      }
     }
     const pack = center.querySelector('.pc-deck .back');
     if (pack) pack.style.maxWidth = Math.max(20, (center.clientHeight - 39)/1.4) + 'px';
@@ -947,12 +1027,15 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     [...seats.children].forEach((chair,i) => {
       const edge = i === 0 || i === count-1;
       const place = Number(chair.dataset.place);
-      const side = place === 1 || place === opponents.length;
-      const left = place <= opponents.length/2;
+      const left = place <= leftCount;
+      const colCount = left ? leftCount : rightCount;
+      const colIdx = left ? place - 1 : place - leftCount - 1;
       const x = short ? (left ? cameraW/2+4 : w-cameraW/2-4)
         : row ? (i+.5)*w/count : edge ? (i === 0 ? .125 : .875)*w : (.5+(i-(count-1)/2)*.25)*w;
       chair.style.left = x+'px';
-      const railY = threeDeep && !left ? 2 + (place - 3)*h/3 : side ? h*.5 : 3;
+      const railY = colCount >= 3
+        ? 2 + colIdx * (h / colCount)
+        : (colCount === 2 ? (colIdx === 0 ? 3 : h * .5) : h * .25);
       const sideTop = Math.max(118,h*.19);
       chair.style.top = (short ? railY : row || !edge ? head : sideTop)+'px';
       const slip = chair.querySelector('.pc-slip');
@@ -993,36 +1076,66 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     // a resized table gets to change the footprint of a trick in progress.
     history.trick = fixed || {key:layoutKey, geometry, tight};
     for (const [key,value] of Object.entries(history.trick.geometry)) table.style.setProperty('--'+key,value+'px');
-    hand.style.height = height+'px';
-    const handWidth = short ? w - 2*cameraW - 16 : w;
-    hand.querySelectorAll('.pc-held').forEach((btn,i) => {
-      const top = i < first, total = top ? first : ordered.length-first;
-      const inset = stacked ? Math.max(3, Math.min(10,(handWidth - size - (total-1)*44)/2)) : 10;
-      const step = Math.min(size*1.16,(handWidth - 2*inset - size)/Math.max(total-1,1));
-      const offset = i - (top ? 0 : first);
-      const index = ctx.prefs?.handedness === 'left' ? total - 1 - offset : offset;
-      btn.classList.toggle('pc-upper',top);
-      btn.classList.toggle('splayed',offset < total-1 && step < size - 4);
-      btn.style.setProperty('--exposed', Math.min(size,offset === total-1 ? size : step) + 'px');
-      const rise = btn.classList.contains('pc-arrived') ? lift : 0;
-      btn.style.height = (rise + (top ? upperHeight : lowerHeight))+'px';
-      btn.style.left = (w-size)/2 + (index - (total-1)/2)*step + 'px';
-      btn.style.bottom = top ? lowerHeight+'px' : '0';
-    });
-    if ((!s.trump || opening(view)) && (!entered || !batch || batch.done)) {
-      for (const btn of hand.querySelectorAll('.pc-held')) {
-        history.poses.set(Number(btn.dataset.card), btn.getBoundingClientRect());
+    if (hand) {
+      hand.style.height = height+'px';
+      const handWidth = short ? w - 2*cameraW - 16 : w;
+      hand.querySelectorAll('.pc-held').forEach((btn,i) => {
+        const top = i < first, total = top ? first : ordered.length-first;
+        const inset = stacked ? Math.max(3, Math.min(10,(handWidth - size - (total-1)*44)/2)) : 10;
+        const step = Math.min(size*1.16,(handWidth - 2*inset - size)/Math.max(total-1,1));
+        const offset = i - (top ? 0 : first);
+        const index = ctx.prefs?.handedness === 'left' ? total - 1 - offset : offset;
+        const exposed = Math.min(size, offset === total - 1 ? size : step);
+        btn.classList.toggle('pc-upper',top);
+        btn.classList.toggle('splayed',offset < total-1 && step < size - 4);
+        btn.classList.toggle('pc-tight-tab', exposed < 70);
+        btn.style.setProperty('--exposed', exposed + 'px');
+        const rise = btn.classList.contains('pc-arrived') ? lift : 0;
+        btn.style.height = (rise + (top ? upperHeight : lowerHeight))+'px';
+        btn.style.left = (w-size)/2 + (index - (total-1)/2)*step + 'px';
+        btn.style.bottom = top ? lowerHeight+'px' : '0';
+      });
+      if ((!s.trump || opening(view)) && (!entered || !batch || batch.done)) {
+        for (const btn of hand.querySelectorAll('.pc-held')) {
+          history.poses.set(Number(btn.dataset.card), btn.getBoundingClientRect());
+        }
       }
     }
-    if (entered && phase === 'kitty') {
-      const deck = center.querySelector('.pc-stock');
-      if (deck) history.stock = placeKitty(field,deck,center.querySelector('.pc-kitty'),s.kitty.holder,s,me);
+    if (entered && (phase === 'kitty' || phase === 'play')) {
+      const deck = field.querySelector('.pc-stock');
+      if (deck && deck.style.visibility !== 'hidden') {
+        const kitPanel = center.querySelector('.pc-kitty');
+        const holder = s.kitty?.holder || batch?.pass?.to || batch?.changes?.find(c => c.seat !== me && c.turned)?.seat;
+        history.stock = placeKitty(field, deck, kitPanel, holder, s, me);
+      }
     }
     if (!entered && w && h) {
       entered = true;
-      if (motion) dealAndBid(table,view,me,history,hand,seats,center,myself);
-      if (opening(view) && s.rules?.points_mode !== 'three')
+      if (motion) dealCleanUp = dealAndBid(table,view,me,history,hand,seats,center,myself);
+      if (opening(view) && !hasTrickPlays && s.rules?.points_mode !== 'three') {
         cleanUp = kittyTable(field,hand,view,history,ctx,me,motion,waitingForCards);
+      } else if (phase === 'play' && s.current_trick?.length === 1 && motion && history.lastWaste?.rect?.width) {
+        // Smoothly fade the previous discard pile on Trick 1's opening lead without re-running kittyTable.
+        const ghost = history.lastWaste;
+        history.lastWaste = null;
+        const fieldBox = field.getBoundingClientRect();
+        const fading = element('span', 'pc-waste pc-waste-fade');
+        fading.setAttribute('aria-hidden', 'true');
+        fading.append(pitchFace(ghost.card, ghost.equal));
+        if (ghost.label) fading.dataset.label = ghost.label;
+        Object.assign(fading.style, {
+          position: 'absolute',
+          left: (ghost.rect.left - fieldBox.left) + 'px',
+          top: (ghost.rect.top - fieldBox.top) + 'px',
+          width: ghost.rect.width + 'px',
+          height: ghost.rect.height + 'px',
+          pointerEvents: 'none',
+          zIndex: '1',
+        });
+        field.append(fading);
+        const fx = fading.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 360, easing: 'ease-out', fill: 'forwards' });
+        fx.onfinish = () => fading.remove();
+      }
     }
     if (phase === 'kitty') {
       history.pocket = {
@@ -1031,11 +1144,11 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
       };
     }
   }
-  // The trick is mounted immediately after the hand. Its very first
-  // paint needs both the old positions and the size of the new table.
-  if (playing) layout();
+  table._relayout = layout;
+  // Position synchronously across all phases so the first paint is settled.
+  layout();
   const observer = new ResizeObserver(layout);
   observer.observe(table);
   if (extra) observer.observe(extra);
-  return () => { cleanUp?.(); observer.disconnect(); score.remove(); };
+  return () => { dealCleanUp?.(); cleanUp?.(); observer.disconnect(); score.remove(); };
 }

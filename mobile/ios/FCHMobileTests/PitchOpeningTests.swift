@@ -328,4 +328,77 @@ final class PitchOpeningTests: XCTestCase {
         }
         XCTAssertEqual(PitchPace.linger, 6000)
     }
+
+    func testCoalescedFramesAndDiscardPersistenceAndSharedPrimitives() throws {
+        // 1. TableLayoutProfile classifies landscape iPhones as compact .phoneLandscape (not giant iPad).
+        let phoneLandscape = TableLayoutProfile(size: CGSize(width: 852, height: 393))
+        XCTAssertEqual(phoneLandscape, .phoneLandscape)
+        XCTAssertTrue(phoneLandscape.isPhoneLandscape)
+        XCTAssertTrue(phoneLandscape.isCompact)
+        XCTAssertFalse(phoneLandscape.isWide)
+        XCTAssertFalse(phoneLandscape.isLandscape)
+        XCTAssertEqual(TableLayoutProfile(size: CGSize(width: 393, height: 852)), .compactPortrait)
+        XCTAssertEqual(TableLayoutProfile(size: CGSize(width: 834, height: 1194)), .padPortrait)
+        XCTAssertEqual(TableLayoutProfile(size: CGSize(width: 1194, height: 834)), .padLandscape)
+
+        // 2. Live lobby preserves saved 6-player Pitch rules before all 6 seats join.
+        var savedSix = HouseRules(.pitch, seats: 6)
+        savedSix.chooseSixPlayerTeams("2v2v2")
+        savedSix["deal_cards"] = 8
+        savedSix["min_bid"] = 6
+        savedSix["stick_dealer"] = false
+        let lobbyPending = HouseRules(.pitch, seats: 2, saved: savedSix.payload, preserveSixPlayer: true)
+        XCTAssertTrue(lobbyPending.showsSixHandedRules)
+        XCTAssertTrue(lobbyPending.showsThreePairs)
+        XCTAssertEqual(lobbyPending.count("deal_cards"), 8)
+        XCTAssertEqual(lobbyPending.count("min_bid"), 6)
+        XCTAssertFalse(lobbyPending.flag("stick_dealer"))
+        XCTAssertEqual(lobbyPending.payload["deal_cards"]?.intValue, 8)
+        XCTAssertEqual(lobbyPending.payload["six_player_teams"]?.stringValue, "2v2v2")
+
+        // 3. Initial discard persists across kitty_pass / kitty_draw, and coalesced frames (>1 version step) animate.
+        let game = try RustGameSession(kind: .pitch, seatIDs: Array(seats.prefix(4)),
+                                       rules: HouseRules(.pitch, seats: 4).payload, seed: 1)
+        for _ in 0..<3 { try act(["action": "pass"], at: game) }
+        try act(["action": "bid", "amount": 7], at: game)
+        let beforeDeclare = PitchPresentation(try position(game.view(for: "You")), after: nil)
+        try act(["action": "choose_trump", "suit": "hearts"], at: game)
+        let afterDeclare = PitchPresentation(try position(game.view(for: "You")), after: beforeDeclare)
+        XCTAssertEqual(afterDeclare.motion?.kind, .exchange)
+        let initialDiscard = afterDeclare.position.initialDiscard
+        XCTAssertNotNil(initialDiscard)
+
+        // Coalesce two kitty_draws (version jumps by 2) — should still animate .pickup AND retain initialDiscard.
+        try act(["action": "kitty_draw"], at: game)
+        try act(["action": "kitty_draw"], at: game)
+        let afterTwoDraws = PitchPresentation(try position(game.view(for: "You")), after: afterDeclare)
+        XCTAssertEqual(afterTwoDraws.motion?.kind, .pickup)
+        XCTAssertEqual(afterTwoDraws.position.initialDiscard, initialDiscard)
+
+        // Finish kitty and play 1 full trick to verify completedTricks decodes directly on PitchSeatState.
+        var table = try game.view(for: nil)
+        while table.phase == "kitty" {
+            let actor = try XCTUnwrap(table.activeSeats.first)
+            let legal = try XCTUnwrap(game.view(for: actor).pitchState()?.legal)
+            if legal.canKittyDraw {
+                try act(["action": "kitty_draw"], at: game)
+            } else if let to = legal.kittyPassTo {
+                try act(["action": "kitty_pass", "to": .string(to)], at: game)
+            } else { break }
+            table = try game.view(for: nil)
+        }
+        let beforePlays = try position(game.view(for: "You"))
+        for _ in 0..<4 where table.phase == "play" {
+            let actor = try XCTUnwrap(table.activeSeats.first)
+            let card = try XCTUnwrap(game.view(for: actor).pitchState()?.legal.playableCardIDs.first)
+            try act(["action": "play_card", "card_id": .from(card)], at: game)
+            table = try game.view(for: nil)
+        }
+        let afterTrickView = try game.view(for: "You")
+        let afterTrickState = try XCTUnwrap(afterTrickView.pitchState())
+        XCTAssertEqual(afterTrickState.completedTricks.count, 1)
+        let coalescedPlay = PitchOpening(from: beforePlays, to: try position(afterTrickView))
+        XCTAssertNotNil(coalescedPlay)
+        XCTAssertTrue(coalescedPlay?.kind == .play || coalescedPlay?.kind == .burn)
+    }
 }

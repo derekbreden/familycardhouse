@@ -196,6 +196,7 @@
       }
 
       async function pollEndpoint() {
+        pollTimer = null;
         if (redirected) return;
         const tauri = window.__TAURI__;
         if (!tauri || !tauri.core || typeof tauri.core.invoke !== "function") {
@@ -219,9 +220,33 @@
         }
       }
 
-      retryBtn.addEventListener("click", () => {
-        setStatus("Checking your house again…");
-        pollEndpoint();
+      retryBtn.addEventListener("click", async () => {
+        if (redirected) return;
+        if (pollTimer) {
+          clearTimeout(pollTimer);
+          pollTimer = null;
+        }
+        setStatus("Starting your house again…");
+        const tauri = window.__TAURI__;
+        if (!tauri || !tauri.core || typeof tauri.core.invoke !== "function") {
+          setStatus("Waiting for the desktop app shell…");
+          return;
+        }
+
+        try {
+          const info = await tauri.core.invoke("retry_house_startup");
+          if (info && info.startupError) {
+            setError("Your house could not start.", info.startupError);
+            return;
+          }
+          if (info && info.ready && info.origin) {
+            enterHouse(info);
+            return;
+          }
+          pollTimer = setTimeout(pollEndpoint, 120);
+        } catch (err) {
+          setError("Could not reach the desktop shell.", String(err));
+        }
       });
 
       const tauri = window.__TAURI__;

@@ -519,7 +519,7 @@ final class FCHMobileCoreTests: XCTestCase {
             }
 
             XCTAssertTrue(reachedSummary, "Pitch seed \(seed) should complete a full hand through hand_summary")
-            XCTAssertTrue(seenPhases.contains("cut"))
+            XCTAssertFalse(seenPhases.contains("cut"), "Cut ritual is retired by default")
             XCTAssertTrue(seenPhases.contains("auction"))
             XCTAssertTrue(seenPhases.contains("choose_trump_and_partner"))
             XCTAssertTrue(seenPhases.contains("play"))

@@ -4,23 +4,27 @@ import FCHMobileCore
 // MARK: - Responsive Tabletop Viewport Profile
 
 /// Aspect-aware layout profile across iPhone Portrait (393x852),
-/// iPad Portrait (834x1194), and iPad Landscape (1194x834).
+/// iPhone Landscape (852x393), iPad Portrait (834x1194), and iPad Landscape (1194x834).
 enum TableLayoutProfile: Equatable, Sendable {
     case compactPortrait
+    case phoneLandscape
     case padPortrait
     case padLandscape
 
     init(size: CGSize) {
-        if size.width >= 600 {
+        if size.height < 470 && size.width > size.height {
+            self = .phoneLandscape
+        } else if size.width >= 600 {
             self = size.width > size.height ? .padLandscape : .padPortrait
         } else {
             self = .compactPortrait
         }
     }
 
-    var isWide: Bool { self != .compactPortrait }
+    var isPhoneLandscape: Bool { self == .phoneLandscape }
+    var isCompact: Bool { self == .compactPortrait || self == .phoneLandscape }
+    var isWide: Bool { self == .padPortrait || self == .padLandscape }
     var isLandscape: Bool { self == .padLandscape }
-    var isCompact: Bool { self == .compactPortrait }
 }
 
 // MARK: - Unified Video & Room Presence Context
@@ -138,18 +142,6 @@ enum BeaconLightDirection: Equatable, Sendable {
     case up
     case trailing
     case leading
-}
-
-// MARK: - Full-Bleed Table Ground (Zero Box-Inside-A-Box!)
-
-/// Legacy symbol retained as a clean transparent pass-through so the entire viewport remains
-/// one continuous full-bleed parlor baize surface with zero floating box-inside-a-box walls.
-struct TableFeltRim: View {
-    var cornerRadius: CGFloat = 0
-
-    var body: some View {
-        Color.clear.allowsHitTesting(false)
-    }
 }
 
 // MARK: - Peeking-Edge Pseudo-Thumbnail Score Sheet (Design Idioms: peeking-edge + pseudo-thumbnail)
@@ -365,7 +357,17 @@ struct TrickCascadeMetrics {
     init(profile: TableLayoutProfile, totalSlots: Int, compactBetweenSideChairs: Bool = false) {
         let slots = max(1, min(6, totalSlots))
         let isSix = slots >= 6
-        if profile.isCompact {
+        if profile.isPhoneLandscape {
+            if compactBetweenSideChairs {
+                cardWidth = 52
+                stepX = 30
+                staggerY = 4
+            } else {
+                cardWidth = 56
+                stepX = isSix ? 31 : 33
+                staggerY = 4
+            }
+        } else if profile.isCompact {
             if compactBetweenSideChairs {
                 cardWidth = 58
                 stepX = 33
@@ -385,7 +387,7 @@ struct TrickCascadeMetrics {
             staggerY = 8
         }
         let cardH = cardWidth * 1.404
-        let pillBand: CGFloat = profile.isCompact ? 24 : 28
+        let pillBand: CGFloat = profile.isPhoneLandscape ? 19 : (profile.isCompact ? 24 : 28)
         maxPillWidth = stepX * 2.0 - 8
         containerWidth = cardWidth + CGFloat(slots - 1) * stepX + 18
         containerHeight = cardH + staggerY * 2 + pillBand * 2
@@ -398,51 +400,6 @@ struct TrickCascadeMetrics {
         let y: CGFloat = labelAbove ? -staggerY : staggerY
         let angle = Self.angles[index % Self.angles.count]
         return (x, y, angle, labelAbove)
-    }
-}
-
-// MARK: - Quiet Floating Score Pill (Retained only for legacy compatibility if referenced)
-
-struct TableScorePill: View {
-    let text: String
-    var compact: Bool = false
-    var action: (() -> Void)? = nil
-
-    var body: some View {
-        Group {
-            if let action {
-                Button {
-                    HouseHaptics.light()
-                    action()
-                } label: {
-                    pillBody
-                }
-                .buttonStyle(.plain)
-            } else {
-                pillBody
-            }
-        }
-    }
-
-    private var pillBody: some View {
-        HStack(spacing: 5.5) {
-            Text(text)
-                .font(.system(size: compact ? 11.5 : 13, weight: .semibold).monospacedDigit())
-                .foregroundStyle(HousePalette.textPrimary)
-                .lineLimit(1)
-            if action != nil {
-                Image(systemName: "list.bullet.rectangle")
-                    .font(.system(size: compact ? 10 : 11.5, weight: .semibold))
-                    .foregroundStyle(HousePalette.textSecondary)
-            }
-        }
-        .padding(.horizontal, compact ? 10 : 12)
-        .frame(height: compact ? 30 : 34)
-        .background(HousePalette.chromeBg, in: Capsule(style: .circular))
-        .overlay(
-            Capsule(style: .circular)
-                .strokeBorder(HousePalette.chromeHairline, lineWidth: 1)
-        )
     }
 }
 
@@ -545,7 +502,7 @@ struct TableSeatPod: View {
                         }
                     }
                 case .above:
-                    VStack(spacing: isActiveTurn ? (compact ? 11 : 14) : (compact ? 3 : 4)) {
+                    VStack(spacing: compact ? 3 : 4) {
                         if let callout {
                             SeatCalloutChip(callout: callout, compact: compact)
                         }
@@ -611,22 +568,26 @@ struct TableSeatPod: View {
     }
 
     private var seatIdentityColumn: some View {
-        VStack(spacing: compact ? 3 : 4.5) {
+        let topBadgeInset: CGFloat = (compact && horizontalCompact) ? 9 : (compact ? 10 : 11)
+        let horizontalBadgeInset: CGFloat = nertsCount != nil ? 9 : (compact ? 4 : 3)
+        return VStack(spacing: compact ? 3 : 4.5) {
             ZStack {
                 smallVideoWindow
             }
             .overlay(alignment: .top) {
                 if isActiveTurn {
                     TurnBeaconPill(label: turnLabel, compact: compact)
-                        .offset(y: compact ? -10 : -11)
+                        .offset(y: -topBadgeInset)
                 }
             }
             .overlay(alignment: .topTrailing) {
                 if let nertsCount {
                     NertsCountdownBadge(count: nertsCount, compact: compact)
-                        .offset(x: 9, y: -8)
+                        .offset(x: 8, y: -7)
                 }
             }
+            .padding(.top, topBadgeInset)
+            .padding(.horizontal, horizontalBadgeInset)
 
             VStack(spacing: 1.5) {
                 HStack(spacing: 4.5) {
@@ -821,42 +782,14 @@ struct TableSeatPod: View {
         if isActiveTurn { parts.append(turnLabel) }
         if isDealer { parts.append("Dealer") }
         if let nertsCount { parts.append("\(nertsCount) Nerts left") }
-        if let stat { parts.append(stat) }
+        if let stat, !stat.isEmpty { parts.append(stat) }
+        if let cardCount, cardCount > 0, !isSelf, nertsCount == nil,
+           !(stat?.localizedCaseInsensitiveContains("card") ?? false) {
+            parts.append(cardCount == 1 ? "1 card" : "\(cardCount) cards")
+        }
         if let callout { parts.append(callout.text) }
         if videoState == .soloStandIn { parts.append("Camera off") }
         return parts.joined(separator: ", ")
-    }
-}
-
-/// Tiny face-down card fan peeking on the rim of an opponent's chair (tells card count at a glance).
-struct MiniHandFanBadge: View {
-    let count: Int
-    var compact: Bool = false
-
-    var body: some View {
-        HStack(spacing: 2.5) {
-            ZStack {
-                ForEach(0..<min(3, max(1, count)), id: \.self) { idx in
-                    RoundedRectangle(cornerRadius: 2, style: .continuous)
-                        .fill(HousePalette.backBurgundy)
-                        .frame(width: compact ? 6.5 : 8, height: compact ? 9.5 : 11.5)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 2, style: .continuous)
-                                .strokeBorder(HousePalette.cardIvory.opacity(0.75), lineWidth: 0.6)
-                        )
-                        .rotationEffect(.degrees(Double(idx - 1) * 11))
-                        .offset(x: CGFloat(idx - 1) * 2.2)
-                }
-            }
-            .frame(width: compact ? 13 : 16, height: compact ? 11 : 13)
-            Text("\(count)")
-                .font(.system(size: compact ? 9 : 10, weight: .bold).monospacedDigit())
-                .foregroundStyle(HousePalette.textPrimary)
-        }
-        .padding(.horizontal, compact ? 4.5 : 5.5)
-        .padding(.vertical, 2)
-        .background(HousePalette.well.opacity(0.86), in: Capsule(style: .circular))
-        .overlay(Capsule(style: .circular).strokeBorder(HousePalette.chromeHairline, lineWidth: 0.8))
     }
 }
 
@@ -1048,13 +981,14 @@ struct ParlorPlayerDock<FanContent: View, UtilityContent: View>: View {
             deckSwatch: deckSwatch,
             callout: selfCallout,
             calloutPlacement: profile.isCompact ? .trailing : .above,
-            compact: profile.isCompact
+            compact: profile.isCompact,
+            horizontalCompact: profile.isPhoneLandscape
         )
     }
 
     var body: some View {
         if profile.isCompact {
-            VStack(spacing: 4) {
+            VStack(spacing: profile.isPhoneLandscape ? 2 : 4) {
                 HStack(alignment: .bottom, spacing: 8) {
                     if handedness == .left {
                         utility()
@@ -1099,37 +1033,6 @@ struct ParlorPlayerDock<FanContent: View, UtilityContent: View>: View {
                 }
             }
             .padding(.horizontal, profile.isLandscape ? 24 : 16)
-        }
-    }
-}
-
-/// Legacy compatibility shim — renders your compact symmetric 4:3 Self-Chair instead of a 940px bar.
-struct SelfSeatAnchorRow: View {
-    let label: String
-    var isDealer: Bool = false
-    var isActiveTurn: Bool = false
-    var turnLabel: String? = nil
-    var roleTag: SeatCallout? = nil
-    var trailingText: String? = nil
-    var compact: Bool = false
-    var showSelfPreview: Bool = false
-
-    var body: some View {
-        HStack(spacing: 10) {
-            TableSeatPod(
-                name: label,
-                videoState: showSelfPreview ? .liveCamera(speaking: isActiveTurn) : .soloStandIn,
-                isSelf: true,
-                stat: trailingText,
-                isActiveTurn: isActiveTurn,
-                turnLabel: turnLabel ?? "YOUR TURN",
-                beaconDirection: .up,
-                isDealer: isDealer,
-                callout: roleTag,
-                calloutPlacement: .trailing,
-                compact: compact
-            )
-            Spacer(minLength: 0)
         }
     }
 }
