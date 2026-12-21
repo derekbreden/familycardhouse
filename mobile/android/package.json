@@ -1,6 +1,6 @@
 {
   "name": "@familycardhouse/mobile-android",
-  "version": "0.3.4",
+  "version": "0.3.5",
   "private": true,
   "type": "module",
   "description": "Free Family Card House Android companion app built with Capacitor 6 and TypeScript.",

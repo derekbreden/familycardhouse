@@ -1,6 +1,6 @@
 [package]
 name = "family-card-house-desktop"
-version = "0.3.4"
+version = "0.3.5"
 description = "Cross-platform Family Card House desktop shell (Windows and macOS)"
 authors = ["Family Card House Contributors"]
 license = "MIT"
