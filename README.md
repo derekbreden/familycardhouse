@@ -102,7 +102,12 @@ After building the workspace, run the following with Node 22.16 or newer. On Win
 node tests/visits.mjs target/debug/family-card-house
 ```
 
-Open either of the two private local URLs it prints. At the **guest** link, enter your name. May deals five-handed Pitch once you sit down. At the **host** link, reopen a house with last Sunday’s scores. Three players are already there. Let Sam in when the knock appears and deal Pitch. The practice shuffles are repeatable so even a visitor who passes gets to play cards. The other chairs play their own hands and have no cameras. The two houses are independent, accept connections only on this computer and use temporary saves. Stop with Ctrl+C or let them close after 24 hours.
+The two private practice houses use temporary saves and accept connections only on this computer. The other players have no cameras and play their own hands. Stop with Ctrl+C or let the houses close after 24 hours.
+
+- **Guest.** Enter your name. Join Pitch for a five-handed game or tap **Just join the call** while the other four play.
+- **Host.** Reopen a house with last Sunday’s scores. Three players are already there. Let Sam in when the knock appears and deal Pitch.
+
+To start just after a five-handed game, append `--after-pitch` to the command. Open the single local link as Grandpa. Look back at **Last Pitch scores**, then choose **Next game** → **Tiles** → **Open Tiles**. May joins you. **Start for 2** gives you each a rack while Grandma, Tom and Frank stay at the table. End Tiles and open Pitch to bring all five back into play.
 
 ### Website
 
