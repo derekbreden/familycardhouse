@@ -86,16 +86,22 @@ async function playPitch(pages) {
   assert.deepEqual(await picked.boundingBox(), original);
   await page.mouse.click(x, y);
   for (const guest of pages) await guest.locator(`.pt-spot[data-card="${id}"]`).waitFor();
-  for (let i = 1; i < pages.length; i++) {
-    const next = await active('.pc-held:enabled');
+  // A player who received no trumps has no place in the trick.
+  const played = [id];
+  while (played.length < pages.length) {
+    const next = await active('.pitch-surface:not(.pc-holding) .pc-held:enabled, .pc-holding .pc-trick, .pc-collected');
+    if (!(await next.evaluate(el => el.classList.contains('pc-held')))) break;
+    const cardId = await next.getAttribute('data-card');
+    assert.ok(!played.includes(cardId));
     await next.dblclick();
-    await next.waitFor({state:'detached'});
+    played.push(cardId);
+    for (const guest of pages) await guest.locator(`.pt-spot[data-card="${cardId}"]`).waitFor();
   }
   const pile = page.locator('.pc-open-trick');
   await pile.click();
   const review = page.getByRole('dialog', { name: 'Tricks this hand' });
   await review.getByText(/won trick 1/).waitFor();
-  assert.equal(await review.locator('.pt-spot').count(), 5);
+  assert.deepEqual(await review.locator('.pt-spot').evaluateAll(els => els.map(el => el.dataset.card)), played);
   await review.getByRole('button', { name: 'Done' }).click();
   console.log('Pitch auction, partner call, camera order, slow second click and trick review passed.');
 }
