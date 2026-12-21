@@ -366,7 +366,8 @@ export function tableMenu(dialog, { solo = false, gamePiece, summarizeRules }) {
         illustration = image;
       }
       heading.textContent = name;
-      sub.textContent = [solo ? 'Solo' : house, count && count + '\u00a0players'].filter(Boolean).join(' ·\u00a0');
+      sub.textContent = solo ? 'Solo' : house || '';
+      if (count) sub.append(element('span', '', count + '\u00a0players'));
       get('settings-hint').textContent = view.kind === 'tiles' ? 'Your tiles & appearance' : 'Your cards & appearance';
       help.onclick = () => {
         const panel = sheet('play-guide', name);
