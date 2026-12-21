@@ -339,7 +339,7 @@ dependencies = [
 
 [[package]]
 name = "family-card-house"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "axum",
  "fch-core",
@@ -354,7 +354,7 @@ dependencies = [
 
 [[package]]
 name = "fch-core"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "hex",
  "rand 0.9.5",
@@ -365,7 +365,7 @@ dependencies = [
 
 [[package]]
 name = "fch-games"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "fch-core",
  "flate2",
@@ -377,7 +377,7 @@ dependencies = [
 
 [[package]]
 name = "fch-host"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "axum",
  "fch-core",
@@ -391,7 +391,7 @@ dependencies = [
 
 [[package]]
 name = "fch-mobile-ffi"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "fch-core",
  "fch-games",
@@ -402,7 +402,7 @@ dependencies = [
 
 [[package]]
 name = "fch-net"
-version = "0.3.1"
+version = "0.3.2"
 dependencies = [
  "base64 0.22.1",
  "fch-core",

@@ -203,7 +203,7 @@ test("installFchAndroidBridge injects window.__FCH_NATIVE_PREFS__, handles App L
 
   const bridge = await installFchAndroidBridge(fakeWindow, {
     storage,
-    appVersion: "0.3.1",
+    appVersion: "0.3.2",
     now: () => new Date("2026-12-19T18:00:00.000Z"),
     app: {
       async addListener(_name, fn) {

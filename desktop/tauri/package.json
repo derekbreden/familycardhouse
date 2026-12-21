@@ -1,7 +1,7 @@
 {
   "name": "@familycardhouse/desktop-tauri",
   "private": true,
-  "version": "0.3.1",
+  "version": "0.3.2",
   "type": "module",
   "description": "Cross-platform Tauri v2 desktop app (Windows and macOS) that makes your laptop the server for Family Card House.",
   "license": "MIT",
