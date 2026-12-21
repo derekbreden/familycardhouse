@@ -6,6 +6,7 @@ import FCHMobileCore
 /// `#F4B942` Turn Beacon, single-row void-aware alternating 13-card Jumbo fan, permanent X/XX
 /// Bidding Box, overlapping play-order trick cascade, peeking T-Pad, and 4-column `.cascadeTopStrip` Dummy.
 struct BridgeGameView: View {
+    @Environment(\.tableSeats) private var tableSeats
     let snapshot: SeatViewSnapshot
     let state: BridgeSeatState
     let seatID: String
@@ -44,31 +45,8 @@ struct BridgeGameView: View {
         }
     }
 
-    private func isOpaqueHostSeatID(_ raw: String) -> Bool {
-        let lower = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard lower.hasPrefix("seat_") else { return false }
-        let suffix = lower.dropFirst(5)
-        return suffix.count >= 4 && suffix.allSatisfy { $0.isHexDigit || $0 == "-" || $0 == "_" }
-    }
-
     private func seatDisplayName(_ rawSeat: String) -> String {
-        if rawSeat == seatID {
-            if !isOpaqueHostSeatID(rawSeat) {
-                return TableSeatFormatting.displayName(rawSeat, selfSeatID: seatID)
-            }
-            let local = PersonalPrefs.sanitizeDisplayName(prefs.displayName)
-            return local.isEmpty ? "You" : local
-        }
-        if isOpaqueHostSeatID(rawSeat) {
-            if let compassKey = state.compassSeats.first(where: { $0.value == rawSeat })?.key {
-                return fullCompassName(compassKey)
-            }
-            if let idx = state.seats.firstIndex(of: rawSeat), compassOrder.indices.contains(idx) {
-                return fullCompassName(compassOrder[idx])
-            }
-            return "Player"
-        }
-        return TableSeatFormatting.displayName(rawSeat, selfSeatID: seatID)
+        tableSeats.displayName(rawSeat, selfSeatID: seatID)
     }
 
     private func compassForSeat(_ rawSeat: String) -> String {
@@ -943,14 +921,7 @@ struct BridgeGameView: View {
                 }
                 .buttonStyle(IvoryCommitButtonStyle(compact: false))
             } else if snapshot.finished, let restart = menuExtras?.onStartNewGame {
-                Button {
-                    HouseHaptics.medium()
-                    restart()
-                } label: {
-                    Text("Play Again")
-                        .frame(maxWidth: profile.isCompact ? .infinity : 240)
-                }
-                .buttonStyle(IvoryCommitButtonStyle(compact: false))
+                DealAgainButton(restart: restart)
             }
         }
 

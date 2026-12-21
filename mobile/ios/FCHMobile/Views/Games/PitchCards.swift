@@ -17,17 +17,6 @@ struct PitchPaper: View {
     let pointsMode: String
     let width: CGFloat
     var onTable = false
-    private static let deck = Bundle.main.url(forResource: "PitchDeck", withExtension: "pdf").flatMap { CGPDFDocument($0 as CFURL) }
-
-    private var page: Int {
-        if let suit = card.suit, let rank = card.rank,
-           let i = WireSuit.allCases.firstIndex(of: suit), let j = WireRank.allCases.firstIndex(of: rank) {
-            let colorOffset = prefs.highContrast && i < 2 ? 54 : 0
-            return 1 + i * WireRank.allCases.count + j + colorOffset
-        }
-        return equalJokers || card.joker == .high ? 53 : 54
-    }
-
     var body: some View {
         let sheet = RoundedRectangle(cornerRadius: width * 0.08, style: .continuous)
         let role = CardHandOrdering.pitchRole(card, trump: trump, pointsMode: pointsMode)
@@ -37,35 +26,7 @@ struct PitchPaper: View {
                                                 Color(red: 0.965, green: 0.93, blue: 0.86)],
                                       startPoint: .topLeading, endPoint: .bottomTrailing))
                 .shadow(color: .black.opacity(0.24), radius: 4, y: 3)
-            if let source = Self.deck?.page(at: page) {
-                let indexScale = prefs.indexSize == .extraLarge ? 1.10 : prefs.indexSize == .standard ? 0.94 : 1.0
-                Canvas { context, size in
-                    context.withCGContext { cg in
-                        let media = source.getBoxRect(.mediaBox)
-                        cg.translateBy(x: 0, y: size.height)
-                        cg.scaleBy(x: size.width / media.width, y: -size.height / media.height)
-                        let scale = media.width / 180
-                        let mirrored = left ? -28 * scale : 0
-                        cg.translateBy(x: mirrored, y: 0)
-                        cg.drawPDFPage(source)
-                        if let index = Self.deck?.page(at: page + 80) {
-                            cg.translateBy(x: -mirrored, y: 0)
-                            cg.saveGState()
-                            cg.translateBy(x: left ? media.width - 58 * scale : 0, y: media.height)
-                            cg.scaleBy(x: indexScale, y: indexScale)
-                            cg.translateBy(x: 0, y: -media.height)
-                            cg.drawPDFPage(index)
-                            cg.restoreGState()
-                            cg.translateBy(x: left ? 30 * scale : media.width, y: 0)
-                            cg.scaleBy(x: -0.51, y: -0.51)
-                            cg.translateBy(x: 0, y: -media.height)
-                            cg.drawPDFPage(index)
-                        }
-                    }
-                }
-            } else {
-                Text(card.shortLabel).font(.system(size: width * 0.28, weight: .bold)).foregroundStyle(.black).padding(4)
-            }
+            PlayingCardPrint(face: card.toPitchCard(), prefs: prefs, equalJokers: equalJokers, mirror: left)
             if role.isOffSuitPromoted, let trump {
                 Image(systemName: trump.playingSuit.sfSymbolName)
                     .font(.system(size: width * 0.18))

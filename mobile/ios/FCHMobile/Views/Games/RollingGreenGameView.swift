@@ -6,6 +6,7 @@ import FCHMobileCore
 /// symmetric 4:3 Opponent & Self chairs wearing the ONE exclusive `#F4B942` Turn Beacon,
 /// Bicycle/Kem Jumbo-Index central hand fan, and ceramic-ivory `Suit | Rank` sort toggle.
 struct RollingGreenGameView: View {
+    @Environment(\.tableSeats) private var tableSeats
     let snapshot: SeatViewSnapshot
     let state: RollingGreenSeatState
     let seatID: String
@@ -68,7 +69,7 @@ struct RollingGreenGameView: View {
             .overlay(alignment: .topTrailing) {
                 if showPeekingScore {
                     PeekingScoreSheetEdge(
-                        preview: MultiRoundPadBuilders.rollingGreenPeek(state: state, scores: snapshot.scores, seatID: seatID),
+                        preview: MultiRoundPadBuilders.rollingGreenPeek(state: state, scores: snapshot.scores, seatID: seatID, tableSeats: tableSeats),
                         compact: profile.isCompact
                     ) {
                         showScoreSheet = true
@@ -77,7 +78,7 @@ struct RollingGreenGameView: View {
                 }
             }
             .peekingPaperOverlay(isPresented: $showScoreSheet) {
-                let built = MultiRoundPadBuilders.rollingGreenPad(state: state, seatID: seatID, isFinished: snapshot.finished)
+                let built = MultiRoundPadBuilders.rollingGreenPad(state: state, seatID: seatID, isFinished: snapshot.finished, tableSeats: tableSeats)
                 PaperScorePadView(
                     title: "Rolling Green Score Pad",
                     subtitle: "Round \(state.round)",
@@ -170,26 +171,20 @@ struct RollingGreenGameView: View {
                     )
                     .frame(width: poolDiameter, height: poolDiameter)
 
-                Canvas { ctx, cSize in
-                    let center = CGPoint(x: cSize.width / 2, y: cSize.height / 2)
-                    let radius = min(cSize.width, cSize.height) * 0.44
-                    let cardW: CGFloat = profile.isCompact ? 26 : 36
-                    let cardH: CGFloat = cardW * 1.404
-                    for item in state.circle.prefix(120) {
+                Canvas { ctx, size in
+                    let center = CGPoint(x: size.width / 2, y: size.height / 2)
+                    let radius = min(size.width, size.height) * 0.44
+                    guard let back = ctx.resolveSymbol(id: "back") else { return }
+                    for item in state.circle {
                         let px = center.x + CGFloat(item.x / max(0.01, state.arenaRadius)) * radius
                         let py = center.y + CGFloat(item.y / max(0.01, state.arenaRadius)) * radius
-                        let rect = CGRect(x: -cardW / 2, y: -cardH / 2, width: cardW, height: cardH)
-                        let backColor = HousePalette.deckBackColor(forIndex: Int(item.deckIndex))
-
-                        ctx.drawLayer { layer in
-                            layer.translateBy(x: px, y: py)
-                            layer.rotate(by: .radians(item.angle))
-                            let outer = Path(roundedRect: rect, cornerRadius: 3.5)
-                            layer.fill(outer, with: .color(HousePalette.cardIvory))
-                            let inner = Path(roundedRect: rect.insetBy(dx: 1.8, dy: 1.8), cornerRadius: 2.2)
-                            layer.fill(inner, with: .color(backColor))
-                        }
+                        var card = ctx
+                        card.translateBy(x: px, y: py)
+                        card.rotate(by: .radians(item.angle))
+                        card.draw(back, at: .zero)
                     }
+                } symbols: {
+                    CardBackView(width: profile.isCompact ? 24 : 36).tag("back")
                 }
                 .frame(width: poolDiameter, height: poolDiameter)
                 .contentShape(Circle())
@@ -250,7 +245,7 @@ struct RollingGreenGameView: View {
             ParlorPlayerDock(
                 profile: profile,
                 handedness: prefs.handedness,
-                selfName: seatID,
+                selfName: tableSeats.displayName(seatID, selfSeatID: seatID),
                 selfVideoState: presence.selfVideoState(isActiveTurn: false),
                 selfSeatID: seatID,
                 selfStat: "\(myPlayer?.score ?? 0) pts",
@@ -288,10 +283,10 @@ struct RollingGreenGameView: View {
                     } label: {
                         VStack(spacing: 4) {
                             ZStack {
-                                CardBackView(style: .pine, width: pileCardW)
+                                CardBackView(width: pileCardW)
                                     .offset(x: -3, y: 2)
                                     .rotationEffect(.degrees(-4))
-                                CardBackView(style: .burgundy, width: pileCardW)
+                                CardBackView(width: pileCardW)
                                     .overlay(
                                         RoundedRectangle(cornerRadius: max(4, pileCardW * 0.12), style: .continuous)
                                             .strokeBorder(
@@ -467,7 +462,7 @@ struct RollingGreenGameView: View {
             ParlorPlayerDock(
                 profile: profile,
                 handedness: prefs.handedness,
-                selfName: seatID,
+                selfName: tableSeats.displayName(seatID, selfSeatID: seatID),
                 selfVideoState: presence.selfVideoState(isActiveTurn: isMyTurn),
                 selfSeatID: seatID,
                 selfStat: "\(myPlayer?.score ?? 0) pts",
@@ -570,7 +565,7 @@ struct RollingGreenGameView: View {
             ForEach(opponents) { opp in
                 let active = showTurnBeacon && snapshot.activeSeats.contains(opp.seatID)
                 TableSeatPod(
-                    name: opp.seatID,
+                    name: tableSeats.displayName(opp.seatID, selfSeatID: seatID),
                     videoState: presence.videoState(for: opp.seatID, isActiveTurn: active),
                     seatID: opp.seatID,
                     isSelf: false,
@@ -587,7 +582,7 @@ struct RollingGreenGameView: View {
     }
 
     private func summaryPhase(profile: TableLayoutProfile) -> some View {
-        let built = MultiRoundPadBuilders.rollingGreenPad(state: state, seatID: seatID, isFinished: snapshot.finished)
+        let built = MultiRoundPadBuilders.rollingGreenPad(state: state, seatID: seatID, isFinished: snapshot.finished, tableSeats: tableSeats)
         return ScrollView(showsIndicators: false) {
             VStack(spacing: 14) {
                 if let summary = state.lastRoundSummary {
@@ -617,19 +612,8 @@ struct RollingGreenGameView: View {
                             .frame(maxWidth: profile.isCompact ? .infinity : 260)
                     }
                     .buttonStyle(IvoryCommitButtonStyle(compact: false))
-                } else if snapshot.finished {
-                    Button {
-                        HouseHaptics.medium()
-                        if let restart = menuExtras?.onStartNewGame {
-                            restart()
-                        } else {
-                            onAction(["action": "next_wash"])
-                        }
-                    } label: {
-                        Text("Play Again")
-                            .frame(maxWidth: profile.isCompact ? .infinity : 260)
-                    }
-                    .buttonStyle(IvoryCommitButtonStyle(compact: false))
+                } else if snapshot.finished, let restart = menuExtras?.onStartNewGame {
+                    DealAgainButton(restart: restart)
                 }
             }
             .frame(maxWidth: 560)

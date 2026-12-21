@@ -1,27 +1,31 @@
 import SwiftUI
 import FCHMobileCore
 
-// MARK: - Human-Table Seat Formatting (Zero "You (You)" or "You's Hand"!)
+/// Keep wire seat IDs for turns, ordering and video. Only resolve them for display.
+struct TableSeatFormatting: Sendable {
+    private let names: [String: String]
 
-enum TableSeatFormatting {
-    /// Clean human-written name for a paper score sheet column or table label.
-    /// Never produces `"You (You)"` when the local player's seat is already named `"You"`.
-    static func displayName(_ seat: String, selfSeatID: String) -> String {
-        if seat == selfSeatID {
-            return seat.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "you" ? "You" : seat
-        }
+    init(_ seats: [PublicSeatWire] = []) {
+        names = Dictionary(seats.map { ($0.id, $0.name) }, uniquingKeysWith: { _, new in new })
+    }
+
+    func displayName(_ seat: String, selfSeatID: String) -> String {
+        if let name = names[seat] { return name }
+        if seat == selfSeatID && seat.lowercased() == "you" { return "You" }
+        if !names.isEmpty && seat.hasPrefix("seat_") { return seat == selfSeatID ? "You" : "Player" }
         return seat
     }
 
-    /// Natural possessive label (`"Your Hand"`, `"Grandpa's Crib"` — never `"You's Hand"`!).
-    static func possessive(_ seat: String, selfSeatID: String, noun: String) -> String {
-        if seat == selfSeatID && seat.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "you" {
-            return "Your \(noun)"
-        }
+    func possessive(_ seat: String, selfSeatID: String, noun: String) -> String {
+        if seat == selfSeatID { return "Your \(noun)" }
         let clean = displayName(seat, selfSeatID: selfSeatID)
         let suffix = clean.hasSuffix("s") ? "’" : "’s"
         return "\(clean)\(suffix) \(noun)"
     }
+}
+
+extension EnvironmentValues {
+    @Entry var tableSeats = TableSeatFormatting()
 }
 
 // MARK: - Plain Unlined Cream Notebook Palette
@@ -476,7 +480,7 @@ extension View {
 // MARK: - Pitch Notebook Score Builder (Individuals for 5-Handed; Teams for 4/6-Handed!)
 
 enum PitchScorePadBuilder {
-    static func columns(for state: PitchSeatState, seatID: String) -> (columns: [PaperScoreColumn], teamMembers: [String: [String]]) {
+    static func columns(for state: PitchSeatState, seatID: String, tableSeats: TableSeatFormatting = TableSeatFormatting()) -> (columns: [PaperScoreColumn], teamMembers: [String: [String]]) {
         let isFixedTeams = !state.rules.callPartner && (state.seats.count == 4 || state.seats.count == 6)
         let isThreePairs = isFixedTeams && state.seats.count == 6 && state.rules.sixPlayerTeams == "2v2v2"
         if isThreePairs {
@@ -490,7 +494,7 @@ enum PitchScorePadBuilder {
             for (idx, members) in ordered.enumerated() {
                 let id = "pair_\(idx)"
                 map[id] = members
-                let labels = members.map { TableSeatFormatting.displayName($0, selfSeatID: seatID) }.joined(separator: " · ")
+                let labels = members.map { tableSeats.displayName($0, selfSeatID: seatID) }.joined(separator: " · ")
                 cols.append(PaperScoreColumn(
                     id: id,
                     title: idx == 0 ? "We" : labels,
@@ -514,14 +518,14 @@ enum PitchScorePadBuilder {
                 PaperScoreColumn(
                     id: "we",
                     title: "We",
-                    subtitle: weSeats.map { TableSeatFormatting.displayName($0, selfSeatID: seatID) }.joined(separator: " · "),
+                    subtitle: weSeats.map { tableSeats.displayName($0, selfSeatID: seatID) }.joined(separator: " · "),
                     isSelf: true,
                     isWinner: weWinner
                 ),
                 PaperScoreColumn(
                     id: "they",
                     title: "They",
-                    subtitle: theySeats.map { TableSeatFormatting.displayName($0, selfSeatID: seatID) }.joined(separator: " · "),
+                    subtitle: theySeats.map { tableSeats.displayName($0, selfSeatID: seatID) }.joined(separator: " · "),
                     isSelf: false,
                     isWinner: theyWinner
                 ),
@@ -532,7 +536,7 @@ enum PitchScorePadBuilder {
         let cols = state.seats.map { s in
             PaperScoreColumn(
                 id: s,
-                title: TableSeatFormatting.displayName(s, selfSeatID: seatID),
+                title: tableSeats.displayName(s, selfSeatID: seatID),
                 subtitle: nil,
                 isSelf: s == seatID,
                 isWinner: state.winner == s
@@ -542,8 +546,8 @@ enum PitchScorePadBuilder {
         return (cols, map)
     }
 
-    static func rows(for state: PitchSeatState, seatID: String) -> (columns: [PaperScoreColumn], rows: [PaperScoreRow]) {
-        let built = columns(for: state, seatID: seatID)
+    static func rows(for state: PitchSeatState, seatID: String, tableSeats: TableSeatFormatting) -> (columns: [PaperScoreColumn], rows: [PaperScoreRow]) {
+        let built = columns(for: state, seatID: seatID, tableSeats: tableSeats)
         let history = state.ledgerHistory.isEmpty ? (state.lastLedger.map { [$0] } ?? []) : state.ledgerHistory
         let lastIdx = history.count - 1
 
@@ -575,16 +579,16 @@ enum PitchScorePadBuilder {
     }
 
     /// Returns the winning column ID if the latest completed hand won by shooting the moon.
-    static func moonShotColumnID(for state: PitchSeatState, seatID: String) -> String? {
+    static func moonShotColumnID(for state: PitchSeatState, seatID: String, tableSeats: TableSeatFormatting) -> String? {
         let history = state.ledgerHistory.isEmpty ? (state.lastLedger.map { [$0] } ?? []) : state.ledgerHistory
         guard let last = history.last, last.bidMoon, last.bidMade else { return nil }
-        let built = columns(for: state, seatID: seatID)
+        let built = columns(for: state, seatID: seatID, tableSeats: tableSeats)
         return built.columns.first(where: { built.teamMembers[$0.id]?.contains(last.highBidder) == true })?.id
     }
 
     /// Builds the peeking-edge pseudo-thumbnail preview for Pitch (live column + neighbor glimpse).
-    static func peekingPreview(for state: PitchSeatState, scores: [String: Int], seatID: String) -> PeekingScorePreview {
-        let built = columns(for: state, seatID: seatID)
+    static func peekingPreview(for state: PitchSeatState, scores: [String: Int], seatID: String, tableSeats: TableSeatFormatting) -> PeekingScorePreview {
+        let built = columns(for: state, seatID: seatID, tableSeats: tableSeats)
         let history = state.ledgerHistory.isEmpty ? (state.lastLedger.map { [$0] } ?? []) : state.ledgerHistory
         let primaryCol = built.columns.first(where: \.isSelf) ?? built.columns.first
         let neighborCol = built.columns.first(where: { $0.id != primaryCol?.id })
@@ -612,6 +616,7 @@ enum PitchScorePadBuilder {
 /// Calm, open-baize summary of the point cards captured in the just-completed Pitch hand.
 /// Rests directly on the green felt beside the plain cream notebook page (never shown on mid-hand score peeks!).
 struct PitchHandTallySlipView: View {
+    @Environment(\.tableSeats) private var tableSeats
     @Environment(\.equalPitchJokers) private var equalJokers
     let ledger: PitchHandLedgerWire
     let seatID: String
@@ -652,13 +657,13 @@ struct PitchHandTallySlipView: View {
             let set = Set(members)
             let list = defendingAwards.filter { $0.wonBy.map(set.contains) == true }
             let pts = list.reduce(0) { $0 + $1.points }
-            let label = members.map { TableSeatFormatting.displayName($0, selfSeatID: seatID) }.joined(separator: " & ")
+            let label = members.map { tableSeats.displayName($0, selfSeatID: seatID) }.joined(separator: " & ")
             return (label, pts, list)
         }
     }
 
     private var bidderLine: String {
-        let names = biddingSeatIDs.map { TableSeatFormatting.displayName($0, selfSeatID: seatID) }
+        let names = biddingSeatIDs.map { tableSeats.displayName($0, selfSeatID: seatID) }
         let teamName: String
         if names.count <= 2 {
             teamName = names.joined(separator: " & ")
@@ -790,6 +795,7 @@ struct PitchHandTallySlipView: View {
 // MARK: - Bare Unlined Cream Bridge T-Pad (WE | THEY — Only the Real Functional T-Line!)
 
 struct BridgePaperTPadView: View {
+    @Environment(\.tableSeats) private var tableSeats
     let state: BridgeSeatState
     let scores: [String: Int]
     let seatID: String
@@ -806,12 +812,12 @@ struct BridgePaperTPadView: View {
 
     private var weNames: String {
         let members = state.partnerships[weSide] ?? []
-        return members.map { TableSeatFormatting.displayName($0, selfSeatID: seatID) }.joined(separator: " · ")
+        return members.map { tableSeats.displayName($0, selfSeatID: seatID) }.joined(separator: " · ")
     }
 
     private var theyNames: String {
         let members = state.partnerships[theySide] ?? []
-        return members.map { TableSeatFormatting.displayName($0, selfSeatID: seatID) }.joined(separator: " · ")
+        return members.map { tableSeats.displayName($0, selfSeatID: seatID) }.joined(separator: " · ")
     }
 
     private var weTotal: Int {
@@ -1053,6 +1059,7 @@ struct BridgePaperTPadView: View {
 // MARK: - Plain Unlined Cream Bridge Auction Sheet (W  N  E  S)
 
 struct BridgeCompassAuctionPadView: View {
+    @Environment(\.tableSeats) private var tableSeats
     let history: [BridgeAuctionRecordWire]
     let compassSeats: [String: String]
     let seatID: String
@@ -1105,7 +1112,7 @@ struct BridgeCompassAuctionPadView: View {
                                     .stroke(ScorePadPalette.inkHeader.opacity(0.72), style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
                                     .frame(height: 3)
                             }
-                        Text(TableSeatFormatting.displayName(seatName, selfSeatID: seatID))
+                        Text(tableSeats.displayName(seatName, selfSeatID: seatID))
                             .font(.system(size: compact ? 9.5 : 10.5, weight: .medium))
                             .foregroundStyle(ScorePadPalette.inkMuted)
                             .lineLimit(1)
@@ -1180,12 +1187,12 @@ struct BridgeCompassAuctionPadView: View {
 // MARK: - Nerts, Rolling Green, Tiles & Cribbage Paper Score Builders
 
 enum MultiRoundPadBuilders {
-    static func nertsPad(state: NertsSeatState, seatID: String) -> (columns: [PaperScoreColumn], rows: [PaperScoreRow]) {
+    static func nertsPad(state: NertsSeatState, seatID: String, tableSeats: TableSeatFormatting) -> (columns: [PaperScoreColumn], rows: [PaperScoreRow]) {
         let winnerSet = Set(state.winners)
         let cols = state.players.map { p in
             PaperScoreColumn(
                 id: p.seatID,
-                title: TableSeatFormatting.displayName(p.seatID, selfSeatID: seatID),
+                title: tableSeats.displayName(p.seatID, selfSeatID: seatID),
                 isSelf: p.seatID == seatID,
                 isWinner: winnerSet.contains(p.seatID)
             )
@@ -1209,9 +1216,9 @@ enum MultiRoundPadBuilders {
         return (cols, rows)
     }
 
-    static func nertsPeek(state: NertsSeatState, scores: [String: Int], seatID: String) -> PeekingScorePreview {
+    static func nertsPeek(state: NertsSeatState, scores: [String: Int], seatID: String, tableSeats: TableSeatFormatting) -> PeekingScorePreview {
         let history = state.roundHistory.isEmpty ? (state.lastRoundSummary.map { [$0] } ?? []) : state.roundHistory
-        let myTitle = TableSeatFormatting.displayName(seatID, selfSeatID: seatID)
+        let myTitle = tableSeats.displayName(seatID, selfSeatID: seatID)
         let allTotals = history.compactMap { r in r.seatScores.first(where: { $0.seatID == seatID })?.cumulativeScore }
         let priorTotals = allTotals.count > 1 ? Array(allTotals.dropLast()) : []
         let myCurrent = scores[seatID] ?? state.players.first(where: { $0.seatID == seatID })?.score ?? allTotals.last ?? 0
@@ -1220,12 +1227,12 @@ enum MultiRoundPadBuilders {
             primaryTitle: myTitle,
             primaryHistory: priorTotals,
             primaryCurrent: myCurrent,
-            peekTitle: neighbor.map { TableSeatFormatting.displayName($0.seatID, selfSeatID: seatID) },
+            peekTitle: neighbor.map { tableSeats.displayName($0.seatID, selfSeatID: seatID) },
             peekCurrent: neighbor.map { scores[$0.seatID] ?? $0.score }
         )
     }
 
-    static func rollingGreenPad(state: RollingGreenSeatState, seatID: String, isFinished: Bool) -> (columns: [PaperScoreColumn], rows: [PaperScoreRow]) {
+    static func rollingGreenPad(state: RollingGreenSeatState, seatID: String, isFinished: Bool, tableSeats: TableSeatFormatting) -> (columns: [PaperScoreColumn], rows: [PaperScoreRow]) {
         let maxScore = state.players.map(\.score).max() ?? 0
         let winnerSet: Set<String> = isFinished
             ? Set(state.players.filter { $0.score == maxScore }.map(\.seatID))
@@ -1233,7 +1240,7 @@ enum MultiRoundPadBuilders {
         let cols = state.players.map { p in
             PaperScoreColumn(
                 id: p.seatID,
-                title: TableSeatFormatting.displayName(p.seatID, selfSeatID: seatID),
+                title: tableSeats.displayName(p.seatID, selfSeatID: seatID),
                 isSelf: p.seatID == seatID,
                 isWinner: winnerSet.contains(p.seatID)
             )
@@ -1258,9 +1265,9 @@ enum MultiRoundPadBuilders {
         return (cols, rows)
     }
 
-    static func rollingGreenPeek(state: RollingGreenSeatState, scores: [String: Int], seatID: String) -> PeekingScorePreview {
+    static func rollingGreenPeek(state: RollingGreenSeatState, scores: [String: Int], seatID: String, tableSeats: TableSeatFormatting) -> PeekingScorePreview {
         let history = state.roundHistory.isEmpty ? (state.lastRoundSummary.map { [$0] } ?? []) : state.roundHistory
-        let myTitle = TableSeatFormatting.displayName(seatID, selfSeatID: seatID)
+        let myTitle = tableSeats.displayName(seatID, selfSeatID: seatID)
         let allTotals = history.compactMap { $0.cumulativeScores[seatID] }
         let priorTotals = allTotals.count > 1 ? Array(allTotals.dropLast()) : []
         let myCurrent = scores[seatID] ?? state.players.first(where: { $0.seatID == seatID })?.score ?? allTotals.last ?? 0
@@ -1269,12 +1276,12 @@ enum MultiRoundPadBuilders {
             primaryTitle: myTitle,
             primaryHistory: priorTotals,
             primaryCurrent: myCurrent,
-            peekTitle: neighbor.map { TableSeatFormatting.displayName($0.seatID, selfSeatID: seatID) },
+            peekTitle: neighbor.map { tableSeats.displayName($0.seatID, selfSeatID: seatID) },
             peekCurrent: neighbor.map { scores[$0.seatID] ?? $0.score }
         )
     }
 
-    static func tilesWordPad(state: TilesSeatState, scores: [String: Int], seatID: String, isFinished: Bool) -> (columns: [PaperScoreColumn], rows: [PaperScoreRow]) {
+    static func tilesWordPad(state: TilesSeatState, scores: [String: Int], seatID: String, isFinished: Bool, tableSeats: TableSeatFormatting) -> (columns: [PaperScoreColumn], rows: [PaperScoreRow]) {
         let maxScore = state.seats.map { scores[$0] ?? 0 }.max() ?? 0
         let winnerSet: Set<String> = isFinished
             ? Set(state.seats.filter { (scores[$0] ?? 0) == maxScore })
@@ -1282,7 +1289,7 @@ enum MultiRoundPadBuilders {
         let cols = state.seats.map { s in
             PaperScoreColumn(
                 id: s,
-                title: TableSeatFormatting.displayName(s, selfSeatID: seatID),
+                title: tableSeats.displayName(s, selfSeatID: seatID),
                 isSelf: s == seatID,
                 isWinner: winnerSet.contains(s)
             )
@@ -1317,8 +1324,8 @@ enum MultiRoundPadBuilders {
         return (cols, rows)
     }
 
-    static func tilesPeek(state: TilesSeatState, scores: [String: Int], seatID: String) -> PeekingScorePreview {
-        let myTitle = TableSeatFormatting.displayName(seatID, selfSeatID: seatID)
+    static func tilesPeek(state: TilesSeatState, scores: [String: Int], seatID: String, tableSeats: TableSeatFormatting) -> PeekingScorePreview {
+        let myTitle = tableSeats.displayName(seatID, selfSeatID: seatID)
         let myEntries = state.scoreHistory.filter { $0.seat == seatID }.map(\.cumulativeScore)
         let priorTotals = myEntries.count > 1 ? Array(myEntries.dropLast()) : []
         let myCurrent = scores[seatID] ?? myEntries.last ?? 0
@@ -1327,14 +1334,14 @@ enum MultiRoundPadBuilders {
             primaryTitle: myTitle,
             primaryHistory: priorTotals,
             primaryCurrent: myCurrent,
-            peekTitle: neighbor.map { TableSeatFormatting.displayName($0, selfSeatID: seatID) },
+            peekTitle: neighbor.map { tableSeats.displayName($0, selfSeatID: seatID) },
             peekCurrent: neighbor.map { scores[$0] ?? 0 }
         )
     }
 
-    static func cribbagePegPad(state: CribbageSeatState, seatID: String) -> (columns: [PaperScoreColumn], rows: [PaperScoreRow]) {
+    static func cribbagePegPad(state: CribbageSeatState, seatID: String, tableSeats: TableSeatFormatting) -> (columns: [PaperScoreColumn], rows: [PaperScoreRow]) {
         let cols = state.tracks.map { track in
-            let names = track.members.map { TableSeatFormatting.displayName($0, selfSeatID: seatID) }
+            let names = track.members.map { tableSeats.displayName($0, selfSeatID: seatID) }
             return PaperScoreColumn(
                 id: track.teamID,
                 title: names.joined(separator: " / "),

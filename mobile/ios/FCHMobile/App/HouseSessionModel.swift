@@ -49,6 +49,7 @@ struct DoorwayContext: Equatable, Identifiable {
     let id = UUID()
     let invite: ParsedInviteLink
     var stage: Stage
+    var invitation: GameInvitation?
 }
 
 /// Live multiplayer session state driven purely over native HTTP + WebSocket (`LiveHouseClient` & `LiveHouseConnection`).
@@ -65,12 +66,35 @@ final class LiveHouseRoomState {
     var inviteURL: URL?
     var pending: [PendingAdmissionItem] = []
     var askFirst = false
+    var invitation: GameInvitation?
+    var invitationPlan: GameInvitation?
+    var history: [HouseMatch] = []
+    var mediaIssue: String?
+
+    var presentSeats: [PublicSeatWire] {
+        seats.filter { $0.id == yourSeatID || onlineSeatIDs.contains($0.id) }
+    }
+
+    func isPlaying(_ view: SeatViewSnapshot) -> Bool {
+        guard let seat = yourSeatID else { return false }
+        if let seats = view.state["seats"]?.arrayValue {
+            return seats.contains { $0.stringValue == seat }
+        }
+        return view.state["players"]?.arrayValue?.contains { $0["seat_id"]?.stringValue == seat } == true
+    }
+
+    func players(for game: GameKind) -> [PublicSeatWire] {
+        Array(presentSeats.filter { $0.role.canPlay }.prefix(game.maxPlayers))
+    }
 
     func refreshHostInfo(_ snapshot: HouseSnapshotResponse) {
         isAdmin = snapshot.isAdmin
         inviteURL = snapshot.inviteURL.flatMap(URL.init(string:))
         pending = snapshot.pendingAdmissions
         askFirst = snapshot.requireHostAdmission
+        invitation = snapshot.invitation
+        invitationPlan = snapshot.invitationPlan
+        history = snapshot.history
     }
     var connectionMode: String = "lan_local"
     var connectionState: LiveConnectionState = .connecting
@@ -403,18 +427,12 @@ final class HouseSessionModel {
         )
         room.inExternalCall = wantsExternal
         room.houseName = record.houseName
-        room.yourSeatID = "seat_host"
-        room.isAdmin = true
         room.isCloudHosted = true
         room.hostedHouseID = record.houseID
         room.bundleURL = record.bundleURLObject
         room.inviteURL = record.inviteURLObject
         room.connectionMode = "managed_cloud"
-        room.seats = [
-            PublicSeatWire(id: "seat_host", name: humanDisplayName, role: .host),
-        ]
-        room.onlineSeatIDs = ["seat_host"]
-
+        stopLiveRoomTasks()
         activeTable = .live(room)
         if navigationPath.last == .alwaysOnHouse {
             navigationPath.removeLast()
@@ -424,22 +442,24 @@ final class HouseSessionModel {
         }
 
         guard !skipNetworkProbing else {
+            room.yourSeatID = "seat_host"
+            room.isAdmin = true
+            room.seats = [PublicSeatWire(id: "seat_host", name: humanDisplayName, role: .host)]
+            room.onlineSeatIDs = ["seat_host"]
             room.connectionState = .connected
             return
         }
 
-        // Attempt live WebSocket sync with the provisioned ManagedHouseRoom
-        let stream = await liveConnection.connect(
-            origin: origin,
-            housePath: housePath,
-            token: record.adminToken
-        )
-        liveEventTask?.cancel()
-        liveEventTask = Task { @MainActor [weak self, weak room] in
-            for await event in stream {
-                guard !Task.isCancelled, let self, let room else { break }
-                self.handleLiveEvent(event, for: room)
-            }
+        do {
+            let snapshot = try await liveClient.fetchHouse(
+                origin: origin, housePath: housePath, token: record.adminToken
+            )
+            guard case .live(let current) = activeTable, current === room else { return }
+            guard snapshot.isAdmin, snapshot.yourSeatID != nil else { throw LiveHouseError.unauthorized }
+            await joinTable(room, snapshot: snapshot, token: record.adminToken)
+        } catch {
+            room.connectionState = .disconnected
+            room.lastError = "Couldn’t reach your house. Go back and open it again."
         }
     }
 
@@ -698,7 +718,12 @@ final class HouseSessionModel {
     }
 
     func beginJoinFlow(from invite: ParsedInviteLink, asNewGuest: Bool = false) {
-        if doorway?.invite == invite, case .waitingForHost = doorway?.stage { return }
+        if !asNewGuest, doorway?.invite == invite {
+            switch doorway?.stage {
+            case .submitting, .waitingForHost, .connecting: return
+            default: break
+            }
+        }
         cancelDoorway()
         inviteErrorMessage = nil
         openJoinTable()
@@ -716,6 +741,7 @@ final class HouseSessionModel {
                         }
                         try Task.checkCancellation()
                         if let seat = house.seats.first(where: { $0.id == house.yourSeatID }) {
+                            doorway?.invitation = house.invitation
                             doorway?.stage = .returning(houseName: house.houseName, seatName: seat.name, token: token)
                             return
                         }
@@ -740,6 +766,16 @@ final class HouseSessionModel {
                 try Task.checkCancellation()
                 guard info.usable else {
                     doorway?.stage = .ended("This invitation has expired or been replaced. Ask the host for a fresh link.")
+                    return
+                }
+                doorway?.invitation = info.invitation
+                if let saved = liveClient.savedKnock(for: invite) {
+                    doorway?.stage = .waitingForHost(houseName: info.houseName)
+                    guard let admitted = try await waitForHost(
+                        invite: invite, admissionID: saved.id, claimToken: saved.claim
+                    ) else { return }
+                    // A return from Messages or a fresh app launch needs a deliberate tap before capture.
+                    doorway?.stage = .returning(houseName: info.houseName, seatName: saved.name, token: admitted)
                     return
                 }
                 doorway?.stage = .readyToEnter(houseName: info.houseName, requiresHostAdmission: info.requireHostAdmission)
@@ -862,11 +898,16 @@ final class HouseSessionModel {
 
     func startLiveGame(_ kind: GameKind) {
         guard case .live(let live) = activeTable, live.isAdmin else { return }
+        let seats = live.players(for: kind).map(\.id)
+        guard seats.count >= kind.minPlayers else {
+            live.lastError = "\(kind.shortTitle) needs at least \(kind.minPlayers) players."
+            return
+        }
         Task { [weak self] in
             guard let self else { return }
             do {
                 let firstDeal = live.savedRules[kind.rawValue] == nil ? live.setup(for: kind).payload : nil
-                try await self.liveConnection.sendStartGame(game: kind, rules: firstDeal)
+                try await self.liveConnection.sendStartGame(game: kind, rules: firstDeal, seatIDs: seats)
             } catch {
                 live.lastError = error.localizedDescription
             }
@@ -875,8 +916,14 @@ final class HouseSessionModel {
 
     func updateLiveMediaState(audio: Bool? = nil, video: Bool? = nil, externalCall: Bool? = nil) {
         guard case .live(let live) = activeTable else { return }
-        if let audio { live.audioEnabled = audio }
-        if let video { live.videoEnabled = video }
+        if let audio {
+            live.audioEnabled = audio
+            personalPrefs.autoJoinAudio = audio
+        }
+        if let video {
+            live.videoEnabled = video
+            personalPrefs.autoJoinCamera = video
+        }
         if let externalCall { live.inExternalCall = externalCall }
         let a = live.audioEnabled
         let v = live.videoEnabled
@@ -884,8 +931,8 @@ final class HouseSessionModel {
         Task { [weak self] in
             guard let self else { return }
             await self.videoManager.updateMediaState(audioEnabled: a, videoEnabled: v, inExternalCall: e)
-            live.audioEnabled = self.videoManager.localAudioEnabled
-            live.videoEnabled = self.videoManager.localVideoEnabled
+            guard case .live(let current) = self.activeTable, current === live else { return }
+            self.refreshLocalMedia(live)
             try? await self.liveConnection.sendMediaState(
                 audioEnabled: self.videoManager.localAudioEnabled,
                 videoEnabled: self.videoManager.localVideoEnabled,
@@ -894,11 +941,25 @@ final class HouseSessionModel {
         }
     }
 
+    private func refreshLocalMedia(_ room: LiveHouseRoomState) {
+        let audioDenied = room.audioEnabled && !videoManager.localAudioEnabled
+        let cameraDenied = room.videoEnabled && !videoManager.localVideoEnabled
+        room.audioEnabled = videoManager.localAudioEnabled
+        room.videoEnabled = videoManager.localVideoEnabled
+        if !room.inExternalCall, audioDenied || cameraDenied {
+            let what = audioDenied ? (cameraDenied ? "Microphone and camera" : "Microphone") : "Camera"
+            room.mediaIssue = "\(what) access is off."
+        } else {
+            room.mediaIssue = nil
+        }
+    }
+
     func removeBookmark(_ bookmark: HouseBookmark) {
         if case .live(let live) = activeTable, live.bookmark.id == bookmark.id {
             leaveActiveTable()
         }
         try? liveClient.clearToken(for: bookmark.origin, housePath: bookmark.housePath)
+        liveClient.clearKnock(for: bookmark.origin, housePath: bookmark.housePath)
         bookmarkStore.remove(id: bookmark.id)
         savedHouses = bookmarkStore.load()
         houseLiveStatus.removeValue(forKey: bookmark.id)
@@ -934,6 +995,7 @@ final class HouseSessionModel {
             } catch LiveHouseError.networkError {
                 continue
             } catch LiveHouseError.httpError(statusCode: 404, _) {
+                liveClient.clearKnock(for: invite.origin, housePath: invite.housePath)
                 if !Task.isCancelled { doorway?.stage = .ended("This request has ended. Ask your host for a fresh invitation.") }
                 return nil
             }
@@ -968,56 +1030,7 @@ final class HouseSessionModel {
                 videoEnabled: !wantsExternal && !wantsAudioOnly && personalPrefs.autoJoinCamera
             )
             room.inExternalCall = wantsExternal
-            room.houseName = snapshot.houseName
-            room.yourSeatID = snapshot.yourSeatID
-            room.refreshHostInfo(snapshot)
-            room.connectionMode = snapshot.connectionMode
-            room.seats = snapshot.seats
-            room.onlineSeatIDs = snapshot.onlineSeatIDs
-            room.savedRules = snapshot.savedRules
-            room.defaultGame = snapshot.defaultGame
-            room.activeGame = snapshot.activeGame
-
-            if bookmark.name != snapshot.houseName {
-                renameBookmark(bookmark, to: snapshot.houseName)
-            }
-
-            activeTable = .live(room)
-            doorway = nil
-            if navigationPath.last != .table {
-                navigationPath.append(.table)
-            }
-
-            if let mySeat = snapshot.yourSeatID {
-                videoManager.configure(
-                    mySeatID: mySeat,
-                    iceServers: snapshot.iceServers,
-                    lowBandwidth: personalPrefs.preferLowBandwidth
-                )
-            }
-
-            let stream = await liveConnection.connect(
-                origin: bookmark.origin,
-                housePath: bookmark.housePath,
-                token: token
-            )
-            guard case .live(let active) = activeTable, active === room else { return }
-            observeSeat(room, token: token, events: stream)
-
-            await videoManager.join(
-                audioEnabled: room.audioEnabled,
-                videoEnabled: room.videoEnabled,
-                inExternalCall: room.inExternalCall
-            )
-            guard case .live(let current) = activeTable, current === room else { return }
-            room.audioEnabled = videoManager.localAudioEnabled
-            room.videoEnabled = videoManager.localVideoEnabled
-            videoManager.syncOnlinePeers(room.onlineSeatIDs)
-            try? await liveConnection.sendMediaState(
-                audioEnabled: room.audioEnabled,
-                videoEnabled: room.videoEnabled,
-                inExternalCall: room.inExternalCall
-            )
+            await joinTable(room, snapshot: snapshot, token: token)
         } catch LiveHouseError.unauthorized {
             guard !Task.isCancelled else { return }
             if fallbackInvite.privateSeatToken == nil {
@@ -1031,6 +1044,59 @@ final class HouseSessionModel {
         } catch {
             if !Task.isCancelled { doorway?.stage = .failed(connectionHint(bookmark.origin)) }
         }
+    }
+
+    private func joinTable(_ room: LiveHouseRoomState, snapshot: HouseSnapshotResponse, token: String) async {
+        let bookmark = room.bookmark
+        room.houseName = snapshot.houseName
+        room.yourSeatID = snapshot.yourSeatID
+        room.refreshHostInfo(snapshot)
+        room.connectionMode = snapshot.connectionMode
+        room.seats = snapshot.seats
+        room.onlineSeatIDs = snapshot.onlineSeatIDs
+        room.savedRules = snapshot.savedRules
+        room.defaultGame = snapshot.defaultGame
+        room.activeGame = snapshot.activeGame
+
+        if !room.isCloudHosted, bookmark.name != snapshot.houseName {
+            renameBookmark(bookmark, to: snapshot.houseName)
+        }
+
+        activeTable = .live(room)
+        doorway = nil
+        if navigationPath.last != .table {
+            navigationPath.append(.table)
+        }
+
+        if let mySeat = snapshot.yourSeatID {
+            videoManager.configure(
+                mySeatID: mySeat,
+                iceServers: snapshot.iceServers,
+                lowBandwidth: personalPrefs.preferLowBandwidth
+            )
+        }
+
+        let stream = await liveConnection.connect(
+            origin: bookmark.origin,
+            housePath: bookmark.housePath,
+            token: token
+        )
+        guard case .live(let active) = activeTable, active === room else { return }
+        observeSeat(room, token: token, events: stream)
+
+        await videoManager.join(
+            audioEnabled: room.audioEnabled,
+            videoEnabled: room.videoEnabled,
+            inExternalCall: room.inExternalCall
+        )
+        guard case .live(let current) = activeTable, current === room else { return }
+        refreshLocalMedia(room)
+        videoManager.syncOnlinePeers(room.onlineSeatIDs)
+        try? await liveConnection.sendMediaState(
+            audioEnabled: room.audioEnabled,
+            videoEnabled: room.videoEnabled,
+            inExternalCall: room.inExternalCall
+        )
     }
 
     private func observeSeat(_ room: LiveHouseRoomState, token: String, events: AsyncStream<LiveHouseEvent>) {
@@ -1099,7 +1165,12 @@ final class HouseSessionModel {
                 }
                 room.onlineSeatIDs = state.onlineSeatIDs
                 room.defaultGame = state.defaultGame
+                room.invitation = state.invitation
+                room.invitationPlan = state.invitationPlan
                 room.savedRules = state.savedRules
+                if state.activeGame?.finished == true && room.activeGame?.finished != true {
+                    Task { try? await refreshHostInfo(room) }
+                }
                 room.activeGame = state.activeGame
                 room.lastError = nil
                 if let mySeat = state.yourSeatID {
@@ -1113,6 +1184,9 @@ final class HouseSessionModel {
             case .gameView(let view):
                 if room.activeGame?.kind != view.kind, let rules = view.state["rules"] {
                     room.savedRules[view.kind.rawValue] = rules
+                }
+                if view.finished && room.activeGame?.finished != true {
+                    Task { try? await refreshHostInfo(room) }
                 }
                 room.activeGame = view
                 room.lastError = nil

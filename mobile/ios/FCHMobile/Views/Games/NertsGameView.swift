@@ -7,6 +7,7 @@ import FCHMobileCore
 /// personal Nerts pile, 4 `.cascadeTopStrip` vertical work columns, and 3-card overlapped
 /// horizontal Waste fan beside your symmetric 4:3 Self-Chair.
 struct NertsGameView: View {
+    @Environment(\.tableSeats) private var tableSeats
     let snapshot: SeatViewSnapshot
     let state: NertsSeatState
     let seatID: String
@@ -34,10 +35,6 @@ struct NertsGameView: View {
         state.players.filter { $0.seatID != seatID }
     }
 
-    private func deckColor(for name: String) -> Color {
-        HousePalette.deckBackColor(forName: name)
-    }
-
     private var showPeekingScore: Bool {
         !(snapshot.phase == "round_summary" || snapshot.phase == "game_over" || snapshot.finished)
     }
@@ -59,7 +56,7 @@ struct NertsGameView: View {
             .overlay(alignment: .topTrailing) {
                 if showPeekingScore {
                     PeekingScoreSheetEdge(
-                        preview: MultiRoundPadBuilders.nertsPeek(state: state, scores: snapshot.scores, seatID: seatID),
+                        preview: MultiRoundPadBuilders.nertsPeek(state: state, scores: snapshot.scores, seatID: seatID, tableSeats: tableSeats),
                         compact: profile.isCompact
                     ) {
                         showScoreSheet = true
@@ -68,7 +65,7 @@ struct NertsGameView: View {
                 }
             }
             .peekingPaperOverlay(isPresented: $showScoreSheet) {
-                let built = MultiRoundPadBuilders.nertsPad(state: state, seatID: seatID)
+                let built = MultiRoundPadBuilders.nertsPad(state: state, seatID: seatID, tableSeats: tableSeats)
                 PaperScorePadView(
                     title: "Nerts Score Pad",
                     subtitle: "Round \(state.round)",
@@ -126,13 +123,13 @@ struct NertsGameView: View {
             ParlorPlayerDock(
                 profile: profile,
                 handedness: prefs.handedness,
-                selfName: seatID,
+                selfName: tableSeats.displayName(seatID, selfSeatID: seatID),
                 selfVideoState: presence.selfVideoState(isActiveTurn: false),
                 selfSeatID: seatID,
                 selfStat: "\(board.score) pts",
                 isActiveTurn: false,
                 nertsCount: nil,
-                deckSwatch: deckColor(for: board.deckBack),
+                deckSwatch: board.deckBack,
                 utility: {
                     VStack(alignment: prefs.handedness == .left ? .leading : .trailing, spacing: 6) {
                         if board.stuckVoted {
@@ -182,14 +179,14 @@ struct NertsGameView: View {
         let chairs = HStack(spacing: profile.isCompact ? 14 : (state.players.count > 4 ? 20 : 36)) {
             ForEach(opponentBoards) { opp in
                 TableSeatPod(
-                    name: opp.seatID,
+                    name: tableSeats.displayName(opp.seatID, selfSeatID: seatID),
                     videoState: presence.videoState(for: opp.seatID, isActiveTurn: false),
                     seatID: opp.seatID,
                     isSelf: false,
                     stat: "\(opp.score) pts",
                     isActiveTurn: false,
                     nertsCount: opp.nertsCount,
-                    deckSwatch: deckColor(for: opp.deckBack),
+                    deckSwatch: opp.deckBack,
                     callout: opp.stuckVoted ? .subtle("Stuck") : nil,
                     calloutPlacement: .below,
                     compact: profile.isCompact
@@ -269,10 +266,7 @@ struct NertsGameView: View {
                     )
                     .overlay(alignment: .topTrailing) {
                         if justLanded {
-                            Circle()
-                                .fill(deckColor(for: top.deckBack))
-                                .frame(width: 9, height: 9)
-                                .overlay(Circle().strokeBorder(HousePalette.cardIvory, lineWidth: 1.2))
+                            CardBackView(nerts: top.deckBack, width: min(17, cardW * 0.36))
                                 .padding(3)
                                 .allowsHitTesting(false)
                         }
@@ -303,15 +297,14 @@ struct NertsGameView: View {
         let isSelected = selection == .nerts
         return VStack(spacing: 4) {
             if let top = board.nertsTop {
-                let backColor = deckColor(for: board.deckBack)
                 ZStack {
                     if board.nertsCount > 2 {
-                        NertsCardBackView(color: backColor, width: cardW)
+                        CardBackView(nerts: board.deckBack, width: cardW)
                             .offset(x: -3.5, y: 3.5)
                             .allowsHitTesting(false)
                     }
                     if board.nertsCount > 1 {
-                        NertsCardBackView(color: backColor, width: cardW)
+                        CardBackView(nerts: board.deckBack, width: cardW)
                             .offset(x: -1.8, y: 1.8)
                             .allowsHitTesting(false)
                     }
@@ -423,7 +416,6 @@ struct NertsGameView: View {
 
     /// Stock Flip Deck + authentic 3-Card Overlapped Horizontal Waste Fan!
     private func stockAndWasteFan(board: NertsPlayerBoardWire, cardW: CGFloat, profile: TableLayoutProfile) -> some View {
-        let backColor = deckColor(for: board.deckBack)
         let fanCards = Array(board.wasteFan.suffix(3))
         let fanStep: CGFloat = profile.isCompact ? 23 : 30
         let fanW = cardW + CGFloat(max(0, fanCards.count - 1)) * fanStep
@@ -437,7 +429,7 @@ struct NertsGameView: View {
             } label: {
                 VStack(spacing: 3) {
                     if board.stockCount > 0 {
-                        NertsCardBackView(color: backColor, width: cardW)
+                        CardBackView(nerts: board.deckBack, width: cardW)
                     } else {
                         RoundedRectangle(cornerRadius: 7, style: .continuous)
                             .strokeBorder(HousePalette.chromeHairline, style: StrokeStyle(lineWidth: 1.2, dash: [4, 3]))
@@ -563,11 +555,11 @@ struct NertsGameView: View {
     }
 
     private func summaryPhase(profile: TableLayoutProfile) -> some View {
-        let built = MultiRoundPadBuilders.nertsPad(state: state, seatID: seatID)
+        let built = MultiRoundPadBuilders.nertsPad(state: state, seatID: seatID, tableSeats: tableSeats)
         return ScrollView(showsIndicators: false) {
             VStack(spacing: 14) {
                 if let summary = state.lastRoundSummary {
-                    let caller = TableSeatFormatting.displayName(summary.callerSeat, selfSeatID: seatID)
+                    let caller = tableSeats.displayName(summary.callerSeat, selfSeatID: seatID)
                     Text(snapshot.finished ? "Nerts Match Complete" : "\(caller) Called Nerts!")
                         .font(.system(size: profile.isCompact ? 20 : 24, weight: .bold, design: .serif))
                         .foregroundStyle(HousePalette.textPrimary)
@@ -595,84 +587,11 @@ struct NertsGameView: View {
                     }
                     .buttonStyle(IvoryCommitButtonStyle(compact: false))
                 } else if snapshot.finished, let restart = menuExtras?.onStartNewGame {
-                    Button {
-                        HouseHaptics.medium()
-                        restart()
-                    } label: {
-                        Text("Play Again")
-                            .frame(maxWidth: profile.isCompact ? .infinity : 260)
-                    }
-                    .buttonStyle(IvoryCommitButtonStyle(compact: false))
+                    DealAgainButton(restart: restart)
                 }
             }
             .frame(maxWidth: 560)
             .padding(profile.isWide ? 22 : 14)
         }
-    }
-}
-
-/// Engraved card back matching `CardBackView` across all 8 distinct Nerts player deck colors.
-private struct NertsCardBackView: View {
-    let color: Color
-    var width: CGFloat = 58
-
-    private var height: CGFloat { width * 1.404 }
-    private var radius: CGFloat { max(4, width * 0.12) }
-
-    var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .fill(HousePalette.cardIvory)
-
-            RoundedRectangle(cornerRadius: max(2.5, radius - 2.2), style: .continuous)
-                .fill(
-                    LinearGradient(
-                        colors: [color, color.opacity(0.76)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
-                .padding(max(2.2, width * 0.055))
-
-            RoundedRectangle(cornerRadius: max(2, radius - 3.6), style: .continuous)
-                .strokeBorder(HousePalette.cardIvory.opacity(0.55), lineWidth: 0.85)
-                .padding(max(4, width * 0.10))
-
-            Canvas { ctx, size in
-                let inset = max(5, size.width * 0.13)
-                let rect = CGRect(
-                    x: inset,
-                    y: inset,
-                    width: max(4, size.width - inset * 2),
-                    height: max(4, size.height - inset * 2)
-                )
-                let step = max(6, size.width * 0.16)
-                var lattice = Path()
-                var x = rect.minX - rect.height
-                while x < rect.maxX + rect.height {
-                    lattice.move(to: CGPoint(x: x, y: rect.minY))
-                    lattice.addLine(to: CGPoint(x: x + rect.height, y: rect.maxY))
-                    lattice.move(to: CGPoint(x: x + rect.height, y: rect.minY))
-                    lattice.addLine(to: CGPoint(x: x, y: rect.maxY))
-                    x += step
-                }
-                ctx.clip(to: Path(roundedRect: rect, cornerRadius: max(2, radius - 4)))
-                ctx.stroke(lattice, with: .color(HousePalette.cardIvory.opacity(0.24)), lineWidth: 0.65)
-            }
-
-            ZStack {
-                Circle()
-                    .fill(color)
-                    .frame(width: width * 0.34, height: width * 0.34)
-                Circle()
-                    .strokeBorder(HousePalette.cardIvory.opacity(0.72), lineWidth: 0.9)
-                    .frame(width: width * 0.34, height: width * 0.34)
-                Image(systemName: "suit.spade.fill")
-                    .font(.system(size: width * 0.14, weight: .bold))
-                    .foregroundStyle(HousePalette.cardIvory.opacity(0.88))
-            }
-        }
-        .frame(width: width, height: height)
-        .shadow(color: Color.black.opacity(0.32), radius: 3, y: 2)
     }
 }

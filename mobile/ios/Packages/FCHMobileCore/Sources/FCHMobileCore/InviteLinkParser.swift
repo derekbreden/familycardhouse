@@ -219,10 +219,12 @@ public enum InviteLinkParser {
             .map(String.init)
         let query = queryDictionary(from: components)
 
-        if segments.isEmpty, let fragment = sanitizeFragment(components.fragment) {
+        let managed = segments.count == 3 && segments.prefix(2).elementsEqual(["v1", "managed"])
+        if segments.isEmpty || managed, let fragment = sanitizeFragment(components.fragment) {
+            let housePath = try validateHousePath(segments.joined(separator: "/"))
             let seat = ParsedInviteLink(
-                origin: origin, housePath: "", inviteCode: "", seatFragment: fragment,
-                destinationURL: try buildDestinationURL(origin: origin, housePath: "", inviteCode: "", seatFragment: fragment),
+                origin: origin, housePath: housePath, inviteCode: "", seatFragment: fragment,
+                destinationURL: try buildDestinationURL(origin: origin, housePath: housePath, inviteCode: "", seatFragment: fragment),
                 sourceKind: sourceKind
             )
             guard seat.privateSeatToken != nil else { throw InviteLinkError.missingInviteCode }
@@ -333,7 +335,7 @@ public enum InviteLinkParser {
         guard var components = URLComponents(string: origin.displayString) else {
             throw InviteLinkError.invalidURL
         }
-        components.path = inviteCode.isEmpty ? "/" : "\(housePath)/join/\(inviteCode)"
+        components.path = inviteCode.isEmpty ? "\(housePath)/" : "\(housePath)/join/\(inviteCode)"
         components.fragment = seatFragment
         guard let url = components.url, OriginPolicy.isSameOrigin(url, as: origin) else {
             throw InviteLinkError.invalidURL

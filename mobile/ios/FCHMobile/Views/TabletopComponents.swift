@@ -466,7 +466,7 @@ struct TableSeatPod: View {
     var accentRing: Color? = nil
     /// Optional Nerts countdown badge + deck swatch.
     var nertsCount: Int? = nil
-    var deckSwatch: Color? = nil
+    var deckSwatch: String? = nil
     var callout: SeatCallout? = nil
     var calloutPlacement: SeatCalloutPlacement = .below
     var compact: Bool = false
@@ -640,13 +640,7 @@ struct TableSeatPod: View {
                             .overlay(Circle().strokeBorder(Color.white.opacity(0.45), lineWidth: 0.7))
                     }
                     if let deckSwatch {
-                        RoundedRectangle(cornerRadius: 2, style: .continuous)
-                            .fill(deckSwatch)
-                            .frame(width: compact ? 7 : 8.5, height: compact ? 9.5 : 11.5)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 2, style: .continuous)
-                                    .strokeBorder(HousePalette.cardIvory.opacity(0.6), lineWidth: 0.7)
-                            )
+                        CardBackView(nerts: deckSwatch, width: compact ? 13 : 18)
                     }
                     Text(name)
                         .font(.system(size: compact ? 12 : 14, weight: .bold))
@@ -1020,7 +1014,7 @@ struct ParlorPlayerDock<FanContent: View, UtilityContent: View>: View {
     var selfCallout: SeatCallout? = nil
     var accentRing: Color? = nil
     var nertsCount: Int? = nil
-    var deckSwatch: Color? = nil
+    var deckSwatch: String? = nil
     /// Optional view tucked right beside your Self-Chair (e.g. Cribbage Crib when You deal!).
     var selfCompanion: AnyView? = nil
     @ViewBuilder var utility: () -> UtilityContent
@@ -1137,5 +1131,29 @@ struct SelfSeatAnchorRow: View {
             )
             Spacer(minLength: 0)
         }
+    }
+}
+
+struct DealAgainButton: View {
+    let restart: () -> Void
+
+    var body: some View {
+        Button {
+            HouseHaptics.medium()
+            restart()
+        } label: {
+            HStack(spacing: 16) {
+                ZStack {
+                    CardBackView(width: 32).rotationEffect(.degrees(-12)).offset(x: -4, y: 1)
+                    CardBackView(width: 32).rotationEffect(.degrees(5))
+                }
+                .accessibilityHidden(true)
+                Text("Play again").font(.headline.bold())
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 6)
+        }
+        .buttonStyle(InvitationButton())
+        .frame(maxWidth: 260)
     }
 }

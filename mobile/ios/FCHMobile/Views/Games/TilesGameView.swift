@@ -7,6 +7,7 @@ import FCHMobileCore
 /// `Shuffle` & `Recall`, clean smooth 0-pt blank tiles (burgundy ink on board), ZERO live
 /// validity checking, and shared table dictionary lookup.
 struct TilesGameView: View {
+    @Environment(\.tableSeats) private var tableSeats
     let snapshot: SeatViewSnapshot
     let state: TilesSeatState
     let seatID: String
@@ -102,7 +103,7 @@ struct TilesGameView: View {
             .overlay(alignment: .topTrailing) {
                 if showPeekingScore {
                     PeekingScoreSheetEdge(
-                        preview: MultiRoundPadBuilders.tilesPeek(state: state, scores: snapshot.scores, seatID: seatID),
+                        preview: MultiRoundPadBuilders.tilesPeek(state: state, scores: snapshot.scores, seatID: seatID, tableSeats: tableSeats),
                         compact: profile.isCompact
                     ) {
                         showScoreSheet = true
@@ -111,7 +112,7 @@ struct TilesGameView: View {
                 }
             }
             .peekingPaperOverlay(isPresented: $showScoreSheet) {
-                let built = MultiRoundPadBuilders.tilesWordPad(state: state, scores: snapshot.scores, seatID: seatID, isFinished: snapshot.finished)
+                let built = MultiRoundPadBuilders.tilesWordPad(state: state, scores: snapshot.scores, seatID: seatID, isFinished: snapshot.finished, tableSeats: tableSeats)
                 PaperScorePadView(
                     title: "Tiles Score Pad",
                     subtitle: "Word Tally",
@@ -243,7 +244,7 @@ struct TilesGameView: View {
                 // Right Column: Self-Chair + Action Stack
                 VStack(spacing: 14) {
                     TableSeatPod(
-                        name: seatID,
+                        name: tableSeats.displayName(seatID, selfSeatID: seatID),
                         videoState: presence.selfVideoState(isActiveTurn: isMyTurn),
                         seatID: seatID,
                         isSelf: true,
@@ -287,7 +288,7 @@ struct TilesGameView: View {
             VStack(spacing: profile.isCompact ? 6 : 10) {
                 HStack(alignment: .center, spacing: 10) {
                     TableSeatPod(
-                        name: seatID,
+                        name: tableSeats.displayName(seatID, selfSeatID: seatID),
                         videoState: presence.selfVideoState(isActiveTurn: isMyTurn),
                         seatID: seatID,
                         isSelf: true,
@@ -311,7 +312,7 @@ struct TilesGameView: View {
     private func opponentPod(_ opp: String, direction: BeaconLightDirection, compact: Bool) -> some View {
         let active = snapshot.activeSeats.count == 1 && snapshot.activeSeats.contains(opp)
         return TableSeatPod(
-            name: opp,
+            name: tableSeats.displayName(opp, selfSeatID: seatID),
             videoState: presence.videoState(for: opp, isActiveTurn: active),
             seatID: opp,
             isSelf: false,
@@ -674,7 +675,7 @@ struct TilesGameView: View {
 
     private func lastChallengeLookupBar(_ lookup: TilesChallengeLookupWire, profile: TableLayoutProfile) -> some View {
         let isValidPlay = lookup.outcome == "valid_play"
-        let who = TableSeatFormatting.displayName(lookup.playedBy, selfSeatID: seatID)
+        let who = tableSeats.displayName(lookup.playedBy, selfSeatID: seatID)
         let verdict = isValidPlay
             ? "+\(lookup.totalPoints) pts"
             : "Returned to rack · turn passed"
@@ -725,7 +726,7 @@ struct TilesGameView: View {
     private func pendingChallengeBar(_ pending: TilesPendingChallengeWire, profile: TableLayoutProfile) -> some View {
         let wordList = pending.words.map(\.word).joined(separator: ", ")
         let summary = VStack(alignment: .leading, spacing: 1) {
-            Text("\(pending.playedBy) played \(wordList) (+\(pending.totalPoints))")
+            Text("\(tableSeats.displayName(pending.playedBy, selfSeatID: seatID)) played \(wordList) (+\(pending.totalPoints))")
                 .font(.caption.weight(.bold))
                 .foregroundStyle(HousePalette.textPrimary)
             Text("Free challenges — accept or check the word")
@@ -880,7 +881,7 @@ struct TilesGameView: View {
     }
 
     private func tilesFinishedPadView(profile: TableLayoutProfile) -> some View {
-        let built = MultiRoundPadBuilders.tilesWordPad(state: state, scores: snapshot.scores, seatID: seatID, isFinished: true)
+        let built = MultiRoundPadBuilders.tilesWordPad(state: state, scores: snapshot.scores, seatID: seatID, isFinished: true, tableSeats: tableSeats)
         return ScrollView(showsIndicators: false) {
             VStack(spacing: 14) {
                 Text("Tiles Match Complete")
@@ -905,14 +906,10 @@ struct TilesGameView: View {
                     }
                     .buttonStyle(FeltRaisedButtonStyle())
 
-                    Button {
-                        HouseHaptics.medium()
-                        menuExtras?.onStartNewGame?()
-                    } label: {
-                        Text("Play Again")
-                            .frame(minWidth: 140)
+                    if let restart = menuExtras?.onStartNewGame {
+                        Button("Play again") { HouseHaptics.medium(); restart() }
+                            .buttonStyle(IvoryCommitButtonStyle(compact: false))
                     }
-                    .buttonStyle(IvoryCommitButtonStyle(compact: false))
                 }
             }
             .frame(maxWidth: 560)
@@ -964,7 +961,7 @@ struct TilesGameView: View {
                 } else if let pending = state.pendingChallenge {
                     let words = pending.words.map(\.word).joined(separator: ", ")
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("\(pending.playedBy) played \(words)")
+                        Text("\(tableSeats.displayName(pending.playedBy, selfSeatID: seatID)) played \(words)")
                             .font(.system(size: 18, weight: .bold, design: .serif))
                             .foregroundStyle(Room.ink)
                         Text("Challenge checks the played word directly against the table dictionary.")

@@ -245,29 +245,17 @@ struct PlayingCardView: View {
                 .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             }
 
-            // Quiet, uncluttered center artwork positioned clear of corner indices
-            centerArtwork
-                .padding(
-                    .leading,
-                    (displayMode == .fanSideIndex && size == .hand)
-                        ? (mirrorIndexRight ? width * 0.08 : width * 0.34)
-                        : width * 0.22
-                )
-                .padding(
-                    .trailing,
-                    (displayMode == .fanSideIndex && size == .hand)
-                        ? (mirrorIndexRight ? width * 0.34 : width * 0.08)
-                        : width * 0.22
-                )
-                .padding(.top, displayMode == .cascadeTopStrip ? height * 0.28 : (size == .table ? height * 0.22 : height * 0.24))
-                .padding(.bottom, size == .table ? height * 0.22 : height * 0.14)
-
-            // Mode-specific Jumbo Index
-            switch displayMode {
-            case .fanSideIndex:
-                fanSideIndexLayer
-            case .cascadeTopStrip:
+            PlayingCardPrint(face: face, prefs: prefs, equalJokers: equalJokers,
+                             mirror: mirrorIndexRight, cascade: displayMode == .cascadeTopStrip)
+            if displayMode == .cascadeTopStrip {
                 cascadeTopStripLayer
+            } else if pitchRole.isOffSuitPromoted, let trumpSuitForAccent {
+                Image(systemName: trumpSuitForAccent.sfSymbolName)
+                    .font(.system(size: width * 0.16, weight: .bold))
+                    .foregroundStyle(trumpAccentColor)
+                    .padding(2)
+                    .background(HousePalette.cardIvory, in: Circle())
+                    .offset(x: width * (mirrorIndexRight ? 0.32 : -0.32))
             }
 
             // Discard mark overlay for Pitch 2-tier exchange (large crisp crimson X on EXPOSED index side!)
@@ -331,109 +319,6 @@ struct PlayingCardView: View {
         return 0.85
     }
 
-    // MARK: - Mode A: Sacred Exposed Corner Jumbo-Index Strip
-
-    private var fanSideIndexLayer: some View {
-        // Exact Triad typography ratio: 28pt rank on 104pt card (~0.27x), 22pt on 82pt (~0.27x), 19pt on 74pt (~0.26x)
-        let rankSize = max(11, width * 0.27 * (size == .crest || size == .mini ? 0.92 : indexScale))
-        let pipSize = rankSize * 0.72
-        let stripWidth = width * 0.315
-        let edgePad = max(3.5, width * 0.055) + (isTrumpParchment ? max(2.5, width * 0.025) : 0)
-
-        return VStack(spacing: 0) {
-            HStack(alignment: .top, spacing: 0) {
-                if mirrorIndexRight { Spacer(minLength: 0) }
-                cornerStack(rankSize: rankSize, pipSize: pipSize, stripWidth: stripWidth)
-                    .padding(.top, max(3.5, width * 0.048))
-                    .padding(mirrorIndexRight ? .trailing : .leading, edgePad)
-                if !mirrorIndexRight { Spacer(minLength: 0) }
-            }
-            Spacer(minLength: 0)
-            // Quiet diagonal bottom corner mirror on table/preview cards (skipped on cramped mini/crest)
-            if size == .table || size == .preview {
-                HStack(alignment: .bottom, spacing: 0) {
-                    if !mirrorIndexRight { Spacer(minLength: 0) }
-                    cornerStack(rankSize: rankSize * 0.72, pipSize: pipSize * 0.72, stripWidth: stripWidth * 0.82, showMicroBadges: false)
-                        .rotationEffect(.degrees(180))
-                        .padding(.bottom, max(3, width * 0.042))
-                        .padding(mirrorIndexRight ? .leading : .trailing, max(3, width * 0.048))
-                    if mirrorIndexRight { Spacer(minLength: 0) }
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func cornerStack(
-        rankSize: CGFloat,
-        pipSize: CGFloat,
-        stripWidth: CGFloat,
-        showMicroBadges: Bool = true
-    ) -> some View {
-        VStack(spacing: max(1.0, rankSize * 0.05)) {
-            switch face {
-            case .highJoker:
-                let hatSide = min(stripWidth * 0.94, rankSize * 0.96)
-                JesterHatIcon(isHigh: true, size: hatSide)
-                Image(systemName: "star.fill")
-                    .font(.system(size: pipSize * 0.90, weight: .bold))
-            case .lowJoker:
-                let hatSide = min(stripWidth * 0.94, rankSize * 0.96)
-                JesterHatIcon(isHigh: false, size: hatSide)
-                Image(systemName: "star")
-                    .font(.system(size: pipSize * 0.90, weight: .bold))
-            case let .standard(suit, _):
-                let isTen = card.rankLabel == "10"
-                Text(card.rankLabel)
-                    .font(.system(size: rankSize, weight: .heavy, design: .rounded))
-                    .tracking(isTen ? -2.2 : -0.3)
-                    .scaleEffect(x: isTen ? 0.80 : 0.94, y: 1.0, anchor: .center)
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .frame(maxWidth: stripWidth)
-                Image(systemName: suit.sfSymbolName)
-                    .font(.system(size: pipSize, weight: .bold))
-            }
-
-            // Pitch Off-Jack / Off-Three effective trump micro-pip + 3pt badge INSIDE the exposed strip!
-            if showMicroBadges {
-                switch pitchRole {
-                case .offJack(let effTrump):
-                    Image(systemName: effTrump.sfSymbolName)
-                        .font(.system(size: max(8.5, pipSize * 0.56), weight: .black))
-                        .foregroundStyle(HousePalette.suitColor(for: effTrump, highContrast: prefs.highContrast))
-                        .padding(2)
-                        .background(
-                            Circle()
-                                .fill(HousePalette.cardIvory)
-                                .overlay(Circle().strokeBorder(HousePalette.suitColor(for: effTrump, highContrast: prefs.highContrast).opacity(0.65), lineWidth: 0.8))
-                        )
-                        .padding(.top, 1)
-
-                case .offThree(let effTrump):
-                    Image(systemName: effTrump.sfSymbolName)
-                        .font(.system(size: max(8.5, pipSize * 0.56), weight: .black))
-                        .foregroundStyle(HousePalette.suitColor(for: effTrump, highContrast: prefs.highContrast))
-                        .padding(2)
-                        .background(
-                            Circle()
-                                .fill(HousePalette.cardIvory)
-                                .overlay(Circle().strokeBorder(HousePalette.suitColor(for: effTrump, highContrast: prefs.highContrast).opacity(0.65), lineWidth: 0.8))
-                        )
-                        .padding(.top, 1)
-
-                case .onThree:
-                    EmptyView()
-
-                default:
-                    EmptyView()
-                }
-            }
-        }
-        .foregroundStyle(suitInk)
-        .frame(width: stripWidth)
-    }
-
     // MARK: - Mode B: Horizontal Top Strip for Vertical Cascades (Bridge Dummy & Nerts)
 
     private var cascadeTopStripLayer: some View {
@@ -476,86 +361,6 @@ struct PlayingCardView: View {
         }
     }
 
-    // MARK: - Uncluttered Center Card Body (Single Bold Emblem, Heritage Ace, Heraldic Courts)
-
-    @ViewBuilder
-    private var centerArtwork: some View {
-        switch face {
-        case .highJoker:
-            jokerMedallion(isHigh: true)
-        case .lowJoker:
-            jokerMedallion(isHigh: false)
-        case let .standard(suit, rank):
-            if rank == 14 {
-                heritageAce(suit: suit)
-            } else if rank >= 11 {
-                heraldicCourt(suit: suit, rank: rank)
-            } else {
-                // Clean, uncluttered Bicycle/Kem single bold center emblem — ZERO 10-pip confetti!
-                Image(systemName: suit.sfSymbolName)
-                    .font(.system(size: width * 0.42, weight: .semibold))
-                    .foregroundStyle(suitInk.opacity(displayMode == .cascadeTopStrip ? 0.85 : 0.88))
-            }
-        }
-    }
-
-    private func heritageAce(suit: PlayingSuit) -> some View {
-        let isCompactFace = (size == .table || size == .mini || size == .crest)
-        let ringSize = width * (isCompactFace ? 0.38 : 0.46)
-        let pipSize = width * (isCompactFace ? 0.29 : 0.38)
-        return ZStack {
-            Circle()
-                .strokeBorder(suitInk.opacity(0.18), lineWidth: 0.9)
-                .frame(width: ringSize, height: ringSize)
-            Image(systemName: suit.sfSymbolName)
-                .font(.system(size: pipSize, weight: .bold))
-                .foregroundStyle(suitInk)
-        }
-    }
-
-    private func heraldicCourt(suit: PlayingSuit, rank: Int) -> some View {
-        let isCompactFace = (size == .table || size == .mini || size == .crest)
-        let courtGlyph: String = {
-            switch rank {
-            case 13: return "crown.fill"
-            case 12: return "sparkles"
-            default: return "shield.lefthalf.filled"
-            }
-        }()
-        return VStack(spacing: max(1.5, width * 0.028)) {
-            Image(systemName: courtGlyph)
-                .font(.system(size: width * (isCompactFace ? 0.18 : 0.23), weight: .bold))
-                .foregroundStyle(suitInk.opacity(0.84))
-            Image(systemName: suit.sfSymbolName)
-                .font(.system(size: width * (isCompactFace ? 0.21 : 0.27), weight: .semibold))
-                .foregroundStyle(suitInk.opacity(0.76))
-        }
-    }
-
-    private func jokerMedallion(isHigh: Bool) -> some View {
-        // In overlapped hand fans, keep a clean un-truncated Jester Hat emblem (no text sliced mid-letter!)
-        if size == .hand && displayMode == .fanSideIndex {
-            return AnyView(
-                JesterHatIcon(isHigh: isHigh, size: width * 0.40)
-                    .foregroundStyle(suitInk.opacity(0.86))
-            )
-        }
-        return AnyView(
-            ZStack {
-                Circle()
-                    .fill(suitInk.opacity(isHigh ? 0.09 : 0.04))
-                    .overlay(
-                        Circle().strokeBorder(
-                            suitInk.opacity(isHigh ? 0.34 : 0.28),
-                            style: StrokeStyle(lineWidth: 1.05, dash: isHigh ? [] : [3, 2])
-                        )
-                    )
-                    .frame(width: width * 0.56, height: width * 0.56)
-                JesterHatIcon(isHigh: isHigh, size: width * 0.36)
-                    .foregroundStyle(suitInk)
-            }
-        )
-    }
 }
 
 struct PlayCardButton: View {
@@ -725,71 +530,89 @@ private struct TactileCardButtonStyle: ButtonStyle {
     }
 }
 
-typealias PlayingCardBackView = CardBackView
+/// The exporter writes one page per illustration, then its separately placed corner.
+struct PlayingCardPrint: View {
+    static let deck = Bundle.main.url(forResource: "PitchDeck", withExtension: "pdf")
+        .flatMap { CGPDFDocument($0 as CFURL) }
+    let face: PitchCard
+    let prefs: PersonalPrefs
+    let equalJokers: Bool
+    let mirror: Bool
+    var cascade = false
 
-struct CardBackView: View {
-    let style: DeckBackStyle
-    var width: CGFloat = 58
-
-    private var height: CGFloat { width * 1.404 }
-    private var radius: CGFloat { max(4, width * 0.12) }
+    var page: Int {
+        if let suit = face.suit, let rank = face.rank,
+           let i = WireSuit.allCases.firstIndex(of: WireSuit(playingSuit: suit)) {
+            let offset = prefs.highContrast && i < 2 ? 54 : 0
+            return 1 + i * WireRank.allCases.count + rank - 2 + offset
+        }
+        return equalJokers || face == .highJoker ? 53 : 54
+    }
 
     var body: some View {
-        let base = HousePalette.deckBackColor(for: style)
-        ZStack {
-            RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .fill(HousePalette.cardIvory)
+        if let art = Self.deck?.page(at: page), let corner = Self.deck?.page(at: page + 80) {
+            let indexScale: CGFloat = prefs.indexSize == .extraLarge ? 1.10 : prefs.indexSize == .standard ? 0.94 : 1.0
+            Canvas { context, size in
+                context.withCGContext { cg in
+                    let media = art.getBoxRect(.mediaBox)
+                    cg.translateBy(x: 0, y: size.height)
+                    cg.scaleBy(x: size.width / media.width, y: -size.height / media.height)
+                    let unit = media.width / 180
+                    cg.saveGState()
+                    if cascade {
+                        cg.translateBy(x: 0, y: media.height * 0.02)
+                        cg.scaleBy(x: 0.87, y: 0.74)
+                    } else if mirror {
+                        cg.translateBy(x: -28 * unit, y: 0)
+                    }
+                    cg.drawPDFPage(art)
+                    cg.restoreGState()
+                    guard !cascade else { return }
 
-            RoundedRectangle(cornerRadius: max(2.5, radius - 2.2), style: .continuous)
-                .fill(
-                    LinearGradient(
-                        colors: [base, base.opacity(0.76)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
-                .padding(max(2.2, width * 0.055))
-
-            RoundedRectangle(cornerRadius: max(2, radius - 3.6), style: .continuous)
-                .strokeBorder(HousePalette.cardIvory.opacity(0.55), lineWidth: 0.85)
-                .padding(max(4, width * 0.10))
-
-            Canvas { ctx, size in
-                let inset = max(5, size.width * 0.13)
-                let rect = CGRect(
-                    x: inset,
-                    y: inset,
-                    width: max(4, size.width - inset * 2),
-                    height: max(4, size.height - inset * 2)
-                )
-                let step = max(6, size.width * 0.16)
-                var lattice = Path()
-                var x = rect.minX - rect.height
-                while x < rect.maxX + rect.height {
-                    lattice.move(to: CGPoint(x: x, y: rect.minY))
-                    lattice.addLine(to: CGPoint(x: x + rect.height, y: rect.maxY))
-                    lattice.move(to: CGPoint(x: x + rect.height, y: rect.minY))
-                    lattice.addLine(to: CGPoint(x: x, y: rect.maxY))
-                    x += step
+                    let anchor = mirror ? media.width - 29 * unit : 29 * unit
+                    cg.saveGState()
+                    cg.translateBy(x: anchor, y: media.height)
+                    cg.scaleBy(x: indexScale, y: indexScale)
+                    cg.translateBy(x: -29 * unit, y: -media.height)
+                    cg.drawPDFPage(corner)
+                    cg.restoreGState()
+                    cg.translateBy(x: mirror ? 30 * unit : media.width, y: 0)
+                    cg.scaleBy(x: -0.51, y: -0.51)
+                    cg.translateBy(x: 0, y: -media.height)
+                    cg.drawPDFPage(corner)
                 }
-                ctx.clip(to: Path(roundedRect: rect, cornerRadius: max(2, radius - 4)))
-                ctx.stroke(lattice, with: .color(HousePalette.cardIvory.opacity(0.24)), lineWidth: 0.65)
             }
+        } else {
+            Text(face.accessibleName).font(.caption.bold()).foregroundStyle(.black)
+        }
+    }
+}
 
-            ZStack {
-                Circle()
-                    .fill(base)
-                    .frame(width: width * 0.34, height: width * 0.34)
-                Circle()
-                    .strokeBorder(HousePalette.cardIvory.opacity(0.72), lineWidth: 0.9)
-                    .frame(width: width * 0.34, height: width * 0.34)
-                Image(systemName: "suit.spade.fill")
-                    .font(.system(size: width * 0.14, weight: .bold))
-                    .foregroundStyle(HousePalette.cardIvory.opacity(0.88))
+struct CardBackView: View {
+    static let nertsDecks = ["crimson", "navy", "forest", "amber", "plum", "teal", "copper", "slate"]
+    var nerts: String?
+    var width: CGFloat = 58
+
+    var page: Int {
+        if let nerts, let i = Self.nertsDecks.firstIndex(of: nerts) { return 163 + i }
+        return width < 46 ? 162 : 161
+    }
+
+    var body: some View {
+        let paper = RoundedRectangle(cornerRadius: width * 0.08, style: .continuous)
+        Canvas { context, size in
+            guard let art = PlayingCardPrint.deck?.page(at: page) else { return }
+            context.withCGContext { cg in
+                let media = art.getBoxRect(.mediaBox)
+                cg.translateBy(x: 0, y: size.height)
+                cg.scaleBy(x: size.width / media.width, y: -size.height / media.height)
+                cg.drawPDFPage(art)
             }
         }
-        .frame(width: width, height: height)
-        .compositingGroup()
-        .shadow(color: .black.opacity(0.38), radius: 3, y: 2)
+        .frame(width: width, height: width * 1.4)
+        .background(HousePalette.cardIvory, in: paper)
+        .clipShape(paper)
+        .shadow(color: .black.opacity(0.32), radius: min(3, width / 12), y: 2)
+        .accessibilityHidden(true)
     }
 }

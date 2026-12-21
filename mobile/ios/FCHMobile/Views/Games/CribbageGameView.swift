@@ -8,6 +8,7 @@ import FCHMobileCore
 /// Crib physically beside the Dealer's chair, owner-offset pegging cards (ZERO gold glows!),
 /// and strict Ace-Low ascending (`A=1 .. K=13`) Bicycle/Kem Jumbo hand fan.
 struct CribbageGameView: View {
+    @Environment(\.tableSeats) private var tableSeats
     let snapshot: SeatViewSnapshot
     let state: CribbageSeatState
     let seatID: String
@@ -98,7 +99,7 @@ struct CribbageGameView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .peekingPaperOverlay(isPresented: $showPegLogSheet) {
-                let built = MultiRoundPadBuilders.cribbagePegPad(state: state, seatID: seatID)
+                let built = MultiRoundPadBuilders.cribbagePegPad(state: state, seatID: seatID, tableSeats: tableSeats)
                 PaperScorePadView(
                     title: "Cribbage Peg Tally",
                     subtitle: "Hand \(state.handNumber)",
@@ -141,7 +142,7 @@ struct CribbageGameView: View {
                     let isActive = snapshot.activeSeats.count == 1 && snapshot.activeSeats.contains(opp)
                     HStack(alignment: .center, spacing: profile.isCompact ? 10 : 16) {
                         TableSeatPod(
-                            name: opp,
+                            name: tableSeats.displayName(opp, selfSeatID: seatID),
                             videoState: presence.videoState(for: opp, isActiveTurn: isActive),
                             seatID: opp,
                             isSelf: false,
@@ -178,7 +179,7 @@ struct CribbageGameView: View {
             ParlorPlayerDock(
                 profile: profile,
                 handedness: prefs.handedness,
-                selfName: seatID,
+                selfName: tableSeats.displayName(seatID, selfSeatID: seatID),
                 selfVideoState: presence.selfVideoState(isActiveTurn: isMyTurn),
                 selfSeatID: seatID,
                 isDealer: state.dealer == seatID,
@@ -276,7 +277,7 @@ struct CribbageGameView: View {
                         onAction(["action": "discard_to_crib", "card_ids": .array(ids.map { .from($0) })])
                         selectedDiscardIDs.removeAll()
                     } label: {
-                        let cribOwner = state.dealer == seatID ? "Your Crib" : "\(state.dealer ?? "Dealer")'s Crib"
+                        let cribOwner = tableSeats.possessive(state.dealer ?? "Dealer", selfSeatID: seatID, noun: "Crib")
                         Text("Send \(selectedDiscardIDs.count)/\(needed) to \(cribOwner)")
                     }
                     .buttonStyle(IvoryCommitButtonStyle(compact: profile.isCompact))
@@ -300,9 +301,9 @@ struct CribbageGameView: View {
         let cardW: CGFloat = profile.isCompact ? 56 : 72
         return VStack(spacing: 4) {
             ZStack {
-                CardBackView(style: .burgundy, width: cardW)
+                CardBackView(width: cardW)
                     .offset(x: -3, y: 3)
-                CardBackView(style: .burgundy, width: cardW)
+                CardBackView(width: cardW)
                 if let starter = state.starter {
                     PlayingCardView(
                         card: starter.toPitchCard(),
@@ -318,7 +319,7 @@ struct CribbageGameView: View {
                 .foregroundStyle(HousePalette.textPrimary.opacity(0.92))
 
             if let heels = state.hisHeelsEvent {
-                let dealerName = TableSeatFormatting.displayName(heels.dealer, selfSeatID: seatID)
+                let dealerName = tableSeats.displayName(heels.dealer, selfSeatID: seatID)
                 Text("His Heels +\(heels.points) · \(dealerName)")
                     .font(.system(size: profile.isCompact ? 9.5 : 10.5, weight: .bold))
                     .foregroundStyle(HousePalette.selectedChipInk)
@@ -335,7 +336,7 @@ struct CribbageGameView: View {
         VStack(spacing: 3.5) {
             ZStack {
                 ForEach(0..<min(4, max(1, state.cribCount)), id: \.self) { i in
-                    CardBackView(style: .midnight, width: compact ? 34 : 44)
+                    CardBackView(width: compact ? 34 : 44)
                         .rotationEffect(.degrees(Double(i - 1) * 4))
                         .offset(x: CGFloat(i) * 2.5, y: CGFloat(-i) * 1.2)
                 }
@@ -396,7 +397,7 @@ struct CribbageGameView: View {
                     } else if let residue, !residue.plays.isEmpty {
                         let count = residue.plays.count
                         let streamW = cardW + CGFloat(max(0, count - 1)) * overlapStep
-                        let who = TableSeatFormatting.displayName(residue.winnerSeat, selfSeatID: seatID)
+                        let who = tableSeats.displayName(residue.winnerSeat, selfSeatID: seatID)
                         let detail = residue.reasons.isEmpty
                             ? "Count \(residue.count)"
                             : residue.reasons.joined(separator: " · ")
@@ -505,7 +506,7 @@ struct CribbageGameView: View {
                                 size: .table,
                                 explicitWidth: profile.isCompact ? 42 : 52
                             )
-                            Text(TableSeatFormatting.displayName(cut.seat, selfSeatID: seatID))
+                            Text(tableSeats.displayName(cut.seat, selfSeatID: seatID))
                                 .font(.caption2.weight(.semibold))
                                 .foregroundStyle(HousePalette.textSecondary)
                         }
@@ -523,7 +524,7 @@ struct CribbageGameView: View {
                         HouseHaptics.medium()
                         onAction(["action": .string(actionName), "index": .from(idx)])
                     } label: {
-                        CardBackView(style: .burgundy, width: profile.isCompact ? 46 : 58)
+                        CardBackView(width: profile.isCompact ? 46 : 58)
                     }
                     .buttonStyle(.plain)
                     .disabled(!enabled)
@@ -539,7 +540,7 @@ struct CribbageGameView: View {
         let cardW: CGFloat = profile.isCompact ? 56 : 74
         return VStack(spacing: profile.isCompact ? 10 : 14) {
             if let show = state.currentShow {
-                let title = TableSeatFormatting.possessive(show.owner, selfSeatID: seatID, noun: show.isCrib ? "Crib" : "Hand")
+                let title = tableSeats.possessive(show.owner, selfSeatID: seatID, noun: show.isCrib ? "Crib" : "Hand")
                 Text(title)
                     .font(.system(size: profile.isCompact ? 16 : 19, weight: .bold, design: .serif))
                     .foregroundStyle(HousePalette.textPrimary)
@@ -616,7 +617,7 @@ struct CribbageGameView: View {
             if !state.scoredShows.isEmpty {
                 HStack(spacing: 10) {
                     ForEach(Array(state.scoredShows.enumerated()), id: \.offset) { _, scored in
-                        let lbl = TableSeatFormatting.possessive(scored.owner, selfSeatID: seatID, noun: scored.isCrib ? "Crib" : "Hand")
+                        let lbl = tableSeats.possessive(scored.owner, selfSeatID: seatID, noun: scored.isCrib ? "Crib" : "Hand")
                         Text("\(lbl): \(scored.awardedPoints)")
                             .font(.caption.weight(.semibold).monospacedDigit())
                             .foregroundStyle(ScorePadPalette.inkPrimary)
@@ -648,7 +649,7 @@ struct CribbageGameView: View {
                 HStack(spacing: 28) {
                     ForEach(opponents, id: \.self) { opp in
                         TableSeatPod(
-                            name: opp,
+                            name: tableSeats.displayName(opp, selfSeatID: seatID),
                             videoState: presence.videoState(for: opp, isActiveTurn: false),
                             seatID: opp,
                             isSelf: false,
@@ -671,7 +672,7 @@ struct CribbageGameView: View {
                                 return state.winnerTeam ?? "Game Over"
                             }
                             return members
-                                .map { TableSeatFormatting.displayName($0, selfSeatID: seatID) }
+                                .map { tableSeats.displayName($0, selfSeatID: seatID) }
                                 .joined(separator: " & ")
                         }()
                         let losingTracks = state.tracks.filter { $0.teamID != state.winnerTeam }
@@ -711,7 +712,7 @@ struct CribbageGameView: View {
                     // Bare-felt Cribbage hand show — cards rest directly on the green baize (no paper box or rules!)
                     VStack(alignment: .leading, spacing: profile.isCompact ? 12 : (profile.isLandscape ? 10 : 15)) {
                         ForEach(Array(state.scoredShows.enumerated()), id: \.offset) { _, scored in
-                            let ownerLabel = TableSeatFormatting.possessive(
+                            let ownerLabel = tableSeats.possessive(
                                 scored.owner,
                                 selfSeatID: seatID,
                                 noun: scored.isCrib ? "Crib" : "Hand"
@@ -772,14 +773,7 @@ struct CribbageGameView: View {
                         .buttonStyle(IvoryCommitButtonStyle(compact: false))
                     } else if snapshot.finished || state.winnerTeam != nil {
                         if let restart = menuExtras?.onStartNewGame {
-                            Button {
-                                HouseHaptics.medium()
-                                restart()
-                            } label: {
-                                Text("Play Again")
-                                    .frame(maxWidth: profile.isCompact ? .infinity : 260)
-                            }
-                            .buttonStyle(IvoryCommitButtonStyle(compact: false))
+                            DealAgainButton(restart: restart)
                         }
                     }
                 }
@@ -792,7 +786,7 @@ struct CribbageGameView: View {
             if profile.isWide {
                 HStack {
                     TableSeatPod(
-                        name: TableSeatFormatting.displayName(seatID, selfSeatID: seatID),
+                        name: tableSeats.displayName(seatID, selfSeatID: seatID),
                         videoState: presence.selfVideoState(isActiveTurn: false),
                         seatID: seatID,
                         isSelf: true,

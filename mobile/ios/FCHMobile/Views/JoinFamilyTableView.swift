@@ -15,15 +15,40 @@ struct JoinFamilyTableView: View {
     var body: some View {
         GeometryReader { geo in
             ScrollView {
-                VStack(alignment: .leading, spacing: 0) {
-                    HStack(spacing: 10) {
-                        HouseAceMarkView().frame(width: 32, height: 32)
-                            .background(HousePalette.brandFelt, in: RoundedRectangle(cornerRadius: 8))
-                        Text("Family Card House").font(.body.weight(.semibold)).foregroundStyle(Room.accent)
+                if let context = session.doorway {
+                    VStack(spacing: 0) {
+                        ValleyHeader()
+                            .frame(height: max(geo.size.width * 316 / 1440, min(198, geo.size.width * 0.315, geo.size.height * 0.25)))
+                            .overlay(alignment: .topLeading) {
+                                Button { session.cancelDoorway() } label: {
+                                    Image(systemName: "chevron.left")
+                                        .font(.headline)
+                                        .frame(width: 34, height: 34)
+                                        .background(HousePalette.brandFelt, in: Circle())
+                                        .frame(width: 48, height: 48)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Back")
+                                .padding(6)
+                            }
+                        VStack(spacing: 0) {
+                            doorway(context)
+                        }
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 364)
+                        .padding(.horizontal, 28)
+                        .padding(.top, 8)
+                        .padding(.bottom, 26)
                     }
-                    if let context = session.doorway {
-                        doorway(context)
-                    } else {
+                    .frame(maxWidth: .infinity)
+                    .foregroundStyle(HousePalette.brandCreamText)
+                } else {
+                    VStack(alignment: .leading, spacing: 0) {
+                        HStack(spacing: 10) {
+                            HouseAceMarkView().frame(width: 32, height: 32)
+                                .background(HousePalette.brandFelt, in: RoundedRectangle(cornerRadius: 8))
+                            Text("Family Card House").font(.body.weight(.semibold)).foregroundStyle(Room.accent)
+                        }
                         invitation
                         if !session.savedHouses.isEmpty {
                             Text("Saved tables")
@@ -35,29 +60,33 @@ struct JoinFamilyTableView: View {
                             }
                         }
                     }
+                    .padding(geo.size.width >= 600 ? 34 : 22)
+                    .frame(maxWidth: 430, alignment: .leading)
+                    .background {
+                        RoundedRectangle(cornerRadius: 22)
+                            .fill(Room.sheet)
+                            .shadow(color: .black.opacity(0.12), radius: 16, y: 6)
+                    }
+                    .padding(.horizontal, 16).padding(.bottom, 44)
+                    .frame(maxWidth: .infinity, minHeight: geo.size.height)
                 }
-                .padding(geo.size.width >= 600 ? 34 : 22)
-                .frame(maxWidth: 430, alignment: .leading)
-                .background {
-                    RoundedRectangle(cornerRadius: 22)
-                        .fill(Room.sheet)
-                        .shadow(color: .black.opacity(0.12), radius: 16, y: 6)
-                }
-                .padding(.horizontal, 16).padding(.bottom, 44)
-                .frame(maxWidth: .infinity, minHeight: geo.size.height)
             }
             .scrollBounceBehavior(.basedOnSize)
+            .scrollDismissesKeyboard(.interactively)
         }
         .safeAreaInset(edge: .top, spacing: 0) {
-            Button {
-                if session.doorway == nil { dismiss() } else { session.cancelDoorway() }
-            } label: {
-                Label("Back", systemImage: "chevron.backward").frame(minHeight: 48)
+            if session.doorway == nil {
+                Button { dismiss() } label: {
+                    Label("Back", systemImage: "chevron.backward").frame(minHeight: 48)
+                }
+                .foregroundStyle(HousePalette.brandCreamText).buttonStyle(.plain)
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20)
             }
-            .foregroundStyle(HousePalette.brandCreamText).buttonStyle(.plain)
-            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20)
         }
-        .background(FeltBackgroundView(style: .house))
+        .background {
+            if session.doorway == nil { FeltBackgroundView(style: .house) }
+            else { HousePalette.brandFelt.ignoresSafeArea() }
+        }
         .foregroundStyle(Room.ink)
         .onAppear { name = session.personalPrefs.displayName }
         .onChange(of: session.personalPrefs.displayName) { _, next in name = next }
@@ -152,71 +181,116 @@ struct JoinFamilyTableView: View {
         }
     }
 
+    private func game(_ context: DoorwayContext, house: String) -> some View {
+        VStack(spacing: 8) {
+            if let plan = context.invitation {
+                let rules = HouseRules(plan.game, seats: plan.expectedPlayers, saved: plan.rules)
+                Text(house)
+                    .font(.headline)
+                    .foregroundStyle(HousePalette.brandSageText)
+                Text(plan.title ?? plan.game.title)
+                    .font(.system(.largeTitle, design: .serif, weight: .semibold))
+                    .accessibilityAddTraits(.isHeader)
+                GameMiniature(rules: rules, cardWidth: 54)
+                    .accessibilityHidden(true)
+                    .padding(.vertical, 12)
+                let details = rules.invitationSummary(players: plan.expectedPlayers, inProgress: plan.inProgress == true)
+                if !details.isEmpty {
+                    Text(details).font(.subheadline.bold())
+                }
+            } else {
+                Text(house)
+                    .font(.system(.largeTitle, design: .serif, weight: .semibold))
+                    .accessibilityAddTraits(.isHeader)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.bottom, 22)
+    }
+
+    private func submit() {
+        if case .readyToEnter = session.doorway?.stage, PersonalPrefs.sanitizeDisplayName(name).isEmpty {
+            focused = .name
+            return
+        }
+        focused = nil
+        session.confirmDoorwayJoin(guestName: name)
+    }
+
     @ViewBuilder private func entry(_ title: String) -> some View {
         if session.personalPrefs.videoLayout == .externalCall {
-            Text("On another call").foregroundStyle(Room.muted).padding(.vertical, 18)
+            Text("On another call").foregroundStyle(HousePalette.brandSageText)
         } else {
-            RoomSwitch(title: "Join with microphone", isOn: $session.personalPrefs.autoJoinAudio)
-            if session.personalPrefs.videoLayout != .audioOnly {
-                RoomLine()
-                RoomSwitch(title: "Join with camera", isOn: $session.personalPrefs.autoJoinCamera)
+            HStack(spacing: 10) {
+                InvitationSwitch(title: "Mic", enabled: $session.personalPrefs.autoJoinAudio)
+                if session.personalPrefs.videoLayout != .audioOnly {
+                    InvitationSwitch(title: "Camera", enabled: $session.personalPrefs.autoJoinCamera)
+                }
             }
-            RoomLine()
         }
-        Button(title) {
-            focused = nil
-            if case .readyToEnter = session.doorway?.stage, PersonalPrefs.sanitizeDisplayName(name).isEmpty {
-                focused = .name
-                return
-            }
-            session.confirmDoorwayJoin(guestName: name)
-        }
-        .buttonStyle(RoomButton(expanded: true)).padding(.top, 22)
+        Button(title, action: submit)
+            .buttonStyle(InvitationButton()).padding(.top, 18)
     }
 
     @ViewBuilder private func doorway(_ context: DoorwayContext) -> some View {
         switch context.stage {
         case .loadingInfo:
-            ProgressView("Opening your invitation…").padding(.top, 24)
+            ProgressView("Opening your invitation…").tint(.white).padding(.top, 24)
         case let .readyToEnter(house, knock):
-            heading(house)
-            Text("Your name at the table").font(.body.weight(.medium)).padding(.bottom, 8)
+            game(context, house: house)
+            Text("Your name at the table").font(.body.weight(.semibold))
+                .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 7)
             TextField("Your name", text: $name)
                 .autocorrectionDisabled().textFieldStyle(.plain).focused($focused, equals: .name)
+                .multilineTextAlignment(.leading)
+                .foregroundStyle(HousePalette.brandInk).tint(HousePalette.brandInk)
                 .padding(.horizontal, 12).frame(minHeight: 50)
-                .background(fieldBorder(.name)).padding(.bottom, 12)
+                .background(HousePalette.brandCreamCard, in: RoundedRectangle(cornerRadius: 8))
+                .overlay(RoundedRectangle(cornerRadius: 8)
+                    .strokeBorder(focused == .name ? HousePalette.brandPlayGold : .clear, lineWidth: 3))
+                .environment(\.colorScheme, .light)
+                .padding(.bottom, 12)
+                .submitLabel(.go).onSubmit(submit)
                 #if os(iOS)
                 .textContentType(.givenName)
                 #endif
             entry(knock ? "Knock to join" : "Sit down")
-            guestNote
         case let .returning(house, seat, _):
-            heading(house)
+            game(context, house: house)
             entry("Return as \(seat)")
             if context.invite.privateSeatToken == nil && !context.invite.inviteCode.isEmpty {
-                Button("Join as someone else") {
+                Button {
                     name = ""
                     session.beginJoinFlow(from: context.invite, asNewGuest: true)
+                } label: {
+                    Text("Join as someone else").underline()
+                        .frame(maxWidth: .infinity, minHeight: 48)
                 }
-                .buttonStyle(.plain).foregroundStyle(Room.accent)
-                .frame(maxWidth: .infinity, minHeight: 48)
+                .buttonStyle(.plain).padding(.top, 6)
             }
         case .submitting, .connecting:
-            ProgressView("Pulling up your chair…").padding(.top, 24)
+            ProgressView("Pulling up your chair…").tint(.white).padding(.top, 24)
         case let .waitingForHost(house):
-            heading(house)
-            ProgressView("Waiting for the host to let you in…")
+            Text(house).font(.headline).foregroundStyle(HousePalette.brandSageText)
+            if let plan = context.invitation {
+                Text(plan.title ?? plan.game.title)
+                    .font(.system(.largeTitle, design: .serif, weight: .semibold))
+            }
+            CardBackView(width: 92).rotationEffect(.degrees(7)).padding(.vertical, 40)
+            Text("Waiting for the host to let you in.")
+                .font(.system(.title2, design: .serif, weight: .semibold))
         case .failed(let message):
             heading("Can’t reach the table")
-            Text(message).foregroundStyle(Room.muted).padding(.bottom, 22)
+            Text(message).foregroundStyle(HousePalette.brandSageText).padding(.bottom, 22)
             Button("Try again") { session.beginJoinFlow(from: context.invite) }
-                .buttonStyle(RoomButton(expanded: true))
-            RoomRow(title: "Use another invitation", symbol: "link") { session.cancelDoorway() }
+                .buttonStyle(InvitationButton())
+            Button("Use another invitation") { session.cancelDoorway() }
+                .buttonStyle(.plain).frame(minHeight: 48)
         case .ended(let message):
             heading("Couldn’t join the table")
-            Text(message).foregroundStyle(Room.muted).padding(.bottom, 22)
+            Text(message).foregroundStyle(HousePalette.brandSageText).padding(.bottom, 22)
             Button("Use another invitation") { session.cancelDoorway() }
-                .buttonStyle(RoomButton(expanded: true))
+                .buttonStyle(InvitationButton())
         }
     }
 
@@ -238,5 +312,67 @@ struct JoinFamilyTableView: View {
             }
             .accessibilityLabel("Manage \(house.name)")
         }
+    }
+}
+
+struct ValleyHeader: View {
+    private static let valley = Bundle.main.url(forResource: "Valley", withExtension: "pdf")
+        .flatMap { CGPDFDocument($0 as CFURL) }
+
+    var body: some View {
+        Canvas { context, size in
+            guard let page = Self.valley?.page(at: 1) else { return }
+            context.withCGContext { cg in
+                let rect = page.getBoxRect(.mediaBox)
+                let scale = max(size.width / rect.width, size.height / rect.height)
+                cg.translateBy(x: (size.width - scale * rect.width) / 2, y: size.height)
+                cg.scaleBy(x: scale, y: -scale)
+                cg.drawPDFPage(page)
+            }
+        }
+        .clipped()
+        .accessibilityHidden(true)
+    }
+}
+
+struct InvitationButton: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        let card = RoundedRectangle(cornerRadius: 9)
+        configuration.label
+            .font(.headline.bold())
+            .multilineTextAlignment(.center)
+            .foregroundStyle(HousePalette.brandInk)
+            .padding(.horizontal, 12).padding(.vertical, 9)
+            .frame(maxWidth: .infinity, minHeight: 50)
+            .background(card.fill(HousePalette.brandPlayGold))
+            .background(card.fill(HousePalette.brandPlayGoldEdge).offset(y: configuration.isPressed ? 0 : 3))
+            .offset(y: configuration.isPressed ? 3 : 0)
+            .opacity(enabled ? 1 : 0.5)
+    }
+}
+
+struct InvitationSwitch: View {
+    let title: String
+    @Binding var enabled: Bool
+
+    var body: some View {
+        Button { enabled.toggle() } label: {
+            HStack(spacing: 4) {
+                Text(title)
+                Text(enabled ? "on" : "off").bold()
+                    .foregroundStyle(enabled ? HousePalette.brandSageText : HousePalette.brandPlayGold)
+            }
+            .padding(.horizontal, 6)
+            .frame(maxWidth: .infinity, minHeight: 46)
+            .contentShape(Rectangle())
+            .overlay(RoundedRectangle(cornerRadius: 8)
+                .strokeBorder(HousePalette.brandCreamText.opacity(enabled ? 0.44 : 0.95)))
+        }
+        .font(.body.weight(.medium))
+        .accessibilityLabel(title)
+        .accessibilityValue(enabled ? "On" : "Off")
+        .buttonStyle(.plain)
     }
 }

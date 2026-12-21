@@ -115,30 +115,18 @@ private struct GameChoice: View {
     @ScaledMetric(relativeTo: .headline) private var titleSize: CGFloat = 19
     @ScaledMetric(relativeTo: .subheadline) private var captionSize: CGFloat = 14
 
-    private var caption: String {
-        let players = "\(rules.seats) players"
-        switch rules.kind {
-        case .pitch: return "\(players) · \(rules.pitchMode) to \(rules.target)"
-        case .rollingGreen: return "\(players) · \(rules.count("deck_count")) decks"
-        case .nerts: return "\(players) · \(rules.count("nerts_pile_size"))-card pile"
-        case .cribbage: return "\(players) · \(rules.target) holes"
-        case .bridge: return "\(players) · \(rules.bridgeScore)"
-        case .tiles: return rules.extraTiles == "Standard bag" ? players : "\(players) · \(rules.extraTiles)"
-        }
-    }
-
     var body: some View {
         let compact = rowHeight < 150
         let textScale: CGFloat = compact ? 0.9 : (cardWidth > 50 ? 1.15 : 1)
         VStack(spacing: compact ? 3 : 5) {
-            GameMiniature(kind: rules.kind, cardWidth: cardWidth)
+            GameMiniature(rules: rules, cardWidth: cardWidth)
                 .padding(.bottom, rowHeight < 160 ? 0 : 5)
                 .accessibilityHidden(true)
             Text(rules.kind.title)
                 .font(.system(size: titleSize * textScale, weight: .bold))
                 .tracking(-0.45)
                 .foregroundStyle(HousePalette.brandInk)
-            Text(caption)
+            Text(rules.shortDescription(players: rules.seats))
                 .font(.system(size: captionSize * textScale, weight: .medium))
                 .tracking(-0.3)
                 .foregroundStyle(HousePalette.brandCardSubtle)
@@ -165,7 +153,7 @@ struct GameRow: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 14) {
-                GameMiniature(kind: rules.kind, cardWidth: 21)
+                GameMiniature(rules: rules, cardWidth: 21)
                     .frame(width: 60, height: 60)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
@@ -190,26 +178,58 @@ struct GameRow: View {
     }
 }
 
-private struct GameMiniature: View {
-    let kind: GameKind
+extension HouseRules {
+    func shortDescription(players: Int?) -> String {
+        let details: String = switch kind {
+        case .pitch: "\(pitchMode) to \(target)"
+        case .rollingGreen: "\(count("deck_count")) decks"
+        case .nerts: "\(count("nerts_pile_size"))-card pile"
+        case .cribbage: "\(target) holes"
+        case .bridge: bridgeScore
+        case .tiles: extraTiles == "Standard bag" ? "" : extraTiles
+        }
+        return [players.map { "\($0) players" }, details].compactMap { $0 }
+            .filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    func invitationSummary(players: Int?, inProgress: Bool) -> String {
+        let count = players.map { "\($0) \(inProgress ? "playing" : "expected")" }
+        return [count, shortDescription(players: nil), inProgress ? "In progress" : nil]
+            .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    var pitchFan: [WireCardFace] {
+        let ace = WireCardFace.standard(suit: .hearts, rank: .ace)
+        switch pitchPoints {
+        case 13: return [.standard(suit: .hearts, rank: .three), .standard(suit: .diamonds, rank: .three), ace]
+        case 10: return [.standard(suit: .hearts, rank: .three), .standard(suit: .diamonds, rank: .jack), ace]
+        default: return [.standard(suit: .hearts, rank: .two), .standard(suit: .hearts, rank: .jack), ace]
+        }
+    }
+}
+
+struct GameMiniature: View {
+    let rules: HouseRules
     let cardWidth: CGFloat
 
     var body: some View {
-        let ace = WireCardFace.standard(suit: .hearts, rank: .ace)
-        let three = WireCardFace.standard(suit: .hearts, rank: .three)
         let jack = WireCardFace.standard(suit: .diamonds, rank: .jack)
         ZStack {
-            switch kind {
+            switch rules.kind {
             case .pitch:
-                fan([three, jack, ace], spread: 18)
+                fan(rules.pitchFan, spread: 16)
             case .rollingGreen:
                 ForEach(0..<11, id: \.self) { i in
-                    CardBackView(style: i % 3 == 0 ? .midnight : .burgundy, width: cardWidth * 0.5)
+                    CardBackView(width: cardWidth * 0.5)
                         .offset(y: -cardWidth * 0.44)
                         .rotationEffect(.degrees(Double(i) * 360 / 11))
                 }
             case .nerts:
-                fan([ace, .standard(suit: .hearts, rank: .two), three], spread: 12)
+                ForEach(0..<min(3, max(2, rules.seats)), id: \.self) { i in
+                    let middle = rules.seats <= 2 ? 0.5 : 1.0
+                    CardBackView(nerts: CardBackView.nertsDecks[i], width: cardWidth)
+                        .rotationEffect(.degrees((Double(i) - middle) * 15), anchor: UnitPoint(x: 0.5, y: 2.1))
+                }
             case .cribbage:
                 pegboard
                     .frame(width: cardWidth * 2.72, height: cardWidth * 1.52)

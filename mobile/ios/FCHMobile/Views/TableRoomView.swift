@@ -27,8 +27,14 @@ struct TableRoomView: View {
     @State private var showHouse = false
     @State private var showLobbyRules = false
     @State private var selectedGame: GameKind?
+    @State private var answeringKnock = false
 
     private var currentGameKind: GameKind? { session.tableSnapshot?.kind }
+
+    private var tableSeats: TableSeatFormatting {
+        if case .live(let room) = session.activeTable { return TableSeatFormatting(room.seats) }
+        return TableSeatFormatting()
+    }
 
     var body: some View {
         GeometryReader { geo in
@@ -43,10 +49,11 @@ struct TableRoomView: View {
                 }
                 .background(FeltBackgroundView())
             case .live(let room):
-                if let view = room.activeGame {
+                if let view = room.activeGame, room.isPlaying(view) {
                     VStack(spacing: 0) {
                         quietCornerBar(profile: profile, isSolo: false, liveRoom: room)
                         if let error = room.lastError { errorBanner(error) }
+                        roomNotice(room)
                         if let bridge = view.bridgeState(), let proposal = bridge.pendingUndo {
                             BridgeTakeback(session: session, proposal: proposal, legal: bridge.legal)
                         }
@@ -69,9 +76,11 @@ struct TableRoomView: View {
                 Button("Home") { dismiss() }.buttonStyle(RoomButton())
             }
         }
+        .environment(\.tableSeats, tableSeats)
         .environment(session.videoManager)
         .environment(menuExtras)
         .onAppear { syncNewGameHandler() }
+        .onChange(of: liveAdmin) { _, _ in syncNewGameHandler() }
         .onChange(of: currentGameKind) { _, _ in
             menuExtras.items = []
             syncNewGameHandler()
@@ -90,12 +99,17 @@ struct TableRoomView: View {
                 showTableMenu = false
             }
         }
-        .sheet(isPresented: $showScores) { TableScoresSheet(session: session) }
+        .sheet(isPresented: $showScores) { TableScoresSheet(session: session).environment(\.tableSeats, tableSeats) }
         .sheet(isPresented: $showHouse) {
             if case .live(let room) = session.activeTable, room.isAdmin {
                 HouseSheet(session: session, room: room)
             }
         }
+    }
+
+    private var liveAdmin: Bool {
+        if case .live(let room) = session.activeTable { return room.isAdmin }
+        return false
     }
 
     private func syncNewGameHandler() {
@@ -141,7 +155,14 @@ struct TableRoomView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Table Menu")
 
-            if let liveRoom, profile.isWide {
+            if let liveRoom, liveRoom.isAdmin, !liveRoom.pending.isEmpty {
+                Button { showHouse = true } label: {
+                    Label("\(liveRoom.pending.count)", systemImage: "door.left.hand.open")
+                        .foregroundStyle(HousePalette.brandCreamText).frame(minHeight: 44)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(liveRoom.pending.count) waiting to join")
+            } else if let liveRoom, profile.isWide {
                 // Quiet borderless house name on the felt (never looks like a second button)
                 HStack(spacing: 6) {
                     Circle()
@@ -257,138 +278,201 @@ struct TableRoomView: View {
         .accessibilityValue(active ? "On" : "Off")
     }
 
+    @ViewBuilder private func roomNotice(_ room: LiveHouseRoomState) -> some View {
+        if !room.isConnected {
+            Text("Reconnecting to \(room.houseName)…")
+                .font(.subheadline.bold()).foregroundStyle(HousePalette.brandCreamText)
+                .padding(.vertical, 6)
+        } else if let issue = room.mediaIssue {
+            HStack(spacing: 9) {
+                Text(issue)
+                #if os(iOS)
+                if let settings = URL(string: UIApplication.openSettingsURLString) {
+                    Link("Open Settings", destination: settings).underline()
+                }
+                #endif
+                Button { room.mediaIssue = nil } label: {
+                    Image(systemName: "xmark").frame(minWidth: 44, minHeight: 44)
+                }
+                .accessibilityLabel("Dismiss")
+            }
+            .buttonStyle(.plain)
+            .font(.subheadline.weight(.medium))
+            .foregroundStyle(HousePalette.brandCreamText)
+            .padding(.horizontal, 12)
+        }
+    }
+
     private func liveLobbyView(_ room: LiveHouseRoomState, profile: TableLayoutProfile) -> some View {
-        let kind = selectedGame ?? room.defaultGame
-        let rules = room.setup(for: kind)
-        let otherSeats = room.seats.filter { $0.id != room.yourSeatID }
-        let columns = min(max(1, otherSeats.count), profile.isCompact ? (otherSeats.count == 4 ? 2 : 3) : 4)
-        return ScrollView {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack {
-                    Button { showTableMenu = true } label: {
-                        Label("Menu", systemImage: "line.3.horizontal").frame(minHeight: 44)
-                    }
-                    Spacer()
-                    if room.isAdmin {
-                        Button { showHouse = true } label: {
-                            Text(room.pending.isEmpty ? "The House" : "At the door (\(room.pending.count))")
+        let kind = room.activeGame?.kind ?? selectedGame ?? room.invitation?.game ?? room.defaultGame
+        let rules = room.activeGame.map(HouseRules.init(active:)) ?? room.setup(for: kind)
+        return GeometryReader { geo in
+            ScrollView {
+                VStack(spacing: 0) {
+                    ValleyHeader()
+                        .frame(height: max(geo.size.width * 316 / 1440, min(190, geo.size.width * 0.3, geo.size.height * 0.22)))
+                    Text(room.houseName).font(.system(.largeTitle, design: .serif, weight: .semibold))
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 16)
+                    HStack(spacing: 12) {
+                        Button { showTableMenu = true } label: {
+                            Label("Menu", systemImage: "line.3.horizontal")
                                 .frame(minHeight: 44)
                         }
-                    }
-                }
-                .frame(minHeight: 56)
-                .font(.body.weight(.semibold))
-                .foregroundStyle(Room.accent)
-                .buttonStyle(.plain)
-                Text(room.houseName).font(.system(.largeTitle, design: .serif, weight: .semibold))
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.vertical, 16)
-                if room.isAdmin && room.isCloudHosted {
-                    HStack(spacing: 10) {
-                        if let link = room.inviteURL ?? session.cloudSubscriptions.activeHostedHouse?.inviteURLObject {
-                            ShareLink(
-                                item: link,
-                                subject: Text(room.houseName),
-                                message: Text("Pull up a chair at \(room.houseName):")
-                            ) {
-                                Label("Text invite link", systemImage: "message.fill")
+                        Spacer(minLength: 0)
+                        if room.isAdmin {
+                            Button { showHouse = true } label: {
+                                Label("Invite", systemImage: "qrcode").frame(minHeight: 44)
                             }
-                            .buttonStyle(RoomButton(expanded: true))
-                        }
-                        Button {
-                            HouseHaptics.light()
-                            showHouse = true
-                        } label: {
-                            Label("QR & House", systemImage: "qrcode")
-                                .font(.body.weight(.semibold))
-                                .foregroundStyle(Room.accent)
-                                .padding(.horizontal, 14)
-                                .frame(minHeight: 46)
-                                .background(Room.accent.opacity(0.09), in: RoundedRectangle(cornerRadius: 12))
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    .padding(.bottom, 14)
-                }
-                RoomLine()
-                RoomPicker(title: "Game", choices: GameKind.allCases, selection: Binding(
-                    get: { kind }, set: { selectedGame = $0 }
-                ), label: \.title)
-                RoomLine()
-                RoomRow(title: "House Rules", detail: rules.summary) { showLobbyRules = true }
-                if room.isAdmin {
-                    let ready = rules.seats >= kind.minPlayers
-                    let verb = kind == .tiles || kind == .rollingGreen ? "Start" : "Deal"
-                    Button("\(verb) \(kind.shortTitle)") { session.startLiveGame(kind) }
-                        .buttonStyle(RoomButton(expanded: true)).disabled(!ready)
-                    if !ready {
-                        Text("\(kind.shortTitle) needs at least \(kind.minPlayers) players.")
-                            .font(.subheadline).foregroundStyle(Room.muted)
-                            .padding(.top, 10)
-                    }
-                } else {
-                    Text("Waiting for the host to deal.")
-                        .font(.body).foregroundStyle(Room.muted)
-                }
-                if let error = room.lastError {
-                    Text(error).foregroundStyle(Room.warning).padding(.top, 8)
-                }
-                VStack(spacing: 22) {
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: columns),
-                              spacing: 14) {
-                        ForEach(otherSeats) { seat in
-                            lobbySeatPod(seat, room: room, compact: profile.isCompact)
                         }
                     }
-                    if let me = room.seats.first(where: { $0.id == room.yourSeatID }) {
-                        lobbySeatPod(me, room: room, compact: profile.isCompact, isYou: true)
+                    .font(.body.weight(.semibold))
+                    .buttonStyle(.plain)
+                    .padding(.horizontal, 22)
+                    .frame(maxWidth: 790)
+                    roomNotice(room)
+                    if let error = room.lastError { errorBanner(error) }
+                    gathering(room, width: min(790, geo.size.width))
+                    VStack(spacing: 16) {
+                        if room.isAdmin, let knock = room.pending.first {
+                            HStack {
+                                Button {
+                                    answeringKnock = true
+                                    Task {
+                                        defer { answeringKnock = false }
+                                        do { try await session.updateSeat(.answerKnock(id: knock.id, admit: true), in: room) }
+                                        catch { room.lastError = "Couldn’t let \(knock.guestName) in. Try again." }
+                                    }
+                                } label: {
+                                    Text("Let \(knock.guestName) in")
+                                }
+                                .buttonStyle(InvitationButton())
+                                .disabled(answeringKnock || !room.isConnected)
+                                Button { showHouse = true } label: {
+                                    Image(systemName: "ellipsis").frame(width: 44, height: 44)
+                                }
+                                .accessibilityLabel("At the door")
+                            }
+                        }
+                        if !room.inExternalCall {
+                            HStack(spacing: 10) {
+                                InvitationSwitch(title: "Mic", enabled: Binding(get: { room.audioEnabled },
+                                    set: { session.updateLiveMediaState(audio: $0) }))
+                                if session.personalPrefs.videoLayout != .audioOnly {
+                                    InvitationSwitch(title: "Camera", enabled: Binding(get: { room.videoEnabled },
+                                        set: { session.updateLiveMediaState(video: $0) }))
+                                }
+                            }
+                        }
+                        Divider().overlay(HousePalette.brandSageText.opacity(0.45))
+                        lobbyGame(room, rules: rules)
                     }
+                    .buttonStyle(.plain)
+                    .padding(.horizontal, 20)
+                    .frame(maxWidth: 456)
+                    .padding(.bottom, 32)
                 }
-                .padding(20)
                 .frame(maxWidth: .infinity)
-                .background(HousePalette.baizeMid, in: RoundedRectangle(cornerRadius: 35))
-                .padding(.vertical, 22)
             }
-            .padding(.horizontal, 22)
-            .frame(maxWidth: 620).frame(maxWidth: .infinity)
+            .scrollBounceBehavior(.basedOnSize)
+            .scrollIndicators(.hidden)
         }
-        .foregroundStyle(Room.ink)
-        .background(Room.ground.ignoresSafeArea())
+        .foregroundStyle(HousePalette.brandCreamText)
+        .background(HousePalette.brandFelt.ignoresSafeArea())
+        .onChange(of: room.invitationPlan) { _, _ in selectedGame = nil }
         .sheet(isPresented: $showLobbyRules) {
-            HouseRulesSheetView(rules, use: room.isAdmin ? .host : .guest) {
+            HouseRulesSheetView(rules, use: room.isAdmin && room.activeGame == nil ? .host : .guest) {
                 try await session.saveLiveSetup($0, in: room)
             }
         }
     }
 
-    private func lobbySeatPod(_ seat: PublicSeatWire, room: LiveHouseRoomState, compact: Bool, isYou: Bool = false) -> some View {
-        let online = room.onlineSeatIDs.contains(seat.id)
+    private func gathering(_ room: LiveHouseRoomState, width: CGFloat) -> some View {
+        let seats = room.presentSeats
+        let limit = width < 600 ? (seats.count == 4 ? 2 : 3) : (seats.count > 5 ? 4 : 5)
+        let columns = max(1, min(limit, seats.count))
+        let size = min(164, floor((width - 40 - CGFloat(columns - 1) * 8) / CGFloat(columns)))
         let presence = TablePresenceContext(
-            isSolo: false,
-            onlineSeatIDs: Set(room.onlineSeatIDs),
-            videoEnabled: room.videoEnabled,
-            audioEnabled: room.audioEnabled,
-            inExternalCall: room.inExternalCall,
-            houseName: room.houseName,
-            peerMediaStates: session.videoManager.peerMediaStates
+            isSolo: false, onlineSeatIDs: Set(room.onlineSeatIDs), videoEnabled: room.videoEnabled,
+            audioEnabled: room.audioEnabled, inExternalCall: room.inExternalCall,
+            houseName: room.houseName, peerMediaStates: session.videoManager.peerMediaStates
         )
-        let statLabel: String = {
-            if isYou {
-                return seat.role == .host ? "You · Host" : "You"
+        return VStack(spacing: 8) {
+            ForEach(Array(stride(from: 0, to: seats.count, by: columns)), id: \.self) { row in
+                HStack(spacing: 8) {
+                    ForEach(seats.dropFirst(row).prefix(columns)) { seat in
+                        let mine = seat.id == room.yourSeatID
+                        PitchCamera(name: seat.name, seat: seat.id, isSelf: mine,
+                                    video: mine ? presence.selfVideoState() : presence.videoState(for: seat.id),
+                                    turn: nil, width: size, height: size * 0.69, caption: 25)
+                    }
+                }
             }
-            if seat.role == .host {
-                return online ? "Host · Here" : "Host · Away"
+        }
+        .padding(.vertical, 14)
+    }
+
+    private func lobbyGame(_ room: LiveHouseRoomState, rules: HouseRules) -> some View {
+        let kind = rules.kind
+        let title = room.invitation?.game == kind ? room.invitation?.title ?? kind.title : kind.title
+        let caption = rules.shortDescription(players: nil)
+        let partners = switch rules.seats {
+        case 4: "Fixed partners"
+        case 5: "Call a partner"
+        case 6: rules.isThreePairs ? "Three teams of 2" : "Two teams of 3"
+        default: ""
+        }
+        let detail = room.activeGame == nil
+            ? [caption, kind == .pitch ? partners : ""].filter { !$0.isEmpty }.joined(separator: " · ")
+            : rules.invitationSummary(players: rules.seats, inProgress: room.activeGame?.finished == false)
+        let ready = rules.seats >= kind.minPlayers
+        return VStack(spacing: 12) {
+            HStack(spacing: 18) {
+                GameMiniature(rules: rules, cardWidth: 34)
+                    .frame(width: 92).accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(title).font(.system(.title2, design: .serif, weight: .semibold))
+                    if !detail.isEmpty {
+                        Text(detail).font(.subheadline.weight(.semibold)).foregroundStyle(HousePalette.brandSageText)
+                    }
+                }
             }
-            return online ? "Here" : "Away"
-        }()
-        return TableSeatPod(
-            name: seat.name,
-            videoState: presence.videoState(for: seat.id),
-            seatID: seat.id,
-            isSelf: isYou,
-            stat: statLabel,
-            compact: compact
-        )
+            .fixedSize(horizontal: false, vertical: true)
+            if let current = room.activeGame {
+                Text(current.finished ? "Game over" : "You can join the next game.")
+                    .font(.body.weight(.medium))
+                    .multilineTextAlignment(.center)
+            }
+            HStack(spacing: 24) {
+                if room.isAdmin && room.activeGame == nil {
+                    Menu {
+                        ForEach(GameKind.allCases) { option in
+                            Button(option.title) { selectedGame = option }
+                        }
+                    } label: { Text("Change game").underline().frame(minHeight: 44) }
+                }
+                Button { showLobbyRules = true } label: {
+                    Text("House Rules").underline().frame(minHeight: 44)
+                }
+                if !room.history.isEmpty {
+                    Button { showScores = true } label: {
+                        Text("Scores").underline().frame(minHeight: 44)
+                    }
+                }
+            }
+            if room.isAdmin && room.activeGame == nil {
+                if ready {
+                    let verb = kind == .tiles || kind == .rollingGreen ? "Start" : "Deal"
+                    Button("\(verb) for \(rules.seats)") { session.startLiveGame(kind) }
+                        .buttonStyle(InvitationButton())
+                        .disabled(!room.isConnected)
+                } else {
+                    Text("\(kind.shortTitle) needs at least \(kind.minPlayers) players.")
+                        .font(.subheadline).foregroundStyle(HousePalette.brandSageText)
+                }
+            }
+        }
     }
 
     // MARK: - Unified 6-Game Dispatch Canvas

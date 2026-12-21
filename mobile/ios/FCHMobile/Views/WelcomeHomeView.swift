@@ -6,7 +6,7 @@ import FCHMobileCore
 /// - Path A: Warm-gold `Play` button (`All 6 games · Free offline`)
 /// - Bridge: `One host opens it · Everyone else plays free`
 /// - Paths B & C figure-ground contrast at 100% opacity:
-///   - Left: borderless `At your house` directly on felt (NOT a button, zero background/price/CTA)
+///   - Left: borderless `At your house` directly on felt (NOT a button, no background or CTA)
 ///   - Right: elevated warm-cream `Always-on house` card button (`$20 / month` StoreKit 2)
 /// - Path D: quiet bottom `Already invited? Join a table` link
 /// - Returning live card appears ONLY when a saved family table or active Always-on house exists.
@@ -308,7 +308,7 @@ struct WelcomeHomeView: View {
 
         return HStack(alignment: .top, spacing: isTablet ? 16 : 10) {
             // LEFT (Path B): NOT A BUTTON — pure figure-ground contrast directly on felt.
-            // Zero card background, zero border, zero price, zero CTA button, 100% opacity.
+            // Zero card background, zero border, zero CTA button, 100% opacity.
             VStack(spacing: 0) {
                 HostOptionArtworkView(kind: .laptop, onDarkFelt: true)
                     .frame(height: artworkHeight)
@@ -320,7 +320,7 @@ struct WelcomeHomeView: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
 
-                Text("Mac or Windows")
+                Text("$20 once")
                     .font(.system(size: accentSize, weight: .bold))
                     .foregroundStyle(HousePalette.brandWarmGold)
                     .padding(.top, 5)
@@ -328,8 +328,8 @@ struct WelcomeHomeView: View {
                     .minimumScaleFactor(0.85)
 
                 VStack(spacing: 2) {
-                    Text("Laptop is the server")
-                    Text("Keep it awake")
+                    Text("Mac or Windows")
+                    Text("Keep your laptop awake")
                 }
                 .font(.system(size: detailSize, weight: .medium))
                 .foregroundStyle(HousePalette.brandSageText)
@@ -341,7 +341,7 @@ struct WelcomeHomeView: View {
             .padding(.vertical, 16)
             .frame(maxWidth: .infinity)
             .accessibilityElement(children: .combine)
-            .accessibilityLabel("At your house. Mac or Windows. Laptop is the server. Keep it awake.")
+            .accessibilityLabel("At your house. $20 once. Your Mac or Windows laptop is the server. Keep it awake.")
 
             // RIGHT (Path C): IS A BUTTON — elevated warm cream card at 100% opacity.
             Button {
@@ -371,8 +371,8 @@ struct WelcomeHomeView: View {
                         .minimumScaleFactor(0.85)
 
                     VStack(spacing: 2) {
-                        Text("Play even when")
-                        Text("your laptop is closed")
+                        Text("Play with the lid closed")
+                        Text("In development")
                     }
                     .font(.system(size: detailSize, weight: .medium))
                     .foregroundStyle(HousePalette.brandCardSubtle)

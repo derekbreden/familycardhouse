@@ -95,8 +95,8 @@ struct AlwaysOnHouseDetailView: View {
             }
 
             VStack(alignment: .leading, spacing: 9) {
-                bullet("Play even when your laptop is closed")
-                bullet("Always open for Sunday games")
+                bullet("Playing with the laptop closed is in development")
+                bullet("Automatic backups are in development")
                 bullet("Same link · Guests still play free")
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -266,7 +266,7 @@ struct AtYourHouseContrastCanvasView: View {
                             .foregroundStyle(HousePalette.brandCreamText)
                             .accessibilityAddTraits(.isHeader)
 
-                        Text("Mac or Windows")
+                        Text("Mac or Windows · $20 once")
                             .font(.system(size: isWideLandscape ? 20 : 18, weight: .bold))
                             .foregroundStyle(HousePalette.brandWarmGold)
                     }

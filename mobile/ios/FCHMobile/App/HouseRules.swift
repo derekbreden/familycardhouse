@@ -218,7 +218,7 @@ struct HouseRules: Equatable, Codable {
 
 extension LiveHouseRoomState {
     func setup(for kind: GameKind) -> HouseRules {
-        let count = min(kind.maxPlayers, seats.filter { $0.role.canPlay }.count)
+        let count = players(for: kind).count
         var setup = HouseRules(kind, seats: count, saved: savedRules[kind.rawValue])
         if kind == .pitch { setup["call_partner"] = .bool(count == 5) }
         return setup

@@ -2,6 +2,7 @@ import SwiftUI
 import FCHMobileCore
 
 struct PitchGameView: View {
+    @Environment(\.tableSeats) private var tableSeats
     let snapshot: SeatViewSnapshot
     let state: PitchSeatState
     let seatID: String
@@ -187,7 +188,7 @@ struct PitchGameView: View {
     }
 
     private func name(_ seat: String) -> String {
-        seat == seatID ? "You" : TableSeatFormatting.displayName(seat, selfSeatID: seatID)
+        seat == seatID ? "You" : tableSeats.displayName(seat, selfSeatID: seatID)
     }
 
     private func paper(_ card: WireCard, width: CGFloat, onTable: Bool = false) -> PitchPaper {
@@ -257,9 +258,41 @@ struct PitchGameView: View {
         }
     }
 
+    private var beforeFirstLead: Bool {
+        snapshot.phase == "play" && state.lastTrick == nil && state.currentTrick.isEmpty
+    }
+
+    private func drew(_ card: WireCard) -> Bool {
+        state.yourExchange?.drawnCardIDs.contains(card.id) == true ||
+            state.yourExchange?.drawnTrumps.contains { $0.id == card.id } == true
+    }
+
+    private func privateBurn(_ cards: [WireCard], width: CGFloat) -> some View {
+        VStack(spacing: 4) {
+            Text("Burned").font(.subheadline.weight(.semibold))
+            HStack(alignment: .bottom, spacing: -width * 0.3) {
+                ForEach(cards, id: \.id) { card in
+                    VStack(spacing: 2) {
+                        if drew(card) { Text("Drew").font(.caption.bold()) }
+                        paper(card, width: width, onTable: true)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+            }
+        }
+        .foregroundStyle(HousePalette.textPrimary)
+        .allowsHitTesting(false)
+    }
+
     private func chair(_ seat: String, width: CGFloat, height: CGFloat, caption: CGFloat, back: CGFloat) -> some View {
         let count = state.handCounts[seat] ?? 0
-        let turnText = actor == seat ? TableSeatFormatting.possessive(seat, selfSeatID: seatID, noun: turn) : nil
+        let exchange = beforeFirstLead || snapshot.phase == "kitty" ? state.seatExchange[seat] : nil
+        let kept = exchange?.keptInitial ?? count
+        let drawn = exchange?.drewFromKitty ?? 0
+        let shown = drawn > 0 ? kept + drawn : count
+        let split = drawn > 0 && kept > 0
+        let step = min(back * 0.66, 0.65 * width / CGFloat(max(1, shown - 1)))
+        let turnText = actor == seat ? tableSeats.possessive(seat, selfSeatID: seatID, noun: turn) : nil
         let local = seat == seatID
         return VStack(spacing: 0) {
             PitchCamera(name: name(seat), seat: seat, isSelf: local,
@@ -267,17 +300,21 @@ struct PitchGameView: View {
                         turn: local ? nil : turnText, width: width, height: height, caption: caption)
             ZStack {
                 if !local {
-                    ForEach(0..<count, id: \.self) { index in
-                        let offset = CGFloat(index) - CGFloat(count - 1) / 2
-                        CardBackView(style: .burgundy, width: back)
-                            .rotationEffect(.degrees(offset * min(8, 32 / Double(max(1, count)))))
-                            .offset(x: offset * min(back * 0.66, 0.65 * width / CGFloat(max(1, count - 1))))
+                    ForEach(0..<shown, id: \.self) { index in
+                        let offset = CGFloat(index) - CGFloat(shown - 1) / 2
+                        let gap = split ? (index < kept ? -1.0 : 1.0) * back * 0.32 : 0
+                        CardBackView(width: back)
+                            .rotationEffect(.degrees(offset * min(8, 32 / Double(max(1, shown)))))
+                            .offset(x: offset * step + gap)
                     }
                 }
             }
             .frame(width: width, height: back * 1.55)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(name(seat)) has \(count) cards left")
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.55), value: beforeFirstLead)
+            .accessibilityLabel(drawn > 0
+                ? "\(name(seat)) kept \(kept), drew \(drawn) and has \(count) cards"
+                : "\(name(seat)) has \(count) cards left")
             .accessibilityHidden(local)
         }
     }
@@ -385,6 +422,17 @@ struct PitchGameView: View {
                     HouseHaptics.medium()
                     onAction(["action": "play_card", "card_id": .from(item.id)])
                 })
+                .overlay(alignment: prefs.handedness == .left ? .topTrailing : .topLeading) {
+                    if beforeFirstLead && !selected && drew(item.card) {
+                        Text("Drew")
+                            .font(.system(size: min(16, step * 0.32), weight: .semibold))
+                            .foregroundStyle(HousePalette.textPrimary)
+                            .frame(width: min(size, step))
+                            .offset(y: -22)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .accessibilityValue(beforeFirstLead && drew(item.card) ? "Drew" : "")
                 .position(x: width / 2 + offset * step, y: size * 0.7 + (upper ? 0 : stepY))
                 .zIndex(upper ? 0 : 1)
             }
@@ -484,7 +532,13 @@ struct PitchGameView: View {
                 }
                 .position(x: w / 2, y: controlTop + controlHeight / 2)
             } else if play {
-                playCards(width: w, top: controlTop, bottom: controlTop + controlHeight, row: row, short: short)
+                if beforeFirstLead, let burned = state.yourExchange?.burnedCards, !burned.isEmpty {
+                    let burnWidth = min(66, max(28, (controlHeight - 54) / 1.4), handWidth / CGFloat(burned.count))
+                    privateBurn(burned, width: floor(burnWidth))
+                        .position(x: w / 2, y: controlTop + controlHeight / 2)
+                } else {
+                    playCards(width: w, top: controlTop, bottom: controlTop + controlHeight, row: row, short: short)
+                }
             } else {
                 let trayWidth = row ? w - 16 : w * (short ? 0.62 : 0.52)
                 ViewThatFits(in: .vertical) {
@@ -557,7 +611,7 @@ struct PitchGameView: View {
             : (state.legal.kittyPassTo.map { [PitchKittyPassTarget(seat: $0, handCount: state.legal.kittyPartnerHandCount)] } ?? [])
         return VStack(spacing: 12) {
             HStack(spacing: 16) {
-                CardBackView(style: .burgundy, width: profile.isCompact ? 48 : 64)
+                CardBackView(width: profile.isCompact ? 48 : 64)
                 if let last = state.yourExchange?.lastKittyFlip {
                     PlayingCardView(card: last.card.toPitchCard(), prefs: prefs, size: .table,
                                     explicitWidth: profile.isCompact ? 48 : 64)
@@ -603,10 +657,10 @@ struct PitchGameView: View {
     private func cutRitualTray(profile: TableLayoutProfile) -> some View {
         VStack(spacing: 12) {
             ZStack {
-                CardBackView(style: .burgundy, width: profile.isCompact ? 54 : 68)
+                CardBackView(width: profile.isCompact ? 54 : 68)
                     .offset(x: -5, y: 2)
                     .rotationEffect(.degrees(-4))
-                CardBackView(style: .burgundy, width: profile.isCompact ? 54 : 68)
+                CardBackView(width: profile.isCompact ? 54 : 68)
                     .offset(x: 5, y: -2)
                     .rotationEffect(.degrees(3))
             }
@@ -725,7 +779,7 @@ struct PitchGameView: View {
             } else {
                 VStack(spacing: 8) {
                     if state.stockCount > 0 {
-                        CardBackView(style: .burgundy, width: profile.isCompact ? 46 : 58)
+                        CardBackView(width: profile.isCompact ? 46 : 58)
                     }
                     Text(state.stockCount == 0
                         ? "All 54 dealt · no kitty"
@@ -1028,8 +1082,8 @@ struct PitchGameView: View {
     }
 
     private func summaryPhase(size: CGSize, profile: TableLayoutProfile) -> some View {
-        let built = PitchScorePadBuilder.rows(for: state, seatID: seatID)
-        let moonColID = PitchScorePadBuilder.moonShotColumnID(for: state, seatID: seatID)
+        let built = PitchScorePadBuilder.rows(for: state, seatID: seatID, tableSeats: tableSeats)
+        let moonColID = PitchScorePadBuilder.moonShotColumnID(for: state, seatID: seatID, tableSeats: tableSeats)
 
         let short = size.height < 470 && size.width > size.height
         let summaryCenter = VStack(spacing: short ? 7 : profile.isCompact ? 14 : 16) {
@@ -1042,6 +1096,10 @@ struct PitchGameView: View {
                     .multilineTextAlignment(.center)
                     .font(.system(size: profile.isCompact ? 22 : 26, weight: .bold, design: .serif))
                     .foregroundStyle(HousePalette.textPrimary)
+            }
+
+            if let restart = menuExtras?.onStartNewGame, state.winner != nil || snapshot.finished {
+                DealAgainButton(restart: restart)
             }
 
             PaperScorePadView(
@@ -1072,15 +1130,6 @@ struct PitchGameView: View {
                     onAction(["action": "next_hand"])
                 } label: {
                     Text("Deal Next Hand")
-                        .frame(maxWidth: profile.isCompact ? .infinity : 260)
-                }
-                .buttonStyle(IvoryCommitButtonStyle(compact: short))
-            } else if let restart = menuExtras?.onStartNewGame, state.winner != nil || snapshot.finished {
-                Button {
-                    HouseHaptics.medium()
-                    restart()
-                } label: {
-                    Text("Play Again")
                         .frame(maxWidth: profile.isCompact ? .infinity : 260)
                 }
                 .buttonStyle(IvoryCommitButtonStyle(compact: short))

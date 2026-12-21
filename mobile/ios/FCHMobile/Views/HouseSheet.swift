@@ -18,6 +18,7 @@ struct HouseSheet: View {
     var scrollable: Bool = true
     @Environment(\.dismiss) private var dismiss
 
+    @State private var showInvitation = false
     @State private var busy = false
     @State private var failed = false
     @State private var copiedLink = false
@@ -52,6 +53,12 @@ struct HouseSheet: View {
             }
 
             if let link = activeInviteURL {
+                RoomRow(title: "Invitation", detail: room.invitationPlan.map { $0.title ?? $0.game.title } ?? "House only",
+                        symbol: "envelope") { showInvitation = true }
+                    .sheet(isPresented: $showInvitation) {
+                        InvitationEditor(session: session, room: room)
+                    }
+                RoomLine()
                 VStack(spacing: 10) {
                     if let image = Self.qrImage(for: link) {
                         Image(decorative: image, scale: 1)
@@ -78,8 +85,7 @@ struct HouseSheet: View {
                     HStack(spacing: 10) {
                         ShareLink(
                             item: link,
-                            subject: Text(room.houseName),
-                            message: Text("Pull up a chair at \(room.houseName):")
+                            subject: Text("Family Card House")
                         ) {
                             Label("Text invite link to family", systemImage: "message.fill")
                         }
@@ -179,42 +185,43 @@ struct HouseSheet: View {
                 RoomLine()
             }
 
-            // Deal any of the 6 games directly from the host panel
-            Text("Deal a game")
-                .font(.system(.title3, design: .serif, weight: .semibold))
-                .padding(.top, 12)
-                .padding(.bottom, 6)
+            if room.activeGame?.finished != false {
+                Text("Deal a game")
+                    .font(.system(.title3, design: .serif, weight: .semibold))
+                    .padding(.top, 12)
+                    .padding(.bottom, 6)
 
-            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
-                ForEach(GameKind.allCases) { kind in
-                    let ready = max(room.seats.count, room.setup(for: kind).seats) >= kind.minPlayers
-                    Button {
-                        HouseHaptics.medium()
-                        session.startLiveGame(kind)
-                        dismiss()
-                    } label: {
-                        HStack(spacing: 4) {
-                            Text(kind.shortTitle)
-                                .font(.caption.weight(.semibold))
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.8)
-                            Spacer(minLength: 2)
-                            Image(systemName: "play.fill")
-                                .font(.system(size: 9))
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+                    ForEach(GameKind.allCases) { kind in
+                        let ready = room.players(for: kind).count >= kind.minPlayers && room.activeGame?.finished != false
+                        Button {
+                            HouseHaptics.medium()
+                            session.startLiveGame(kind)
+                            dismiss()
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text(kind.shortTitle)
+                                    .font(.caption.weight(.semibold))
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(0.8)
+                                Spacer(minLength: 2)
+                                Image(systemName: "play.fill")
+                                    .font(.system(size: 9))
+                            }
+                            .foregroundStyle(ready ? Room.accent : Room.muted)
+                            .padding(.horizontal, 10)
+                            .frame(maxWidth: .infinity, minHeight: 40)
+                            .background(
+                                Room.accent.opacity(ready ? 0.10 : 0.04),
+                                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            )
                         }
-                        .foregroundStyle(ready ? Room.accent : Room.muted)
-                        .padding(.horizontal, 10)
-                        .frame(maxWidth: .infinity, minHeight: 40)
-                        .background(
-                            Room.accent.opacity(ready ? 0.10 : 0.04),
-                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        )
+                        .buttonStyle(.plain)
+                        .disabled(!ready)
                     }
-                    .buttonStyle(.plain)
-                    .disabled(!ready)
                 }
+                .padding(.bottom, 12)
             }
-            .padding(.bottom, 12)
 
             if isCloudManaged {
                 RoomLine()
@@ -313,5 +320,87 @@ struct HouseSheet: View {
         guard let image = generator.outputImage else { return nil }
         let scaled = image.transformed(by: CGAffineTransform(scaleX: 12, y: 12))
         return CIContext().createCGImage(scaled, from: scaled.extent)
+    }
+}
+
+struct InvitationEditor: View {
+    let session: HouseSessionModel
+    let room: LiveHouseRoomState
+    @Environment(\.dismiss) private var dismiss
+    @State private var game: GameKind?
+    @State private var expected: Int?
+    @State private var title = ""
+    @State private var saving = false
+    @State private var failed = false
+
+    init(session: HouseSessionModel, room: LiveHouseRoomState) {
+        self.session = session
+        self.room = room
+        _game = State(initialValue: room.invitationPlan?.game)
+        _expected = State(initialValue: room.invitationPlan?.expectedPlayers)
+        _title = State(initialValue: room.invitationPlan?.title ?? "")
+    }
+
+    var body: some View {
+        RoomSheet(title: "Invitation", subtitle: room.houseName,
+                  action: saving ? "Saving…" : "Save", canFinish: !saving, onFinish: save,
+                  secondaryAction: "Cancel") {
+            RoomPicker(title: "Invite to", choices: [nil] + GameKind.allCases.map(Optional.some), selection: $game) {
+                $0?.title ?? "House only"
+            }
+            .onChange(of: game) { _, _ in
+                title = ""
+                expected = nil
+            }
+            if let game {
+                RoomLine()
+                Text("Game name").font(.subheadline.weight(.medium)).foregroundStyle(Room.muted).padding(.top, 16)
+                TextField(game.title, text: $title)
+                    .textFieldStyle(.plain)
+                    .frame(minHeight: 48)
+                    .onChange(of: title) { _, text in title = String(text.unicodeScalars.prefix(48)) }
+                RoomLine()
+                RoomPicker(title: "Players expected",
+                           choices: [nil] + (game.minPlayers...game.maxPlayers).map(Optional.some),
+                           selection: $expected) { $0.map(String.init) ?? "Open" }
+                let rules = HouseRules(game, seats: expected, saved: room.savedRules[game.rawValue])
+                VStack(spacing: 6) {
+                    ValleyHeader().frame(height: 104)
+                    Text(room.houseName).font(.subheadline.weight(.medium))
+                    Text(title.isEmpty ? game.title : title)
+                        .font(.system(.title2, design: .serif, weight: .semibold))
+                    GameMiniature(rules: rules, cardWidth: 40)
+                        .accessibilityHidden(true).padding(.vertical, 10)
+                    Text(rules.invitationSummary(players: expected, inProgress: false))
+                        .font(.subheadline.bold()).padding(.bottom, 14)
+                }
+                .multilineTextAlignment(.center)
+                .foregroundStyle(HousePalette.brandCreamText)
+                .frame(maxWidth: .infinity)
+                .background(HousePalette.brandFelt)
+                .clipShape(RoundedRectangle(cornerRadius: 16))
+            }
+            if room.activeGame?.finished == false {
+                Text("While a game is underway, guests see the game in play.")
+                    .foregroundStyle(Room.muted).padding(.top, 16)
+            }
+            if failed {
+                Text("Couldn’t update this invitation. Try again.").foregroundStyle(Room.warning)
+            }
+        }
+    }
+
+    private func save() {
+        let clean = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        saving = true
+        failed = false
+        Task {
+            defer { saving = false }
+            do {
+                try await session.updateSeat(.invitation(game: game, title: clean.isEmpty ? nil : clean,
+                                                         expectedPlayers: expected), in: room)
+                dismiss()
+            } catch { failed = true }
+        }
     }
 }

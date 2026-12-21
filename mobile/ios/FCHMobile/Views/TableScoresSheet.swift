@@ -2,6 +2,7 @@ import SwiftUI
 import FCHMobileCore
 
 struct TableScoresSheet: View {
+    @Environment(\.tableSeats) private var tableSeats
     let session: HouseSessionModel
     @State private var editMove: UInt64?
     @State private var total = ""
@@ -10,6 +11,9 @@ struct TableScoresSheet: View {
         RoomSheet(title: "Score sheet") {
             if let snapshot = session.tableSnapshot {
                 pad(snapshot, seat: snapshot.seat ?? "").padding(.top, 18)
+            }
+            if case .live(let room) = session.activeTable, !room.history.isEmpty {
+                PreviousScores(room: room)
             }
         }
         .alert("Running total", isPresented: Binding(
@@ -35,29 +39,24 @@ struct TableScoresSheet: View {
         if let state = view.bridgeState() {
             BridgePaperTPadView(state: state, scores: view.scores, seatID: seat, isFinished: view.finished, compact: true)
         } else if let state = view.pitchState() {
-            sheet(PitchScorePadBuilder.rows(for: state, seatID: seat))
+            sheet(PitchScorePadBuilder.rows(for: state, seatID: seat, tableSeats: tableSeats))
         } else if let state = view.cribbageState() {
-            sheet(MultiRoundPadBuilders.cribbagePegPad(state: state, seatID: seat))
+            sheet(MultiRoundPadBuilders.cribbagePegPad(state: state, seatID: seat, tableSeats: tableSeats))
         } else if let state = view.rollingGreenState() {
-            sheet(MultiRoundPadBuilders.rollingGreenPad(state: state, seatID: seat, isFinished: view.finished))
+            sheet(MultiRoundPadBuilders.rollingGreenPad(state: state, seatID: seat, isFinished: view.finished, tableSeats: tableSeats))
         } else if let state = view.nertsState() {
-            sheet(MultiRoundPadBuilders.nertsPad(state: state, seatID: seat))
+            sheet(MultiRoundPadBuilders.nertsPad(state: state, seatID: seat, tableSeats: tableSeats))
         } else if let state = view.tilesState() {
             if view.countingTiles {
                 runningTotals(view, state: state)
             } else {
-                sheet(MultiRoundPadBuilders.tilesWordPad(state: state, scores: view.scores, seatID: seat, isFinished: view.finished))
+                sheet(MultiRoundPadBuilders.tilesWordPad(state: state, scores: view.scores, seatID: seat, isFinished: view.finished, tableSeats: tableSeats))
             }
         }
     }
 
     private func sheet(_ pad: (columns: [PaperScoreColumn], rows: [PaperScoreRow])) -> some View {
-        let columns = pad.columns.map { column in
-            let name = session.tableName(column.id)
-            if name == "Player" || name == column.id { return column }
-            return PaperScoreColumn(id: column.id, title: name, subtitle: column.subtitle,
-                                    isSelf: column.isSelf, isWinner: column.isWinner)
-        }
+        let columns = pad.columns
         let paper = PaperScorePadView(title: "", subtitle: nil, columns: columns, rows: pad.rows,
                                       emptyPrompt: "The first score goes here.", compact: true)
         return ViewThatFits(in: .horizontal) {
@@ -186,5 +185,52 @@ struct CountAloudStrip: View {
         }
         .font(.subheadline)
         .foregroundStyle(HousePalette.textPrimary)
+    }
+}
+
+struct PreviousScores: View {
+    let room: LiveHouseRoomState
+
+    private func scoreName(_ key: String) -> String {
+        if let name = room.seats.first(where: { $0.id == key })?.name { return name }
+        if key.hasPrefix("seat_") { return "Player" }
+        switch key.lowercased() {
+        case "ns", "north_south": return "North–South"
+        case "ew", "east_west": return "East–West"
+        default: return key.replacingOccurrences(of: "_", with: " ").capitalized
+        }
+    }
+
+    var body: some View {
+        Text("Previous games")
+            .font(.system(.title3, design: .serif, weight: .semibold))
+            .padding(.vertical, 12)
+        ForEach(room.history.reversed()) { match in
+            RoomLine()
+            DisclosureGroup {
+                VStack(spacing: 10) {
+                    ForEach(match.scores.keys.sorted(), id: \.self) { key in
+                        HStack {
+                            Text(scoreName(key))
+                            Spacer()
+                            Text("\(match.scores[key] ?? 0)").monospacedDigit().bold()
+                        }
+                    }
+                }
+                .padding(16)
+                .foregroundStyle(ScorePadPalette.inkPrimary)
+                .background(ScorePadPalette.paperTop, in: RoundedRectangle(cornerRadius: 6))
+            } label: {
+                VStack(alignment: .leading, spacing: 4) {
+                    let date = Date(timeIntervalSince1970: Double(match.finishedAt) / 1000)
+                    Text("\(match.game.title) · \(date.formatted(.dateTime.weekday().month().day().year()))")
+                        .font(.headline)
+                    Text(match.participants.joined(separator: " · "))
+                        .font(.subheadline)
+                        .foregroundStyle(Room.muted)
+                }
+                .padding(.vertical, 10)
+            }
+        }
     }
 }

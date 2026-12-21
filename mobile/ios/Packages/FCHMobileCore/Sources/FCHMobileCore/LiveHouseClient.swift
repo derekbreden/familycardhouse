@@ -112,14 +112,29 @@ public struct HouseStatusResponse: Codable, Equatable, Sendable {
     }
 }
 
+public struct GameInvitation: Codable, Equatable, Sendable {
+    public let game: GameKind
+    public let title: String?
+    public let expectedPlayers: Int?
+    public let rules: JSONValue?
+    public let inProgress: Bool?
+
+    enum CodingKeys: String, CodingKey {
+        case game, title, rules
+        case expectedPlayers = "expected_players"
+        case inProgress = "in_progress"
+    }
+}
+
 public struct InviteInfoResponse: Codable, Equatable, Sendable {
     public let houseName: String
     public let usable: Bool
     public let requireHostAdmission: Bool
+    public let invitation: GameInvitation?
 
     public enum CodingKeys: String, CodingKey {
         case houseName = "house_name"
-        case usable
+        case usable, invitation
         case requireHostAdmission = "require_host_admission"
     }
 }
@@ -158,6 +173,19 @@ public struct PendingAdmissionItem: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
+public struct HouseMatch: Codable, Equatable, Identifiable, Sendable {
+    public let id: String
+    public let game: GameKind
+    public let finishedAt: UInt64
+    public let participants: [String]
+    public let scores: [String: Int]
+
+    enum CodingKeys: String, CodingKey {
+        case id, game, participants, scores
+        case finishedAt = "finished_at_ms"
+    }
+}
+
 public struct HouseSnapshotResponse: Codable, Equatable, Sendable {
     public let houseID: String
     public let houseName: String
@@ -172,12 +200,15 @@ public struct HouseSnapshotResponse: Codable, Equatable, Sendable {
     public let pendingAdmissions: [PendingAdmissionItem]
     public let defaultGame: GameKind
     public let savedRules: [String: JSONValue]
+    public let invitation: GameInvitation?
+    public let invitationPlan: GameInvitation?
+    public let history: [HouseMatch]
     public let catalog: [GameCatalogEntry]
     public let activeGame: SeatViewSnapshot?
     public let iceServers: [JSONValue]
 
     public enum CodingKeys: String, CodingKey {
-        case seats, catalog
+        case seats, catalog, history
         case houseID = "house_id"
         case houseName = "house_name"
         case yourSeatID = "your_seat_id"
@@ -190,6 +221,8 @@ public struct HouseSnapshotResponse: Codable, Equatable, Sendable {
         case pendingAdmissions = "pending_admissions"
         case defaultGame = "default_game"
         case savedRules = "saved_rules"
+        case invitation
+        case invitationPlan = "invitation_plan"
         case activeGame = "active_game"
         case iceServers = "ice_servers"
     }
@@ -209,6 +242,9 @@ public struct HouseSnapshotResponse: Codable, Equatable, Sendable {
         pendingAdmissions = try c.decodeIfPresent([PendingAdmissionItem].self, forKey: .pendingAdmissions) ?? []
         defaultGame = try c.decodeIfPresent(GameKind.self, forKey: .defaultGame) ?? .pitch
         savedRules = try c.decodeIfPresent([String: JSONValue].self, forKey: .savedRules) ?? [:]
+        invitation = try c.decodeIfPresent(GameInvitation.self, forKey: .invitation)
+        invitationPlan = try c.decodeIfPresent(GameInvitation.self, forKey: .invitationPlan)
+        history = try c.decodeIfPresent([HouseMatch].self, forKey: .history) ?? []
         catalog = try c.decodeIfPresent([GameCatalogEntry].self, forKey: .catalog) ?? []
         activeGame = try c.decodeIfPresent(SeatViewSnapshot.self, forKey: .activeGame)
         iceServers = try c.decodeIfPresent([JSONValue].self, forKey: .iceServers) ?? []
@@ -290,6 +326,8 @@ public struct LiveHouseStatePayload: Codable, Equatable, Sendable {
     public let onlineSeatIDs: [String]
     public let defaultGame: GameKind
     public let savedRules: [String: JSONValue]
+    public let invitation: GameInvitation?
+    public let invitationPlan: GameInvitation?
     public let activeGame: SeatViewSnapshot?
     public let iceServers: [JSONValue]
 
@@ -302,6 +340,8 @@ public struct LiveHouseStatePayload: Codable, Equatable, Sendable {
         case onlineSeatIDs = "online_seat_ids"
         case defaultGame = "default_game"
         case savedRules = "saved_rules"
+        case invitation
+        case invitationPlan = "invitation_plan"
         case activeGame = "active_game"
         case iceServers = "ice_servers"
     }
@@ -316,6 +356,8 @@ public struct LiveHouseStatePayload: Codable, Equatable, Sendable {
         onlineSeatIDs = try c.decodeIfPresent([String].self, forKey: .onlineSeatIDs) ?? []
         defaultGame = try c.decodeIfPresent(GameKind.self, forKey: .defaultGame) ?? .pitch
         savedRules = try c.decodeIfPresent([String: JSONValue].self, forKey: .savedRules) ?? [:]
+        invitation = try c.decodeIfPresent(GameInvitation.self, forKey: .invitation)
+        invitationPlan = try c.decodeIfPresent(GameInvitation.self, forKey: .invitationPlan)
         activeGame = try c.decodeIfPresent(SeatViewSnapshot.self, forKey: .activeGame)
         iceServers = try c.decodeIfPresent([JSONValue].self, forKey: .iceServers) ?? []
     }
@@ -548,6 +590,29 @@ public final class LiveHouseClient: @unchecked Sendable {
         try tokenStore.deleteToken(for: origin, housePath: housePath)
     }
 
+    public struct Knock: Codable, Sendable {
+        public let id: String
+        public let claim: String
+        public let name: String
+        fileprivate let code: String
+    }
+
+    private func knockKey(_ origin: HouseOrigin, _ housePath: String) -> String {
+        "pending|\(origin.displayString)\(HouseBookmark.normalizeHousePath(housePath))"
+    }
+
+    public func savedKnock(for invite: ParsedInviteLink) -> Knock? {
+        guard invite.privateSeatToken == nil, !invite.inviteCode.isEmpty,
+              let value = tokenStore.token(forKey: knockKey(invite.origin, invite.housePath)),
+              let knock = try? JSONDecoder().decode(Knock.self, from: Data(value.utf8)),
+              knock.code == invite.inviteCode else { return nil }
+        return knock
+    }
+
+    public func clearKnock(for origin: HouseOrigin, housePath: String) {
+        try? tokenStore.deleteToken(forKey: knockKey(origin, housePath))
+    }
+
     // MARK: API Endpoints
 
     /// Probes `/api/status` first, then falls back to `/status`, decoding live presence and active game.
@@ -626,11 +691,15 @@ public final class LiveHouseClient: @unchecked Sendable {
                 throw LiveHouseError.decodingError("Missing 'seat' object in join response.")
             }
             try? tokenStore.saveToken(seat.sessionToken, for: origin, housePath: housePath)
+            clearKnock(for: origin, housePath: housePath)
             return .seated(seat)
         case "pending":
             guard let admissionID = raw.admissionID, let claimToken = raw.claimToken else {
                 throw LiveHouseError.decodingError("Missing admission_id or claim_token in pending response.")
             }
+            let knock = Knock(id: admissionID, claim: claimToken, name: guestName, code: code)
+            let value = String(decoding: try JSONEncoder().encode(knock), as: UTF8.self)
+            try? tokenStore.saveToken(value, forKey: knockKey(origin, housePath))
             return .pending(admissionID: admissionID, claimToken: claimToken)
         default:
             throw LiveHouseError.decodingError("Unknown join outcome '\(raw.outcome)'.")
@@ -660,6 +729,7 @@ public final class LiveHouseClient: @unchecked Sendable {
         if response.isAdmitted, let token = response.sessionToken, !token.isEmpty {
             try? tokenStore.saveToken(token, for: origin, housePath: housePath)
         }
+        if response.isAdmitted || response.isDenied { clearKnock(for: origin, housePath: housePath) }
         return response
     }
 
@@ -679,6 +749,7 @@ public final class LiveHouseClient: @unchecked Sendable {
     public enum SeatUpdate: Sendable {
         case name(String)
         case askFirst(Bool)
+        case invitation(game: GameKind?, title: String?, expectedPlayers: Int?)
         case answerKnock(id: String, admit: Bool)
     }
 
@@ -693,6 +764,14 @@ public final class LiveHouseClient: @unchecked Sendable {
             (path, method, body) = ("/api/seat/name", "POST", ["name": .string(name)])
         case .askFirst(let value):
             (path, method, body) = ("/api/admin/admission", "PUT", ["require_host_admission": .bool(value)])
+        case let .invitation(game, title, count):
+            path = "/api/admin/invitation"
+            method = "PUT"
+            body = [
+                "game": game.map { .string($0.rawValue) } ?? .null,
+                "title": title.map { .string($0) } ?? .null,
+                "expected_players": count.map { .from($0) } ?? .null
+            ]
         case let .answerKnock(id, admit):
             guard !id.isEmpty, id.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" })
             else { throw LiveHouseError.invalidURL }
