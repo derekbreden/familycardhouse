@@ -250,6 +250,12 @@
   position:absolute; left:clamp(15px,2.3cqw,34px); bottom:clamp(20px,5cqh,40px); z-index:1;
 }
 .pc-field > .pc-pocket > .pc-waste[data-label]::after { margin-top:4px; }
+.pc-stacked .pc-field:has(> .pc-slip) > .pc-pocket > .pc-waste {
+  left: 12px; bottom: calc(var(--tray-bottom) + 6%);
+}
+.pc-stacked .pc-field:has(> .pc-slip) > .pc-pocket > .pc-stock {
+  left: calc(24px + var(--pile));
+}
 .pc-rails .pc-field > .pc-pocket > .pc-waste {
   left:calc(var(--cam) + 23px); bottom:calc(var(--tray-bottom) + 14px);
 }

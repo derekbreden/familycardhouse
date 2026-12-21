@@ -266,6 +266,7 @@ function remember(root, view, me, reset) {
     }
     h.batch = h.before && opening(view) ? {
       ...batch, start: now, from: h.poses, fromStock: h.stock,
+      closing: h.phase === 'kitty' && phase === 'play' ? h.pocket : null,
       flips: (own?.kitty_cards || []).slice(seen?.kitty_cards?.length || 0),
     } : null;
     h.poses = new Map();
@@ -386,10 +387,10 @@ function kittyTable(field, hand, view, h, ctx, me, motion, waitingForCards) {
   }
   const receipt = element('div', 'pc-trace');
   receipt.setAttribute('role', 'status');
-  const filled = !stock && !occupied && batch?.pass &&
-    batch.changes.find(c => c.seat === batch.pass.to && c.seat !== me);
+  const filled = !stock && !occupied && !batch?.initial &&
+    batch?.changes.find(c => c.seat !== me && c.turned);
   if (filled && !filled.kept) {
-    receipt.append(cleanSeatLabel(ctx.seats, filled.seat, me) + ' finished the kitty');
+    receipt.append(cleanSeatLabel(ctx.seats, filled.seat, me) + ' kept none');
   } else if (filled) {
     const count = filled.kept;
     const backs = element('span','pc-tally');
@@ -404,7 +405,7 @@ function kittyTable(field, hand, view, h, ctx, me, motion, waitingForCards) {
   }
   const panel = field.querySelector('.pc-kitty');
   let label = panel?.querySelector('.pc-remaining');
-  const holder = s.kitty?.holder || batch?.pass?.to;
+  const holder = s.kitty?.holder || batch?.pass?.to || filled?.seat;
   const deckRect = deck && placeKitty(field, deck, panel, holder, s, me);
   h.stock = stock ? deckRect : null;
   if (!rolling) return;
@@ -413,6 +414,18 @@ function kittyTable(field, hand, view, h, ctx, me, motion, waitingForCards) {
   // regardless of the number of misses or how many times a pack is passed.
   const wasteRect = waste?.getBoundingClientRect();
   const timers = [];
+  function settle(node, from) {
+    if (!node || !from?.width) return;
+    const to = node.getBoundingClientRect();
+    if (!to.width) return;
+    node.style.transformOrigin = 'top left';
+    run(node, [{transform:faceAt(from,to)}, {transform:'none'}], 0, 580);
+  }
+  if (batch.closing) {
+    settle(field.querySelector('.pc-slip'), batch.closing.slip);
+    if (!batch.pass) settle(deck, batch.fromStock);
+    if (!batch.flips.length) settle(waste, batch.closing.waste);
+  }
   if (batch.pass && batch.fromStock && deckRect) {
     // A transfer can leave the count unchanged. Carry the entire face-down pack,
     // even when both hands are already full.
@@ -445,6 +458,13 @@ function kittyTable(field, hand, view, h, ctx, me, motion, waitingForCards) {
     label = element('span','pc-remaining');
     count.append(label, ' left');
     deck.append(count);
+  } else if (!panel && elapsed < end) {
+    const lead = field.querySelector('.pc-seats .pc-turn');
+    if (lead) {
+      const caption = lead.parentElement;
+      lead.remove();
+      restoreTurn = () => caption.append(lead);
+    }
   }
   if (label && batch.turned) {
     for (let i=0; i<=batch.turned; i++) {
@@ -489,6 +509,7 @@ function kittyTable(field, hand, view, h, ctx, me, motion, waitingForCards) {
     ];
     run(piece, [...travel,frame(to,.95),frame(to,1,stays ? 1 : 0)],start,ms,'linear');
     piece.style.opacity = stays ? 1 : 0;
+    return piece;
   }
   const outgoing = batch.initial ? h.discards || [] : [];
   // Close the gaps in each row as it fills. No empty slot should give
@@ -536,7 +557,10 @@ function kittyTable(field, hand, view, h, ctx, me, motion, waitingForCards) {
   }
   if (wasteRect) {
     const earlier = look.slice(0,seenBefore).filter(c => !drawn.has(c.id)).at(-1) || (!batch.initial && h.discards?.at(-1));
-    if (earlier && batch.flips.length) flight(earlier,wasteRect,wasteRect,-1,1,false,true);
+    if (earlier && batch.flips.length) {
+      const top = flight(earlier,wasteRect,wasteRect,-1,1,false,true);
+      settle(top, batch.closing?.waste);
+    }
     outgoing.forEach((c, i) => flight(c,batch.from.get(c.id),wasteRect,50+i*55,505,false,true));
     batch.flips.forEach((card,i)=>{
       const kept = drawn.has(card.id);
@@ -567,12 +591,23 @@ function kittyTable(field, hand, view, h, ctx, me, motion, waitingForCards) {
     const excess = change.drops;
     const source = element('span', '');
     source.innerHTML = back.repeat(excess);
+    const fan = cards.getBoundingClientRect();
+    const start = 35 * Number(cards.parentElement.dataset.place);
     for (const [i, node] of [...source.children].entries()) {
-      if (elapsed > 880+i*35) break;
+      if (!wasteRect || elapsed >= start + 810) break;
       cards.append(node);
       moving.push(node);
-      Object.assign(node.style,backPose(i+base,excess+base), {opacity:0});
-      run(node,[{opacity:1,transform:'none'}, {opacity:0,transform:'translateY(100%) scale(.72)'}],160+i*35,670);
+      const pose = backPose(i+base,excess+base);
+      Object.assign(node.style,pose,{opacity:0});
+      const x = wasteRect.left + wasteRect.width/2 - fan.left - fan.width/2;
+      const y = wasteRect.top + wasteRect.height/2 - fan.top;
+      const packet = { left:'50%', rotate:'0deg', opacity:1 };
+      const stacked = { ...packet, transform:`translate(${x}px,calc(${y}px - 50%))` };
+      run(node, [
+        {...pose, opacity:1, transform:'none'},
+        {...packet, transform:'translateY(80%)', offset:.37},
+        {...stacked, offset:.91}, {...stacked, opacity:0},
+      ], start, 810);
     }
     last.forEach((node,i)=>{
       if (i<base && base+excess) run(node,[backPose(i,base+excess),backPose(i,last.length)],190,660);
@@ -835,11 +870,14 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     const lane = w * (row ? .95 : short ? .59 : .51);
     const caption = w < 740 || short ? 36 : 28;
     const maxTrick = Math.min(lane * .35,160);
-    const trace = !s.current_trick?.length && batch?.pass && batch.pass.to !== me;
+    const trace = batch?.closing && batch.changes.some(c => c.seat !== me && c.turned);
     const headroom = phase === 'kitty' ? 30 : playing ?
       tab + (trace && !short ? 26 : 0) : extra ? 48 : 8;
     const fullHeight = bottom + low + caption + headroom + size * (1.4 + 1.46) + 14 + Math.min(26,h*.03);
-    const crop = stacked || short || playing && h < 950 && h < fullHeight ||
+    // Reserve the same row for peer bids throughout the auction. A short
+    // window needs the exposed corners of the hand from the deal onward.
+    const bidRoom = h - bottom - 42 - 41 - 48 - size*1.4 - Math.min(26,h*.03);
+    const crop = stacked || short || bidRoom < 100 || playing && h < 950 && h < fullHeight ||
       phase === 'kitty' && h - bottom - size * 1.4 < 280;
     table.classList.toggle('pc-cropped',crop);
     // Only the part inside the hand is a target. The entire paper emerges as
@@ -868,7 +906,7 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
       }
     }
     const flyout = slip && !tight;
-    const captionSpace = (phase === 'auction' ? 25 : flyout && row ? (stacked ? 40 : 48) : 0);
+    const captionSpace = phase === 'auction' ? (stacked ? 30 : 39) : flyout && row ? (stacked ? 40 : 48) : 0;
     const centerTop = short ? (live ? 3 : 55) : bottom + captionSpace + 3;
     const tray = phase === 'kitty' ? Math.max(low, myself.offsetHeight + 14) + reserve : low;
     const vars = {cam:cameraW, film:cameraH, name:Math.min(21,cameraW*.16), cap, back:backW,
@@ -892,15 +930,17 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
       const allowance = room < 99 ? 12 : room < 132 ? 62 : room < 190 ? 85 : 118;
       kit.style.setProperty('--pack-size', Math.max(22,Math.min(50,(room-allowance)/1.4)) + 'px');
     }
+    const pack = center.querySelector('.pc-deck .back');
+    if (pack) pack.style.maxWidth = Math.max(20, (center.clientHeight - 39)/1.4) + 'px';
     const offers = center.querySelector('.pc-offers');
     if (offers) {
       const slots = offers.querySelectorAll('.bid-btn').length;
-      const width = Math.min(548,center.clientWidth);
+      const width = Math.min(548,Math.floor(center.getBoundingClientRect().width));
       const room = center.clientHeight;
       const rows = slots > Math.floor((width + 5) / 49) && room >= 139 ? 2 : 1;
       const columns = Math.max(1,Math.ceil(slots/rows));
-      offers.style.setProperty('--number',Math.min(85,(width+4)/columns-4)+'px');
-      offers.style.setProperty('--choice', Math.min(60,Math.floor((room+4)/(rows+1))-4)+'px');
+      offers.style.setProperty('--number', Math.min(85,Math.floor((width+4)/columns)-4)+'px');
+      offers.style.setProperty('--choice', Math.min(60,Math.floor((room+3)/(rows+1))-4)+'px');
     }
     if (decision) fitDecision(decision, field.getBoundingClientRect().height - centerTop - 1);
     const area = field.clientHeight;
@@ -913,13 +953,15 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
         : row ? (i+.5)*w/count : edge ? (i === 0 ? .125 : .875)*w : (.5+(i-(count-1)/2)*.25)*w;
       chair.style.left = x+'px';
       const railY = threeDeep && !left ? 2 + (place - 3)*h/3 : side ? h*.5 : 3;
-      chair.style.top = (short ? railY : row || !edge ? head : Math.max(118,h*.19))+'px';
+      const sideTop = Math.max(118,h*.19);
+      chair.style.top = (short ? railY : row || !edge ? head : sideTop)+'px';
       const slip = chair.querySelector('.pc-slip');
       if (slip) {
         const width = slip.offsetWidth;
         const origin = short || row || edge ? x : i < count/2 ? x-(cameraW+width)/2-7 : x+(cameraW+width)/2+7;
         slip.style.left = Math.max(4,Math.min(w-width-4,origin-width/2)) - x + cameraW/2+'px';
-        slip.style.top = (short || row ? bottom-head : edge ? -slip.offsetHeight-5 : 49)+'px';
+        const byBidder = Math.min(49,sideTop-head-slip.offsetHeight-15);
+        slip.style.top = (short || row ? bottom-head : edge ? -slip.offsetHeight-5 : byBidder)+'px';
       }
     });
     const top = short ? centerTop : bottom + (row && flyout ? captionSpace : 0) + 5;
@@ -981,6 +1023,12 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
       if (motion) dealAndBid(table,view,me,history,hand,seats,center,myself);
       if (opening(view) && s.rules?.points_mode !== 'three')
         cleanUp = kittyTable(field,hand,view,history,ctx,me,motion,waitingForCards);
+    }
+    if (phase === 'kitty') {
+      history.pocket = {
+        waste:field.querySelector('.pc-waste')?.getBoundingClientRect(),
+        slip:field.querySelector('.pc-slip')?.getBoundingClientRect(),
+      };
     }
   }
   // The trick is mounted immediately after the hand. Its very first

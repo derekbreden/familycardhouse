@@ -2,7 +2,7 @@
 import { chromium } from 'playwright-core';
 import { fileURLToPath } from 'node:url';
 
-async function exercise({ seed = 28, viewer = 'You', skip = 0, plays = 5, live, refresh, reduced, sweep }) {
+async function exercise({ seed = 28, viewer = 'You', skip = 0, plays = 5, live, refresh, reduced, sweep, opening }) {
   const asset = path => new URL('../../../../' + path, location.href);
   const { engine, games } = await import(asset('web/solo/engine.mjs'));
   const { tableSetup } = await import(asset('web/solo/setup.mjs'));
@@ -17,11 +17,6 @@ async function exercise({ seed = 28, viewer = 'You', skip = 0, plays = 5, live, 
     const seat = view.active_seats[0];
     view = ask({ seat, version:view.version, action:action || choose(ask({ viewer:seat })) });
   }
-  for (let i = 1; i < ids.length; i++) move({ action:'pass' });
-  move({ action:'bid', amount:7 });
-  move({ action:'choose_trump', suit:'hearts', call_partner_rank:'jack' });
-  for (let i = 0; i < skip; i++) move();
-
   const draw = (newGame = false) => renderPitch(root, ask({viewer}), {
     newGame, mySeatId:viewer, seats, onlineSeatIds:ids, prefs:{},
     video: live ? {} : null, sendAction(action) { move(action); draw(); },
@@ -51,6 +46,36 @@ async function exercise({ seed = 28, viewer = 'You', skip = 0, plays = 5, live, 
     return positions;
   }
 
+  if (opening) {
+    draw(true);
+    await painted();
+    for (const deal of root.getAnimations({subtree:true})) deal.finish();
+    await painted();
+    const tray = () => root.querySelector('.pc-center');
+    check(tray().scrollHeight <= tray().clientHeight, 'kitty clipped');
+    const hand = cards();
+    for (let i = 1; i < ids.length; i++) move(i === 3 ? {action:'bid', amount:9} : {action:'pass'});
+    draw();
+    await painted();
+    const high = root.querySelector('.pc-bid.leading').getBoundingClientRect();
+    const bids = root.querySelector('.pc-offers').getBoundingClientRect();
+    check(high.bottom < bids.top && tray().scrollHeight <= tray().clientHeight, 'bid choices obscured');
+    const held = cards();
+    for (const [id, from] of hand) check(still(held.get(id), from), 'bidding moved the hand');
+    move({action:'bid',amount:10});
+    viewer = 'Grandpa';
+    draw(true);
+    await painted();
+    move({action:'choose_trump',suit:'hearts',call_partner_rank:'jack'});
+    draw();
+    await painted();
+    check(root.querySelector('.pc-hand').inert && !root.querySelector('.pc-turn'), 'lead before exchange');
+    return;
+  }
+  for (let i = 1; i < ids.length; i++) move({ action:'pass' });
+  move({ action:'bid', amount:7 });
+  move({ action:'choose_trump', suit:'hearts', call_partner_rank:'jack' });
+  for (let i = 0; i < skip; i++) move();
   draw(true);
   await painted();
   check(!root.querySelector('.pc-landing'), 'rejoining replayed a move');
@@ -128,6 +153,8 @@ try {
     return route.fulfill({ path:fileURLToPath(new URL('../..' + path,import.meta.url)) });
   });
   for (const [width,height, options] of [
+    [1470,632, {opening:true}],
+    [360,640, {opening:true}],
     [590,744, {sweep:true}],
     [320,568, {seed:19, viewer:'Grandpa', skip:1, plays:1}],
     [1280,800, {viewer:'Jo', live:true, refresh:true}],
