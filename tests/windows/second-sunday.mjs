@@ -10,6 +10,7 @@ import { createInterface } from 'node:readline';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
+import { setTimeout as wait } from 'node:timers/promises';
 const scratch = await mkdtemp(join(tmpdir(), 'fch-sunday-'));
 const path = join(scratch, 'Sunday House.fchhouse');
 let host, base, key, browser, desktop;
@@ -179,6 +180,73 @@ async function liveCameras(page, count) {
   );
 }
 
+async function checkCall(pages, muted) {
+  await Promise.all(pages.map(async page => {
+    await page.waitForFunction(() => document.querySelectorAll('.pc-live video').length >= 5);
+    await page.waitForFunction(async () => (await window.received()).length === 4);
+    const before = await page.evaluate(() => window.received());
+    await page.waitForFunction(async ({ before, microphones }) => {
+      const after = await window.received();
+      return after.length === 4 && after.every((peer, i) => peer.video > before[i].video) &&
+        after.filter((peer, i) => peer.audio > before[i].audio).length >= microphones;
+    }, { before, microphones: page === muted ? 4 : 3 }, { polling: 250 });
+  }));
+}
+
+async function finishTogether(pages, muted, house) {
+  const { choose } = await import('../../web/solo/opponents.mjs');
+  const hostPage = pages[0];
+  const credentials = new Map([[house.your_seat_id, key]]);
+  for (const p of pages.slice(1)) {
+    const token = await p.evaluate(() => localStorage.getItem('fch_seat_token_v1'));
+    const seat = (await api('GET', '/api/house', null, token)).your_seat_id;
+    credentials.set(seat, token);
+  }
+  assert.equal(credentials.size, 5);
+
+  let view = house.active_game;
+  for (let turn = 0; !view.finished && turn < 1800; turn++) {
+    const token = credentials.get(view.active_seats[0]);
+    assert.ok(token, 'A player at the table must own the next move');
+    const own = (await api('GET', '/api/house', null, token)).active_game;
+    const action = own.phase === 'hand_summary' ? { action: 'next_hand' } : choose(own);
+    assert.ok(action, 'Missing move in ' + own.phase);
+    ({ view } = await api('POST', '/api/game/action', { action, expected_version: own.version }, token));
+    // Keep the five video renderers caught up with the accelerated game.
+    await wait(70);
+  }
+  assert.ok(view.finished);
+  const again = hostPage.locator('.deal-again');
+  await again.waitFor();
+  const ended = await api('GET', '/api/house');
+  assert.equal(ended.history.length, house.history.length + 1);
+  assert.equal(ended.online_seat_ids.length, 5);
+  for (const p of pages.slice(1)) {
+    await p.locator('.pc-victory').waitFor();
+    assert.equal(await p.locator('.deal-again').count(), 0);
+  }
+  await checkCall(pages, muted);
+  await capture(hostPage, '09-finish');
+  await capture(muted, '09-phone');
+  await again.click();
+  for (const p of pages) {
+    await p.locator('.pc-turn').waitFor();
+    assert.equal(await p.locator('.pc-held').count(), 9);
+  }
+  await muted.locator('#vc-mic[aria-pressed=false]').waitFor();
+  await capture(hostPage, '10-again');
+  await hostPage.locator('.pc-scores').click();
+  const history = hostPage.locator('.past-games details');
+  await history.nth(1).waitFor();
+  assert.equal(await history.count(), ended.history.length);
+  await history.first().locator('summary').click();
+  const winner = ended.history.at(-1).results.find(row => row.won);
+  assert.equal(await history.first().locator('.won').innerText(), String(winner.score));
+  await capture(hostPage, '11-two-scores');
+  await checkCall(pages, muted);
+  console.log('Five calls stayed live at the final score and the next deal. Both results remain available.');
+}
+
 async function secondSunday(saved) {
   const hostPage = await chair('Grandpa');
   await hostPage.goto(base + '/#desktop_token=' + desktop);
@@ -294,20 +362,16 @@ async function secondSunday(saved) {
   await stop();
   const restarted = await start();
   assert.deepEqual(restarted.active_game, latest);
-  await Promise.all(pages.map(async page => {
-    await page.waitForFunction(() => document.querySelectorAll('.pc-live video').length >= 5);
-    await page.waitForFunction(async () => (await window.received()).length === 4);
-    const before = await page.evaluate(() => window.received());
-    await page.waitForFunction(async ({ before, microphones }) => {
-      const after = await window.received();
-      return after.length === 4 && after.every((peer, i) => peer.video > before[i].video) &&
-        after.filter((peer, i) => peer.audio > before[i].audio).length >= microphones;
-    }, { before, microphones: page === late ? 4 : 3 }, { polling: 250 });
-  }));
+  await checkCall(pages, late);
   await late.locator('#vc-mic[aria-pressed=false]').waitFor();
   assert.deepEqual(await sameCards(late), samsHand);
   await capture(late, '07-returned-muted');
   console.log('Video frames and audio packets are advancing at all five seats after restarting. Sam kept the same nine cards and mute.');
+  if (process.argv.includes('--finish')) {
+    await finishTogether(pages, late, restarted);
+    assert.deepEqual(errors, []);
+    return;
+  }
   for (const p of pages) await p.close();
   await stop();
   const again = await start();

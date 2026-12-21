@@ -85,6 +85,15 @@ On Windows, use `python` or `py -3`. Three GitHub Actions workflows run on deman
 
 Select **video** in the Windows release workflow to exercise camera and microphone permissions, returning to a call, and reopening a saved house with a fifth player arriving. Edge uses synthetic cameras and microphones.
 
+### Keep the call going through the final score
+
+After building the host, run the longer check on demand with Chrome on macOS or Edge on Windows. Each browser has its own seat and simulated camera and microphone. The game continues after a host restart. Only the host can deal again. All five seats must receive fresh video and audio at the final score and the next deal, with the muted guest still muted and both score sheets available.
+
+```sh
+npm ci --prefix tests/windows --ignore-scripts --no-audit --no-fund
+node tests/windows/second-sunday.mjs target/debug/family-card-house --finish
+```
+
 ### Try both sides of an invitation on one computer
 
 After building the workspace, run the following with Node 22.16 or newer. On Windows, append `.exe` to the program path.
