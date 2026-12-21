@@ -3,41 +3,43 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Pitch · Five at the table</title>
+  <title>Pitch · Family Card House</title>
   <link rel="stylesheet" href="hand.css">
   <script type="module" src="hand.mjs"></script>
 </head>
 <body>
   <main id="table" aria-label="Five-handed Pitch">
-    <header>
-      <button id="menu" aria-label="Table menu" aria-haspopup="dialog">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
-      </button>
-      <div class="game"><h1>Pitch</h1><span>Hand 1</span><span id="trick"></span></div>
-      <div class="bid">
-        <span>Grandpa bid <b>7</b></span>
-        <strong><span class="suit">♥</span> Hearts <span class="long">trump</span></strong>
-        <span>Called <b>K<span class="suit">♥</span></b></span>
-      </div>
-      <button id="score" aria-haspopup="dialog">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M4 9h16M10 9v12M4 15h16"/></svg>
-        Score <b>0</b>
-      </button>
-    </header>
+    <button id="menu" aria-haspopup="dialog">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+      Menu
+    </button>
+    <button id="score" class="paper-tab" aria-label="Scores for all five players" aria-haspopup="dialog">
+      Scores
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 15 16 3q2-2 5 1l.5.5q2 2-.5 4L9 20 2 22zM15 5l5 5M4 15l5 5M4 20l1-2 1 1z"/></svg>
+    </button>
     <div id="field">
       <section id="seats" aria-label="Other players"></section>
       <section id="plays" aria-label="This trick"></section>
-      <section id="self" class="seat" aria-label="Your seat">
-        <span class="dealer" aria-label="Dealer">D</span><span class="you">You</span>
-      </section>
-      <div id="outcome" role="status"></div>
+      <div id="self" aria-label="Your seat"></div>
+      <div id="outcome" role="status" hidden></div>
     </div>
     <section id="hand" aria-label="Your cards"></section>
     <div id="announcement" class="sr" aria-live="polite"></div>
     <div id="error" role="alert" hidden></div>
   </main>
+  <section id="lobby" aria-label="Family Card House" hidden>
+    <div id="pack" aria-hidden="true"></div>
+    <h1>Pitch</h1>
+    <button id="resume">Resume hand</button>
+    <button id="solo">Play solo</button>
+  </section>
   <dialog aria-labelledby="title">
-    <div class="heading"><h2 id="title"></h2><button id="close" aria-label="Close">×</button></div>
+    <div class="heading">
+      <h2 id="title"></h2>
+      <button id="close" aria-label="Close">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5 5 19"/></svg>
+      </button>
+    </div>
     <div id="detail"></div>
   </dialog>
 </body>

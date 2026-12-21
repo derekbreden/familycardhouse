@@ -13,19 +13,21 @@ local-url --open docs/studies/pitch/tricks.html
 
 Any static HTTP server rooted at the repository root also works. The build writes the Wasm module under the ignored `target/` folder here.
 
-## Raise a card at a full table
+## Playing a card at a full table
 
-[Play the opening trick](hand.html), [start with the three raised](hand.html?raised) or [try different screen sizes](sizes.html). The comparison keeps the table at one CSS pixel per pixel of the selected viewport. Rotate or change sizes mid-turn to carry the same selection across layouts. Use the full window for the current device.
+[Start with Play solo](hand.html?home), [watch the opening lead](hand.html?lead), [play the first trick](hand.html) or [start with the three selected](hand.html?selected). The [size comparison](sizes.html) keeps the table at one CSS pixel per pixel of the selected viewport. Rotate or change sizes during a turn to carry the same selection across layouts.
 
-Grandpa bid seven in hearts and called the king. Four players have played, and you hold six trumps. Press a card once to raise it, wait as long as you like, then press the same spot or the exposed Play area. Another card changes the choice. Tap the felt or press Escape to clear it. Dragging a card up and releasing also plays it. The practice engine completes the other seats' turns through scoring.
+The practice hand starts after the auction. Grandpa took the bid for seven, chose hearts and called the king. Open the slip at his seat to see everyone’s bid. The slip names the partner once the king is played. Open Scores for each player’s running total. Menu lets you leave the table and resume the same hand. Play solo starts this deal again.
 
-The frame goes around the paper. A tall phone can show two rows of three. A shorter screen can overlap the cards, keeping each rank visible. To check the paper, corner indices and second press on demand, run this in the opening trick's browser console on [the table](hand.html).
+Each seat shows one back per remaining card. The gold marker follows the player who needs to act. Select a card, wait as long as you like and press the same spot or its blue Play tab. The face stays put. Another card changes the choice. Tap the felt or press Escape to clear it. Dragging a card up and releasing also plays it.
+
+To check the [first trick](hand.html) on demand, run this in its browser console.
 
 ```js
 (await import("./check-hand.mjs")).checkHand()
 ```
 
-The check samples both edges and the middle of each exposed card every five pixels, then tries the same points after selection. It includes switching from each other card. It cannot tell whether a player returning to the table understands that the entire framed card plays. For that, let them turn away after choosing a card. When they look back, see what they do without prompting them where to press.
+The check compares the four camera frames, visible backs, bidder and active seat. It also samples both edges and the middle of each card every five pixels, checks that each face stays in place, and tries the same points after selection, including when switching from another card. To check understanding, let someone turn away mid-choice, then see where they press when they return and what they expect to happen.
 
 ## Who took the three?
 
