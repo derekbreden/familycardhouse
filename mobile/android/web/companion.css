@@ -670,15 +670,17 @@ body:not([data-view="family"]) .family-heading,
   box-shadow: 0 14px 42px #041c1938;
 }
 
-.join-mark {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-weight: 650;
-  color: var(--paper-primary);
+.view-join .join-panel {
+  --inset: clamp(22px,6vw,34px);
+  padding-top: 0;
+  overflow: hidden;
 }
-
-.join-mark img { border-radius: 8px; }
+.join-landscape {
+  background: #0a4141 url('generated/valley.svg') center / cover no-repeat;
+  margin-inline: calc(-1 * var(--inset));
+  height: clamp(87px, 27vw, 122px);
+  border-bottom: 8px solid #0a4141;
+}
 
 .view-join h2 {
   margin: 18px 0 24px;

@@ -43,7 +43,7 @@ function returnTo(house) {
   const origin = validateHouseOrigin(house.origin.displayString).displayString;
   if (!code) {
     // A private seat link is consumed by the house. Only its origin is bookmarked.
-    location.assign(origin + '/');
+    location.assign(origin + house.housePath + '/');
     return;
   }
   const seat = house.seatFragment ? '#' + house.seatFragment : '';

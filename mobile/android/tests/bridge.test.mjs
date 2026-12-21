@@ -401,3 +401,19 @@ test("subscribeCloudHouse handles unavailable preview, cancellation, and Google 
   assert.equal(saved.length, 1);
   assert.equal(saved[0].name, "Sunday Table");
 });
+
+test("managed invitations and private returns keep houses on the same server separate", async () => {
+  const storage = createMemoryStorageAdapter();
+  const host = "https://house.example.org/v1/managed/";
+  const prefix = "a1".repeat(16);
+  const ticket = "c3".repeat(16);
+  const url = host + prefix + "/#seat=" + ticket;
+  const seat = parseInviteLink(url);
+  assert.equal(seat.destinationURL, url);
+  const first = await recordHouseVisit(storage, seat);
+  const second = await recordHouseVisit(storage, parseInviteLink(host + "b2".repeat(16) + "/join/example"));
+  assert.notEqual(first.id, second.id);
+  assert.equal(first.housePath, "/v1/managed/" + prefix);
+  assert.ok(!JSON.stringify(first).includes(ticket));
+  assert.throws(() => parseInviteLink(host + "short/#seat=" + ticket), InviteLinkError);
+});

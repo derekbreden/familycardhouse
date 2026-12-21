@@ -11,6 +11,7 @@ for (const name of ['bridge.js', 'invite.js', 'prefs.js']) {
 for (const name of ['art.js', 'shelf-art.css']) {
   await copyFile('../../site/' + name, 'web/generated/' + name);
 }
+await copyFile('../../site/illustrations/valley.svg', 'web/generated/valley.svg');
 const hostsSvg = await readFile('../../site/illustrations/hosts.svg', 'utf8');
 const laptopGroup = hostsSvg.match(/<g id="laptop">[\s\S]*?<\/g>\s*(?=<g id="cloud">)/)?.[0] || '';
 const laptopFelt = laptopGroup

@@ -322,13 +322,15 @@ export function parseInviteLink(rawInput: string): ParsedInviteLink {
 
   const segments = parsed.pathname.split("/").filter(Boolean);
   const seatFragment = sanitizeFragment(parsed.hash);
-  if (!segments.length && /^seat=[a-fA-F0-9]{32}$/.test(seatFragment ?? "")) {
+  const managed = /^\/v1\/managed\/[A-Za-z0-9_-]{16,64}\/?$/.test(parsed.pathname);
+  if ((!segments.length || managed) && /^seat=[a-fA-F0-9]{32}$/.test(seatFragment ?? "")) {
+    const housePath = validateHousePath(parsed.pathname);
     return {
       origin,
-      housePath: "",
+      housePath,
       inviteCode: "",
       seatFragment,
-      destinationURL: buildDestinationURL(origin, "", "", seatFragment),
+      destinationURL: buildDestinationURL(origin, housePath, "", seatFragment),
       sourceKind,
     };
   }
