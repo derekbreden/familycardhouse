@@ -21,7 +21,14 @@ async function playPitch(pages) {
     const button = page.locator(selector).first();
     await button.waitFor();
     return button;
-  }));
+  })).catch(async error => {
+    const turns = await Promise.all(pages.map(page => page.evaluate(() => ({
+      phase: document.querySelector('.pitch-surface')?.dataset.phase,
+      turn: document.querySelector('.pc-turn')?.textContent,
+      choices: [...document.querySelectorAll('.pc-center button:enabled')].map(b => b.textContent.trim()),
+    }))));
+    throw new Error(`No active ${selector} in ${JSON.stringify(turns)}`, { cause: error });
+  });
   for (const page of pages) {
     await page.locator('.pc-turn').waitFor();
     await page.locator('.pc-held').first().waitFor();
@@ -47,10 +54,20 @@ async function playPitch(pages) {
   const hearts = await active('.pc-suits button:nth-child(3)');
   const bidder = hearts.page();
   await hearts.click();
-  await bidder.locator('.bid-well > button.primary').click();
-  await bidder.locator('.pc-options .btn:enabled').first().click();
-  await bidder.locator('.bid-well .fch-row button.primary').last().click();
-  const card = await active('.pc-held:enabled');
+  const commit = bidder.locator('.pc-commit');
+  await commit.click();
+  await bidder.locator('.pc-rank').first().click();
+  await commit.click();
+  await commit.waitFor({state:'detached'});
+  // A deal with more protected trumps than slots pauses for a discard.
+  const discard = '.pitch-surface:has(.pitch-two-tier) .bid-well button.primary:enabled';
+  let card = await active(`.pc-held:enabled, ${discard}`);
+  for (let i = 0; i < pages.length && await card.evaluate(b => b.matches('button.primary')); ++i) {
+    await card.click();
+    await card.waitFor({state:'detached'});
+    card = await active(`.pc-held:enabled, ${discard}`);
+  }
+  assert.ok(await card.evaluate(b => b.classList.contains('pc-held')));
   const page = card.page();
   const original = await card.boundingBox();
   const x = original.x + original.width / 2, y = original.y + original.height - 12;
