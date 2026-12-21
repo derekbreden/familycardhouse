@@ -18,7 +18,7 @@ pub const PROBE_PATH_PREFIX: &str = "/.well-known/fch-probe/";
 /// Expected `service` identifier returned by the probe handler.
 pub const PROBE_SERVICE_NAME: &str = "family-card-house";
 
-/// Package version advertised in probe responses (`"0.2.0"`).
+/// Package version advertised in probe responses.
 pub const PROBE_VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// Default lifetime of a registered probe nonce.
@@ -229,11 +229,11 @@ mod tests {
             .expect("registered nonce should match");
         assert_eq!(payload.service, "family-card-house");
         assert_eq!(payload.nonce, nonce);
-        assert_eq!(payload.version, "0.2.0");
+        assert_eq!(payload.version, env!("CARGO_PKG_VERSION"));
 
         let json = serde_json::to_value(&payload).unwrap();
         assert_eq!(json["service"], "family-card-house");
-        assert_eq!(json["version"], "0.2.0");
+        assert_eq!(json["version"], env!("CARGO_PKG_VERSION"));
 
         assert!(reg.handle_path("/.well-known/fch-probe/unknown").is_none());
         assert!(reg.handle_path("/other/path").is_none());
