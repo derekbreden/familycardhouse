@@ -516,6 +516,7 @@ export function renderHeldFan(
     markedDiscardIds = null,
     mandatoryKeeperIds = null,
     dimNonPlayable = false,
+    allowPreselect = true,
     compactTier = false,
     onCardClick = null,
   } = {},
@@ -545,6 +546,7 @@ export function renderHeldFan(
     const isSel = selectedIds?.has?.(card.id) || false;
     const isDisc = markedDiscardIds?.has?.(card.id) || false;
     const isPlay = playableIds ? playableIds.has(card.id) : Boolean(onCardClick);
+    const canChoose = onCardClick && (isPlay || allowPreselect);
     const isDim = dimNonPlayable && (!playableIds || !isPlay);
     const angle = (isLeft ? -t : t) * maxTilt;
     const yDrop = t * t * archDrop;
@@ -569,12 +571,12 @@ export function renderHeldFan(
       trumpSuitForAccent,
       isMandatoryKeeper: mandatoryKeeperIds?.has?.(card.id) || false,
       isMarkedDiscard: isDisc,
-      playable: isPlay || Boolean(onCardClick),
+      playable: isPlay || Boolean(canChoose),
       selected: isSel,
       dimmed: isDim,
-      onClick: onCardClick ? () => onCardClick(card) : null,
+      onClick: canChoose ? () => onCardClick(card) : null,
     });
-    if (onCardClick) el.setAttribute('aria-pressed', String(isSel || isDisc));
+    if (canChoose) el.setAttribute('aria-pressed', String(isSel || isDisc));
     if (isDisc) el.setAttribute('aria-label', el.getAttribute('aria-label') + ', marked for discard');
     slot.append(el);
     fan.append(slot);

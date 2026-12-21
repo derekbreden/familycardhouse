@@ -427,7 +427,7 @@ body.in-game .workspace { width: 100%; max-width: 1240px; margin: 0 auto; paddin
   --min-step: calc(39px * var(--card-scale));
   --max-step: calc(.62 * var(--paper));
   --intervals: var(--full-intervals);
-  --step: clamp(var(--min-step), (100cqw - 1px - var(--rim) * 2 - var(--paper) - var(--gaps) * var(--part)) / var(--intervals), var(--max-step));
+  --step: clamp(var(--min-step), (100cqw - var(--gutter, 1px) - var(--rim) * 2 - var(--paper) - var(--gaps) * var(--part)) / var(--intervals), var(--max-step));
   --overlap: calc((var(--paper) - var(--step)) / 2);
   --lift: 18px;
   display: flex;
@@ -655,7 +655,6 @@ body.in-game .workspace { width: 100%; max-width: 1240px; margin: 0 auto; paddin
   font-size: 10px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: var(--text-2);
   margin-bottom: -6px;
 }
-.pitch-two-tier .fch-fan + .fch-fan { margin-top: -22px; }
 
 /* Spatial Trick Area */
 .fch-trick-arena {
@@ -2898,7 +2897,29 @@ body.in-game:has(.pitch-surface) #table-feedback:empty { display: none; }
 .pc-center .bid-well-head { align-items: center; }
 .pc-center .bid-well-head h3 { font: 650 17px/1.1 system-ui; }
 .pitch-surface > .pitch-preview-bar { position: absolute; left: 50%; translate: -50%; bottom: calc(var(--space) + var(--foot) - 45px); width: max-content; margin: 0; }
-.pitch-surface > .pitch-two-tier { position: absolute; bottom: var(--foot); width: 100%; }
+.pitch-surface > .pitch-two-tier {
+  container: hand / inline-size;
+  position: absolute; bottom: var(--foot); inset-inline: var(--fan-inset, 0px); width: auto;
+  max-height: calc(100% - var(--foot) - var(--controls));
+  overflow: hidden auto; overscroll-behavior: contain;
+}
+.pitch-two-tier > * { flex: none; }
+.pitch-two-tier .fch-fan.compact-tier {
+  --gutter: 18px; /* Reserve a scrollbar without changing the cards per row. */
+  padding-bottom: 14px;
+}
+.pitch-two-tier .fch-fan.compact-tier:last-child { padding-bottom: calc(.44 * var(--paper) + 20px); }
+.pitch-two-tier .fch-card.marked-discard.playable { background: linear-gradient(155deg, var(--ivory), var(--ivory-bot)); }
+.pitch-two-tier .fch-fan.compact-tier .fch-fan-slot {
+  height: calc(var(--paper) * .98); margin-bottom: 0;
+}
+.pitch-two-tier .fch-fan + .fch-fan { margin-top: -12px; }
+.pc-short .pitch-two-tier .fch-fan, .pc-stacked .pitch-two-tier .fch-fan {
+  --paper: clamp(60px, 9.5cqh, 78px); padding-top: 6px;
+}
+.pc-short .pitch-two-tier .fch-fan { --min-step: 30px; --rim: 5px; --part: 3px; }
+.pc-stacked .pitch-two-tier .fch-fan.count-13 { --min-step: 30px; --rim: 6px; }
+.pitch-two-tier .fch-fan .discard-x { top: calc(var(--paper) * .61); }
 .pc-center:has(.pt-stage) { inset: 0; max-width: 100%; overflow: visible; }
 .pitch-surface[data-phase="score"]:not(.pc-holding) .pc-center { bottom: 0; padding: 6px 4px; }
 .pitch-surface[data-phase="score"]:not(.pc-holding) .pc-backs { visibility: hidden; }
@@ -2992,16 +3013,32 @@ body.in-game:has(.pitch-surface) #table-feedback:empty { display: none; }
   text-wrap: balance; overflow-wrap: anywhere;
   font: 700 clamp(16px,2.2cqw,25px) Georgia,serif; color: #fff9ed; }
 .pc-hand { position: absolute; width: 100%; bottom: var(--foot); }
+/* The pool sits on the felt, behind both rows. Its width follows the cards,
+   including a single remaining choice on a wide table. */
+.pc-hand::before, .pitch-two-tier:not([inert]) .fch-fan:has(.playable)::before {
+  content: ""; position: absolute; z-index: -1; pointer-events: none;
+  left: 50%; translate: -50% 0; top: calc(-.74 * var(--width));
+  width: calc(var(--span) + 1.35 * var(--width)); height: calc(1.78 * var(--width));
+  background: radial-gradient(ellipse 50% 50%, #ffe39c78 10%, #ffdf9952 52%, transparent);
+}
+.pitch-two-tier .fch-fan { position: relative; --width: var(--paper); --span: min(90%, 440px); }
+.pitch-surface:has(> :is(.pc-hand,.pitch-two-tier)[inert]) .pc-self .pc-turn { visibility: hidden; }
+.pc-hand::before { opacity: 0; }
+.pc-hand:not([inert]):has(.pc-held:enabled)::before { opacity: 1; }
+.pc-hand[inert] .pc-held > .pc-paper, .pc-held:disabled > .pc-paper,
+.pitch-two-tier .fch-card:not(.playable), .pitch-two-tier[inert] .fch-card { filter: brightness(.8); }
+.pc-hand:not([inert]) .pc-held:enabled > .pc-paper { box-shadow: 0 4px 13px #021a1499; }
+@media (prefers-reduced-motion: no-preference) {
+  .pc-hand::before { transition: opacity 180ms ease-out; }
+  .pc-held > .pc-paper { transition: filter 180ms ease-out; }
+}
 .pc-held {
   position: absolute; width: var(--width); height: calc(var(--width) * 1.4); border: 0; background: none;
   padding: 0; touch-action: none; opacity: 1; border-radius: 8% / 6%; isolation: isolate; cursor: pointer;
   box-shadow: 0 3px 8px #03191566; -webkit-tap-highlight-color: transparent;
 }
 .pc-held:disabled { opacity: 1; cursor: default; }
-.pc-held.unavailable { filter: brightness(.69); }
-.pc-held.pc-burning {
-  filter: saturate(.45) brightness(.70);
-}
+.pc-hand .pc-held:is(.unavailable,.pc-burning) > .pc-paper { filter: saturate(.45) brightness(.66); }
 .pc-held.pc-arrived > .pc-paper { box-shadow: 0 -2px 7px #08211552; }
 .pc-held * { pointer-events: none; }
 .pc-paper, .pc-paper .paper { display: block; position: relative; width: 100%; height: 100%; border-radius: 8% / 6%; }

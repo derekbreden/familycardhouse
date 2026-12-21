@@ -24,9 +24,6 @@ body.in-game, .app-shell { min-height: 100dvh; }
   .game-root:has(.bid-well) .fch-context-bar { margin-bottom: 5px; }
   .game-root .bid-well { padding: 9px; }
   .game-root .bid-well-head { margin-bottom: 5px; }
-  .pitch-two-tier .fch-fan.compact-tier { --paper: 66px; padding-top: 7px; }
-  .pitch-two-tier .fch-fan.count-13.compact-tier .fch-fan-slot { margin-bottom: -32px; }
-  .pitch-two-tier .fch-fan + .fch-fan { margin-top: -36px; }
   .game-root:has(.pt-stage) { gap: 4px; }
   .game-root:has(.pt-stage) .fch-context-bar { min-height: 0; margin-bottom: 6px; }
   .game-root .pt-stage .pt-field { --w: min(17cqw, 7.45svh); }

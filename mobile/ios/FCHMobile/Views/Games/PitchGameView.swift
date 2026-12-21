@@ -202,7 +202,7 @@ struct PitchGameView: View {
     }
 
     private var actor: String? {
-        if showingTrick != nil { return nil }
+        if showingTrick != nil || submitted == snapshot.version { return nil }
         return isMyTurn ? seatID : snapshot.activeSeats.first
     }
 
@@ -492,8 +492,7 @@ struct PitchGameView: View {
         .animation(reduceMotion ? nil : .easeOut(duration: 0.3), value: plays.map(\.id))
     }
 
-    private func placeCards(_ places: PitchHandPlaces, label: CGFloat, burns: Set<UInt32>, settling: Bool) -> some View {
-        let canPlay = !settling && showingTrick == nil && snapshot.phase == "play" && isMyTurn
+    private func placeCards(_ places: PitchHandPlaces, label: CGFloat, burns: Set<UInt32>, choices: Set<UInt32>) -> some View {
         let cards = orderedHand
         let size = places.card
         let active = swipingCardID ?? inspectedCardID
@@ -504,10 +503,11 @@ struct PitchGameView: View {
                 let span = places.exposed(index, count: cards.count)
                 let burn = burns.contains(item.id)
                 let drawn = exchangeVisible && !playedOpeningCard && drew(item.card)
-                let playable = canPlay && !burn && state.legal.playableCardIDs.contains(item.id)
+                let tone = PitchHandTone(item.id, choices: choices, setAside: burn)
+                let playable = tone == .choice
                 let selected = active == item.id && playable
                 PitchHeldCard(paper: paper(item.card, width: size), selected: selected,
-                              playable: playable, dimmed: burn || (canPlay && !playable),
+                              tone: tone,
                               labelHeight: label, span: span, tracking: { lifted in
                     if lifted && playable { swipingCardID = item.id }
                     else if swipingCardID == item.id { swipingCardID = nil }
@@ -608,6 +608,9 @@ struct PitchGameView: View {
                                         layout: places, discard: piles.discard)
         let sequence = opening.flatMap { $0.matches(now) ? $0 : nil }
         let motion = reduceMotion || sequence?.start == openingFinished ? nil : sequence
+        let canPlay = isMyTurn && snapshot.phase == "play" && showingTrick == nil
+            && motion == nil && submitted != snapshot.version
+        let playableIDs = canPlay ? Set(state.legal.playableCardIDs).subtracting(now.setAside) : []
         let burningHere = motion?.kind == .burn && motion?.before.burned != now.burned
         let showingOpening = motion != nil && motion?.kind != .burn
         let topDiscard = now.lastMiss ?? sequence?.discarded(in: now).last
@@ -636,6 +639,12 @@ struct PitchGameView: View {
         }
         return ZStack(alignment: .topLeading) {
             Color.clear.contentShape(Rectangle()).onTapGesture { inspectedCardID = nil }
+            if count > 0 {
+                let width = card + places.spacing(first, count: count) * CGFloat(count - first - 1)
+                PitchHandLight(active: !playableIDs.isEmpty)
+                    .frame(width: width + min(140, card * 1.3), height: stepY + card * 1.48)
+                    .position(x: w / 2, y: places.top + stepY / 2 + card * 0.14)
+            }
             ForEach(Array(chairs.enumerated()), id: \.element) { i, seat in
                 let side = i == 0 || i == chairs.count - 1
                 let left = i < (threeDeep ? 2 : middle)
@@ -763,7 +772,7 @@ struct PitchGameView: View {
                     if snapshot.phase == "auction" {
                         candidateTrumpPreviewBar(profile: profile).position(x: w / 2, y: field + above / 2)
                     }
-                    placeCards(places, label: label, burns: now.setAside, settling: motion?.kind == .burn)
+                    placeCards(places, label: label, burns: now.setAside, choices: playableIDs)
                 }
             }
         }
@@ -914,13 +923,14 @@ struct PitchGameView: View {
 
                 HStack(spacing: 8) {
                     Button {
+                        guard submitted != snapshot.version else { return }
+                        submitted = snapshot.version
                         HouseHaptics.medium()
                         let ordered = state.yourHand.map(\.id).filter { activeDiscards.contains($0) }
                         onAction([
                             "action": "discard",
                             "card_ids": .array(ordered.map { .from($0) }),
                         ])
-                        selectedDiscardIDs.removeAll()
                     } label: {
                         let btnTitle: String = {
                             if count == 0 { return "Keep All \(state.yourHand.count)" }
@@ -956,6 +966,7 @@ struct PitchGameView: View {
                         .buttonStyle(.plain)
                     }
                 }
+                .disabled(submitted == snapshot.version)
             } else {
                 Text("Waiting for other players to discard")
                     .font(.subheadline.weight(.medium))
@@ -1008,6 +1019,8 @@ struct PitchGameView: View {
     private func twoTierExchangeFan(availableWidth: CGFloat, profile: TableLayoutProfile) -> some View {
         let part = exchangePartition
         let marked = effectiveDiscardIDs
+        let available = marked.count < requiredMaxDiscard ? discardableIDSet : marked
+        let choices = submitted == snapshot.version ? [] : available.subtracting(mandatoryDiscardIDSet)
         return VStack(spacing: profile.isCompact ? -18 : -24) {
             if !part.trumpKeepers.isEmpty {
                 VStack(spacing: 2) {
@@ -1021,10 +1034,10 @@ struct PitchGameView: View {
                         profile: profile,
                         availableWidth: availableWidth,
                         trumpSuitForAccent: state.trump?.playingSuit,
-                        playableIDs: discardableIDSet,
+                        playableIDs: choices,
                         markedDiscardIDs: marked,
                         mandatoryKeeperIDs: mandatoryKeeperIDs,
-                        isCompactTier: true,
+                        isPitchExchange: true,
                         onCardTap: { card in toggleDiscard(card) }
                     )
                 }
@@ -1039,14 +1052,20 @@ struct PitchGameView: View {
                         profile: profile,
                         availableWidth: availableWidth,
                         trumpSuitForAccent: state.trump?.playingSuit,
-                        playableIDs: discardableIDSet,
+                        playableIDs: choices,
                         markedDiscardIDs: marked,
-                        isCompactTier: true,
+                        isPitchExchange: true,
                         onCardTap: { card in toggleDiscard(card) }
                     )
                 }
                 .zIndex(2)
             }
+        }
+        .background(alignment: .bottom) {
+            PitchHandLight(active: !choices.isEmpty)
+                .frame(height: profile.isCompact ? 154 : 210)
+                .padding(.horizontal, -48)
+                .padding(.bottom, -12)
         }
     }
 

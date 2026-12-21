@@ -697,8 +697,10 @@ export function renderPitch(root, view, ctx) {
               ? `Confirm ${remaining} ${remaining === 1 ? 'Trump' : 'Trumps'}`
               : `Confirm ${keepTarget}-Card Hand`)));
       commit.onclick = () => {
+        if (extra.inert || !extra.isConnected) return;
+        extra.inert = well.inert = true;
+        setTimeout(() => { extra.inert = well.inert = false; }, 1500);
         sendAction({ action: 'discard', card_ids: [...selectedDiscardIds] });
-        selectedDiscardIds.clear();
       };
 
       actions.append(commit);
@@ -787,16 +789,17 @@ export function renderPitch(root, view, ctx) {
     const mandatorySet = new Set(handRaw.map((c) => c.id).filter((id) => !discardableSet.has(id)));
     const maxD = discAction.max_cards ?? discardableSet.size;
     const part = pitchExchangePartition(handRaw, { trumpSuit: st.trump, pointsMode });
-
-    const toggleDisc = (card) => {
-      if (!discardableSet.has(card.id)) return;
-      if (selectedDiscardIds.has(card.id)) {
-        if (mandatoryDiscardSet.has(card.id)) return;
-        selectedDiscardIds.delete(card.id);
-      } else if (selectedDiscardIds.size < maxD) {
-        selectedDiscardIds.add(card.id);
-      }
-      rerender();
+    const choices = new Set([...discardableSet].filter(id => !mandatoryDiscardSet.has(id) &&
+      (selectedDiscardIds.has(id) || selectedDiscardIds.size < maxD)));
+    const fan = {
+      prefs, equalJokers: firstJokerHigh, trumpSuitForAccent: st.trump,
+      playableIds: choices, markedDiscardIds: selectedDiscardIds, mandatoryKeeperIds: mandatorySet,
+      compactTier: true, allowPreselect: false,
+      onCardClick(card) {
+        if (extra.inert || !extra.isConnected) return;
+        if (!selectedDiscardIds.delete(card.id)) selectedDiscardIds.add(card.id);
+        rerender();
+      },
     };
 
     const twoTier = document.createElement('div');
@@ -806,28 +809,9 @@ export function renderPitch(root, view, ctx) {
       lbl.className = 'pitch-tier-label';
       lbl.textContent = `Trump (${part.trumpKeepers.length})`;
       twoTier.append(lbl);
-      twoTier.append(renderHeldFan(part.trumpKeepers, {
-        prefs,
-        equalJokers: firstJokerHigh,
-        trumpSuitForAccent: st.trump,
-        playableIds: discardableSet,
-        markedDiscardIds: selectedDiscardIds,
-        mandatoryKeeperIds: mandatorySet,
-        compactTier: true,
-        onCardClick: toggleDisc,
-      }));
+      twoTier.append(renderHeldFan(part.trumpKeepers, fan));
     }
-    if (part.offSuitPool.length) {
-      twoTier.append(renderHeldFan(part.offSuitPool, {
-        prefs,
-        equalJokers: firstJokerHigh,
-        trumpSuitForAccent: st.trump,
-        playableIds: discardableSet,
-        markedDiscardIds: selectedDiscardIds,
-        compactTier: true,
-        onCardClick: toggleDisc,
-      }));
-    }
+    if (part.offSuitPool.length) twoTier.append(renderHeldFan(part.offSuitPool, fan));
     extra = twoTier;
   }
 
@@ -1097,8 +1081,11 @@ function pitchTricks(root, view, ctx) {
     }
     const stage = trickNode('div', 'pt-stage');
     stage.setAttribute('aria-live', 'polite');
+    const table = center.closest('.pitch-surface');
+    const hand = table.querySelector('.pc-hand');
     function show(plays, won, entering) {
-      center.closest('.pitch-surface').classList.toggle('pc-holding', won);
+      table.classList.toggle('pc-holding', won);
+      if (won && hand) hand.inert = true;
       const field = trickNode('div', 'pc-trick');
       const pending = won ? 0 : order.filter(seat =>
         s.hand_counts?.[seat] > 0 && !plays.some(p => p.seat === seat)).length;
@@ -1140,9 +1127,7 @@ function pitchTricks(root, view, ctx) {
         if (!motion) return;
         // Measure the new trick after the table has sized its slots. Each
         // piece of paper starts at its own old location, including both rows.
-        const table = center.closest('.pitch-surface');
         const waiting = plays.at(-1).burned_cards?.length && !won;
-        const hand = table.querySelector('.pc-hand');
         if (waiting) {
           table.classList.add('pc-landing');
           if (hand) hand.inert = true;
@@ -1231,7 +1216,8 @@ function pitchTricks(root, view, ctx) {
       }
       function resume() {
         snapshot.holdUntil = 0;
-        center.closest('.pitch-surface').classList.remove('pc-holding');
+        table.classList.remove('pc-holding');
+        if (hand) hand.inert = false;
         for (const el of cards) el.style.transition = '';
         caption.remove();
         if (!inPlay) {

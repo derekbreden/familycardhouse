@@ -17,6 +17,10 @@ async function waitForUrl(host) {
 }
 
 async function playPitch(pages) {
+  const litHands = () => Promise.all(pages.map(p => p.evaluate(() => {
+    const hand = document.querySelector('.pc-hand');
+    return !!hand && getComputedStyle(hand, '::before').opacity === '1';
+  })));
   const active = selector => Promise.any(pages.map(async page => {
     const button = page.locator(selector).first();
     await button.waitFor();
@@ -47,6 +51,7 @@ async function playPitch(pages) {
     });
     assert.deepEqual(geometry, { cameras: 5, shapes: 1, obscured: false, backs: 36, hands: 9 });
   }
+  assert.deepEqual(await litHands(), pages.map(() => false));
   for (let bid = 0; bid < 5; bid++) {
     const button = await active(bid === 0 ? '.bid-btn' : '.bid-pass-btn');
     await button.click();
@@ -84,12 +89,13 @@ async function playPitch(pages) {
   assert.equal(await picked.getAttribute('data-card'), id);
   await page.waitForTimeout(1700);
   assert.deepEqual(await picked.boundingBox(), original);
+  assert.deepEqual(await litHands(), pages.map(p => p === page));
   await page.mouse.click(x, y);
   for (const guest of pages) await guest.locator(`.pt-spot[data-card="${id}"]`).waitFor();
   // A player who received no trumps has no place in the trick.
   const played = [id];
   while (played.length < pages.length) {
-    const next = await active('.pitch-surface:not(.pc-holding) .pc-held:enabled, .pc-holding .pc-trick, .pc-collected');
+    const next = await active('.pc-hand:not([inert]) .pc-held:enabled, .pc-holding .pc-trick, .pc-collected');
     if (!(await next.evaluate(el => el.classList.contains('pc-held')))) break;
     const cardId = await next.getAttribute('data-card');
     assert.ok(!played.includes(cardId));

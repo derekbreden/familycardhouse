@@ -146,10 +146,18 @@ public class PitchTableTest {
         }
     }
 
+    private void checkHandLight(boolean choosing) throws Exception {
+        waitFor("getComputedStyle($('.pc-hand'),'::before').opacity === '" + (choosing ? "1" : "0") + "'"
+            + " && [...document.querySelectorAll('.pc-held')].every(b => "
+            + "(getComputedStyle(b.querySelector('.pc-paper')).filter === 'none') === ("
+            + choosing + " && !b.disabled))");
+    }
+
     private void playExchange() throws Exception {
         tap("#solo a[href$='game=pitch']");
         waitFor("$('.pitch-surface[data-count=\"5\"]') && count('.pc-held') === 9 && $('.bid-btn')");
         checkTableBounds();
+        checkHandLight(false);
         capture("03-bid");
         tap(".bid-btn[aria-label='Bid 13']");
         waitFor("count('.pc-suit') === 4");
@@ -160,11 +168,14 @@ public class PitchTableTest {
         tap(".pc-suit:nth-child(" + suit + ")");
         tap(".pc-commit");
         tap(".pc-rank");
+        checkHandLight(false);
         capture("04-call");
         tap(".pc-commit");
         waitFor("$('.pc-stock .back') && $('.pc-hand[inert]') && !$('.pc-held:enabled')");
+        checkHandLight(false);
         capture("05-kitty");
         waitFor("$('.pc-held:enabled') && !$('.pc-hand[inert]') && !$('.pc-flight')");
+        checkHandLight(true);
         capture("06-ready");
         int trumps = Integer.parseInt(js("count('.pc-held')"));
         int extras = Math.max(0, trumps - 6);
@@ -174,6 +185,7 @@ public class PitchTableTest {
         String burns = js("[...document.querySelectorAll('.pc-burning')].map(b=>b.dataset.card)");
         tap(".pc-held:enabled");
         waitFor("$('.pc-held.chosen')");
+        checkHandLight(true);
         assertEquals("Selecting keeps the hand intact", trumps, Integer.parseInt(js("count('.pc-held')")));
         assertEquals("Only the set-aside cards are dimmed", extras, Integer.parseInt(js("count('.pc-burning')")));
         capture("07-choice");

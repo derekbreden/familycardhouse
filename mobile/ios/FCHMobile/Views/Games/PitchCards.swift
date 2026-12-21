@@ -36,15 +36,70 @@ struct PitchPaper: View {
     }
 }
 
-extension PitchPaper {
-    func burnShade(_ dimmed: Bool) -> some View {
-        overlay {
-            if dimmed {
-                RoundedRectangle(cornerRadius: width * 0.08, style: .continuous)
-                    .fill(Color(red: 0.06, green: 0.14, blue: 0.12).opacity(0.37))
+enum PitchHandTone {
+    case resting, choice, unavailable
+
+    init(_ id: UInt32, choices: Set<UInt32>, setAside: Bool = false) {
+        if setAside { self = .unavailable }
+        else if choices.contains(id) { self = .choice }
+        else { self = choices.isEmpty ? .resting : .unavailable }
+    }
+
+    var shade: Color {
+        switch self {
+        case .resting: .black.opacity(0.2)
+        case .choice: .clear
+        case .unavailable: Color(red: 0.06, green: 0.14, blue: 0.12).opacity(0.37)
+        }
+    }
+}
+
+struct PitchCardLight: ViewModifier {
+    let tone: PitchHandTone?
+    let radius: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        if let tone {
+            let sheet = RoundedRectangle(cornerRadius: radius, style: .continuous)
+            content.background {
+                sheet.fill(.black)
+                    .shadow(color: .black, radius: 7, y: 4)
+                    .opacity(tone == .choice ? 0.5 : 0)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: tone)
+            }
+            .overlay {
+                sheet.fill(tone.shade)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: tone)
                     .allowsHitTesting(false)
             }
+        } else {
+            content
         }
+    }
+}
+
+extension PitchPaper {
+    func inHand(_ tone: PitchHandTone? = .resting) -> some View {
+        modifier(PitchCardLight(tone: tone, radius: width * 0.08))
+    }
+}
+
+struct PitchHandLight: View {
+    let active: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let light = Color(red: 1, green: 0.89, blue: 0.61)
+        EllipticalGradient(stops: [
+            .init(color: light.opacity(0.44), location: 0),
+            .init(color: light.opacity(0.26), location: 0.55),
+            .init(color: light.opacity(0), location: 1)
+        ], center: .center, startRadiusFraction: 0, endRadiusFraction: 0.5)
+        .opacity(active ? 1 : 0)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: active)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 
@@ -81,8 +136,7 @@ struct PitchReviewStack: View {
 struct PitchHeldCard: View {
     let paper: PitchPaper
     let selected: Bool
-    let playable: Bool
-    let dimmed: Bool
+    let tone: PitchHandTone
     let labelHeight: CGFloat
     let span: CGFloat
     let tracking: (Bool) -> Void
@@ -98,6 +152,7 @@ struct PitchHeldCard: View {
 
     var body: some View {
         let width = paper.width
+        let playable = tone == .choice
         let value = paper.card.joker != nil && paper.equalJokers ? "Joker" : paper.card.shortLabel
         let marked = selected || upright(movement)
         let left = paper.prefs.handedness == .left
@@ -110,7 +165,7 @@ struct PitchHeldCard: View {
                         .foregroundStyle(.white)
                         .frame(width: span, height: labelHeight)
                 }
-                paper.burnShade(dimmed)
+                paper.inHand(tone)
             }
             .background {
                 if marked {

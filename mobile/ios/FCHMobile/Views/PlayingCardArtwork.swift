@@ -216,6 +216,7 @@ struct PlayingCardView: View {
             cardBody
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(spokenName)
+                .accessibilityAddTraits(isMarkedForDiscard ? .isSelected : [])
         }
     }
 
@@ -253,8 +254,6 @@ struct PlayingCardView: View {
 
             // Discard mark overlay for Pitch 2-tier exchange (large crisp crimson X on EXPOSED index side!)
             if isMarkedForDiscard {
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .fill(HousePalette.well.opacity(0.28))
                 VStack(spacing: 0) {
                     HStack {
                         if mirrorIndexRight { Spacer(minLength: 0) }
@@ -392,19 +391,21 @@ struct HeldCardFan: View {
     var mandatoryKeeperIDs: Set<UInt32> = []
     var dimNonPlayable: Bool = false
     /// Slightly tighter dimensions when rendering two stacked exchange tiers.
-    var isCompactTier: Bool = false
+    var isPitchExchange: Bool = false
     var onCardTap: ((WireCard) -> Void)? = nil
 
     private var isLeftHanded: Bool { prefs.handedness == .left }
 
     var body: some View {
         let layout = HeldHandLayout(gaps: cards.map(\.gapBefore), availableWidth: availableWidth,
-                                    compact: profile.isCompact, tier: isCompactTier, leftHanded: isLeftHanded)
+                                    compact: profile.isCompact, tier: isPitchExchange, leftHanded: isLeftHanded)
         ZStack(alignment: .topLeading) {
             ForEach(Array(cards.enumerated()), id: \.element.id) { idx, item in
                 let position = layout.positions[idx]
                 let isDiscard = markedDiscardIDs.contains(item.card.id)
                 let isDimmed = dimNonPlayable && !playableIDs.contains(item.card.id)
+                let tone = isPitchExchange ? PitchHandTone(item.id, choices: playableIDs) : nil
+                let tap = isPitchExchange && tone != .choice ? nil : onCardTap
                 PlayingCardView(
                     card: item.card.toPitchCard(),
                     prefs: prefs,
@@ -414,19 +415,20 @@ struct HeldCardFan: View {
                     trumpSuitForAccent: trumpSuitForAccent,
                     isMandatoryKeeper: mandatoryKeeperIDs.contains(item.card.id),
                     isMarkedForDiscard: isDiscard,
-                    isPlayable: onCardTap != nil,
+                    isPlayable: tap != nil,
                     isDimmed: isDimmed,
                     isSelected: selectedIDs.contains(item.card.id),
                     explicitWidth: layout.cardWidth,
                     mirrorIndexRight: isLeftHanded,
                     directionalShadowX: isLeftHanded ? 4.5 : -4.5,
-                    action: onCardTap.map { handler in
+                    action: tap.map { handler in
                         {
                             HouseHaptics.light()
                             handler(item.card)
                         }
                     }
                 )
+                .modifier(PitchCardLight(tone: tone, radius: max(5, layout.cardWidth * 0.096)))
                 .rotationEffect(.degrees(position.degrees), anchor: .bottom)
                 .position(x: position.x, y: position.y + (isDiscard ? 6 : 0))
                 .zIndex(Double(idx))

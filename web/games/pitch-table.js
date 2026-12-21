@@ -42,7 +42,6 @@ function heldCards(root, view, ctx, ordered, legal, trump) {
     ? s.your_exchange?.drawn_card_ids : []);
   const aside = new Set(s.your_exchange?.set_aside_card_ids);
   const leaving = ordered.filter(({card}) => aside.has(card.id)).map(({card}) => cardName(card, equal));
-  let sent = false;
   function indicate(id) {
     for (const { button, card, label } of buttons) {
       const picked = card.id === id;
@@ -58,11 +57,11 @@ function heldCards(root, view, ctx, ordered, legal, trump) {
     indicate(id);
   }
   function play(id) {
-    if (sent || !legal.has(id) || !hand.isConnected || root.querySelector('.pc-holding,.pc-landing')) return;
-    sent = true;
+    if (hand.inert || !legal.has(id) || !hand.isConnected) return;
+    hand.inert = true;
     select(null);
     // A rejected live submission leaves this view mounted. Accept a fresh choice.
-    setTimeout(() => { sent = false; }, 1500);
+    setTimeout(() => { hand.inert = false; }, 1500);
     ctx.sendAction({action:'play_card', card_id:id});
   }
   hand.onkeydown = e => {
@@ -130,7 +129,7 @@ function heldCards(root, view, ctx, ordered, legal, trump) {
       if (commit) play(card.id);
     };
     button.onclick = e => {
-      if (sent || !hand.isConnected || (moved && e.detail) || root.querySelector('.pc-holding,.pc-landing')) return;
+      if (hand.inert || !hand.isConnected || (moved && e.detail)) return;
       if (selection.id === card.id) play(card.id);
       else select(card.id);
     };
@@ -833,8 +832,7 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     const upperHeight = !first ? 0 : phase === 'play'
       ? Math.ceil(size * .60 + label + lift + 6) : Math.round(size * .74);
     const height = lowerHeight + upperHeight;
-    const space = phase === 'cut' ? 0 : extra?.classList.contains('pitch-two-tier') ? extra.offsetHeight :
-      height + headroom;
+    const space = phase === 'cut' ? 0 : height + headroom;
     table.style.setProperty('--space', (scoring ? 0 : space)+'px');
     // Keep the next draw under the pointer as the seventh trump opens a new row.
     const reserve = phase === 'kitty' && !first && stacked ? Math.round(size * .74) : 0;
@@ -859,6 +857,13 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     for (const [key,value] of Object.entries(vars)) table.style.setProperty('--'+key,value+'px');
     table.classList.toggle('pc-row',row);
     table.classList.toggle('pc-narrow',cameraW < 102 && stacked);
+    if (extra?.classList.contains('pitch-two-tier')) {
+      // Reserve the confirmation and turn before fitting a full kitty into the hand.
+      const needed = centerTop + Math.max(tray, myself.offsetHeight + 10) + center.firstElementChild.offsetHeight + 7;
+      extra.style.setProperty('--controls', Math.ceil(needed)+'px');
+      extra.style.setProperty('--fan-inset', (short ? cameraW + 8 : 0)+'px');
+      table.style.setProperty('--space', extra.offsetHeight+'px');
+    }
     if (phase === 'kitty') {
       const kit = center.querySelector('.pc-kitty');
       const room = center.clientHeight;
@@ -926,10 +931,12 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     for (const [key,value] of Object.entries(geometry)) table.style.setProperty('--'+key,value+'px');
     hand.style.height = height+'px';
     const handWidth = short ? w - 2*cameraW - 16 : w;
+    let span = 0;
     hand.querySelectorAll('.pc-held').forEach((btn,i) => {
       const top = i < first, total = top ? first : ordered.length-first;
       const inset = stacked ? Math.max(3, Math.min(10,(handWidth - size - (total-1)*44)/2)) : 10;
       const step = Math.min(size*1.16,(handWidth - 2*inset - size)/Math.max(total-1,1));
+      span = Math.max(span, size + (total - 1) * step);
       const offset = i - (top ? 0 : first);
       const index = ctx.prefs?.handedness === 'left' ? total - 1 - offset : offset;
       btn.classList.toggle('pc-upper',top);
@@ -940,6 +947,7 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
       btn.style.left = (w-size)/2 + (index - (total-1)/2)*step + 'px';
       btn.style.bottom = top ? lowerHeight+'px' : '0';
     });
+    hand.style.setProperty('--span', span + 'px');
     if (!s.trump || opening(view)) {
       for (const btn of hand.querySelectorAll('.pc-held')) {
         history.poses.set(Number(btn.dataset.card), btn.getBoundingClientRect());

@@ -201,7 +201,7 @@ struct PitchOpeningCards: View {
                     if distance < 0.4 {
                         CardBackView(width: size)
                     } else {
-                        paper(card, size, false)
+                        paper(card, size, false).inHand()
                     }
                 }
                 .scaleEffect(x: side / size * max(0.08, min(1, abs(distance - 0.4) * 5)), y: side / size)
@@ -271,7 +271,7 @@ struct PitchOpeningCards: View {
                 let distance = opening.progress(now, offset + 0.18, offset + 0.75)
                 let originalIndex = before.hand.firstIndex(of: card) ?? index
                 let point = before.layout.center(originalIndex, count: before.hand.count)
-                paper(card, before.layout.card, false)
+                paper(card, before.layout.card, false).inHand(shrink == 0 ? .resting : nil)
                     .scaleEffect(1 - shrink + shrink * piles.size / before.layout.card)
                     .position(piles.route(hand: point, top: current.layout.top, to: piles.discard, distance: distance))
                     .zIndex(24 + Double(index))
@@ -286,7 +286,7 @@ struct PitchOpeningCards: View {
                 let oldIndex = before.hand.firstIndex(of: card) ?? 0
                 let previous = before.hand.indices.contains(oldIndex) ? before.center(oldIndex) : point
                 let width = before.layout.card + sweep * (layout.card - before.layout.card)
-                paper(card, layout.card, false)
+                paper(card, layout.card, false).inHand()
                     .scaleEffect(width / layout.card)
                     .position(previous.moved(to: point, by: sweep))
                     .zIndex(Double(index))
@@ -322,7 +322,7 @@ struct PitchOpeningCards: View {
         ForEach(Array(before.hand.enumerated()), id: \.element.id) { index, card in
             if let i = current.hand.firstIndex(of: card) {
                 let end = current.layout.center(i, count: current.hand.count)
-                paper(card, current.layout.card, false)
+                paper(card, current.layout.card, false).inHand()
                     .position(before.center(index).moved(to: end, by: close))
                     .zIndex(Double(index))
             }
@@ -380,7 +380,7 @@ struct PitchPlayStack: View {
         let stroke: Color = won && !under ? .mint : .clear
         let rotation = angle + Angle.degrees(under && !gathered ? -2 : 0)
         return paper(card, width, !local || distance > 0.5)
-            .burnShade(under)
+            .modifier(PitchCardLight(tone: under ? .unavailable : nil, radius: width * 0.08))
             .overlay(RoundedRectangle(cornerRadius: width * 0.08).stroke(stroke, lineWidth: 3))
             .scaleEffect(scale * size / width)
             .rotationEffect(rotation * distance)
