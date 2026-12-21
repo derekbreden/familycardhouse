@@ -2,7 +2,7 @@ import { cardParts, cleanSeatLabel, pitchCardRole, renderSeatPod, seatsClockwise
 import { back, deckDefs, face, pip } from './pitch-deck.js';
 
 export const pitchPace = {
-  land: 1500, read: 2850, sweep: 700, linger: 2250,
+  land: 1500, read: 2850, sweep: 700, linger: 6000,
   get nextLead() { return this.land + this.read + this.sweep + this.linger; },
 };
 

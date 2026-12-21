@@ -5,7 +5,7 @@ enum PitchPace {
     static let land = 1500
     static let read = 2850
     static let sweep = 700
-    static let linger = 2250
+    static let linger = 6000
     static let nextLead = land + read + sweep + linger
 }
 
