@@ -9,10 +9,10 @@ On Sunday the host can deal Pitch from the first view. A player can make the ind
 | Place | Whose choice | How long it lasts | How to get there |
 | --- | --- | --- | --- |
 | **The House** | A host manages the door, seats, saved rules and copies. Guests can read the rules. | House records survive the next visit. A deal carries its own rule snapshot. | From the lobby or Table Menu. House Rules sits beside Deal. |
-| **My Deck** | The player chooses a name, cards, playing hand, room appearance and call preferences. | Saved on this device. Reset needs confirmation. | From the shelf, lobby or Table Menu. Changes appear on the same hand. |
+| **Settings** | The player chooses cards, playing hand, room appearance, display name, and call preferences. | Saved on this device. Reset needs confirmation. | From the game shelf, lobby, or Table Menu — **never on the cold-launch welcome screen or join-a-table screen**. Plain **Settings** (never cute costumes like "My Deck"). Changes appear on the same hand. |
 | **Table Menu** | Each person can check the score, inspect the current rules, use the tools for this hand or step away. | Until Resume. Live play can continue while the menu is open. Solo waits. | One Menu control at the edge of play. |
 
-A visit to My Deck or The House from play leaves the hand in place. Closing the sheet goes back to the menu. The top action resumes the current game. Leaving is separate, last and confirmed while a hand is live. Returning to the lobby keeps the live seat, advances its saved view with other plays and puts **Return to table** above the next deal. Starting a different game over a live hand asks separately because that affects everyone.
+A visit to Settings or The House from play leaves the hand in place. Closing the sheet goes back to the menu. The top action resumes the current game. Leaving is separate, last and confirmed while a hand is live. Returning to the lobby keeps the live seat, advances its saved view with other plays and puts **Return to table** above the next deal. Starting a different game over a live hand asks separately because that affects everyone.
 
 ## One sheet
 
@@ -63,15 +63,15 @@ The [settled Pitch contract](../../docs/games.md#settled-rules-of-13-point-pitch
 
 | Surface | Rules and equipment | The door and the hand |
 | --- | --- | --- |
-| Web host and guests | The saved game record supplies the deal strip. `view.state.rules` supplies the live readout. My Deck uses browser storage for this origin. | The host can copy a link, show a QR, require a knock, answer it and manage each seat. The host service checks permissions. |
-| Desktop | The Tauri window runs the host interface. My Deck also lives beside the local house so a different loopback port can read it. | The desktop token opens the local house. The native bridge handles the clipboard, saving and choosing a house copy, and checking for updates. |
+| Web host and guests | The saved game record supplies the deal strip. `view.state.rules` supplies the live readout. Settings use browser storage for this origin. | The host can copy a link, show a QR, require a knock, answer it and manage each seat. The host service checks permissions. |
+| Desktop | The Tauri window runs the host interface. Settings also live beside the local house so a different loopback port can read them. | The desktop token opens the local house. The native bridge handles the clipboard, saving and choosing a house copy, and checking for updates. |
 | Site and Web Solo | The shelf and live game use the same sheets. Device preferences and per-game Solo setup have separate keys. The Wasm engine receives the chosen rules and seats. | Immediate play with computer tablemates. Video has a visible off state. Changing games during play costs a confirmed decision. |
 | iOS | SwiftUI uses the room palette, native previews and the active seat snapshot. Hosts edit future rules, guests inspect, and Solo deals from its own choices. | Live seats use the house API. A separate native appearance choice follows or overrides the device. |
 | Android | The local companion and bundled Solo table share the browser controls and local preferences. Native storage normalizes the same keys. | A house visited in an external browser has its own browser storage. The host controls access. |
 
 **The door.** Encode only the currently shareable invite in the general QR, including the clear margin needed to scan it. A replacement seat link belongs to one person. Keep it apart from the public invite and clear it on dismissal. Confirm moving a seat, removing someone, replacing invitations, transferring stewardship and replacing a house. A transfer of stewardship leaves the original host as a co-host. Moving a house file is a separate action. A saved copy can contain private seat credentials.
 
-**My Deck.** Around the table is the initial video arrangement. Mic and camera choices govern joining. The live switches control the current call. No personal change edits a shared game configuration. Keeping the same equipment across origins requires the app's own local storage, since a web origin cannot read another house's storage.
+**Settings.** Around the table is the initial video arrangement. Mic and camera choices govern joining. The live switches control the current call. No personal change edits a shared game configuration. Keeping the same equipment across origins requires the app's own local storage, since a web origin cannot read another house's storage. Never place a Settings pill on the cold-launch welcome screen or join-a-table doorway.
 
 **Shared count.** With `manual_count_aloud`, play stays open while a seated player writes or corrects a running total by move number using `record_score`. The pending word and its pencil mark disappear together on a successful challenge. The engine retains the verified arithmetic, withholds the word total in play, and uses its verified totals with rack adjustments at the finish. This is the current implementation choice for the open cadence question in [the Tiles audit](game-audits.md).
 

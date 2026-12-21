@@ -127,7 +127,7 @@ struct PlayingCardView: View {
         case crest      // Hero fanned emblem
         case mini       // Tiny inline / cascade preview
         case table      // Played cards on center baize trick
-        case preview    // My Deck preview
+        case preview    // Settings card fan preview
         case hand       // Held player hand fan
 
         var baseWidth: CGFloat {

@@ -10,6 +10,7 @@ import FCHMobileCore
 ///   - Right: elevated warm-cream `Always-on house` card button (`$20 / month` StoreKit 2)
 /// - Path D: quiet bottom `Already invited? Join a table` link
 /// - Returning live card appears ONLY when a saved family table or active Always-on house exists.
+/// - Zero top-corner settings clutter on the front door.
 struct WelcomeHomeView: View {
     @Bindable var session: HouseSessionModel
 
@@ -31,14 +32,10 @@ struct WelcomeHomeView: View {
             let isWideLandscape = geo.size.width > 820 && geo.size.width > geo.size.height
             let isTablet = geo.size.width >= 680
             let pageContent = VStack(spacing: 0) {
-                topUtilityRow
-                    .padding(.horizontal, isTablet ? 28 : 20)
-                    .padding(.top, 8)
-
                 if isWideLandscape {
-                    landscapeLayout(availableHeight: max(420, geo.size.height - 64))
+                    landscapeLayout(availableHeight: max(420, geo.size.height))
                 } else {
-                    portraitLayout(isTablet: isTablet, availableHeight: max(540, geo.size.height - 60))
+                    portraitLayout(isTablet: isTablet, availableHeight: max(540, geo.size.height))
                 }
             }
             .frame(minHeight: geo.size.height)
@@ -59,31 +56,6 @@ struct WelcomeHomeView: View {
         .task { await session.refreshHouseStatuses() }
     }
 
-    // MARK: - Top Right Calm My Deck Pill
-
-    private var topUtilityRow: some View {
-        HStack {
-            Spacer()
-            Button {
-                HouseHaptics.light()
-                session.showPrefsSheet = true
-            } label: {
-                Label("My Deck", systemImage: "slider.horizontal.3")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(HousePalette.brandCreamText.opacity(0.92))
-                    .padding(.horizontal, 14)
-                    .frame(minHeight: 40)
-                    .background(HousePalette.well.opacity(0.42), in: Capsule(style: .circular))
-                    .overlay(
-                        Capsule(style: .circular)
-                            .strokeBorder(HousePalette.brandCreamText.opacity(0.16), lineWidth: 1)
-                    )
-            }
-            .buttonStyle(.plain)
-            .frame(minHeight: 44)
-        }
-    }
-
     // MARK: - Portrait Composition (iPhone & iPad Portrait)
 
     private func portraitLayout(isTablet: Bool, availableHeight: CGFloat) -> some View {
@@ -91,11 +63,11 @@ struct WelcomeHomeView: View {
         return VStack(spacing: 0) {
             if hasReturningBanner {
                 returningBannerView
-                    .padding(.top, 4)
+                    .padding(.top, 12)
                     .padding(.bottom, 12)
             }
 
-            Spacer(minLength: hasReturningBanner ? 4 : 8)
+            Spacer(minLength: hasReturningBanner ? 8 : 20)
 
             brandHeader(isTablet: isTablet)
                 .padding(.bottom, isTablet ? 26 : 20)

@@ -9,7 +9,7 @@ struct MyDeckView: View {
     @FocusState private var editingName: Bool
 
     var body: some View {
-        RoomSheet(title: "My Deck") {
+        RoomSheet(title: "Settings") {
             DeckPreview(prefs: session.personalPrefs)
             if session.tableSnapshot?.kind == .tiles {
                 HStack(spacing: 5) {
@@ -32,12 +32,15 @@ struct MyDeckView: View {
             RoomChoices(title: "Suit colors", choices: [false, true],
                         selection: $session.personalPrefs.highContrast) { $0 ? "4-Color" : "Classic" }
             RoomLine()
-            RoomChoices(title: "Handedness", choices: Handedness.allCases,
+            RoomChoices(title: "Playing hand", choices: Handedness.allCases,
                         selection: $session.personalPrefs.handedness) { $0 == .left ? "Left" : "Right" }
             RoomLine()
             RoomPicker(title: "Appearance", choices: RoomAppearance.allCases,
                        selection: $appearance, label: \.label)
-            RoomLine()
+
+            Text("Your seat & video")
+                .font(.system(.title2, design: .serif, weight: .semibold))
+                .padding(.top, 24).padding(.bottom, 4)
             HStack(spacing: 12) {
                 Text("Your name")
                 TextField("Name", text: $session.personalPrefs.displayName)
@@ -58,10 +61,7 @@ struct MyDeckView: View {
             .frame(minHeight: 54)
             .contentShape(Rectangle())
             .onTapGesture { editingName = true }
-
-            Text("Family video")
-                .font(.system(.title2, design: .serif, weight: .semibold))
-                .padding(.top, 24).padding(.bottom, 4)
+            RoomLine()
             RoomPicker(title: "Video layout", choices: VideoLayoutPref.mobileCases,
                        selection: $session.personalPrefs.videoLayout, label: \.label)
             if session.personalPrefs.videoLayout != .externalCall {
@@ -75,16 +75,16 @@ struct MyDeckView: View {
                 }
             }
             RoomLine()
-            RoomRow(title: "Reset My Deck", destructive: true) { confirmingReset = true }
-                .confirmationDialog("Reset My Deck?", isPresented: $confirmingReset, titleVisibility: .visible) {
-                    Button("Reset My Deck", role: .destructive) {
+            RoomRow(title: "Reset settings", destructive: true) { confirmingReset = true }
+                .confirmationDialog("Reset settings?", isPresented: $confirmingReset, titleVisibility: .visible) {
+                    Button("Reset settings", role: .destructive) {
                         editingName = false
                         session.personalPrefs = .default
                         appearance = .device
                     }
                     Button("Cancel", role: .cancel) {}
                 } message: {
-                    Text("Clear your name and restore the original card, appearance and video settings on this device?")
+                    Text("Clear your name and restore the original card, appearance, and video settings on this device?")
                 }
         }
         .onAppear { originalName = session.personalPrefs.displayName }

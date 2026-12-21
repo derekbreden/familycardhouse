@@ -22,9 +22,6 @@ struct JoinFamilyTableView: View {
                             .frame(minHeight: 48)
                     }
                     Spacer()
-                    Button { session.showPrefsSheet = true } label: {
-                        Label("My Deck", systemImage: "slider.horizontal.3").frame(minHeight: 48)
-                    }
                 }
                 .foregroundStyle(Room.accent).buttonStyle(.plain)
                 if let context = session.doorway {

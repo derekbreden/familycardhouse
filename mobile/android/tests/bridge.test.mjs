@@ -17,7 +17,7 @@ import {
   savePersonalPrefs,
 } from "../dist/index.js";
 
-test("My Deck starts around the table and normalizes only the supported equipment settings", async () => {
+test("Settings start around the table and normalize only the supported equipment preferences", async () => {
   const storage = createMemoryStorageAdapter();
   const initial = await loadPersonalPrefs(storage);
   assert.deepEqual(initial, DEFAULT_PERSONAL_PREFS);
@@ -256,7 +256,7 @@ test("bundled web/index.html matches the 4-path cold launch and Google Play revi
   assert.equal(bookmark.name, "Live Demo House");
 
   const html = readFileSync(new URL("../web/index.html", import.meta.url), "utf8");
-  assert.match(html, /id="my-deck"[^>]*>My Deck/);
+  assert.match(html, /id="my-deck"[^>]*>Settings/);
   assert.match(html, /id="house-rules"[^>]*>House Rules/);
   const table = readFileSync(new URL("../web/solo/index.html", import.meta.url), "utf8");
   assert.ok(table.includes('src="../native.js"'));

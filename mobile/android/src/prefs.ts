@@ -1,6 +1,6 @@
 /**
  * Personal display and call preferences kept on the player's own Android device.
- * Matches My Deck in the shared Web table and offline practice games.
+ * Matches Settings in the shared Web table and offline practice games.
  */
 
 export type Handedness = "right" | "left";

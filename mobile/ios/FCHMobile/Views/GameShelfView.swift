@@ -15,7 +15,7 @@ struct GameShelfView: View {
                     }
                     Spacer()
                     Button { session.showPrefsSheet = true } label: {
-                        Label("My Deck", systemImage: "slider.horizontal.3").frame(minHeight: 44)
+                        Label("Settings", systemImage: "slider.horizontal.3").frame(minHeight: 44)
                     }
                 }
                 .foregroundStyle(Room.accent)

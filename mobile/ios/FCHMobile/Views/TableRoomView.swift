@@ -547,7 +547,7 @@ struct TableMenuSheet: View {
                     .frame(minHeight: 50)
                 RoomLine()
             }
-            RoomRow(title: "My Deck", symbol: "rectangle.stack") { panel = .deck }
+            RoomRow(title: "Settings", symbol: "slider.horizontal.3") { panel = .deck }
             if let game = snapshot?.kind {
                 if solo {
                     RoomLine()

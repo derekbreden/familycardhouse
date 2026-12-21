@@ -160,7 +160,7 @@ function preview(kind) {
 }
 
 export function openDeck({ prefs = loadPrefs(), kind, onChange, solo = false } = {}) {
-  const { dialog, body } = sheet('prefs-dialog', 'My Deck');
+  const { dialog, body } = sheet('prefs-dialog', 'Settings');
   function change(name, value) {
     prefs = savePrefs(name ? { ...prefs, [name]: value } : defaults);
     onChange?.(prefs);
@@ -179,11 +179,11 @@ export function openDeck({ prefs = loadPrefs(), kind, onChange, solo = false } =
       input.value = prefs.display_name;
     };
     name.append(element('span', '', 'Your name'), input);
-    const reset = element('button', 'plain danger', 'Reset My Deck');
+    const reset = element('button', 'plain danger', 'Reset settings');
     reset.onclick = async () => {
       if (await confirmChoice({
-        title: 'Reset My Deck?', action: 'Reset My Deck', danger: true,
-        message: 'Clear your saved name and restore card, appearance and call settings on this device?',
+        title: 'Reset settings?', action: 'Reset settings', danger: true,
+        message: 'Clear your saved name and restore card, appearance, and video settings on this device?',
       })) {
         change();
         draw();
@@ -197,15 +197,19 @@ export function openDeck({ prefs = loadPrefs(), kind, onChange, solo = false } =
       choice('high_contrast', 'Suit colors', [[false, 'Classic'], [true, '4-Color']], prefs.high_contrast, change),
       choice('handedness', 'Playing hand', hands, prefs.handedness, change),
       picker('appearance', 'Appearance', rooms, prefs.appearance, change),
-      name,
     );
-    if (!solo) body.append(
-      element('h3', '', 'Voice & camera'),
-      picker('video_layout', 'Video layout', layouts, prefs.video_layout, change),
-      toggle('auto_join_audio', 'Join with microphone', prefs.auto_join_audio, change),
-      toggle('auto_join_camera', 'Join with camera', prefs.auto_join_camera, change),
-      toggle('prefer_low_bandwidth', 'Use less data for video', prefs.prefer_low_bandwidth, change),
-    );
+    if (!solo) {
+      body.append(
+        element('h3', '', 'Your seat & video'),
+        name,
+        picker('video_layout', 'Video layout', layouts, prefs.video_layout, change),
+        toggle('auto_join_audio', 'Join with microphone', prefs.auto_join_audio, change),
+        toggle('auto_join_camera', 'Join with camera', prefs.auto_join_camera, change),
+        toggle('prefer_low_bandwidth', 'Use less data for video', prefs.prefer_low_bandwidth, change),
+      );
+    } else {
+      body.append(name);
+    }
     body.append(reset);
   }
   draw();

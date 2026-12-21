@@ -98,7 +98,12 @@ body.companion {
   cursor: default;
 }
 
-body.companion[data-view="cloud"] #my-deck {
+body.companion[data-view="home"] .companion-bar {
+  display: none;
+}
+
+body.companion[data-view="cloud"] #my-deck,
+body.companion[data-view="join"] #my-deck {
   visibility: hidden;
   pointer-events: none;
 }

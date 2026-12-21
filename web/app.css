@@ -2232,7 +2232,7 @@ input.switch {
 #confirm-choice .btn.destructive { background: #a32e30; color: white; }
 #confirm-choice .btn.destructive:hover { background: #8e2025; }
 
-/* My Deck uses the same card stock, inks, indices and handedness as the hand in play. */
+/* Settings card preview uses the same card stock, inks, indices and handedness as the hand in play. */
 .deck-preview {
   --spread: 1;
   display: flex; justify-content: center; align-items: center; min-height: 194px;

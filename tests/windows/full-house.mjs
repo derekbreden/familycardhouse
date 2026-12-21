@@ -138,7 +138,7 @@ async function main() {
     }
 
     assert.deepEqual(errors, [], `Unexpected page errors: ${errors.join('; ')}`);
-    console.log('All six games, invitations, Table Menu and My Deck passed on', channel);
+    console.log('All six games, invitations, Table Menu and Settings passed on', channel);
   } finally {
     await browser?.close();
     if (host?.pid && host.exitCode === null) {

@@ -768,7 +768,7 @@ function updatePrefs(prefs) {
   state.prefs = prefs;
   const status = inGame() ? el('table-feedback') : el('deal-status');
   if (invoke) invoke('save_deck', { prefs }).catch(() => {
-    status.textContent = 'Couldn’t save My Deck on this computer.';
+    status.textContent = 'Couldn’t save settings on this computer.';
   });
   if (prefs.display_name && previous.display_name !== prefs.display_name) {
     json('/api/seat/name', 'POST', { name: prefs.display_name }).then(() => {
