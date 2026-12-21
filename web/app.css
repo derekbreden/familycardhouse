@@ -2909,7 +2909,6 @@ body.in-game:has(.pitch-surface) #table-feedback:empty { display: none; }
   padding-bottom: 14px;
 }
 .pitch-two-tier .fch-fan.compact-tier:last-child { padding-bottom: calc(.44 * var(--paper) + 20px); }
-.pitch-two-tier .fch-card.marked-discard.playable { background: linear-gradient(155deg, var(--ivory), var(--ivory-bot)); }
 .pitch-two-tier .fch-fan.compact-tier .fch-fan-slot {
   height: calc(var(--paper) * .98); margin-bottom: 0;
 }
@@ -3013,24 +3012,35 @@ body.in-game:has(.pitch-surface) #table-feedback:empty { display: none; }
   text-wrap: balance; overflow-wrap: anywhere;
   font: 700 clamp(16px,2.2cqw,25px) Georgia,serif; color: #fff9ed; }
 .pc-hand { position: absolute; width: 100%; bottom: var(--foot); }
-/* The pool sits on the felt, behind both rows. Its width follows the cards,
-   including a single remaining choice on a wide table. */
-.pc-hand::before, .pitch-two-tier:not([inert]) .fch-fan:has(.playable)::before {
-  content: ""; position: absolute; z-index: -1; pointer-events: none;
-  left: 50%; translate: -50% 0; top: calc(-.74 * var(--width));
-  width: calc(var(--span) + 1.35 * var(--width)); height: calc(1.78 * var(--width));
-  background: radial-gradient(ellipse 50% 50%, #ffe39c78 10%, #ffdf9952 52%, transparent);
+@media (max-width: 355px) {
+  .pitch-surface[data-phase="play"]:not(.pc-holding,.pc-landing) .pc-field:has(> .pc-slip) .pc-self .pc-turn {
+    display: grid; grid-template-columns: auto auto; align-items: center; font-size: 14px;
+  }
+  .pc-field:has(> .pc-slip) .pc-self .pc-verb { grid-column: 2; }
 }
-.pitch-two-tier .fch-fan { position: relative; --width: var(--paper); --span: min(90%, 440px); }
 .pitch-surface:has(> :is(.pc-hand,.pitch-two-tier)[inert]) .pc-self .pc-turn { visibility: hidden; }
-.pc-hand::before { opacity: 0; }
-.pc-hand:not([inert]):has(.pc-held:enabled)::before { opacity: 1; }
-.pc-hand[inert] .pc-held > .pc-paper, .pc-held:disabled > .pc-paper,
-.pitch-two-tier .fch-card:not(.playable), .pitch-two-tier[inert] .fch-card { filter: brightness(.8); }
-.pc-hand:not([inert]) .pc-held:enabled > .pc-paper { box-shadow: 0 4px 13px #021a1499; }
+/* Leave the printed corner in the same place through both presses. Height
+   belongs to new draws, including cards set aside under the first lead. */
+.pc-held .pc-indices > g:first-child, .pitch-two-tier .pc-indices > g:first-child {
+  transform: translateY(10px);
+}
+.pc-held > .pc-paper .paper, .pitch-two-tier .fch-card { background: #fff9e9; }
+.pc-held > .pc-paper, .pitch-two-tier .fch-card { filter: brightness(.855) saturate(.94); }
+.pc-hand:not([inert]) .pc-held:enabled > .pc-paper,
+.pitch-two-tier:not([inert]) .fch-card.playable:enabled { filter: brightness(1.028); }
+.pc-hand:not([inert]) .pc-held:enabled:not(.chosen) > .pc-paper::before,
+.pitch-two-tier:not([inert]) .fch-card.playable:enabled::after {
+  content: ""; position: absolute; inset: 0; z-index: 1; border-radius: inherit; pointer-events: none;
+  box-shadow: inset 0 1px 0 #9ac5fd, inset 0 clamp(5px, calc(.05 * var(--width)), 8px) 0 var(--blue);
+}
+.pitch-two-tier .fch-card { --width: var(--paper); }
+.pc-held > .pc-paper { box-shadow: 0 2px #dbc596, 1px 3px 4px #091e1c70, 3px 7px 12px #071d1b4d; }
+.pc-hand:not([inert]) .pc-held:enabled:not(.chosen) > .pc-paper {
+  box-shadow: 0 2px #dac6a4, 1px 4px 5px #091e1c62, 3px 7px 12px #071d1b55;
+}
+.pc-held.chosen > .pc-paper { box-shadow: none; }
 @media (prefers-reduced-motion: no-preference) {
-  .pc-hand::before { transition: opacity 180ms ease-out; }
-  .pc-held > .pc-paper { transition: filter 180ms ease-out; }
+  .pc-held > .pc-paper { transition: filter .4s ease; }
 }
 .pc-held {
   position: absolute; width: var(--width); height: calc(var(--width) * 1.4); border: 0; background: none;
@@ -3038,8 +3048,6 @@ body.in-game:has(.pitch-surface) #table-feedback:empty { display: none; }
   box-shadow: 0 3px 8px #03191566; -webkit-tap-highlight-color: transparent;
 }
 .pc-held:disabled { opacity: 1; cursor: default; }
-.pc-hand .pc-held:is(.unavailable,.pc-burning) > .pc-paper { filter: saturate(.45) brightness(.66); }
-.pc-held.pc-arrived > .pc-paper { box-shadow: 0 -2px 7px #08211552; }
 .pc-held * { pointer-events: none; }
 .pc-paper, .pc-paper .paper { display: block; position: relative; width: 100%; height: 100%; border-radius: 8% / 6%; }
 .pc-held > .pc-paper { position: absolute; top: 0; left: 0; height: calc(var(--width) * 1.4); }

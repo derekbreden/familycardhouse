@@ -15,6 +15,10 @@ let view, applying = false
 function spread() {
   const hand = find('.pc-hand')
   if (!hand) return
+  if (html.dataset.style === 'now') {
+    const widths = [...hand.querySelectorAll('.pc-held')].map(b => Math.abs(2 * b.offsetLeft + b.offsetWidth - hand.clientWidth) + b.offsetWidth)
+    hand.style.setProperty('--span', Math.max(0, ...widths) + 'px')
+  }
   for (const upper of [true, false]) {
     const row = [...hand.querySelectorAll('.pc-held')].filter(el => el.classList.contains('pc-upper') === upper)
     row.forEach((button,i) => {
@@ -25,12 +29,6 @@ function spread() {
   }
 }
 new MutationObserver(spread).observe(root,{attributes:true,subtree:true,attributeFilter:['class']})
-
-function verb() {
-  const label = find('.pc-turn .pc-verb')
-  if (view?.phase !== 'play' || !label || view.state.current_trick.length) return
-  label.textContent = html.dataset.style === 'rim' ? 'lead' : 'play'
-}
 
 function emit(type, detail) {
   if (!applying) frame.dispatchEvent(new CustomEvent(type, {detail}))
@@ -53,7 +51,6 @@ function paint(newGame = false) {
     inner.lastElementChild.setAttribute('preserveAspectRatio','xMidYMid slice')
   })
   spread()
-  verb()
 }
 
 // renderPitch replaces the hand on a new engine version. Carry the look of
@@ -115,7 +112,7 @@ root.addEventListener('keydown', e => {
 
 function options({style, left, faces, blind, mono}) {
   html.dataset.style = style
-  verb()
+  spread()
   html.classList.toggle('faces', faces)
   html.classList.toggle('blind', blind)
   html.classList.toggle('mono', mono)

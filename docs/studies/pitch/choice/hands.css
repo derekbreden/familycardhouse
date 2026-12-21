@@ -8,18 +8,26 @@
 .blind .pc-seats .pc-name:has(+.pc-turn) { display:block }
 .blind .pc-seats .pc-turn { display:none }
 .mono .app-shell { filter:grayscale(1) }
-@media(max-width:355px) {
-  .pc-field:has(> .pc-slip) .pc-self .pc-turn {
-    display:grid;grid-template-columns:auto auto;align-items:center;font-size:14px;
-  }
-  .pc-field:has(> .pc-slip) .pc-self .pc-verb {grid-column:2}
+
+/* Shade & edge uses the actual hand. Keep the old felt glow here for comparison. */
+[data-style="now"] .pc-hand:not([inert]):has(.pc-held:enabled)::before {
+  content:""; position:absolute; z-index:-1; pointer-events:none;
+  left:50%; translate:-50% 0; top:calc(-.74 * var(--width));
+  width:calc(var(--span) + 1.35 * var(--width)); height:calc(1.78 * var(--width));
+  background:radial-gradient(ellipse 50% 50%, #ffe39c78 10%, #ffdf9952 52%, transparent);
 }
-
-/* The current table is a control. All other treatments start from plain paper. */
-html:not([data-style="now"]) .pc-hand::before { content:none }
-html:is([data-style="offer"],[data-style="edge"],[data-style="fan"],[data-style="tabs"],[data-style="space"],[data-style="plain"]) .pc-hand .pc-held:disabled:not(.pc-burning,.unavailable) > .pc-paper,
-html:is([data-style="offer"],[data-style="edge"],[data-style="fan"],[data-style="tabs"],[data-style="space"],[data-style="plain"]) .pc-hand[inert] .pc-held:not(.pc-burning) > .pc-paper { filter:none }
-
+html:not([data-style="rim"],[data-style="offer"]) .pc-hand:not([inert]) .pc-held:enabled:not(.chosen) > .pc-paper::before {
+  content:none;
+}
+html:not([data-style="rim"],[data-style="offer"]) .pc-held .pc-indices > g:first-child { transform:translateY(2px) }
+html:not([data-style="rim"],[data-style="shade"],[data-style="reach"],[data-style="lift"]) .pc-hand {
+  .pc-held > .pc-paper { box-shadow:none; filter:none }
+  .pc-held > .pc-paper .paper { background:linear-gradient(130deg,#fffef8,#f6eddb) }
+  &:not([inert]) .pc-held:enabled > .pc-paper { filter:none; box-shadow:0 4px 13px #021a1499 }
+  .pc-held:is(.unavailable,.pc-burning) > .pc-paper { filter:saturate(.45) brightness(.66) }
+}
+html[data-style="now"] .pc-hand .pc-held:disabled:not(.unavailable,.pc-burning) > .pc-paper,
+html[data-style="now"] .pc-hand[inert] .pc-held:not(.pc-burning) > .pc-paper { filter:brightness(.8) }
 /* Full contrast reversal. */
 [data-style="spot"] .pc-hand .pc-held:disabled:not(.pc-burning,.unavailable) > .pc-paper,
 [data-style="spot"] .pc-hand[inert] .pc-held:not(.pc-burning) > .pc-paper { filter:brightness(.68) !important }
@@ -95,15 +103,15 @@ html:is([data-style="offer"],[data-style="edge"],[data-style="fan"],[data-style=
   --rim: clamp(6px, calc(var(--width) * .074), 11px);
 }
 [data-style="offer"] .pc-held .pc-indices > g:first-child { transform:translateY(14px) }
-[data-style="offer"] .pc-held > .pc-paper .paper { background:linear-gradient(135deg,#eae9df,#dbd9ca) }
+html[data-style="offer"] .pc-hand .pc-held > .pc-paper .paper { background:linear-gradient(135deg,#eae9df,#dbd9ca) }
 [data-style="offer"] .pc-held .pc-art { opacity:.83 }
-[data-style="offer"] .pc-hand .pc-held:is(.unavailable,.pc-burning) > .pc-paper { filter:none }
-[data-style="offer"] .pc-hand .pc-held:is(.unavailable,.pc-burning) > .pc-paper .paper {
+html[data-style="offer"] .pc-hand .pc-held:is(.unavailable,.pc-burning) > .pc-paper { filter:none }
+html[data-style="offer"] .pc-hand .pc-held:is(.unavailable,.pc-burning) > .pc-paper .paper {
   color:#122c31; background:linear-gradient(145deg,#c5cac2,#b6b9b1);
 }
-[data-style="offer"] .pc-hand .pc-held:is(.unavailable,.pc-burning) .paper:is(.hearts,.diamonds) { color:#801421 }
-[data-style="offer"] .pc-hand .pc-held:is(.unavailable,.pc-burning) .paper.joker { color:#482567 }
-[data-style="offer"] .pc-hand:not([inert]) .pc-held:enabled {
+html[data-style="offer"] .pc-hand .pc-held:is(.unavailable,.pc-burning) .paper:is(.hearts,.diamonds) { color:#801421 }
+html[data-style="offer"] .pc-hand .pc-held:is(.unavailable,.pc-burning) .paper.joker { color:#482567 }
+html[data-style="offer"] .pc-hand:not([inert]) .pc-held:enabled {
   .pc-paper .paper { background:linear-gradient(130deg,#fffef8,#f6eddb) }
   .pc-art { opacity:1 }
   .pc-paper::before {
@@ -115,21 +123,7 @@ html:is([data-style="offer"],[data-style="edge"],[data-style="fan"],[data-style=
   }
 }
 
-/* Counting uses the same warm paper on both sides of the nudge. */
-:is([data-style="shade"],[data-style="reach"],[data-style="lift"],[data-style="rim"]) .pc-hand {
-  --shade:brightness(.855) saturate(.94);
-  --lit:brightness(1.028);
-}
-[data-style="lift"] .pitch-surface .pc-hand { --shade:none; --lit:none }
-:is([data-style="shade"],[data-style="reach"],[data-style="lift"],[data-style="rim"]) .pitch-surface .pc-hand {
-  .pc-held .paper { background:#fff9e9 }
-  .pc-held:disabled > .pc-paper, &[inert] .pc-held > .pc-paper { filter:var(--shade); box-shadow:0 2px #dbc596,1px 3px 4px #091e1c70,3px 7px 12px #071d1b4d }
-  &:not([inert]) .pc-held:enabled > .pc-paper {
-    filter:var(--lit);
-    box-shadow:0 2px #dac6a4,1px 4px 5px #091e1c62,3px 7px 12px #071d1b55;
-  }
-  .pc-held.chosen > .pc-paper { box-shadow:none }
-}
+html[data-style="lift"] .pitch-surface .pc-hand .pc-held > .pc-paper { filter:none }
 :is([data-style="reach"],[data-style="lift"]) .pitch-surface .pc-hand:not(:has(.pc-arrived)) {
   .pc-held { --depth:clamp(12px,calc(.18 * var(--width)),25px); }
   .pc-held:disabled, &[inert] .pc-held {
@@ -138,12 +132,6 @@ html:is([data-style="offer"],[data-style="edge"],[data-style="fan"],[data-style=
   }
   .pc-held.pc-upper { --depth:calc(.08 * var(--width)) }
 }
-[data-style="rim"] .pc-held .pc-indices > g:first-child {transform:translateY(10px)}
-[data-style="rim"] .pc-hand:not([inert]) .pc-held:enabled:not(.chosen) .pc-paper::before {
-  content:""; position:absolute; inset:0; border-radius:inherit; z-index:1;
-  box-shadow:inset 0 1px 0 #9ac5fd, inset 0 clamp(5px,calc(.05 * var(--width)),8px) 0 var(--blue);
-}
 @media(prefers-reduced-motion:no-preference) {
   :is([data-style="reach"],[data-style="lift"]) .pc-held:not(.pulling) {transition:transform .44s cubic-bezier(.28,.07,.15,1)}
-  :is([data-style="shade"],[data-style="reach"],[data-style="rim"]) .pc-held > .pc-paper {transition:filter .4s ease}
 }

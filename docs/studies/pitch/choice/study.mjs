@@ -3,8 +3,8 @@ import {face} from '../../../../web/games/pitch-deck.js'
 
 const $ = id => document.getElementById(id)
 const groups = {
-  'The table': {now:'Current', plain:'Just the turn marker'},
-  'From the counting study': {rim:'Shade & edge', shade:'Shade alone', reach:'Shade & slide', lift:'Slide alone'},
+  'The table': {rim:'Shade & edge', now:'Previous glow', plain:'Just the turn marker'},
+  'From the counting study': {shade:'Shade alone', reach:'Shade & slide', lift:'Slide alone'},
   'Other ways to show a choice': {
     offer:'Stronger blue edge', space:'Separate cards', fan:'Open the fan',
     tabs:'Pick-up tabs', edge:'Full outline', spot:'Spotlight',

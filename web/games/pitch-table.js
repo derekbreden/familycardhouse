@@ -693,7 +693,7 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
   score.type = 'button';
   score.onclick = openScore;
   score.setAttribute('aria-haspopup', 'dialog');
-  const turn = { auction:'bid', cut:'cut', play:'play', exchange:'discard', kitty:'kitty',
+  const turn = { auction:'bid', cut:'cut', play:s.current_trick?.length ? 'play' : 'lead', exchange:'discard', kitty:'kitty',
     choose_trump:'trump', choose_trump_and_partner:partnerStep ? 'call' : 'trump' }[phase] || 'turn';
   const acting = active.includes(me) ? me : active[0];
   function details(id, chair, camera, name) {
@@ -931,12 +931,10 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     for (const [key,value] of Object.entries(geometry)) table.style.setProperty('--'+key,value+'px');
     hand.style.height = height+'px';
     const handWidth = short ? w - 2*cameraW - 16 : w;
-    let span = 0;
     hand.querySelectorAll('.pc-held').forEach((btn,i) => {
       const top = i < first, total = top ? first : ordered.length-first;
       const inset = stacked ? Math.max(3, Math.min(10,(handWidth - size - (total-1)*44)/2)) : 10;
       const step = Math.min(size*1.16,(handWidth - 2*inset - size)/Math.max(total-1,1));
-      span = Math.max(span, size + (total - 1) * step);
       const offset = i - (top ? 0 : first);
       const index = ctx.prefs?.handedness === 'left' ? total - 1 - offset : offset;
       btn.classList.toggle('pc-upper',top);
@@ -947,7 +945,6 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
       btn.style.left = (w-size)/2 + (index - (total-1)/2)*step + 'px';
       btn.style.bottom = top ? lowerHeight+'px' : '0';
     });
-    hand.style.setProperty('--span', span + 'px');
     if (!s.trump || opening(view)) {
       for (const btn of hand.querySelectorAll('.pc-held')) {
         history.poses.set(Number(btn.dataset.card), btn.getBoundingClientRect());

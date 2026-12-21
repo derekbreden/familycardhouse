@@ -99,6 +99,7 @@ public class PitchTableTest {
                     + " && document.documentElement.dataset.theme === " + theme
                     + " && $('.pitch-surface')?.dataset.count === '" + players + "'"
                     + " && count('.pc-held') === 6 && $('.bid-pass-btn')");
+                checkHandCues(false);
                 capture("10-auction");
                 checkTableBounds();
                 checkTableMenu();
@@ -111,9 +112,11 @@ public class PitchTableTest {
                 for (int cards = 6; cards > 0; cards--) {
                     waitFor("$('.pitch-surface[data-phase=play]:not(.pc-holding) .pc-held:enabled')"
                         + " && count('.pc-held') === " + cards);
+                    checkHandCues(true);
                     if (cards == 6) capture("11-play");
                     tap(".pc-held:enabled");
                     waitFor("$('.pc-held.chosen')");
+                    checkHandCues(true);
                     if (cards == 6) {
                         capture("12-selected");
                         String selected = js("$('.pc-held.chosen').dataset.card");
@@ -146,18 +149,23 @@ public class PitchTableTest {
         }
     }
 
-    private void checkHandLight(boolean choosing) throws Exception {
-        waitFor("getComputedStyle($('.pc-hand'),'::before').opacity === '" + (choosing ? "1" : "0") + "'"
-            + " && [...document.querySelectorAll('.pc-held')].every(b => "
-            + "(getComputedStyle(b.querySelector('.pc-paper')).filter === 'none') === ("
-            + choosing + " && !b.disabled))");
+    private void checkHandCues(boolean choosing) throws Exception {
+        waitFor("$('.pc-hand') && getComputedStyle($('.pc-hand'),'::before').content === 'none'"
+            + " && !!$('.pc-hand:not([inert]) .pc-held:enabled') === " + choosing
+            + " && [...document.querySelectorAll('.pc-held')].every(b => {"
+            + " const paper = b.querySelector('.pc-paper'), ready = !b.disabled && !b.closest('[inert]');"
+            + " const edge = getComputedStyle(paper,'::before').content !== 'none';"
+            + " const tab = getComputedStyle(b.querySelector('.pc-play')).display !== 'none';"
+            + " const selected = b.classList.contains('chosen');"
+            + " return edge === (ready && !selected) && tab === (ready && selected)"
+            + " && getComputedStyle(paper).filter.includes(ready ? 'brightness(1.028)' : 'brightness(0.855)'); })");
     }
 
     private void playExchange() throws Exception {
         tap("#solo a[href$='game=pitch']");
         waitFor("$('.pitch-surface[data-count=\"5\"]') && count('.pc-held') === 9 && $('.bid-btn')");
         checkTableBounds();
-        checkHandLight(false);
+        checkHandCues(false);
         capture("03-bid");
         tap(".bid-btn[aria-label='Bid 13']");
         waitFor("count('.pc-suit') === 4");
@@ -168,14 +176,14 @@ public class PitchTableTest {
         tap(".pc-suit:nth-child(" + suit + ")");
         tap(".pc-commit");
         tap(".pc-rank");
-        checkHandLight(false);
+        checkHandCues(false);
         capture("04-call");
         tap(".pc-commit");
         waitFor("$('.pc-stock .back') && $('.pc-hand[inert]') && !$('.pc-held:enabled')");
-        checkHandLight(false);
+        checkHandCues(false);
         capture("05-kitty");
         waitFor("$('.pc-held:enabled') && !$('.pc-hand[inert]') && !$('.pc-flight')");
-        checkHandLight(true);
+        checkHandCues(true);
         capture("06-ready");
         int trumps = Integer.parseInt(js("count('.pc-held')"));
         int extras = Math.max(0, trumps - 6);
@@ -185,7 +193,7 @@ public class PitchTableTest {
         String burns = js("[...document.querySelectorAll('.pc-burning')].map(b=>b.dataset.card)");
         tap(".pc-held:enabled");
         waitFor("$('.pc-held.chosen')");
-        checkHandLight(true);
+        checkHandCues(true);
         assertEquals("Selecting keeps the hand intact", trumps, Integer.parseInt(js("count('.pc-held')")));
         assertEquals("Only the set-aside cards are dimmed", extras, Integer.parseInt(js("count('.pc-burning')")));
         capture("07-choice");

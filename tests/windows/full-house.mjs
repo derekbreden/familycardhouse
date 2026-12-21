@@ -17,9 +17,23 @@ async function waitForUrl(host) {
 }
 
 async function playPitch(pages) {
-  const litHands = () => Promise.all(pages.map(p => p.evaluate(() => {
+  const readyHands = () => Promise.all(pages.map(p => p.evaluate(() => {
     const hand = document.querySelector('.pc-hand');
-    return !!hand && getComputedStyle(hand, '::before').opacity === '1';
+    if (!hand || getComputedStyle(hand, '::before').content !== 'none') throw Error('Expected plain felt');
+    let ready = false;
+    for (const card of hand.querySelectorAll('.pc-held')) {
+      const legal = !hand.inert && !card.disabled;
+      const paper = card.querySelector('.pc-paper');
+      const edge = getComputedStyle(paper, '::before').content !== 'none';
+      const tab = getComputedStyle(card.querySelector('.pc-play')).display !== 'none';
+      const chosen = card.classList.contains('chosen');
+      if (edge !== (legal && !chosen) || tab !== (legal && chosen) ||
+          !getComputedStyle(paper).filter.includes(legal ? 'brightness(1.028)' : 'brightness(0.855)')) {
+        throw Error('Wrong cue for ' + card.getAttribute('aria-label'));
+      }
+      ready ||= legal;
+    }
+    return ready;
   })));
   const active = selector => Promise.any(pages.map(async page => {
     const button = page.locator(selector).first();
@@ -51,7 +65,7 @@ async function playPitch(pages) {
     });
     assert.deepEqual(geometry, { cameras: 5, shapes: 1, obscured: false, backs: 36, hands: 9 });
   }
-  assert.deepEqual(await litHands(), pages.map(() => false));
+  assert.deepEqual(await readyHands(), pages.map(() => false));
   for (let bid = 0; bid < 5; bid++) {
     const button = await active(bid === 0 ? '.bid-btn' : '.bid-pass-btn');
     await button.click();
@@ -75,6 +89,10 @@ async function playPitch(pages) {
   }
   assert.ok(await card.evaluate(b => b.classList.contains('pc-held')));
   const page = card.page();
+  await page.locator('.pc-hand:not([inert]) .pc-held:enabled').first().waitFor();
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('.pc-held:enabled .pc-paper'))
+    .filter.includes('brightness(1.028)'));
+  assert.deepEqual(await readyHands(), pages.map(p => p === page));
   const original = await card.boundingBox();
   const x = original.x + original.width / 2, y = original.y + original.height - 12;
   await page.mouse.click(x, y);
@@ -89,7 +107,7 @@ async function playPitch(pages) {
   assert.equal(await picked.getAttribute('data-card'), id);
   await page.waitForTimeout(1700);
   assert.deepEqual(await picked.boundingBox(), original);
-  assert.deepEqual(await litHands(), pages.map(p => p === page));
+  assert.deepEqual(await readyHands(), pages.map(p => p === page));
   await page.mouse.click(x, y);
   for (const guest of pages) await guest.locator(`.pt-spot[data-card="${id}"]`).waitFor();
   // A player who received no trumps has no place in the trick.

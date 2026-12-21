@@ -234,6 +234,22 @@
   pointer-events: none;
   z-index: 1;
   position: relative;
+  filter: brightness(1.028);
+}
+.down:disabled svg {
+  filter: brightness(.855) saturate(.94);
+}
+.down .pc-indices > g:first-child {
+  transform: translateY(10px);
+}
+.down:enabled:not(.picked)::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  border-radius: inherit;
+  box-shadow: inset 0 1px 0 #9ac5fd, inset 0 clamp(5px, 1.2cqw, 8px) 0 #125ec5;
 }
 .down span {
   display: none;
@@ -259,7 +275,6 @@
 @media (hover: hover) {
   .down:enabled:hover:not(.picked) svg {
     outline: 2px solid #fffde4;
-    filter: brightness(1.025);
   }
 }
 #after {
@@ -364,15 +379,13 @@
   }
   .down {
     --w: 27%;
+    --y: 62%;
   }
   #turn {
     top: 47%;
   }
   #stage {
     aspect-ratio: 1/1.05;
-  }
-  .down {
-    --y: 59%;
   }
   .down span {
     padding-top: 1.3cqw;
