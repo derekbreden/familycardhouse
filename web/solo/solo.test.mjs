@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { engine, games } from './engine.mjs';
 import { soloTable } from './session.mjs';
-import { tableSetup } from './setup.mjs';
+import { gameCaption, tableSetup } from './setup.mjs';
 import { choose } from './opponents.mjs';
 import { cardName } from '../games/common.js';
 import { resolveGameRules, summarizeRules } from '../rules-ui.js';
@@ -44,6 +44,19 @@ test('the home page offers every playable table', () => {
   assert.match(home, /href="#solo"[^>]*>[\s\S]*?Play solo/);
   const links = [...home.matchAll(/href="solo\/index\.html\?game=(\w+)"/g)].map(m => m[1]);
   assert.deepEqual(links.sort(), Object.keys(games).sort());
+});
+
+test('the picker shows the actual solo seats and rules before a one-tap deal', () => {
+  for (const [kind, game] of Object.entries(games)) {
+    const setup = tableSetup(kind);
+    assert.ok(gameCaption(kind, setup).startsWith(game.seats.length + ' players'));
+  }
+  const caption = (kind, rules, seatCount) => gameCaption(kind, tableSetup(kind, { rules, seatCount }));
+  assert.equal(caption('pitch'), '5 players · 13-point to 52');
+  assert.equal(caption('pitch', { points_mode: 'ten', target_score: 63 }, 4), '4 players · 10-point to 63');
+  assert.equal(caption('pitch', { points_mode: 'three' }), '5 players · 4-point to 11');
+  assert.equal(caption('bridge', { scoring_mode: 'rubber' }), '4 players · Rubber');
+  assert.equal(caption('tiles', { extra_high_value_tiles: 2 }), '2 players · +2 each of Q, Z & X');
 });
 
 function finishHand(table, words, ask) {

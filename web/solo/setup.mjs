@@ -1,5 +1,5 @@
 import { games } from './engine.mjs';
-import { resolveGameRules } from '../rules-ui.js';
+import { pitchName, resolveGameRules } from '../rules-ui.js';
 
 const key = kind => 'fch_solo_setup_v1_' + kind;
 
@@ -20,6 +20,18 @@ export function loadSetup(kind) {
     return tableSetup(kind, JSON.parse(localStorage.getItem(key(kind))));
   } catch {
     return tableSetup(kind);
+  }
+}
+
+export function gameCaption(kind, { rules: r, seatCount }) {
+  const players = `${seatCount} players`;
+  switch (kind) {
+    case 'pitch': return `${players} · ${pitchName(r)} to ${r.target_score}`;
+    case 'rolling_green': return `${players} · ${r.deck_count} decks`;
+    case 'nerts': return `${players} · ${r.nerts_pile_size}-card pile`;
+    case 'cribbage': return `${players} · ${r.target_score} holes`;
+    case 'bridge': return `${players} · ${r.scoring_mode === 'rubber' ? 'Rubber' : 'Chicago'}`;
+    case 'tiles': return r.extra_high_value_tiles ? `${players} · +${r.extra_high_value_tiles} each of Q, Z & X` : players;
   }
 }
 

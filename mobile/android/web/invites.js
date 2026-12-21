@@ -12,27 +12,28 @@ const VIEWS = {
 
 function currentViewFromHash() {
   const key = location.hash.replace(/^#/, '');
-  return key && key in VIEWS ? key : 'home';
+  return key === 'family' || Object.hasOwn(VIEWS, key) ? key : 'home';
 }
 
 function renderView(name) {
-  const active = name in VIEWS ? name : 'home';
-  document.body.dataset.view = active;
+  const active = name === 'family' ? 'home' : name;
+  document.body.dataset.view = name;
+  VIEWS.home.setAttribute('aria-labelledby', name === 'family' ? 'family-title' : 'home-title');
   for (const [key, section] of Object.entries(VIEWS)) {
     section.hidden = key !== active;
   }
   const back = $('nav-back');
-  back.hidden = active === 'home';
+  back.hidden = name === 'home';
+  back.querySelector('span').textContent = name === 'family' ? 'Play' :
+    history.state?.from === 'family' ? 'Back' : 'Home';
   window.scrollTo(0, 0);
 }
 
 function navigateTo(view) {
-  const nextHash = view === 'home' ? '#home' : '#' + view;
-  if (location.hash !== nextHash) {
-    location.hash = nextHash;
-  } else {
-    renderView(view);
+  if (currentViewFromHash() !== view) {
+    history.pushState({ from: currentViewFromHash() }, '', '#' + view);
   }
+  renderView(view);
 }
 
 function houseDestinationURL(house) {
@@ -186,9 +187,13 @@ async function handleCloudSubscribe() {
 }
 
 $('open-play').onclick = () => navigateTo('solo');
+$('open-family').onclick = () => navigateTo('family');
 $('open-cloud').onclick = () => navigateTo('cloud');
 $('open-join').onclick = () => navigateTo('join');
-$('nav-back').onclick = () => navigateTo('home');
+$('nav-back').onclick = () => {
+  if (history.state?.from) history.back();
+  else location.replace(currentViewFromHash() === 'family' ? '#solo' : '#home');
+};
 $('subscribe-cloud').onclick = () => void handleCloudSubscribe();
 
 $('join-form').onsubmit = event => {

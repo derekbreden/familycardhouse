@@ -102,8 +102,7 @@ body.companion[data-view="home"] .companion-bar {
   display: none;
 }
 
-body.companion[data-view="cloud"] #my-deck,
-body.companion[data-view="join"] #my-deck {
+body.companion:not([data-view="solo"]) #my-deck {
   visibility: hidden;
   pointer-events: none;
 }
@@ -433,106 +432,20 @@ body.companion[data-view="join"] #my-deck {
   background: rgba(255, 245, 223, 0.08);
 }
 
-/* ── View 2: 6-Game Offline Play Shelf ── */
-
-.view-play {
-  padding-top: 6px;
-  padding-bottom: 18px;
+body:not([data-view="family"]) .family-heading,
+[data-view="family"] :is(.home-hero, .play-cta, .bridge-line) {
+  display: none;
 }
 
-.shelf-heading {
-  display: flex;
-  flex-direction: column;
-  margin-bottom: 18px;
-}
-
-.shelf-heading-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-}
-
-.shelf-heading h2 {
-  font-family: var(--book);
-  font-size: clamp(1.75rem, 6vw, 2.25rem);
-  font-weight: 700;
-  color: var(--felt-cream);
-  line-height: 1.1;
-}
-
-.shelf-sub {
-  margin: 4px 0 0;
-  font-size: 0.92rem;
-  color: var(--felt-mint);
-}
-
-.shelf-heading .nav-action {
-  color: var(--felt-brass);
-  flex-shrink: 0;
-}
-
-.games {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-}
-
-.games a {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: flex-start;
-  text-align: center;
-  min-height: 172px;
-  padding: 18px 10px 14px;
-  border-radius: 16px;
-  background: var(--felt-card);
-  color: var(--felt-ink);
-  text-decoration: none;
-  box-shadow: 0 3px 0 var(--felt-card-lip), 0 8px 18px rgba(2, 18, 17, 0.28);
-  touch-action: manipulation;
-  transition: transform 0.12s ease, box-shadow 0.12s ease, background-color 0.12s ease;
-}
-
-.games a:is(:hover, :focus-visible) {
-  background: #fffdf7;
-  transform: translateY(-2px);
-}
-
-.games a:active {
-  transform: translateY(2px);
-  box-shadow: 0 1px 0 var(--felt-card-lip), 0 3px 8px rgba(2, 18, 17, 0.22);
-}
-
-.games .art {
-  --width: 34px;
-  margin-bottom: 8px;
-}
-
-.games b {
-  display: block;
-  font-size: 1.02rem;
-  font-weight: 800;
-  letter-spacing: -0.02em;
-  line-height: 1.18;
-  color: var(--felt-ink);
+[data-view="family"] .view-home { justify-content: center; }
+.family-heading { margin-bottom: 28px; }
+.family-heading h2 { color: var(--felt-cream); font-size: 2rem; }
+.family-heading p {
+  color: var(--felt-body-light);
+  margin: 10px auto 0;
+  max-width: 35ch;
   text-wrap: balance;
-}
-
-.games b::after {
-  content: " ›" / "";
-  color: var(--felt-red);
-}
-
-.games small {
-  display: block;
-  margin-top: 4px;
-  font-size: 0.8rem;
-  font-weight: 500;
-  color: var(--felt-card-sub);
-  line-height: 1.3;
-  text-wrap: balance;
+  line-height: 1.45;
 }
 
 /* ── View 3: Full-screen Always-on house detail ── */
@@ -935,29 +848,6 @@ body.companion[data-view="join"] #my-deck {
     margin-top: 36px;
   }
 
-  .games {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 16px;
-  }
-
-  .games a {
-    min-height: 204px;
-    padding: 20px 14px 18px;
-  }
-
-  .games .art {
-    --width: 42px;
-    margin-bottom: 12px;
-  }
-
-  .games b {
-    font-size: 1.12rem;
-  }
-
-  .games small {
-    font-size: 0.86rem;
-  }
-
   .cloud-card {
     padding: 34px 30px 30px;
   }
@@ -966,7 +856,6 @@ body.companion[data-view="join"] #my-deck {
 @media (prefers-reduced-motion: reduce) {
   .play-cta,
   .host-cloud,
-  .games a,
   .cloud-subscribe {
     transition: none;
   }

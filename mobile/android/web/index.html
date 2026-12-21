@@ -26,6 +26,10 @@
 
   <main class="companion-stage">
     <section id="home" class="view view-home" aria-labelledby="home-title">
+      <div class="family-heading">
+        <h2 id="family-title">Play together</h2>
+        <p>Open a house and text one link. Guests join free on video in their browser or app.</p>
+      </div>
       <div id="returning-house" class="returning-house" hidden></div>
 
       <div class="home-hero">
@@ -75,7 +79,7 @@
       </div>
     </section>
 
-    <section id="solo" class="view view-play" aria-labelledby="solo-heading" hidden>
+    <section id="solo" class="view game-picker" aria-labelledby="solo-heading" hidden>
       <div class="shelf-heading">
         <div class="shelf-heading-row">
           <h2 id="solo-heading">Play solo</h2>
@@ -92,29 +96,35 @@
         <a href="solo/index.html?game=rolling_green">
           <span class="art" data-art="wash"></span>
           <b>Rolling Green Shuffle</b>
-          <small>4 decks · 7 cards each</small>
+          <small>4 players · 4 decks</small>
         </a>
         <a href="solo/index.html?game=nerts">
           <span class="art" data-art="nerts"></span>
           <b>Nerts</b>
-          <small>13-card pile · To 100</small>
+          <small>4 players · 13-card pile</small>
         </a>
         <a href="solo/index.html?game=cribbage">
           <span class="art" data-art="crib"></span>
           <b>Cribbage</b>
-          <small>121 holes · Automatic</small>
+          <small>2 players · 121 holes</small>
         </a>
         <a href="solo/index.html?game=bridge">
           <span class="art" data-art="bridge"></span>
           <b>Bridge</b>
-          <small>Chicago · 4 players</small>
+          <small>4 players · Chicago</small>
         </a>
         <a href="solo/index.html?game=tiles">
           <span class="art" data-art="tiles"></span>
           <b>Tiles</b>
-          <small>Two-player crossword</small>
+          <small>2 players</small>
         </a>
       </nav>
+      <button class="shelf-family" type="button" id="open-family">
+        <svg aria-hidden="true" width="22" height="21" viewBox="0 0 24 21" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round">
+          <circle cx="8" cy="6" r="3.6"/><path d="M1 18v-1a7 5 0 0 1 14 0v1ZM15 3a3.6 3.6 0 0 1 0 7M17.5 12.5q5 .6 5 5.5h-4.2"/>
+        </svg>
+        <span>Host or join a table</span>
+      </button>
     </section>
 
     <section id="cloud" class="view view-cloud" aria-labelledby="cloud-heading" hidden>

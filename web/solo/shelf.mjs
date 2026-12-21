@@ -1,30 +1,18 @@
 import './illustrations.mjs';
 import { applyPrefs, element, loadPrefs, openDeck, sheet } from '../settings.js';
-import { openRules, pitchName, summarizeRules } from '../rules-ui.js';
+import { openRules, summarizeRules } from '../rules-ui.js';
 import { games } from './engine.mjs';
-import { loadSetup, saveSetup } from './setup.mjs';
+import { gameCaption, loadSetup, saveSetup } from './setup.mjs';
 export { confirmChoice } from '../settings.js';
 
 const playStyles = document.getElementById('solo-style');
 const deckButton = document.getElementById('my-deck'), rulesButton = document.getElementById('house-rules');
 const choices = [...document.querySelectorAll('#solo a[href*="?game="]')];
 
-function caption(kind, { rules: r, seatCount }) {
-  switch (kind) {
-    case 'pitch': return `${seatCount} players · ${pitchName(r)} to ${r.target_score}`;
-    case 'nerts': return `${r.nerts_pile_size}-card pile · To ${r.target_score}`;
-    case 'rolling_green': return `${r.deck_count} decks · ${r.hand_size} cards each`;
-    case 'cribbage': return `${r.target_score} holes · ${r.scoring_mode === 'count_aloud' ? 'Count aloud' : 'Automatic'}`;
-    case 'tiles': return r.extra_high_value_tiles
-      ? `+${r.extra_high_value_tiles} each of Q, Z & X` : 'Two-player crossword';
-    case 'bridge': return r.scoring_mode === 'rubber' ? 'Rubber · 4 players' : 'Chicago · 4 players';
-  }
-}
-
 function refresh() {
   for (const link of choices) {
     const kind = new URL(link.href).searchParams.get('game');
-    link.querySelector('small').textContent = caption(kind, loadSetup(kind));
+    link.querySelector('small').textContent = gameCaption(kind, loadSetup(kind));
   }
 }
 

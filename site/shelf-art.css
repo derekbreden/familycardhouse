@@ -24,3 +24,71 @@
 }
 [data-art="tiles"] i { font: 600 .56em/1 system-ui; }
 [data-art="tiles"] sub { position: absolute; bottom: 3%; right: 9%; font: 650 .19em/1.2 system-ui; }
+
+/* The browser and Android share the same six one-tap deals. */
+.game-picker {
+  color: #fff5df;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, system-ui, sans-serif;
+  justify-content: center;
+  letter-spacing: -.015em;
+}
+.shelf-heading { text-align: left; margin: clamp(4px, 1.5svh, 18px) 0 clamp(12px, 2.3svh, 24px); }
+.shelf-heading-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.shelf-heading h2 { font: 700 clamp(1.8rem, 5vw, 2.35rem)/1.05 var(--book); letter-spacing: -.04em; color: #fff5df; }
+.shelf-heading .nav-action { color: #fff5df; font-weight: 600; }
+.shelf-sub { margin: 0; font-size: .97rem; line-height: 1.35; color: #d3e6e1; }
+.games {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-rows: 1fr;
+  gap: 13px 11px;
+}
+.games a {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  text-align: center; text-decoration: none; text-wrap: balance;
+  min-height: clamp(135px, 22svh, 206px);
+  padding: 12px 6px;
+  border-radius: 16px;
+  background: linear-gradient(125deg, #fffdf6, #fff7e7);
+  box-shadow: 0 2px 0 #dfceaa, 0 6px 14px #001d1a55;
+  color: #092f35;
+  touch-action: manipulation;
+}
+.games .art { --width: min(11.5vw, 5.5svh, 48px); height: calc(var(--width) * 1.67); margin: 0 0 8px; }
+.games b { font-size: clamp(1rem, 4.85vw, 1.23rem); font-weight: 730; letter-spacing: -.033em; line-height: 1.08; }
+.games small { color: #3a5753; margin-top: 5px; font-size: clamp(.8rem, 3.5vw, .91rem); line-height: 1.24; font-weight: 510; letter-spacing: -.025em; }
+.games a:is(:hover, :focus-visible) { background: #fff; box-shadow: 0 3px 0 #dfceaa, 0 8px 16px #001d1a77; }
+.games a:active { background: #f3efde; box-shadow: 0 1px 0 #dfceaa, 0 3px 8px #001d1a55; }
+.shelf-family {
+  display: inline-flex; align-items: center; justify-content: center; align-self: center;
+  gap: 9px; min-height: 48px; margin-top: clamp(6px, 1.4svh, 18px); padding: 0 10px;
+  font: inherit; font-weight: 600; color: #fff5df; background: none; border: 0;
+  cursor: pointer; touch-action: manipulation;
+}
+.shelf-family span { text-decoration: underline; text-underline-offset: .24em; }
+.shelf-family:hover { color: #ffc95a; }
+.shelf-family:focus-visible { outline: 3px solid #ffc95a; border-radius: 10px; }
+@media (min-width: 620px) {
+  .games { grid-template-columns: repeat(3, minmax(0,1fr)); gap: 18px; }
+  .games a { min-height: clamp(178px, 29svh, 270px); }
+  .games .art { --width: min(7.2vw, 8svh, 65px); margin-bottom: 14px; }
+  .games b { font-size: 1.3rem; }
+  .games small { font-size: .96rem; }
+}
+@media (max-height: 740px) and (max-width: 619px) {
+  .games { gap: 10px; }
+  .games a { min-height: 20svh; padding: 8px 4px; }
+  .games .art { --width: min(10.5vw, 4.9svh); margin-bottom: 4px; }
+  .games b { font-size: 1rem; }
+  .games small { font-size: .8rem; }
+  .shelf-heading { margin-block: 0 12px; }
+}
+@media (max-height: 540px) and (min-width: 550px) {
+  .games { grid-template-columns: repeat(3,minmax(0,1fr)); gap: 10px; }
+  .games a { min-height: 105px; padding: 9px 4px; }
+  .games .art { --width: 28px; margin-bottom: 4px; }
+  .games b { font-size: 1rem; }
+  .games small { font-size: .8rem; }
+  .shelf-heading { margin-block: 0 10px; }
+  .shelf-heading h2 { font-size: 1.45rem; }
+}

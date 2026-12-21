@@ -54,6 +54,6 @@ App?.addListener('backButton', () => {
   const dialog = [...document.querySelectorAll('dialog[open]')].at(-1);
   if (dialog) dialog.close();
   else if (table) table.click();
-  else if (location.hash && location.hash !== '#home') location.hash = '#home';
+  else if (location.hash && location.hash !== '#home') document.getElementById('nav-back').click();
   else App.minimizeApp();
 });
