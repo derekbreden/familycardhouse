@@ -4,7 +4,12 @@
         <item name="colorPrimary">#0d493f</item>
         <item name="colorPrimaryDark">#0a322e</item>
         <item name="colorAccent">#e1bd78</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
     </style>
+
+    <!-- Capacitor applies this theme by name before constructing its WebView. -->
+    <style name="AppTheme.NoActionBar" parent="AppTheme" />
 
     <style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">
         <item name="windowSplashScreenBackground">@color/ic_launcher_background</item>

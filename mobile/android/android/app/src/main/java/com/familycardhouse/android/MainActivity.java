@@ -1,9 +1,12 @@
 package com.familycardhouse.android;
 
 import android.app.PictureInPictureParams;
+import android.graphics.Insets;
 import android.os.Build;
 import android.os.Bundle;
 import android.util.Rational;
+import android.view.View;
+import android.view.WindowInsets;
 import android.webkit.PermissionRequest;
 import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
@@ -22,6 +25,20 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         configureTableWebView();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM && getBridge() != null) {
+            WebView page = getBridge().getWebView();
+            if (page != null && page.getParent() instanceof View container) {
+                container.setBackgroundResource(R.color.ic_launcher_background);
+                container.setOnApplyWindowInsetsListener((view, insets) -> {
+                    int edges = WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout();
+                    Insets bars = insets.getInsets(edges);
+                    view.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+                    // The WebView still needs keyboard insets. Its CSS safe area excludes this padding.
+                    return new WindowInsets.Builder(insets).setInsets(edges, Insets.NONE).build();
+                });
+                container.requestApplyInsets();
+            }
+        }
     }
 
     @Override

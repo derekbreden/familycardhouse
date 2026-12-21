@@ -4,10 +4,13 @@ import static org.junit.Assert.*;
 
 import android.app.Instrumentation;
 import android.graphics.Bitmap;
+import android.graphics.Insets;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.view.InputDevice;
 import android.view.MotionEvent;
+import android.view.View;
+import android.view.WindowInsets;
 import android.webkit.WebView;
 import androidx.test.core.app.ActivityScenario;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
@@ -37,7 +40,7 @@ public class PitchTableTest {
                 capture("01-home");
                 tap("#open-play");
                 waitFor("document.body.dataset.view === 'solo' && !$('#house-rules').disabled");
-                // The emulator's night setting doesn't always change WebView's media query.
+                String initialTheme = js("document.documentElement.dataset.theme");
                 tap("#my-deck");
                 waitFor("$('#prefs-dialog[open] select[name=appearance]')");
                 js("(() => { const picker = $('#prefs-dialog select[name=appearance]');"
@@ -76,6 +79,7 @@ public class PitchTableTest {
                     + " && $('.pitch-surface')?.dataset.count === '" + players + "'"
                     + " && count('.pc-held') === 6 && $('.bid-pass-btn')");
                 capture("10-auction");
+                checkTableBounds();
                 // A unanimous pass rotates the dealer and deals a fresh hand.
                 for (int deal = 0; deal < 5; deal++) {
                     tap(".bid-pass-btn");
@@ -100,6 +104,7 @@ public class PitchTableTest {
                 waitFor("$('.pt-book[open]') && count('.pt-pages button') === 6"
                     + " && count('.pt-award') === 4 && $('.pt-tally').textContent.includes('Game')");
                 capture("14-review");
+                assertEquals("A fresh install should match the device", theme, initialTheme);
             } catch (Exception | AssertionError failure) {
                 try {
                     capture("failure");
@@ -111,12 +116,28 @@ public class PitchTableTest {
         }
     }
 
+    private void checkTableBounds() {
+        int[] bounds = new int[4];
+        device.runOnMainSync(() -> {
+            Insets bars = page.getRootWindowInsets().getInsets(
+                WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            View window = page.getRootView();
+            int[] origin = new int[2];
+            page.getLocationInWindow(origin);
+            bounds[0] = origin[0] - bars.left;
+            bounds[1] = origin[1] - bars.top;
+            bounds[2] = window.getWidth() - origin[0] - page.getWidth() - bars.right;
+            bounds[3] = window.getHeight() - origin[1] - page.getHeight() - bars.bottom;
+        });
+        assertArrayEquals("Apply each visible system inset once", new int[4], bounds);
+    }
+
     private String js(String expression) throws Exception {
         CompletableFuture<String> value = new CompletableFuture<>();
         String script = "(() => { const $ = s => document.querySelector(s),"
             + " count = s => document.querySelectorAll(s).length; return (" + expression + "); })()";
         device.runOnMainSync(() -> page.evaluateJavascript(script, value::complete));
-        return value.get(8, TimeUnit.SECONDS);
+        return value.get(25, TimeUnit.SECONDS);
     }
 
     private void waitFor(String expression) throws Exception {

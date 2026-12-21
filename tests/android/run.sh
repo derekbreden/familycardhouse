@@ -24,7 +24,7 @@ start_emulator() {
   local deadline=$((SECONDS + 300))
   adb start-server
   emulator -avd fch -port 5554 -accel on -no-window -no-snapshot -no-boot-anim -no-audio \
-    -gpu swiftshader -feature -Vulkan -camera-back none -camera-front none -memory 3072 -cores 2 \
+    -gpu swiftshader_indirect -feature -Vulkan -camera-back none -camera-front none -memory 3072 -cores 2 \
     >> "$out/emulator.log" 2>&1 &
   pid=$!
   timeout 180 adb wait-for-device
