@@ -1,4 +1,12 @@
-import { RANK_LABELS as ranks } from "./common.js";
+import { portrait, heart, fabric, short, road } from './prints.js';
+export { fabric as nertsBack, short as back, road as roadBack };
+
+export const RANK_LABELS = {
+  two: '2', three: '3', four: '4', five: '5', six: '6',
+  seven: '7', eight: '8', nine: '9', ten: '10',
+  jack: 'J', queen: 'Q', king: 'K', ace: 'A',
+};
+
 
 const shapes = {
   hearts: "M20 38C18 33 1 23 1 12A10 10 0 0 1 20 7A10 10 0 0 1 39 12C39 23 22 33 20 38Z",
@@ -33,7 +41,6 @@ export function jokerStarSvg(high) {
 }
 
 const ink = "#182b44",
-  red = "#bb302d",
   plum = "#5a2d82",
   gold = "#e5a636",
   cream = "#fff7e1";
@@ -73,39 +80,17 @@ function jester(high) {
  </g>`;
 }
 
-function court(rank, suit) {
-  const mantle = suit === "spades" || suit === "clubs" ? ink : red;
-  const mirror = suit === "hearts" || suit === "spades";
-  const cap = mirror ? red : "#27577c";
-  const hat =
-    rank === "jack"
-      ? `<path fill="${cap}" d="M18 35Q-4 16 26 14Q43-2 71 19L68 35Z"/>
-   <path fill="${gold}" d="M31 28Q34 9 9 3Q10 15 31 28Z"/>`
-      : `<path fill="${gold}" d="M18 32L9 7L30 21L41 3L53 20L72 8L66 32Z"/><path fill="${red}" d="M41 11l5 9-5 6-5-6Z"/>`;
-  const half = `<g stroke="${ink}" stroke-width="2.2" stroke-linejoin="round">
-   <path fill="${mantle}" d="M1 101V82L33 60L80 78L94 106Z"/>
-   <path fill="${gold}" d="M26 35Q3 56 18 62Q6 78 21 78Q6 93 29 91L47 69L47 39Z"/>
-   <path fill="${cream}" d="M34 37L63 32L66 46L72 52L65 54Q66 75 49 72L32 62L32 55Q22 51 27 45Z"/>
-   <path d="M50 46q6-6 12-2m-7 3h3m-3 13l8-1M24 49l-5 11m10-1-8 14m4 1-3 9" stroke-linecap="round" fill="none"/>
-   ${rank === "king" ? `<path fill="${gold}" d="M33 54Q42 67 51 55L63 56L68 62L55 61L64 69L57 85L35 72Z"/>` : ""}
-   ${hat}<path fill="${gold}" d="M17 30L68 26V35L17 40Z"/>
-   <path stroke-width="4" d="M23 35l39-4" stroke-dasharray="4 3"/>
-   <path fill="${gold}" d="M20 97l58-29 4 7-50 28Z"/>
-   <path fill="${ink}" d="M4 95l10-9 3 10Z"/>
-   <path d="M82 26l4 70M79 51h12" stroke-width="4"/>
-   ${rank === "queen" ? `<circle fill="${red}" cx="82" cy="31" r="10"/><circle fill="${gold}" cx="82" cy="31" r="4"/>` : `<path fill="${gold}" d="M82 12L76 32L82 47L88 32Z"/>`}
- </g>`;
-  const portrait = `<g transform="${mirror ? 'translate(97 0) scale(-1 1)' : 'translate(0 0)'}">
-    ${half}<path fill="${cream}" d="M61 2H96V41L79 48L61 36Z"/>
-    ${spot(suit, 79, 21, suit === 'diamonds' ? 38 : 33)}</g>`;
-  return `<g transform="translate(55 20)"><rect x=".5" y=".5" width="96" height="210" fill="none" stroke="${ink}"/>${portrait}<g transform="rotate(180 48.5 105)">${portrait}</g></g>`;
-}
-
 function center({ rank, suit, joker }) {
   if (joker) return jester(joker === "high");
-  if (["king", "queen", "jack"].includes(rank)) return court(rank, suit);
+  if (["king", "queen", "jack"].includes(rank)) return portrait(rank, suit);
+  if (rank === "ace" && suit === "hearts") {
+    return `<g transform="translate(96 126) scale(1.75)">
+      <path fill="currentColor" transform="translate(0 -.8) scale(2.04)" d="${heart}"/>
+      <path fill="#fff6e1" d="M-14 0 0-11 14 0H10.4V9H3.6V2H-3.6V9H-10.4V0Z"/>
+    </g>`;
+  }
   if (rank === "ace") return spot(suit, 90, 126, 68);
-  const n = Number(ranks[rank]);
+  const n = Number(RANK_LABELS[rank]);
   const rows = n >= 9 ? [43, 98, 154, 209] : n >= 6 ? [43, 126, 209] : [48, 204];
   let positions = rows.flatMap((y) =>
     n < 4
@@ -121,40 +106,33 @@ function center({ rank, suit, joker }) {
   return positions.map(([x, y]) => spot(suit, x, y, 30, y > 126)).join("");
 }
 
-export function face({ face }) {
+export function face({ face }, { layer, color } = {}) {
   const { rank, suit, joker } = face;
-  const label = ranks[rank];
+  const label = RANK_LABELS[rank];
   const isHigh = joker === "high";
   const index = joker
     ? `<g transform="translate(6 11) scale(1.92)">${isHigh ? JESTER_HAT_HIGH_INNER : JESTER_HAT_LOW_INNER}</g>
     <g transform="translate(10 61) scale(1.58)">${isHigh ? JOKER_STAR_HIGH_INNER : JOKER_STAR_LOW_INNER}</g>
     <text transform="translate(20 151) rotate(-90)" font-size="17.5" letter-spacing="1.5">JOKER</text>`
-    : `<text x="29" y="55" font-size="61" ${rank === "ten" ? 'textLength="49" lengthAdjust="spacingAndGlyphs"' : ""}>${label}</text>${spot(suit, 29, 84, 42)}`;
-  const cls = suit || (isHigh ? "joker joker-hi" : "joker joker-lo");
-  return `<svg class="paper ${cls}" viewBox="0 0 180 252" aria-hidden="true">
-   <g class="pc-art">${center(face)}</g>
-   <g fill="currentColor" text-anchor="middle" font-family="Helvetica Neue,Arial,sans-serif" font-weight="700">
+    : `<text x="29" y="55" font-size="61" ${rank === "ten" ? 'transform="translate(29 0) scale(.70 1) translate(-29 0)"' : ""}>${label}</text>${spot(suit, 29, 84, 42)}`;
+  const cls = joker ? (isHigh ? "joker joker-hi" : "joker joker-lo") : suit;
+  const ink = color || (joker ? (isHigh ? "#50236f" : "#353535")
+    : ["diamonds", "hearts"].includes(suit) ? "#b61d2a" : "#0b2931");
+  const art = layer === 'corner' ? '' : `<g class="pc-art">${center(face)}</g>`;
+  const indices = layer === 'center' ? '' : `<g class="pc-indices" fill="currentColor" text-anchor="middle" font-family="Helvetica Neue,Arial,sans-serif" font-weight="700">
     <g transform="translate(0 2)">${index}</g>
-    <g transform="rotate(180 90 126) scale(.51)">${index}</g>
-   </g></svg>`;
+    ${layer === 'corner' ? '' : `<g transform="rotate(180 90 126) scale(.51)">${index}</g>`}
+  </g>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" color="${ink}" class="paper ${cls}" viewBox="0 0 180 252" aria-hidden="true">${art}${indices}</svg>`;
 }
 
-export const deckDefs = `<svg width="0" height="0" aria-hidden="true" style="position:absolute">
-  <defs>
-   <pattern id="linen" width="12" height="12" patternUnits="userSpaceOnUse">
-    <path stroke="#fff2d9" stroke-width="1" fill="none" d="M-6 6L6-6M0 12L12 0M6 18L18 6M-6 6L6 18M0 0L12 12M6-6L18 6"/>
-    <circle cx="6" cy="6" r="2" fill="#ffe7c6"/>
-   </pattern>
-   <symbol id="back" viewBox="0 0 112 156">
-    <rect width="112" height="156" rx="8" fill="#fcf6e5"/>
-    <rect x="5" y="5" width="102" height="146" rx="5" fill="#9f3434"/>
-    <rect x="8" y="8" width="96" height="140" rx="4" stroke="#fff2d9" stroke-width="1.5" fill="url(#linen)"/>
-    <rect x="13" y="13" width="86" height="130" rx="3" fill="none" stroke="#982a2b" stroke-width="3"/>
-    <path fill="#9f3434" stroke="#fff2d9" stroke-width="2" d="M56 21L91 78L56 135L21 78Z"/>
-    <g transform="translate(56 78)">
-     ${Array.from({ length: 12 }, (_, n) => `<ellipse ry="22" rx="7" fill="none" stroke="#fff2d9" transform="rotate(${n * 30}) translate(0 -9)"/>`).join("")}
-     <circle r="16" fill="#fff2d9"/><g color="#9f3434">${spot("spades", 0, 0, 20)}</g>
-    </g>
-   </symbol>
-  </defs></svg>`;
-export const back = `<svg class="back" aria-hidden="true" viewBox="0 0 112 156"><use href="#back"/></svg>`;
+// The fan shows the scoring threes and the off-jack only in games that use them.
+export function pitchFan(rules = {}) {
+  const classic = rules.points_mode === 'three';
+  const offThree = !classic && rules.points_mode !== 'ten';
+  return [
+    { rank: classic ? 'two' : 'three', suit: 'hearts' },
+    { rank: offThree ? 'three' : 'jack', suit: classic ? 'hearts' : 'diamonds' },
+    { rank: 'ace', suit: 'hearts' },
+  ].map((card, i) => `<span style="--tilt:${(i-1)*18}deg">${face({ face: card })}</span>`).join('');
+}

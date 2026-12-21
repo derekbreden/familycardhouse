@@ -1,5 +1,5 @@
-// Phase 2 Sunday Parlor Arc — Shared tabletop ordering, Jumbo-Index playing cards,
-// curved overlapping held hand fan, symmetric 4:3 seat pods, and player dock.
+import { RANK_LABELS, jesterHatSvg, jokerStarSvg } from './pitch-deck.js';
+export { RANK_LABELS, jesterHatSvg, jokerStarSvg };
 
 export const SUIT_SYMBOLS = {
   clubs: '♣',
@@ -15,12 +15,6 @@ export const SUIT_NAMES = {
   spades: 'Spades',
 };
 
-export const RANK_LABELS = {
-  two: '2', three: '3', four: '4', five: '5', six: '6',
-  seven: '7', eight: '8', nine: '9', ten: '10',
-  jack: 'J', queen: 'Q', king: 'K', ace: 'A',
-};
-
 const RANK_ORDER = {
   two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8,
   nine: 9, ten: 10, jack: 11, queen: 12, king: 13, ace: 14,
@@ -32,22 +26,6 @@ const RANK_ORDER_ACE_LOW = {
 };
 
 const SUIT_IS_RED = { hearts: true, diamonds: true, spades: false, clubs: false };
-
-export const JESTER_HAT_HIGH_SVG = `<svg class="jester-hat-svg is-high" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M6.8 16.5C6.4 12.1 5.4 11.4 4.3 12.6C3.7 7.6 7.6 6.4 9.4 10.9C9.7 7.9 10.7 6.0 12.0 5.4C13.3 6.0 14.3 7.9 14.6 10.9C16.4 6.4 20.3 7.6 19.7 12.6C18.6 11.4 17.6 12.1 17.2 16.5Q12.0 15.1 6.8 16.5Z"/><path fill="currentColor" d="M6.0 18.5Q12.0 16.9 18.0 18.5L17.5 21.0Q12.0 19.5 6.5 21.0Z"/><circle cx="3.1" cy="14.1" r="1.65" fill="currentColor"/><circle cx="12.0" cy="3.5" r="1.7" fill="currentColor"/><circle cx="20.9" cy="14.1" r="1.65" fill="currentColor"/></svg>`;
-
-export const JESTER_HAT_LOW_SVG = `<svg class="jester-hat-svg is-low" viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.85" stroke-linejoin="round" stroke-linecap="round" d="M6.8 16.5C6.4 12.1 5.4 11.4 4.3 12.6C3.7 7.6 7.6 6.4 9.4 10.9C9.7 7.9 10.7 6.0 12.0 5.4C13.3 6.0 14.3 7.9 14.6 10.9C16.4 6.4 20.3 7.6 19.7 12.6C18.6 11.4 17.6 12.1 17.2 16.5Q12.0 15.1 6.8 16.5Z"/><path fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" d="M6.3 19.6Q12.0 18.0 17.7 19.6"/><circle cx="3.1" cy="14.1" r="1.5" fill="none" stroke="currentColor" stroke-width="1.65"/><circle cx="12.0" cy="3.5" r="1.55" fill="none" stroke="currentColor" stroke-width="1.65"/><circle cx="20.9" cy="14.1" r="1.5" fill="none" stroke="currentColor" stroke-width="1.65"/></svg>`;
-
-export const JOKER_STAR_HIGH_SVG = `<svg class="joker-star-svg is-high" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" stroke="none" stroke-linejoin="round" d="M12 2.4L14.85 8.55L21.6 9.35L16.6 14.0L17.95 20.65L12 17.35L6.05 20.65L7.4 14.0L2.4 9.35L9.15 8.55Z"/></svg>`;
-
-export const JOKER_STAR_LOW_SVG = `<svg class="joker-star-svg is-low" viewBox="0 0 24 24" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2.1" stroke-linejoin="round" d="M12 2.4L14.85 8.55L21.6 9.35L16.6 14.0L17.95 20.65L12 17.35L6.05 20.65L7.4 14.0L2.4 9.35L9.15 8.55Z"/></svg>`;
-
-export function jesterHatSvg(isHigh) {
-  return isHigh ? JESTER_HAT_HIGH_SVG : JESTER_HAT_LOW_SVG;
-}
-
-export function jokerStarSvg(isHigh) {
-  return isHigh ? JOKER_STAR_HIGH_SVG : JOKER_STAR_LOW_SVG;
-}
 
 export const TRICK_TILTS = [-2.2, 1.6, -1.4, 2.0, -1.6, 1.4];
 

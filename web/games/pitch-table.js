@@ -1,5 +1,5 @@
 import { cardParts, cleanSeatLabel, pitchCardRole, renderSeatPod, seatsClockwiseFrom } from './common.js';
-import { back, deckDefs, face, pip } from './pitch-deck.js';
+import { back, face, pip } from './pitch-deck.js';
 
 export const pitchPace = {
   land: 1500, read: 2850, sweep: 700, linger: 6000,
@@ -201,7 +201,6 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
   const table = element('div', 'pitch-surface');
   table.dataset.phase = scoring ? 'score' : phase;
   table.dataset.count = opponents.length + 1;
-  table.innerHTML = deckDefs;
   const field = element('div', 'pc-field');
   const myself = element('div', 'pc-self');
   const seats = element('div', 'pc-seats');
