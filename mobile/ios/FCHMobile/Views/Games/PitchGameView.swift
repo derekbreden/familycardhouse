@@ -9,6 +9,7 @@ struct PitchGameView: View {
     let isSolo: Bool
     let presence: TablePresenceContext
     let prefs: PersonalPrefs
+    var onReviewTrick: ((PitchCompletedTrickWire) -> Void)? = nil
     let onAction: (JSONValue) -> Void
 
     @Environment(TableMenuExtras.self) private var menuExtras: TableMenuExtras?
@@ -41,6 +42,10 @@ struct PitchGameView: View {
             ordered.append(state.seats[(myIdx + step) % state.seats.count])
         }
         return ordered
+    }
+
+    private func displayedSeats(short: Bool) -> [String] {
+        isSolo || short ? clockwiseOpponents : clockwiseOpponents + [seatID]
     }
 
     private var isMyTurn: Bool {
@@ -335,17 +340,14 @@ struct PitchGameView: View {
         let places = plays.count + pending
         let step = min(card * 1.12, (lane - card) / CGFloat(max(1, places - 1)))
         let small = min(card * 0.62, width < 740 ? 47 : 63)
-        let seats = clockwiseOpponents
+        let seats = displayedSeats(short: short)
         let winner = closing?.winner ?? ""
-        let index = seats.firstIndex(of: winner) ?? 0
-        let includesSelf = !isSolo && !short
-        let seatIndex = includesSelf && index >= (seats.count + 1) / 2 ? index + 1 : index
-        let seatCount = max(1, seats.count + (includesSelf ? 1 : 0))
-        let recipient = winner == seatID ? 0.5 : (CGFloat(seatIndex) + 0.5) / CGFloat(seatCount)
+        let seatCount = CGFloat(max(1, seats.count))
+        let recipient = seats.firstIndex(of: winner).map { (CGFloat($0) + 0.5) / seatCount } ?? 0.5
         let swing = max(0, lane / 2 - small / 2 - 11)
         let offset = min(swing, max(-swing, (recipient - 0.5) * (row ? width : lane)))
         let x = width / 2 + offset
-        let y = winner == seatID ? max(top + small * 0.7, bottom - small * 0.7 - label * 2 - 9)
+        let y = winner == seatID && (isSolo || short) ? max(top + small * 0.7, bottom - small * 0.7 - label * 2 - 9)
             : top + small * 0.7 + 5
         let center = (top + bottom - label) / 2
         let count = CGFloat(places)
@@ -379,6 +381,20 @@ struct PitchGameView: View {
                         .accessibilityHidden(true)
                 }
             }
+            if gathered, let closing, let onReviewTrick {
+                Button {
+                    HouseHaptics.light()
+                    onReviewTrick(closing)
+                } label: {
+                    Color.clear
+                        .frame(width: max(52, small + 22), height: max(48, small * 1.5 + 6))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Review trick \(closing.number), won by \(name(closing.winner))")
+                .position(x: x, y: y)
+                .zIndex(10)
+            }
             if gathered, showingTrick == nil, let final = plays.last {
                 let value = state.rules.firstJokerHigh && final.card.joker != nil ? "Joker" : final.card.shortLabel
                 let labelWidth = min(160, lane)
@@ -395,7 +411,6 @@ struct PitchGameView: View {
             }
         }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.3), value: plays.map(\.id))
-        .allowsHitTesting(false)
     }
 
     private func placeCards(width: CGFloat, size: CGFloat, first: Int, stepY: CGFloat, label: CGFloat) -> some View {
@@ -463,8 +478,7 @@ struct PitchGameView: View {
         let row = !short && (stacked || !isSolo || opponents.count > 4)
         let threeDeep = short && opponents.count > 4
         let middle = (opponents.count + 1) / 2
-        let chairs = isSolo || short ? opponents :
-            Array(opponents.prefix(middle)) + [seatID] + Array(opponents.dropFirst(middle))
+        let chairs = displayedSeats(short: short)
         let n = CGFloat(chairs.count)
         let rail = min(w * 0.17, h * 0.37)
         let gap: CGFloat = phone ? 4 : 6

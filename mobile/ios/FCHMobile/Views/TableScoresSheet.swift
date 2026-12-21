@@ -191,45 +191,41 @@ struct CountAloudStrip: View {
 struct PreviousScores: View {
     let room: LiveHouseRoomState
 
-    private func scoreName(_ key: String) -> String {
-        if let name = room.seats.first(where: { $0.id == key })?.name { return name }
-        if key.hasPrefix("seat_") { return "Player" }
-        switch key.lowercased() {
-        case "ns", "north_south": return "North–South"
-        case "ew", "east_west": return "East–West"
-        default: return key.replacingOccurrences(of: "_", with: " ").capitalized
-        }
-    }
-
     var body: some View {
         Text("Previous games")
             .font(.system(.title3, design: .serif, weight: .semibold))
             .padding(.vertical, 12)
         ForEach(room.history.reversed()) { match in
             RoomLine()
-            DisclosureGroup {
-                VStack(spacing: 10) {
-                    ForEach(match.scores.keys.sorted(), id: \.self) { key in
-                        HStack {
-                            Text(scoreName(key))
-                            Spacer()
-                            Text("\(match.scores[key] ?? 0)").monospacedDigit().bold()
+            let date = Date(timeIntervalSince1970: Double(match.finishedAt) / 1000)
+            let heading = VStack(alignment: .leading, spacing: 4) {
+                Text("\(match.game.title) · \(date.formatted(.dateTime.weekday().month().day().year()))")
+                    .font(.headline)
+                Text(match.participants.joined(separator: " · "))
+                    .font(.subheadline)
+                    .foregroundStyle(Room.muted)
+            }
+            .padding(.vertical, 10)
+            if let scores = match.results, !scores.isEmpty {
+                DisclosureGroup {
+                    VStack(spacing: 10) {
+                        ForEach(scores.indices, id: \.self) { index in
+                            let row = scores[index]
+                            HStack {
+                                Text(row.names.joined(separator: " & "))
+                                Spacer()
+                                if row.won == true { Text("Won").font(.subheadline) }
+                                Text("\(row.score)").monospacedDigit().bold()
+                            }
+                            .accessibilityElement(children: .combine)
                         }
                     }
-                }
-                .padding(16)
-                .foregroundStyle(ScorePadPalette.inkPrimary)
-                .background(ScorePadPalette.paperTop, in: RoundedRectangle(cornerRadius: 6))
-            } label: {
-                VStack(alignment: .leading, spacing: 4) {
-                    let date = Date(timeIntervalSince1970: Double(match.finishedAt) / 1000)
-                    Text("\(match.game.title) · \(date.formatted(.dateTime.weekday().month().day().year()))")
-                        .font(.headline)
-                    Text(match.participants.joined(separator: " · "))
-                        .font(.subheadline)
-                        .foregroundStyle(Room.muted)
-                }
-                .padding(.vertical, 10)
+                    .padding(16)
+                    .foregroundStyle(ScorePadPalette.inkPrimary)
+                    .background(ScorePadPalette.paperTop, in: RoundedRectangle(cornerRadius: 6))
+                } label: { heading }
+            } else {
+                heading
             }
         }
     }

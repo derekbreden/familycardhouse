@@ -174,6 +174,13 @@ public struct PendingAdmissionItem: Codable, Equatable, Identifiable, Sendable {
 }
 
 public struct HouseMatch: Codable, Equatable, Identifiable, Sendable {
+    public struct Result: Codable, Equatable, Sendable {
+        public let names: [String]
+        public let score: Int
+        public let won: Bool?
+    }
+
+    public let results: [Result]?
     public let id: String
     public let game: GameKind
     public let finishedAt: UInt64
@@ -181,7 +188,7 @@ public struct HouseMatch: Codable, Equatable, Identifiable, Sendable {
     public let scores: [String: Int]
 
     enum CodingKeys: String, CodingKey {
-        case id, game, participants, scores
+        case id, game, participants, scores, results
         case finishedAt = "finished_at_ms"
     }
 }

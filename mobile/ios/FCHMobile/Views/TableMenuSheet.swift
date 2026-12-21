@@ -238,17 +238,8 @@ struct TableMenuSheet: View {
         case .scores: TableScoresSheet(session: session)
         case .trick:
             if let pitch = view?.pitchState(), let trick = pitch.lastTrick {
-                RoomSheet(title: "Trick \(trick.number)") {
-                    ForEach(trick.plays) { play in
-                        HStack(spacing: 16) {
-                            PlayingCardView(card: play.card.toPitchCard(), prefs: session.personalPrefs, size: .crest)
-                            Text(session.tableName(play.seat))
-                            if play.seat == trick.winner { Text("took the trick").foregroundStyle(Room.muted) }
-                        }
-                        .padding(.vertical, 8)
-                    }
-                }
-                .environment(\.equalPitchJokers, pitch.rules.firstJokerHigh)
+                PitchTrickReview(trick: trick, prefs: session.personalPrefs,
+                                 equalJokers: pitch.rules.firstJokerHigh, name: session.tableName)
             }
         case .auction:
             if let bridge = view?.bridgeState() {
@@ -423,5 +414,28 @@ struct HostGameChoice: View {
         guard room.isAdmin, room.isConnected, room.setup(for: kind).seats >= kind.minPlayers else { return }
         onStart(kind)
         dismiss()
+    }
+}
+
+struct PitchTrickReview: View, Identifiable {
+    let trick: PitchCompletedTrickWire
+    let prefs: PersonalPrefs
+    let equalJokers: Bool
+    let name: (String) -> String
+
+    nonisolated var id: Int { trick.number }
+
+    var body: some View {
+        RoomSheet(title: "Trick \(trick.number)") {
+            ForEach(trick.plays) { play in
+                HStack(spacing: 16) {
+                    PlayingCardView(card: play.card.toPitchCard(), prefs: prefs, size: .crest)
+                    Text(name(play.seat))
+                    if play.seat == trick.winner { Text("took the trick").foregroundStyle(Room.muted) }
+                }
+                .padding(.vertical, 8)
+            }
+        }
+        .environment(\.equalPitchJokers, equalJokers)
     }
 }

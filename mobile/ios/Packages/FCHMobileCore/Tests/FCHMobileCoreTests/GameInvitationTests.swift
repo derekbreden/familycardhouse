@@ -53,4 +53,16 @@ final class GameInvitationTests: XCTestCase {
         XCTAssertEqual(house.history.last?.scores["seat_a"], -7)
         XCTAssertEqual(house.history.last?.participants, ["A", "B"])
     }
+
+    func testPriorPitchWinnerIsIndependentOfTheLargestScore() throws {
+        let data = Data("""
+        {"id":"2","game":"pitch","finished_at_ms":1778550111922,
+         "participants":["Sam","Alice","Bo","Lou","May"],"scores":{},
+         "results":[{"names":["Sam"],"score":53,"won":true},
+                    {"names":["Lou"],"score":60,"won":false}]}
+        """.utf8)
+        let match = try JSONDecoder().decode(HouseMatch.self, from: data)
+        XCTAssertEqual(match.results?.first(where: { $0.won == true })?.names, ["Sam"])
+        XCTAssertEqual(match.results?.last?.score, 60)
+    }
 }

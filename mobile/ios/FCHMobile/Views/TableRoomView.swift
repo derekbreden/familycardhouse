@@ -13,6 +13,7 @@ struct TableRoomView: View {
     @State private var menuExtras = TableMenuExtras()
     @State private var showTableMenu = false
     @State private var showScores = false
+    @State private var review: PitchTrickReview?
     @State private var afterMenu: (() -> Void)?
     @State private var showHouse = false
     @State private var showLobbyRules = false
@@ -90,6 +91,7 @@ struct TableRoomView: View {
             }
             .environment(\.tableSeats, tableSeats)
         }
+        .sheet(item: $review, onDismiss: session.resumeSoloAfterMenu) { $0 }
         .sheet(isPresented: $showScores) { TableScoresSheet(session: session).environment(\.tableSeats, tableSeats) }
         .sheet(isPresented: $showHouse) {
             if case .live(let room) = session.activeTable, room.isAdmin {
@@ -481,6 +483,11 @@ struct TableRoomView: View {
                     isSolo: presence.isSolo,
                     presence: presence,
                     prefs: session.personalPrefs,
+                    onReviewTrick: { trick in
+                        session.pauseSoloForMenu()
+                        review = PitchTrickReview(trick: trick, prefs: session.personalPrefs,
+                                                  equalJokers: state.rules.firstJokerHigh, name: session.tableName)
+                    },
                     onAction: { session.submitTableAction($0) }
                 )
             }
