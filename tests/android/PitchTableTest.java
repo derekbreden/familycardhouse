@@ -38,6 +38,11 @@ public class PitchTableTest {
             try {
                 waitFor("window.fchNative?.platform === 'android' && $('#open-play')?.onclick");
                 capture("01-home");
+                tap("#open-join");
+                waitFor("document.body.dataset.view === 'join' && $('#invite').getBoundingClientRect().width > 0");
+                capture("01-join");
+                tap("#nav-back");
+                waitFor("document.body.dataset.view === 'home'");
                 tap("#open-play");
                 waitFor("document.body.dataset.view === 'solo' && !$('#house-rules').disabled");
                 String initialTheme = js("document.documentElement.dataset.theme");

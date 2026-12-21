@@ -17,6 +17,7 @@ function currentViewFromHash() {
 }
 
 function renderView(name) {
+  if (name === 'join') void checkScanner();
   if (name !== 'join' && $('invite-scanner').open) $('invite-scanner').close();
   const active = name === 'family' ? 'home' : name;
   document.body.dataset.view = name;
@@ -252,21 +253,26 @@ function stopCamera() {
 scanner.onclose = stopCamera;
 window.addEventListener('pagehide', stopCamera);
 $('scan-cancel').onclick = () => scanner.close();
-if (window.BarcodeDetector && navigator.mediaDevices?.getUserMedia) {
-  BarcodeDetector.getSupportedFormats().then(formats => {
+async function checkScanner() {
+  if (!$('scan-invite').hidden || !window.BarcodeDetector?.getSupportedFormats || !navigator.mediaDevices?.getUserMedia) return;
+  try {
+    const formats = await BarcodeDetector.getSupportedFormats();
     if (!formats.includes('qr_code')) return;
     $('scan-invite').hidden = false;
     $('camera-hint').hidden = true;
     $('invite-label').textContent = 'Or paste an invite link';
     updateLinkActions();
-  }).catch(() => {});
+  } catch {
+    // The camera app and paste field remain available without an in-app scanner.
+  }
 }
 $('scan-invite').onclick = async () => {
   $('error').textContent = '';
   scanner.showModal();
-  const detector = new BarcodeDetector({ formats: ['qr_code'] });
-  scanning = detector;
+  let detector;
   try {
+    detector = new BarcodeDetector({ formats: ['qr_code'] });
+    scanning = detector;
     const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
     if (scanning !== detector || !scanner.open) {
       stream.getTracks().forEach(track => track.stop());
@@ -286,7 +292,7 @@ $('scan-invite').onclick = async () => {
       await new Promise(resolve => setTimeout(resolve, 180));
     }
   } catch {
-    if (scanning !== detector || !scanner.open) return;
+    if (!scanner.open || (detector && scanning !== detector)) return;
     scanner.close();
     $('error').textContent = 'Camera unavailable. Paste your host’s invitation instead.';
     invite.focus();
