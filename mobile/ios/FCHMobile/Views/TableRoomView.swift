@@ -617,32 +617,36 @@ struct QuickRulesContentView: View {
     private var bullets: [(String, String)] {
         switch rules.kind {
         case .pitch:
-            var guide: [(String, String)] = []
-            if rules["points_mode"] == "thirteen" {
-                guide.append(("Thirteen points", "Ace, two, jack, off-jack, both jokers and ten are each worth one. The three and off-three count three apiece. \(rules.twoRule)."))
-            } else if rules["points_mode"] == "ten" {
-                guide.append(("Ten points", "Ace, two, jack, off-jack, both jokers and ten are each worth one. Only the trump three counts three. \(rules.twoRule)."))
-            } else if !rules.hasJokers {
+            var guide = [("Bid or pass", "Bid the points you think your side can take. The highest bidder names trump.")]
+            if rules.seats == 5 && rules.flag("call_partner") {
+                let reveal = rules.flag("reveal_partner_immediately") ? "" : " The partner stays hidden until the called card appears."
+                guide.append(("Call a partner", "Call a card to find your partner, or go alone." + reveal))
+            } else if rules.seats == 4 || rules.isThreePairs {
+                guide.append(("Partners", "Your partner sits opposite."))
+            } else if rules.isSixHanded {
+                guide.append(("Teams of three", "Teams alternate around the table. Your teammates sit two places to your left and right."))
+            }
+            if rules.hasJokers {
+                if rules.seats == 4 || (rules.isSixHanded && rules.count("deal_cards") == 8) {
+                    guide.append(("The kitty", "Only the bidding side takes the kitty. Look at the next card or pass to a teammate until the kitty is empty."))
+                }
+                let full = rules["points_mode"] == "thirteen"
+                let off = full ? "The jack and three of the other suit of the same color are trump too." : "The jack of the other suit of the same color is trump too."
+                guide.append(("Take tricks", "Only trump can take a trick. " + off))
+                guide.append((rules.jokerOrder, rules.flag("first_joker_high")
+                    ? "Both rank between the off-jack and ten. In one trick the first joker beats the second."
+                    : "Both rank between the off-jack and ten. The high joker beats the low joker."))
+                let threes = full ? "The three and off-three count three apiece." : "Only the trump three counts three."
+                guide.append((full ? "Thirteen points" : "Ten points", "Ace, two, jack, off-jack, both jokers and ten are each worth one. \(threes) \(rules.twoRule)."))
+            } else {
+                guide.append(("Take tricks", "Lead any suit. Follow the suit led if you can. The highest trump wins, or the highest card of the suit led if no one plays trump."))
                 guide.append(("High, Jack and Low", "The highest and lowest trump dealt and the jack of trump are each worth one. \(rules.twoRule)."))
                 if rules.flag("award_game_point") {
                     guide.append(("Game", "Take the most pips across all suits for one more point. Tens count 10, aces 4, kings 3, queens 2 and jacks 1."))
                 }
-                if rules.seats == 4 {
-                    guide.append(("Partners", "Play with the person opposite. All four suits stay in play."))
-                }
             }
-            if rules.hasJokers {
-                guide.append((rules.jokerOrder, rules.flag("first_joker_high")
-                    ? "Both rank between the off-jack and ten. In one trick the first joker beats the second."
-                    : "Both rank between the off-jack and ten. The high joker beats the low joker."))
-            }
-            if rules.seats == 5 && rules.flag("call_partner") {
-                let reveal = rules.flag("reveal_partner_immediately") ? "" : " The partner stays hidden until the called card appears."
-                guide.append(("Call a partner", "The bidder names trump and calls a partner card, or goes alone." + reveal))
-            } else if rules.seats == 4 && rules.hasJokers && rules.flag("trump_only") {
-                guide.append(("Partners", "You play with the person opposite. Only the bidding side takes the kitty. Look at the next card or pass the kitty back until it’s empty."))
-            }
-            guide.append(("Make the bid", "Fall short and lose the amount you bid. " + (rules.flag("must_bid_to_win") ? "You must bid to win." : "First to \(rules.target) wins.")))
+            let win = rules.seats == 5 ? "you must make your own bid to win." : "your team must make its bid to win."
+            guide.append(("Make the bid", "Fall short and lose the amount you bid. " + (rules.flag("must_bid_to_win") ? "At \(rules.target) or more, \(win)" : "First to \(rules.target) wins.")))
             return guide
         case .rollingGreen:
             return [("Wash the cards", "Everyone can push the \(rules.count("deck_count")) face-down decks around the green together. Deal \(rules.count("hand_size")) cards apiece when you’re ready."),

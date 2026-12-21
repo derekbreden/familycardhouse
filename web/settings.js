@@ -221,11 +221,14 @@ function guide(kind, rules, count) {
   switch (kind) {
     case 'pitch': {
       const classic = rules.points_mode === 'three';
-      const call = count === 5 && rules.call_partner;
+      let team = '';
+      if (count === 5 && rules.call_partner) team = ' Call a card to find your partner, or go alone.';
+      if (count === 4 || (count === 6 && rules.six_player_teams === '2v2v2')) team = ' Your partner sits opposite.';
+      if (count === 6 && rules.six_player_teams !== '2v2v2') team = ' Teams alternate around the table. Your teammates sit two places to your left and right.';
+      const win = count === 5 ? 'you must make your own bid to win.' : 'your team must make its bid to win.';
       const low = rules.low_to_captor ? 'The trick winner gets low.' : 'Low scores for the player who held it.';
       return [
-        ['Bid or pass', 'Bid the points you think your side can take. The highest bidder names trump.' +
-          (call ? ' Call a card to find your partner, or go alone.' : count === 4 ? ' Your partner sits opposite.' : '')],
+        ['Bid or pass', 'Bid the points you think your side can take. The highest bidder names trump.' + team],
         ['Take tricks', classic ? 'Lead any suit. Follow the suit led if you can. The highest trump wins, or the highest card of the suit led if no one plays trump.'
           : 'Only trump can take a trick. ' +
             (rules.points_mode === 'thirteen' ? 'The jack and three of the other suit of the same color also count as trump. '
@@ -236,7 +239,7 @@ function guide(kind, rules, count) {
           : 'Count one each for the ace, two, jack, off-jack, both jokers and ten. ' +
             (rules.points_mode === 'thirteen' ? 'The three and off-three are worth three each.' : 'Only the trump three is worth three.')) + ' ' + low],
         ['Make the bid', 'Fall short and lose the amount you bid. ' +
-          (rules.must_bid_to_win ? 'You must bid to win.' : 'First to ' + rules.target_score + ' wins.')],
+          (rules.must_bid_to_win ? 'At ' + rules.target_score + ' or more, ' + win : 'First to ' + rules.target_score + ' wins.')],
       ];
     }
     case 'bridge':
@@ -263,7 +266,7 @@ function guide(kind, rules, count) {
     case 'rolling_green':
       return [
         ['Wash the cards', 'Move the face-down cards around the green together. Deal ' + rules.hand_size + ' cards apiece when you’re ready.'],
-        ['Draw and play', 'Draw from the circle or the top of the discard pile. Lay down a group or add to a group already on the table.'],
+        ['Draw and play', 'Draw from the circle or the top of the discard pile. Select three or more cards to lay down a group. Select one card to play to the center or discard.'],
       ];
   }
 }
@@ -363,7 +366,7 @@ export function tableMenu(dialog, { solo = false, gamePiece, summarizeRules }) {
         illustration = image;
       }
       heading.textContent = name;
-      sub.textContent = [solo ? 'Solo' : house, count && count + ' players'].filter(Boolean).join(' · ');
+      sub.textContent = [solo ? 'Solo' : house, count && count + '\u00a0players'].filter(Boolean).join(' ·\u00a0');
       get('settings-hint').textContent = view.kind === 'tiles' ? 'Your tiles & appearance' : 'Your cards & appearance';
       help.onclick = () => {
         const panel = sheet('play-guide', name);

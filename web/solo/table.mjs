@@ -104,7 +104,7 @@ async function start() {
     ...current(), readOnly: true, trump: game.view.state.trump,
   });
   $('new').onclick = () => openRules({
-    ...current(), solo: true, newGame: true, saveLabel: kind === 'tiles' ? 'Start' : 'Deal',
+    ...current(), solo: true, newGame: true, saveLabel: ['tiles', 'rolling_green'].includes(kind) ? 'Start' : 'Deal',
     onSave: async (rules, seatCount) => {
       if (!await confirmEnd('Start a new game?', 'Start game',
         'This ends your current game of ' + name + ' and clears the score.')) return false;
