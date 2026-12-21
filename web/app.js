@@ -24,7 +24,7 @@ const reconnecting = 'Reconnecting…';
 
 const state = {
   token: null, house: null, selectedGame: null, activeView: null,
-  viewingLobby: false, ws: null, reconnectTimer: null, prefs: loadPrefs(),
+  viewingLobby: false, ws: null, reconnectTimer: null, prefs: loadPrefs(), joining: new Map(),
 };
 const inGame = () => state.activeView && !state.viewingLobby;
 const selected = () => state.house.catalog.find(g => g.kind === state.selectedGame);
@@ -104,7 +104,11 @@ function syncModeChrome() {
   show('return-to-hand', !playing && state.activeView);
   el('btn-start-game').classList.toggle('primary', !state.activeView || state.activeView.finished);
   if (!playing) {
-    el('return-label').textContent = state.activeView?.finished ? 'Final scores' : 'Hand in progress';
+    const view = state.activeView;
+    const game = state.house.catalog.find(g => g.kind === view?.kind);
+    el('return-label').textContent = game && !view.finished ? game.name + ' in progress' : '';
+    el('btn-return-table').textContent = game && view.finished ? 'Last ' + game.name + ' scores' : 'Return to table';
+    el('btn-return-table').classList.toggle('primary', !view?.finished);
     el('active-game-summary').textContent = '';
     el('active-game-name').textContent = '';
   }
@@ -353,8 +357,9 @@ function prepareEntry(code, info, seat = null, isPrivate = false) {
 async function enterHouse() {
   const house = await json('/api/house');
   state.selectedGame = house.default_game || 'pitch';
-  state.viewingLobby = false;
+  state.viewingLobby = Boolean(house.active_game?.finished);
   state.activeView = null;
+  state.joining.clear();
   show('doorway', false);
   show('app-shell', true);
   renderHouse(house);
@@ -462,18 +467,44 @@ function renderSeats() {
   const seats = presentSeats();
   const playing = playingSeats();
   const list = el('seats-list');
-  list.replaceChildren();
-  for (const seat of seats) {
-    const me = seat.id === h.your_seat_id;
-    const host = seat.role === 'host' && seat.name.toLowerCase() !== 'host';
-    const role = host ? (me ? 'You · Host' : 'Host') : me ? 'You' : '';
-    const item = element('li', 'lobby-seat-item');
-    item.append(renderSeatPod(seat, {
-      isSelf: me, mediaState: video.getSeatMediaState(seat.id),
-      statText: playing.includes(seat) ? role : 'Watching',
-    }));
-    list.append(item);
+  const game = selected();
+  for (const id of state.joining.keys()) {
+    if (seats.some(s => s.id === id) || !h.seats.some(s => s.id === id)) state.joining.delete(id);
   }
+  // Keep the usual empty places until someone else sits down.
+  const previous = h.active_game?.kind === game.kind ? h.active_game.state?.seats || [] : [];
+  const away = h.seats.filter(s => previous.includes(s.id) && !seats.includes(s))
+    .slice(0, Math.max(0, previous.length - playing.length));
+  const places = h.seats.filter(s => seats.includes(s) || away.includes(s));
+  const me = Math.max(0, places.findIndex(s => s.id === h.your_seat_id));
+  const clockwise = [...places.slice(me), ...places.slice(0, me)];
+  const count = Math.max(game.min_players, clockwise.length);
+  list.dataset.count = count;
+  const existing = new Map([...list.children].map(node => [node.dataset.place, node]));
+  for (let i = 0; i < count; ++i) {
+    const seat = clockwise[i];
+    const key = seat?.id || 'open-' + i;
+    const item = existing.get(key) || element('li', 'lobby-seat-item');
+    existing.delete(key);
+    item.dataset.place = key;
+    if (seat) {
+      const self = seat.id === h.your_seat_id;
+      const host = seat.role === 'host' && seat.name.toLowerCase() !== 'host';
+      const role = host ? (self ? 'You · Host' : 'Host') : self ? 'You' : '';
+      const online = seats.includes(seat);
+      const options = {
+        isSelf: self, isOnline: online, mediaState: video.getSeatMediaState(seat.id),
+        statText: !online ? 'Away' : playing.includes(seat) ? role : 'Watching',
+      };
+      const presentation = JSON.stringify([seat.name, options]);
+      if (item.presentation !== presentation) {
+        item.presentation = presentation;
+        item.replaceChildren(renderSeatPod(seat, options));
+      }
+    } else item.textContent = 'Open seat';
+    if (list.children[i] !== item) list.insertBefore(item, list.children[i] || null);
+  }
+  for (const item of existing.values()) item.remove();
   el('lobby-seats-line').textContent = seats.length + ' at the table';
   if (!inGame()) video.mountStreamsIntoSeats(list);
   refreshDealBar();
@@ -485,15 +516,19 @@ function renderGameCatalog() {
   for (const g of state.house.catalog) {
     const btn = element('button', 'game-card');
     btn.dataset.game = g.kind;
-    const count = g.min_players === g.max_players ? g.min_players : g.min_players + '–' + g.max_players;
-    btn.append(gamePiece(g.kind), element('strong', '', g.name), element('span', 'muted', count + ' players'));
+    btn.append(gamePiece(g.kind), element('strong', '', g.name), element('span', 'muted', playerRange(g)));
     btn.onclick = () => {
       state.selectedGame = g.kind;
       renderSeats();
-      el('rules-panel').scrollIntoView({ block: 'nearest' });
+      el('rules-panel').scrollIntoView({ block: 'center' });
     };
     grid.append(btn);
   }
+}
+
+function playerRange(game) {
+  const count = game.min_players === game.max_players ? game.min_players : game.min_players + '–' + game.max_players;
+  return count + ' players';
 }
 
 function refreshDealBar() {
@@ -501,22 +536,32 @@ function refreshDealBar() {
   if (!g) return;
   for (const button of el('game-grid').children) {
     const picked = button.dataset.game === g.kind;
-    button.classList.toggle('selected', picked);
     button.setAttribute('aria-pressed', String(picked));
   }
-  el('rules-game-title').textContent = g.name;
+  if (el('rules-game-title').textContent !== g.name) {
+    el('rules-game-title').textContent = g.name;
+    el('lobby-pieces').replaceChildren(gamePiece(g.kind));
+  }
   const count = playingSeats().length;
   if (!inGame() && state.lobbyRules?.open) state.lobbyRules.updateSeatCount?.(count);
   el('rules-summary').textContent = summarizeRules(g.kind, state.house.saved_rules?.[g.kind], count);
   const need = g.min_players - count;
   const host = state.house.is_admin;
-  const verb = ['tiles', 'rolling_green'].includes(g.kind) ? 'Start ' : 'Deal ';
-  show('btn-start-game', host);
-  el('btn-start-game').textContent = verb + g.name;
+  const verb = ['tiles', 'rolling_green'].includes(g.kind) ? 'Start' : 'Deal';
+  const arrangement = { 4: 'Fixed partners', 5: 'Call a partner', 6: 'Teams of three' };
+  el('rules-partners').textContent = g.kind === 'pitch' ? arrangement[count] || playerRange(g) : '';
+  show('btn-start-game', host && need <= 0);
+  el('btn-start-game').textContent = verb + ' for ' + count;
   updateDealAvailability();
-  el('deal-status').textContent = need > 0
-    ? 'Waiting for ' + need + ' more ' + (need === 1 ? 'player' : 'players') + '.'
-    : host ? '' : 'Waiting for the host to deal.';
+  let status = host ? '' : 'Waiting for the host to ' + verb.toLowerCase() + '.';
+  if (need > 0) status = need + ' more to ' + verb.toLowerCase() + '.';
+  if (state.joining.size) status = joiningNotice();
+  if (el('deal-status').textContent !== status) el('deal-status').textContent = status;
+}
+
+function joiningNotice() {
+  const names = [...state.joining.values()];
+  return names.length === 1 ? names[0] + ' is joining.' : names.join(', ') + ' are joining.';
 }
 
 function updateDealAvailability() {
@@ -540,14 +585,23 @@ async function deal() {
   const { kind, name } = selected();
   state.dealing = true;
   try {
-    if (state.activeView && !state.activeView.finished && !await confirmChoice({
-      title: 'Start ' + name + '?', action: 'Start ' + name, danger: true,
-      message: 'This ends the hand in progress for everyone at the table.',
-    })) return;
     const seats = playingSeats().map(s => s.id);
+    const live = state.activeView && !state.activeView.finished;
+    if (live || state.joining.size) {
+      const warnings = [];
+      if (live) warnings.push('This ends the hand in progress for everyone at the table.');
+      if (state.joining.size) warnings.push(joiningNotice() + ' They won’t be in this deal.');
+      if (!await confirmChoice({
+        title: 'Start ' + name + ' for ' + seats.length + '?',
+        action: el('btn-start-game').textContent, danger: Boolean(live), message: warnings.join(' '),
+      })) return refreshDealBar();
+      const current = playingSeats();
+      if (current.length !== seats.length || current.some((s, i) => s.id !== seats[i])) return refreshDealBar();
+    }
     if (seats.length < selected().min_players) return refreshDealBar();
     const rules = resolveGameRules(kind, state.house.saved_rules?.[kind]);
     const data = await json('/api/game/start', 'POST', { game: kind, rules, seat_ids: seats });
+    state.joining.clear();
     state.viewingLobby = false;
     renderGameView(data.view);
   } finally { state.dealing = false; }
@@ -555,11 +609,13 @@ async function deal() {
 
 function renderGameView(view) {
   const previous = state.activeView;
+  if (previous?.finished && !view.finished) state.viewingLobby = false;
   const newGame = !previous || previous.kind !== view.kind || previous.seat !== view.seat || previous.version > view.version;
   if (newGame || previous.version !== view.version) el('table-feedback').textContent = '';
+  if (newGame) state.selectedGame = view.kind;
   state.activeView = state.house.active_game = view;
   syncModeChrome();
-  if (!inGame()) return;
+  if (!inGame()) return renderSeats();
   const gameName = state.house.catalog.find(g => g.kind === view.kind)?.name || 'Game';
   el('active-game-name').textContent = gameName;
   el('active-game-summary').textContent = (state.house.seats || []).reduce(
@@ -669,9 +725,9 @@ async function copyLink(prefix) {
   }
 }
 
-function adminButton(label, path, work, danger = false) {
+function adminButton(label, path, work, danger = false, status = 'host-status') {
   const button = element('button', 'plain' + (danger ? ' danger' : ''), label);
-  button.onclick = () => attempt(button, 'host-status', async () => {
+  button.onclick = () => attempt(button, status, async () => {
     const submit = () => json('/api/admin/' + path, 'POST');
     if (work) await work(submit);
     else await submit();
@@ -737,6 +793,19 @@ function seatRow(seat, self, online) {
   return item;
 }
 
+function admissionRow(person, inline) {
+  const item = inline ? element('div', 'lobby-knock') : element('li', 'sheet-row');
+  const status = inline ? 'deal-status' : 'host-status';
+  const admit = adminButton('Let in', 'admit/' + person.id, async submit => {
+    const result = await submit();
+    // Admission grants a seat. The guest joins the deal only once their device connects.
+    if (result.seat_id) state.joining.set(result.seat_id, person.guest_name);
+  }, false, status);
+  const decline = adminButton('Decline', 'deny/' + person.id, null, true, status);
+  item.append(element('strong', '', person.guest_name + (inline ? ' is at the door' : '')), decline, admit);
+  return item;
+}
+
 let previousSeats = '', previousPending = '';
 function renderStewardship() {
   const h = state.house;
@@ -760,18 +829,12 @@ function renderStewardship() {
   show('pending-knocks', pending.length);
   show('admissions-box', pending.length);
   const waiting = pending.length === 1 ? pending[0].guest_name + ' is at the door' : pending.length + ' waiting at the door';
-  el('admissions-box').textContent = waiting + ' · Answer';
   el('menu-open-host').textContent = pending.length ? 'The House · ' + waiting : 'The House';
   const nextPending = JSON.stringify(pending);
   if (previousPending !== nextPending) {
     previousPending = nextPending;
-    el('admissions-list').replaceChildren(...pending.map(person => {
-      const item = element('li', 'sheet-row');
-      item.append(element('span', '', person.guest_name),
-        adminButton('Let in', 'admit/' + person.id),
-        adminButton('Decline', 'deny/' + person.id, null, true));
-      return item;
-    }));
+    el('admissions-box').replaceChildren(...pending.map(person => admissionRow(person, true)));
+    el('admissions-list').replaceChildren(...pending.map(person => admissionRow(person, false)));
   }
 
   const online = new Set(h.online_seat_ids);
@@ -840,10 +903,6 @@ async function checkForUpdates() {
 
 function bindHouse() {
   el('btn-host-drawer').onclick = el('btn-invite').onclick = el('menu-open-host').onclick = openHouse;
-  el('admissions-box').onclick = () => {
-    openHouse();
-    el('pending-knocks').scrollIntoView({ block: 'nearest' });
-  };
   el('host-copy-invite').onclick = () => copyLink('host');
   el('device-copy').onclick = () => copyLink('device');
   el('device-dialog').onclose = () => {

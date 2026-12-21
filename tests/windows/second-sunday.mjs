@@ -1,0 +1,263 @@
+// On demand with a built host and tests/windows dependencies installed:
+// node tests/windows/second-sunday.mjs target/debug/family-card-house
+// Chrome or Edge supplies synthetic cameras and microphones for the five browsers.
+import { chromium } from 'playwright-core';
+import { randomUUID } from 'node:crypto';
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { createInterface } from 'node:readline';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { join, resolve } from 'node:path';
+import { tmpdir } from 'node:os';
+const scratch = await mkdtemp(join(tmpdir(), 'fch-sunday-'));
+const path = join(scratch, 'Sunday House.fchhouse');
+let host, base, key, browser, desktop;
+const errors = [];
+const states = new Map();
+
+const capture = async (page, moment) => {
+  if (!process.env.FCH_SUNDAY_PROOF) return;
+  for (const mode of ['light', 'dark']) {
+    await page.emulateMedia({ colorScheme: mode });
+    await page.waitForFunction((m) => document.documentElement.dataset.theme === m, mode);
+    await page.screenshot({
+      animations: 'disabled',
+      path: join(process.env.FCH_SUNDAY_PROOF, moment + '-' + mode + '.png'),
+    });
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
+  }
+};
+
+async function chair(name, width = 1280, height = 800) {
+  const page = await browser.newPage({ viewport: { width, height }, storageState: states.get(name) });
+  page.on('pageerror', (error) => errors.push(error.message));
+  page.setDefaultTimeout(45000);
+  return page;
+}
+
+async function player(page, link, name, call = true) {
+  await page.goto(link);
+  if (states.has(name)) await page.locator('#btn-sit', { hasText: 'Return as ' + name }).waitFor();
+  else await page.locator('#guest-name').fill(name);
+  await page.locator('#door-auto-audio').setChecked(call);
+  await page.locator('#door-auto-video').setChecked(call);
+  await page.locator('#btn-sit').click();
+}
+
+const api = async (method, path, body, token = key) => {
+  const response = await fetch(base + path, {
+    method,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token && { Authorization: 'Bearer ' + token }),
+    },
+    body: body && JSON.stringify(body),
+  });
+  if (!response.ok) throw new Error(`${method} ${path.split('?')[0]} returned ${response.status}`);
+  return response.json();
+};
+
+async function start() {
+  const port = base ? new URL(base).port : '0';
+  base = null;
+  desktop = randomUUID();
+  host = spawn(
+    resolve(process.argv[2]),
+    [
+      'serve',
+      '--house',
+      path,
+      '--host-name',
+      'Grandpa',
+      '--house-name',
+      'Sunday House',
+      '--offline-services',
+      '--port',
+      port,
+    ],
+    { env: { ...process.env, FCH_DESKTOP_TOKEN: desktop } },
+  );
+  for await (const line of createInterface({ input: host.stdout })) {
+    const url = line.match(/(http:\/\/127\.0\.0\.1:\d+)/)?.[1];
+    if (url) {
+      base = url;
+      break;
+    }
+  }
+  if (!base) throw new Error('The house stopped before announcing its address.');
+  const bootstrap = await fetch(base + '/api/bootstrap', { headers: { 'X-Desktop-Token': desktop } });
+  assert.equal(bootstrap.status, 200);
+  key = (await bootstrap.json()).seat_token;
+  return api('GET', '/api/house');
+}
+
+async function stop() {
+  if (host?.pid && host.exitCode === null) {
+    const stopped = once(host, 'exit');
+    host.kill();
+    await stopped;
+  }
+}
+
+async function firstSunday() {
+  const opened = await start();
+  const credentials = new Map([[opened.your_seat_id, key]]);
+  for (const name of ['May', 'Frank', 'Jo', 'Pat']) {
+    const p = await chair(name);
+    await player(p, opened.invite_url, name, false);
+    await p.locator('#app-shell').waitFor();
+    const token = await p.evaluate(() => localStorage.getItem('fch_seat_token_v1'));
+    const seat = (await api('GET', '/api/house', null, token)).your_seat_id;
+    credentials.set(seat, token);
+    states.set(name, await p.context().storageState());
+    await p.close();
+  }
+  // Play the first match through the host with a repeatable shuffle. Leave the next
+  // shuffle unseeded and save an explicit variation so a reset to defaults fails.
+  const rules = { ...opened.saved_rules.pitch, enable_cut_ritual: false, allow_rewind: false };
+  let { view } = await api('POST', '/api/game/start', { game: 'pitch', rules: { ...rules, seed: 8 } });
+  for (let n = 0; !view.finished && n < 300; n++) {
+    const token = credentials.get(view.active_seats[0]) || key;
+    const { legal_actions, state } = (await api('GET', '/api/house', null, token)).active_game;
+    const moves = Object.fromEntries(legal_actions.allowed.map((move) => [move.action, move]));
+    let action;
+    if (moves.bid && !state.auction.high_bidder) action = { action: 'bid', amount: moves.bid.min_amount };
+    else if (moves.pass) action = { action: 'pass' };
+    else if (moves.choose_trump) action = { action: 'choose_trump', suit: 'hearts', call_partner_rank: 'ace' };
+    else if (moves.discard)
+      action = {
+        action: 'discard',
+        card_ids: moves.discard.discardable_card_ids.slice(0, moves.discard.min_cards),
+      };
+    else if (moves.play_card) action = { action: 'play_card', card_id: moves.play_card.playable_card_ids[0] };
+    else if (moves.next_hand) action = { action: 'next_hand' };
+    else throw new Error('Cannot finish the first match in phase ' + view.phase);
+    ({ view } = await api('POST', '/api/game/action', { action }, token));
+  }
+  assert.ok(view.finished);
+  console.log('Finished a five-handed Pitch game in', view.version, 'moves.');
+  await api('PUT', '/api/admin/rules/pitch', rules);
+  await api('PUT', '/api/admin/admission', { require_host_admission: true });
+  await stop();
+  const reopened = await start();
+  assert.equal(reopened.active_game.finished, true);
+  assert.deepEqual(reopened.saved_rules.pitch, rules);
+  console.log('House, players, rules and final scores survived process restart.');
+  assert.ok(opened.invite_url === reopened.invite_url);
+  return reopened;
+}
+
+async function liveCameras(page, count) {
+  await page.waitForFunction(
+    (expected) =>
+      [...document.querySelectorAll('#seats-list video')].filter(
+        (v) => !v.paused && v.videoWidth > 0 && v.getBoundingClientRect().width > 0,
+      ).length === expected,
+    count,
+  );
+}
+
+async function secondSunday(saved) {
+  const hostPage = await chair('Grandpa');
+  await hostPage.goto(base + '/#desktop_token=' + desktop);
+  const startButton = hostPage.locator('#btn-start-game');
+  const returnButton = hostPage.locator('#btn-return-table');
+  await hostPage.locator('#lobby-view').waitFor();
+  await hostPage.locator('#rules-summary', { hasText: '13-point to 52' }).waitFor();
+  await capture(hostPage, '01-reopened');
+  await returnButton.click();
+  await hostPage.locator('#btn-table-menu').click();
+  await hostPage.locator('#btn-back-lobby').click();
+  await hostPage.locator('#btn-invite').click();
+  const invite = await hostPage.locator('#host-invite-url').inputValue();
+  assert.ok(invite === saved.invite_url);
+  assert.equal(await hostPage.locator('#host-require-admit').isChecked(), true);
+  await hostPage.locator('#host-dialog .sheet-head button').click();
+  await hostPage.locator('#btn-video-toggle').click();
+  const pages = [hostPage];
+  for (const [name, w, h] of [
+    ['May', 1024, 768],
+    ['Frank', 1152, 768],
+    ['Jo', 390, 844],
+  ]) {
+    const page = await chair(name, w, h);
+    pages.push(page);
+    await player(page, invite, name);
+    await page.locator('#lobby-view').waitFor();
+  }
+  await hostPage.locator('#rules-partners', { hasText: 'Fixed partners' }).waitFor();
+  assert.equal(await startButton.innerText(), 'Deal for 4');
+  await liveCameras(hostPage, 4);
+  await capture(hostPage, '02-four');
+  await capture(pages.at(-1), '02-phone');
+  const late = await chair('Sam', 375, 812);
+  await player(late, invite, 'Sam');
+  await hostPage.locator('#admissions-box', { hasText: 'Sam' }).waitFor();
+  await capture(hostPage, '03-knock');
+  await hostPage.locator('#admissions-box').getByRole('button', { name: 'Let in' }).click();
+  await hostPage.locator('#rules-partners', { hasText: 'Call a partner' }).waitFor();
+  assert.equal(await startButton.innerText(), 'Deal for 5');
+  pages.push(late);
+  for (const p of pages) {
+    await liveCameras(p, 5);
+  }
+  console.log('Five seats have five live camera streams before dealing.');
+  await capture(hostPage, '04-five');
+  await capture(late, '04-phone');
+  let deals = 0;
+  hostPage.on('request', (r) => {
+    if (r.url().endsWith('/api/game/start')) deals++;
+  });
+  await startButton.dblclick();
+  for (const p of pages) {
+    await p.locator('.pc-turn').waitFor();
+    assert.equal(await p.locator('.pc-held').count(), 9);
+  }
+  await capture(hostPage, '05-table');
+  const cards = () => hostPage.locator('.pc-held').evaluateAll((els) => els.map((n) => n.dataset.card));
+  const hand = await cards();
+  const deal = (await api('GET', '/api/house')).active_game;
+  assert.deepEqual(deal.state.rules, saved.saved_rules.pitch);
+  assert.equal(deal.state.rules.points_mode, 'thirteen');
+  assert.equal(deal.state.rules.target_score, 52);
+  assert.equal(deal.state.rules.call_partner, true);
+  assert.equal(deal.state.seats.length, 5);
+  assert.equal(deals, 1);
+  await hostPage.locator('#btn-table-menu').click();
+  await hostPage.locator('#btn-back-lobby').click();
+  await hostPage.locator('#confirm-choice .btn').click();
+  await returnButton.waitFor();
+  await capture(hostPage, '06-return');
+  await pages[1].locator('.bid-btn').first().click();
+  await returnButton.click();
+  await hostPage.locator('.pc-bid').first().waitFor();
+  assert.deepEqual(await cards(), hand);
+  const latest = (await api('GET', '/api/house')).active_game;
+  assert.equal(latest.version, deal.version + 1);
+  assert.equal(deals, 1);
+  await capture(hostPage, '07-after-bid');
+  for (const p of pages) await p.close();
+  await stop();
+  const again = await start();
+  assert.deepEqual(again.active_game, latest);
+  const resume = await chair('Grandpa');
+  await resume.goto(base + '/#desktop_token=' + desktop);
+  await resume.locator('.pc-turn').waitFor();
+  assert.deepEqual(await resume.locator('.pc-held').evaluateAll((els) => els.map((n) => n.dataset.card)), hand);
+  assert.deepEqual(errors, []);
+  await capture(resume, '08-restored');
+  console.log('One start, nine cards per seat, one bid and the same hand after the second restart.');
+}
+try {
+  browser = await chromium.launch({
+    channel: process.platform === 'win32' ? 'msedge' : 'chrome',
+    args: ['--mute-audio', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'],
+  });
+  const saved = await firstSunday();
+  await secondSunday(saved);
+} finally {
+  await browser?.close();
+  await stop();
+  await rm(scratch, { recursive: true, force: true });
+}

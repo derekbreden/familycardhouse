@@ -1,3 +1,4 @@
+import { face } from './games/pitch-deck.js';
 import { choice, element, sheet, toggle } from './settings.js';
 
 const pitchModes = {
@@ -822,10 +823,23 @@ export function gamePiece(kind) {
   const piece = element('span', 'game-piece');
   piece.setAttribute('aria-hidden', 'true');
   const cards = {
-    pitch: ['3♥', 'J♦', 'A♥'], nerts: ['A♣', '2♣', '3♣'], bridge: ['A♠', 'K♥', 'Q♣', 'J♦'],
+    pitch: [['three','hearts'], ['jack','diamonds'], ['ace','hearts']],
+    nerts: [['ace','hearts'], ['two','hearts'], ['three','hearts']],
+    bridge: [['ace','spades'], ['king','spades'], ['queen','hearts'], ['jack','diamonds']],
   };
   let art = '';
-  if (kind === 'tiles') {
+  if (cards[kind]) {
+    piece.classList.add('shelf-fan');
+    cards[kind].forEach(([rank, suit], i, fan) => {
+      piece.insertAdjacentHTML('beforeend', face({ face: { rank, suit } }));
+      const offset = i - (fan.length - 1) / 2;
+      const card = piece.lastElementChild;
+      card.style.left = 30 + offset * 17 + '%';
+      card.style.top = 10 + Math.abs(offset) * 5 + '%';
+      card.style.rotate = offset * 13 + 'deg';
+    });
+    return piece;
+  } else if (kind === 'tiles') {
     art = '<g transform="translate(1 3) scale(.48)">' + tile('C',3,30,57,-8) + tile('A',1,76,56) + tile('T',1,122,56,8) + '</g>';
   } else if (kind === 'cribbage') {
     art = '<g transform="translate(4 21) rotate(-8 34 12)"><rect y="3" width="68" height="26" rx="4" fill="#8b4427"/><rect width="68" height="26" rx="4" fill="#eab67e"/>';
@@ -837,15 +851,6 @@ export function gamePiece(kind) {
     for (let i = 0; i < 10; i++) {
       art += `<rect transform="rotate(${36*i} 38 30)" x="36" y="4" width="15" height="21" rx="2" stroke="#fff8e9" fill="${i%2 ? '#98364a' : '#335d80'}"/>`;
     }
-  } else {
-    const fan = cards[kind] || [];
-    fan.forEach(([rank, suit], i) => {
-      const p = i - (fan.length - 1) / 2;
-      art += `<g transform="translate(${38+p*12} ${28+Math.abs(p)*3}) rotate(${13*p})">
-        <rect x="-14" y="-20" width="28" height="40" rx="3" fill="#fffaf1" stroke="#c6bcac"/>
-        <g font-size="11" font-weight="700" fill="${'♥♦'.includes(suit) ? '#b2253c' : '#162723'}"><text x="-12" y="-9">${rank}</text><text x="-12" y="1">${suit}</text>
-        <text x="-3" y="15" font-size="15">${suit}</text></g></g>`;
-    });
   }
   piece.innerHTML = `<svg viewBox="0 0 76 60" stroke-linecap="round" class="raised-art">${art}</svg>`;
   return piece;
