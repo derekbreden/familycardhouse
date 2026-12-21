@@ -38,7 +38,15 @@ jobs:
           image="system-images;android-35;google_apis;x86_64"
           yes | "$manager" --licenses >/dev/null || true
           "$manager" "platforms;android-36" "build-tools;36.0.0" platform-tools emulator "$image"
-          echo no | "$(dirname "$manager")/avdmanager" create avd --force --name fch --package "$image" --device pixel
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/pitch-avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | "$(dirname "$manager")/avdmanager" create avd --force --name fch --package "$image" --device pixel --path "$ANDROID_AVD_HOME/fch.avd"
+          test -s "$ANDROID_AVD_HOME/fch.avd/config.ini"
+          if [[ ! -s "$ANDROID_AVD_HOME/fch.ini" ]]; then
+            printf 'avd.ini.encoding=UTF-8\npath=%s/fch.avd\ntarget=android-35\n' "$ANDROID_AVD_HOME" > "$ANDROID_AVD_HOME/fch.ini"
+          fi
+          "$sdk/emulator/emulator" -list-avds | grep -Fx fch
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
           echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
 
