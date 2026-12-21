@@ -198,6 +198,10 @@ struct JoinFamilyTableView: View {
                 if !details.isEmpty {
                     Text(details).font(.subheadline.bold())
                 }
+                if !context.returningPlayer && (plan.inProgress == true || plan.full == true) {
+                    Text(plan.inProgress == true ? "You can still join the call." : "All seats are taken. You can still join the call.")
+                        .foregroundStyle(HousePalette.brandSageText)
+                }
             } else {
                 Text(house)
                     .font(.system(.largeTitle, design: .serif, weight: .semibold))
@@ -208,13 +212,15 @@ struct JoinFamilyTableView: View {
         .padding(.bottom, 22)
     }
 
-    private func submit() {
+    private func submit() { submit(callOnly: false) }
+
+    private func submit(callOnly: Bool) {
         if case .readyToEnter = session.doorway?.stage, PersonalPrefs.sanitizeDisplayName(name).isEmpty {
             focused = .name
             return
         }
         focused = nil
-        session.confirmDoorwayJoin(guestName: name)
+        session.confirmDoorwayJoin(guestName: name, callOnly: callOnly)
     }
 
     @ViewBuilder private func entry(_ title: String) -> some View {
@@ -254,10 +260,21 @@ struct JoinFamilyTableView: View {
                 #if os(iOS)
                 .textContentType(.givenName)
                 #endif
-            entry(knock ? "Knock to join" : "Sit down")
+            let destination = context.joinsGame ? context.invitation?.game.shortTitle ?? "game" : "the call"
+            entry(knock ? "Knock to join \(destination)" : "Join \(destination)")
+            if context.joinsGame {
+                Button(knock ? "Knock to join the call only" : "Just join the call") { submit(callOnly: true) }
+                    .buttonStyle(.plain).padding(.top, 8).frame(minHeight: 46)
+            }
         case let .returning(house, seat, _):
             game(context, house: house)
-            entry("Return as \(seat)")
+            if context.joinsGame, let game = context.invitation?.game {
+                entry("Join \(game.shortTitle) as \(seat)")
+                Button("Just join the call") { session.confirmDoorwayJoin(guestName: seat, callOnly: true) }
+                    .buttonStyle(.plain).frame(minHeight: 46)
+            } else {
+                entry(context.invitation == nil || context.returningPlayer ? "Return as \(seat)" : "Join the call as \(seat)")
+            }
             if context.invite.privateSeatToken == nil && !context.invite.inviteCode.isEmpty {
                 Button {
                     name = ""

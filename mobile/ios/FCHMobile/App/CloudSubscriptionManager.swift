@@ -16,7 +16,7 @@ struct HostedHouseRecord: Codable, Equatable, Sendable {
     let houseID: String
     var houseName: String
     let adminToken: String
-    let inviteLink: String
+    let inviteLink: String?
     let wsURL: String
     let bundleURL: String
     let productID: String
@@ -27,7 +27,7 @@ struct HostedHouseRecord: Codable, Equatable, Sendable {
         if let url = URL(string: bundleURL), let origin = HouseOrigin(url: url) {
             return origin
         }
-        if let url = URL(string: inviteLink), let origin = HouseOrigin(url: url) {
+        if let inviteLink, let url = URL(string: inviteLink), let origin = HouseOrigin(url: url) {
             return origin
         }
         return HouseOrigin(scheme: "https", host: "relay.familycardhouse.com", port: 443)
@@ -38,7 +38,7 @@ struct HostedHouseRecord: Codable, Equatable, Sendable {
     }
 
     var inviteURLObject: URL? {
-        URL(string: inviteLink)
+        inviteLink.flatMap(URL.init(string:))
     }
 
     var bundleURLObject: URL? {
@@ -476,9 +476,6 @@ final class CloudSubscriptionManager {
             throw CloudSubscriptionError.missingAdminToken
         }
 
-        let resolvedInviteLink = provisioned.inviteLink
-            ?? existing?.inviteLink
-            ?? "https://familycardhouse.com/h/\(provisioned.houseID)"
         let resolvedWS = provisioned.wsURL
             ?? existing?.wsURL
             ?? "wss://relay.familycardhouse.com/v1/managed/\(provisioned.houseID)/ws"
@@ -494,7 +491,7 @@ final class CloudSubscriptionManager {
             houseID: provisioned.houseID,
             houseName: finalName,
             adminToken: resolvedAdminToken,
-            inviteLink: resolvedInviteLink,
+            inviteLink: provisioned.inviteLink,
             wsURL: resolvedWS,
             bundleURL: resolvedBundle,
             productID: Self.productID,

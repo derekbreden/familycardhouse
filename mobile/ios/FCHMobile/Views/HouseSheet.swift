@@ -7,10 +7,6 @@ import UIKit
 import AppKit
 #endif
 
-/// Host administration sheet for both laptop-hosted houses and Apple-subscribed Always-on houses:
-/// crisp native QR code, `Text invite link to family` ShareLink, `Copy link`, seated players,
-/// knock/admit controls, Deal any of the 6 games, `.fchhouse` backup export, and 1-tap Apple
-/// `Manage Subscription`.
 struct HouseSheet: View {
     @Bindable var session: HouseSessionModel
     let room: LiveHouseRoomState
@@ -28,10 +24,6 @@ struct HouseSheet: View {
 
     private var isCloudManaged: Bool {
         room.isCloudHosted || session.cloudSubscriptions.isSubscribed
-    }
-
-    private var activeInviteURL: URL? {
-        room.inviteURL ?? session.cloudSubscriptions.activeHostedHouse?.inviteURLObject
     }
 
     var body: some View {
@@ -52,12 +44,20 @@ struct HouseSheet: View {
                 .padding(.top, 10)
             }
 
-            if let link = activeInviteURL {
-                RoomRow(title: "Invitation", detail: room.invitationPlan.map { $0.title ?? $0.game.title } ?? "House only",
-                        symbol: "envelope") { showInvitation = true }
-                    .sheet(isPresented: $showInvitation) {
-                        InvitationEditor(session: session, room: room)
-                    }
+            if let gameID = room.gameID, let invitation = room.invitation, let link = room.inviteURL {
+                let game = invitation.title ?? invitation.game.title
+                if room.openGame != nil {
+                    RoomRow(title: "Invitation", detail: game, symbol: "envelope") { showInvitation = true }
+                        .sheet(isPresented: $showInvitation) {
+                            InvitationEditor(session: session, room: room, gameID: gameID, game: invitation.game)
+                        }
+                        .onChange(of: room.openGame) { _, _ in showInvitation = false }
+                } else {
+                    Text("\(game) · In progress")
+                        .font(.headline).padding(.top, 16)
+                    Text("This link lets guests join the call.")
+                        .foregroundStyle(Room.muted).padding(.vertical, 8)
+                }
                 RoomLine()
                 VStack(spacing: 10) {
                     if let image = Self.qrImage(for: link) {
@@ -85,9 +85,10 @@ struct HouseSheet: View {
                     HStack(spacing: 10) {
                         ShareLink(
                             item: link,
-                            subject: Text("Family Card House")
+                            subject: Text(game),
+                            message: Text(room.openGame == nil ? "Join the call at \(room.houseName)" : "Join \(game) at \(room.houseName)")
                         ) {
-                            Label("Text invite link to family", systemImage: "message.fill")
+                            Label("Text link", systemImage: "message.fill")
                         }
                         .buttonStyle(RoomButton(expanded: true))
 
@@ -122,10 +123,15 @@ struct HouseSheet: View {
                     set: { update(.askFirst($0)) }
                 ))
                 .disabled(busy)
-            } else {
-                Text("Open an invitation on the host computer to share it here.")
-                    .foregroundStyle(Room.muted)
-                    .padding(.vertical, 16)
+            } else if room.gameID != nil {
+                Button("Get invitation") {
+                    Task {
+                        do { try await session.refreshHostInfo(room) }
+                        catch { failed = true }
+                    }
+                }
+                .buttonStyle(RoomButton())
+                .padding(.vertical, 12)
             }
 
             if failed {
@@ -159,7 +165,7 @@ struct HouseSheet: View {
             }
 
             RoomLine()
-            Text("At the table")
+            Text("Family")
                 .font(.system(.title3, design: .serif, weight: .semibold))
                 .padding(.top, 10)
                 .padding(.bottom, 4)
@@ -177,50 +183,14 @@ struct HouseSheet: View {
                             .background(Room.accent.opacity(0.10), in: Capsule())
                     }
                     Spacer()
-                    Text(room.onlineSeatIDs.contains(seat.id) ? "Here" : "Away")
+                    let here = seat.id == room.yourSeatID || room.onlineSeatIDs.contains(seat.id)
+                    let playing = room.playingSeatIDs.contains(seat.id)
+                    Text(here ? (playing ? room.invitation?.game.shortTitle ?? "Playing" : "On the call") : "Away")
                         .font(.subheadline)
-                        .foregroundStyle(room.onlineSeatIDs.contains(seat.id) ? Room.accent : Room.muted)
+                        .foregroundStyle(here ? Room.accent : Room.muted)
                 }
                 .padding(.vertical, 6)
                 RoomLine()
-            }
-
-            if room.activeGame?.finished != false {
-                Text("Deal a game")
-                    .font(.system(.title3, design: .serif, weight: .semibold))
-                    .padding(.top, 12)
-                    .padding(.bottom, 6)
-
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
-                    ForEach(GameKind.allCases) { kind in
-                        let ready = room.players(for: kind).count >= kind.minPlayers && room.activeGame?.finished != false
-                        Button {
-                            HouseHaptics.medium()
-                            session.startLiveGame(kind)
-                            dismiss()
-                        } label: {
-                            HStack(spacing: 4) {
-                                Text(kind.shortTitle)
-                                    .font(.caption.weight(.semibold))
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.8)
-                                Spacer(minLength: 2)
-                                Image(systemName: "play.fill")
-                                    .font(.system(size: 9))
-                            }
-                            .foregroundStyle(ready ? Room.accent : Room.muted)
-                            .padding(.horizontal, 10)
-                            .frame(maxWidth: .infinity, minHeight: 40)
-                            .background(
-                                Room.accent.opacity(ready ? 0.10 : 0.04),
-                                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            )
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(!ready)
-                    }
-                }
-                .padding(.bottom, 12)
             }
 
             if isCloudManaged {
@@ -327,63 +297,51 @@ struct InvitationEditor: View {
     let session: HouseSessionModel
     let room: LiveHouseRoomState
     @Environment(\.dismiss) private var dismiss
-    @State private var game: GameKind?
+    let gameID: String
+    let game: GameKind
     @State private var expected: Int?
     @State private var title = ""
     @State private var saving = false
     @State private var failed = false
 
-    init(session: HouseSessionModel, room: LiveHouseRoomState) {
+    init(session: HouseSessionModel, room: LiveHouseRoomState, gameID: String, game: GameKind) {
         self.session = session
         self.room = room
-        _game = State(initialValue: room.invitationPlan?.game)
+        self.gameID = gameID
+        self.game = game
         _expected = State(initialValue: room.invitationPlan?.expectedPlayers)
         _title = State(initialValue: room.invitationPlan?.title ?? "")
     }
 
     var body: some View {
-        RoomSheet(title: "Invitation", subtitle: room.houseName,
+        RoomSheet(title: "Invitation", subtitle: game.title,
                   action: saving ? "Saving…" : "Save", canFinish: !saving, onFinish: save,
                   secondaryAction: "Cancel") {
-            RoomPicker(title: "Invite to", choices: [nil] + GameKind.allCases.map(Optional.some), selection: $game) {
-                $0?.title ?? "House only"
+            Text("Game name").font(.subheadline.weight(.medium)).foregroundStyle(Room.muted).padding(.top, 16)
+            TextField(game.title, text: $title)
+                .textFieldStyle(.plain)
+                .frame(minHeight: 48)
+                .onChange(of: title) { _, text in title = String(text.unicodeScalars.prefix(48)) }
+            RoomLine()
+            RoomPicker(title: "Players expected",
+                       choices: [nil] + (game.minPlayers...game.maxPlayers).map(Optional.some),
+                       selection: $expected) { $0.map(String.init) ?? "Open" }
+            let rules = HouseRules(game, seats: expected, saved: room.savedRules[game.rawValue])
+            VStack(spacing: 6) {
+                ValleyHeader().frame(height: 104)
+                Text(room.houseName).font(.subheadline.weight(.medium))
+                Text(title.isEmpty ? game.title : title)
+                    .font(.system(.title2, design: .serif, weight: .semibold))
+                GameMiniature(rules: rules, cardWidth: 40)
+                    .accessibilityHidden(true).padding(.vertical, 10)
+                Text(rules.invitationSummary(players: expected, inProgress: false))
+                    .font(.subheadline.bold()).padding(.bottom, 14)
             }
-            .onChange(of: game) { _, _ in
-                title = ""
-                expected = nil
-            }
-            if let game {
-                RoomLine()
-                Text("Game name").font(.subheadline.weight(.medium)).foregroundStyle(Room.muted).padding(.top, 16)
-                TextField(game.title, text: $title)
-                    .textFieldStyle(.plain)
-                    .frame(minHeight: 48)
-                    .onChange(of: title) { _, text in title = String(text.unicodeScalars.prefix(48)) }
-                RoomLine()
-                RoomPicker(title: "Players expected",
-                           choices: [nil] + (game.minPlayers...game.maxPlayers).map(Optional.some),
-                           selection: $expected) { $0.map(String.init) ?? "Open" }
-                let rules = HouseRules(game, seats: expected, saved: room.savedRules[game.rawValue])
-                VStack(spacing: 6) {
-                    ValleyHeader().frame(height: 104)
-                    Text(room.houseName).font(.subheadline.weight(.medium))
-                    Text(title.isEmpty ? game.title : title)
-                        .font(.system(.title2, design: .serif, weight: .semibold))
-                    GameMiniature(rules: rules, cardWidth: 40)
-                        .accessibilityHidden(true).padding(.vertical, 10)
-                    Text(rules.invitationSummary(players: expected, inProgress: false))
-                        .font(.subheadline.bold()).padding(.bottom, 14)
-                }
-                .multilineTextAlignment(.center)
-                .foregroundStyle(HousePalette.brandCreamText)
-                .frame(maxWidth: .infinity)
-                .background(HousePalette.brandFelt)
-                .clipShape(RoundedRectangle(cornerRadius: 16))
-            }
-            if room.activeGame?.finished == false {
-                Text("While a game is underway, guests see the game in play.")
-                    .foregroundStyle(Room.muted).padding(.top, 16)
-            }
+            .multilineTextAlignment(.center)
+            .foregroundStyle(HousePalette.brandCreamText)
+            .frame(maxWidth: .infinity)
+            .background(HousePalette.brandFelt)
+            .clipShape(RoundedRectangle(cornerRadius: 16))
             if failed {
                 Text("Couldn’t update this invitation. Try again.").foregroundStyle(Room.warning)
             }
@@ -391,6 +349,7 @@ struct InvitationEditor: View {
     }
 
     private func save() {
+        guard gameID == room.gameID, game == room.openGame else { dismiss(); return }
         let clean = title.trimmingCharacters(in: .whitespacesAndNewlines)
         saving = true
         failed = false

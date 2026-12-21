@@ -2823,7 +2823,9 @@ public struct TilesRulesWire: Codable, Equatable, Sendable {
     public let extraQ: Int
     public let extraZ: Int
     public let extraX: Int
-    public let allowCustomHouseWords: [String]
+    // Only the local engine sees the house dictionary. Live players receive the public rules.
+    private let houseWords: [String]?
+    public var allowCustomHouseWords: [String] { houseWords ?? [] }
     public let rackSize: Int
     public let bingoBonus: Int
 
@@ -2834,7 +2836,7 @@ public struct TilesRulesWire: Codable, Equatable, Sendable {
         case extraQ = "extra_q"
         case extraZ = "extra_z"
         case extraX = "extra_x"
-        case allowCustomHouseWords = "allow_custom_house_words"
+        case houseWords = "allow_custom_house_words"
         case rackSize = "rack_size"
         case bingoBonus = "bingo_bonus"
     }

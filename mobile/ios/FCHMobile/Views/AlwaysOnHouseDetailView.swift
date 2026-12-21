@@ -97,7 +97,7 @@ struct AlwaysOnHouseDetailView: View {
             VStack(alignment: .leading, spacing: 9) {
                 bullet("Play even when your laptop is closed")
                 bullet("Always open for Sunday games")
-                bullet("Same link · Guests still play free")
+                bullet("Guests still play free")
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 6)

@@ -73,7 +73,7 @@ struct WelcomeHomeView: View {
                 .font(.system(.largeTitle, design: .serif, weight: .semibold))
                 .foregroundStyle(HousePalette.brandCreamText)
                 .accessibilityAddTraits(.isHeader)
-            Text("Open a house and text one link. Guests join free on video in their browser or app.")
+            Text("Open a game and text its link. Guests join free on video in their browser or app.")
                 .font(.body)
                 .multilineTextAlignment(.center)
                 .foregroundStyle(HousePalette.brandBridgeText)

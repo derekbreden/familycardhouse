@@ -2,16 +2,18 @@ import SwiftUI
 import FCHMobileCore
 
 extension HouseRules {
+    fileprivate var pitchPartners: String {
+        switch seats {
+        case 4: "Fixed partners"
+        case 5: flag("call_partner") ? "Call a partner" : "Play alone"
+        case 6: isThreePairs ? "Three teams of 2" : "Two teams of 3"
+        default: twoRule
+        }
+    }
+
     var tableSummary: String {
         switch kind {
-        case .pitch:
-            let partners = switch seats {
-            case 4: "Fixed partners"
-            case 5: flag("call_partner") ? "Call a partner" : "Play alone"
-            case 6: isThreePairs ? "Three teams of 2" : "Two teams of 3"
-            default: twoRule
-            }
-            return "\(pitchMode) to \(target) · \(partners)"
+        case .pitch: return "\(pitchMode) to \(target) · \(pitchPartners)"
         case .rollingGreen: return "\(count("deck_count")) decks · \(count("hand_size")) cards each"
         case .nerts: return "\(count("nerts_pile_size"))-card pile · Flip \(count("flip_count")) · To \(target)"
         case .cribbage: return "\(target) holes · \(boardCount)"
@@ -26,7 +28,7 @@ struct TableMenuSheet: View {
     let closeThen: (@escaping () -> Void) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var panel: Panel?
-    @State private var nextDeal: (() -> Void)?
+    @State private var endingID: String?
     @State private var confirmExit = false
     @State private var confirmRound = false
     @State private var requestTakeback = false
@@ -37,7 +39,7 @@ struct TableMenuSheet: View {
     @ScaledMetric(relativeTo: .title) private var titleSize: CGFloat = 28
 
     private enum Panel: String, Identifiable {
-        case rules, setup, guide, scores, trick, auction, lookup, settings, house, call, games
+        case rules, guide, scores, trick, auction, lookup, settings, house, call
         var id: String { rawValue }
     }
 
@@ -49,19 +51,18 @@ struct TableMenuSheet: View {
     var body: some View {
         let snapshot = session.tableSnapshot
         VStack(spacing: 0) {
-            header(snapshot.map(HouseRules.init(active:)))
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
+            if labelSize <= 22 { menuHeading(snapshot) }
             ScrollView {
+                if labelSize > 22 { menuHeading(snapshot) }
                 VStack(spacing: 14) {
                     if let snapshot { tools(snapshot) }
-                    if let live { houseControls(live) }
-                    section {
-                        row("Settings", "slider.horizontal.3", detail: snapshot?.kind == .tiles ? "Your tiles & appearance" : "Your cards & appearance") {
-                            panel = .settings
-                        }
+                    preferences(snapshot)
+                    if let live {
+                        houseControls(live)
+                        leaveTable(live)
+                    } else if let snapshot {
+                        leaveSolo(snapshot)
                     }
-                    if let snapshot, live?.isAdmin != false { gameActions(snapshot) }
-                    if let live { leaveTable(live) }
                 }
                 .padding(.horizontal, 16)
                 .padding(.bottom, 18)
@@ -78,10 +79,15 @@ struct TableMenuSheet: View {
         .presentationDetents([.height(ceil(headerHeight + bodyHeight)), .large])
         .presentationDragIndicator(.visible)
         #endif
-        .sheet(item: $panel, onDismiss: startPendingDeal) { destination in
+        .sheet(item: $panel) { destination in
             subview(destination)
         }
         .onChange(of: snapshot?.kind) { _, _ in panel = nil }
+    }
+
+    private func menuHeading(_ snapshot: SeatViewSnapshot?) -> some View {
+        header(snapshot.map(HouseRules.init(active:)))
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
     }
 
     private func header(_ rules: HouseRules?) -> some View {
@@ -100,10 +106,14 @@ struct TableMenuSheet: View {
                 if let detail {
                     Text(detail).font(.system(size: detailSize, weight: .medium)).foregroundStyle(Room.muted)
                 }
+                if let rules, rules.kind == .pitch {
+                    Text(rules.pitchPartners).font(.system(size: detailSize)).foregroundStyle(Room.muted)
+                }
             }
             .fixedSize(horizontal: false, vertical: true)
         }
-        let resume = Button(live == nil ? "Resume" : "Back to table") { dismiss() }
+        let back = live == nil && session.tableSnapshot?.finished == false ? "Resume" : "Back to table"
+        let resume = Button(back) { dismiss() }
             .buttonStyle(RoomButton())
             .fixedSize(horizontal: true, vertical: false)
         return ViewThatFits(in: .horizontal) {
@@ -114,7 +124,7 @@ struct TableMenuSheet: View {
             }
             VStack(alignment: .leading, spacing: 12) {
                 heading
-                Button(live == nil ? "Resume" : "Back to table") { dismiss() }
+                Button(back) { dismiss() }
                     .buttonStyle(RoomButton(expanded: true))
             }
         }
@@ -123,10 +133,43 @@ struct TableMenuSheet: View {
         .padding(.bottom, 19)
     }
 
-    @ViewBuilder private func tools(_ view: SeatViewSnapshot) -> some View {
-        let rules = HouseRules(active: view)
-        section {
-            row("Score sheet", "list.number") { panel = .scores }
+    private func reference(_ title: String, _ icon: String, _ destination: Panel) -> some View {
+        Button {
+            panel = destination
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: icon)
+                    .font(.system(size: labelSize, weight: .medium))
+                    .accessibilityHidden(true)
+                Text(title).font(.system(size: labelSize, weight: .semibold))
+            }
+            .foregroundStyle(Room.accent)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.vertical, 12)
+            .padding(.horizontal, 8)
+            .frame(maxWidth: .infinity, minHeight: 54)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func tools(_ view: SeatViewSnapshot) -> some View {
+        let scores = reference("Score sheet", "list.number", .scores)
+        let guide = reference("How to play", "book", .guide)
+        return section {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 0) {
+                    scores
+                    Rectangle().fill(Room.rule).frame(width: 1).padding(.vertical, 12)
+                    guide
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                VStack(spacing: 0) {
+                    scores
+                    divider
+                    guide
+                }
+            }
             if let trick = view.pitchState()?.lastTrick {
                 divider
                 row("Previous trick", "rectangle.on.rectangle.angled",
@@ -167,33 +210,70 @@ struct TableMenuSheet: View {
                         Button("Keep playing", role: .cancel) {}
                     }
             }
-            divider
-            row("House Rules", "book", detail: rules.tableSummary) { panel = .rules }
-            divider
-            row("How to play", "questionmark.circle") { panel = .guide }
         }
     }
 
-    private func gameActions(_ view: SeatViewSnapshot) -> some View {
+    private func preferences(_ view: SeatViewSnapshot?) -> some View {
         section {
-            row("New \(view.kind.shortTitle) game", "plus.rectangle.on.rectangle") { panel = .setup }
-            divider
-            row("Choose another game", "square.grid.2x2") {
-                if live != nil { panel = .games }
-                else if view.finished { chooseAnotherGame() }
+            if let view {
+                let rules = HouseRules(active: view)
+                let summary = rules.kind == .pitch
+                    ? "\(rules.pitchMode) to \(rules.target)\n\(rules.twoRule)"
+                    : rules.tableSummary.replacingOccurrences(of: " · ", with: "\n")
+                choice("House Rules", summary) { panel = .rules }
+                divider
+            }
+            let size = session.personalPrefs.indexSize.label
+            choice("Settings", "\(size) \(view?.kind == .tiles ? "tiles" : "cards")") { panel = .settings }
+        }
+    }
+
+    private func choice(_ label: String, _ value: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            let title = Text(label).font(.system(size: labelSize, weight: .semibold))
+            let detail = Text(value).font(.system(size: detailSize, weight: .medium)).foregroundStyle(Room.muted)
+            HStack(spacing: 9) {
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 0) {
+                        title
+                        Spacer(minLength: 12)
+                        detail.multilineTextAlignment(.trailing)
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        title
+                        detail
+                    }
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+                Image(systemName: "chevron.forward")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(Room.muted)
+                    .accessibilityHidden(true)
+            }
+            .padding(.vertical, 13)
+            .padding(.horizontal, 16)
+            .frame(minHeight: 54)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func leaveSolo(_ view: SeatViewSnapshot) -> some View {
+        section {
+            row(view.finished ? "Leave table" : "End game", "rectangle.portrait.and.arrow.right",
+                destructive: true) {
+                if view.finished { closeThen { session.endSoloGame() } }
                 else { confirmExit = true }
             }
             .alert("End this \(view.kind.shortTitle) game?", isPresented: $confirmExit) {
-                Button("End game", role: .destructive) { chooseAnotherGame() }
+                Button("End game", role: .destructive) { closeThen { session.endSoloGame() } }
                 Button("Keep playing", role: .cancel) {}
             } message: {
                 Text("Your current score will be cleared. You’ll return to the game list.")
             }
         }
-    }
-
-    private func chooseAnotherGame() {
-        closeThen { session.chooseAnotherSoloGame() }
     }
 
     private func houseControls(_ room: LiveHouseRoomState) -> some View {
@@ -205,28 +285,44 @@ struct TableMenuSheet: View {
             }
             if room.isAdmin {
                 divider
-                row("The House", "house", detail: room.pending.isEmpty ? "Invitations & guests" : "\(room.pending.count) at the door") {
+                row("The House", "house", detail: room.pending.isEmpty ? (room.gameID == nil ? "Guests" : "Invitation & guests") : "\(room.pending.count) at the door") {
                     panel = .house
                 }
             }
         }
     }
 
-    private func startPendingDeal() {
-        guard let action = nextDeal else { return }
-        nextDeal = nil
-        closeThen(action)
-    }
-
     private func leaveTable(_ room: LiveHouseRoomState) -> some View {
         section {
-            row("Leave table", "rectangle.portrait.and.arrow.right", destructive: true) { confirmExit = true }
+            if room.isAdmin, let gameID = room.gameID, let game = room.invitation?.game {
+                let playing = room.invitation?.inProgress == true
+                let action = playing ? "End game for everyone" : "Cancel invitation"
+                row(action, "stop.circle", destructive: true) { endingID = gameID }
+                    .disabled(!room.isConnected || room.updatingGame)
+                    .alert(playing ? "End \(game.shortTitle) for everyone?" : "Cancel \(game.shortTitle)?",
+                           isPresented: Binding(get: { endingID != nil }, set: { if !$0 { endingID = nil } }),
+                           presenting: endingID) { id in
+                        Button(action, role: .destructive) {
+                            closeThen {
+                                guard room.gameID == id else { return }
+                                session.changeGame(.endGame(gameID: id), in: room)
+                            }
+                        }
+                        Button(playing ? "Keep playing" : "Keep invitation", role: .cancel) {}
+                    } message: { _ in
+                        Text(playing ? "The unfinished score will be lost. Everyone stays on the call."
+                             : "The link will stop working. Everyone stays on the call.")
+                    }
+                divider
+            }
+            let leave = room.inExternalCall ? "Leave table" : "Leave table and call"
+            row(leave, "rectangle.portrait.and.arrow.right", destructive: true) { confirmExit = true }
                 .alert(room.inExternalCall ? "Leave the table?" : "Leave the table and call?",
                        isPresented: $confirmExit) {
-                    Button("Leave table", role: .destructive) { closeThen { session.leaveActiveTable() } }
+                    Button(leave, role: .destructive) { closeThen { session.leaveActiveTable() } }
                     Button("Stay", role: .cancel) {}
                 } message: {
-                    Text("You can return to your chair from Home.")
+                    Text("You can return from Home.")
                 }
         }
     }
@@ -262,25 +358,6 @@ struct TableMenuSheet: View {
             if let view {
                 HouseRulesSheetView(HouseRules(active: view), use: .inPlay, trump: view.pitchState()?.trump)
             }
-        case .setup, .games:
-            if let view {
-                if let live, live.isAdmin {
-                    HostGameChoice(session: session, room: live,
-                                   initial: destination == .setup ? view.kind : nil) { kind in
-                        nextDeal = {
-                            guard case .live(let current) = session.activeTable, current === live else { return }
-                            session.startLiveGame(kind)
-                        }
-                    }
-                } else if case .solo(let solo) = session.activeTable {
-                    HouseRulesSheetView(HouseRules(active: view), use: .newSoloGame, replacingGame: !view.finished) { setup in
-                        nextDeal = {
-                            guard case .solo(let current) = session.activeTable, current === solo else { return }
-                            session.startSoloGame(setup.kind, setup: setup)
-                        }
-                    }
-                }
-            }
         }
     }
 
@@ -308,7 +385,7 @@ struct TableMenuSheet: View {
             .background(Room.sheet, in: RoundedRectangle(cornerRadius: 17, style: .continuous))
     }
 
-    private var divider: some View { RoomLine().padding(.leading, 53) }
+    private var divider: some View { RoomLine().padding(.horizontal, 16) }
 
     private func row(_ title: String, _ icon: String, detail: String? = nil,
                      destructive: Bool = false, action: @escaping () -> Void) -> some View {
@@ -342,78 +419,6 @@ struct TableMenuSheet: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-    }
-}
-
-struct HostGameChoice: View {
-    let session: HouseSessionModel
-    let room: LiveHouseRoomState
-    let initial: GameKind?
-    let onStart: (GameKind) -> Void
-    @Environment(\.dismiss) private var dismiss
-    @State private var choice: GameKind?
-    @State private var editing = false
-    @State private var replacing = false
-
-    var body: some View {
-        if let kind = initial ?? choice {
-            let rules = room.setup(for: kind)
-            let players = room.players(for: kind)
-            let enoughPlayers = rules.seats >= kind.minPlayers
-            RoomSheet(title: "New \(kind.shortTitle) game", action: initial == nil ? "Back" : "Cancel", onFinish: {
-                if initial == nil { choice = nil } else { dismiss() }
-            }) {
-                HStack(spacing: 16) {
-                    GameMiniature(rules: rules, cardWidth: 32)
-                        .frame(width: 95, height: 70).accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("\(rules.seats) \(rules.seats == 1 ? "player" : "players")")
-                            .font(.system(.title2, design: .serif, weight: .semibold))
-                        Text(players.map { session.tableName($0.id) }.joined(separator: ", "))
-                            .font(.subheadline).foregroundStyle(Room.muted)
-                    }
-                    .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(.vertical, 20)
-                RoomLine()
-                RoomRow(title: "House Rules", detail: rules.tableSummary, symbol: "book") { editing = true }
-                RoomLine()
-                if !enoughPlayers {
-                    Text("\(kind.shortTitle) needs at least \(kind.minPlayers) players.")
-                        .foregroundStyle(Room.muted).padding(.top, 20)
-                }
-                Button("Start game") {
-                    if room.activeGame?.finished == false { replacing = true }
-                    else { start(kind) }
-                }
-                .buttonStyle(RoomButton(expanded: true))
-                .disabled(!room.isConnected || !enoughPlayers || !room.isAdmin)
-                .padding(.top, 20)
-                .alert("Replace this game for everyone?", isPresented: $replacing) {
-                    Button("Start \(kind.shortTitle)", role: .destructive) { start(kind) }
-                    Button("Keep playing", role: .cancel) {}
-                }
-            }
-            .sheet(isPresented: $editing) {
-                HouseRulesSheetView(rules, use: .host) {
-                    try await session.saveLiveSetup($0, in: room)
-                }
-            }
-        } else {
-            RoomSheet(title: "Choose another game") {
-                ForEach(GameKind.allCases.filter { $0 != room.activeGame?.kind }) { kind in
-                    GameRow(rules: room.setup(for: kind)) { choice = kind }
-                        .accessibilityHint("Review players and rules")
-                    RoomLine()
-                }
-            }
-        }
-    }
-
-    private func start(_ kind: GameKind) {
-        guard room.isAdmin, room.isConnected, room.setup(for: kind).seats >= kind.minPlayers else { return }
-        onStart(kind)
-        dismiss()
     }
 }
 

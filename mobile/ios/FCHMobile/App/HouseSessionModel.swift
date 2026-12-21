@@ -50,6 +50,13 @@ struct DoorwayContext: Equatable, Identifiable {
     let invite: ParsedInviteLink
     var stage: Stage
     var invitation: GameInvitation?
+    var returningPlayer = false
+    var canTakeSeat = true
+
+    var joinsGame: Bool {
+        canTakeSeat && !returningPlayer && invitation != nil
+            && invitation?.inProgress != true && invitation?.full != true
+    }
 }
 
 /// Live multiplayer session state driven purely over native HTTP + WebSocket (`LiveHouseClient` & `LiveHouseConnection`).
@@ -68,6 +75,32 @@ final class LiveHouseRoomState {
     var askFirst = false
     var invitation: GameInvitation?
     var invitationPlan: GameInvitation?
+    var gameID: String?
+    var playingSeatIDs: [String] = []
+    var updatingGame = false
+
+    var hasSeat: Bool {
+        guard let yourSeatID else { return false }
+        return playingSeatIDs.contains(yourSeatID)
+    }
+
+    var openGame: GameKind? {
+        guard gameID != nil, invitation?.inProgress != true else { return nil }
+        return invitation?.game
+    }
+
+    var gamePlayers: [PublicSeatWire] {
+        seats.filter { seat in
+            seat.role.canPlay && playingSeatIDs.contains(seat.id)
+                && (invitation?.inProgress == true || seat.id == yourSeatID || onlineSeatIDs.contains(seat.id))
+        }
+    }
+
+    var callers: [PublicSeatWire] {
+        // The final score still has the players’ cameras when the invitation closes.
+        let atTable = activeGame.map(playerIDs) ?? playingSeatIDs
+        return presentSeats.filter { !atTable.contains($0.id) }
+    }
     var history: [HouseMatch] = []
     var mediaIssue: String?
 
@@ -75,27 +108,69 @@ final class LiveHouseRoomState {
         seats.filter { $0.id == yourSeatID || onlineSeatIDs.contains($0.id) }
     }
 
-    func isPlaying(_ view: SeatViewSnapshot) -> Bool {
-        guard let seat = yourSeatID else { return false }
+    private func playerIDs(_ view: SeatViewSnapshot) -> [String] {
         if let seats = view.state["seats"]?.arrayValue {
-            return seats.contains { $0.stringValue == seat }
+            return seats.compactMap(\.stringValue)
         }
-        return view.state["players"]?.arrayValue?.contains { $0["seat_id"]?.stringValue == seat } == true
+        return view.state["players"]?.arrayValue?.compactMap { $0["seat_id"]?.stringValue } ?? []
     }
 
-    func players(for game: GameKind) -> [PublicSeatWire] {
-        Array(presentSeats.filter { $0.role.canPlay }.prefix(game.maxPlayers))
+    func isPlaying(_ view: SeatViewSnapshot) -> Bool {
+        guard let seat = yourSeatID, view.seat == seat else { return false }
+        return playerIDs(view).contains(seat)
     }
 
-    func refreshHostInfo(_ snapshot: HouseSnapshotResponse) {
-        isAdmin = snapshot.isAdmin
-        inviteURL = snapshot.inviteURL.flatMap(URL.init(string:))
-        pending = snapshot.pendingAdmissions
-        askFirst = snapshot.requireHostAdmission
+    private func personalGame(_ view: SeatViewSnapshot?) -> SeatViewSnapshot? {
+        guard let view, isPlaying(view) else { return nil }
+        if view.finished && gameID == nil { return view }
+        guard hasSeat, gameID != nil, invitation?.game == view.kind else { return nil }
+        return view
+    }
+
+    func receive(_ state: LiveHouseStatePayload) {
+        if gameID != state.gameID { inviteURL = nil }
+        houseName = state.houseName
+        yourSeatID = state.yourSeatID
+        connectionMode = state.connectionMode
+        seats = state.seats
+        onlineSeatIDs = state.onlineSeatIDs
+        defaultGame = state.defaultGame
+        invitation = state.invitation
+        invitationPlan = state.invitationPlan
+        gameID = state.gameID
+        playingSeatIDs = state.playingSeatIDs
+        savedRules = state.savedRules
+        activeGame = personalGame(state.activeGame)
+        lastError = nil
+    }
+
+    func restore(_ snapshot: HouseSnapshotResponse) {
+        houseName = snapshot.houseName
+        yourSeatID = snapshot.yourSeatID
+        connectionMode = snapshot.connectionMode
+        seats = snapshot.seats
+        onlineSeatIDs = snapshot.onlineSeatIDs
+        savedRules = snapshot.savedRules
+        defaultGame = snapshot.defaultGame
+        gameID = snapshot.gameID
+        playingSeatIDs = snapshot.playingSeatIDs
         invitation = snapshot.invitation
         invitationPlan = snapshot.invitationPlan
+        activeGame = personalGame(snapshot.activeGame)
+        refreshHostInfo(snapshot)
+    }
+
+    // A request for a QR code or previous scores can return after the next game opens.
+    // Only the ordered socket stream may replace a live roster or hand.
+    func refreshHostInfo(_ snapshot: HouseSnapshotResponse) {
+        guard gameID == snapshot.gameID else { return }
+        isAdmin = snapshot.isAdmin
+        inviteURL = gameID == nil ? nil : snapshot.inviteURL.flatMap(URL.init(string:))
+        pending = snapshot.pendingAdmissions
+        askFirst = snapshot.requireHostAdmission
         history = snapshot.history
     }
+
     var connectionMode: String = "lan_local"
     var connectionState: LiveConnectionState = .connecting
     var seats: [PublicSeatWire] = []
@@ -178,6 +253,7 @@ final class HouseSessionModel {
     var inviteInput: String = ""
     var inviteErrorMessage: String?
     var doorway: DoorwayContext?
+    var incomingInvite: ParsedInviteLink?
 
     // Live native WebRTC family video & voice manager (wired to host signal channel)
     let videoManager = LiveVideoManager()
@@ -339,6 +415,9 @@ final class HouseSessionModel {
             room.hostedHouseID = record.houseID
             room.bundleURL = record.bundleURLObject
             room.inviteURL = record.inviteURLObject
+            room.gameID = "sunday"
+            room.invitation = GameInvitation(gameID: "sunday", game: .pitch, expectedPlayers: 5)
+            room.invitationPlan = room.invitation
             room.askFirst = true
             room.connectionMode = "managed_cloud"
             room.connectionState = .connected
@@ -349,6 +428,7 @@ final class HouseSessionModel {
                 PublicSeatWire(id: "seat_tom", name: "Tom", role: .player),
             ]
             room.onlineSeatIDs = ["seat_host", "seat_grandpa", "seat_grandma", "seat_tom"]
+            room.playingSeatIDs = room.onlineSeatIDs
             room.pending = [
                 PendingAdmissionItem(id: "knock_bob", guestName: "Uncle Bob"),
             ]
@@ -431,7 +511,6 @@ final class HouseSessionModel {
         room.isCloudHosted = true
         room.hostedHouseID = record.houseID
         room.bundleURL = record.bundleURLObject
-        room.inviteURL = record.inviteURLObject
         room.connectionMode = "managed_cloud"
         stopLiveRoomTasks()
         activeTable = .live(room)
@@ -502,12 +581,8 @@ final class HouseSessionModel {
         }
     }
 
-    func switchSoloGame(to kind: GameKind) {
-        startSoloGame(kind)
-    }
-
     func restartSoloGame() {
-        guard case .solo(let solo) = activeTable else { return }
+        guard case .solo(let solo) = activeTable, solo.view.finished else { return }
         aiLoopTask?.cancel()
         aiLoopTask = nil
         do {
@@ -526,12 +601,16 @@ final class HouseSessionModel {
                 scheduleSoloAILoop(for: solo, after: previous)
             }
         case .live(let live):
-            let expectedVersion = live.activeGame?.version
+            guard let gameID = live.gameID, let view = live.activeGame, !view.finished,
+                  live.isPlaying(view) else { return }
+            let expectedVersion = view.version
+            let actionID = UUID().uuidString
             Task { [weak self] in
-                guard let self else { return }
+                guard let self, case .live(let current) = self.activeTable, current === live,
+                      current.gameID == gameID else { return }
                 do {
                     try await self.liveConnection.sendGameAction(
-                        action,
+                        action, gameID: gameID, actionID: actionID,
                         expectedVersion: expectedVersion
                     )
                 } catch {
@@ -544,10 +623,11 @@ final class HouseSessionModel {
                             let updated = try await self.liveClient.sendHttpAction(
                                 origin: live.bookmark.origin,
                                 housePath: live.bookmark.housePath,
-                                token: token,
-                                action: action,
+                                token: token, gameID: gameID,
+                                action: action, actionID: actionID,
                                 expectedVersion: expectedVersion
                             )
+                            guard live.gameID == gameID, updated.version >= (live.activeGame?.version ?? 0) else { return }
                             live.activeGame = updated
                             live.lastError = nil
                         } catch {
@@ -595,7 +675,7 @@ final class HouseSessionModel {
         scheduleSoloAILoop(for: solo)
     }
 
-    func chooseAnotherSoloGame() {
+    func endSoloGame() {
         guard case .solo = activeTable else { return }
         leaveActiveTable()
         openGameShelf()
@@ -702,8 +782,17 @@ final class HouseSessionModel {
 
     func handleIncomingURL(_ url: URL) {
         do {
-            beginJoinFlow(from: try InviteLinkParser.parse(url))
+            let invite = try InviteLinkParser.parse(url)
+            if case .live(let room) = activeTable,
+               room.bookmark.origin == invite.origin, room.bookmark.housePath == invite.housePath,
+               invite.privateSeatToken == nil { return }
+            if activeTable != nil {
+                incomingInvite = invite
+            } else {
+                beginJoinFlow(from: invite)
+            }
         } catch {
+            guard activeTable == nil else { return }
             cancelDoorway()
             inviteErrorMessage = "Open the full invitation your host sent you, or scan their QR code."
             openJoinTable()
@@ -757,6 +846,22 @@ final class HouseSessionModel {
         doorwayTask = Task { [weak self] in
             guard let self else { return }
             do {
+                // A saved chair restores our hand. A link from Messages still has to
+                // belong to the game that was offered, even on a familiar device.
+                var checked: InviteInfoResponse?
+                if !invite.inviteCode.isEmpty, invite.privateSeatToken == nil {
+                    let info = try await readAtDoor(invite.origin) {
+                        try await self.liveClient.fetchInviteInfo(
+                            origin: invite.origin, housePath: invite.housePath, code: invite.inviteCode
+                        )
+                    }
+                    try Task.checkCancellation()
+                    guard info.usable, info.invitation?.gameID != nil else {
+                        doorway?.stage = .ended("That invitation has ended. Ask the host for a fresh link.")
+                        return
+                    }
+                    checked = info
+                }
                 if !asNewGuest,
                    let token = invite.privateSeatToken ?? liveClient.savedToken(for: invite.origin, housePath: invite.housePath) {
                     do {
@@ -766,8 +871,14 @@ final class HouseSessionModel {
                             )
                         }
                         try Task.checkCancellation()
+                        if let checked, checked.invitation?.gameID != house.gameID {
+                            doorway?.stage = .ended("That game has ended. Ask the host for a fresh link.")
+                            return
+                        }
                         if let seat = house.seats.first(where: { $0.id == house.yourSeatID }) {
                             doorway?.invitation = house.invitation
+                            doorway?.returningPlayer = house.playingSeatIDs.contains(seat.id)
+                            doorway?.canTakeSeat = seat.role.canPlay
                             doorway?.stage = .returning(houseName: house.houseName, seatName: seat.name, token: token)
                             return
                         }
@@ -780,18 +891,8 @@ final class HouseSessionModel {
                         try? liveClient.clearToken(for: invite.origin, housePath: invite.housePath)
                     }
                 }
-                guard !invite.inviteCode.isEmpty else {
+                guard let info = checked else {
                     doorway?.stage = .ended("Ask your host for a fresh invitation to return to your seat.")
-                    return
-                }
-                let info = try await readAtDoor(invite.origin) {
-                    try await self.liveClient.fetchInviteInfo(
-                        origin: invite.origin, housePath: invite.housePath, code: invite.inviteCode
-                    )
-                }
-                try Task.checkCancellation()
-                guard info.usable else {
-                    doorway?.stage = .ended("This invitation has expired or been replaced. Ask the host for a fresh link.")
                     return
                 }
                 doorway?.invitation = info.invitation
@@ -801,6 +902,15 @@ final class HouseSessionModel {
                         invite: invite, admissionID: saved.id, claimToken: saved.claim
                     ) else { return }
                     // A return from Messages or a fresh app launch needs a deliberate tap before capture.
+                    let house = try await liveClient.fetchHouse(origin: invite.origin, housePath: invite.housePath, token: admitted)
+                    try Task.checkCancellation()
+                    guard house.gameID == info.invitation?.gameID else {
+                        doorway?.stage = .ended("That game has ended. Ask the host for a fresh link.")
+                        return
+                    }
+                    doorway?.invitation = house.invitation
+                    doorway?.returningPlayer = house.playingSeatIDs.contains { $0 == house.yourSeatID }
+                    doorway?.canTakeSeat = false
                     doorway?.stage = .returning(houseName: info.houseName, seatName: saved.name, token: admitted)
                     return
                 }
@@ -811,7 +921,7 @@ final class HouseSessionModel {
         }
     }
 
-    func confirmDoorwayJoin(guestName: String) {
+    func confirmDoorwayJoin(guestName: String, callOnly: Bool = false) {
         guard let ctx = doorway else { return }
         let invite = ctx.invite
         let houseName: String
@@ -837,10 +947,16 @@ final class HouseSessionModel {
                 let token: String
                 if let existingToken {
                     token = existingToken
+                    if !callOnly, ctx.joinsGame, let id = ctx.invitation?.gameID {
+                        try await liveClient.updateSeat(
+                            origin: invite.origin, housePath: invite.housePath, token: token,
+                            update: .participation(gameID: id, playing: true)
+                        )
+                    }
                 } else {
                     let outcome = try await liveClient.joinHouse(
                         origin: invite.origin, housePath: invite.housePath,
-                        code: invite.inviteCode, guestName: personalPrefs.displayName
+                        code: invite.inviteCode, guestName: personalPrefs.displayName, playing: !callOnly && ctx.joinsGame
                     )
                     try Task.checkCancellation()
                     switch outcome {
@@ -858,7 +974,12 @@ final class HouseSessionModel {
                 let bookmark = bookmarkStore.recordVisit(from: invite, name: houseName)
                 savedHouses = bookmarkStore.load()
                 doorway?.stage = .connecting(houseName: bookmark.name)
-                await connectLiveRoom(bookmark: bookmark, token: token, fallbackInvite: invite)
+                await connectLiveRoom(bookmark: bookmark, token: token, fallbackInvite: invite,
+                                      gameID: ctx.invitation?.gameID)
+            } catch LiveHouseError.httpError(statusCode: 409, _) {
+                guard !Task.isCancelled else { return }
+                doorway = nil
+                beginJoinFlow(from: invite)
             } catch LiveHouseError.httpError(statusCode: 403, _) {
                 if !Task.isCancelled {
                     doorway?.stage = .ended("This invitation has expired or been replaced. Ask the host for a fresh link.")
@@ -877,14 +998,14 @@ final class HouseSessionModel {
 
     func openSavedBookmark(_ bookmark: HouseBookmark) {
         inviteErrorMessage = nil
-        if let url = bookmark.entryURL, let parsed = try? InviteLinkParser.parse(url) {
-            beginJoinFlow(from: parsed)
-        } else if let url = bookmark.entryURL,
-                  liveClient.savedToken(for: bookmark.origin, housePath: bookmark.housePath) != nil {
+        if let url = bookmark.entryURL,
+           liveClient.savedToken(for: bookmark.origin, housePath: bookmark.housePath) != nil {
             beginJoinFlow(from: ParsedInviteLink(
                 origin: bookmark.origin, housePath: bookmark.housePath, inviteCode: "", seatFragment: nil,
                 destinationURL: url, sourceKind: bookmark.origin.isHTTPS ? .directHTTPS : .localNetworkHTTP
             ))
+        } else if let url = bookmark.entryURL, let parsed = try? InviteLinkParser.parse(url) {
+            beginJoinFlow(from: parsed)
         } else {
             inviteErrorMessage = "Ask your host for a fresh invite link to sit back down at \(bookmark.name)."
             openJoinTable()
@@ -902,7 +1023,7 @@ final class HouseSessionModel {
         if room.isAdmin { try await refreshHostInfo(room) }
     }
 
-    private func refreshHostInfo(_ room: LiveHouseRoomState) async throws {
+    func refreshHostInfo(_ room: LiveHouseRoomState) async throws {
         guard let token = liveClient.savedToken(for: room.bookmark.origin, housePath: room.bookmark.housePath)
         else { throw LiveHouseError.unauthorized }
         let snapshot = try await liveClient.fetchHouse(
@@ -922,18 +1043,39 @@ final class HouseSessionModel {
         live.savedRules[setup.kind.rawValue] = setup.payload
     }
 
-    func startLiveGame(_ kind: GameKind) {
-        guard case .live(let live) = activeTable, live.isAdmin else { return }
-        let seats = live.players(for: kind).map(\.id)
-        guard seats.count >= kind.minPlayers else {
-            live.lastError = "\(kind.shortTitle) needs at least \(kind.minPlayers) players."
+    func changeGame(_ change: LiveHouseClient.SeatUpdate, in room: LiveHouseRoomState) {
+        guard room.isConnected, !room.updatingGame else { return }
+        room.updatingGame = true
+        room.lastError = nil
+        Task {
+            defer { room.updatingGame = false }
+            do {
+                try await updateSeat(change, in: room)
+            } catch {
+                room.lastError = "Couldn’t update the game. Check who’s playing and try again."
+            }
+        }
+    }
+
+    func startLiveGame(in room: LiveHouseRoomState) {
+        guard case .live(let live) = activeTable, live === room, live.isAdmin, live.isConnected,
+              let kind = live.openGame, let gameID = live.gameID, !live.updatingGame,
+              let token = liveClient.savedToken(for: live.bookmark.origin, housePath: live.bookmark.housePath)
+        else { return }
+        let seats = live.gamePlayers.map(\.id)
+        guard (kind.minPlayers...kind.maxPlayers).contains(seats.count) else {
+            live.lastError = "Check the number of players for \(kind.shortTitle)."
             return
         }
-        Task { [weak self] in
-            guard let self else { return }
+        live.updatingGame = true
+        Task {
+            defer { live.updatingGame = false }
             do {
                 let firstDeal = live.savedRules[kind.rawValue] == nil ? live.setup(for: kind).payload : nil
-                try await self.liveConnection.sendStartGame(game: kind, rules: firstDeal, seatIDs: seats)
+                _ = try await liveClient.startGame(
+                    origin: live.bookmark.origin, housePath: live.bookmark.housePath, token: token,
+                    gameID: gameID, game: kind, rules: firstDeal, seatIDs: seats
+                )
             } catch {
                 live.lastError = error.localizedDescription
             }
@@ -1032,7 +1174,8 @@ final class HouseSessionModel {
     private func connectLiveRoom(
         bookmark: HouseBookmark,
         token: String,
-        fallbackInvite: ParsedInviteLink
+        fallbackInvite: ParsedInviteLink,
+        gameID: String?
     ) async {
         do {
             let snapshot = try await readAtDoor(bookmark.origin) {
@@ -1041,6 +1184,10 @@ final class HouseSessionModel {
                 )
             }
             try Task.checkCancellation()
+            guard gameID == snapshot.gameID else {
+                doorway?.stage = .ended("The game changed. Open the latest invitation to join.")
+                return
+            }
             if fallbackInvite.privateSeatToken != nil {
                 try liveClient.saveToken(token, for: bookmark.origin, housePath: bookmark.housePath)
             }
@@ -1074,15 +1221,7 @@ final class HouseSessionModel {
 
     private func joinTable(_ room: LiveHouseRoomState, snapshot: HouseSnapshotResponse, token: String) async {
         let bookmark = room.bookmark
-        room.houseName = snapshot.houseName
-        room.yourSeatID = snapshot.yourSeatID
-        room.refreshHostInfo(snapshot)
-        room.connectionMode = snapshot.connectionMode
-        room.seats = snapshot.seats
-        room.onlineSeatIDs = snapshot.onlineSeatIDs
-        room.savedRules = snapshot.savedRules
-        room.defaultGame = snapshot.defaultGame
-        room.activeGame = snapshot.activeGame
+        room.restore(snapshot)
 
         if !room.isCloudHosted, bookmark.name != snapshot.houseName {
             renameBookmark(bookmark, to: snapshot.houseName)
@@ -1152,7 +1291,7 @@ final class HouseSessionModel {
                         guard !Task.isCancelled, case .live(let current) = self?.activeTable,
                               current === room else { return }
                         guard snapshot.yourSeatID == room.yourSeatID else { throw LiveHouseError.unauthorized }
-                        room.refreshHostInfo(snapshot)
+                        room.restore(snapshot)
                         stream = await connection.connect(
                             origin: bookmark.origin, housePath: bookmark.housePath, token: token
                         )
@@ -1180,25 +1319,14 @@ final class HouseSessionModel {
             case .adminChanged:
                 Task { try? await refreshHostInfo(room) }
             case .houseState(let state):
-                room.houseName = state.houseName
-                room.yourSeatID = state.yourSeatID
-                room.connectionMode = state.connectionMode
-                room.seats = state.seats
-                if let me = room.seats.first(where: { $0.id == room.yourSeatID }),
-                   me.role.canManageHouse != room.isAdmin {
-                    room.isAdmin = me.role.canManageHouse
+                let changedGame = room.gameID != state.gameID
+                let finished = state.activeGame?.finished == true && room.activeGame?.finished != true
+                room.receive(state)
+                let admin = room.seats.first { $0.id == room.yourSeatID }?.role.canManageHouse ?? room.isAdmin
+                if admin != room.isAdmin || changedGame || finished {
+                    room.isAdmin = admin
                     Task { try? await refreshHostInfo(room) }
                 }
-                room.onlineSeatIDs = state.onlineSeatIDs
-                room.defaultGame = state.defaultGame
-                room.invitation = state.invitation
-                room.invitationPlan = state.invitationPlan
-                room.savedRules = state.savedRules
-                if state.activeGame?.finished == true && room.activeGame?.finished != true {
-                    Task { try? await refreshHostInfo(room) }
-                }
-                room.activeGame = state.activeGame
-                room.lastError = nil
                 if let mySeat = state.yourSeatID {
                     videoManager.configure(
                         mySeatID: mySeat,
@@ -1208,12 +1336,8 @@ final class HouseSessionModel {
                 }
                 videoManager.syncOnlinePeers(state.onlineSeatIDs)
             case .gameView(let view):
-                if room.activeGame?.kind != view.kind, let rules = view.state["rules"] {
-                    room.savedRules[view.kind.rawValue] = rules
-                }
-                if view.finished && room.activeGame?.finished != true {
-                    Task { try? await refreshHostInfo(room) }
-                }
+                guard room.gameID != nil, room.hasSeat, room.isPlaying(view),
+                      room.invitation?.game == view.kind else { return }
                 room.activeGame = view
                 room.lastError = nil
             case .peerPresence(let onlineIDs):

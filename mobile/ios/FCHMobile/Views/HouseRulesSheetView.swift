@@ -3,50 +3,43 @@ import FCHMobileCore
 
 struct HouseRulesSheetView: View {
     enum Use {
-        case inPlay, guest, host, solo, newSoloGame
+        case inPlay, guest, host, solo
         var editable: Bool { self != .inPlay && self != .guest }
-        var isSolo: Bool { self == .solo || self == .newSoloGame }
+        var isSolo: Bool { self == .solo }
     }
 
     let use: Use
     let onSave: ((HouseRules) async throws -> Void)?
     private let original: HouseRules
     private let exampleTrump: WireSuit?
-    private let replacingGame: Bool
     @Environment(\.dismiss) private var dismiss
     @State private var rules: HouseRules
     @State private var expanded: Bool
     @State private var invalidTarget = false
-    @State private var confirmDeal = false
     @State private var saving = false
     @State private var error: String?
 
-    init(_ rules: HouseRules, use: Use, trump: WireSuit? = nil, replacingGame: Bool = true, expanded: Bool = false,
+    init(_ rules: HouseRules, use: Use, trump: WireSuit? = nil, expanded: Bool = false,
          onSave: ((HouseRules) async throws -> Void)? = nil) {
         _rules = State(initialValue: rules)
         _expanded = State(initialValue: expanded)
         self.original = rules
         self.use = use
         self.exampleTrump = use == .inPlay ? trump : .hearts
-        self.replacingGame = replacingGame
         self.onSave = onSave
     }
 
     private var editing: Bool {
-        use.editable && (rules.kind != .pitch || use == .newSoloGame || invalidTarget || rules != original)
+        use.editable && (rules.kind != .pitch || invalidTarget || rules != original)
     }
 
     private var subtitle: String? {
-        if use == .newSoloGame {
-            let players = "\(rules.seats) players"
-            return rules.kind == .pitch ? "\(rules.pitchMode) · \(players)" : players
-        }
         guard rules.kind == .pitch else { return nil }
         let context = switch use {
         case .guest: "\(rules.seats) seated"
-        case .host: "Next game"
+        case .host: "Before the deal"
         case .inPlay: "In play"
-        case .solo, .newSoloGame: "Solo"
+        case .solo: "Solo"
         }
         return "\(rules.pitchMode) Pitch · \(context)"
     }
@@ -54,12 +47,12 @@ struct HouseRulesSheetView: View {
     private var action: String {
         if !editing { return "Done" }
         if saving { return "Saving…" }
-        return use == .newSoloGame ? "Start game" : "Save"
+        return "Save"
     }
 
     var body: some View {
         RoomSheet(
-            title: use == .newSoloGame ? "New \(rules.kind.shortTitle) game" : "House Rules",
+            title: "House Rules",
             subtitle: subtitle,
             action: action,
             canFinish: !saving && !invalidTarget,
@@ -67,7 +60,7 @@ struct HouseRulesSheetView: View {
             secondaryAction: editing ? "Cancel" : nil,
             onSecondary: { dismiss() }
         ) {
-            if rules.kind != .pitch && use != .newSoloGame {
+            if rules.kind != .pitch {
                 HStack(alignment: .firstTextBaseline) {
                     Text(rules.kind.title)
                         .font(.system(.title2, design: .serif, weight: .semibold))
@@ -80,7 +73,6 @@ struct HouseRulesSheetView: View {
                 .padding(.bottom, use == .guest ? 16 : 0)
                 if use == .inPlay { note("In play") }
                 else if use.isSolo { note("Solo") }
-                else if use == .host { note("For the next game") }
                 RoomLine()
             } else if rules.seats > 0 && !use.isSolo && use != .guest {
                 note("\(rules.seats) seated")
@@ -110,13 +102,6 @@ struct HouseRulesSheetView: View {
         }
         .disabled(saving)
         .interactiveDismissDisabled(saving)
-        .alert("Start a new \(rules.kind.shortTitle) game?",
-               isPresented: $confirmDeal) {
-            Button("Start new game", role: .destructive) { save() }
-            Button("Keep playing", role: .cancel) {}
-        } message: {
-            Text("This ends the current game and clears the score.")
-        }
         .alert("Couldn’t save the rules", isPresented: Binding(
             get: { error != nil }, set: { if !$0 { error = nil } }
         )) {
@@ -128,7 +113,6 @@ struct HouseRulesSheetView: View {
 
     private func finish() {
         if !editing { dismiss() }
-        else if use == .newSoloGame && replacingGame { confirmDeal = true }
         else { save() }
     }
 

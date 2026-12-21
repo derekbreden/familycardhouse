@@ -886,7 +886,7 @@ final class FCHMobileCoreTests: XCTestCase {
         XCTAssertTrue(invite.usable)
         XCTAssertFalse(invite.requireHostAdmission)
 
-        let outcome = try await client.joinHouse(origin: origin, code: "sunday2026", guestName: "Derek")
+        let outcome = try await client.joinHouse(origin: origin, code: "sunday2026", guestName: "Derek", playing: true)
         guard case .seated(let creds) = outcome else {
             return XCTFail("Expected immediate seating")
         }
@@ -898,20 +898,23 @@ final class FCHMobileCoreTests: XCTestCase {
         XCTAssertEqual(house.yourSeatID, "seat_derek")
         XCTAssertEqual(house.onlineSeatIDs, ["seat_grandpa", "seat_derek"])
 
-        let started = try await client.startGame(origin: origin, token: creds.sessionToken, game: .cribbage)
-        XCTAssertEqual(started.kind, .cribbage)
-        XCTAssertEqual(started.phase, "cut_for_dealer")
+        let started = try await client.startGame(origin: origin, token: creds.sessionToken, gameID: "first",
+                                                 game: .cribbage, seatIDs: house.onlineSeatIDs)
+        XCTAssertEqual(started?.kind, .cribbage)
+        XCTAssertEqual(started?.phase, "cut_for_dealer")
     }
 
     func testLiveWebSocketProtocolEncodingAndDecoding() throws {
         // Outgoing ClientMessage encoding matches crates/fch-core/src/protocol.rs exactly.
         let encoder = JSONEncoder()
         let actionMsg = LiveClientMessage.gameAction(
+            gameID: "first",
             actionID: "act_1",
             expectedVersion: 7,
             action: ["action": "bid", "amount": 6]
         )
         let actionJSON = try JSONValue.parse(try encoder.encode(actionMsg))
+        XCTAssertEqual(actionJSON["game_id"]?.stringValue, "first")
         XCTAssertEqual(actionJSON["type"]?.stringValue, "game_action")
         XCTAssertEqual(actionJSON["action_id"]?.stringValue, "act_1")
         XCTAssertEqual(actionJSON["expected_version"]?.intValue, 7)

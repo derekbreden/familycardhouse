@@ -17,10 +17,15 @@ struct TableRoomView: View {
     @State private var afterMenu: (() -> Void)?
     @State private var showHouse = false
     @State private var showLobbyRules = false
-    @State private var selectedGame: GameKind?
+    @State private var showOpenGames = false
     @State private var answeringKnock = false
 
     private var currentGameKind: GameKind? { session.tableSnapshot?.kind }
+
+    private var liveRoom: LiveHouseRoomState? {
+        if case .live(let room) = session.activeTable { return room }
+        return nil
+    }
 
     private var tableSeats: TableSeatFormatting {
         if case .live(let room) = session.activeTable { return TableSeatFormatting(room.seats) }
@@ -58,7 +63,14 @@ struct TableRoomView: View {
                                 peerMediaStates: session.videoManager.peerMediaStates
                             )
                         )
-                        .id(ObjectIdentifier(room))
+                        .id(room.gameID)
+                        if view.finished && room.isAdmin {
+                            Button("Open a game") { showOpenGames = true }
+                                .buttonStyle(InvitationButton())
+                                .frame(maxWidth: 400)
+                                .padding(.horizontal, 16).padding(.bottom, 10)
+                                .disabled(!room.isConnected)
+                        }
                     }
                     .background(FeltBackgroundView())
                 } else {
@@ -71,10 +83,31 @@ struct TableRoomView: View {
         .environment(\.tableSeats, tableSeats)
         .environment(session.videoManager)
         .environment(menuExtras)
-        .onAppear { syncNewGameHandler() }
-        .onChange(of: liveAdmin) { _, _ in syncNewGameHandler() }
-        .onChange(of: currentGameKind) { _, _ in
-            syncNewGameHandler()
+        .onAppear {
+            if case .solo = session.activeTable {
+                menuExtras.onStartNewGame = { session.restartSoloGame() }
+            }
+        }
+        .onChange(of: liveRoom?.gameID) { _, _ in
+            showTableMenu = false
+            showHouse = false
+            showLobbyRules = false
+            showScores = false
+            showOpenGames = false
+            review = nil
+        }
+        .alert(session.activeTable?.isSolo == true ? "End this solo game?" : "Leave this table?",
+               isPresented: Binding(get: { session.incomingInvite != nil },
+                                    set: { if !$0 { session.incomingInvite = nil } }),
+               presenting: session.incomingInvite) { invite in
+            Button("Open invitation", role: .destructive) {
+                session.leaveActiveTable()
+                session.beginJoinFlow(from: invite)
+            }
+            Button("Stay", role: .cancel) {}
+        } message: { _ in
+            Text(session.activeTable?.isSolo == true ? "You’ll lose your current score and open the invitation."
+                 : "You’ll leave the current call and open the invitation.")
         }
         #if os(iOS)
         .toolbar(.hidden, for: .navigationBar)
@@ -94,30 +127,18 @@ struct TableRoomView: View {
         }
         .sheet(item: $review, onDismiss: session.resumeSoloAfterMenu) { $0 }
         .sheet(isPresented: $showScores) { TableScoresSheet(session: session).environment(\.tableSeats, tableSeats) }
+        .sheet(isPresented: $showOpenGames) {
+            if let liveRoom, liveRoom.isAdmin, liveRoom.gameID == nil {
+                LiveGameShelf(room: liveRoom) { game in
+                    showOpenGames = false
+                    session.changeGame(.invitation(game: game), in: liveRoom)
+                }
+            }
+        }
         .sheet(isPresented: $showHouse) {
             if case .live(let room) = session.activeTable, room.isAdmin {
                 HouseSheet(session: session, room: room)
             }
-        }
-    }
-
-    private var liveAdmin: Bool {
-        if case .live(let room) = session.activeTable { return room.isAdmin }
-        return false
-    }
-
-    private func syncNewGameHandler() {
-        switch session.activeTable {
-        case .solo:
-            menuExtras.onStartNewGame = { session.restartSoloGame() }
-        case .live(let room):
-            if room.isAdmin, let kind = room.activeGame?.kind {
-                menuExtras.onStartNewGame = { session.startLiveGame(kind) }
-            } else {
-                menuExtras.onStartNewGame = nil
-            }
-        case .none:
-            menuExtras.onStartNewGame = nil
         }
     }
 
@@ -157,7 +178,7 @@ struct TableRoomView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("\(liveRoom.pending.count) waiting to join")
-            } else if let liveRoom, profile.isWide {
+            } else if let liveRoom, profile.isWide && liveRoom.callers.isEmpty {
                 // Quiet borderless house name on the felt (never looks like a second button)
                 HStack(spacing: 6) {
                     Circle()
@@ -171,7 +192,11 @@ struct TableRoomView: View {
                 .padding(.leading, 4)
             }
 
-            Spacer(minLength: 8)
+            if let liveRoom, !liveRoom.callers.isEmpty {
+                visitingCameras(liveRoom, wide: profile.isWide)
+            } else {
+                Spacer(minLength: 8)
+            }
 
             if currentGameKind == .pitch {
                 Button { showScores = true } label: {
@@ -227,6 +252,32 @@ struct TableRoomView: View {
         .padding(.horizontal, profile.isWide ? 18 : 12)
         .padding(.top, 6)
         .padding(.bottom, profile.isLandscape ? 2 : 4)
+    }
+
+    private func visitingCameras(_ room: LiveHouseRoomState, wide: Bool) -> some View {
+        let visitors = room.callers
+        let width: CGFloat = wide ? 86 : 60
+        let height: CGFloat = wide ? 48 : 36
+        let presence = TablePresenceContext(
+            isSolo: false, onlineSeatIDs: Set(room.onlineSeatIDs), videoEnabled: room.videoEnabled,
+            audioEnabled: room.audioEnabled, inExternalCall: room.inExternalCall,
+            houseName: room.houseName, peerMediaStates: session.videoManager.peerMediaStates
+        )
+        return ScrollView(.horizontal) {
+            HStack(spacing: 6) {
+                ForEach(visitors) { seat in
+                    let mine = seat.id == room.yourSeatID
+                    PitchCamera(name: seat.name, seat: seat.id, isSelf: mine,
+                                video: mine ? presence.selfVideoState() : presence.videoState(for: seat.id),
+                                turn: nil, width: width, height: height, caption: 16)
+                }
+            }
+        }
+        .defaultScrollAnchor(.center)
+        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+        .frame(height: height + 16)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("On the call")
     }
 
     private func pitchTool(_ title: String, icon: String) -> some View {
@@ -299,7 +350,7 @@ struct TableRoomView: View {
     }
 
     private func liveLobbyView(_ room: LiveHouseRoomState, profile: TableLayoutProfile) -> some View {
-        let kind = room.activeGame?.kind ?? selectedGame ?? room.invitation?.game ?? room.defaultGame
+        let kind = room.invitation?.game ?? room.defaultGame
         let rules = room.activeGame.map(HouseRules.init(active:)) ?? room.setup(for: kind)
         return GeometryReader { geo in
             ScrollView {
@@ -316,7 +367,13 @@ struct TableRoomView: View {
                                 .frame(minHeight: 44)
                         }
                         Spacer(minLength: 0)
-                        if room.isAdmin {
+                        if !room.history.isEmpty {
+                            Button { showScores = true } label: {
+                                Label("Scores", systemImage: "list.number").frame(minHeight: 44)
+                            }
+                        }
+                        if room.isAdmin && room.gameID != nil {
+                            Spacer(minLength: 0)
                             Button { showHouse = true } label: {
                                 Label("Invite", systemImage: "qrcode").frame(minHeight: 44)
                             }
@@ -360,8 +417,10 @@ struct TableRoomView: View {
                                 }
                             }
                         }
-                        Divider().overlay(HousePalette.brandSageText.opacity(0.45))
-                        lobbyGame(room, rules: rules)
+                        if room.gameID != nil || room.isAdmin {
+                            Divider().overlay(HousePalette.brandSageText.opacity(0.45))
+                            lobbyGame(room, rules: rules)
+                        }
                     }
                     .buttonStyle(.plain)
                     .padding(.horizontal, 20)
@@ -375,9 +434,8 @@ struct TableRoomView: View {
         }
         .foregroundStyle(HousePalette.brandCreamText)
         .background(HousePalette.brandFelt.ignoresSafeArea())
-        .onChange(of: room.invitationPlan) { _, _ in selectedGame = nil }
         .sheet(isPresented: $showLobbyRules) {
-            HouseRulesSheetView(rules, use: room.isAdmin && room.activeGame == nil ? .host : .guest) {
+            HouseRulesSheetView(rules, use: room.isAdmin && room.openGame != nil ? .host : .guest) {
                 try await session.saveLiveSetup($0, in: room)
             }
         }
@@ -408,65 +466,80 @@ struct TableRoomView: View {
         .padding(.vertical, 14)
     }
 
-    private func lobbyGame(_ room: LiveHouseRoomState, rules: HouseRules) -> some View {
-        let kind = rules.kind
-        let title = room.invitation?.game == kind ? room.invitation?.title ?? kind.title : kind.title
-        let caption = rules.shortDescription(players: nil)
-        let partners = switch rules.seats {
-        case 4: "Fixed partners"
-        case 5: "Call a partner"
-        case 6: rules.isThreePairs ? "Three teams of 2" : "Two teams of 3"
-        default: ""
-        }
-        let detail = room.activeGame == nil
-            ? [caption, kind == .pitch ? partners : ""].filter { !$0.isEmpty }.joined(separator: " · ")
-            : rules.invitationSummary(players: rules.seats, inProgress: room.activeGame?.finished == false)
-        let ready = rules.seats >= kind.minPlayers
-        return VStack(spacing: 12) {
+    @ViewBuilder private func lobbyGame(_ room: LiveHouseRoomState, rules: HouseRules) -> some View {
+        if let gameID = room.gameID, let invitation = room.invitation {
+            let players = room.gamePlayers
+            let kind = invitation.game
+            let ready = (kind.minPlayers...kind.maxPlayers).contains(players.count)
+            let title = invitation.title ?? kind.title
+            let partners = switch rules.seats {
+            case 4: "Fixed partners"
+            case 5: "Call a partner"
+            case 6: rules.isThreePairs ? "Three teams of 2" : "Two teams of 3"
+            default: ""
+            }
+            let details = [rules.shortDescription(players: nil), kind == .pitch ? partners : "",
+                           invitation.inProgress == true ? "In progress" : ""]
+                .filter { !$0.isEmpty }.joined(separator: " · ")
             HStack(spacing: 18) {
                 GameMiniature(rules: rules, cardWidth: 34)
                     .frame(width: 92).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 5) {
                     Text(title).font(.system(.title2, design: .serif, weight: .semibold))
-                    if !detail.isEmpty {
-                        Text(detail).font(.subheadline.weight(.semibold)).foregroundStyle(HousePalette.brandSageText)
+                    if !details.isEmpty {
+                        Text(details).font(.subheadline.weight(.semibold)).foregroundStyle(HousePalette.brandSageText)
                     }
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
-            if let current = room.activeGame {
-                Text(current.finished ? "Game over" : "You can join the next game.")
+            if !players.isEmpty {
+                let names = players.map { $0.id == room.yourSeatID ? "You" : $0.name }
+                Text(names.formatted(.list(type: .and)))
                     .font(.body.weight(.medium))
                     .multilineTextAlignment(.center)
+                    .accessibilityLabel("Playing: " + names.formatted(.list(type: .and)))
             }
-            HStack(spacing: 24) {
-                if room.isAdmin && room.activeGame == nil {
-                    Menu {
-                        ForEach(GameKind.allCases) { option in
-                            Button(option.title) { selectedGame = option }
+            if room.openGame != nil {
+                let eligible = room.seats.first(where: { $0.id == room.yourSeatID })?.role.canPlay == true
+                if room.isAdmin && ready {
+                    let action = kind == .tiles || kind == .rollingGreen ? "Start" : "Deal"
+                    Button("\(action) for \(players.count)") { session.startLiveGame(in: room) }
+                        .buttonStyle(InvitationButton())
+                        .disabled(!room.isConnected || room.updatingGame)
+                } else if room.hasSeat && !ready {
+                    let count = kind.minPlayers - players.count
+                    Text(count == 1 ? "Waiting for one more player" : "Waiting for \(count) more players")
+                        .font(.subheadline).foregroundStyle(HousePalette.brandSageText)
+                }
+                if !room.hasSeat && eligible {
+                    if invitation.full == true {
+                        Text("All seats are taken").foregroundStyle(HousePalette.brandSageText)
+                    } else {
+                        Button("Join \(kind.shortTitle)") {
+                            session.changeGame(.participation(gameID: gameID, playing: true), in: room)
                         }
-                    } label: { Text("Change game").underline().frame(minHeight: 44) }
-                }
-                Button { showLobbyRules = true } label: {
-                    Text("House Rules").underline().frame(minHeight: 44)
-                }
-                if !room.history.isEmpty {
-                    Button { showScores = true } label: {
-                        Text("Scores").underline().frame(minHeight: 44)
+                        .buttonStyle(InvitationButton())
+                        .disabled(!room.isConnected || room.updatingGame)
                     }
                 }
             }
-            if room.isAdmin && room.activeGame == nil {
-                if ready {
-                    let verb = kind == .tiles || kind == .rollingGreen ? "Start" : "Deal"
-                    Button("\(verb) for \(rules.seats)") { session.startLiveGame(kind) }
-                        .buttonStyle(InvitationButton())
-                        .disabled(!room.isConnected)
-                } else {
-                    Text("\(kind.shortTitle) needs at least \(kind.minPlayers) players.")
-                        .font(.subheadline).foregroundStyle(HousePalette.brandSageText)
+            HStack(spacing: 24) {
+                Button { showLobbyRules = true } label: {
+                    Text("House Rules").underline().frame(minHeight: 44)
+                }
+                if room.hasSeat && room.openGame != nil {
+                    Button {
+                        session.changeGame(.participation(gameID: gameID, playing: false), in: room)
+                    } label: {
+                        Text("Sit out").underline().frame(minHeight: 44)
+                    }
+                    .disabled(!room.isConnected || room.updatingGame)
                 }
             }
+        } else if room.isAdmin {
+            Button("Open a game") { showOpenGames = true }
+                .buttonStyle(InvitationButton())
+                .disabled(!room.isConnected || room.updatingGame)
         }
     }
 
@@ -669,5 +742,49 @@ struct QuickRulesContentView: View {
                     (rules.wordCheck, "A bad word comes back to the rack and costs a turn.")]
                 + (rules.flag("manual_count_aloud") ? [("Count aloud", "Tap the score sheet to write or correct either player’s running total. The board checks the final count.")] : [])
         }
+    }
+}
+
+struct LiveGameShelf: View {
+    let room: LiveHouseRoomState
+    let open: (GameKind) -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        GeometryReader { geometry in
+            let columns = typeSize.isAccessibilitySize ? 1 : geometry.size.width >= 630 ? 3 : 2
+            let compact = geometry.size.height < 680
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack {
+                        Text("Open a game")
+                            .font(.system(.largeTitle, design: .serif, weight: .semibold))
+                            .accessibilityAddTraits(.isHeader)
+                        Spacer()
+                        Button("Cancel") { dismiss() }.frame(minHeight: 44)
+                    }
+                    let column = GridItem(.flexible(), spacing: 12)
+                    LazyVGrid(columns: Array(repeating: column, count: columns), spacing: 12) {
+                        ForEach(GameKind.allCases) { kind in
+                            let rules = HouseRules(kind, saved: room.savedRules[kind.rawValue])
+                            Button { open(kind) } label: {
+                                GameChoice(rules: rules, cardWidth: compact ? 32 : 42,
+                                           rowHeight: compact ? 134 : 176, live: true)
+                            }
+                            .buttonStyle(FirstSightPressButtonStyle())
+                            .accessibilityHint("Open \(kind.shortTitle) for family to join")
+                            .disabled(!room.isConnected || room.updatingGame)
+                        }
+                    }
+                }
+                .frame(maxWidth: 780)
+                .padding(16)
+            }
+            .scrollBounceBehavior(.basedOnSize)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(HousePalette.brandCreamText)
+        .background(FeltBackgroundView(style: .house))
     }
 }

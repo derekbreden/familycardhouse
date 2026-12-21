@@ -113,14 +113,28 @@ public struct HouseStatusResponse: Codable, Equatable, Sendable {
 }
 
 public struct GameInvitation: Codable, Equatable, Sendable {
+    public let gameID: String?
     public let game: GameKind
     public let title: String?
     public let expectedPlayers: Int?
     public let rules: JSONValue?
     public let inProgress: Bool?
+    public let full: Bool?
+
+    public init(gameID: String, game: GameKind, title: String? = nil, expectedPlayers: Int? = nil,
+                rules: JSONValue? = nil, inProgress: Bool = false, full: Bool = false) {
+        self.gameID = gameID
+        self.game = game
+        self.title = title
+        self.expectedPlayers = expectedPlayers
+        self.rules = rules
+        self.inProgress = inProgress
+        self.full = full
+    }
 
     enum CodingKeys: String, CodingKey {
-        case game, title, rules
+        case gameID = "game_id"
+        case game, title, rules, full
         case expectedPlayers = "expected_players"
         case inProgress = "in_progress"
     }
@@ -209,6 +223,8 @@ public struct HouseSnapshotResponse: Codable, Equatable, Sendable {
     public let savedRules: [String: JSONValue]
     public let invitation: GameInvitation?
     public let invitationPlan: GameInvitation?
+    public let gameID: String?
+    public let playingSeatIDs: [String]
     public let history: [HouseMatch]
     public let catalog: [GameCatalogEntry]
     public let activeGame: SeatViewSnapshot?
@@ -230,6 +246,8 @@ public struct HouseSnapshotResponse: Codable, Equatable, Sendable {
         case savedRules = "saved_rules"
         case invitation
         case invitationPlan = "invitation_plan"
+        case gameID = "game_id"
+        case playingSeatIDs = "playing_seat_ids"
         case activeGame = "active_game"
         case iceServers = "ice_servers"
     }
@@ -251,6 +269,8 @@ public struct HouseSnapshotResponse: Codable, Equatable, Sendable {
         savedRules = try c.decodeIfPresent([String: JSONValue].self, forKey: .savedRules) ?? [:]
         invitation = try c.decodeIfPresent(GameInvitation.self, forKey: .invitation)
         invitationPlan = try c.decodeIfPresent(GameInvitation.self, forKey: .invitationPlan)
+        gameID = try c.decodeIfPresent(String.self, forKey: .gameID)
+        playingSeatIDs = try c.decodeIfPresent([String].self, forKey: .playingSeatIDs) ?? []
         history = try c.decodeIfPresent([HouseMatch].self, forKey: .history) ?? []
         catalog = try c.decodeIfPresent([GameCatalogEntry].self, forKey: .catalog) ?? []
         activeGame = try c.decodeIfPresent(SeatViewSnapshot.self, forKey: .activeGame)
@@ -335,6 +355,8 @@ public struct LiveHouseStatePayload: Codable, Equatable, Sendable {
     public let savedRules: [String: JSONValue]
     public let invitation: GameInvitation?
     public let invitationPlan: GameInvitation?
+    public let gameID: String?
+    public let playingSeatIDs: [String]
     public let activeGame: SeatViewSnapshot?
     public let iceServers: [JSONValue]
 
@@ -349,6 +371,8 @@ public struct LiveHouseStatePayload: Codable, Equatable, Sendable {
         case savedRules = "saved_rules"
         case invitation
         case invitationPlan = "invitation_plan"
+        case gameID = "game_id"
+        case playingSeatIDs = "playing_seat_ids"
         case activeGame = "active_game"
         case iceServers = "ice_servers"
     }
@@ -365,6 +389,8 @@ public struct LiveHouseStatePayload: Codable, Equatable, Sendable {
         savedRules = try c.decodeIfPresent([String: JSONValue].self, forKey: .savedRules) ?? [:]
         invitation = try c.decodeIfPresent(GameInvitation.self, forKey: .invitation)
         invitationPlan = try c.decodeIfPresent(GameInvitation.self, forKey: .invitationPlan)
+        gameID = try c.decodeIfPresent(String.self, forKey: .gameID)
+        playingSeatIDs = try c.decodeIfPresent([String].self, forKey: .playingSeatIDs) ?? []
         activeGame = try c.decodeIfPresent(SeatViewSnapshot.self, forKey: .activeGame)
         iceServers = try c.decodeIfPresent([JSONValue].self, forKey: .iceServers) ?? []
     }
@@ -448,8 +474,8 @@ public enum LiveServerMessage: Decodable, Equatable, Sendable {
 /// Outgoing WebSocket frame encoded to Rust `fch_core::ClientMessage`.
 public enum LiveClientMessage: Encodable, Equatable, Sendable {
     case ping(ts: UInt64)
-    case startGame(game: GameKind, rules: JSONValue? = nil, seatIDs: [String]? = nil)
-    case gameAction(actionID: String? = nil, expectedVersion: UInt64? = nil, action: JSONValue)
+    case startGame(gameID: String, game: GameKind, rules: JSONValue?, seatIDs: [String])
+    case gameAction(gameID: String, actionID: String? = nil, expectedVersion: UInt64? = nil, action: JSONValue)
     case signal(toSeat: String, payload: LiveSignalPayload)
     case updateMediaState(audioEnabled: Bool, videoEnabled: Bool, inExternalCall: Bool)
     case chatNote(text: String)
@@ -459,6 +485,7 @@ public enum LiveClientMessage: Encodable, Equatable, Sendable {
         case ts
         case game
         case rules
+        case gameID = "game_id"
         case seatIDs = "seat_ids"
         case actionID = "action_id"
         case expectedVersion = "expected_version"
@@ -477,12 +504,14 @@ public enum LiveClientMessage: Encodable, Equatable, Sendable {
         case .ping(let ts):
             try c.encode("ping", forKey: .type)
             try c.encode(ts, forKey: .ts)
-        case let .startGame(game, rules, seatIDs):
+        case let .startGame(gameID, game, rules, seatIDs):
+            try c.encode(gameID, forKey: .gameID)
             try c.encode("start_game", forKey: .type)
             try c.encode(game, forKey: .game)
             if let rules { try c.encode(rules, forKey: .rules) }
-            if let seatIDs { try c.encode(seatIDs, forKey: .seatIDs) }
-        case let .gameAction(actionID, expectedVersion, action):
+            try c.encode(seatIDs, forKey: .seatIDs)
+        case let .gameAction(gameID, actionID, expectedVersion, action):
+            try c.encode(gameID, forKey: .gameID)
             try c.encode("game_action", forKey: .type)
             try c.encode(actionID, forKey: .actionID)
             try c.encode(expectedVersion, forKey: .expectedVersion)
@@ -681,7 +710,8 @@ public final class LiveHouseClient: @unchecked Sendable {
         origin: HouseOrigin,
         housePath: String = "",
         code: String,
-        guestName: String
+        guestName: String,
+        playing: Bool
     ) async throws -> JoinHouseOutcome {
         guard let url = Self.endpointURL(origin: origin, housePath: housePath, path: "/api/join") else {
             throw LiveHouseError.invalidURL
@@ -689,6 +719,7 @@ public final class LiveHouseClient: @unchecked Sendable {
         let body: JSONValue = [
             "code": .string(code),
             "guest_name": .string(PersonalPrefs.sanitizeDisplayName(guestName)),
+            "playing": .bool(playing),
         ]
         let data = try await sendJSONRequest(url: url, method: "POST", bearerToken: nil, body: body)
         let raw = try decode(JoinRawResponse.self, from: data)
@@ -756,7 +787,9 @@ public final class LiveHouseClient: @unchecked Sendable {
     public enum SeatUpdate: Sendable {
         case name(String)
         case askFirst(Bool)
-        case invitation(game: GameKind?, title: String?, expectedPlayers: Int?)
+        case invitation(game: GameKind, title: String? = nil, expectedPlayers: Int? = nil)
+        case participation(gameID: String, playing: Bool)
+        case endGame(gameID: String)
         case answerKnock(id: String, admit: Bool)
     }
 
@@ -775,10 +808,14 @@ public final class LiveHouseClient: @unchecked Sendable {
             path = "/api/admin/invitation"
             method = "PUT"
             body = [
-                "game": game.map { .string($0.rawValue) } ?? .null,
+                "game": .string(game.rawValue),
                 "title": title.map { .string($0) } ?? .null,
                 "expected_players": count.map { .from($0) } ?? .null
             ]
+        case let .participation(gameID, playing):
+            (path, method, body) = ("/api/game/join", "POST", ["game_id": .string(gameID), "playing": .bool(playing)])
+        case let .endGame(gameID):
+            (path, method, body) = ("/api/game/end", "POST", ["game_id": .string(gameID)])
         case let .answerKnock(id, admit):
             guard !id.isEmpty, id.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" })
             else { throw LiveHouseError.invalidURL }
@@ -805,16 +842,18 @@ public final class LiveHouseClient: @unchecked Sendable {
         origin: HouseOrigin,
         housePath: String = "",
         token: String,
+        gameID: String,
         game: GameKind,
         rules: JSONValue? = nil,
-        seatIDs: [String]? = nil
-    ) async throws -> SeatViewSnapshot {
+        seatIDs: [String]
+    ) async throws -> SeatViewSnapshot? {
         guard let url = Self.endpointURL(origin: origin, housePath: housePath, path: "/api/game/start") else {
             throw LiveHouseError.invalidURL
         }
-        var body: [String: JSONValue] = ["game": .string(game.rawValue)]
+        var body: [String: JSONValue] = [
+            "game_id": .string(gameID), "game": .string(game.rawValue), "seat_ids": .array(seatIDs.map(JSONValue.string))
+        ]
         if let rules { body["rules"] = rules }
-        if let seatIDs { body["seat_ids"] = .array(seatIDs.map { .string($0) }) }
         let data = try await sendJSONRequest(url: url, method: "POST", bearerToken: token, body: .object(body))
         return try decode(ViewWrapperResponse.self, from: data).view
     }
@@ -824,6 +863,7 @@ public final class LiveHouseClient: @unchecked Sendable {
         origin: HouseOrigin,
         housePath: String = "",
         token: String,
+        gameID: String,
         action: JSONValue,
         actionID: String? = UUID().uuidString,
         expectedVersion: UInt64? = nil
@@ -831,11 +871,14 @@ public final class LiveHouseClient: @unchecked Sendable {
         guard let url = Self.endpointURL(origin: origin, housePath: housePath, path: "/api/game/action") else {
             throw LiveHouseError.invalidURL
         }
-        var body: [String: JSONValue] = ["action": action]
+        var body: [String: JSONValue] = ["game_id": .string(gameID), "action": action]
         if let actionID { body["action_id"] = .string(actionID) }
         if let expectedVersion { body["expected_version"] = .from(expectedVersion) }
         let data = try await sendJSONRequest(url: url, method: "POST", bearerToken: token, body: .object(body))
-        return try decode(ViewWrapperResponse.self, from: data).view
+        guard let view = try decode(ViewWrapperResponse.self, from: data).view else {
+            throw LiveHouseError.decodingError("This seat is no longer in the game.")
+        }
+        return view
     }
 
     // MARK: Private HTTP Helpers
@@ -854,7 +897,7 @@ public final class LiveHouseClient: @unchecked Sendable {
     }
 
     private struct ViewWrapperResponse: Decodable {
-        let view: SeatViewSnapshot
+        let view: SeatViewSnapshot?
     }
 
     private func sendJSONRequest(
@@ -1045,19 +1088,21 @@ public actor LiveHouseConnection {
     }
 
     public func sendStartGame(
+        gameID: String,
         game: GameKind,
         rules: JSONValue? = nil,
-        seatIDs: [String]? = nil
+        seatIDs: [String]
     ) async throws {
-        try await send(.startGame(game: game, rules: rules, seatIDs: seatIDs))
+        try await send(.startGame(gameID: gameID, game: game, rules: rules, seatIDs: seatIDs))
     }
 
     public func sendGameAction(
         _ action: JSONValue,
+        gameID: String,
         actionID: String? = UUID().uuidString,
         expectedVersion: UInt64? = nil
     ) async throws {
-        try await send(.gameAction(actionID: actionID, expectedVersion: expectedVersion, action: action))
+        try await send(.gameAction(gameID: gameID, actionID: actionID, expectedVersion: expectedVersion, action: action))
     }
 
     public func sendSignal(toSeat: String, payload: LiveSignalPayload) async throws {

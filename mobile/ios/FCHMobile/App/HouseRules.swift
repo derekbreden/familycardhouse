@@ -218,8 +218,10 @@ struct HouseRules: Equatable, Codable {
 
 extension LiveHouseRoomState {
     func setup(for kind: GameKind) -> HouseRules {
-        let count = players(for: kind).count
-        var setup = HouseRules(kind, seats: count, saved: savedRules[kind.rawValue])
+        let count = invitation?.game == kind ? gamePlayers.count : 0
+        let saved = invitation?.game == kind && invitation?.inProgress == true
+            ? invitation?.rules : savedRules[kind.rawValue]
+        var setup = HouseRules(kind, seats: count, saved: saved)
         if kind == .pitch { setup["call_partner"] = .bool(count == 5) }
         return setup
     }

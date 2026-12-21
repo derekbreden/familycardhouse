@@ -108,10 +108,11 @@ struct GameShelfView: View {
     }
 }
 
-private struct GameChoice: View {
+struct GameChoice: View {
     let rules: HouseRules
     let cardWidth: CGFloat
     let rowHeight: CGFloat
+    var live = false
     @ScaledMetric(relativeTo: .headline) private var titleSize: CGFloat = 19
     @ScaledMetric(relativeTo: .subheadline) private var captionSize: CGFloat = 14
 
@@ -126,7 +127,9 @@ private struct GameChoice: View {
                 .font(.system(size: titleSize * textScale, weight: .bold))
                 .tracking(-0.45)
                 .foregroundStyle(HousePalette.brandInk)
-            Text(rules.shortDescription(players: rules.seats))
+            let kind = rules.kind
+            let range = kind.minPlayers == kind.maxPlayers ? "\(kind.minPlayers)" : "\(kind.minPlayers)–\(kind.maxPlayers)"
+            Text(live ? "\(range) players" : rules.shortDescription(players: rules.seats))
                 .font(.system(size: captionSize * textScale, weight: .medium))
                 .tracking(-0.3)
                 .foregroundStyle(HousePalette.brandCardSubtle)
