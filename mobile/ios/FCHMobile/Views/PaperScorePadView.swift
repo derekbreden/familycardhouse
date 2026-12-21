@@ -825,7 +825,6 @@ struct PitchHandTallySlipView: View {
     private func trickReview(_ selected: Selection) -> some View {
         let trick = selected.trick
         return GeometryReader { box in
-            let width = min(98, (box.size.width - 20) / CGFloat(max(1, trick.plays.count)) - 4)
             ScrollView {
                 VStack(spacing: 16) {
                     HStack {
@@ -836,24 +835,8 @@ struct PitchHandTallySlipView: View {
                     .padding(.horizontal, 8)
                     Text(name(trick.winner) + " won the trick")
                         .font(.system(size: 22, weight: .bold, design: .serif))
-                    HStack(alignment: .top, spacing: 4) {
-                        ForEach(trick.plays) { play in
-                            VStack(spacing: 6) {
-                                PitchPaper(card: play.card, prefs: prefs, equalJokers: state.rules.firstJokerHigh,
-                                           trump: ledger.trump, pointsMode: state.rules.pointsMode, width: width, onTable: true)
-                                    .overlay {
-                                        if play.seat == trick.winner {
-                                            RoundedRectangle(cornerRadius: width * 0.08).stroke(Color.mint, lineWidth: 3)
-                                        }
-                                    }
-                                Text(name(play.seat)).font(.system(size: 14, weight: .semibold))
-                                    .minimumScaleFactor(0.75).lineLimit(1)
-                                if selected.card.id == play.card.id {
-                                    Image(systemName: "arrow.up").accessibilityHidden(true)
-                                }
-                            }.frame(width: width)
-                        }
-                    }
+                    PitchScoreReviewPlays(trick: trick, selectedID: selected.card.id, prefs: prefs,
+                                          equalJokers: state.rules.firstJokerHigh, name: name, width: box.size.width - 20)
                     ForEach(ledger.awards.filter { $0.card == selected.card }, id: \.category) { award in
                         Text("\(award.label) · \(points(award.points)) to \(name(award.wonBy ?? trick.winner))")
                             .font(.headline)
@@ -863,6 +846,52 @@ struct PitchHandTallySlipView: View {
             }
             .foregroundStyle(.white)
             .background(Color(red: 0.07, green: 0.22, blue: 0.17).ignoresSafeArea())
+        }
+    }
+}
+
+struct PitchScoreReviewPlays: View {
+    let trick: PitchCompletedTrickWire
+    let selectedID: UInt32
+    let prefs: PersonalPrefs
+    let equalJokers: Bool
+    let name: (String) -> String
+    let width: CGFloat
+
+    private func cardWidth(for plays: ArraySlice<PitchTrickPlayWire>) -> CGFloat {
+        let extra = CGFloat(max(0, plays.count - 1)) * 6
+        let span = plays.reduce(CGFloat.zero) { $0 + PitchReviewStack.span($1) }
+        return max(1, min(98, floor((width - extra) / max(1, span))))
+    }
+
+    var body: some View {
+        let plays = trick.plays
+        let split = cardWidth(for: plays[...]) < 60 ? (plays.count + 1) / 2 : plays.count
+        let first = plays.prefix(split)
+        let last = plays.dropFirst(split)
+        let card = min(cardWidth(for: first), cardWidth(for: last))
+        VStack(spacing: 12) {
+            row(first, width: card)
+            if !last.isEmpty { row(last, width: card) }
+        }
+    }
+
+    private func row(_ plays: ArraySlice<PitchTrickPlayWire>, width: CGFloat) -> some View {
+        HStack(alignment: .top, spacing: 6) {
+            ForEach(plays) { play in
+                let selected = selectedID == play.card.id
+                VStack(alignment: .trailing, spacing: 6) {
+                    PitchReviewStack(play: play, won: play.seat == trick.winner, prefs: prefs,
+                                     equalJokers: equalJokers, width: width)
+                    Text(name(play.seat)).font(.system(size: 14, weight: .semibold))
+                        .minimumScaleFactor(0.72).lineLimit(1).frame(width: width)
+                    if selected {
+                        Image(systemName: "arrow.up").frame(width: width).accessibilityHidden(true)
+                    }
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
         }
     }
 }

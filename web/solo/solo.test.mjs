@@ -88,7 +88,7 @@ test('multiple Nerts hands can contain identical faces with independent prints',
 });
 
 test('the kitty belongs to its viewer and only an accepted first play burns the surplus', async () => {
-  for (const lead of ['A♥', '9♥', '6♥']) {
+  for (const lead of ['A♥', 'K♥', 'J♦']) {
     const ask = await engine(wasm);
     const rules = { ...tableSetup('pitch').rules, seed: 28 };
     let view = ask({ kind: 'pitch', seats: games.pitch.seats, rules });
@@ -116,7 +116,16 @@ test('the kitty belongs to its viewer and only an accepted first play burns the 
     const play = view.legal_actions.allowed.find(a => a.action === 'play_card');
     const id = hand.find(c => cardName(c) === lead).id;
     assert.ok(play.playable_card_ids.includes(id));
-    const expected = lead === 'A♥' ? ['6♥','9♥'] : [lead === '9♥' ? '6♥' : '9♥', 'K♥'];
+    const expected = ['6♥', '9♥'];
+    const aside = privateView.set_aside_card_ids;
+    assert.deepEqual(aside.map(i => cardName(hand.find(c => c.id === i))), expected);
+    assert.equal(play.playable_card_ids.length, 6);
+    assert.deepEqual(other.state.your_exchange.set_aside_card_ids || [], []);
+    for (const card_id of aside) {
+      assert.ok(!play.playable_card_ids.includes(card_id));
+      assert.throws(() => move({action:'play_card', card_id}));
+      assert.deepEqual(ask({viewer:'You'}).state.your_hand, hand);
+    }
     assert.deepEqual(play.burns_by_play[id].map(i => cardName(hand.find(c => c.id === i))), expected);
     assert.throws(() => move({action:'play_card',card_id:999}));
     assert.deepEqual(ask({ viewer:'You' }).state.your_exchange.burned_cards, []);
@@ -129,6 +138,8 @@ test('the kitty belongs to its viewer and only an accepted first play burns the 
     const peer = ask({ viewer:'May' }).state;
     assert.equal(peer.hand_counts.You, 5);
     assert.equal(peer.seat_exchange.You.burned_trumps, 2);
+    assert.deepEqual(peer.current_trick[0].burned_cards.map(c => cardName(c)), expected);
+    assert.deepEqual(view.state.your_exchange.set_aside_card_ids || [], []);
     assert.deepEqual(peer.your_exchange.burned_cards, []);
     assert.deepEqual(peer.your_exchange.drawn_trumps, []);
   }

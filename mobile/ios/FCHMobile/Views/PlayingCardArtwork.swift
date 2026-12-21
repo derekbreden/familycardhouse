@@ -249,13 +249,6 @@ struct PlayingCardView: View {
                              mirror: mirrorIndexRight, cascade: displayMode == .cascadeTopStrip)
             if displayMode == .cascadeTopStrip {
                 cascadeTopStripLayer
-            } else if pitchRole.isOffSuitPromoted, let trumpSuitForAccent {
-                Image(systemName: trumpSuitForAccent.sfSymbolName)
-                    .font(.system(size: width * 0.16, weight: .bold))
-                    .foregroundStyle(trumpAccentColor)
-                    .padding(2)
-                    .background(HousePalette.cardIvory, in: Circle())
-                    .offset(x: width * (mirrorIndexRight ? 0.32 : -0.32))
             }
 
             // Discard mark overlay for Pitch 2-tier exchange (large crisp crimson X on EXPOSED index side!)

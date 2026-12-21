@@ -1198,8 +1198,21 @@ public struct PitchAuctionWire: Codable, Equatable, Sendable {
 public struct PitchTrickPlayWire: Codable, Equatable, Identifiable, Sendable {
     public let seat: String
     public let card: WireCard
+    public let burnedCards: [WireCard]
 
     public var id: String { "\(seat)_\(card.id)" }
+
+    public enum CodingKeys: String, CodingKey {
+        case seat, card
+        case burnedCards = "burned_cards"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        seat = try c.decode(String.self, forKey: .seat)
+        card = try c.decode(WireCard.self, forKey: .card)
+        burnedCards = try c.decodeIfPresent([WireCard].self, forKey: .burnedCards) ?? []
+    }
 }
 
 public struct PitchCompletedTrickWire: Codable, Equatable, Sendable {
@@ -1354,6 +1367,7 @@ public struct PitchPrivateSeatExchangeWire: Codable, Equatable, Sendable {
     public let kittyCards: [WireCard]
     public let drawnCardIDs: [UInt32]
     public let drawnTrumps: [WireCard]
+    public let setAsideCardIDs: [UInt32]
     public let burnedCards: [WireCard]
     public let lastKittyFlip: PitchPrivateKittyFlipWire?
 
@@ -1361,6 +1375,7 @@ public struct PitchPrivateSeatExchangeWire: Codable, Equatable, Sendable {
         case kittyCards = "kitty_cards"
         case drawnCardIDs = "drawn_card_ids"
         case drawnTrumps = "drawn_trumps"
+        case setAsideCardIDs = "set_aside_card_ids"
         case burnedCards = "burned_cards"
         case lastKittyFlip = "last_kitty_flip"
     }
@@ -1370,6 +1385,7 @@ public struct PitchPrivateSeatExchangeWire: Codable, Equatable, Sendable {
         kittyCards = try c.decodeIfPresent([WireCard].self, forKey: .kittyCards) ?? []
         drawnCardIDs = try c.decode([UInt32].self, forKey: .drawnCardIDs)
         drawnTrumps = try c.decode([WireCard].self, forKey: .drawnTrumps)
+        setAsideCardIDs = try c.decodeIfPresent([UInt32].self, forKey: .setAsideCardIDs) ?? []
         burnedCards = try c.decode([WireCard].self, forKey: .burnedCards)
         lastKittyFlip = try c.decodeIfPresent(PitchPrivateKittyFlipWire.self, forKey: .lastKittyFlip)
     }

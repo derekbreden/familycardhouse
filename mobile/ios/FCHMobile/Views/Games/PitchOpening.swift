@@ -158,50 +158,6 @@ struct PitchRestingExchange: View {
     }
 }
 
-struct PitchDrawTrace: View {
-    let detail: PitchPrivateSeatExchangeWire
-    let width: CGFloat
-    let equalJokers: Bool
-    private var total: Int { detail.drawnTrumps.count + detail.burnedCards.count }
-    private var twoLines: Bool { total > 0 && CGFloat(total) * 36 + 136 > width }
-
-    var body: some View {
-        if total > 0 {
-            let layout = twoLines ? AnyLayout(VStackLayout(spacing: 2)) : AnyLayout(HStackLayout(spacing: 16))
-            layout {
-                line("Drew", detail.drawnTrumps)
-                line("Burned", detail.burnedCards)
-            }
-            .frame(width: width, height: 44)
-            .allowsHitTesting(false)
-            .accessibilityElement(children: .combine)
-        }
-    }
-
-    @ViewBuilder private func line(_ title: String, _ cards: [WireCard]) -> some View {
-        if !cards.isEmpty {
-            let tally = twoLines ? cards.count : total
-            let available = width - (twoLines ? 66 : 156)
-            let span = min(twoLines ? 36 : 48, available / CGFloat(tally) - 3)
-            HStack(spacing: 3) {
-                Text(title)
-                    .font(.system(size: twoLines ? 13 : 15, weight: .semibold))
-                    .lineLimit(1).fixedSize(horizontal: true, vertical: false)
-                    .foregroundStyle(.white).padding(.trailing, 2)
-                ForEach(cards) { card in
-                    let text = card.joker != nil && equalJokers ? "Joker" : card.shortLabel
-                    Text(text)
-                        .font(.system(size: twoLines ? 14 : 18, weight: .bold))
-                        .foregroundStyle(card.suit?.isRed == true ? Color(red: 0.67, green: 0.07, blue: 0.14) : ScorePadPalette.inkHeader)
-                        .lineLimit(1).minimumScaleFactor(0.6)
-                        .frame(width: span, height: twoLines ? 20 : 29)
-                        .background(ScorePadPalette.paperTop, in: RoundedRectangle(cornerRadius: 4))
-                }
-            }
-        }
-    }
-}
-
 /// The motion belongs to one consecutive pair of snapshots from the same seat.
 struct PitchOpeningCards: View {
     let opening: PitchOpening
@@ -322,19 +278,15 @@ struct PitchOpeningCards: View {
             }
         }
         ForEach(Array(next.enumerated()), id: \.element.id) { index, card in
-            let destination = layout.center(index, count: next.count)
+            let drawn = current.draws.contains(card.id)
+            let destination = layout.center(index, count: next.count, drawn: drawn)
             if let prior = source.firstIndex(of: card) {
-                let from = origin.center(prior, count: source.count)
+                let from = origin.center(prior, count: source.count, drawn: drawn)
                 let point = from.moved(to: destination, by: slide)
                 let oldIndex = before.hand.firstIndex(of: card) ?? 0
-                let previous = before.layout.center(oldIndex, count: before.hand.count)
+                let previous = before.hand.indices.contains(oldIndex) ? before.center(oldIndex) : point
                 let width = before.layout.card + sweep * (layout.card - before.layout.card)
                 paper(card, layout.card, false)
-                    .overlay(alignment: layout.left ? .topTrailing : .topLeading) {
-                        if current.draws.contains(card.id) {
-                            PitchHandMark(drawn: true, burn: false, span: layout.exposed(index, count: next.count))
-                        }
-                    }
                     .scaleEffect(width / layout.card)
                     .position(previous.moved(to: point, by: sweep))
                     .zIndex(Double(index))
@@ -343,7 +295,7 @@ struct PitchOpeningCards: View {
         if step > 0, exposed < opening.looks {
             if let face {
                 let index = next.firstIndex(of: face)
-                let destination = index.map { layout.center($0, count: next.count) } ?? piles.discard
+                let destination = index.map { layout.center($0, count: next.count, drawn: true) } ?? piles.discard
                 let lift: CGFloat = destination.x < piles.stock.x - piles.size ? -18 : 9
                 let point = index == nil
                     ? piles.stock.moved(to: destination, by: min(1, step / 0.56), lift: lift)
@@ -366,32 +318,73 @@ struct PitchOpeningCards: View {
     }
 
     @ViewBuilder private func burn(now: Date) -> some View {
-        let layout = before.layout
-        let size = min(43, layout.card * 0.34)
-        let pile = CGPoint(x: space.minX + size * 0.70, y: layout.top - size * 0.70 - 7)
         let close = opening.progress(now, 1.75, 2.13)
         ForEach(Array(before.hand.enumerated()), id: \.element.id) { index, card in
-            let point = layout.center(index, count: before.hand.count)
-            if let order = current.burned.firstIndex(of: card.id) {
-                let amount = opening.burn(now, index: order)
-                let shrink = min(1, amount / 0.20)
-                let travel = max(0, (amount - 0.20) / 0.80)
-                paper(card, layout.card, false)
-                    .overlay(alignment: layout.left ? .topTrailing : .topLeading) {
-                        if amount == 0 {
-                            PitchHandMark(drawn: current.draws.contains(card.id), burn: true,
-                                          span: layout.exposed(index, count: before.hand.count))
-                        }
-                    }
-                    .scaleEffect(1 + (size / layout.card - 1) * shrink)
-                    .position(point.moved(to: pile, by: travel, lift: 6))
-                    .zIndex(amount == 0 ? Double(index) : Double(32 + order))
-            } else if let i = current.hand.firstIndex(of: card) {
+            if let i = current.hand.firstIndex(of: card) {
                 let end = current.layout.center(i, count: current.hand.count)
                 paper(card, current.layout.card, false)
-                    .position(point.moved(to: end, by: close))
+                    .position(before.center(index).moved(to: end, by: close))
                     .zIndex(Double(index))
             }
         }
+    }
+}
+
+/// A burn travels only after the table accepts a play. The incoming public
+/// faces belong to this play, including after the private hand has changed.
+struct PitchPlayStack: View {
+    let play: PitchTrickPlayWire
+    let paper: (WireCard, CGFloat, Bool) -> PitchPaper
+    let opening: PitchOpening?
+    let source: CGPoint
+    let width: CGFloat
+    let tuck: CGFloat
+    let center: CGPoint
+    let angle: Angle
+    let won: Bool
+    let gathered: Bool
+    let scale: CGFloat
+
+    var body: some View {
+        if let opening, opening.kind == .burn && opening.burner == play.seat {
+            TimelineView(.animation(minimumInterval: 1.0 / 30)) { tick in
+                stack(opening, now: tick.date)
+            }
+        } else {
+            stack(nil, now: .now)
+        }
+    }
+
+    private func stack(_ move: PitchOpening?, now: Date) -> some View {
+        ZStack {
+            ForEach(Array(play.burnedCards.enumerated()), id: \.element.id) { i, card in
+                let distance = move?.burn(now, index: i) ?? 1
+                face(card, index: i, origin: move?.before, distance: distance)
+            }
+            face(play.card, index: nil, origin: move?.before, distance: move?.progress(now, 0, 0.49) ?? 1)
+        }
+    }
+
+    private func face(_ card: WireCard, index: Int?, origin: PitchOpening.Position?, distance: CGFloat) -> some View {
+        let local = origin?.table.seat == play.seat
+        let location = local ? origin?.hand.firstIndex(of: card) : nil
+        let from = location.flatMap { origin?.center($0) } ?? source
+        let start = local ? origin?.layout.card ?? width : min(32, width)
+        let under = index != nil
+        let end = under ? width * 0.73 : width
+        let order = CGFloat(play.burnedCards.count - (index ?? 0))
+        let dx = under && !gathered ? order * tuck + (width - end) / 2 : 0
+        let target = CGPoint(x: center.x - dx, y: center.y)
+        let point = from.moved(to: target, by: distance, lift: under ? 20 : 8)
+        let size = start + (end - start) * distance
+        let stroke: Color = won && !under ? .mint : .clear
+        let rotation = angle + Angle.degrees(under && !gathered ? -2 : 0)
+        return paper(card, width, !local || distance > 0.5)
+            .burnShade(under)
+            .overlay(RoundedRectangle(cornerRadius: width * 0.08).stroke(stroke, lineWidth: 3))
+            .scaleEffect(scale * size / width)
+            .rotationEffect(rotation * distance)
+            .position(point)
+            .opacity(under && gathered ? 0 : 1)
     }
 }

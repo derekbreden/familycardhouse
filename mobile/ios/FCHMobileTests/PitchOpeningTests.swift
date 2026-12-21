@@ -21,7 +21,7 @@ final class PitchOpeningTests: XCTestCase {
         try game.applyAction(seatID: player, action: action, expectedVersion: visible.version)
     }
 
-    func testDealAndPrivateBurnFollowConsecutiveOwnerViews() throws {
+    func testPrivateDrawAndPublicBurnFollowConsecutiveSeatViews() throws {
         let game = try RustGameSession(kind: .pitch, seatIDs: Array(seats.prefix(5)),
                                        rules: HouseRules(.pitch, seats: 5).payload, seed: 48)
         let initial = try game.view(for: "You")
@@ -52,6 +52,9 @@ final class PitchOpeningTests: XCTestCase {
         XCTAssertTrue(now.burned.isEmpty)
         XCTAssertEqual(now.hand.count, 8)
         XCTAssertEqual(motion.duration, 8650)
+        XCTAssertEqual(motion.localCount(in: now, at: motion.start), 9)
+        XCTAssertEqual(motion.localCount(in: now, at: motion.start.addingTimeInterval(1.1)), 5)
+        XCTAssertEqual(motion.localCount(in: now, at: motion.start.addingTimeInterval(8.7)), 8)
         XCTAssertEqual(motion.looksFinished(motion.start.addingTimeInterval(8.4)), 8)
         XCTAssertEqual(PitchPace.computerDelay(state, phase: "play"), 10450)
         XCTAssertTrue(peer.draws.isEmpty)
@@ -71,9 +74,11 @@ final class PitchOpeningTests: XCTestCase {
         let ace = try id("A♥")
         let nine = try id("9♥")
         let seven = try id("7♥")
-        let king = try id("K♥")
+        XCTAssertEqual(now.setAside, [seven, nine])
+        XCTAssertTrue(peer.setAside.isEmpty)
         XCTAssertEqual(state.legal.burnsByPlay[ace], [seven, nine])
-        XCTAssertEqual(state.legal.burnsByPlay[nine], [seven, king])
+        XCTAssertFalse(state.legal.playableCardIDs.contains(nine))
+        XCTAssertNil(state.legal.burnsByPlay[nine])
         try act(["action": "play_card", "card_id": .from(ace)], at: game)
         let ledView = try game.view(for: "You")
         let led = try position(ledView)
@@ -81,6 +86,9 @@ final class PitchOpeningTests: XCTestCase {
         let publicLed = try position(publicView)
         XCTAssertTrue(publicLed.burned.isEmpty)
         XCTAssertTrue(publicLed.kittyCards.isEmpty)
+        let publicPlay = try XCTUnwrap(publicView.pitchState()?.currentTrick.first)
+        XCTAssertEqual(publicPlay.card.id, ace)
+        XCTAssertEqual(publicPlay.burnedCards.map(\.id), [seven, nine])
         XCTAssertEqual(publicLed.publicBurns["You"], 2)
         XCTAssertEqual(publicLed.counts["You"], 5)
         XCTAssertEqual(PitchOpening(from: peer, to: publicLed)?.kind, .burn)
@@ -91,11 +99,60 @@ final class PitchOpeningTests: XCTestCase {
         XCTAssertEqual(Set(led.draws).intersection(led.burned), [nine])
         let arrival = try XCTUnwrap(PitchOpening(from: now, to: led))
         XCTAssertEqual(arrival.kind, .burn)
+        XCTAssertEqual(arrival.burner, "You")
+        XCTAssertTrue(led.setAside.isEmpty)
         let halfway = arrival.start.addingTimeInterval(0.68)
         XCTAssertGreaterThan(arrival.burn(halfway, index: 0), 0)
         XCTAssertEqual(arrival.burn(halfway, index: 1), 0)
         let after = try XCTUnwrap(ledView.pitchState())
         XCTAssertEqual(PitchPace.computerDelay(after, phase: "play", after: state), 2600)
+    }
+
+    func testDrawLiftAndSetAsideStayOnTheirOwnCardsAcrossRows() throws {
+        let game = try RustGameSession(kind: .pitch, seatIDs: Array(seats.prefix(5)),
+                                       rules: HouseRules(.pitch, seats: 5).payload, seed: 1_061_448_718)
+        for _ in 0..<4 { try act(["action": "pass"], at: game) }
+        try act(["action": "bid", "amount": 10], at: game)
+        try act(["action": "choose_trump", "suit": "diamonds", "call_partner_rank": "jack"], at: game)
+        let view = try game.view(for: "You")
+        let before = try position(view)
+        let legal = try XCTUnwrap(view.pitchState()?.legal)
+        XCTAssertEqual(before.hand.map(\.shortLabel), ["A♦", "K♦", "Q♦", "J♥", "7♦", "6♦", "5♦", "4♦"])
+        XCTAssertEqual(before.hand.filter { legal.playableCardIDs.contains($0.id) }.map(\.shortLabel),
+                       ["A♦", "K♦", "Q♦", "J♥", "7♦", "6♦"])
+        for (index, card) in before.hand.enumerated() {
+            let center = before.center(index)
+            let resting = before.layout.center(index, count: 8)
+            XCTAssertEqual(center.x, resting.x)
+            XCTAssertEqual(resting.y - center.y, [3, 4, 6, 7].contains(index) ? 12 : 0, accuracy: 0.001)
+            XCTAssertEqual(before.setAside.contains(card.id), index >= 6)
+        }
+        try act(["action": "play_card", "card_id": .from(before.hand[0].id)], at: game)
+        for seat in seats.prefix(5) {
+            let view = try game.view(for: seat)
+            let state = try XCTUnwrap(view.pitchState())
+            XCTAssertEqual(state.handCounts["You"], 5)
+            let led = try XCTUnwrap(state.currentTrick.first)
+            XCTAssertEqual(led.card.shortLabel, "A♦")
+            XCTAssertEqual(led.burnedCards.map(\.shortLabel), ["4♦", "5♦"])
+        }
+    }
+
+    func testBurnedCornersAndActiveCardsFitTheSameTrick() {
+        for lane: CGFloat in [304, 373, 538, 830] {
+            for extra in [[2, 0, 0, 0, 0], [0, 0, 3, 0], [2, 0, 0, 0, 2, 0]] {
+                let row = PitchTrickPlaces(lane: lane, maxCard: 140, places: extra.count, burns: extra)
+                var prior: CGFloat?
+                for index in extra.indices {
+                    let x = row.offset(index)
+                    let edge = x - row.card / 2 - CGFloat(extra[index]) * row.tuck
+                    XCTAssertGreaterThanOrEqual(edge, -lane / 2 - 0.001)
+                    if let prior { XCTAssertGreaterThanOrEqual(edge - prior, row.card * 0.35) }
+                    prior = x - row.card / 2
+                    XCTAssertLessThanOrEqual(x + row.card / 2, lane / 2 + 0.001)
+                }
+            }
+        }
     }
 
     func testOpeningSkipsFourPointAndHandlesBothKittySizes() throws {

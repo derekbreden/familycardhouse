@@ -2822,13 +2822,43 @@ body.in-game:has(.pitch-surface) #table-feedback:empty { display: none; }
 .pc-seats .pc-actor { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .pc-seats .pc-verb { flex: none; }
 .pc-seats .pc-actor + .pc-verb { margin-left: .25em; }
-.pc-seats .pc-name:has(+ .pc-turn), .pc-holding .pc-turn { display: none; }
-.pc-holding .pc-name:has(+ .pc-turn) { display: block; }
+.pc-seats .pc-name:has(+ .pc-turn), .pc-holding .pc-turn, .pc-landing .pc-turn { display: none; }
+:is(.pc-holding,.pc-landing) .pc-name:has(+ .pc-turn) { display: block; }
 .pc-backs { position: relative; height: calc(1.55 * var(--back)); }
 .pc-backs .back {
   position: absolute; top: 0; width: var(--back); translate: -50% 0; transform-origin: 50% 100%;
   border-radius: 9% / 6.5%; box-shadow: 0 1px 3px #071e1999;
 }
+.pc-home {
+  position: absolute; bottom: 0; display: grid; gap: 3px; align-items: center;
+  justify-items: center; font-size: clamp(13px,var(--name),18px);
+}
+.pc-home .pc-backs { width: calc(var(--back) * 4.6); }
+.pc-home.pc-small-home {
+  grid-template-columns: auto auto; gap: 0 4px;
+}
+.pc-small-home .pc-slip { grid-column: 1/-1; }
+.pc-small-home .pc-backs { width: calc(var(--back) * 4); }
+.pc-field:has(.pc-small-home) .pc-self { left: 45%; }
+.pc-home .pc-name { line-height: 1.24; }
+.pc-home.pc-inline-home { grid-template-columns: auto auto; gap: 2px 7px; }
+.pc-inline-home .pc-slip { grid-row: 1/3; grid-column: 1; }
+.pc-inline-home .pc-name, .pc-inline-home .pc-backs { grid-column: 2; }
+.pc-home .pc-slip { margin-bottom: 2px; }
+.pc-home .pc-backs:empty { display: none; }
+.pc-field > .pc-slip {
+  position:absolute; bottom:0; left:calc(var(--result-left) + 1px);
+}
+.pc-field > .pc-slip span:first-child {
+  max-width: 7em; display:flex; flex-direction:column; align-items:center;
+  overflow-wrap:anywhere; text-align:center;
+}
+.pc-field > .pc-slip span:first-child b { width: max-content; }
+.pc-field:has(> .pc-slip) .pc-self { left:var(--turn-center); }
+.pc-home.pc-inline-home:not(:has(.pc-slip)) { column-gap: 0; }
+.pc-rails .pc-home .pc-name { font-size: 12px; }
+.pc-home .pc-slip b { white-space: nowrap; text-overflow:ellipsis; overflow:hidden; }
+.pc-home .pc-slip span:first-child b { overflow:visible; }
 .pc-self {
   position: absolute; bottom: 1.4%; left: 50%; translate: -50% 0;
   display: flex; align-items: center; gap: 12px; width: max-content;
@@ -2874,15 +2904,41 @@ body.in-game:has(.pitch-surface) #table-feedback:empty { display: none; }
 .pitch-surface[data-phase="score"]:not(.pc-holding) .pc-backs { visibility: hidden; }
 .pc-center .pt-stage,.pc-trick { position: absolute; inset: 0; padding: 0; container-type: size; }
 .pc-trick {
-  --stride: min(calc(1.12 * var(--trick-w)), calc((var(--trick-lane) - var(--trick-w)) / var(--steps)));
+  --play-width: var(--trick-w);
+  --spread: min(calc(var(--play-width) * .35), calc(var(--trick-lane) * .22 / max(1,var(--extras))));
+  --stride: min(calc(1.12 * var(--play-width)), calc((var(--trick-lane) - var(--play-width) - var(--extras) * var(--spread)) / var(--steps)));
   pointer-events: none;
 }
 .pc-trick .pt-spot {
-  --w: var(--trick-w); --visible: min(var(--w),var(--stride));
+  --w: var(--play-width); --visible: min(var(--w),var(--stride));
   position: absolute; translate: -50% -50%; display: block; aspect-ratio: 5/7; width: var(--w);
-  top: var(--trick-y); left: calc(50% + var(--delta) * var(--stride));
+  top: var(--trick-y); left: calc(50% + var(--delta) * var(--stride) + var(--shift) * var(--spread));
   rotate: calc(1.4deg * var(--delta)); border-radius: 8% / 6%; box-shadow: 0 4px 8px #021a1866;
 }
+.pc-trick:has(.pc-under) {
+  --play-width: min(var(--trick-w), calc(var(--trick-lane) / (1 + var(--steps) * .54 + min(.85, var(--extras) * .34))));
+}
+.pt-spot .pc-under {
+  position: absolute; width: 100%; height: auto; aspect-ratio: 5/7; z-index: -1;
+  left: calc(-1 * var(--depth) * var(--spread)); top: 0;
+  border-radius: 8% / 6%; box-shadow: 0 2px 6px #03191580;
+}
+.pt-spot:has(.pc-under) { isolation: isolate; }
+.pc-trick:not(.pc-collected) .pc-under { top: min(8%, calc(var(--depth) * 3%)); }
+.pc-trick .pc-under .paper { filter: brightness(.82) saturate(.68); }
+.pc-trick .pt-spot:has(.pc-under) { box-shadow:none; }
+.pc-trick:not(.pc-collected):has(.pc-under) .pc-player { top: calc(108% + 4px); }
+.pc-trick:not(.pc-collected) .pt-spot:has(.pc-under) .pc-player {
+  left:calc(-1 * var(--tucked) * var(--spread));
+  width:calc(var(--visible) + var(--tucked) * var(--spread));
+}
+.pt-spot:has(.pc-under) > :first-child { box-shadow: -2px 0 5px #24160e48; }
+.pc-trick.pc-collected { --spread: 0px; }
+.pt-line:has(.pc-under) {
+  --spread: min(6.2cqw, 39px, calc(22cqw / var(--extras)));
+  --w: min(92px,calc((98cqw - var(--extras) * var(--spread) - 1.6cqw * var(--seats)) / var(--seats)));
+}
+.pt-line .pt-spot:has(.pc-under) { position:relative; margin-left:calc(var(--tucked) * var(--spread)); }
 .pc-trick .pt-spot.pc-end { --visible: var(--w); }
 .pc-trick .pc-player {
   position: absolute; left: 0; top: calc(100% + 4px); width: var(--visible);
@@ -2931,7 +2987,10 @@ body.in-game:has(.pitch-surface) #table-feedback:empty { display: none; }
 .pc-collected .pc-player strong { font-weight: 750; color: #c4f6d4; }
 .pc-holding .pc-collected .pc-player { display: none; }
 .pc-stacked .pc-center .pt-result { font-size: 16px; }
-.pc-center .pt-result { position: absolute; inset: auto 0 1%; font: 700 clamp(16px,2.2cqw,25px) Georgia,serif; color: #fff9ed; }
+.pc-center .pt-result {
+  position: absolute; inset: auto var(--result-right, 0px) 1% var(--result-left, 0px);
+  text-wrap: balance; overflow-wrap: anywhere;
+  font: 700 clamp(16px,2.2cqw,25px) Georgia,serif; color: #fff9ed; }
 .pc-hand { position: absolute; width: 100%; bottom: var(--foot); }
 .pc-held {
   position: absolute; width: var(--width); height: calc(var(--width) * 1.4); border: 0; background: none;
@@ -2940,6 +2999,10 @@ body.in-game:has(.pitch-surface) #table-feedback:empty { display: none; }
 }
 .pc-held:disabled { opacity: 1; cursor: default; }
 .pc-held.unavailable { filter: brightness(.69); }
+.pc-held.pc-burning {
+  filter: saturate(.45) brightness(.70);
+}
+.pc-held.pc-arrived > .pc-paper { box-shadow: 0 -2px 7px #08211552; }
 .pc-held * { pointer-events: none; }
 .pc-paper, .pc-paper .paper { display: block; position: relative; width: 100%; height: 100%; border-radius: 8% / 6%; }
 .pc-held > .pc-paper { position: absolute; top: 0; left: 0; height: calc(var(--width) * 1.4); }
@@ -2947,14 +3010,14 @@ body.in-game:has(.pitch-surface) #table-feedback:empty { display: none; }
 .pc-paper :is(.hearts,.diamonds) { color: var(--red); }
 .pc-paper .joker { color: #50236f; }
 .pc-paper .joker-lo { color: #353535; }
-.pc-off { position: absolute; top: 44%; left: 3%; width: 25%; border: 1px solid #a58d69; background: #f0e4c6; border-radius: 40%; }
-.pc-off svg { width: 100%; display: block; }
 .pc-play {
-  display: none; position: absolute; bottom: calc(100% - 14px); left: -3px; right: -3px;
-  justify-content: center; align-items: center; color: white; padding-bottom: 14px; border-radius: 12px 12px 0 0;
-  background: linear-gradient(#156ccf,var(--blue) 70%); height: calc(var(--label) + 14px);
-  font: 700 min(21px,calc(var(--width) * .17))/1 system-ui,sans-serif; white-space: pre;
+  display: none; position: absolute; bottom: calc(100% - 12px); left: -3px;
+  width: calc(var(--exposed) + 5px); height: calc(var(--label) + 12px);
+  justify-content: center; align-items: center; color: white; padding-bottom: 12px; border-radius: 10px 10px 0 0;
+  background: linear-gradient(#156ccf,var(--blue) 70%);
+  font: 700 clamp(11px,calc(var(--exposed) * .191),21px)/1 system-ui,sans-serif; white-space: pre;
 }
+[data-handedness=left] .pc-play { left: auto; right: -3px; }
 .pc-play .pip { width: .88em; height: .88em; }
 .pc-held.chosen,.pc-held.ready { box-shadow: 0 0 0 3px var(--blue),0 4px 12px #03191577; }
 .pc-held.pc-upper { z-index: 0; }
@@ -2971,9 +3034,6 @@ body.in-game:has(.pitch-surface) #table-feedback:empty { display: none; }
   left: auto; right: -3px;
 }
 .pc-held.chosen:not(.pulling) .pc-play { display: flex; pointer-events: auto; }
-.pc-held.splayed .pc-play {
-  bottom: calc(100% + 7px); height: var(--label); border-radius: 10px; padding-bottom: 0;
-}
 .pc-held:focus-visible { outline: 3px solid white; outline-offset: 5px; }
 .pc-announce { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 @media (hover:hover) {
@@ -2982,9 +3042,9 @@ body.in-game:has(.pitch-surface) #table-feedback:empty { display: none; }
 }
 .pitch-surface { overflow: clip; }
 .pc-holding .pc-self { visibility: hidden; }
+.pc-landing .pc-field { z-index: 2; pointer-events: none; }
+.pc-landing .pc-center { z-index: 2; }
 .pc-holding .pc-center .pt-result { z-index: 2; }
-.pc-off svg { color: #172027; }
-.pc-off svg:is(.hearts,.diamonds) { color: var(--red); }
 .pc-cropped { --foot: 0px; }
 .pc-cropped:not(.pc-stacked) .pc-self .pc-slip { font-size: 12px; }
 .pc-stacked .pc-slip,.pc-short .pc-slip { font-size: 10.5px; padding: 3px; }
@@ -3110,6 +3170,3 @@ body.in-game:has(.pc-rails) .topbar:has(#hand-controls) { left: 22%; }
 [data-handedness=left] .pc-held .pc-art { translate: -28px 0; }
 [data-handedness=left] .pc-held .paper > g:last-child > g:first-child { translate: 122px 0; }
 [data-handedness=left] .pc-held .paper > g:last-child > g:last-child { translate: -150px 0; }
-[data-handedness=left] .pc-held .pc-off { left: auto; right: 3%; }
-.pc-held.pc-upper .pc-off { width: 20%; left: 32%; top: 35%; }
-[data-handedness=left] .pc-held.pc-upper .pc-off { left: auto; right: 32%; }

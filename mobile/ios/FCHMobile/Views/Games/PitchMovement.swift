@@ -44,6 +44,7 @@ struct PitchHandPlaces: Equatable {
     let left: Bool
 
     var top: CGFloat { lowCenter.y - card * 0.7 - stepY }
+    static func drawLift(_ width: CGFloat) -> CGFloat { min(14, round(width * 0.10)) }
 
     func showing(_ count: Int) -> Self {
         guard first > 0 else { return self }
@@ -60,12 +61,39 @@ struct PitchHandPlaces: Equatable {
         return min(card * 1.16, (width - 20 - card) / CGFloat(max(1, row - 1)))
     }
 
-    func center(_ index: Int, count: Int) -> CGPoint {
+    func center(_ index: Int, count: Int, drawn: Bool = false) -> CGPoint {
         let upper = index < first
         let row = upper ? first : count - first
         let delta = CGFloat(upper ? index : index - first) - CGFloat(row - 1) / 2
         return CGPoint(x: lowCenter.x + (left ? -delta : delta) * spacing(index, count: count),
-                       y: lowCenter.y - (upper ? stepY : 0))
+                       y: lowCenter.y - (upper ? stepY : 0) - (drawn ? Self.drawLift(card) : 0))
+    }
+}
+
+/// A played card and its tucked corners take one place in the trick.
+struct PitchTrickPlaces {
+    static let tuckFraction: CGFloat = 0.24
+    let card: CGFloat
+    let step: CGFloat
+    let tuck: CGFloat
+    private let origin: CGFloat
+    private let tucked: [Int]
+
+    init(lane: CGFloat, maxCard: CGFloat, places: Int, burns: [Int]) {
+        let extras = burns.reduce(0, +)
+        let gaps = CGFloat(max(0, places - 1))
+        let capacity = 1 + 0.36 * gaps + Self.tuckFraction * CGFloat(extras)
+        card = floor(min(maxCard, lane / capacity))
+        tuck = card * Self.tuckFraction
+        let margin = CGFloat(extras) * tuck
+        step = min(card * 1.12, (lane - card - margin) / max(1, gaps))
+        origin = -(step * gaps + margin) / 2
+        var count = 0
+        tucked = burns.map { count += $0; return count }
+    }
+
+    func offset(_ index: Int) -> CGFloat {
+        origin + CGFloat(index) * step + CGFloat(tucked[index]) * tuck
     }
 }
 
@@ -87,6 +115,7 @@ struct PitchOpening {
         let layout: PitchHandPlaces
         let discard: CGPoint?
         let draws: [UInt32]
+        let setAside: Set<UInt32>
         let drawOrder: [UInt32]
         let kittyCards: [WireCard]
         let publicBurns: [String: Int]
@@ -98,6 +127,10 @@ struct PitchOpening {
         let firstBid: Bool
         let firstTrick: Bool
         let exchanging: Bool
+
+        func center(_ index: Int) -> CGPoint {
+            layout.center(index, count: hand.count, drawn: draws.contains(hand[index].id))
+        }
 
         var lastMiss: WireCard? {
             kittyCards.last { !draws.contains($0.id) }
@@ -117,6 +150,7 @@ struct PitchOpening {
             kittyCards = state.yourExchange?.kittyCards ?? []
             publicBurns = state.seatExchange.mapValues(\.burnedTrumps)
             draws = state.yourExchange?.drawnTrumps.map(\.id) ?? []
+            setAside = Set(state.yourExchange?.setAsideCardIDs ?? [])
             burned = state.yourExchange?.burnedCards.map(\.id) ?? []
             kitty = state.stockCount
             holder = state.kitty.holder
@@ -138,6 +172,7 @@ struct PitchOpening {
     let version: UInt64
     let looks: Int
     let burns: Int
+    let burner: String?
 
     init?(from old: Position, to new: Position, start: Date = .now) {
         guard new.table.viewer == new.table.seat else { return nil }
@@ -145,6 +180,7 @@ struct PitchOpening {
         version = new.version
         looks = max(0, old.kitty - new.kitty)
         burns = new.publicBurns.reduce(0) { $0 + max(0, $1.value - (old.publicBurns[$1.key] ?? 0)) }
+        burner = new.publicBurns.first { $0.value > (old.publicBurns[$0.key] ?? 0) }?.key
         if new.firstBid && (old == new || old.table != new.table || old.phase != "auction" || old.version > new.version) {
             before = new
             kind = .deal
@@ -221,6 +257,18 @@ struct PitchOpening {
         return CGFloat(min(1, max(0, (now.timeIntervalSince(start) - begin) / span)))
     }
 
+    func localCount(in position: Position, at now: Date) -> Int {
+        guard matches(position) else { return position.hand.count }
+        if kind == .burn {
+            return position.hand.count + position.burned.indices.filter { burn(now, index: $0) == 0 }.count
+        }
+        if kind == .exchange, progress(now, 0.03, 0.96) < 0.8 { return before.hand.count }
+        let arrived = looksFinished(now)
+        let turns = position.kittyCards.dropFirst(before.kittyCards.count)
+        let pending = turns.dropFirst(arrived).filter { position.draws.contains($0.id) }.count
+        return max(0, position.hand.count - pending)
+    }
+
     func burn(_ now: Date, index: Int) -> CGFloat {
         guard kind == .burn else { return 0 }
         let span = 1.64 / Double(max(1, burns))
@@ -241,7 +289,7 @@ struct PitchBacks: View {
 
     var body: some View {
         Group {
-            if let opening, opening.kind == .deal || opening.kind == .exchange || opening.before.counts[seat] != count {
+            if let opening, opening.kind != .burn, opening.kind == .deal || opening.kind == .exchange || opening.before.counts[seat] != count {
                 TimelineView(.animation(minimumInterval: 1.0 / 30)) { tick in
                     moving(opening, now: tick.date)
                 }
@@ -301,12 +349,10 @@ struct PitchBacks: View {
         } else if let summary {
             let initial = opening.kind == .exchange
             let kept = initial ? summary.keptInitial : before
-            let burns = max(0, summary.burnedTrumps - (opening.before.publicBurns[seat] ?? 0))
-            let total = count + burns
             let sweep = opening.progress(now, 0.06, 0.94)
             ZStack {
-                ForEach(0..<total, id: \.self) { index in
-                    movingBack(index, total: total, before: before, kept: kept, motion: opening, now: now)
+                ForEach(0..<count, id: \.self) { index in
+                    movingBack(index, before: before, kept: kept, motion: opening, now: now)
                 }
                 ForEach(0..<max(0, before - kept), id: \.self) { item in
                     let index = kept + item
@@ -320,24 +366,20 @@ struct PitchBacks: View {
         }
     }
 
-    private func movingBack(_ index: Int, total: Int, before: Int, kept: Int,
+    private func movingBack(_ index: Int, before: Int, kept: Int,
                             motion: PitchOpening, now: Date) -> some View {
-        let arrivals = max(0, total - kept)
+        let arrivals = max(0, count - kept)
         // Between public snapshots, distribute backs evenly. Never index a
         // different seat's private sequence to reveal where a trump turned up.
         let offset = (index - kept + 1) * motion.looks / max(1, arrivals) - 1
         let arrived = index < kept ? 1 : motion.look(now, index: max(0, offset))
-        let depart = index >= count
-        let burn = depart ? motion.burn(now, index: index - count) : motion.progress(now, 1.76, 2.12)
         let gap = arrivals > 0 ? kept : nil
-        let target = x(index, total, split: gap)
+        let target = x(index, count, split: gap)
         let start = index < kept ? x(index, before) : fromStock.width
         let spread = index < kept ? motion.progress(now, 0, 0.50) : arrived
         let current = start + (target - start) * spread
-        let location = depart ? current : current + (x(index, count) - current) * burn
-        let y = (1 - arrived) * fromStock.height + (depart ? burn * 1.5 * back : 0)
-        return card(index, total)
-            .offset(x: location, y: y)
-            .opacity(Double(arrived * (depart ? 1 - burn : 1)))
+        return card(index, count)
+            .offset(x: current, y: (1 - arrived) * fromStock.height)
+            .opacity(Double(arrived))
     }
 }

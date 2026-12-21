@@ -2,60 +2,85 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import {pitchActivity} from '../../../../web/games/pitch-table.js'
-import {cost, faceNamed, label, practice, plays, wasm} from './deals.mjs'
+import {label, pointsLost, practice, setAside, wasm} from './deals.mjs'
 
 const bytes = readFileSync(wasm)
-const burns = (view, name) => cost(view,faceNamed(view,name).id)?.cards.map(label)
+const leads = view => view.legal_actions.allowed.find(a => a.action === 'play_card').playable_card_ids
+const names = (view, ids) => ids.map(id => label(view.state.your_hand.find(card => card.id === id))).sort()
 
-test('every legal lead agrees with the eventual private burn, even for matching jokers', async () => {
+test('four draws join four held diamonds, with only six leads available', async () => {
   const game = await practice(bytes)
-  for (const deal of ['eight','king','points']) {
-    const ids = plays(game.start(deal)).playable_card_ids
-    assert.equal(ids.length,{eight:8,king:6,points:7}[deal])
-    for (const id of ids) {
-      const v = game.start(deal)
-      const predicted = cost(v,id)
-      assert.deepEqual(v.state.your_exchange.burned_cards,[])
-      assert.doesNotMatch(JSON.stringify(game.see('May').legal_actions),/burns_by_play/)
-      const after = game.move({action:'play_card',card_id:id}).state
-      assert.equal(after.current_trick[0].card.id,id)
-      assert.deepEqual(after.your_exchange.burned_cards,predicted.cards)
-      assert.equal(after.your_hand.length,5)
-      const peer = game.see('May').state
-      assert.equal(peer.seat_exchange.You.burned_trumps,predicted.cards.length)
-      assert.deepEqual(peer.your_exchange.burned_cards,[])
-      if (deal === 'king') assert.deepEqual(predicted.cards.map(label),['K♥'])
+  const v = game.start('eight')
+  assert.equal(v.state.auction.high_bid, 10)
+  assert.equal(v.state.trump, 'diamonds')
+  assert.deepEqual(v.state.hand_counts, {You:8, Grandpa:2, May:2, Frank:2, Jo:3})
+  assert.equal(v.state.called_partner_label, 'J♦')
+  assert.ok(game.see('Jo').state.your_hand.map(label).includes('J♦'))
+  assert.deepEqual(names(v, v.state.your_exchange.drawn_card_ids), ['J♥','7♦','5♦','4♦'].sort())
+  assert.deepEqual(names(v, leads(v)), ['A♦','K♦','Q♦','J♥','7♦','6♦'].sort())
+  assert.deepEqual(setAside(v).map(label), ['4♦','5♦'])
+})
+
+test('set-aside cards stay in hand until any legal lead makes them public under that card', async () => {
+  const game = await practice(bytes)
+  for (const [deal, expected] of Object.entries({eight:['4♦','5♦'], king:['K♥'], points:['2♥'], three:['3♦']})) {
+    const v = game.start(deal)
+    const burns = setAside(v)
+    const peers = v.state.seats.filter(id => id !== v.seat)
+    assert.deepEqual(burns.map(label), expected)
+    assert.equal(leads(v).length, 6)
+    assert.equal(v.state.hand_counts.You, 6 + burns.length)
+    assert.deepEqual(v.state.your_exchange.burned_cards, [])
+    for (const seat of peers) {
+      const peer = game.see(seat).state
+      assert.deepEqual(peer.current_trick, [])
+      assert.deepEqual(peer.your_exchange.set_aside_card_ids, [])
+      assert.deepEqual(peer.your_exchange.burned_cards, [])
+      assert.equal(peer.hand_counts.You, v.state.your_hand.length)
+    }
+    for (const card of burns) {
+      assert.ok(!leads(v).includes(card.id))
+      assert.throws(() => game.move({action:'play_card', card_id:card.id}), /set aside/)
+      assert.deepEqual(game.see('You'), v)
+    }
+    for (const id of leads(v)) {
+      game.start(deal)
+      const next = game.move({action:'play_card', card_id:id})
+      assert.equal(next.state.your_hand.length, 5)
+      assert.deepEqual(setAside(next), [])
+      assert.deepEqual(next.state.your_exchange.burned_cards, burns)
+      const card = v.state.your_hand.find(c => c.id === id)
+      for (const seat of v.state.seats) {
+        const state = game.see(seat).state
+        assert.deepEqual(state.current_trick, [{seat:'You', card, burned_cards:burns}])
+        assert.equal(state.hand_counts.You, 5)
+        assert.equal(state.seat_exchange.You.burned_trumps, burns.length)
+        if (seat !== 'You') assert.deepEqual(state.your_exchange.burned_cards, [])
+      }
     }
   }
 })
 
-test('a fresh draw, a playable lead and a forced burn are different facts',async () => {
+test('the same six leads in two different hands leave twelve and ten points respectively', async () => {
   const game = await practice(bytes)
-  const v = game.start('eight')
-  assert.deepEqual(v.state.your_exchange.kitty_cards.map(label),['4♣','J♦','6♦','K♠','9♥','3♣','4♦','7♦','A♥'])
-  assert.deepEqual(burns(v,'A♥'),['6♥','9♥'])
-  assert.deepEqual(burns(v,'6♥'),['9♥','K♥'])
-  assert.deepEqual(burns(v,'9♥'),['6♥','K♥'])
-  const forced = game.start('king')
-  const king = faceNamed(forced,'K♥')
-  assert.ok(forced.state.your_exchange.drawn_card_ids.includes(king.id))
-  assert.equal(cost(forced,king.id),null)
-})
-
-test('one-point and three-point burns remove exactly that much from the full ledger',async () => {
-  const game = await practice(bytes)
-  for (const [lead,out,total] of [['A♥','2♥',12],['2♥','3♥',10]]) {
-    const initial = game.start('points')
-    const card_id = faceNamed(initial,lead).id
-    assert.deepEqual(burns(initial,lead),[out])
-    assert.equal(cost(initial,card_id).points,13-total)
-    let v = game.move({action:'play_card',card_id})
-    for (let i = 0; v.phase === 'play' && i < 30; i++) {
-      const turn = game.see(v.active_seats[0])
-      v = game.move({action:'play_card',card_id:plays(turn).playable_card_ids[0]})
+  const ids = leads(game.start('points')).sort()
+  assert.deepEqual(leads(game.start('three')).sort(), ids)
+  for (const [deal, total] of [['points', 12], ['three', 10]]) {
+    for (const card_id of ids) {
+      const initial = game.start(deal)
+      const burns = setAside(initial)
+      assert.equal(pointsLost(initial, burns), 13 - total)
+      let v = game.move({action:'play_card', card_id})
+      for (let i = 0; v.phase === 'play' && i < 30; i++) {
+        const turn = game.see(v.active_seats[0])
+        v = game.move({action:'play_card', card_id:leads(turn)[0]})
+      }
+      assert.equal(v.phase, 'hand_summary')
+      assert.equal(v.state.last_ledger.total_awarded_points, total)
+      const firstPlay = game.see('May').state.completed_tricks[0].plays[0]
+      assert.equal(firstPlay.card.id, card_id)
+      assert.deepEqual(firstPlay.burned_cards, burns)
     }
-    assert.equal(v.phase,'hand_summary')
-    assert.equal(v.state.last_ledger.total_awarded_points,total)
   }
 })
 
@@ -94,6 +119,6 @@ test('the same last card puts May in, gives Jo a third or leaves You with a surp
       const privateDraw = game.see(seat).state.your_exchange.kitty_cards.map(label)
       assert.equal(privateDraw.includes('3♥'),seat === to)
     }
-    if (to === 'You') assert.deepEqual(burns(after,'A♥'),['8♥'])
+    if (to === 'You') assert.deepEqual(setAside(after).map(label), ['8♥'])
   }
 })

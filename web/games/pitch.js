@@ -890,7 +890,13 @@ function pitchTricks(root, view, ctx) {
   // A card already led to the next trick always takes precedence.
   const fresh = previous && last && last.number > previous.number && !current.length;
   const arriving = (fresh ? last.plays : current).at(-1);
-  const handSource = arriving?.seat === me && previous?.hand.get(arriving.card.id)?.getBoundingClientRect();
+  const origins = new Map();
+  if (arriving?.seat === me && previous) {
+    for (const card of [arriving.card, ...arriving.burned_cards || []]) {
+      const box = previous.hand.get(card.id)?.getBoundingClientRect();
+      if (box?.width) origins.set(card.id, box);
+    }
+  }
   const collecting = pitchPace.land + pitchPace.read;
   const duration = collecting + pitchPace.sweep + (scoring ? pitchPace.linger : 0);
   let holdUntil = 0;
@@ -921,11 +927,13 @@ function pitchTricks(root, view, ctx) {
     const won = winner === play.seat;
     const role = pitchCardRole(play.card, s.trump, s.rules?.points_mode);
     const paper = ctx.trickFace?.(play.card) || (!review
-      ? pitchFace(play.card, s.rules?.first_joker_high ?? true, role)
+      ? pitchFace(play.card, s.rules?.first_joker_high ?? true)
       : renderCardEl(play.card, {
       compact: true, pitchRole: role, trumpSuitForAccent: s.trump, equalJokers: s.rules?.first_joker_high ?? true,
     }));
     const flags = [i === 0 && 'led', won && 'won'].filter(Boolean);
+    const under = play.burned_cards || [];
+    if (under.length) flags.push('burned ' + under.map(describe).join(', '));
     el.setAttribute('role', 'img');
     el.setAttribute('aria-label', [who, describe(play.card), ...flags].join(', '));
     const tag = trickNode('span', 'pt-owner', who);
@@ -936,6 +944,16 @@ function pitchTricks(root, view, ctx) {
     }
     if (i === 0) el.classList.add('pt-led');
     el.append(paper);
+    if (under.length) {
+      el.style.setProperty('--tucked',under.length);
+      under.forEach((card, j) => {
+        const sheet = pitchFace(card, s.rules?.first_joker_high ?? true);
+        sheet.classList.add('pc-under');
+        sheet.dataset.card = card.id;
+        sheet.style.setProperty('--depth',under.length - j);
+        el.append(sheet);
+      });
+    }
     if (review) el.append(tag);
     if (!review) el.append(trickNode('span','pc-player',who + (i === 0 ? ' led' : '')));
     if (review) {
@@ -972,6 +990,8 @@ function pitchTricks(root, view, ctx) {
         b.setAttribute('aria-pressed', String(cardId != null && b.value === String(cardId)));
       }
       const line = trickNode('div', 'pt-line');
+      line.style.setProperty('--extras', countUnder(t.plays));
+      line.style.setProperty('--seats',t.plays.length);
       t.plays.forEach((p, i) => {
         const el = spot(p, i, t.winner, true);
         if (p.card.id === cardId) el.classList.add('pt-picked');
@@ -1045,6 +1065,10 @@ function pitchTricks(root, view, ctx) {
     book.showModal();
   }
 
+  function countUnder(plays) {
+    return plays.reduce((n, p) => n + (p.burned_cards?.length || 0), 0);
+  }
+
   function seatOffset(el, seat, source) {
     const pod = Array.from(root.querySelectorAll('.fch-seat-pod')).find(p => p.dataset.seat === seat);
     const target = source || (pod?.querySelector('.fch-seat-video-frame') || pod || root).getBoundingClientRect();
@@ -1056,8 +1080,8 @@ function pitchTricks(root, view, ctx) {
 
   function mount(center) {
     const content = Array.from(center.childNodes);
-    const hand = orderPitchHand(s.your_hand, {trumpSuit: s.trump, pointsMode: s.rules?.points_mode});
-    root.querySelectorAll('.pc-held').forEach((slot, i) => snapshot.hand.set(hand[i]?.card.id, slot));
+    for (const slot of root.querySelectorAll('.pc-held'))
+      snapshot.hand.set(Number(slot.dataset.card), slot.querySelector('.pc-paper'));
     if (last) {
       if (ctx.setTableMenuContent) {
         const menuTricksBtn = document.createElement('button');
@@ -1091,8 +1115,13 @@ function pitchTricks(root, view, ctx) {
       const number = won ? last.number : s.trick_number;
       field.setAttribute('aria-label', 'Trick ' + number);
       field.setAttribute('role', 'group');
+      const extra = countUnder(plays);
+      field.style.setProperty('--extras', extra);
+      let shift = -extra / 2;
       plays.forEach((p, i) => {
         const el = spot(p, i, null, false);
+        shift += p.burned_cards?.length || 0;
+        el.style.setProperty('--shift', shift);
         el.style.setProperty('--delta', i - (places - 1) / 2);
         el.classList.toggle('pc-end', i === places - 1);
         el.dataset.place = order.indexOf(p.seat);
@@ -1108,10 +1137,52 @@ function pitchTricks(root, view, ctx) {
       if (entering && plays.length) {
         const el = field.lastElementChild;
         ctx.onCardLand?.();
-        if (motion) requestAnimationFrame(() => requestAnimationFrame(() => el.isConnected && el.animate([
-          { transform: seatOffset(el, plays.at(-1).seat, handSource) + (handSource ? '' : ' scale(.48)') + ' rotate(-12deg)', opacity: .3 },
-          { transform: 'none', opacity: 1 },
-        ], { duration: 320, easing: 'cubic-bezier(.18,.75,.29,1)' })));
+        if (!motion) return;
+        // Measure the new trick after the table has sized its slots. Each
+        // piece of paper starts at its own old location, including both rows.
+        const table = center.closest('.pitch-surface');
+        const waiting = plays.at(-1).burned_cards?.length && !won;
+        const hand = table.querySelector('.pc-hand');
+        if (waiting) {
+          table.classList.add('pc-landing');
+          if (hand) hand.inert = true;
+        }
+        el.style.visibility = 'hidden';
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+          if (!el.isConnected) return;
+          el.style.visibility = '';
+          const under = [...el.querySelectorAll('.pc-under')];
+          const play = plays.at(-1);
+          if (!under.length) {
+            const from = origins.get(play.card.id);
+            el.animate([
+              { transform: seatOffset(el, play.seat, from) + (from ? '' : ' scale(.48)') + ' rotate(-12deg)', opacity: .3 },
+              { transform: 'none', opacity: 1 },
+            ], { duration: 320, easing: 'cubic-bezier(.18,.75,.29,1)' });
+            return;
+          }
+          const gap = Math.min(150, 490 / under.length);
+          const time = 760 + gap * under.length;
+          const peer = root.querySelector('.pc-chair[data-place="' + el.dataset.place + '"] .pc-backs')?.getBoundingClientRect();
+          function bring(node, id, delay, duration) {
+            const from = origins.get(id) || peer;
+            const to = node.getBoundingClientRect();
+            const scale = origins.has(id) ? from.width / to.width : .4;
+            const start = seatOffset(node, play.seat, from);
+            return node.animate([
+              { transform: start + ' scale(' + scale + ')', opacity: from ? 1 : 0 },
+              { opacity: 1, offset: .24 },
+              { transform: 'none', opacity: 1 },
+            ], { delay, duration, fill:'backwards', easing:'cubic-bezier(.3,.12,.2,1)' });
+          }
+          bring(el.firstElementChild, play.card.id, 0, 780);
+          const drops = under.map((card,i) => bring(card, Number(card.dataset.card), gap*(i+1), 760));
+          el.querySelector('.pc-player').animate([{opacity:0},{opacity:1}], {delay:time-150,duration:150,fill:'backwards'});
+          if (waiting) Promise.allSettled(drops.map(a=>a.finished)).then(() => {
+            table.classList.remove('pc-landing');
+            if (hand) hand.inert = false;
+          });
+        }));
       }
     }
     if (last && !current.length && (ctx.holdResult || holdUntil > now || inPlay)) {

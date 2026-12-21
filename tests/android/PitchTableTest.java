@@ -168,10 +168,14 @@ public class PitchTableTest {
         capture("06-ready");
         int trumps = Integer.parseInt(js("count('.pc-held')"));
         int extras = Math.max(0, trumps - 6);
+        assertEquals("The local seat mirrors the whole hand", trumps, Integer.parseInt(js("count('.pc-home .back')")));
+        assertEquals("No labels or second suits on the paper", "0", js("count('.pc-drawn,.pc-burn,.pc-off')"));
+        assertEquals("Burns are disabled before selection", extras, Integer.parseInt(js("count('.pc-burning:disabled')")));
+        String burns = js("[...document.querySelectorAll('.pc-burning')].map(b=>b.dataset.card)");
         tap(".pc-held:enabled");
         waitFor("$('.pc-held.chosen')");
         assertEquals("Selecting keeps the hand intact", trumps, Integer.parseInt(js("count('.pc-held')")));
-        assertEquals("Only the predicted cards are marked", extras, Integer.parseInt(js("count('.pc-burning')")));
+        assertEquals("Only the set-aside cards are dimmed", extras, Integer.parseInt(js("count('.pc-burning')")));
         capture("07-choice");
         String chosen = js("$('.pc-held.chosen').dataset.card");
         if ("true".equals(js("!!$('.pc-held:enabled:not(.chosen)')"))) {
@@ -182,12 +186,16 @@ public class PitchTableTest {
             assertEquals(extras, Integer.parseInt(js("count('.pc-burning')")));
             capture("08-changed");
         }
-        String burns = js("[...document.querySelectorAll('.pc-burning')].map(b=>b.dataset.card)");
+        assertEquals("The same cards stay set aside", burns, js("[...document.querySelectorAll('.pc-burning')].map(b=>b.dataset.card)"));
         tap(".pc-held.chosen");
         waitFor("$('.pt-spot') && count('.pc-held') === " + (trumps - extras - 1));
         assertEquals("The chosen card leads", chosen, js("$('.pt-spot').dataset.card"));
-        assertEquals("No predicted burn stays in hand", "true", js("[...document.querySelectorAll('.pc-held')]"
+        assertEquals("No burn stays in hand", "true", js("[...document.querySelectorAll('.pc-held')]"
             + ".every(b=>!" + burns + ".includes(b.dataset.card))"));
+        waitFor("!$('.pc-landing')");
+        assertEquals("Each burn is face up under the play", extras, Integer.parseInt(js("count('.pt-spot:first-child .pc-under')")));
+        assertEquals("The matching faces travel under the lead", "true", js("[...document.querySelectorAll('.pt-spot:first-child .pc-under')]"
+            + ".every(b=>" + burns + ".includes(b.dataset.card))"));
         capture("09-lead");
     }
 

@@ -13,9 +13,9 @@ local-url --open docs/studies/pitch/tricks.html
 
 Any static HTTP server rooted at the repository root also works. The build writes the Wasm module under the ignored `target/` folder here.
 
-## [What burns if I let go?](arena/index.html)
+## [What’s your lead?](arena/index.html)
 
-Compare the shared web preview with a proposed preview on the same lifted card. The [point-card deal](arena/index.html#points) and [partner exchanges](arena/index.html#kitty) use the Solo engine in `site/solo/` directly. Serve from the repository root with `local-url docs/studies/pitch/arena/index.html`. The source links in the study open external articles and footage.
+Choose a lead from six playable cards. Watch the 4♦ and 5♦ travel under that card while five cards stay in hand. The [point-card deal](arena/index.html#points) and [partner exchanges](arena/index.html#kitty) use the Solo engine in `site/solo/` directly. Serve from the repository root with `local-url docs/studies/pitch/arena/index.html`. The source links in the study open external articles and footage.
 
 Run `node --test docs/studies/pitch/arena/deals.test.mjs` to check every legal lead, both point totals through scoring, the return pass between full hands and all three destinations for the final card.
 

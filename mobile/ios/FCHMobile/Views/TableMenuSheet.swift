@@ -431,16 +431,23 @@ struct PitchTrickReview: View, Identifiable {
     nonisolated var id: Int { trick.number }
 
     var body: some View {
+        let widest = trick.plays.map { PitchReviewStack.span($0) }.max() ?? 1
+        let cardWidth = min(62, 158 / widest)
         RoomSheet(title: "Trick \(trick.number)") {
             ForEach(trick.plays) { play in
+                let won = play.seat == trick.winner
                 HStack(spacing: 16) {
-                    PlayingCardView(card: play.card.toPitchCard(), prefs: prefs, size: .crest)
-                    Text(name(play.seat))
-                    if play.seat == trick.winner { Text("took the trick").foregroundStyle(Room.muted) }
+                    PitchReviewStack(play: play, won: won, prefs: prefs, equalJokers: equalJokers, width: cardWidth)
+                        .frame(width: widest * cardWidth, alignment: .trailing)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(name(play.seat)).fontWeight(.semibold)
+                        if won { Text("took the trick").foregroundStyle(Room.muted) }
+                    }
+                    .fixedSize(horizontal: false, vertical: true)
                 }
+                .accessibilityElement(children: .combine)
                 .padding(.vertical, 8)
             }
         }
-        .environment(\.equalPitchJokers, equalJokers)
     }
 }

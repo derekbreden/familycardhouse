@@ -452,9 +452,6 @@ export function renderCardEl(
       <span class="rk${p.isJoker ? ' joker-rk' : p.label === '10' ? ' is-ten' : ''}">${rank}</span>
       <span class="sp${p.isJoker ? ' joker-sp' : ''}">${suit}</span></span>`);
   }
-  if (pitchRole?.kind === 'off_jack' || pitchRole?.kind === 'off_three') {
-    node.insertAdjacentHTML('beforeend', `<span class="pc-off">${pip(pitchRole.effectiveTrump)}</span>`);
-  }
   if (isMarkedDiscard) node.insertAdjacentHTML('beforeend', '<span class="discard-x" aria-hidden="true">×</span>');
 
   if (onClick) node.onclick = onClick;

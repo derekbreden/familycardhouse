@@ -13,17 +13,12 @@ function element(tag, cls, text) {
   return node;
 }
 
-export function pitchFace(card, equal, role) {
+export function pitchFace(card, equal) {
   const p = cardParts(card);
   const paper = element('span', 'pc-paper');
   paper.innerHTML = face({ face: p.isJoker
     ? { joker: equal || p.isHighJoker ? 'high' : 'low' }
     : { suit: p.suitKey, rank: p.rankKey } });
-  if (role?.kind === 'off_jack' || role?.kind === 'off_three') {
-    const suit = element('span', 'pc-off');
-    suit.innerHTML = pip(role.effectiveTrump);
-    paper.append(suit);
-  }
   return paper;
 }
 
@@ -43,30 +38,27 @@ function heldCards(root, view, ctx, ordered, legal, trump) {
   const live = element('span', 'pc-announce');
   live.setAttribute('role', 'status');
   hand.append(live);
-  const burns = view.legal_actions?.allowed?.find(a => a.action === 'play_card')?.burns_by_play || {};
-  const preview = element('div','pc-burn-preview');
-  hand.append(preview);
+  const arrived = new Set(opening(view) && !s.current_trick?.some(p => p.seat === view.seat)
+    ? s.your_exchange?.drawn_card_ids : []);
+  const aside = new Set(s.your_exchange?.set_aside_card_ids);
+  const leaving = ordered.filter(({card}) => aside.has(card.id)).map(({card}) => cardName(card, equal));
   let sent = false;
-  function select(id) {
-    selection.id = id;
-    const leaving = (burns[id] || []).map(n => ordered.find(entry => entry.card.id === n)?.card).filter(Boolean);
-    preview.replaceChildren();
-    if (leaving.length) preview.append('Burns', ...marks(leaving, equal));
+  function indicate(id) {
     for (const { button, card, label } of buttons) {
       const picked = card.id === id;
-      const burn = leaving.some(c => c.id === card.id);
-      button.classList.toggle('pc-burning', burn);
       button.classList.toggle('chosen', picked);
-      const drew = button.querySelector('.pc-drawn');
-      button.setAttribute('aria-label', (button.disabled ? '' : picked ? 'Play ' : 'Select ') + label +
-        (drew ? ', drawn from kitty' : '') + (burn ? ', will burn' : ''));
+      button.setAttribute('aria-label', (button.disabled ? '' : picked ? 'Play ' : 'Select ') + label);
       if (picked) live.textContent = label + ' selected. ' +
-        (leaving.length ? 'Burns ' + leaving.map(c => cardName(c, equal)).join(', ') + '. ' : '') + 'Activate again to play.';
+        (leaving.length ? 'Burns ' + leaving.join(', ') + '. ' : '') + 'Activate again to play.';
     }
-    if (id == null) live.textContent = 'Selection cleared';
+    if (id == null) live.textContent = '';
+  }
+  function select(id) {
+    selection.id = id;
+    indicate(id);
   }
   function play(id) {
-    if (sent || !legal.has(id) || !hand.isConnected || root.querySelector('.pc-holding')) return;
+    if (sent || !legal.has(id) || !hand.isConnected || root.querySelector('.pc-holding,.pc-landing')) return;
     sent = true;
     select(null);
     // A rejected live submission leaves this view mounted. Accept a fresh choice.
@@ -82,44 +74,50 @@ function heldCards(root, view, ctx, ordered, legal, trump) {
   for (const { card } of ordered) {
     const p = cardParts(card);
     const role = pitchCardRole(card, trump, s.rules?.points_mode);
-    const label = p.isJoker ? (equal ? 'Joker' : p.label + ' joker') : p.rankKey + ' of ' + p.suitKey;
+    const name = p.isJoker ? (equal ? 'Joker' : p.label + ' joker') : p.rankKey + ' of ' + p.suitKey;
     const button = element('button', 'pc-held');
     button.type = 'button';
-    button.disabled = !legal.has(card.id);
+    const label = name + (role.kind === 'off_jack' ? ', off-jack' : role.kind === 'off_three' ? ', off-three' : '') +
+      (arrived.has(card.id) ? ', drawn from kitty' : '') + (aside.has(card.id) ? ', set aside to burn' : '');
+    button.disabled = !legal.has(card.id) || aside.has(card.id);
+    if (arrived.has(card.id)) button.classList.add('pc-arrived');
+    if (aside.has(card.id)) button.classList.add('pc-burning');
     button.dataset.card = card.id;
     const tab = element('span', 'pc-play', 'Play ' + (p.isJoker ? (equal ? 'Joker' : p.label + ' ★') : p.label));
     if (!p.isJoker) tab.insertAdjacentHTML('beforeend', pip(p.suitKey));
-    const mark = element('span', 'pc-mark');
-    if (opening(view) && !s.current_trick?.some(p => p.seat === view.seat) && s.your_exchange?.drawn_card_ids?.includes(card.id)) {
-      mark.append(element('span', 'pc-drawn', 'Drew'));
-    }
-    mark.append(element('strong', 'pc-burn', 'Burn'), tab);
-    button.append(mark, pitchFace(card, equal, role));
+    button.append(tab, pitchFace(card, equal));
     buttons.push({button, card, label});
     hand.append(button);
     if (button.disabled) {
       if (legal.size) button.classList.add('unavailable');
       continue;
     }
-    let drag, moved;
+    let drag, moved, lifted;
     function move(e) {
       if (drag?.id !== e.pointerId) return;
       const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
       if (Math.hypot(dx,dy) > 10) moved = true;
       drag.ready = dy < -44 && -dy > Math.abs(dx);
       button.classList.toggle('ready', drag.ready);
-      button.classList.toggle('pulling', moved && dy < 0);
+      const lifting = moved && dy < 0;
+      if (lifting !== lifted) {
+        lifted = lifting;
+        button.classList.toggle('pulling', lifted);
+        indicate(lifted ? card.id : selection.id);
+      }
       if (moved) button.style.translate = `0 ${Math.min(0,dy)}px`;
     }
     function release() {
       drag = null;
+      if (lifted) indicate(selection.id);
+      lifted = false;
       button.classList.remove('ready','pulling');
       button.style.translate = '';
     }
     button.onpointerdown = e => {
       if (!e.isPrimary || e.button !== 0) return;
       drag = {id:e.pointerId, x:e.clientX, y:e.clientY};
-      moved = false;
+      moved = lifted = false;
       button.setPointerCapture(e.pointerId);
     };
     button.onpointermove = move;
@@ -132,13 +130,12 @@ function heldCards(root, view, ctx, ordered, legal, trump) {
       if (commit) play(card.id);
     };
     button.onclick = e => {
-      if (sent || !hand.isConnected || (moved && e.detail) || root.querySelector('.pc-holding')) return;
+      if (sent || !hand.isConnected || (moved && e.detail) || root.querySelector('.pc-holding,.pc-landing')) return;
       if (selection.id === card.id) play(card.id);
       else select(card.id);
     };
   }
   select(selection.id);
-  if (selection.id == null) live.textContent = '';
   return { hand, clear: () => { if (selection.id != null) select(null); } };
 }
 
@@ -258,10 +255,9 @@ function remember(root, view, me, reset) {
       const retained = new Set(s.your_hand.map(c => c.id));
       h.discards = h.before.your_hand.filter(c => !retained.has(c.id));
     }
-    h.batch = opening(view) ? {
+    h.batch = h.before && opening(view) ? {
       ...batch, start: now, from: h.poses, fromStock: h.stock,
       flips: (own?.kitty_cards || []).slice(seen?.kitty_cards?.length || 0),
-      burns: (own?.burned_cards || []).slice(seen?.burned_cards?.length || 0),
     } : null;
     h.poses = new Map();
     h.before = phase === 'auction' || phase.startsWith('choose_trump') || opening(view) || phase === 'exchange' ? s : null;
@@ -283,21 +279,21 @@ function faceAt(from, to) {
   return 'translate(' + (from.left - to.left) + 'px,' + (from.top - to.top) + 'px) scale(' + from.width / to.width + ')';
 }
 
-function marks(cards, equal) {
-  return cards.map(card => {
-    const p = cardParts(card);
-    const mark = element('b', p.red ? 'red' : '', p.isJoker ? p.suit : cardName(card));
-    mark.setAttribute('aria-label', cardName(card, equal));
-    return mark;
-  });
-}
-
 function turnMarker(name, verb) {
   const who = name == null ? 'Your' : name + (name.endsWith('s') ? '’' : '’s');
   const beacon = element('span', 'pc-turn');
   beacon.append(element('span', 'pc-actor', who), ' ', element('span', 'pc-verb', verb));
   beacon.setAttribute('role', 'status');
   return beacon;
+}
+
+function backsFor(name, n) {
+  const cards = element('div', 'pc-backs');
+  cards.setAttribute('role', 'img');
+  cards.setAttribute('aria-label', name + (name === 'You' ? ' have ' : ' has ') + n + (n === 1 ? ' card' : ' cards') + ' left');
+  cards.innerHTML = back.repeat(n);
+  [...cards.children].forEach((node, j) => Object.assign(node.style, backPose(j, n)));
+  return cards;
 }
 
 function handAt(field, seat, s, me) {
@@ -381,29 +377,21 @@ function kittyTable(field, hand, view, h, ctx, me, motion, waitingForCards) {
   }
   const receipt = element('div', 'pc-trace');
   receipt.setAttribute('role', 'status');
-  const mineBurned = mine.burned_cards || [];
   const filled = !stock && !occupied && batch?.pass &&
     batch.changes.find(c => c.seat === batch.pass.to && c.seat !== me);
-  if (mineBurned.length) {
-    receipt.append('Burned', ...marks(mineBurned, equal));
-  } else if (filled && !filled.kept) {
+  if (filled && !filled.kept) {
     receipt.append(cleanSeatLabel(ctx.seats, filled.seat, me) + ' finished the kitty');
-  } else {
-    const peers = Object.entries(s.seat_exchange || {}).filter(([seat]) => seat !== me);
-    const peer = filled ? [filled.seat, {drew_from_kitty:filled.kept}] : peers.find(([,v]) => v.burned_trumps) || (!occupied && !look.length &&
-      peers.find(([,v]) => v.drew_from_kitty));
-    if (peer) {
-      const count = peer[1].burned_trumps || peer[1].drew_from_kitty;
-      const backs = element('span','pc-tally');
-      backs.innerHTML = back.repeat(count);
-      backs.setAttribute('role','img');
-      backs.setAttribute('aria-label', count + ' cards');
-      receipt.append(cleanSeatLabel(ctx.seats,peer[0],me) + (peer[1].burned_trumps ? ' burned' : ' drew'), backs);
-    }
+  } else if (filled) {
+    const count = filled.kept;
+    const backs = element('span','pc-tally');
+    backs.innerHTML = back.repeat(count);
+    backs.setAttribute('role','img');
+    backs.setAttribute('aria-label', count + ' cards');
+    receipt.append(cleanSeatLabel(ctx.seats,filled.seat,me) + ' drew', backs);
   }
   if (view.phase !== 'kitty' && receipt.childNodes.length) {
     hand.append(receipt);
-    if (!batch?.burned) reveal(receipt, end);
+    reveal(receipt, end);
   }
   const panel = field.querySelector('.pc-kitty');
   let label = panel?.querySelector('.pc-remaining');
@@ -462,7 +450,7 @@ function kittyTable(field, hand, view, h, ctx, me, motion, waitingForCards) {
     if (!from || !to || !from.width || !to.width || elapsed >= start + ms && !stays) return;
     const piece = element('span', 'pc-flight');
     piece.setAttribute('aria-hidden','true');
-    const paper = pitchFace(card,equal,pitchCardRole(card,s.trump,s.rules?.points_mode));
+    const paper = pitchFace(card, equal);
     piece.append(paper);
     Object.assign(piece.style, { left:to.left-area.left+'px',top:to.top-area.top+'px',width:to.width+'px' });
     field.append(piece);
@@ -499,6 +487,8 @@ function kittyTable(field, hand, view, h, ctx, me, motion, waitingForCards) {
   const arrivals = new Map();
   const incoming = batch.flips.flatMap((card,i) =>
     drawn.has(card.id) ? [{id:card.id, at:begin+i*pitchPace.flip+645}] : []);
+  const mirror = [...field.querySelectorAll('.pc-home .back')];
+  incoming.forEach((c, i) => reveal(mirror[mirror.length - incoming.length + i], c.at));
   if (incoming.length || batch.initial) {
     for (const upper of [true,false]) {
       const row = [...targets].filter(([,btn]) => btn.classList.contains('pc-upper') === upper);
@@ -558,21 +548,14 @@ function kittyTable(field, hand, view, h, ctx, me, motion, waitingForCards) {
       ctx.summary.textContent = batch.turned ? 'Going through the kitty.' : 'Discarding off-suit cards.';
     }
   }
-  const traceBox = receipt.getBoundingClientRect();
-  batch.burns.forEach((card,i)=>{
-    const target = { left: area.left + area.width * .22 + i * 6, top: traceBox.bottom-23, width: 26 };
-    flight(card,batch.from.get(card.id),target,240+i*160,780);
-  });
-  if (batch.burned) reveal(receipt, 800);
-  // Back counts are public. Do not convey the order in which another
-  // player found trump or which of their originals they burned.
+  // Only a discard leaves the table here. Burns travel with the lead.
   for (const change of batch.changes) {
     if (change.seat === me) continue;
     const cards = handAt(field, change.seat, s, me);
     if (!cards) continue;
     const last = [...cards.children];
     const base = last.length - change.kept;
-    const excess = change.drops + change.burned;
+    const excess = change.drops;
     const source = element('span', '');
     source.innerHTML = back.repeat(excess);
     for (const [i, node] of [...source.children].entries()) {
@@ -597,14 +580,14 @@ function kittyTable(field, hand, view, h, ctx, me, motion, waitingForCards) {
     batch.done = true;
     restoreTurn?.();
     for (const control of waitingForCards) control.disabled = false;
-    hand.inert = false;
+    if (!field.closest('.pc-landing')) hand.inert = false;
     if (ctx.summary && (batch.turned || outgoing.length)) ctx.summary.textContent = view.summary;
     for (const a of animations) a.cancel();
     for (const p of moving) p.remove();
     if (!stock && deck) deck.style.visibility = 'hidden';
     if (!stock && !waste?.firstChild) pocket.remove();
   }
-  const left = (batch.burns.length ? 1250 + batch.burns.length * 160 : end + 110) - elapsed;
+  const left = end + 110 - elapsed;
   if (left <= 0) return finish();
   const timer = window.setTimeout(finish,left);
   return () => { clearTimeout(timer); timers.forEach(clearTimeout); };
@@ -743,13 +726,7 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     caption.append(element('b','pc-name',name));
     chair.append(pod,caption);
     const n = phase === 'cut' ? 0 : s.hand_counts?.[seat.id] ?? 0;
-    const cards = element('div', 'pc-backs');
-    cards.setAttribute('role','img');
-    const countLabel = `${name} has ${n} ${n === 1 ? 'card' : 'cards'} left`;
-    cards.setAttribute('aria-label', countLabel);
-    cards.innerHTML = back.repeat(n);
-    [...cards.children].forEach((node, j) => Object.assign(node.style, backPose(j, n)));
-    chair.append(cards);
+    chair.append(backsFor(name, n));
     details(seat.id, chair, caption, name);
     if (chair.querySelector('.pc-slip')) chair.classList.add('pc-bidder');
     seats.append(chair);
@@ -762,6 +739,15 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     decision.querySelector('.pc-decision-head').prepend(beacon, amount);
     table.classList.add('pc-choosing');
   } else details(me, myself, myself, 'You');
+  const ownSeat = phase === 'play' && s.seats.includes(me) ? element('div','pc-home') : null;
+  if (ownSeat) {
+    const contract = myself.querySelector('.pc-slip');
+    if (contract) ownSeat.append(contract);
+    const fan = backsFor('You', ordered.length);
+    fan.setAttribute('aria-hidden', 'true');
+    ownSeat.append(element('b','pc-name','You'), fan);
+    field.append(ownSeat);
+  }
   const live = Boolean(ctx.video);
   if (live) {
     const local = element('div','pc-chair pc-video-self');
@@ -833,11 +819,10 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     const lane = w * (row ? .95 : short ? .59 : .51);
     const caption = w < 740 || short ? 36 : 28;
     const maxTrick = Math.min(lane * .35,160);
-    const trace = opening(view) && Object.entries(s.seat_exchange || {})
-      .some(([id,deal]) => deal.burned_trumps || (id !== me && deal.drew_from_kitty) ||
-        deal.kept_initial + deal.drew_from_kitty > (s.rules?.keep_cards || 6));
+    const trace = !s.current_trick?.length && batch?.pass && batch.pass.to !== me;
+    const lift = Math.min(14, Math.round(size * .1));
     const headroom = phase === 'kitty' ? 30 : phase === 'play' ?
-      label + (stacked ? 13 : 6) + (trace && !short ? 26 : 0) : extra ? 48 : 8;
+      label + lift + 6 + (trace && !short ? 26 : 0) : extra ? 48 : 8;
     const fullHeight = bottom + low + caption + headroom + size * (1.4 + 1.46) + 14 + Math.min(26,h*.03);
     const crop = stacked || short || phase === 'play' && h < 950 && h < fullHeight ||
       phase === 'kitty' && h - bottom - size * 1.4 < 280;
@@ -846,7 +831,7 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     // the player pulls a card onto the felt.
     const lowerHeight = crop ? Math.round(size * .96) : size * 1.4;
     const upperHeight = !first ? 0 : phase === 'play'
-      ? Math.ceil(size * .60 + label + 10) : Math.round(size * .74);
+      ? Math.ceil(size * .60 + label + lift + 6) : Math.round(size * .74);
     const height = lowerHeight + upperHeight;
     const space = phase === 'cut' ? 0 : extra?.classList.contains('pitch-two-tier') ? extra.offsetHeight :
       height + headroom;
@@ -857,8 +842,10 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
       phase === 'play' && row && slip &&
       field.clientHeight - bottom < maxTrick * 1.46 + caption + low + 52;
     if (slip) {
-      const host = tight ? myself : bidder;
+      const host = !tight ? bidder : phase === 'play' ? field : myself;
       if (host !== slip.parentElement) {
+        slip.style.removeProperty('left');
+        slip.style.removeProperty('top');
         host.append(slip);
         slip.firstChild.firstChild.nodeValue = tight ? bidder.querySelector('.pc-name').textContent + '’s bid' : 'Bid';
       }
@@ -912,8 +899,25 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
       }
     });
     const top = short ? centerTop : bottom + (row && flyout ? captionSpace : 0) + 5;
-    const available = Math.max(64, area-top-low);
-    const trickW = Math.floor(Math.min(maxTrick, (available-caption-6)/1.46));
+    const rail = short ? cameraW + 9 : 6;
+    table.style.setProperty('--result-left',rail+'px');
+    let base = low;
+    if (ownSeat) {
+      const room = area - top - caption - 6;
+      const side = !row && !short;
+      ownSeat.classList.toggle('pc-small-home', stacked && area - top < 108);
+      const compact = (room < size * 1.28 + backW * 1.55 + 62 || short) && w - (short ? cameraW * 2 : 0) >= 560;
+      ownSeat.classList.toggle('pc-inline-home', compact || side && w > 1020);
+      const edge = short ? cameraW + 9 : Math.min(32, Math.max(9,w*.024));
+      ownSeat.style.right = edge+'px';
+      const right = edge + ownSeat.offsetWidth + 8;
+      const left = slip && tight ? rail + slip.offsetWidth + 5 : rail;
+      table.style.setProperty('--turn-center',(left + (w - right - left) / 2) + 'px');
+      table.style.setProperty('--result-right', (w / 2 - right < 166 ? right : rail) + 'px');
+      if (!side) base = Math.max(base, ownSeat.offsetHeight + 5);
+    }
+    const available = Math.max(64, area-top-base);
+    const trickW = Math.max(36, Math.floor(Math.min(maxTrick, (available-caption-6)/1.46)));
     const geometry = {
       'trick-w':trickW, 'trick-lane':lane, 'trick-y':top + (available-caption)/2,
       'trick-top':top+6, 'trick-bottom':top+available-caption-5,
@@ -931,7 +935,8 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
       btn.classList.toggle('pc-upper',top);
       btn.classList.toggle('splayed',offset < total-1 && step < size - 4);
       btn.style.setProperty('--exposed', Math.min(size,offset === total-1 ? size : step) + 'px');
-      btn.style.height = (top ? upperHeight : lowerHeight)+'px';
+      const rise = btn.classList.contains('pc-arrived') ? lift : 0;
+      btn.style.height = (rise + (top ? upperHeight : lowerHeight))+'px';
       btn.style.left = (w-size)/2 + (index - (total-1)/2)*step + 'px';
       btn.style.bottom = top ? lowerHeight+'px' : '0';
     });

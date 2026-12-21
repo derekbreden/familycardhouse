@@ -258,7 +258,7 @@ struct GameMiniature: View {
             ForEach(faces.indices, id: \.self) { index in
                 let angle = (Double(index) - Double(faces.count - 1) / 2) * spread
                 PitchPaper(card: WireCard(id: UInt32(index), face: faces[index]), prefs: .default,
-                           equalJokers: true, trump: nil, pointsMode: "thirteen", width: cardWidth)
+                           equalJokers: true, width: cardWidth)
                     .rotationEffect(.degrees(angle), anchor: UnitPoint(x: 0.5, y: 2.1))
             }
         }

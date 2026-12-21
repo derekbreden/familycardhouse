@@ -4,72 +4,62 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="light dark">
-<title>What burns if I let go? • Magic Arena and Pitch</title>
+<title>Your first lead · Five-handed Pitch</title>
 <link rel="icon" href="../../../../site/icon.svg">
 <link rel="stylesheet" href="guide.css">
 <script type="module" src="guide.mjs"></script>
 </head>
 <body>
 <header>
-  <a class="house" href="#lead"><img src="../../../../site/icon.svg" width="31" height="31" alt="">Family Card House</a>
+  <a class="house" aria-label="Family Card House" href="#lead"><img src="../../../../site/icon.svg" width="31" height="31" alt="">Family Card House</a>
   <nav aria-label="Study"><a href="#lead">First play</a><a href="#arena">Arena</a><a href="#kitty">The kitty</a><a href="#games">Six games</a></nav>
 </header>
 <main>
 <section id="lead" aria-labelledby="question">
   <div class="intro">
-    <div class="kicker">Magic Arena &amp; Pitch</div>
-    <h1 id="question">What burns if&nbsp;I let&nbsp;go?</h1>
-    <p id="setup">You tapped the ace, then lifted the six. Switch previews while the card is in the air.</p>
-  </div>
-  <div class="choice" role="group" aria-label="First play preview">
-    <button id="current" aria-pressed="true">Web today</button>
-    <button id="trial" aria-pressed="false">Try the change</button>
+    <div class="kicker">Five-handed Pitch</div>
+    <h1 id="question">What’s your lead?</h1>
+    <p id="setup"></p>
   </div>
   <div class="lab">
     <div class="tools">
       <label><span>Deal</span> <select id="case" aria-label="Choose the hand">
         <option value="eight">Eight trumps</option>
-        <option value="king">One king, six point cards</option>
-        <option value="points">Seven point cards</option>
+        <option value="king">The lone king</option>
+        <option value="points">Two of hearts</option>
+        <option value="three">Both threes</option>
       </select></label>
       <button class="quiet" id="restart">↺ Reset hand</button>
     </div>
     <iframe id="board" title="Five-handed Pitch. Select a card twice or swipe it up to lead." src="table.html"></iframe>
   </div>
   <div class="verdict">
-    <div role="status" aria-atomic="true"><h3 id="result">Dealing the hand…</h3><p id="explain"></p></div>
-    <div class="actions" id="rehearsal" hidden>
-      <button id="back">Put it back</button><button class="primary" id="release">Play the six</button>
-    </div>
-    <div class="actions" id="free" hidden>
-      <button id="again">Freeze the lift</button><button id="clear">Clear choice</button>
-    </div>
+    <div role="status" aria-atomic="true"><h3 id="result"></h3><p id="explain">Dealing the hand…</p></div>
     <div class="actions" id="next" hidden>
-      <button id="retry">Play it again</button><button id="another" class="primary">Next deal →</button>
+      <button id="another" class="primary">Next deal →</button>
     </div>
   </div>
 </section>
-<div class="instruction">Play directly on the felt. Tap twice or swipe up. The study stops after your first play.</div>
 
 <section class="chapter" id="stakes">
   <div class="kicker">01 &nbsp; / &nbsp; The first lead</div>
-  <h2>Two points ride on the lead.</h2>
+  <h2>Same six leads. A different burn.</h2>
   <div class="pair">
     <div>
-      <p>In <a href="#points">this seven-card hand</a> every card scores. You must burn one. The rule decides which one, but <em>you</em> decide what to lead. The three is worth three points. The two is worth one.</p>
-      <p>Play the two and it takes its own point, but the three burns. Lead the ace instead and that point dies with the two. We played both paths through scoring. These totals belong to the whole table, before anyone’s bid is settled.</p>
+      <p>In <a href="#points">one hand</a> you have the two of hearts. In <a href="#three">the other</a> you have the three of diamonds in its place. Every card scores, and you have to burn one.</p>
+      <p>With hearts trump, the two ranks lowest. Without it, the off-three ranks lowest. That’s one point out of play in the first deal and three in the second. Nobody can win those points.</p>
     </div>
     <figure class="price">
-      <div class="route keys"><span>Lead</span><span>Burn</span><span>Points in play</span></div>
+      <div class="route keys"><span>Set aside</span><span>Points lost</span><span>Still in play</span></div>
       <div id="routes"></div>
-      <figcaption>Try either lead with the proposed preview. You can change your mind until you play.</figcaption>
+      <figcaption>Choose either deal. Try leading the same card in both.</figcaption>
     </figure>
   </div>
   <div class="pair findings">
-    <div><h3>What already works</h3><p>All eight trumps stay in your hand in the opening example. “Drew” tells you how a card got there. Any of the eight can lead. Tap the nine. The six and king are marked to burn. Change the lead and the marks follow. Only an accepted play removes cards.</p></div>
-    <div><h3>What to carry across devices</h3><p>During a lift, follow the moving card. On a retreat, restore the tapped card. SwiftUI already gives a swiped card priority in its preview. The web hand still follows the tap. Show a point loss beside the cards only when scoring cards leave. Keep the same second click or single swipe.</p></div>
+    <div><h3>Before you play</h3><p>In <a href="#eight">the diamond hand</a> the jack of hearts, seven, five and four came from the kitty. The five and four are already set aside. Pick the ace, then the six. The same two cards stay out of reach.</p></div>
+    <div><h3>When you play</h3><p>Everyone sees the five and four go face up under your lead. Only the top card competes for the trick. The other five cards in your hand stay private.</p></div>
   </div>
-  <p class="aside"><a href="#king">The king is the exception.</a> It is the only non-scoring card among seven trumps. Burning a point to save it would break the rule. Every legal lead burns the king. Keep it in view, visibly committed to the burn, with no invitation to play it.</p>
+  <p class="aside"><a href="#king">Try the lone king.</a> It’s your only trump without a point. Even a king has to go before a scoring card.</p>
 </section>
 
 <section class="chapter" id="arena">
@@ -94,7 +84,7 @@
     <div>
       <h3>Where the seven clicks went</h3>
       <p>The <a href="https://magic.wizards.com/en/news/mtg-arena/dev-diary-sylvan-library">developer’s seven clicks</a> counted a hypothetical literal sequence. Players can still decline the two extra draws. In the ordinary case, after drawing, they simply select which eligible cards to put back. The button prices that choice. Order matters only when two go back.</p>
-      <p>Only cards drawn this turn and still held qualify. Earlier draws can expand that set. In Pitch, a “Drew” mark is history. An original trump can be just as playable as a fresh draw.</p>
+      <p>Only cards drawn this turn and still held qualify. Earlier draws can expand that set. In Pitch, a card can come from the kitty and still have to burn. The five and four in the diamond hand do both.</p>
     </div>
     <figure class="return-cost">
       <figcaption>After accepting the extra draws, with enough life</figcaption>
@@ -113,7 +103,7 @@
     </div>
     <div>
       <h3>Try it with your thumb</h3>
-      <p><a href="https://magic.wizards.com/en/news/mtg-arena/mtg-arena-state-game-january-2021-01-21">Arena’s touch guide</a> separates fanning, inspecting and casting. Pitch needs far less reading. Keep the rank and suit exposed. On a two-row hand the lifted six can cover the king. Put the cost above both rows as well as on the cards it affects. Cover the six with your thumb. Can you still name both burns?</p>
+      <p><a href="https://magic.wizards.com/en/news/mtg-arena/mtg-arena-state-game-january-2021-01-21">Arena’s touch guide</a> separates fanning, inspecting and casting. Pitch needs far less reading. On a phone, rest your thumb on the six in the diamond hand. Can you still name the two burns and tell the jack in your hand from the one you called?</p>
     </div>
   </div>
 </section>
@@ -143,7 +133,7 @@
       <h3>Six players · Who gets the last look?</h3>
       <p>Two teams of three, eight cards each. You have six trumps. You chose another look and missed with the nine of spades. May has none, Jo has two, and one card remains.</p>
       <p>Try each route from the same spot. Only the person who turns the card sees its face. The other chairs can tell who gained a card. This choice can decide whether a teammate plays at all.</p>
-      <p class="small">The web table already names the two recipients and lets you look again. Keep both names. Use each person’s actual hand to show the stakes.</p>
+      <p class="small">The diagram shows the three teammates. The other three players sit out this choice.</p>
     </div>
     <figure class="kit">
       <figcaption>Try the last card · Your view</figcaption>
@@ -157,11 +147,11 @@
   </div>
   <div id="path">
     <h3>Nine cards in just under nine seconds</h3>
-    <p>Here is the opening deal again, from your chair. Five trumps already in hand. Follow the nine turns from the kitty. Only three stay.</p>
+    <p>Here is the opening deal again, from your chair. You kept four trumps. Follow the nine turns from the kitty to see the four that join them.</p>
     <div id="draws" aria-label="The bidder’s private draw sequence"></div>
     <div class="measure"><span>Discard · 1 s</span><span>9 turns × 0.85 s</span><strong>8.65 s</strong></div>
     <p class="small">Nominal web movement budget for this deal. Solo allows another 1.8 seconds before a computer acts. Those settings do not measure how long a person needs.</p>
-    <p>In <a href="https://magic.wizards.com/en/news/mtg-arena/mtg-arena-release-notes-the-lost-caverns-of-ixalan">Arena’s Discover</a>, the skipped cards stay visible alongside the find. In Pitch, let the last miss rest on your private discard and keep the new cards marked through your first choice. A person who missed all nine turns should be able to recover without replaying them.</p>
+    <p>In <a href="https://magic.wizards.com/en/news/mtg-arena/mtg-arena-release-notes-the-lost-caverns-of-ixalan">Arena’s Discover</a>, the skipped cards stay visible alongside the find. In Pitch, let the last miss rest on your private discard and keep the new cards slightly raised through your first choice. A person who missed all nine turns should be able to recover without replaying them.</p>
   </div>
 </section>
 
@@ -170,7 +160,7 @@
   <h2>Where would the family pause?</h2>
   <p class="lede">A proposal for each table. Ask what a person can still change and what the others are entitled to see.</p>
   <div class="games">
-    <article><h3>Pitch</h3><div><p><b>Move the burn preview with the lead.</b> First fix the conflicting marks. Then test the point price and the returning kitty separately. One accepted lead takes the extra cards with it.</p><p>Arena shows the <a href="https://magic.wizards.com/en/news/mtg-arena/mtg-arena-state-game-the-brothers-war">planned mana payment</a> when it changes a spell’s rewards. Put the cost where a player can still act on it.</p></div></article>
+    <article><h3>Pitch</h3><div><p><b>Keep the burns with the lead.</b> The player chooses among six trumps. Everyone sees the extra cards under the first play.</p><p>Arena shows the <a href="https://magic.wizards.com/en/news/mtg-arena/mtg-arena-state-game-the-brothers-war">planned mana payment</a> when it changes a spell’s rewards. In Pitch, the player can change the lead while the burns stay put.</p></div></article>
     <article><h3>Cribbage</h3><div><p><b>Let the count tell the story.</b> Four hands and the crib can mean five stops to advance automatic scoring. Try showing each combination and moving the pegs in turn. Stop at 121. When the family counts aloud, leave the human claim and Muggins intact.</p><p>Arena’s <a href="https://magic.wizards.com/en/news/mtg-arena/mtg-arena-state-game-kamigawa-neon-dynasty-2022-02-09">optional costs</a> let the chosen cards express their own quantity. Tapping “next” adds no information to an automatic count.</p></div></article>
     <article><h3>Bridge</h3><div><p><b>Point to the hand that will play.</b> When dummy is up, declarer operates that hand. Try one marker at the source with control staying with declarer. If a claim arrives, the other side must have time to decide. A delay cannot mean assent.</p><p>Arena added a <a href="https://mtgarena-support.wizards.com/hc/en-us/articles/35353764637332-Patch-Notes-2025-46-00">pause before a forced attack</a> because another use for the creature might still be available.</p></div></article>
     <article><h3>Nerts</h3><div><p><b>Lose a race without losing your place.</b> Two players send identical twos to one ace. Land the winner. Return the other two to its own source, still recognizable by its deck. A third player can keep going on another pile.</p><p>Borrow the <a href="https://magic.wizards.com/en/news/mtg-arena/announcements-march-2-2026">remembered position in Pick-Two Draft</a>. Holding the whole table for a Pitch-length sweep would change this game.</p></div></article>
@@ -189,7 +179,7 @@
     </div>
     <div>
       <h3>After the table has moved</h3>
-      <p>Look back after May passes to a full hand. Who holds the last card? Look back a play later. Who led, who goes next and how many backs disappeared? The owner can recover the burns. Neighbors see the lead and the count, with no hint about the private faces.</p>
+      <p>Look back after May passes to a full hand. Who holds the last card? Look back a play later. Who led, who goes next and how many backs disappeared? Can the next player name both cards under the lead and tell which card is competing for the trick?</p>
       <p>Try it muted and with reduced motion. Test one soft slide on the pass and a dry tap on landing. Keep private choices silent to others. If the sound is necessary to understand the pass, the table still needs work.</p>
     </div>
   </div>
@@ -197,7 +187,7 @@
 </section>
 </main>
 <footer>
-  <p><b>About this study</b> · We examined Wizards’ design notes, release notes, <a href="https://magic.wizards.com/en/news/mtg-arena/mtg-arena-state-game-january-2021-01-21">mobile controls</a> and recorded play. Arena itself was not operated. The opening examples use the shared web hand, house deck and local Solo engine. The lift is staged so you can compare it at rest. The two kitty diagrams isolate real deals. Native observations come from reading the implementation. No family play test is implied.</p>
+  <p><b>About this study</b> · We examined Wizards’ design notes, release notes, <a href="https://magic.wizards.com/en/news/mtg-arena/mtg-arena-state-game-january-2021-01-21">mobile controls</a> and recorded play. Arena itself was not operated. The opening examples use the shared web hand, house deck and local Solo engine. The table pauses after your first play. The two kitty diagrams show separate deals.</p>
   <a href="#lead">Back to the hand ↑</a>
 </footer>
 </body></html>

@@ -41,23 +41,23 @@ nav {gap:clamp(16px,2.6vw,44px)}
 nav a,footer a {font-size:15px;font-weight:600}
 header a {text-decoration:none;color:inherit}
 nav a {color:var(--muted)}
-#lead {display:grid;grid-template-columns:minmax(320px, .84fr) minmax(0,1.63fr);grid-template-rows:auto auto 1fr;column-gap:clamp(25px,4vw,63px);padding:24px 0 14px;align-items:start}
+#lead {display:grid;grid-template-columns:minmax(320px, .84fr) minmax(0,1.63fr);grid-template-rows:auto 1fr;column-gap:clamp(25px,4vw,63px);padding:24px 0 50px;align-items:start}
 .intro {align-self:end;padding-top:16px}
 .intro p {max-width:38ch;font-size:clamp(16px,1.35vw,20px);line-height:1.48}
 .choice {display:flex;padding:4px;gap:3px;background:var(--tint);border:1px solid var(--rule);border-radius:10px;margin:23px 0}
 .choice button {flex:1; padding:8px 6px;border-color:transparent;border-radius:6px;font-size:15px}
 .choice button:hover:not([aria-pressed=true]) {border-color:var(--muted)}
-.verdict {min-height:169px}
+.verdict {margin-top:24px;min-height:169px}
+.verdict h3:empty {display:none}
 .verdict h3 {font-size:clamp(23px,1.85vw,29px);margin:0 0 7px}
 .verdict p {font-size:16px;line-height:1.45}
 .actions {gap:9px;flex-wrap:wrap;margin-top:17px}
-.lab {grid-column:2;grid-row:1 / span 3;align-self:start;width:100%;min-width:0}
+.lab {grid-column:2;grid-row:1 / span 2;align-self:start;width:100%;min-width:0}
 .tools {justify-content:space-between;gap:8px;padding-bottom:9px}
 .tools label {font-size:14px;color:var(--muted);font-weight:600}
 select {margin-left:5px;padding:8px 10px;background-color:var(--paper);border-color:var(--rule)}
 .quiet {padding:7px;border-color:transparent;color:var(--link)}
 iframe {border:0;display:block;width:100%;height:clamp(550px,72svh,643px);border-radius:14px;background:#173c31;box-shadow:0 10px 20px -16px #041f1e77}
-.instruction {font-size:14px;text-align:right;color:var(--muted);margin-bottom:45px}
 .chapter,footer {border-top:1px solid var(--rule);padding:clamp(45px,5vw,77px) 0}
 .chapter {max-width:1120px;margin:auto;scroll-margin-top:6px}
 .chapter h2 {margin:15px 0 35px}
@@ -94,7 +94,6 @@ a.route {border-bottom:1px solid var(--rule);padding:9px 0;text-decoration:none}
 .packet {position:absolute;width:51px;bottom:17px;left:var(--seat);translate:-50% 0;transition:left .7s cubic-bezier(.23,.75,.15,1)}
 #handoff .packet::before,#lastboard .packet.waiting::before {content:"";width:11px;height:11px;border-radius:50%;background:#ffd579;position:absolute;top:43%;left:-24px}
 .packet .back {rotate:-6deg}
-.packet.received::before {content:"Drew";font-size:12px;display:block;text-align:center;margin-bottom:2px;font-weight:650}
 .packet.received .back {rotate:0}
 .kit p {font-size:16px;margin-top:11px}
 .kit .actions {gap:7px}
@@ -131,11 +130,9 @@ footer>a {white-space:nowrap}
   .lab {align-self:stretch}
   h1 {max-width:none;margin:9px 0 12px;font-size:clamp(37px,7.7vw,54px)}
   .intro p {max-width:none}
-  #lead .choice {margin:0}
-  iframe {height:clamp(492px,58svh,546px)}
+  iframe {height:clamp(550px,69svh,655px)}
   .tools {padding-bottom:6px}
-  .verdict {min-height:0}
-  .instruction {text-align:left;max-width:655px;margin:0 auto 34px}
+  .verdict {min-height:0;margin:0}
   .pair {grid-template-columns:1fr;gap:26px}
   .pair>div {max-width:none}
   .chapter h2 {margin-bottom:22px}
@@ -146,10 +143,10 @@ footer>a {white-space:nowrap}
 }
 @media(max-width:640px){
   body {font-size:16px}
-  header {flex-direction:column;align-items:flex-start;padding:14px 0 11px;gap:11px}
+  header {min-height:52px;gap:18px}
   nav {justify-content:space-between;width:100%}
   nav a {font-size:14px}
-  .house {font-size:20px}
+  .house {font-size:0;gap:0}
   .house img {width:26px;height:26px}
   .games article {display:block}
   .games h3 {font-size:27px}
@@ -158,7 +155,7 @@ footer>a {white-space:nowrap}
   #draws {grid-template-columns:repeat(5,1fr);gap:11px}
   #draws span {font-size:13px}
   .choice button,.tools button,.tools select {font-size:14px}
-  #lead {padding-top:20px;gap:10px}
+  #lead {padding-top:14px;gap:9px}
   .choice button {min-height:40px}
   .tools select {max-width:53vw}
   .tools button {white-space:nowrap}
@@ -172,10 +169,12 @@ footer>a {white-space:nowrap}
   .return-cost p {min-height:0;margin-bottom:18px}
   .return-cost .choice button {font-size:13px}
 }
+@media(max-width:440px){
+  iframe {margin-inline:calc(-1 * var(--edge));width:calc(100% + 2 * var(--edge));border-radius:0}
+}
 @media(max-width:374px){
   .choice button,.tools select,.tools button,nav a {font-size:13px}
   .tools select {max-width:49vw}
-  iframe {margin-inline:calc(-1 * var(--edge));width:calc(100% + 2 * var(--edge));height:535px;border-radius:0}
   nav {gap:9px}
   .chair {font-size:15px}
   .actions button {padding-inline:10px}

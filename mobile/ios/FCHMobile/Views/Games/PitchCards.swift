@@ -13,13 +13,10 @@ struct PitchPaper: View {
     let card: WireCard
     let prefs: PersonalPrefs
     let equalJokers: Bool
-    let trump: WireSuit?
-    let pointsMode: String
     let width: CGFloat
     var onTable = false
     var body: some View {
         let sheet = RoundedRectangle(cornerRadius: width * 0.08, style: .continuous)
-        let role = CardHandOrdering.pitchRole(card, trump: trump, pointsMode: pointsMode)
         let left = !onTable && prefs.handedness == .left
         ZStack(alignment: left ? .trailing : .leading) {
             sheet.fill(LinearGradient(colors: [Color(red: 1, green: 0.996, blue: 0.969),
@@ -27,14 +24,6 @@ struct PitchPaper: View {
                                       startPoint: .topLeading, endPoint: .bottomTrailing))
                 .shadow(color: .black.opacity(0.24), radius: 4, y: 3)
             PlayingCardPrint(face: card.toPitchCard(), prefs: prefs, equalJokers: equalJokers, mirror: left)
-            if role.isOffSuitPromoted, let trump {
-                Image(systemName: trump.playingSuit.sfSymbolName)
-                    .font(.system(size: width * 0.18))
-                    .foregroundStyle(trump.isRed ? Color(red: 0.65, green: 0.07, blue: 0.14) : Color.black)
-                    .padding(3).background(.yellow.opacity(0.24), in: Circle())
-                    .padding(.horizontal, 3)
-                    .offset(y: onTable ? 0 : -width * 0.094)
-            }
         }
         .frame(width: width, height: width * 1.4)
         .accessibilityElement(children: .ignore)
@@ -47,26 +36,45 @@ struct PitchPaper: View {
     }
 }
 
-struct PitchHandMark: View {
-    let drawn: Bool
-    let burn: Bool
-    let span: CGFloat
+extension PitchPaper {
+    func burnShade(_ dimmed: Bool) -> some View {
+        overlay {
+            if dimmed {
+                RoundedRectangle(cornerRadius: width * 0.08, style: .continuous)
+                    .fill(Color(red: 0.06, green: 0.14, blue: 0.12).opacity(0.37))
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+}
+
+struct PitchReviewStack: View {
+    let play: PitchTrickPlayWire
+    let won: Bool
+    let prefs: PersonalPrefs
+    let equalJokers: Bool
+    let width: CGFloat
+
+    static func span(_ play: PitchTrickPlayWire) -> CGFloat {
+        1 + CGFloat(play.burnedCards.count) * PitchTrickPlaces.tuckFraction
+    }
+
+    private func paper(_ card: WireCard, _ size: CGFloat, _ onTable: Bool) -> PitchPaper {
+        PitchPaper(card: card, prefs: prefs, equalJokers: equalJokers, width: size, onTable: onTable)
+    }
 
     var body: some View {
-        let w = max(18, span - 4)
-        let h: CGFloat = drawn && burn ? 39 : 21
-        VStack(spacing: 0) {
-            if drawn { Text("Drew") }
-            if burn { Text("Burn").bold() }
-        }
-        .font(.system(size: min(15, w * 0.33), weight: .medium))
-        .lineLimit(1).minimumScaleFactor(0.65)
-        .foregroundStyle(.white)
-        .frame(width: w, height: h)
-        .background(burn ? Color(red: 0.5, green: 0.16, blue: 0.10) : Color(red: 0.06, green: 0.21, blue: 0.17),
-                    in: UnevenRoundedRectangle(topLeadingRadius: 5, topTrailingRadius: 5))
-        .offset(y: -h)
-        .allowsHitTesting(false)
+        let full = Self.span(play) * width
+        let center = CGPoint(x: full - width / 2, y: width * 0.7)
+        let value = paper(play.card, width, true).spokenName
+        let under = play.burnedCards.map { paper($0, width, true).spokenName }
+        let spoken = value + (under.isEmpty ? "" : ", burned " + under.joined(separator: ", "))
+        PitchPlayStack(play: play, paper: paper, opening: nil, source: .zero, width: width,
+                       tuck: PitchTrickPlaces.tuckFraction * width, center: center, angle: .zero,
+                       won: won, gathered: false, scale: 1)
+            .frame(width: full, height: width * 1.4)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(spoken)
     }
 }
 
@@ -77,8 +85,6 @@ struct PitchHeldCard: View {
     let dimmed: Bool
     let labelHeight: CGFloat
     let span: CGFloat
-    let drawn: Bool
-    let burns: Bool
     let tracking: (Bool) -> Void
     let select: () -> Void
     let play: () -> Void
@@ -98,22 +104,13 @@ struct PitchHeldCard: View {
         Button(action: { if playable { selected ? play() : select() } }) {
             VStack(alignment: left ? .trailing : .leading, spacing: 0) {
                 if selected {
-                    VStack(spacing: 0) {
-                        if drawn { Text("Drew").font(.system(size: 12, weight: .medium)) }
-                        Text("Play \(value)")
-                            .font(.system(size: min(21, width * 0.17), weight: .bold))
-                    }
-                    .lineLimit(1).minimumScaleFactor(0.56)
-                    .foregroundStyle(.white)
-                    .frame(width: span, height: labelHeight)
+                    Text("Play \(value)")
+                        .font(.system(size: min(21, width * 0.17), weight: .bold))
+                        .lineLimit(1).minimumScaleFactor(0.56)
+                        .foregroundStyle(.white)
+                        .frame(width: span, height: labelHeight)
                 }
-                paper
-                    .brightness(dimmed ? -0.25 : 0)
-                    .overlay(alignment: left ? .topTrailing : .topLeading) {
-                        if !selected && (drawn || burns) {
-                            PitchHandMark(drawn: drawn, burn: burns, span: span)
-                        }
-                    }
+                paper.burnShade(dimmed)
             }
             .background {
                 if marked {

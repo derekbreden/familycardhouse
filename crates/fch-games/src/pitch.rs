@@ -341,6 +341,9 @@ impl CalledPartnerSpec {
 pub struct TrickPlay {
     pub seat: SeatId,
     pub card: Card,
+    /// Face up under this play. Only the top card competes or scores.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub burned_cards: Vec<Card>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -453,7 +456,7 @@ pub struct PrivateKittyFlip {
     pub attempt_in_run: usize,
 }
 
-/// Strictly seat-private details of the viewer's own drawn trumps, burned trumps, and kitty flips.
+/// The owner's draw history stays private even after a burn becomes public.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrivateSeatExchange {
     /// Every card this seat turned up, in order, including off-suit misses.
@@ -463,6 +466,13 @@ pub struct PrivateSeatExchange {
     pub drawn_trumps: Vec<Card>,
     pub burned_cards: Vec<Card>,
     pub last_kitty_flip: Option<PrivateKittyFlip>,
+}
+
+#[derive(Serialize)]
+struct PrivateExchangeView<'a> {
+    #[serde(flatten)]
+    exchange: &'a PrivateSeatExchange,
+    set_aside_card_ids: Vec<CardId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -556,8 +566,9 @@ pub struct PitchEngine {
     pending_rewind: Option<RewindProposal>,
 }
 
-struct PlayChoice {
-    card: Card,
+#[derive(Default)]
+struct PlayChoices {
+    cards: Vec<Card>,
     burns: Vec<Card>,
 }
 
@@ -1266,14 +1277,38 @@ impl PitchEngine {
         None
     }
 
-    /// Preview and commit use the same choices. An oversized hand lasts until
-    /// its owner plays, so the first card counts toward the limit of six.
-    fn legal_plays(&self, seat_idx: usize) -> Vec<PlayChoice> {
-        if self.phase != PitchPhase::Play || self.turn_idx != seat_idx {
+    /// The surplus is fixed when play opens. It stays in the holder's hand
+    /// until their first card is accepted, even while other players lead.
+    fn set_aside_cards(&self, seat_idx: usize) -> Vec<Card> {
+        let hand = &self.hands[seat_idx];
+        let excess = hand.len().saturating_sub(self.rules.keep_cards);
+        if self.phase != PitchPhase::Play || excess == 0 {
             return Vec::new();
         }
+        let trump = self.trump.expect("trump set during play");
+        let mode = self.rules.points_mode;
+        let mut eligible: Vec<_> = hand
+            .iter()
+            .copied()
+            .filter(|c| Some(c.id) != self.called_partner_card_id && is_trump(c, trump, mode))
+            .collect();
+        eligible.sort_by_key(|c| {
+            (
+                is_point_trump_card(c, trump, mode),
+                trump_strength_with_rules(c, trump, mode, self.rules.first_joker_high),
+                c.id,
+            )
+        });
+        eligible.truncate(excess);
+        eligible
+    }
+
+    fn legal_plays(&self, seat_idx: usize) -> PlayChoices {
+        if self.phase != PitchPhase::Play || self.turn_idx != seat_idx {
+            return PlayChoices::default();
+        }
         let Some(trump) = self.trump else {
-            return Vec::new();
+            return PlayChoices::default();
         };
         let hand = &self.hands[seat_idx];
         let mode = self.rules.points_mode;
@@ -1286,38 +1321,14 @@ impl PitchEngine {
                 .filter(|&suit| hand.iter().any(|c| effective_suit(c, trump, mode) == suit))
         };
 
-        let excess = hand.len().saturating_sub(self.rules.keep_cards);
-        let mut eligible = Vec::new();
-        if excess > 0 {
-            eligible.extend(hand.iter().copied().filter(|c| {
-                Some(c.id) != self.called_partner_card_id && is_trump(c, trump, mode)
-            }));
-            eligible.sort_by_key(|c| {
-                (
-                    is_point_trump_card(c, trump, mode),
-                    trump_strength_with_rules(c, trump, mode, self.rules.first_joker_high),
-                    c.id,
-                )
-            });
-        }
-        // Playing a non-point cannot justify sacrificing an extra point.
-        let point_count = |cards: &[Card]| {
-            cards.iter().filter(|c| is_point_trump_card(c, trump, mode)).count()
-        };
-        let forced_points = point_count(&eligible[..excess.min(eligible.len())]);
-        hand.iter()
+        let burns = self.set_aside_cards(seat_idx);
+        let cards = hand
+            .iter()
             .filter(|c| required_suit.is_none_or(|s| effective_suit(c, trump, mode) == s))
-            .filter_map(|&card| {
-                let burns: Vec<Card> = eligible
-                    .iter()
-                    .copied()
-                    .filter(|c| c.id != card.id)
-                    .take(excess)
-                    .collect();
-                (burns.len() == excess && point_count(&burns) == forced_points)
-                    .then_some(PlayChoice { card, burns })
-            })
-            .collect()
+            .filter(|c| !burns.contains(c))
+            .copied()
+            .collect();
+        PlayChoices { cards, burns }
     }
 
     fn discard_options(&self, seat_idx: usize, trump: Suit) -> DiscardOptions {
@@ -1951,14 +1962,12 @@ impl PitchEngine {
                     }));
                 }
                 PitchPhase::Play if self.turn_idx == seat_idx => {
-                    let choices = self.legal_plays(seat_idx);
-                    let playable: Vec<_> = choices.iter().map(|p| p.card.id).collect();
-                    let burns_by_play: BTreeMap<_, _> = choices
+                    let PlayChoices { cards, burns } = self.legal_plays(seat_idx);
+                    let playable: Vec<_> = cards.iter().map(|c| c.id).collect();
+                    let ids: Vec<_> = burns.iter().map(|c| c.id).collect();
+                    let burns_by_play: BTreeMap<_, _> = playable
                         .iter()
-                        .map(|p| {
-                            let ids: Vec<_> = p.burns.iter().map(|c| c.id).collect();
-                            (p.card.id.to_string(), ids)
-                        })
+                        .map(|id| (id.to_string(), &ids))
                         .collect();
                     allowed.push(json!({
                         "action": "play_card",
@@ -2712,19 +2721,16 @@ impl GameEngine for PitchEngine {
                         self.seats[self.turn_idx]
                     )));
                 }
-                let Some(PlayChoice { card, burns }) = self
-                    .legal_plays(seat_idx)
-                    .into_iter()
-                    .find(|p| p.card.id == card_id)
-                else {
+                let PlayChoices { cards, burns } = self.legal_plays(seat_idx);
+                let Some(card) = cards.into_iter().find(|c| c.id == card_id) else {
                     if !self.hands[seat_idx].iter().any(|c| c.id == card_id) {
                         return Err(ActionError::IllegalMove(format!(
                             "Card {card_id} is not in your hand."
                         )));
                     }
-                    if self.hands[seat_idx].len() > self.rules.keep_cards {
+                    if burns.iter().any(|c| c.id == card_id) {
                         return Err(ActionError::IllegalMove(
-                            "Choose a card that protects the called card and keeps as many points as possible.".into(),
+                            "That card is set aside to burn.".into(),
                         ));
                     }
                     if self.rules.effective_trump_only() {
@@ -2744,7 +2750,7 @@ impl GameEngine for PitchEngine {
                     self.ensure_exchange_vectors();
                     let count = burns.len();
                     self.discards.extend_from_slice(&burns);
-                    self.private_exchange[seat_idx].burned_cards = burns;
+                    self.private_exchange[seat_idx].burned_cards = burns.clone();
                     self.seat_exchange[seat_idx].burned_trumps = count;
                     self.exchange_log.push(ExchangeEvent::BurnedTrumps {
                         seat: seat.clone(),
@@ -2797,6 +2803,7 @@ impl GameEngine for PitchEngine {
                 self.current_trick.push(TrickPlay {
                     seat: seat.clone(),
                     card,
+                    burned_cards: burns,
                 });
 
                 if let Some(next_idx) = self.next_seat_in_current_trick(seat_idx) {
@@ -2950,8 +2957,12 @@ impl GameEngine for PitchEngine {
             })
             .collect();
 
-        let your_exchange: Option<PrivateSeatExchange> =
-            viewer_idx.and_then(|i| self.private_exchange.get(i).cloned());
+        let your_exchange = viewer_idx.and_then(|i| {
+            Some(PrivateExchangeView {
+                exchange: self.private_exchange.get(i)?,
+                set_aside_card_ids: self.set_aside_cards(i).iter().map(|c| c.id).collect(),
+            })
+        });
 
         let kitty_partners: Vec<SeatId> = self
             .kitty_holder
@@ -3349,16 +3360,21 @@ mod tests {
     }
 
     fn assert_secrecy(engine: &PitchEngine) {
-        // Spectator view MUST NEVER expose any private hand, stock, or discard cards.
+        let public_burns: HashSet<_> = engine
+            .private_exchange
+            .iter()
+            .flat_map(|detail| detail.burned_cards.iter().map(|c| c.id))
+            .collect();
         let spec_view = engine.view_for(None);
         let mut spec_cards = HashSet::new();
         collect_card_ids_in_json(&spec_view.state, &mut spec_cards);
+        assert!(public_burns.is_subset(&spec_cards));
         let private_all: HashSet<CardId> = engine
             .hands
             .iter()
             .flat_map(|h| h.iter().map(|c| c.id))
             .chain(engine.stock.iter().map(|c| c.id))
-            .chain(engine.discards.iter().map(|c| c.id))
+            .chain(engine.discards.iter().map(|c| c.id).filter(|id| !public_burns.contains(id)))
             .collect();
         for cid in &private_all {
             assert!(
@@ -3373,6 +3389,12 @@ mod tests {
         // Each seated player sees ONLY their own hand — never another seat's hand or stock.
         for (idx, seat_id) in engine.seats.iter().enumerate() {
             let view = engine.view_for(Some(seat_id.clone()));
+            let aside = &view.state["your_exchange"]["set_aside_card_ids"];
+            for id in aside.as_array().unwrap() {
+                assert!(engine.hands[idx].iter().any(|c| c.id == *id));
+            }
+            assert_eq!(view.state["current_trick"], spec_view.state["current_trick"]);
+            assert_eq!(view.state["completed_tricks"], spec_view.state["completed_tricks"]);
             let play = view.legal_actions["allowed"]
                 .as_array()
                 .unwrap()
@@ -3385,6 +3407,7 @@ mod tests {
                 assert_eq!(previews.len(), ids.len());
                 let hand = &engine.hands[idx];
                 for id in ids {
+                    assert_eq!(&previews[&id.to_string()], aside);
                     let burns = previews[&id.to_string()].as_array().unwrap();
                     assert_eq!(
                         burns.len(),
@@ -3435,7 +3458,7 @@ mod tests {
                 })
                 .unwrap_or_default();
             for card in &engine.discards {
-                if own_private_discards.contains(&card.id) {
+                if own_private_discards.contains(&card.id) || public_burns.contains(&card.id) {
                     continue;
                 }
                 assert!(
@@ -4523,7 +4546,80 @@ mod tests {
     }
 
     #[test]
-    fn five_handed_kitty_is_private_and_each_lead_has_its_own_burn() {
+    fn eight_trumps_in_diamonds_set_aside_the_four_and_five_before_any_lead() {
+        let rules = PitchRules {
+            enable_cut_ritual: false,
+            seed: Some(if cfg!(target_pointer_width = "32") { 4_282_918_995 } else { 1_061_448_718 }),
+            ..PitchRules::default()
+        };
+        let mut game = PitchEngine::new(five_seats(), rules).unwrap();
+        for i in 1..5 {
+            game.apply_action(game.seats[i].clone(), None, json!({"action": "pass"})).unwrap();
+        }
+        let bidder = game.seats[0].clone();
+        game.apply_action(bidder.clone(), None, json!({"action": "bid", "amount": 10})).unwrap();
+        game.apply_action(
+            bidder.clone(),
+            None,
+            json!({"action": "choose_trump", "suit": "diamonds", "call_partner_rank": "jack"}),
+        )
+        .unwrap();
+
+        let kept = ["A♦", "K♦", "Q♦", "J♥", "7♦", "6♦"].map(card_named);
+        let burns = ["4♦", "5♦"].map(card_named);
+        let drawn = ["4♦", "5♦", "7♦", "J♥"].map(card_named);
+        assert_eq!(game.hands[0].len(), 8);
+        assert!(kept.iter().chain(&burns).all(|c| game.hands[0].contains(c)));
+        assert_eq!(game.private_exchange[0].drawn_trumps.len(), 4);
+        assert!(drawn.iter().all(|c| game.private_exchange[0].drawn_trumps.contains(c)));
+        let legal = playable_ids(&game);
+        assert_eq!(legal.len(), 6);
+        assert!(kept.iter().all(|c| legal.contains(&c.id)));
+        let owner = game.view_for(Some(bidder.clone()));
+        let ids = json!(burns.map(|card| card.id));
+        assert_eq!(owner.state["your_exchange"]["set_aside_card_ids"], ids);
+        assert_eq!(owner.state["your_exchange"]["burned_cards"], json!([]));
+        assert_secrecy(&game);
+        let before = game.snapshot();
+        for card in burns {
+            assert!(
+                game.apply_action(
+                    bidder.clone(),
+                    None,
+                    json!({"action": "play_card", "card_id": card.id}),
+                )
+                .is_err()
+            );
+            assert_eq!(game.snapshot(), before);
+        }
+        for card in kept {
+            let mut trial = restore(before.clone()).unwrap();
+            let play = &owner.legal_actions["allowed"][0];
+            assert_eq!(play["burns_by_play"][card.id.to_string()], ids);
+            trial
+                .apply_action(
+                    bidder.clone(),
+                    None,
+                    json!({"action": "play_card", "card_id": card.id}),
+                )
+                .unwrap();
+            let restored = restore(trial.snapshot()).unwrap();
+            for viewer in game.seats.iter().cloned().map(Some).chain([None]) {
+                let v = restored.view_for(viewer);
+                let play = &v.state["current_trick"][0];
+                assert_eq!(play["card"], json!(card));
+                assert_eq!(play["burned_cards"], json!(burns));
+                assert_eq!(v.state["hand_counts"][&bidder], 5);
+                assert!(v.state["partner_seat"].is_null());
+            }
+            let after = restored.view_for(Some(bidder.clone()));
+            assert_eq!(after.state["your_exchange"]["set_aside_card_ids"], json!([]));
+            assert_eq!(after.state["your_exchange"]["burned_cards"], json!(burns));
+        }
+    }
+
+    #[test]
+    fn five_handed_kitty_is_private_and_every_lead_burns_the_same_surplus() {
         let kitty = ["4♣", "J♦", "6♦", "K♠", "9♥", "3♣", "4♦", "7♦", "A♥"];
         let mut game = hearts_deal(
             five_seats(),
@@ -4556,12 +4652,16 @@ mod tests {
         let [six, nine, king, ace] = ["6♥", "9♥", "K♥", "A♥"].map(card_named);
         let previews = &bidder.legal_actions["allowed"][0]["burns_by_play"];
         assert_eq!(previews[ace.id.to_string()], json!([six.id, nine.id]));
-        assert_eq!(previews[six.id.to_string()], json!([nine.id, king.id]));
+        assert_eq!(previews[king.id.to_string()], json!([six.id, nine.id]));
+        assert!(previews.get(six.id.to_string()).is_none());
+        assert!(previews.get(nine.id.to_string()).is_none());
         let before = game.snapshot();
         for (actor, version, card) in [
             ("may", game.version(), six),
             ("grandpa", game.version() - 1, ace),
             ("grandpa", game.version(), card_named("4♣")),
+            ("grandpa", game.version(), six),
+            ("grandpa", game.version(), nine),
         ] {
             assert!(
                 game.apply_action(
@@ -4573,7 +4673,8 @@ mod tests {
             );
             assert_eq!(game.snapshot(), before);
         }
-        for (play, burns) in [(six, [nine, king]), (ace, [six, nine])] {
+        let burns = [six, nine];
+        for play in [king, ace] {
             let mut restored = restore(before.clone()).unwrap();
             let actor = "grandpa".to_string();
             restored
@@ -4588,6 +4689,7 @@ mod tests {
             assert_eq!(own.state["your_exchange"]["burned_cards"], json!(burns));
             assert_eq!(own.state["your_hand"].as_array().unwrap().len(), 5);
             let other = restored.view_for(Some("may".into()));
+            assert_eq!(other.state["current_trick"][0]["burned_cards"], json!(burns));
             assert_eq!(other.state["your_exchange"]["kitty_cards"], json!([]));
             assert_eq!(other.state["your_exchange"]["burned_cards"], json!([]));
             assert_eq!(other.state["hand_counts"]["grandpa"], 5);
@@ -4628,8 +4730,13 @@ mod tests {
             }
             assert_eq!(game.phase, PitchPhase::Play);
             assert_eq!(game.hands[1].len(), 7);
+            let [four, five] = ["4♥", "5♥"].map(card_named);
+            let waiting = game.view_for(Some(defender.clone()));
+            assert_eq!(waiting.state["your_exchange"]["set_aside_card_ids"], json!([four.id]));
+            let bidder_view = game.view_for(Some(bidder.clone()));
+            assert_eq!(bidder_view.state["your_exchange"]["set_aside_card_ids"], json!([]));
             let ace = card_named("A♥");
-            let lead = &game.view_for(Some(bidder.clone())).legal_actions["allowed"][0];
+            let lead = &bidder_view.legal_actions["allowed"][0];
             assert_eq!(lead["burns_by_play"][ace.id.to_string()], json!([]));
             game.apply_action(
                 bidder,
@@ -4641,18 +4748,55 @@ mod tests {
             assert_eq!(public.state["hand_counts"][&defender], 7);
             assert_eq!(public.state["seat_exchange"][&defender]["burned_trumps"], 0);
             assert!(game.private_exchange[1].burned_cards.is_empty());
-            let [four, five] = ["4♥", "5♥"].map(card_named);
+            assert!(!playable_ids(&game).contains(&four.id));
             game.apply_action(
                 defender.clone(),
                 None,
-                json!({"action": "play_card", "card_id": four.id}),
+                json!({"action": "play_card", "card_id": five.id}),
             )
             .unwrap();
-            assert_eq!(game.private_exchange[1].burned_cards, [five]);
+            assert_eq!(game.private_exchange[1].burned_cards, [four]);
+            assert_eq!(game.view_for(None).state["current_trick"][1]["burned_cards"], json!([four]));
             assert_eq!(game.view_for(None).state["hand_counts"][&defender], 5);
             assert_eq!(game.seat_exchange[1].burned_trumps, 1);
             assert_card_conservation(&game);
             assert_secrecy(&game);
+        }
+    }
+
+    #[test]
+    fn each_burn_stays_under_its_own_card_and_cannot_win_the_trick() {
+        for mode in [PointsMode::Ten, PointsMode::Thirteen] {
+            let mut game = hearts_deal(
+                five_seats(),
+                9,
+                &["A♥", "K♥", "Q♥", "J♥", "J♦", "Lo☆", "10♥", "2♥"],
+                &["3♥", "3♦", "Hi★", "4♥", "5♥", "6♥", "7♥", "8♥", "9♥"],
+                &[],
+            );
+            game.rules.points_mode = mode;
+            choose_hearts(&mut game, "alone");
+            for (index, label) in ["10♥", "Hi★"].into_iter().enumerate() {
+                assert_secrecy(&game);
+                game.apply_action(
+                    game.seats[index].clone(),
+                    None,
+                    json!({"action": "play_card", "card_id": card_named(label).id}),
+                )
+                .unwrap();
+            }
+            let restored = restore(game.snapshot()).unwrap();
+            let public = restored.view_for(None);
+            let trick = &public.state["last_trick"];
+            assert_eq!(trick["winner"], "may");
+            assert_eq!(trick["plays"].as_array().unwrap().len(), 2);
+            assert_eq!(trick["plays"][0]["burned_cards"], json!(["Q♥", "K♥"].map(card_named)));
+            let extra = if mode == PointsMode::Ten { 2 } else { 3 };
+            let burns = ["4♥", "5♥", "6♥"].map(card_named);
+            assert_eq!(trick["plays"][1]["burned_cards"], json!(&burns[..extra]));
+            assert_eq!(public.state["completed_tricks"][0], *trick);
+            assert_secrecy(&game);
+            assert_card_conservation(&game);
         }
     }
 
@@ -4675,19 +4819,17 @@ mod tests {
             previews[king.id.to_string()],
             json!([eight.id, off_three.id])
         );
-        assert_eq!(
-            previews[off_three.id.to_string()],
-            json!([eight.id, three.id])
-        );
+        assert!(previews.get(off_three.id.to_string()).is_none());
+        assert_eq!(previews[three.id.to_string()], json!([eight.id, off_three.id]));
         game.apply_action(
             "grandpa".into(),
             None,
-            json!({"action": "play_card", "card_id": off_three.id}),
+            json!({"action": "play_card", "card_id": king.id}),
         )
         .unwrap();
-        assert_eq!(game.private_exchange[0].burned_cards, [eight, three]);
-        assert!(game.hands[0].contains(&king));
-        assert!(!game.partner_revealed);
+        assert_eq!(game.private_exchange[0].burned_cards, [eight, off_three]);
+        assert!(game.hands[0].contains(&three));
+        assert!(game.partner_revealed);
         assert_card_conservation(&game);
         assert_secrecy(&game);
     }
@@ -4786,7 +4928,7 @@ mod tests {
     }
 
     #[test]
-    fn seven_points_burn_the_lowest_unplayed_point_and_it_scores_for_nobody() {
+    fn seven_points_set_aside_the_lowest_point_and_it_scores_for_nobody() {
         let mut game = hearts_deal(
             five_seats(),
             9,
@@ -4800,7 +4942,8 @@ mod tests {
         let allowed = game.view_for(Some("grandpa".into())).legal_actions;
         let previews = &allowed["allowed"][0]["burns_by_play"];
         assert_eq!(previews[ace.id.to_string()], json!([two.id]));
-        assert_eq!(previews[two.id.to_string()], json!([ten.id]));
+        assert_eq!(previews[ten.id.to_string()], json!([two.id]));
+        assert!(previews.get(two.id.to_string()).is_none());
         game.apply_action(
             "grandpa".into(),
             None,
@@ -4808,6 +4951,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(game.private_exchange[0].burned_cards, [two]);
+        assert_eq!(game.view_for(None).state["current_trick"][0]["burned_cards"], json!([two]));
         while game.phase == PitchPhase::Play {
             let actor = game.seats[game.turn_idx].clone();
             let card_id = playable_ids(&game)[0];
@@ -4824,6 +4968,10 @@ mod tests {
         assert!(low.won_by.is_none());
         assert!(low.played_by.is_none());
         assert_eq!(ledger.total_awarded_points, 12);
+        let rejoined = restore(game.snapshot()).unwrap().view_for(None);
+        assert_eq!(rejoined.state["completed_tricks"][0]["plays"][0]["burned_cards"], json!([two]));
+        assert!(rejoined.state["completed_tricks"][1]["plays"][0].get("burned_cards").is_none());
+        assert_secrecy(&game);
         assert_card_conservation(&game);
     }
 
@@ -5132,8 +5280,8 @@ mod tests {
             .unwrap();
         assert_eq!(engine.hands[0], [jack_h, off_j, ten_h, three_h, two_h]);
 
-        // Public summary announces "burned 1" without leaking K♥; grandpa's private view shows K♥!
         let pub_view = engine.view_for(Some("may".into()));
+        assert_eq!(pub_view.state["current_trick"][0]["burned_cards"], json!([king_h]));
         assert_eq!(
             pub_view.state["seat_exchange"]["grandpa"]["burned_trumps"],
             1
@@ -5486,7 +5634,9 @@ mod tests {
         let burns = &south.legal_actions["allowed"][0]["burns_by_play"];
         let (ace, six, five, four) = (trumps_s[0], trumps_s[11], trumps_s[12], trumps_s[13]);
         assert_eq!(burns[ace.id.to_string()], json!([four.id, five.id]));
-        assert_eq!(burns[four.id.to_string()], json!([five.id, six.id]));
+        assert_eq!(burns[six.id.to_string()], json!([four.id, five.id]));
+        assert!(burns.get(four.id.to_string()).is_none());
+        assert!(burns.get(five.id.to_string()).is_none());
         engine
             .apply_action(
                 "south".into(),
@@ -5503,7 +5653,6 @@ mod tests {
         assert!(engine.hands[2].iter().any(|c| c.id == trumps_s[1].id)); // kept K♠
         assert!(engine.hands[2].iter().any(|c| c.id == trumps_s[11].id)); // kept 6♠
 
-        // Public table narrative shows the full story without leaking card identities!
         let east_view = engine.view_for(Some("east".into()));
         let south_summary = east_view.state["seat_exchange"]["south"]["summary"]
             .as_str()
@@ -5518,7 +5667,7 @@ mod tests {
         assert_eq!(east_view.state["hand_counts"]["south"], 5);
         assert_eq!(east_view.state["your_exchange"]["kitty_cards"], json!([]));
 
-        // Private view lets South see the exact 2 burned cards (4♠, 5♠), while East cannot!
+        assert_eq!(east_view.state["current_trick"][0]["burned_cards"], json!([four, five]));
         let south_view = engine.view_for(Some("south".into()));
         let burned_ids: HashSet<CardId> = south_view.state["your_exchange"]["burned_cards"]
             .as_array()
@@ -5528,6 +5677,7 @@ mod tests {
             .collect();
         assert_eq!(burned_ids, HashSet::from([trumps_s[12].id, trumps_s[13].id]));
         rewind_with_host(&mut engine, "south");
+        assert_secrecy(&engine);
         let returned = engine.view_for(Some("south".into()));
         assert_eq!(returned.legal_actions, south.legal_actions);
         for key in [
@@ -5544,10 +5694,10 @@ mod tests {
             .apply_action(
                 "south".into(),
                 None,
-                json!({"action": "play_card", "card_id": four.id}),
+                json!({"action": "play_card", "card_id": six.id}),
             )
             .unwrap();
-        assert_eq!(engine.private_exchange[2].burned_cards, [five, six]);
+        assert_eq!(engine.private_exchange[2].burned_cards, [four, five]);
         assert_card_conservation(&engine);
         assert_secrecy(&engine);
     }

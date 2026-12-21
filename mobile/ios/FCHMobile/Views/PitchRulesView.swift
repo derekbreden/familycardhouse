@@ -238,7 +238,7 @@ private struct RuleFolder<Content: View>: View {
 
 private func paper(_ face: WireCardFace, _ width: CGFloat, equal: Bool = true) -> PitchPaper {
     PitchPaper(card: WireCard(id: 0, face: face), prefs: .default, equalJokers: equal,
-               trump: nil, pointsMode: "thirteen", width: width)
+               width: width)
 }
 
 private struct ScoringSpread: View {
