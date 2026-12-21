@@ -94,6 +94,31 @@ struct PitchRulesView: View {
         } content: {
             ScoringSpread(rules: rules)
         }
+        if rules.isSixHanded {
+            RuleFolder(title: "Teams",
+                       choices: ["Two teams of 3", "Three teams of 2"],
+                       selected: rules.isThreePairs ? 1 : 0, editable: editable) { index in
+                typing = false
+                rules.chooseSixPlayerTeams(index == 1 ? "2v2v2" : "3v3")
+            } content: {
+                SixTeamsExample(threePairs: rules.isThreePairs)
+            }
+            if rules.hasJokers {
+                RuleFolder(title: "The deal",
+                           choices: ["9 each, no kitty", "8 each + 6 kitty"],
+                           selected: rules.count("deal_cards") == 8 ? 1 : 0, editable: editable) { index in
+                    typing = false
+                    rules["deal_cards"] = .from(index == 1 ? 8 : 9)
+                } content: {
+                    SixDealExample(dealCards: rules.count("deal_cards") == 8 ? 8 : 9, threePairs: rules.isThreePairs)
+                }
+            } else {
+                RuleFolder(title: "The deal", choices: ["6 each · 16 undealt"], selected: 0,
+                           editable: false, choose: { _ in }) {
+                    SixDealExample(dealCards: 6, threePairs: rules.isThreePairs)
+                }
+            }
+        }
         RuleFolder(title: rules.hasJokers ? "Two of trump" : "Low trump",
                    choices: [rules.hasJokers ? "Two takes itself" : "Low takes itself", "Trick winner"],
                    selected: rules.flag("low_to_captor") ? 1 : 0, editable: editable) { index in
@@ -495,6 +520,25 @@ struct PitchVariationsView: View {
                 }
             }
         }
+        if rules.isSixHanded {
+            let minOpts = rules.pitchSixMinBidOptions
+            RuleFolder(title: "Minimum bid",
+                       choices: minOpts.map(String.init),
+                       selected: minOpts.firstIndex(of: rules.count("min_bid")) ?? 0,
+                       editable: editable) { index in
+                rules["min_bid"] = .from(minOpts[index])
+            } content: {
+                SixMinBidExample(rules: rules)
+            }
+            RuleFolder(title: "If everyone passes",
+                       choices: ["Stick the dealer", "Redeal"],
+                       selected: rules.flag("stick_dealer") ? 0 : 1,
+                       editable: editable) { index in
+                rules["stick_dealer"] = .bool(index == 0)
+            } content: {
+                SixAllPassExample(stickDealer: rules.flag("stick_dealer"), minBid: rules.count("min_bid"))
+            }
+        }
         RuleFolder(title: "Winning", choices: ["Bid to win", "First to \(rules.target)"],
                    selected: bid ? 0 : 1, editable: editable) { index in
             rules["must_bid_to_win"] = .bool(index == 0)
@@ -530,6 +574,7 @@ private struct ScoreExample: View {
 
     var body: some View {
         let teams = rules.seats == 4 || rules.seats == 6
+        let threePairs = rules.isThreePairs
         let bidToWin = rules.flag("must_bid_to_win")
         let goal = rules.target
         let bid = rules.pitchPoints == 13 ? 8 : rules.pitchPoints == 10 ? 6 : 2
@@ -538,24 +583,40 @@ private struct ScoreExample: View {
         let taken = rules.pitchPoints - (set ? 0 : bid)
         let oldDefense = max(0, goal - (taken + 1) / 2)
         let defense = oldDefense + taken
-        let defender = teams ? "They" : "May"
-        let win = teams ? "They win!" : "May wins!"
+        let takenA = max(1, (taken * 65 + 99) / 100)
+        let takenB = max(0, taken - takenA)
+        let oldA = max(0, goal - (takenA + 1) / 2)
+        let endA = oldA + takenA
+        let oldB = max(0, oldA - 4)
+        let endB = oldB + takenB
+        let defender = threePairs ? "May & Sam" : (teams ? "They" : "May")
+        let win = threePairs ? "May & Sam win!" : (teams ? "They win!" : "May wins!")
         let playOn = teams ? "They still need to make their own bid" : "She still needs to make her own bid"
         let detail = bidToWin
             ? "\(defender) \(teams ? "pass" : "passes") \(goal) on defense. \(playOn) and finish with at least \(goal)."
-            : "\(defender) \(teams ? "reach" : "reaches") \(defense) on defense. That’s enough to win, even though \(teams ? "we" : "Pat") won the bid."
+            : "\(defender) \(teams ? "reach" : "reaches") \(threePairs ? endA : defense) on defense. That’s enough to win, even though \(teams ? "we" : "Pat") won the bid."
         Lesson(title: bidToWin ? "Win on your own bid." : "First to \(goal) wins.", detail: detail) {
             VStack(spacing: 6) {
-                HStack(spacing: 10) {
-                    score(teams ? "We" : "Pat", "Bid \(bid)", oldBidder, set ? "Set" : String(oldBidder + bid))
-                    score(defender, "Defense", oldDefense, String(defense), wins: !bidToWin)
+                if threePairs {
+                    HStack(spacing: 4) {
+                        score("We", "Bid \(bid)", oldBidder, set ? "Set" : String(oldBidder + bid), colWidth: 68, compact: true)
+                        Rectangle().fill(ScorePadPalette.paperEdge).frame(width: 1, height: 82)
+                        score("May·Sam", "Defense", oldA, String(endA), wins: !bidToWin, colWidth: 74, compact: true)
+                        Rectangle().fill(ScorePadPalette.paperEdge).frame(width: 1, height: 82)
+                        score("Jo·Lou", "Defense", oldB, String(endB), colWidth: 68, compact: true)
+                    }
+                } else {
+                    HStack(spacing: 10) {
+                        score(teams ? "We" : "Pat", "Bid \(bid)", oldBidder, set ? "Set" : String(oldBidder + bid))
+                        score(defender, "Defense", oldDefense, String(defense), wins: !bidToWin)
+                    }
                 }
                 Text(bidToWin ? "past \(goal) · play on ↓" : "✓ \(win)")
-                    .font(.system(size: 17, weight: .semibold, design: .serif).italic())
+                    .font(.system(size: 16, weight: .semibold, design: .serif).italic())
             }
             .foregroundStyle(Color(red: 0.13, green: 0.25, blue: 0.37))
             .padding(.top, 16).padding(.bottom, 10)
-            .frame(width: 228)
+            .frame(width: threePairs ? 236 : 228)
             .background(ScorePadPalette.paperTop, in: RoundedRectangle(cornerRadius: 5))
             .background { RoundedRectangle(cornerRadius: 5).fill(ScorePadPalette.paperEdge).offset(y: 3) }
             .overlay(alignment: .top) {
@@ -571,18 +632,337 @@ private struct ScoreExample: View {
         }
     }
 
-    private func score(_ name: String, _ role: String, _ previous: Int, _ current: String, wins: Bool = false) -> some View {
+    private func score(_ name: String, _ role: String, _ previous: Int, _ current: String, wins: Bool = false, colWidth: CGFloat = 92, compact: Bool = false) -> some View {
         VStack(spacing: 3) {
-            Text(name).fontWeight(.semibold).underline()
-            Text(role).font(.system(size: 13, weight: .medium))
-            Text(String(previous)).opacity(0.74).overlay {
+            Text(name).font(.system(size: compact ? 15 : 19, weight: .semibold, design: .serif).italic()).underline().lineLimit(1).minimumScaleFactor(0.8)
+            Text(role).font(.system(size: compact ? 11 : 13, weight: .medium))
+            Text(String(previous)).font(.system(size: compact ? 16 : 19, design: .serif).italic()).opacity(0.74).overlay {
                 HandDrawnSlashShape().stroke(lineWidth: 1.5)
             }
-            Text(current).fontWeight(.bold).overlay {
+            Text(current).font(.system(size: compact ? 17 : 19, weight: .bold, design: .serif).italic()).overlay {
                 if wins { HandDrawnWinnerLoopShape().stroke(lineWidth: 1.8).padding(-4) }
             }
         }
-        .font(.system(size: 19, design: .serif).italic())
-        .frame(width: 92)
+        .frame(width: colWidth)
+    }
+}
+
+private struct SixTeamsExample: View {
+    let threePairs: Bool
+    private let cream = Color(red: 1.0, green: 0.992, blue: 0.957)
+    private let darkPill = Color(red: 0.059, green: 0.220, blue: 0.169)
+    private let darkInk = Color(red: 0.063, green: 0.231, blue: 0.176)
+
+    var body: some View {
+        Lesson(
+            title: threePairs ? "Opposite partners, three pairs." : "Alternating seats, two teams.",
+            detail: threePairs
+                ? "Your partner sits straight across from you. Both defending pairs try to set the bidder, but each pair keeps only the points it takes."
+                : "Every player sits between two opponents so tricks stay contested. All three teammates pool points on a two-column score sheet."
+        ) {
+            ZStack {
+                Capsule(style: .circular).fill(feltGreen)
+                Capsule(style: .circular).strokeBorder(mint.opacity(0.45), lineWidth: 1).padding(5)
+                Canvas { ctx, size in
+                    let pTop = CGPoint(x: size.width * 0.5, y: size.height * 0.18)
+                    let pBot = CGPoint(x: size.width * 0.5, y: size.height * 0.82)
+                    let pTL = CGPoint(x: size.width * 0.20, y: size.height * 0.34)
+                    let pTR = CGPoint(x: size.width * 0.80, y: size.height * 0.34)
+                    let pBL = CGPoint(x: size.width * 0.20, y: size.height * 0.66)
+                    let pBR = CGPoint(x: size.width * 0.80, y: size.height * 0.66)
+                    if threePairs {
+                        var d1 = Path(); d1.move(to: pTL); d1.addLine(to: pBR)
+                        ctx.stroke(d1, with: .color(cream.opacity(0.7)), style: StrokeStyle(lineWidth: 2, dash: [4, 4]))
+                        var d2 = Path(); d2.move(to: pBL); d2.addLine(to: pTR)
+                        ctx.stroke(d2, with: .color(mint.opacity(0.92)), style: StrokeStyle(lineWidth: 2.3))
+                        var d3 = Path(); d3.move(to: pTop); d3.addLine(to: pBot)
+                        ctx.stroke(d3, with: .color(cream.opacity(0.94)), style: StrokeStyle(lineWidth: 2.3))
+                    } else {
+                        var t1 = Path(); t1.move(to: pBot); t1.addLine(to: pTL); t1.addLine(to: pTR); t1.closeSubpath()
+                        ctx.stroke(t1, with: .color(mint.opacity(0.92)), style: StrokeStyle(lineWidth: 2.2, lineJoin: .round))
+                        var t2 = Path(); t2.move(to: pTop); t2.addLine(to: pBL); t2.addLine(to: pBR); t2.closeSubpath()
+                        ctx.stroke(t2, with: .color(cream.opacity(0.62)), style: StrokeStyle(lineWidth: 1.8, lineJoin: .round, dash: [4, 4]))
+                    }
+                }
+                GeometryReader { g in
+                    let w = g.size.width, h = g.size.height
+                    pill("Pat", style: .cream).position(x: w * 0.5, y: h * 0.82)
+                    pill("Ed", style: threePairs ? .cream : .dark).position(x: w * 0.5, y: h * 0.18)
+                    pill("Jo", style: threePairs ? .dark : .cream).position(x: w * 0.20, y: h * 0.34)
+                    pill("Sam", style: threePairs ? .mint : .cream).position(x: w * 0.80, y: h * 0.34)
+                    pill("May", style: threePairs ? .mint : .dark).position(x: w * 0.20, y: h * 0.66)
+                    pill("Lou", style: .dark).position(x: w * 0.80, y: h * 0.66)
+                }
+            }
+            .frame(width: 248, height: 140)
+            .accessibilityHidden(true)
+        }
+    }
+
+    private enum PillStyle { case cream, mint, dark }
+
+    private func pill(_ name: String, style: PillStyle) -> some View {
+        let fill: Color = switch style { case .cream: cream; case .mint: mint; case .dark: darkPill }
+        let ink: Color = switch style { case .cream, .mint: darkInk; case .dark: cream }
+        return Text(name)
+            .font(.system(size: 12, weight: .bold))
+            .foregroundStyle(ink)
+            .frame(width: 46, height: 24)
+            .background(fill, in: Capsule())
+            .overlay {
+                if style == .dark {
+                    Capsule().strokeBorder(cream, style: StrokeStyle(lineWidth: 1.5, dash: [3.5, 2.5]))
+                } else if style == .cream {
+                    Capsule().strokeBorder(mint, lineWidth: 1.4)
+                }
+            }
+    }
+}
+
+private struct SixDealExample: View {
+    let dealCards: Int
+    let threePairs: Bool
+    private let cream = Color(red: 1.0, green: 0.992, blue: 0.957)
+    private let darkInk = Color(red: 0.063, green: 0.231, blue: 0.176)
+
+    private var title: String {
+        switch dealCards {
+        case 6: "Six cards each, sixteen left face down."
+        case 8: threePairs ? "Bidder and partner share a 6-card kitty." : "Bidder and teammates share a 6-card kitty."
+        default: "All 54 cards dealt out."
+        }
+    }
+
+    private var detail: String {
+        switch dealCards {
+        case 6:
+            "From a 52-card deck, thirty-six cards go out and sixteen stay untouched in the middle. Play the six cards you’re dealt."
+        case 8:
+            threePairs
+                ? "Eight cards go to each chair and six wait face down in the middle. After trump is named, the bidder and opposite partner look through all six—passing the kitty to fill each hand—and burn extras over six."
+                : "Eight cards go to each chair and six wait face down in the middle. After trump is named, the bidder and both teammates look through all six—passing the kitty to fill each hand—and burn extras over six."
+        default:
+            "Nine cards go to every chair with nothing left in the middle. After trump is named, off-suits sweep away and you play the trumps you hold (up to six)."
+        }
+    }
+
+    var body: some View {
+        Lesson(title: title, detail: detail) {
+            ZStack {
+                Capsule(style: .circular).fill(feltGreen)
+                Capsule(style: .circular).strokeBorder(mint.opacity(0.45), lineWidth: 1).padding(5)
+                GeometryReader { g in
+                    let w = g.size.width, h = g.size.height
+                    // Six fixed seat fans — identical geometry across all three deal states
+                    miniFan(dealCards).position(x: w * 0.5, y: h * 0.17)
+                    miniFan(dealCards).position(x: w * 0.19, y: h * 0.33)
+                    miniFan(dealCards).position(x: w * 0.81, y: h * 0.33)
+                    miniFan(dealCards).position(x: w * 0.19, y: h * 0.68)
+                    miniFan(dealCards).position(x: w * 0.81, y: h * 0.68)
+                    miniFan(dealCards).position(x: w * 0.5, y: h * 0.83)
+
+                    if dealCards == 9 {
+                        // Visibly empty kitty slot (no math clutter in the center)
+                        VStack(spacing: 3) {
+                            RoundedRectangle(cornerRadius: 3)
+                                .strokeBorder(mint.opacity(0.55), style: StrokeStyle(lineWidth: 1.3, dash: [3.5, 3]))
+                                .frame(width: 20, height: 28)
+                            Text("No kitty")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.85))
+                        }
+                        .position(x: w * 0.5, y: h * 0.51)
+                    } else if dealCards == 8 {
+                        // Uncovered face-down 6-card kitty + clean count beside it + arrow + +6 badge on bottom chair
+                        HStack(spacing: 5) {
+                            kittyStack
+                            Text("6")
+                                .font(.system(size: 11, weight: .heavy))
+                                .foregroundStyle(darkInk)
+                                .frame(width: 20, height: 18)
+                                .background(mint, in: Capsule())
+                        }
+                        .position(x: w * 0.54, y: h * 0.45)
+
+                        Image(systemName: "arrow.down")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(mint)
+                            .position(x: w * 0.5, y: h * 0.65)
+
+                        Text("+6")
+                            .font(.system(size: 11.5, weight: .heavy))
+                            .foregroundStyle(darkInk)
+                            .padding(.horizontal, 7).padding(.vertical, 2)
+                            .background(mint, in: Capsule())
+                            .position(x: w * 0.64, y: h * 0.83)
+                    } else {
+                        VStack(spacing: 3) {
+                            HStack(spacing: 5) {
+                                kittyStack
+                                Text("16")
+                                    .font(.system(size: 10.5, weight: .bold))
+                                    .foregroundStyle(cream)
+                                    .padding(.horizontal, 6).padding(.vertical, 2)
+                                    .background(Color(red: 0.06, green: 0.22, blue: 0.17), in: Capsule())
+                                    .overlay(Capsule().strokeBorder(mint.opacity(0.5), lineWidth: 1))
+                            }
+                            Text("Left face down")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.85))
+                        }
+                        .position(x: w * 0.53, y: h * 0.51)
+                    }
+                }
+            }
+            .frame(width: 248, height: 140)
+            .accessibilityHidden(true)
+        }
+    }
+
+    private func miniFan(_ count: Int) -> some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 2.5).fill(cream.opacity(0.88)).frame(width: 14, height: 20)
+                .overlay(RoundedRectangle(cornerRadius: 2.5).strokeBorder(darkInk, lineWidth: 0.9))
+                .rotationEffect(.degrees(-13)).offset(x: -5)
+            RoundedRectangle(cornerRadius: 2.5).fill(cream.opacity(0.88)).frame(width: 14, height: 20)
+                .overlay(RoundedRectangle(cornerRadius: 2.5).strokeBorder(darkInk, lineWidth: 0.9))
+                .rotationEffect(.degrees(13)).offset(x: 5)
+            RoundedRectangle(cornerRadius: 2.8).fill(cream).frame(width: 17, height: 23)
+                .overlay(RoundedRectangle(cornerRadius: 2.8).strokeBorder(darkInk, lineWidth: 1.1))
+            Text("\(count)").font(.system(size: 12, weight: .heavy)).foregroundStyle(darkInk)
+        }
+    }
+
+    private var kittyStack: some View {
+        ZStack {
+            miniBack.rotationEffect(.degrees(-6)).offset(x: -3, y: 1.5)
+            miniBack
+            miniBack.rotationEffect(.degrees(5)).offset(x: 3, y: -1)
+        }
+    }
+
+    private var miniBack: some View {
+        RoundedRectangle(cornerRadius: 3)
+            .fill(cream)
+            .frame(width: 20, height: 28)
+            .overlay(RoundedRectangle(cornerRadius: 2).fill(Color(red: 0.10, green: 0.35, blue: 0.26)).padding(2.5))
+            .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(darkInk, lineWidth: 1))
+    }
+}
+
+private struct SixMinBidExample: View {
+    let rules: HouseRules
+    private let darkInk = Color(red: 0.063, green: 0.231, blue: 0.176)
+
+    var body: some View {
+        let minBid = rules.count("min_bid")
+        let maxBid = rules.pitchPoints
+        let classic = !rules.hasJokers
+        let detail = classic
+            ? "With four points in the hand, opening at \(minBid) keeps the auction brisk across six seats."
+            : rules.isThreePairs
+                ? "With three pairs splitting the trump suit, opening at \(minBid) lets a pair bid realistic hands."
+                : "With three teammates pooling trump, opening at \(minBid) discourages cheap bids and rewards honest hands."
+        let chips: [String] = {
+            var out = ["Pass"]
+            for b in minBid...min(maxBid, minBid + 4) { out.append(String(b)) }
+            if maxBid > minBid + 4 { out.append("…"); out.append(String(maxBid)) }
+            if !classic { out.append("Moon") }
+            return out
+        }()
+        Lesson(title: "Opening bids start at \(minBid).", detail: detail) {
+            VStack(spacing: 9) {
+                Text("OPENING AUCTION")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.85))
+                HStack(spacing: 5) {
+                    ForEach(chips, id: \.self) { ch in
+                        let isOpen = ch == String(minBid)
+                        let isPass = ch == "Pass"
+                        let isDots = ch == "…"
+                        Text(ch)
+                            .font(.system(size: 12.5, weight: isOpen ? .heavy : .semibold))
+                            .foregroundStyle(isOpen ? darkInk : .white.opacity(isPass || isDots ? 0.85 : 1))
+                            .padding(.horizontal, isDots ? 2 : 7)
+                            .frame(minWidth: isDots ? 10 : 28, minHeight: 28)
+                            .background(
+                                isOpen ? mint : (isPass || isDots ? Color.clear : Color(red: 0.06, green: 0.23, blue: 0.17)),
+                                in: RoundedRectangle(cornerRadius: 7)
+                            )
+                            .overlay {
+                                if isPass {
+                                    RoundedRectangle(cornerRadius: 7).strokeBorder(.white.opacity(0.4), style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
+                                } else if !isOpen && !isDots {
+                                    RoundedRectangle(cornerRadius: 7).strokeBorder(mint.opacity(0.35), lineWidth: 1)
+                                }
+                            }
+                    }
+                }
+            }
+            .padding(.horizontal, 12).padding(.vertical, 14)
+            .frame(maxWidth: 258)
+            .background(feltGreen, in: RoundedRectangle(cornerRadius: 14))
+            .accessibilityHidden(true)
+        }
+    }
+}
+
+private struct SixAllPassExample: View {
+    let stickDealer: Bool
+    let minBid: Int
+    private let cream = Color(red: 1.0, green: 0.992, blue: 0.957)
+    private let darkInk = Color(red: 0.063, green: 0.231, blue: 0.176)
+
+    var body: some View {
+        Lesson(
+            title: stickDealer ? "Dealer takes \(minBid)." : "Pass the deck and redeal.",
+            detail: stickDealer
+                ? "If all five other chairs pass, the dealer cannot pass and must open at the minimum bid and name trump."
+                : "If all six players pass, nobody is forced into a bad hand. The deal moves one chair clockwise and cards go out again."
+        ) {
+            ZStack {
+                Capsule(style: .circular).fill(feltGreen)
+                Capsule(style: .circular).strokeBorder(mint.opacity(0.45), lineWidth: 1).padding(5)
+                GeometryReader { g in
+                    let w = g.size.width, h = g.size.height
+                    passChip("Pass").position(x: w * 0.19, y: h * 0.66)
+                    passChip("Pass").position(x: w * 0.19, y: h * 0.34)
+                    passChip("Pass").position(x: w * 0.50, y: h * 0.18)
+                    passChip("Pass").position(x: w * 0.81, y: h * 0.34)
+                    passChip("Pass").position(x: w * 0.81, y: h * 0.66)
+                    if stickDealer {
+                        Text("Dealer · Bid \(minBid)")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(darkInk)
+                            .padding(.horizontal, 12).padding(.vertical, 5)
+                            .background(cream, in: Capsule())
+                            .overlay(Capsule().strokeBorder(mint, lineWidth: 1.8))
+                            .position(x: w * 0.50, y: h * 0.82)
+                    } else {
+                        passChip("Dealer pass", width: 72).position(x: w * 0.50, y: h * 0.82)
+                        VStack(spacing: 2) {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 16, weight: .bold))
+                                .foregroundStyle(mint)
+                            Text("Next dealer")
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(cream)
+                        }
+                        .position(x: w * 0.50, y: h * 0.50)
+                    }
+                }
+            }
+            .frame(width: 248, height: 140)
+            .accessibilityHidden(true)
+        }
+    }
+
+    private func passChip(_ text: String, width: CGFloat = 44) -> some View {
+        Text(text)
+            .font(.system(size: 10.5, weight: .semibold))
+            .foregroundStyle(.white.opacity(0.86))
+            .frame(width: width, height: 21)
+            .background(Color(red: 0.06, green: 0.22, blue: 0.17), in: Capsule())
+            .overlay(Capsule().strokeBorder(mint.opacity(0.4), lineWidth: 1))
     }
 }

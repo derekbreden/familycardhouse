@@ -259,6 +259,8 @@ impl HostRuntime {
                 seats: public_seats.clone(),
                 online_seat_ids: online.clone(),
                 default_game: inner.house.default_game,
+                invitation_plan: inner.house.invitation_plan.clone(),
+                invitation: invitation(inner),
                 saved_rules: inner.house.saved_rules.clone(),
                 active_game,
                 ice_servers: inner.ice_servers.clone(),
@@ -328,6 +330,13 @@ pub fn router(host: SharedHost) -> Router {
         .route("/", get(serve_index))
         .route("/join/{code}", get(serve_index))
         .route("/app.css", get(|| asset("text/css", include_str!("../../../web/app.css"))))
+        .route("/sunday.css", get(|| asset("text/css", include_str!("../../../web/sunday.css"))))
+        .route("/valley.svg", get(|| asset("image/svg+xml", include_str!("../../../site/illustrations/valley.svg"))))
+        .route("/apple-touch-icon.png", get(|| async {
+            ([(header::CONTENT_TYPE, "image/png")], &include_bytes!("../../../site/apple-touch-icon.png")[..])
+        }))
+        .route("/games/deck.css", get(|| asset("text/css", include_str!("../../../web/games/deck.css"))))
+        .route("/games/prints.js", get(|| asset("text/javascript", include_str!("../../../web/games/prints.js"))))
         .route("/app.js", get(|| asset("text/javascript", include_str!("../../../web/app.js"))))
         .route("/settings.js", get(|| asset("text/javascript", include_str!("../../../web/settings.js"))))
         .route("/qr.js", get(|| asset("text/javascript", include_str!("../../../web/qr.js"))))
@@ -353,6 +362,7 @@ pub fn router(host: SharedHost) -> Router {
         .route("/api/house", get(api_house))
         .route("/api/seat/name", post(api_seat_name))
         .route("/api/admin/admission", put(api_admin_admission))
+        .route("/api/admin/invitation", put(api_admin_invitation))
         .route("/api/game/start", post(api_game_start))
         .route("/api/game/action", post(api_game_action))
         .route("/api/admin/rules/{game}", put(api_admin_save_rules))
@@ -486,12 +496,39 @@ async fn api_invite_info(
         .house
         .invites
         .iter()
-        .find(|i| house::constant_time_eq(&i.code, &code));
+        .find(|i| house::constant_time_eq(&i.code, &code) && i.is_usable(now));
     Json(json!({
-        "house_name": g.house.name,
-        "usable": inv.is_some_and(|i| i.is_usable(now)),
+        "house_name": if inv.is_some() { &g.house.name } else { "" },
+        "usable": inv.is_some(),
         "require_host_admission": inv.is_some_and(|i| i.require_host_admission),
+        "invitation": inv.and_then(|_| invitation(&g)),
     }))
+}
+
+fn invitation(g: &RuntimeInner) -> Option<Value> {
+    let in_progress = g.active_engine.as_ref().is_some_and(|e| !e.is_finished());
+    fch_games::invitation::details(&g.house, in_progress, rules_for_deal)
+}
+
+async fn api_admin_invitation(
+    State(host): State<SharedHost>,
+    headers: HeaderMap,
+    Json(body): Json<house::InvitationUpdate>,
+) -> Result<Json<Value>, StatusCode> {
+    let mut g = host.inner.lock().unwrap();
+    require_admin(&g, &headers)?;
+    let plan = body.plan().map_err(|_| StatusCode::BAD_REQUEST)?;
+    if let Some(ref plan) = plan {
+        g.house.default_game = plan.game;
+    }
+    g.house.invitation_plan = plan;
+    g.house.updated_at_ms = house::now_epoch_ms();
+    host.persist_locked(&mut g);
+    HostRuntime::broadcast_house_state(&g);
+    Ok(Json(json!({
+        "invitation_plan": g.house.invitation_plan,
+        "invitation": invitation(&g),
+    })))
 }
 
 #[derive(Deserialize)]
@@ -611,6 +648,8 @@ async fn api_house(
         "connection_mode": g.connection_mode,
         "network_detail": g.network_detail,
         "invite_url": invite_url,
+        "invitation": invitation(&g),
+        "invitation_plan": g.house.invitation_plan,
         "require_host_admission": invite.is_some_and(|i| i.require_host_admission),
         "seats": g.house.public_seats(),
         "online_seat_ids": HostRuntime::online_seats(&g),
@@ -681,11 +720,32 @@ async fn api_admin_admission(
 // Only this deal reflects the number of players actually seated.
 fn rules_for_deal(kind: GameKind, seats: usize, mut rules: Option<Value>) -> Option<Value> {
     if kind == GameKind::Pitch {
+        let had_saved = rules.is_some();
         let pitch = rules.get_or_insert_with(|| default_rules(kind));
         if let Some(values) = pitch.as_object_mut() {
             values.insert("call_partner".into(), json!(seats == 5));
             values.insert("allow_call_joker".into(), json!(false));
             values.insert("enable_cut_ritual".into(), json!(false));
+            let classic = values
+                .get("points_mode")
+                .and_then(|v| v.as_str())
+                == Some("three");
+            if classic {
+                values.insert("deal_cards".into(), json!(6));
+            } else if seats == 6 {
+                let deal = values
+                    .get("deal_cards")
+                    .and_then(|v| v.as_u64())
+                    .filter(|&d| d == 8 || d == 9)
+                    .unwrap_or(9);
+                values.insert("deal_cards".into(), json!(deal));
+                if !had_saved {
+                    values.insert("min_bid".into(), json!(6));
+                    values.insert("stick_dealer".into(), json!(true));
+                }
+            } else {
+                values.insert("deal_cards".into(), json!(9));
+            }
         }
     }
     rules
@@ -1110,6 +1170,8 @@ async fn handle_ws(host: SharedHost, token: String, socket: WebSocket) {
             seats: g.house.public_seats(),
             online_seat_ids: HostRuntime::online_seats(&g),
             default_game: g.house.default_game,
+            invitation: invitation(&g),
+            invitation_plan: g.house.invitation_plan.clone(),
             saved_rules: g.house.saved_rules.clone(),
             active_game: g
                 .active_engine
@@ -1389,14 +1451,35 @@ mod tests {
         let mut saved = default_rules(GameKind::Pitch);
         saved["allow_call_joker"] = json!(true);
         saved["enable_cut_ritual"] = json!(true);
-        for players in [5, 4, 5] {
+        for players in [5, 4, 6, 5] {
             for setup in [None, Some(saved.clone())] {
                 let rules = rules_for_deal(GameKind::Pitch, players, setup).unwrap();
                 assert_eq!(rules["call_partner"], players == 5);
                 assert_eq!(rules["allow_call_joker"], false);
                 assert_eq!(rules["enable_cut_ritual"], false);
+                assert_eq!(rules["deal_cards"], 9);
             }
         }
+        // 8 each + 6 kitty applies to 6-handed and restores 9 each for 4/5-handed.
+        let mut six_kitty = default_rules(GameKind::Pitch);
+        six_kitty["deal_cards"] = json!(8);
+        six_kitty["six_player_teams"] = json!("2v2v2");
+        assert_eq!(
+            rules_for_deal(GameKind::Pitch, 6, Some(six_kitty.clone())).unwrap()["deal_cards"],
+            8
+        );
+        assert_eq!(
+            rules_for_deal(GameKind::Pitch, 5, Some(six_kitty.clone())).unwrap()["deal_cards"],
+            9
+        );
+        // 4-point (52-card deck) always deals 6 each even with 6 seats.
+        let mut four_pt = default_rules(GameKind::Pitch);
+        four_pt["points_mode"] = json!("three");
+        four_pt["deal_cards"] = json!(9);
+        assert_eq!(
+            rules_for_deal(GameKind::Pitch, 6, Some(four_pt)).unwrap()["deal_cards"],
+            6
+        );
     }
 
     #[tokio::test]

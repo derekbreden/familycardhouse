@@ -95,14 +95,18 @@ test('the Pitch shelf and the table use the same seats, points mode, and joker c
   }
 });
 
-test('4-point Pitch deals six, bids 2–4 and plays all suits with Game in both seating arrangements', async () => {
+test('4-point Pitch deals six, bids 2–4 and plays all suits with Game across 4, 5, and 6 seats', async () => {
   const ask = await engine(wasm);
-  for (const seatCount of [4, 5]) {
+  for (const seatCount of [4, 5, 6]) {
     const setup = tableSetup('pitch', { seatCount, rules: {
       points_mode: 'three', deal_cards: 9, max_bid: 13, min_bid: 5, allow_moon: true,
       trump_only: true, award_game_point: false, enable_cut_ritual: true, allow_call_joker: true,
     } });
-    assert.equal(summarizeRules('pitch', setup.rules), '4-point to 11 · Low takes itself · Bid to win');
+    if (seatCount !== 6) {
+      assert.equal(summarizeRules('pitch', setup.rules), '4-point to 11 · Low takes itself · Bid to win');
+    } else {
+      assert.match(summarizeRules('pitch', setup.rules, 6), /4-point to 11 · Two teams of 3 .*Min bid 2/);
+    }
     assert.deepEqual(tableSetup('pitch', JSON.parse(JSON.stringify(setup))), setup);
     const game = soloTable('pitch', ask, setup);
     const state = game.view.state;
@@ -116,6 +120,52 @@ test('4-point Pitch deals six, bids 2–4 and plays all suits with Game in both 
     assert.equal(state.rules.enable_cut_ritual, false);
     assert.deepEqual([state.rules.min_bid, state.rules.max_bid], [2, 4]);
     finishHand(game);
+  }
+});
+
+test('six-handed Pitch supports 3 vs 3, 2 vs 2 vs 2, 9-each and 8+6 kitty, and custom min bid / stick dealer', async () => {
+  const ask = await engine(wasm);
+  const defaultSix = tableSetup('pitch', { seatCount: 6 });
+  assert.equal(defaultSix.seatCount, 6);
+  assert.equal(defaultSix.rules.six_player_teams, '3v3');
+  assert.equal(defaultSix.rules.deal_cards, 9);
+  assert.equal(defaultSix.rules.min_bid, 6);
+  assert.equal(defaultSix.rules.stick_dealer, true);
+  assert.equal(gameCaption('pitch', defaultSix), '6 players · 3 vs 3 · 13-point to 52');
+  assert.match(summarizeRules('pitch', defaultSix.rules, 6), /Two teams of 3 · 9 each, no kitty .*Min bid 6 · Stick dealer/);
+
+  const threePairs = tableSetup('pitch', {
+    seatCount: 6,
+    rules: { six_player_teams: '2v2v2', deal_cards: 8, stick_dealer: false },
+  });
+  assert.equal(threePairs.rules.six_player_teams, '2v2v2');
+  assert.equal(threePairs.rules.deal_cards, 8);
+  assert.equal(threePairs.rules.min_bid, 5);
+  assert.equal(threePairs.rules.stick_dealer, false);
+  assert.equal(gameCaption('pitch', threePairs), '6 players · 2 vs 2 vs 2 · 13-point to 52');
+  assert.match(summarizeRules('pitch', threePairs.rules, 6), /Three teams of 2 · 8 each \+ 6 kitty .*Min bid 5 · All pass redeals/);
+
+  for (const setup of [
+    defaultSix,
+    tableSetup('pitch', { seatCount: 6, rules: { six_player_teams: '3v3', deal_cards: 8 } }),
+    threePairs,
+  ]) {
+    const game = soloTable('pitch', ask, setup);
+    assert.equal(game.seats.length, 6);
+    assert.equal(game.view.state.your_hand.length, setup.rules.deal_cards);
+    assert.equal(game.view.state.stock_count, setup.rules.deal_cards === 8 ? 6 : 0);
+    finishHand(game);
+    const deltas = game.view.state.last_ledger.score_deltas;
+    if (setup.rules.six_player_teams === '2v2v2') {
+      assert.equal(deltas[game.seats[0]], deltas[game.seats[3]]);
+      assert.equal(deltas[game.seats[1]], deltas[game.seats[4]]);
+      assert.equal(deltas[game.seats[2]], deltas[game.seats[5]]);
+    } else {
+      assert.equal(deltas[game.seats[0]], deltas[game.seats[2]]);
+      assert.equal(deltas[game.seats[0]], deltas[game.seats[4]]);
+      assert.equal(deltas[game.seats[1]], deltas[game.seats[3]]);
+      assert.equal(deltas[game.seats[1]], deltas[game.seats[5]]);
+    }
   }
 });
 

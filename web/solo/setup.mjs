@@ -4,7 +4,7 @@ import { pitchName, resolveGameRules } from '../rules-ui.js';
 const key = kind => 'fch_solo_setup_v1_' + kind;
 
 export function tableSetup(kind, saved = {}) {
-  const seatCount = kind === 'pitch' && saved?.seatCount === 4 ? 4 : games[kind].seats.length;
+  const seatCount = kind === 'pitch' && [4, 5, 6].includes(saved?.seatCount) ? saved.seatCount : games[kind].seats.length;
   // Persist table choices only. A view may also include the deal seed or engine-only fields.
   const rules = {};
   for (const [name, fallback] of Object.entries(resolveGameRules(kind))) {
@@ -26,7 +26,10 @@ export function loadSetup(kind) {
 export function gameCaption(kind, { rules: r, seatCount }) {
   const players = `${seatCount} players`;
   switch (kind) {
-    case 'pitch': return `${players} · ${pitchName(r)} to ${r.target_score}`;
+    case 'pitch':
+      return seatCount === 6
+        ? `${players} · ${r.six_player_teams === '2v2v2' ? '2 vs 2 vs 2' : '3 vs 3'} · ${pitchName(r)} to ${r.target_score}`
+        : `${players} · ${pitchName(r)} to ${r.target_score}`;
     case 'rolling_green': return `${players} · ${r.deck_count} decks`;
     case 'nerts': return `${players} · ${r.nerts_pile_size}-card pile`;
     case 'cribbage': return `${players} · ${r.target_score} holes`;

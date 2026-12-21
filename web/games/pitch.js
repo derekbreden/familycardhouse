@@ -306,6 +306,18 @@ export function renderPitch(root, view, ctx) {
 
   const seatList = st.seats || seats.map((s) => s.id);
   const isFixedTeams = !st.rules?.call_partner && (seatList.length === 4 || seatList.length === 6);
+  const isThreePairs = isFixedTeams && seatList.length === 6 && st.rules?.six_player_teams === '2v2v2';
+  const teamForSeat = (sid) => {
+    const idx = seatList.indexOf(sid);
+    if (!isFixedTeams || idx < 0) return [sid];
+    const mod = isThreePairs ? 3 : 2;
+    return seatList.filter((_, i) => i % mod === idx % mod);
+  };
+  const joinNames = (ids) => {
+    const list = ids.map((sid) => cleanSeatLabel(seats, sid, me));
+    if (list.length <= 2) return list.join(' & ');
+    return list.slice(0, -1).join(', ') + ' & ' + list.at(-1);
+  };
   const history = (st.ledger_history && st.ledger_history.length)
     ? st.ledger_history
     : (st.last_ledger ? [st.last_ledger] : []);
@@ -313,7 +325,23 @@ export function renderPitch(root, view, ctx) {
   const buildPitchPad = () => {
     let columns = [];
     let teamMembers = {};
-    if (isFixedTeams) {
+    if (isThreePairs) {
+      const pairs = [0, 1, 2].map((g) => seatList.filter((_, i) => i % 3 === g));
+      const selfGroupIdx = Math.max(0, pairs.findIndex((p) => p.includes(me)));
+      const ordered = [pairs[selfGroupIdx], ...pairs.filter((_, i) => i !== selfGroupIdx)];
+      columns = ordered.map((members, idx) => {
+        const id = `pair_${idx}`;
+        teamMembers[id] = members;
+        const labels = members.map((s) => cleanSeatLabel(seats, s, me));
+        return {
+          id,
+          title: idx === 0 ? 'We' : labels.join(' · '),
+          subtitle: idx === 0 ? labels.join(' · ') : '',
+          isSelf: idx === 0,
+          isWinner: Boolean(st.winner && members.includes(st.winner)),
+        };
+      });
+    } else if (isFixedTeams) {
       const teamA = seatList.filter((_, i) => i % 2 === 0);
       const teamB = seatList.filter((_, i) => i % 2 === 1);
       const selfInA = teamA.includes(me);
@@ -367,12 +395,33 @@ export function renderPitch(root, view, ctx) {
     const sym = SUIT_SYMBOLS[ledger.trump] || '';
     const suitName = SUIT_NAMES[ledger.trump] || ledger.trump || '';
     const isRedTrump = ledger.trump === 'hearts' || ledger.trump === 'diamonds';
-    const teamNames = [ledger.high_bidder, ledger.partner]
-      .filter(Boolean)
-      .map((sid) => cleanSeatLabel(seats, sid, me))
-      .join(' & ');
+    const bidTeamIds = isFixedTeams
+      ? teamForSeat(ledger.high_bidder)
+      : [ledger.high_bidder, ledger.partner].filter(Boolean);
+    const teamNames = joinNames(bidTeamIds);
     const bidStr = ledger.bid_moon ? 'Moon' : String(ledger.bid_amount);
     const verb = ledger.bid_made ? 'made' : 'missed';
+
+    const awarded = (ledger.awards || []).filter((a) => Boolean(a.won_by));
+    const isBiddingAward = (a) => a.team === 'bidding'
+      || (!a.team && bidTeamIds.includes(a.won_by));
+    const biddingAwards = awarded.filter(isBiddingAward);
+    const defendingAwards = awarded.filter((a) => !isBiddingAward(a));
+
+    const defendingPairGroups = isThreePairs
+      ? [0, 1, 2]
+        .map((g) => seatList.filter((_, i) => i % 3 === g))
+        .filter((pair) => !pair.includes(ledger.high_bidder))
+        .map((pair) => {
+          const list = defendingAwards.filter((a) => pair.includes(a.won_by));
+          const pts = list.reduce((sum, a) => sum + (a.points || 0), 0);
+          return { label: pair.map((s) => cleanSeatLabel(seats, s, me)).join(' & '), pts, list };
+        })
+      : null;
+
+    const scoreSummaryText = defendingPairGroups
+      ? `${ledger.bidding_team_points} · ${defendingPairGroups.map((g) => g.pts).join(' · ')}`
+      : `${ledger.bidding_team_points} to ${ledger.defending_team_points}`;
 
     const headline = document.createElement('div');
     headline.className = 'pitch-felt-headline' + (ledger.bid_made ? '' : ' is-set');
@@ -381,15 +430,9 @@ export function renderPitch(root, view, ctx) {
       <span class="pitch-felt-dot">·</span>
       <span class="pitch-felt-suit${isRedTrump ? ' red' : ''}">${escapeHtml(sym)} ${escapeHtml(suitName)}</span>
       <span class="pitch-felt-dot">·</span>
-      <span>${ledger.bidding_team_points} to ${ledger.defending_team_points}</span>
+      <span>${escapeHtml(scoreSummaryText)}</span>
     `;
     wrap.append(headline);
-
-    const awarded = (ledger.awards || []).filter((a) => Boolean(a.won_by));
-    const isBiddingAward = (a) => a.team === 'bidding'
-      || (!a.team && (a.won_by === ledger.high_bidder || (ledger.partner && a.won_by === ledger.partner)));
-    const biddingAwards = awarded.filter(isBiddingAward);
-    const defendingAwards = awarded.filter((a) => !isBiddingAward(a));
 
     const renderMarks = (list) => {
       if (!list.length) return '<span class="pitch-felt-none">None</span>';
@@ -411,16 +454,23 @@ export function renderPitch(root, view, ctx) {
 
     const groups = document.createElement('div');
     groups.className = 'pitch-felt-groups';
-    groups.innerHTML = `
-      <div class="pitch-felt-group">
-        <span class="pitch-felt-group-lbl">Bidding <b>${ledger.bidding_team_points}</b></span>
-        <div class="pitch-felt-marks">${renderMarks(biddingAwards)}</div>
-      </div>
-      <div class="pitch-felt-group">
-        <span class="pitch-felt-group-lbl">Defending <b>${ledger.defending_team_points}</b></span>
-        <div class="pitch-felt-marks">${renderMarks(defendingAwards)}</div>
-      </div>
-    `;
+    if (defendingPairGroups) {
+      groups.innerHTML = [
+        `<div class="pitch-felt-group"><span class="pitch-felt-group-lbl">Bidding <b>${ledger.bidding_team_points}</b></span><div class="pitch-felt-marks">${renderMarks(biddingAwards)}</div></div>`,
+        ...defendingPairGroups.map((g) => `<div class="pitch-felt-group"><span class="pitch-felt-group-lbl">${escapeHtml(g.label)} <b>${g.pts}</b></span><div class="pitch-felt-marks">${renderMarks(g.list)}</div></div>`),
+      ].join('');
+    } else {
+      groups.innerHTML = `
+        <div class="pitch-felt-group">
+          <span class="pitch-felt-group-lbl">Bidding <b>${ledger.bidding_team_points}</b></span>
+          <div class="pitch-felt-marks">${renderMarks(biddingAwards)}</div>
+        </div>
+        <div class="pitch-felt-group">
+          <span class="pitch-felt-group-lbl">Defending <b>${ledger.defending_team_points}</b></span>
+          <div class="pitch-felt-marks">${renderMarks(defendingAwards)}</div>
+        </div>
+      `;
+    }
     wrap.append(groups);
     if (scoring) tricks.linkAwards(wrap);
     return wrap;
@@ -502,12 +552,15 @@ export function renderPitch(root, view, ctx) {
       }
       centerEl.append(well);
     } else {
+      const count = st.stock_count ?? 0;
       const stub = document.createElement('div');
       stub.className = 'fch-trick-slot';
-      stub.append(renderCardEl(null, { back: true, compact: true }));
+      if (count > 0) stub.append(renderCardEl(null, { back: true, compact: true }));
       const lbl = document.createElement('span');
       lbl.className = 'muted';
-      lbl.textContent = `${st.stock_count ?? 0} ${st.rules?.points_mode === "three" ? "undealt" : "in kitty"}`;
+      lbl.textContent = count > 0
+        ? `${count} ${st.rules?.points_mode === 'three' ? 'undealt' : 'in kitty'}`
+        : 'All 54 dealt · no kitty';
       stub.append(lbl);
       centerEl.append(stub);
     }
@@ -569,20 +622,24 @@ export function renderPitch(root, view, ctx) {
       actions.className = 'fch-row';
       actions.style.flexWrap = 'wrap';
       actions.style.gap = '8px';
-      if (passAction) {
+      const targets = passAction?.targets?.length
+        ? passAction.targets
+        : (passAction?.to ? [{ seat: passAction.to, hand_count: passAction.partner_hand_count ?? 0 }] : []);
+      const keep = rules.keep_cards ?? 6;
+      const anyNeeds = targets.some((t) => (t.hand_count ?? 0) < keep);
+      for (const target of targets) {
         const pBtn = document.createElement('button');
         pBtn.type = 'button';
-        const partnerNeeds = (passAction.partner_hand_count ?? 0) < (rules.keep_cards ?? 6);
-        pBtn.className = partnerNeeds ? 'btn primary' : 'btn';
-        pBtn.textContent = `Pass to ${seatName(seats, passAction.to)}`;
-        pBtn.onclick = () => sendAction({ action: 'kitty_pass' });
+        const needs = (target.hand_count ?? 0) < keep;
+        pBtn.className = needs ? 'btn primary' : 'btn';
+        pBtn.textContent = `Pass to ${seatName(seats, target.seat)}`;
+        pBtn.onclick = () => sendAction({ action: 'kitty_pass', to: target.seat });
         actions.append(pBtn);
       }
       if (drawAction) {
         const dBtn = document.createElement('button');
         dBtn.type = 'button';
-        const partnerNeeds = (passAction?.partner_hand_count ?? 6) < (rules.keep_cards ?? 6);
-        dBtn.className = partnerNeeds ? 'btn' : 'btn primary';
+        dBtn.className = anyNeeds ? 'btn' : 'btn primary';
         dBtn.textContent = 'Look at Next Card';
         dBtn.onclick = () => sendAction({ action: 'kitty_draw' });
         actions.append(dBtn);
@@ -678,11 +735,8 @@ export function renderPitch(root, view, ctx) {
     const summaryStack = document.createElement('div');
     summaryStack.className = 'paper-summary-stack';
     if (st.winner) {
-      const winningSeats = isFixedTeams
-        ? seatList.filter((_, i) => i % 2 === seatList.indexOf(st.winner) % 2)
-        : [st.winner];
-      const names = winningSeats.map(sid => cleanSeatLabel(seats, sid, me)).join(' & ');
-      summaryStack.append(trickNode('h2', 'pc-victory', names + ' won the game'));
+      const winningSeats = teamForSeat(st.winner);
+      summaryStack.append(trickNode('h2', 'pc-victory', joinNames(winningSeats) + ' won the game'));
     }
     summaryStack.append(buildPitchPad());
 
@@ -944,7 +998,15 @@ function pitchTricks(root, view, ctx) {
     if (ledger) {
       const total = ledger.bidding_team_points;
       const delta = ledger.score_deltas?.[ledger.high_bidder];
-      const team = [ledger.high_bidder, ledger.partner].filter(Boolean).map(name).join(' & ');
+      const bookSeats = s.seats || [];
+      const fixedBook = !s.rules?.call_partner && (bookSeats.length === 4 || bookSeats.length === 6);
+      const bookMod = bookSeats.length === 6 && s.rules?.six_player_teams === '2v2v2' ? 3 : 2;
+      const bIdx = bookSeats.indexOf(ledger.high_bidder);
+      const teamIds = fixedBook && bIdx >= 0
+        ? bookSeats.filter((_, i) => i % bookMod === bIdx % bookMod)
+        : [ledger.high_bidder, ledger.partner].filter(Boolean);
+      const teamList = teamIds.map(name);
+      const team = teamList.length <= 2 ? teamList.join(' & ') : teamList.slice(0, -1).join(', ') + ' & ' + teamList.at(-1);
       const contract = ledger.bid_moon ? 'Moon' : 'Bid ' + ledger.bid_amount;
       const result = ledger.bid_made ? 'Made' : 'Set';
       const summary = trickNode('div', 'pt-contract');

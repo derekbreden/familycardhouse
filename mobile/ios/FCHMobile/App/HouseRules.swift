@@ -11,10 +11,32 @@ struct HouseRules: Equatable, Codable {
         self.kind = kind
         self.seats = seats ?? kind.defaultSoloPlayerCount
         fields = (try? RustGameSession.defaultRules(for: kind).objectValue) ?? [:]
-        fields.merge(saved?.objectValue ?? [:]) { _, saved in saved }
+        let savedObj = saved?.objectValue ?? [:]
+        fields.merge(savedObj) { _, saved in saved }
         if kind == .pitch {
             fields["allow_call_joker"] = false
             fields["enable_cut_ritual"] = false
+            let teams = fields["six_player_teams"]?.stringValue == "2v2v2" ? "2v2v2" : "3v3"
+            fields["six_player_teams"] = .string(teams)
+            if self.seats == 6 {
+                if savedObj["stick_dealer"] == nil {
+                    fields["stick_dealer"] = true
+                }
+                let opts = Self.sixMinBidOptions(for: pitchPoints)
+                let cur = fields["min_bid"]?.intValue ?? 0
+                if savedObj["min_bid"] == nil || !opts.contains(cur) {
+                    fields["min_bid"] = .from(Self.sixDefaultMinBid(points: pitchPoints, teams: teams))
+                }
+                if pitchPoints == 4 {
+                    fields["deal_cards"] = 6
+                } else {
+                    let deal = fields["deal_cards"]?.intValue == 8 ? 8 : 9
+                    fields["deal_cards"] = .from(deal)
+                }
+            } else {
+                fields["deal_cards"] = pitchPoints == 4 ? 6 : 9
+                fields["min_bid"] = pitchPoints == 4 ? 2 : 5
+            }
         }
     }
 
@@ -34,6 +56,28 @@ struct HouseRules: Equatable, Codable {
     func count(_ key: String) -> Int { fields[key]?.intValue ?? 0 }
     var target: Int { count("target_score") }
     var hasJokers: Bool { kind == .pitch && self["points_mode"] != "three" }
+    var isSixHanded: Bool { kind == .pitch && seats == 6 }
+    var sixPlayerTeams: String { self["six_player_teams"].stringValue == "2v2v2" ? "2v2v2" : "3v3" }
+    var isThreePairs: Bool { isSixHanded && sixPlayerTeams == "2v2v2" }
+
+    static func sixMinBidOptions(for points: Int) -> [Int] {
+        switch points {
+        case 10: [4, 5, 6]
+        case 4, 3: [2, 3]
+        default: [5, 6, 7]
+        }
+    }
+
+    static func sixDefaultMinBid(points: Int, teams: String) -> Int {
+        switch points {
+        case 10: teams == "2v2v2" ? 4 : 5
+        case 4, 3: 2
+        default: teams == "2v2v2" ? 5 : 6
+        }
+    }
+
+    var pitchSixMinBidOptions: [Int] { Self.sixMinBidOptions(for: pitchPoints) }
+    var pitchSixDefaultMinBid: Int { Self.sixDefaultMinBid(points: pitchPoints, teams: sixPlayerTeams) }
 
     var payload: JSONValue {
         var values = fields
@@ -43,6 +87,14 @@ struct HouseRules: Equatable, Codable {
             values["call_partner"] = .bool(seats == 5)
             values["allow_call_joker"] = false
             values["enable_cut_ritual"] = false
+            values["six_player_teams"] = .string(sixPlayerTeams)
+            if pitchPoints == 4 {
+                values["deal_cards"] = 6
+            } else if seats == 6 {
+                values["deal_cards"] = .from(count("deal_cards") == 8 ? 8 : 9)
+            } else {
+                values["deal_cards"] = 9
+            }
         }
         return .object(values)
     }
@@ -58,16 +110,51 @@ struct HouseRules: Equatable, Codable {
     var pitchMode: String { "\(pitchPoints)-point" }
     var pitchDefaultTarget: Int { hasJokers ? 52 : 11 }
 
-    mutating func choosePitchPoints(_ points: Int, keepTarget: Bool = false) {
+    mutating func choosePitchSeats(_ newSeats: Int, keepMinBid: Bool = false, keepStickDealer: Bool = false) {
+        guard kind == .pitch, [4, 5, 6].contains(newSeats) else { return }
+        let wasSix = seats == 6
+        seats = newSeats
+        self["call_partner"] = .bool(newSeats == 5)
+        let classic = pitchPoints == 4
+        if newSeats == 6 {
+            if !wasSix {
+                if !keepStickDealer { self["stick_dealer"] = true }
+                if !keepMinBid { self["min_bid"] = .from(pitchSixDefaultMinBid) }
+            }
+            self["deal_cards"] = classic ? 6 : .from(count("deal_cards") == 8 ? 8 : 9)
+        } else {
+            self["deal_cards"] = classic ? 6 : 9
+            self["min_bid"] = classic ? 2 : 5
+        }
+    }
+
+    mutating func chooseSixPlayerTeams(_ teams: String, keepMinBid: Bool = false) {
+        guard kind == .pitch else { return }
+        let normalized = teams == "2v2v2" ? "2v2v2" : "3v3"
+        let wasDefault = count("min_bid") == pitchSixDefaultMinBid
+        self["six_player_teams"] = .string(normalized)
+        if seats == 6 && !keepMinBid && wasDefault {
+            self["min_bid"] = .from(Self.sixDefaultMinBid(points: pitchPoints, teams: normalized))
+        }
+    }
+
+    mutating func choosePitchPoints(_ points: Int, keepTarget: Bool = false, keepMinBid: Bool = false) {
         guard kind == .pitch, [13, 10, 4].contains(points) else { return }
         let useDefault = !keepTarget && target == pitchDefaultTarget
+        let useDefaultMin = !keepMinBid && count("min_bid") == pitchSixDefaultMinBid
         let classic = points == 4
         self["points_mode"] = classic ? "three" : (points == 10 ? "ten" : "thirteen")
         self["award_game_point"] = .bool(classic)
         self["trump_only"] = .bool(!classic)
-        self["deal_cards"] = classic ? 6 : 9
+        self["deal_cards"] = classic ? 6 : (seats == 6 && count("deal_cards") == 8 ? 8 : 9)
         self["keep_cards"] = 6
-        self["min_bid"] = classic ? 2 : 5
+        if seats == 6 {
+            let opts = Self.sixMinBidOptions(for: points)
+            let cur = count("min_bid")
+            self["min_bid"] = .from((!useDefaultMin && opts.contains(cur)) ? cur : Self.sixDefaultMinBid(points: points, teams: sixPlayerTeams))
+        } else {
+            self["min_bid"] = classic ? 2 : 5
+        }
         self["max_bid"] = .from(points)
         self["allow_moon"] = .bool(!classic)
         if useDefault { self["target_score"] = .from(pitchDefaultTarget) }
@@ -96,8 +183,19 @@ struct HouseRules: Equatable, Codable {
         var parts: [String] = []
         switch kind {
         case .pitch:
-            parts = [pitchMode, "To \(target)", twoRule]
+            parts = [pitchMode, "To \(target)"]
+            if isSixHanded {
+                parts.append(isThreePairs ? "Three teams of 2" : "Two teams of 3")
+                if hasJokers {
+                    parts.append(count("deal_cards") == 8 ? "8 each + 6 kitty" : "9 each, no kitty")
+                }
+            }
+            parts.append(twoRule)
             if hasJokers { parts.append(jokerOrder) }
+            if isSixHanded {
+                parts.append("Min bid \(count("min_bid"))")
+                parts.append(flag("stick_dealer") ? "Stick dealer" : "All pass redeals")
+            }
             parts.append(flag("must_bid_to_win") ? "Bid to win" : "First to \(target)")
         case .rollingGreen:
             parts = ["\(count("deck_count")) decks", "\(count("hand_size")) cards each",

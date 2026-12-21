@@ -478,6 +478,29 @@ extension View {
 enum PitchScorePadBuilder {
     static func columns(for state: PitchSeatState, seatID: String) -> (columns: [PaperScoreColumn], teamMembers: [String: [String]]) {
         let isFixedTeams = !state.rules.callPartner && (state.seats.count == 4 || state.seats.count == 6)
+        let isThreePairs = isFixedTeams && state.seats.count == 6 && state.rules.sixPlayerTeams == "2v2v2"
+        if isThreePairs {
+            let rawPairs = (0..<3).map { g in
+                stride(from: g, to: state.seats.count, by: 3).map { state.seats[$0] }
+            }
+            let selfIdx = rawPairs.firstIndex(where: { $0.contains(seatID) }) ?? 0
+            let ordered = [rawPairs[selfIdx]] + rawPairs.enumerated().filter { $0.offset != selfIdx }.map(\.element)
+            var cols: [PaperScoreColumn] = []
+            var map: [String: [String]] = [:]
+            for (idx, members) in ordered.enumerated() {
+                let id = "pair_\(idx)"
+                map[id] = members
+                let labels = members.map { TableSeatFormatting.displayName($0, selfSeatID: seatID) }.joined(separator: " · ")
+                cols.append(PaperScoreColumn(
+                    id: id,
+                    title: idx == 0 ? "We" : labels,
+                    subtitle: idx == 0 ? labels : nil,
+                    isSelf: idx == 0,
+                    isWinner: state.winner.map { members.contains($0) } ?? false
+                ))
+            }
+            return (cols, map)
+        }
         if isFixedTeams {
             let teamASeats = stride(from: 0, to: state.seats.count, by: 2).map { state.seats[$0] }
             let teamBSeats = stride(from: 1, to: state.seats.count, by: 2).map { state.seats[$0] }
@@ -592,30 +615,66 @@ struct PitchHandTallySlipView: View {
     @Environment(\.equalPitchJokers) private var equalJokers
     let ledger: PitchHandLedgerWire
     let seatID: String
+    var seats: [String] = []
+    var sixPlayerTeams: String = "3v3"
     var compact: Bool = false
+
+    private var isSixHanded: Bool { seats.count == 6 }
+    private var isThreePairs: Bool { isSixHanded && sixPlayerTeams == "2v2v2" }
+
+    private var biddingSeatIDs: [String] {
+        if isSixHanded, let bIdx = seats.firstIndex(of: ledger.highBidder) {
+            let mod = isThreePairs ? 3 : 2
+            return seats.enumerated().filter { $0.offset % mod == bIdx % mod }.map(\.element)
+        }
+        return [ledger.highBidder, ledger.partner].compactMap { $0 }
+    }
 
     private var claimedAwards: [PitchPointAwardWire] {
         ledger.awards.filter { $0.wonBy != nil }
     }
 
     private var biddingAwards: [PitchPointAwardWire] {
-        claimedAwards.filter { $0.team == "bidding" || ($0.team == nil && ($0.wonBy == ledger.highBidder || $0.wonBy == ledger.partner)) }
+        let bidSet = Set(biddingSeatIDs)
+        return claimedAwards.filter { $0.team == "bidding" || ($0.team == nil && $0.wonBy.map(bidSet.contains) == true) }
     }
 
     private var defendingAwards: [PitchPointAwardWire] {
-        claimedAwards.filter { !($0.team == "bidding" || ($0.team == nil && ($0.wonBy == ledger.highBidder || $0.wonBy == ledger.partner))) }
+        let bidSet = Set(biddingSeatIDs)
+        return claimedAwards.filter { !($0.team == "bidding" || ($0.team == nil && $0.wonBy.map(bidSet.contains) == true)) }
+    }
+
+    private var defendingPairBreakdowns: [(title: String, points: Int, awards: [PitchPointAwardWire])] {
+        guard isThreePairs else { return [] }
+        return (0..<3).compactMap { g in
+            let members = stride(from: g, to: seats.count, by: 3).map { seats[$0] }
+            guard !members.contains(ledger.highBidder) else { return nil }
+            let set = Set(members)
+            let list = defendingAwards.filter { $0.wonBy.map(set.contains) == true }
+            let pts = list.reduce(0) { $0 + $1.points }
+            let label = members.map { TableSeatFormatting.displayName($0, selfSeatID: seatID) }.joined(separator: " & ")
+            return (label, pts, list)
+        }
     }
 
     private var bidderLine: String {
-        let bidder = TableSeatFormatting.displayName(ledger.highBidder, selfSeatID: seatID)
+        let names = biddingSeatIDs.map { TableSeatFormatting.displayName($0, selfSeatID: seatID) }
         let teamName: String
-        if let partner = ledger.partner, partner != ledger.highBidder {
-            teamName = "\(bidder) & \(TableSeatFormatting.displayName(partner, selfSeatID: seatID))"
+        if names.count <= 2 {
+            teamName = names.joined(separator: " & ")
         } else {
-            teamName = bidder
+            teamName = names.dropLast().joined(separator: ", ") + " & " + (names.last ?? "")
         }
         let bidPhrase = ledger.bidMoon ? "the Moon" : "\(ledger.bidAmount)"
         return ledger.bidMade ? "\(teamName) made \(bidPhrase)" : "\(teamName) set on \(bidPhrase)"
+    }
+
+    private var scoreSummaryText: String {
+        if isThreePairs {
+            let defParts = defendingPairBreakdowns.map { String($0.points) }.joined(separator: " · ")
+            return "\(ledger.biddingTeamPoints) · \(defParts)"
+        }
+        return "\(ledger.biddingTeamPoints) to \(ledger.defendingTeamPoints)"
     }
 
     var body: some View {
@@ -637,7 +696,7 @@ struct PitchHandTallySlipView: View {
                                 ? Color(red: 245.0 / 255.0, green: 124.0 / 255.0, blue: 132.0 / 255.0)
                                 : HousePalette.textPrimary
                         )
-                    Text("\(ledger.biddingTeamPoints) to \(ledger.defendingTeamPoints)")
+                    Text(scoreSummaryText)
                         .foregroundStyle(HousePalette.textSecondary)
                 }
                 .font(.system(size: compact ? 12.5 : 13.5, weight: .semibold).monospacedDigit())
@@ -648,7 +707,13 @@ struct PitchHandTallySlipView: View {
                 if !biddingAwards.isEmpty {
                     sideRow(title: "Bidding", points: ledger.biddingTeamPoints, awards: biddingAwards)
                 }
-                if !defendingAwards.isEmpty {
+                if isThreePairs {
+                    ForEach(Array(defendingPairBreakdowns.enumerated()), id: \.offset) { _, pair in
+                        if !pair.awards.isEmpty {
+                            sideRow(title: pair.title, points: pair.points, awards: pair.awards)
+                        }
+                    }
+                } else if !defendingAwards.isEmpty {
                     sideRow(title: "Defending", points: ledger.defendingTeamPoints, awards: defendingAwards)
                 }
             }

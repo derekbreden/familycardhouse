@@ -1,11 +1,19 @@
 export const games = {
-  pitch: { name: 'Pitch', seats: ['You', 'Grandpa', 'May', 'Frank', 'Jo'] },
+  pitch: { name: 'Pitch', seats: ['You', 'Grandpa', 'May', 'Frank', 'Jo'], sixthSeat: 'Sam' },
   rolling_green: { name: 'Rolling Green Shuffle', seats: ['You', 'Grandpa', 'May', 'Frank'] },
   nerts: { name: 'Nerts', seats: ['You', 'May', 'Frank', 'Jo'] },
   cribbage: { name: 'Cribbage', seats: ['You', 'Grandpa'] },
   bridge: { name: 'Bridge', seats: ['North', 'East', 'You', 'West'] },
   tiles: { name: 'Tiles', seats: ['You', 'Grandpa'] },
 };
+
+export function seatRoster(kind, seatCount) {
+  const game = games[kind];
+  if (kind !== 'pitch') return game.seats;
+  if (seatCount === 4) return game.seats.slice(0, 4);
+  if (seatCount === 6) return [...game.seats, game.sixthSeat];
+  return game.seats;
+}
 
 export async function engine(bytes) {
   const { instance } = await WebAssembly.instantiate(bytes, {

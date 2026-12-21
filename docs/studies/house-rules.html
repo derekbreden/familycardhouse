@@ -38,6 +38,7 @@
     <select id="seats" aria-label="Pitch players">
       <option value="5">5-handed</option>
       <option value="4">4-handed</option>
+      <option value="6">6-handed</option>
     </select>
     <select id="theme" aria-label="Appearance">
       <option value="light">Light card room</option>
@@ -51,7 +52,7 @@
   <iframe title="Family Card House · Sample house" allow="camera 'none'; microphone 'none'"></iframe>
 
   <script type="module">
-    import { engine, games } from '../../web/solo/engine.mjs';
+    import { engine, games, seatRoster } from '../../web/solo/engine.mjs';
     import { resolveGameRules } from '../../web/rules-ui.js';
 
     const app = document.querySelector('iframe');
@@ -78,7 +79,7 @@
     // preferences and confirmation flows run from the same sources as the app.
     window.prepareSample = frame => {
       const game = field('game').value, surface = field('surface').value;
-      const guests = game === 'pitch' ? games.pitch.seats.slice(0, +field('seats').value) : games[game].seats;
+      const guests = game === 'pitch' ? seatRoster('pitch', +field('seats').value) : games[game].seats;
       const steward = surface === 'guest' ? guests.find(id => id !== 'You') : 'You';
       const house = {
         house_id: 'sample', house_name: 'Sunday at home', your_seat_id: 'You', default_game: game,
@@ -155,7 +156,10 @@
         else if (surface === 'deck') button('btn-prefs');
         else if (['rules','variations','guest'].includes(surface)) {
           button('btn-toggle-rules');
-          if (surface === 'variations') doc.querySelector('.variations').open = true;
+          if (surface === 'variations') {
+            const fold = doc.querySelector('.variations, .pitch-settings details');
+            if (fold) fold.open = true;
+          }
         }
       };
       const ready = new MutationObserver(() => {

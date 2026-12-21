@@ -11,10 +11,11 @@ const total = (cards, value) => cards.reduce((sum, c) => sum + value(c), 0);
 const pass = { action: 'pass' };
 
 function pitch(view) {
-  const { your_hand: hand, current_trick: trick, trump, auction, partner_seat, you_are_partner, rules } = view.state;
+  const { your_hand: hand, current_trick: trick, trump, auction, partner_seat, you_are_partner, rules, seats } = view.state;
   const firstJokerHigh = rules?.first_joker_high ?? true;
   const lowToCaptor = rules?.low_to_captor ?? false;
   const classic = rules?.points_mode === 'three';
+  const sixThreeVsThree = seats?.length === 6 && rules?.six_player_teams !== '2v2v2';
   const strength = (c, suit = trump) => pitchTrumpStrength(c, suit, rules?.points_mode, firstJokerHigh) || 0;
   const points = c => pitchPointValue(c, trump, rules?.points_mode);
   const suitValue = s => total(hand, c =>
@@ -27,8 +28,9 @@ function pitch(view) {
       const bid = allowed(view, 'bid');
       if (!bid) return pass;
       const value = suitValue(suit);
+      const base = sixThreeVsThree ? 2.8 : 2.3;
       const target = classic ? (value >= 8 ? 4 : value >= 6 ? 3 : value >= 3 ? 2 : 0)
-        : Math.min(10, Math.floor(2.3 + value / 1.65));
+        : Math.min(10, Math.floor(base + value / 1.65));
       if (target < bid.min_amount && allowed(view, 'pass')) return pass;
       return { action: 'bid', amount: Math.max(bid.min_amount, Math.min(bid.max_amount, target)) };
     }
@@ -44,9 +46,15 @@ function pitch(view) {
       const passAct = allowed(view, 'kitty_pass');
       const drawAct = allowed(view, 'kitty_draw');
       const keep = rules?.keep_cards ?? 6;
-      if (passAct && (passAct.partner_hand_count ?? 0) < keep) return { action: 'kitty_pass' };
+      const targets = passAct?.targets?.length
+        ? passAct.targets
+        : (passAct?.to ? [{ seat: passAct.to, hand_count: passAct.partner_hand_count ?? 0 }] : []);
+      const needy = targets
+        .filter(t => (t.hand_count ?? 0) < keep)
+        .sort((a, b) => (a.hand_count ?? 0) - (b.hand_count ?? 0))[0];
+      if (needy) return { action: 'kitty_pass', to: needy.seat };
       if (drawAct) return { action: 'kitty_draw' };
-      return passAct ? { action: 'kitty_pass' } : null;
+      return targets[0] ? { action: 'kitty_pass', to: targets[0].seat } : null;
     }
     case 'exchange': {
       const { min_cards, mandatory_discard_card_ids, discardable_card_ids } = allowed(view, 'discard');
@@ -61,9 +69,18 @@ function pitch(view) {
         : !led || c.face.suit === led ? rank(c) : 0;
       const legal = hand.filter(c => ids.includes(c.id)).sort(by(power));
       const best = trick.reduce((win, p) => (!win || power(p.card) > power(win.card) ? p : win), null);
-      const bidding = seat => seat === auction.high_bidder || seat === partner_seat ||
-        (seat === view.seat && you_are_partner);
-      const partnerWinning = best && (partner_seat || you_are_partner) && bidding(best.seat) === bidding(view.seat);
+      const teamOf = seat => {
+        const n = seats?.length || 0;
+        const idx = seats ? seats.indexOf(seat) : -1;
+        if (!rules?.call_partner && idx >= 0) {
+          if (n === 4) return idx % 2;
+          if (n === 6) return rules?.six_player_teams === '2v2v2' ? idx % 3 : idx % 2;
+        }
+        if (seat === auction.high_bidder || seat === partner_seat || (seat === view.seat && you_are_partner)) return 'bid';
+        return (partner_seat || you_are_partner) ? 'def' : null;
+      };
+      const myTeam = teamOf(view.seat);
+      const partnerWinning = best && myTeam != null && best.seat !== view.seat && teamOf(best.seat) === myTeam;
       // When "two takes itself" (`!lowToCaptor`), sloughing the 2 of trump onto an opponent's trick keeps its point!
       const lossCost = c => (!lowToCaptor && c.face.rank === 'two' && c.face.suit === trump)
         ? -5

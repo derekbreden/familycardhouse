@@ -230,17 +230,21 @@ struct PitchGameView: View {
                             .accessibilityLabel(trump.rawValue)
                     }
                 }
-                if state.goingAlone || state.partnerSeat != nil || state.calledPartnerLabel != nil {
+                let extraTeammates = state.partnerRevealed && state.biddingTeam.count > 2
+                    ? state.biddingTeam.filter { $0 != seat }.map(name)
+                    : []
+                if state.goingAlone || state.partnerSeat != nil || !extraTeammates.isEmpty || state.calledPartnerLabel != nil {
                     let partner = state.partnerRevealed ? state.partnerSeat : nil
-                    let value = state.goingAlone ? "Alone" : (partner.map(name) ?? state.calledPartnerLabel ?? "")
+                    let teamStr = extraTeammates.isEmpty ? nil : extraTeammates.joined(separator: " · ")
+                    let value = state.goingAlone ? "Alone" : (partner.map(name) ?? teamStr ?? state.calledPartnerLabel ?? "")
                     Divider().frame(height: size * 2.6)
                     VStack(spacing: 2) {
-                        Text(state.goingAlone ? "Play" : partner == nil ? "Call" : "With")
+                        Text(state.goingAlone ? "Play" : (partner == nil && teamStr == nil) ? "Call" : "With")
                         Text(value)
                             .font(.system(size: size * 1.3, weight: .bold))
                             .foregroundStyle(value.contains("♥") || value.contains("♦") ?
                                 Color(red: 0.68, green: 0.08, blue: 0.15) : ScorePadPalette.inkHeader)
-                            .lineLimit(1).minimumScaleFactor(0.65).frame(maxWidth: size * 5)
+                            .lineLimit(1).minimumScaleFactor(0.65).frame(maxWidth: size * 6.5)
                             .fixedSize(horizontal: true, vertical: false)
                     }
                 }
@@ -548,7 +552,10 @@ struct PitchGameView: View {
     }
 
     private func kittyTray(profile: TableLayoutProfile) -> some View {
-        VStack(spacing: 12) {
+        let targets: [PitchKittyPassTarget] = !state.legal.kittyPassTargets.isEmpty
+            ? state.legal.kittyPassTargets
+            : (state.legal.kittyPassTo.map { [PitchKittyPassTarget(seat: $0, handCount: state.legal.kittyPartnerHandCount)] } ?? [])
+        return VStack(spacing: 12) {
             HStack(spacing: 16) {
                 CardBackView(style: .burgundy, width: profile.isCompact ? 48 : 64)
                 if let last = state.yourExchange?.lastKittyFlip {
@@ -563,9 +570,14 @@ struct PitchGameView: View {
                         Text(last.keptTrump ? "You kept this card" : "You tossed this card")
                             .font(.subheadline)
                     }
-                    if state.legal.canKittyPass {
-                        Text("Partner holds \(state.legal.kittyPartnerHandCount)")
-                            .font(.subheadline)
+                    if state.legal.canKittyPass && !targets.isEmpty {
+                        if targets.count == 1 {
+                            Text("\(name(targets[0].seat)) holds \(targets[0].handCount)")
+                                .font(.subheadline)
+                        } else {
+                            Text(targets.map { "\(name($0.seat)): \($0.handCount)" }.joined(separator: " · "))
+                                .font(.subheadline)
+                        }
                     }
                 }
                 .foregroundStyle(HousePalette.textPrimary)
@@ -577,8 +589,12 @@ struct PitchGameView: View {
                         .buttonStyle(IvoryCommitButtonStyle())
                 }
                 if state.legal.canKittyPass {
-                    Button("Pass to partner") { onAction(["action": "kitty_pass"]) }
+                    ForEach(targets) { target in
+                        Button("Pass to \(name(target.seat))") {
+                            onAction(["action": "kitty_pass", "to": .string(target.seat)])
+                        }
                         .buttonStyle(FeltRaisedButtonStyle())
+                    }
                 }
             }
         }
@@ -708,8 +724,12 @@ struct PitchGameView: View {
                 }
             } else {
                 VStack(spacing: 8) {
-                    CardBackView(style: .burgundy, width: profile.isCompact ? 46 : 58)
-                    Text(pointsMode == "three" ? "\(state.stockCount) undealt" : "\(state.stockCount) in kitty")
+                    if state.stockCount > 0 {
+                        CardBackView(style: .burgundy, width: profile.isCompact ? 46 : 58)
+                    }
+                    Text(state.stockCount == 0
+                        ? "All 54 dealt · no kitty"
+                        : (pointsMode == "three" ? "\(state.stockCount) undealt" : "\(state.stockCount) in kitty"))
                         .font(.caption.weight(.medium).monospacedDigit())
                         .foregroundStyle(HousePalette.textSecondary)
                 }
@@ -1014,7 +1034,10 @@ struct PitchGameView: View {
         let short = size.height < 470 && size.width > size.height
         let summaryCenter = VStack(spacing: short ? 7 : profile.isCompact ? 14 : 16) {
             if let winner = built.columns.first(where: \.isWinner) {
-                let names = winner.subtitle?.replacingOccurrences(of: " · ", with: " & ") ?? winner.title
+                let rawNames = (winner.subtitle ?? winner.title).components(separatedBy: " · ")
+                let names = rawNames.count <= 2
+                    ? rawNames.joined(separator: " & ")
+                    : rawNames.dropLast().joined(separator: ", ") + " & " + (rawNames.last ?? "")
                 Text("\(names) won the game")
                     .multilineTextAlignment(.center)
                     .font(.system(size: profile.isCompact ? 22 : 26, weight: .bold, design: .serif))
@@ -1033,8 +1056,14 @@ struct PitchGameView: View {
             .frame(maxWidth: profile.isCompact ? 500 : 540)
 
             if let ledger = state.lastLedger {
-                PitchHandTallySlipView(ledger: ledger, seatID: seatID, compact: profile.isCompact)
-                    .frame(maxWidth: profile.isCompact ? 500 : 540)
+                PitchHandTallySlipView(
+                    ledger: ledger,
+                    seatID: seatID,
+                    seats: state.seats,
+                    sixPlayerTeams: state.rules.sixPlayerTeams,
+                    compact: profile.isCompact
+                )
+                .frame(maxWidth: profile.isCompact ? 500 : 540)
             }
 
             if state.legal.canNextHand {

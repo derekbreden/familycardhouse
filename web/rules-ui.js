@@ -2,17 +2,37 @@ import { face } from './games/pitch-deck.js';
 import { choice, element, sheet, toggle } from './settings.js';
 
 const pitchModes = {
-  thirteen: { total: '13', target: 52, title: 'Both threes score 3.', math: [7, 3, 3], bid: 8 },
-  ten: { total: '10', target: 52, title: 'Only the trump three scores 3.', math: [7, 3], bid: 6 },
-  three: { total: '4', target: 11, title: 'Four ways to score 1.', math: [1, 1, 1, 1], bid: 2 },
+  thirteen: {
+    total: '13', target: 52, title: 'Both threes score 3.', math: [7, 3, 3], bid: 8,
+    minBids: [5, 6, 7], minDefault: { '3v3': 6, '2v2v2': 5 },
+  },
+  ten: {
+    total: '10', target: 52, title: 'Only the trump three scores 3.', math: [7, 3], bid: 6,
+    minBids: [4, 5, 6], minDefault: { '3v3': 5, '2v2v2': 4 },
+  },
+  three: {
+    total: '4', target: 11, title: 'Four ways to score 1.', math: [1, 1, 1, 1], bid: 2,
+    minBids: [2, 3], minDefault: { '3v3': 2, '2v2v2': 2 },
+  },
 };
 
-function applyPitchMode(rules, mode) {
+function pitchSixDefaultMinBid(mode, teams) {
+  return pitchModes[mode].minDefault[teams === '2v2v2' ? '2v2v2' : '3v3'];
+}
+
+function applyPitchMode(rules, mode, seatCount) {
   const classic = mode === 'three';
+  const six = seatCount === 6;
+  const teams = rules.six_player_teams === '2v2v2' ? '2v2v2' : '3v3';
+  const deal = classic ? 6 : (six && rules.deal_cards === 8 ? 8 : 9);
+  const minOptions = pitchModes[mode].minBids;
+  const minBid = six
+    ? (minOptions.includes(rules.min_bid) ? rules.min_bid : pitchSixDefaultMinBid(mode, teams))
+    : (classic ? 2 : 5);
   Object.assign(rules, {
     points_mode: mode, award_game_point: classic, trump_only: !classic,
-    deal_cards: classic ? 6 : 9, keep_cards: 6,
-    min_bid: classic ? 2 : 5, max_bid: Number(pitchModes[mode].total),
+    six_player_teams: teams, deal_cards: deal, keep_cards: 6,
+    min_bid: minBid, max_bid: Number(pitchModes[mode].total),
     allow_moon: !classic, allow_call_joker: false, enable_cut_ritual: false,
   });
 }
@@ -20,6 +40,7 @@ function applyPitchMode(rules, mode) {
 const defaults = {
   pitch: {
     points_mode: 'thirteen', target_score: 52, call_partner: true, trump_only: true,
+    six_player_teams: '3v3', deal_cards: 9, keep_cards: 6, min_bid: 5, stick_dealer: false,
     first_joker_high: true, allow_call_joker: false, low_to_captor: false,
     must_bid_to_win: true, auto_discard: true, enable_cut_ritual: false,
   },
@@ -41,7 +62,12 @@ export function resolveGameRules(kind, saved, seatCount) {
     if (!Number.isInteger(saved?.target_score) || saved.target_score < 1 || saved.target_score > 999) {
       rules.target_score = pitchModes[mode].target;
     }
-    applyPitchMode(rules, mode);
+    rules.six_player_teams = rules.six_player_teams === '2v2v2' ? '2v2v2' : '3v3';
+    if (seatCount === 6) {
+      if (saved?.stick_dealer == null) rules.stick_dealer = true;
+      if (saved?.min_bid == null) rules.min_bid = pitchSixDefaultMinBid(mode, rules.six_player_teams);
+    }
+    applyPitchMode(rules, mode, seatCount);
   }
   return rules;
 }
@@ -51,13 +77,17 @@ export function pitchName(r) {
 }
 
 export function summarizeRules(kind, saved, seats) {
-  const r = resolveGameRules(kind, saved);
+  const r = resolveGameRules(kind, saved, seats);
   const join = (...parts) => parts.filter(Boolean).join(' · ');
   switch (kind) {
     case 'pitch':
       return join(pitchName(r) + ' to ' + r.target_score,
+        seats === 6 && (r.six_player_teams === '2v2v2' ? 'Three teams of 2' : 'Two teams of 3'),
+        seats === 6 && r.points_mode !== 'three' && (r.deal_cards === 8 ? '8 each + 6 kitty' : '9 each, no kitty'),
         r.low_to_captor ? 'Trick winner takes low' : r.points_mode === 'three' ? 'Low takes itself' : 'Two takes itself',
         r.points_mode !== 'three' && (r.first_joker_high ? 'Equal jokers' : 'High & low jokers'),
+        seats === 6 && ('Min bid ' + r.min_bid),
+        seats === 6 && (r.stick_dealer ? 'Stick dealer' : 'All pass redeals'),
         r.must_bid_to_win ? 'Bid to win' : 'First to ' + r.target_score);
     case 'tiles': {
       const extra = ['q','z','x'].map(l => [l, r.extra_high_value_tiles + (r['extra_' + l] || 0)]);
@@ -176,6 +206,8 @@ function pitchSettings({ body, head, done, cancel, rules, readOnly, solo, seats,
   const saved = { ...rules };
   const savedSeats = seats;
   let customTarget = saved.target_score !== pitchModes[saved.points_mode].target;
+  let customMinBid = seats === 6 && saved.min_bid !== pitchSixDefaultMinBid(saved.points_mode, saved.six_player_teams);
+  let customStickDealer = seats === 6 && saved.stick_dealer === false;
   root.innerHTML = String.raw`
     <svg class="defs" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
     <defs>
@@ -244,6 +276,15 @@ function pitchSettings({ body, head, done, cancel, rules, readOnly, solo, seats,
         <text x="50" y="131" fill="#213545" text-anchor="middle" stroke="none" font-family="Georgia,serif" font-size="22" font-weight="bold" textLength="88" lengthAdjust="spacingAndGlyphs">JOKER</text>
       </g>
       <filter id="pr-mono" color-interpolation-filters="sRGB"><feColorMatrix type="saturate" values="0"/></filter>
+      <g id="pr-mini-fan">
+        <rect x="-15" y="-11" width="15" height="21" rx="2.5" fill="#f7f3e5" stroke="#103628" stroke-width="1.2" transform="rotate(-14 -7 0)"/>
+        <rect x="0" y="-11" width="15" height="21" rx="2.5" fill="#f7f3e5" stroke="#103628" stroke-width="1.2" transform="rotate(14 7 0)"/>
+        <rect x="-8.5" y="-12" width="17" height="24" rx="2.7" fill="#fffdf6" stroke="#103628" stroke-width="1.35"/>
+      </g>
+      <g id="pr-mini-back">
+        <rect x="0" y="0" width="22" height="31" rx="3.2" fill="#fffdf5" stroke="#103628" stroke-width="1.35"/>
+        <rect x="2.6" y="2.6" width="16.8" height="25.8" rx="1.8" fill="url(#pr-lattice)" stroke="#134330" stroke-width="1.1"/>
+      </g>
       <g id="pr-faces"></g>
     </defs>
     </svg>
@@ -307,11 +348,143 @@ function pitchSettings({ body, head, done, cancel, rules, readOnly, solo, seats,
         </div>
         <div class="tally">
           <div class="eq-note stack">
-            <p class="pane" data-deal="13">The off-jack (J♦) and off-three (3♦) are trump.</p>
-            <p class="pane" data-deal="10">J♦ stays trump. 3♦ plays as a plain diamond (0).</p>
-            <p class="pane" data-deal="4">Highest &amp; lowest trump dealt <span class="break">· </span><span>no jokers, off-jack or scoring threes.</span></p>
+            <p class="pane" data-points-pane="13">The off-jack (J♦) and off-three (3♦) are trump.</p>
+            <p class="pane" data-points-pane="10">J♦ stays trump. 3♦ plays as a plain diamond (0).</p>
+            <p class="pane" data-points-pane="4">Highest &amp; lowest trump dealt <span class="break">· </span><span>no jokers, off-jack or scoring threes.</span></p>
           </div>
           <div class="equation stack"></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="rule-block teams six-only" aria-labelledby="pr-teams-title">
+      <div class="heading">
+        <h2 id="pr-teams-title">Teams</h2>
+        <div class="options-grid" role="radiogroup" aria-labelledby="pr-teams-title">
+          <label class="choice"><input type="radio" name="six_player_teams" value="3v3" checked><span>Two teams of 3</span></label>
+          <label class="choice"><input type="radio" name="six_player_teams" value="2v2v2"><span>Three teams of 2</span></label>
+          <i class="joins" aria-hidden="true"></i>
+        </div>
+      </div>
+      <div class="lesson">
+        <figure class="oval-felt" id="pr-teams-fig" role="img">
+          <svg viewBox="0 0 292 162" aria-hidden="true">
+            <rect x="3" y="3" width="286" height="156" rx="78" fill="var(--baize)" stroke="var(--oval-border)" stroke-width="1.5"/>
+            <rect x="10" y="10" width="272" height="142" rx="71" fill="none" stroke="#c4e9d655" stroke-width="1"/>
+            <g class="teams-3v3">
+              <polygon points="146,133 56,54 236,54" fill="none" stroke="#adf0c9" stroke-width="2.2" stroke-linejoin="round" opacity=".92"/>
+              <polygon points="146,29 56,108 236,108" fill="none" stroke="#fffdf4" stroke-width="1.8" stroke-dasharray="4 4" stroke-linejoin="round" opacity=".62"/>
+              <g class="pr-seat-pill pill-cream" transform="translate(146 133)"><rect x="-26" y="-13" width="52" height="26" rx="13"/><text y="4.5">Pat</text></g>
+              <g class="pr-seat-pill pill-cream" transform="translate(56 54)"><rect x="-26" y="-13" width="52" height="26" rx="13"/><text y="4.5">Jo</text></g>
+              <g class="pr-seat-pill pill-cream" transform="translate(236 54)"><rect x="-26" y="-13" width="52" height="26" rx="13"/><text y="4.5">Sam</text></g>
+              <g class="pr-seat-pill pill-dark" transform="translate(146 29)"><rect x="-26" y="-13" width="52" height="26" rx="13"/><text y="4.5">Ed</text></g>
+              <g class="pr-seat-pill pill-dark" transform="translate(56 108)"><rect x="-26" y="-13" width="52" height="26" rx="13"/><text y="4.5">May</text></g>
+              <g class="pr-seat-pill pill-dark" transform="translate(236 108)"><rect x="-26" y="-13" width="52" height="26" rx="13"/><text y="4.5">Lou</text></g>
+            </g>
+            <g class="teams-2v2v2">
+              <line x1="56" y1="54" x2="236" y2="108" stroke="#fffdf4" stroke-width="2" stroke-dasharray="4.5 4.5" opacity=".7"/>
+              <line x1="56" y1="108" x2="236" y2="54" stroke="#adf0c9" stroke-width="2.4" opacity=".92"/>
+              <line x1="146" y1="29" x2="146" y2="133" stroke="#fffdf4" stroke-width="2.4" opacity=".94"/>
+              <g class="pr-seat-pill pill-cream" transform="translate(146 133)"><rect x="-26" y="-13" width="52" height="26" rx="13"/><text y="4.5">Pat</text></g>
+              <g class="pr-seat-pill pill-cream" transform="translate(146 29)"><rect x="-26" y="-13" width="52" height="26" rx="13"/><text y="4.5">Ed</text></g>
+              <g class="pr-seat-pill pill-mint" transform="translate(56 108)"><rect x="-26" y="-13" width="52" height="26" rx="13"/><text y="4.5">May</text></g>
+              <g class="pr-seat-pill pill-mint" transform="translate(236 54)"><rect x="-26" y="-13" width="52" height="26" rx="13"/><text y="4.5">Sam</text></g>
+              <g class="pr-seat-pill pill-dark" transform="translate(56 54)"><rect x="-26" y="-13" width="52" height="26" rx="13"/><text y="4.5">Jo</text></g>
+              <g class="pr-seat-pill pill-dark" transform="translate(236 108)"><rect x="-26" y="-13" width="52" height="26" rx="13"/><text y="4.5">Lou</text></g>
+            </g>
+          </svg>
+        </figure>
+        <div class="stack">
+          <div class="pane" data-when="teams-3v3">
+            <h3>Alternating seats, two teams.</h3>
+            <p>Every player sits between two opponents so tricks stay contested. All three teammates pool points on a two-column score sheet.</p>
+          </div>
+          <div class="pane" data-when="teams-2v2v2" inert>
+            <h3>Opposite partners, three pairs.</h3>
+            <p>Your partner sits straight across from you. Both defending pairs try to set the bidder, but each pair keeps only the points it takes.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="rule-block deal six-only" aria-labelledby="pr-deal-title">
+      <div class="heading">
+        <h2 id="pr-deal-title">The deal</h2>
+        <div class="pr-deal-controls">
+          <div class="options-grid pane" role="radiogroup" aria-labelledby="pr-deal-title">
+            <label class="choice"><input type="radio" name="deal_cards" value="9" checked><span>9 each, no kitty</span></label>
+            <label class="choice"><input type="radio" name="deal_cards" value="8"><span>8 each + 6 kitty</span></label>
+            <i class="joins" aria-hidden="true"></i>
+          </div>
+          <span class="no-kitty-lock pane" inert>6 each · 16 undealt</span>
+        </div>
+      </div>
+      <div class="lesson">
+        <figure class="oval-felt" id="pr-deal-fig" role="img">
+          <svg viewBox="0 0 292 162" aria-hidden="true">
+            <rect x="3" y="3" width="286" height="156" rx="78" fill="var(--baize)" stroke="var(--oval-border)" stroke-width="1.5"/>
+            <rect x="10" y="10" width="272" height="142" rx="71" fill="none" stroke="#c4e9d655" stroke-width="1"/>
+            <!-- Six fixed seat fans: identical geometry across all three deal states -->
+            <g class="pr-fan" transform="translate(146 27)"><use href="#pr-mini-fan"/><text class="pr-fan-n" y="4.5">9</text></g>
+            <g class="pr-fan" transform="translate(56 52)"><use href="#pr-mini-fan"/><text class="pr-fan-n" y="4.5">9</text></g>
+            <g class="pr-fan" transform="translate(236 52)"><use href="#pr-mini-fan"/><text class="pr-fan-n" y="4.5">9</text></g>
+            <g class="pr-fan" transform="translate(56 110)"><use href="#pr-mini-fan"/><text class="pr-fan-n" y="4.5">9</text></g>
+            <g class="pr-fan" transform="translate(236 110)"><use href="#pr-mini-fan"/><text class="pr-fan-n" y="4.5">9</text></g>
+            <g class="pr-fan" transform="translate(146 135)"><use href="#pr-mini-fan"/><text class="pr-fan-n" y="4.5">9</text></g>
+            <!-- Empty kitty slot (9 each, no kitty) -->
+            <g class="deal-none">
+              <rect x="135" y="61" width="22" height="31" rx="3.2" fill="none" stroke="#c4e9d6" stroke-width="1.4" stroke-dasharray="3.5 3" opacity=".62"/>
+              <text x="146" y="105" text-anchor="middle" fill="#c9e4d5" font-size="11.5" font-weight="580" opacity=".88">No kitty</text>
+            </g>
+            <!-- Uncovered 6-card kitty + clean +6 delta on bottom chair -->
+            <g class="deal-kitty">
+              <g transform="translate(131 60)">
+                <use href="#pr-mini-back" transform="translate(0 3) rotate(-6 11 15)"/>
+                <use href="#pr-mini-back" transform="translate(4 1.5)"/>
+                <use href="#pr-mini-back" transform="translate(8 0) rotate(5 11 15)"/>
+              </g>
+              <g transform="translate(173 75)">
+                <rect x="-11" y="-10" width="22" height="20" rx="10" fill="#adf0c9"/>
+                <text y="4.2" text-anchor="middle" fill="#0c3c2b" font-size="12" font-weight="780">6</text>
+              </g>
+              <path d="M146 95 L146 115 M141 110 L146 116 L151 110" stroke="#adf0c9" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+              <g transform="translate(182 135)">
+                <rect x="-16" y="-11" width="32" height="22" rx="11" fill="#adf0c9"/>
+                <text y="4.2" text-anchor="middle" fill="#0c3c2b" font-size="12.5" font-weight="780">+6</text>
+              </g>
+            </g>
+            <!-- 4-point classic: 6 each, 16 undealt face down -->
+            <g class="deal-classic">
+              <g transform="translate(131 61)">
+                <use href="#pr-mini-back" transform="translate(0 3) rotate(-6 11 15)"/>
+                <use href="#pr-mini-back" transform="translate(4 1.5)"/>
+                <use href="#pr-mini-back" transform="translate(8 0) rotate(5 11 15)"/>
+              </g>
+              <g transform="translate(176 76)">
+                <rect x="-14" y="-10" width="28" height="20" rx="10" fill="#0f382b" stroke="#c4e9d688" stroke-width="1.2"/>
+                <text y="4.2" text-anchor="middle" fill="#fffdf4" font-size="11.5" font-weight="720">16</text>
+              </g>
+              <text x="146" y="106" text-anchor="middle" fill="#c9e4d5" font-size="11.5" font-weight="580">Left face down</text>
+            </g>
+          </svg>
+        </figure>
+        <div class="stack">
+          <div class="pane" data-when="deal-9">
+            <h3>All 54 cards dealt out.</h3>
+            <p>Nine cards go to every chair with nothing left in the middle. After trump is named, off-suits sweep away and you play the trumps you hold (up to six).</p>
+          </div>
+          <div class="pane" data-when="deal-8-3v3" inert>
+            <h3>Bidder and teammates share a 6-card kitty.</h3>
+            <p>Eight cards go to each chair and six wait face down in the middle. After trump is named, the bidder and both teammates look through all six—passing the kitty to fill each hand—and burn extras over six.</p>
+          </div>
+          <div class="pane" data-when="deal-8-2v2v2" inert>
+            <h3>Bidder and partner share a 6-card kitty.</h3>
+            <p>Eight cards go to each chair and six wait face down in the middle. After trump is named, the bidder and opposite partner look through all six—passing the kitty to fill each hand—and burn extras over six.</p>
+          </div>
+          <div class="pane" data-when="deal-6" inert>
+            <h3>Six cards each, sixteen left face down.</h3>
+            <p>From a 52-card deck, thirty-six cards go out and sixteen stay untouched in the middle. Play the six cards you’re dealt.</p>
+          </div>
         </div>
       </div>
     </section>
@@ -401,6 +574,74 @@ function pitchSettings({ body, head, done, cancel, rules, readOnly, solo, seats,
             </div>
           </div>
         </section>
+        <section class="rule-block min-bid six-only" aria-labelledby="pr-minbid-title">
+          <div class="heading">
+            <h2 id="pr-minbid-title">Minimum bid</h2>
+            <div class="options-grid" id="pr-minbid-opts" role="radiogroup" aria-labelledby="pr-minbid-title">
+              <label class="choice"><input type="radio" name="min_bid" value="5"><span>5</span></label>
+              <label class="choice"><input type="radio" name="min_bid" value="6" checked><span>6</span></label>
+              <label class="choice"><input type="radio" name="min_bid" value="7"><span>7</span></label>
+              <i class="joins" aria-hidden="true"></i>
+            </div>
+          </div>
+          <div class="lesson">
+            <figure class="auction-tray" id="pr-minbid-fig" role="img">
+              <div class="tray-label">Opening auction</div>
+              <div class="bid-chips" id="pr-bid-chips"></div>
+            </figure>
+            <div class="stack">
+              <div>
+                <h3 id="pr-minbid-head">Opening bids start at 6.</h3>
+                <p id="pr-minbid-copy"></p>
+              </div>
+            </div>
+          </div>
+        </section>
+        <section class="rule-block all-pass six-only" aria-labelledby="pr-pass-title">
+          <div class="heading">
+            <h2 id="pr-pass-title">If everyone passes</h2>
+            <div class="options-grid" role="radiogroup" aria-labelledby="pr-pass-title">
+              <label class="choice"><input type="radio" name="stick_dealer" value="true" checked><span>Stick the dealer</span></label>
+              <label class="choice"><input type="radio" name="stick_dealer" value="false"><span>Redeal</span></label>
+              <i class="joins" aria-hidden="true"></i>
+            </div>
+          </div>
+          <div class="lesson">
+            <figure class="oval-felt" id="pr-pass-fig" role="img">
+              <svg viewBox="0 0 292 162" aria-hidden="true">
+                <rect x="3" y="3" width="286" height="156" rx="78" fill="var(--baize)" stroke="var(--oval-border)" stroke-width="1.5"/>
+                <rect x="10" y="10" width="272" height="142" rx="71" fill="none" stroke="#c4e9d655" stroke-width="1"/>
+                <g class="pr-pass-chip" transform="translate(56 108)"><rect x="-24" y="-11" width="48" height="22" rx="11"/><text y="4">Pass</text></g>
+                <g class="pr-pass-chip" transform="translate(56 54)"><rect x="-24" y="-11" width="48" height="22" rx="11"/><text y="4">Pass</text></g>
+                <g class="pr-pass-chip" transform="translate(146 29)"><rect x="-24" y="-11" width="48" height="22" rx="11"/><text y="4">Pass</text></g>
+                <g class="pr-pass-chip" transform="translate(236 54)"><rect x="-24" y="-11" width="48" height="22" rx="11"/><text y="4">Pass</text></g>
+                <g class="pr-pass-chip" transform="translate(236 108)"><rect x="-24" y="-11" width="48" height="22" rx="11"/><text y="4">Pass</text></g>
+                <g class="pass-stick">
+                  <path d="M210 116 Q186 130 176 132" stroke="#adf0c9" stroke-width="2" fill="none" stroke-dasharray="3 3"/>
+                  <g transform="translate(146 132)">
+                    <rect x="-56" y="-14" width="112" height="28" rx="14" fill="#fffdf4" stroke="#adf0c9" stroke-width="2.2"/>
+                    <text id="pr-stick-pill" y="4.5" text-anchor="middle" fill="#103b2d" font-size="13" font-weight="750">Dealer · Bid 6</text>
+                  </g>
+                </g>
+                <g class="pass-redeal">
+                  <g class="pr-pass-chip" transform="translate(146 133)"><rect x="-38" y="-11" width="76" height="22" rx="11"/><text y="4">Dealer pass</text></g>
+                  <path d="M135 67 A13 13 0 1 1 154 78 M153 71 L156 79 L148 79" stroke="#adf0c9" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+                  <text x="146" y="100" text-anchor="middle" fill="#fffdf4" font-size="11.5" font-weight="680">Next dealer</text>
+                </g>
+              </svg>
+            </figure>
+            <div class="stack">
+              <div class="pane" data-when="pass-stick">
+                <h3 id="pr-stick-head">Dealer takes 6.</h3>
+                <p>If all five other chairs pass, the dealer cannot pass and must open at the minimum bid and name trump.</p>
+              </div>
+              <div class="pane" data-when="pass-redeal" inert>
+                <h3>Pass the deck and redeal.</h3>
+                <p>If all six players pass, nobody is forced into a bad hand. The deal moves one chair clockwise and cards go out again.</p>
+              </div>
+            </div>
+          </div>
+        </section>
         <section class="rule-block winning" aria-labelledby="pr-win-title">
           <div class="heading">
             <h2 id="pr-win-title">Winning</h2>
@@ -424,7 +665,7 @@ function pitchSettings({ body, head, done, cancel, rules, readOnly, solo, seats,
                 <rect x="2" y="7.5" width="276" height="171" rx="6" fill="#fff9e9" stroke="#c5bcaa"/>
                 <rect x="2" y="6" width="276" height="169" rx="5" fill="#fffdf4" stroke="#d6cdbc"/>
                 <use href="#pr-spiral" x="18"/><use href="#pr-spiral" x="39.7"/><use href="#pr-spiral" x="61.4"/><use href="#pr-spiral" x="83.1"/><use href="#pr-spiral" x="104.8"/><use href="#pr-spiral" x="126.5"/><use href="#pr-spiral" x="148.2"/><use href="#pr-spiral" x="169.9"/><use href="#pr-spiral" x="191.6"/><use href="#pr-spiral" x="213.3"/><use href="#pr-spiral" x="235"/><use href="#pr-spiral" x="256.7"/>
-                <g fill="currentColor" text-anchor="middle">
+                <g id="pr-pad-2col" fill="currentColor" text-anchor="middle">
                   <g class="handwriting" font-size="23">
                     <text id="pr-bidder" x="70" y="42" transform="rotate(-3 70 45)">Pat</text>
                     <text id="pr-defender" x="210" y="42" transform="rotate(2 210 45)">May</text>
@@ -445,6 +686,30 @@ function pitchSettings({ body, head, done, cancel, rules, readOnly, solo, seats,
                     <text id="pr-won" class="handwriting" fill="#126048" x="140" y="160" font-size="22" transform="rotate(-2 140 160)"></text>
                   </g>
                 </g>
+                <g id="pr-pad-3col" fill="currentColor" text-anchor="middle" display="none">
+                  <path d="M96 28v104M186 28v104" stroke="#cfc6b2" stroke-width="1.2"/>
+                  <g class="handwriting" font-size="19">
+                    <text x="49" y="42">We</text>
+                    <text x="141" y="42">May·Sam</text>
+                    <text x="232" y="42">Jo·Lou</text>
+                  </g>
+                  <g font-size="12.5" fill="#526475" font-weight="550">
+                    <text id="pr-bid-label-3" x="49" y="62"></text>
+                    <text x="141" y="62">Defense</text>
+                    <text x="232" y="62">Defense</text>
+                  </g>
+                  <g class="handwriting" font-size="19" fill="#53697a">
+                    <text id="pr-bs3" x="49" y="90"></text><text id="pr-ds3a" x="141" y="90"></text><text id="pr-ds3b" x="232" y="90"></text>
+                  </g>
+                  <g class="handwriting" font-size="25">
+                    <text id="pr-be3" x="49" y="123"></text><text id="pr-de3a" x="141" y="123"></text><text id="pr-de3b" x="232" y="123"></text>
+                  </g>
+                  <text class="keepPlaying handwriting" id="pr-play-on-3" x="140" y="160" font-size="19" transform="rotate(-1 140 160)"></text>
+                  <g class="winMark">
+                    <path d="M167 98c-36-9-60 4-57 19 3 20 66 19 68-3 2-12-20-21-46-14" stroke="#b6353e" stroke-width="2.6" stroke-linecap="round" fill="none"/>
+                    <text id="pr-won-3" class="handwriting" fill="#126048" x="140" y="160" font-size="20" transform="rotate(-2 140 160)"></text>
+                  </g>
+                </g>
               </svg>
             </figure>
             <div class="stack">
@@ -462,6 +727,10 @@ function pitchSettings({ body, head, done, cancel, rules, readOnly, solo, seats,
     two: rules.low_to_captor ? 'trick' : 'self',
     rank: rules.first_joker_high ? 'equal' : 'high',
     win: rules.must_bid_to_win ? 'bid' : 'first',
+    teams: rules.six_player_teams === '2v2v2' ? '2v2v2' : '3v3',
+    deal: rules.points_mode === 'three' ? '6' : (rules.deal_cards === 8 ? '8' : '9'),
+    minBid: rules.min_bid,
+    stick: rules.stick_dealer ? 'stick' : 'redeal',
   });
 
   function faces() {
@@ -503,7 +772,7 @@ function pitchSettings({ body, head, done, cancel, rules, readOnly, solo, seats,
 
   for (const {total: points, math} of Object.values(pitchModes)) {
     const sum=document.createElement('div');
-    sum.dataset.deal=points;
+    sum.dataset.pointsPane=points;
     sum.className='pane';
     sum.innerHTML=math.join('<i>+</i>')+'<i>=</i><b>'+points+' points</b>';
     $('.equation').append(sum);
@@ -517,22 +786,75 @@ function pitchSettings({ body, head, done, cancel, rules, readOnly, solo, seats,
   }
   function setText(selector, str) {
     const element = $(selector);
-    if (element.textContent!==String(str)) element.textContent = str;
+    if (element && element.textContent!==String(str)) element.textContent = str;
   }
   function visibility(node,show) {
+    if (!node || node === root || node === document.documentElement || node === document.body) return;
     node.inert = !show;
   }
-  function scorebook({mode,score,win}) {
-    const teams = seats === 4 || seats === 6;
-    const [bidder,defender] = teams?['We','They']:['Pat','May'];
+  function syncMinBidChoices() {
+    const opts = pitchModes[rules.points_mode].minBids;
+    const grid = $('#pr-minbid-opts');
+    if (!grid) return;
+    grid.style.setProperty('--count', String(opts.length));
+    const labels = [...grid.querySelectorAll('.choice')];
+    if (readOnly) {
+      labels.forEach((lbl, i) => {
+        const val = opts[i];
+        lbl.hidden = val !== rules.min_bid;
+        if (val != null) lbl.querySelector('span').textContent = String(val);
+      });
+      return;
+    }
+    labels.forEach((lbl, i) => {
+      const val = opts[i];
+      const inp = lbl.querySelector('input');
+      if (val == null) {
+        lbl.hidden = true;
+        if (inp) { inp.disabled = true; inp.checked = false; }
+      } else {
+        lbl.hidden = false;
+        if (inp) {
+          inp.disabled = false;
+          inp.value = String(val);
+          inp.checked = val === rules.min_bid;
+        }
+        lbl.querySelector('span').textContent = String(val);
+      }
+    });
+  }
+  function scorebook({mode,score,win,teams}) {
+    const isTeams = seats === 4 || seats === 6;
+    const threePairs = seats === 6 && teams === '2v2v2';
+    const [bidder,defender] = isTeams?['We','They']:['Pat','May'];
     const bid = pitchModes[rules.points_mode].bid;
     // For short games a made bid would end the game before the example works.
     const set = score <= bid;
     const startBid = Math.max(0,score-bid-2), endBid = set?'Set':startBid+bid;
     const taken = Number(mode)-(set?0:bid);
     const startDef = Math.max(0,score-Math.ceil(taken/2)), endDef = startDef+taken;
-    const winner = defender+(teams?' win':' wins')+'!';
+    const winner = defender+(isTeams?' win':' wins')+'!';
     setText('.winning .choice:nth-child(2) span','First to '+score);
+    $('#pr-pad-2col').setAttribute('display', threePairs ? 'none' : 'inline');
+    $('#pr-pad-3col').setAttribute('display', threePairs ? 'inline' : 'none');
+    if (threePairs) {
+      const takenA = Math.max(1, Math.ceil(taken * 0.65));
+      const takenB = Math.max(0, taken - takenA);
+      const startA = Math.max(0, score - Math.ceil(takenA / 2)), endA = startA + takenA;
+      const startB = Math.max(0, startA - 4), endB = startB + takenB;
+      setText('#pr-bid-label-3','Bid '+bid);
+      setText('#pr-bs3',startBid); setText('#pr-be3',endBid);
+      setText('#pr-ds3a',startA); setText('#pr-de3a',endA);
+      setText('#pr-ds3b',startB); setText('#pr-de3b',endB);
+      setText('#pr-play-on-3','past '+score+' · play on ↓');
+      setText('#pr-won-3','✓ May & Sam win!');
+      setText('#pr-bid-story','May & Sam pass '+score+' on defense. To win, they still have to make their own bid and finish with at least '+score+'.');
+      setText('#pr-first-title','First to '+score+' wins.');
+      setText('#pr-first-story','May & Sam reach '+endA+' on defense. That’s enough to win, even though we won the bid.');
+      const bidding = set ? ' and are set' : ', '+startBid+' to '+endBid;
+      $('.scorebook').setAttribute('aria-label','We bid '+bid+bidding+'. May & Sam on defense, '+startA+' to '+endA+'. Jo & Lou on defense, '+startB+' to '+endB+'. '+(win==='bid'?'Play on.':'May & Sam win!'));
+      return;
+    }
     setText('#pr-bidder',bidder);
     setText('#pr-defender',defender);
     setText('#pr-bid-label','Bid '+bid);
@@ -540,21 +862,23 @@ function pitchSettings({ body, head, done, cancel, rules, readOnly, solo, seats,
     setText('#pr-ds',startDef); setText('#pr-de',endDef);
     setText('#pr-play-on','past '+score+' · play on ↓');
     setText('#pr-won','✓ '+winner);
-    setText('#pr-bid-story',defender+(teams?' pass ':' passes ')+score+' on defense. To win, '+(teams?'they still have to make their':'she still has to make her')+' own bid and finish with at least '+score+'.');
+    setText('#pr-bid-story',defender+(isTeams?' pass ':' passes ')+score+' on defense. To win, '+(isTeams?'they still have to make their':'she still has to make her')+' own bid and finish with at least '+score+'.');
     setText('#pr-first-title','First to '+score+' wins.');
-    setText('#pr-first-story',defender+(teams?' reach ':' reaches ')+endDef+' on defense. That’s enough to win, even though '+(teams?'we':'Pat')+' won the bid.');
-    const bidding = set ? (teams?' and are set':' and is set') : ', '+startBid+' to '+endBid;
-    $('.scorebook').setAttribute('aria-label',bidder+(teams?' bid ':' bids ')+bid+bidding+'. '+defender+' on defense, '+startDef+' to '+endDef+'. '+(win==='bid'?'Play on.':winner));
+    setText('#pr-first-story',defender+(isTeams?' reach ':' reaches ')+endDef+' on defense. That’s enough to win, even though '+(isTeams?'we':'Pat')+' won the bid.');
+    const bidding = set ? (isTeams?' and are set':' and is set') : ', '+startBid+' to '+endBid;
+    $('.scorebook').setAttribute('aria-label',bidder+(isTeams?' bid ':' bids ')+bid+bidding+'. '+defender+' on defense, '+startDef+' to '+endDef+'. '+(win==='bid'?'Play on.':winner));
   }
   function preview(state) {
-    const {mode,rank,two,win} = state;
-    const classic = mode==='4', high = rank==='high', full = mode==='13';
+    const {mode,rank,two,win,teams,deal,minBid,stick} = state;
+    const classic = mode==='4', high = rank==='high', full = mode==='13', six = seats === 6;
     const info = pitchModes[rules.points_mode];
-    Object.assign(root.dataset,{mode,rank,two,win});
+    Object.assign(root.dataset,{mode,rank,two,win,teams,dealMode:deal,stick});
+    root.classList.toggle('is-six', six);
+    for (const sec of all('.six-only')) sec.hidden = !six;
     setText('#pr-counter',info.title);
     setText('#pr-size',classic ? '52 cards' : '54 cards');
     setText('#pr-suits',classic?'All four suits':'Trump only');
-    for (const pane of all('[data-deal]')) visibility(pane,mode===pane.dataset.deal);
+    for (const pane of all('.pane[data-points-pane]')) visibility(pane,mode===pane.dataset.pointsPane);
     setText('.off3 .val',full?'+3':'0');
     visibility($('.classic'),classic);
     visibility($('.lineup'),!classic);
@@ -574,8 +898,60 @@ function pitchSettings({ body, head, done, cancel, rules, readOnly, solo, seats,
     visibility($('.jack-row'),!classic);
     visibility($('.pack'),classic);
     $('.jack-row').setAttribute('aria-label','Off-jack of diamonds, '+jokers+', ten of hearts in descending order.');
-    const active = [classic?'low-'+two:two,classic?'none':rank,win];
-    for (const pane of all('[data-when]')) visibility(pane,active.includes(pane.dataset.when));
+
+    // Six-handed previews
+    for (const n of all('.pr-fan-n')) n.textContent = deal;
+    visibility($('.pr-deal-controls .options-grid'), !classic);
+    for (const control of all('input[name=deal_cards]')) control.disabled = classic;
+    visibility($('.no-kitty-lock'), classic);
+    $('#pr-teams-fig').setAttribute('aria-label', teams === '3v3'
+      ? 'Six chairs in two alternating teams of three: Pat, Jo, and Sam against Ed, May, and Lou.'
+      : 'Six chairs in three opposite pairs: Pat with Ed, May with Sam, and Jo with Lou.');
+    $('#pr-deal-fig').setAttribute('aria-label', classic
+      ? 'Six cards dealt to each of the six chairs, with sixteen cards left face down in the center.'
+      : deal === '8'
+        ? 'Eight cards dealt to each chair and a six-card face-down kitty in the center for the bidder and partner(s).'
+        : 'Nine cards dealt to each of the six chairs with an empty kitty in the center.');
+
+    syncMinBidChoices();
+    const maxBid = Number(mode);
+    const chips = ['Pass'];
+    for (let b = minBid; b <= Math.min(maxBid, minBid + 4); b++) chips.push(String(b));
+    if (maxBid > minBid + 4) chips.push('…', String(maxBid));
+    if (!classic) chips.push('Moon');
+    const chipBox = $('#pr-bid-chips');
+    if (chipBox) {
+      chipBox.innerHTML = chips.map(ch => {
+        const cls = ch === 'Pass' ? 'bid-chip is-pass'
+          : ch === String(minBid) ? 'bid-chip is-open'
+          : ch === '…' ? 'bid-chip is-dots'
+          : 'bid-chip';
+        return `<span class="${cls}">${ch}</span>`;
+      }).join('');
+    }
+    setText('#pr-minbid-head', 'Opening bids start at ' + minBid + '.');
+    setText('#pr-minbid-copy', classic
+      ? 'With four points in the hand, opening at ' + minBid + ' keeps the auction brisk across six seats.'
+      : teams === '2v2v2'
+        ? 'With three pairs splitting the trump suit, opening at ' + minBid + ' lets a pair bid realistic hands.'
+        : 'With three teammates pooling trump, opening at ' + minBid + ' discourages cheap bids and rewards honest hands.');
+    $('#pr-minbid-fig').setAttribute('aria-label', 'Opening auction options starting at bid ' + minBid + ' up to ' + maxBid + (classic ? '.' : ' or Shoot the Moon.'));
+    setText('#pr-stick-pill', 'Dealer · Bid ' + minBid);
+    setText('#pr-stick-head', 'Dealer takes ' + minBid + '.');
+    $('#pr-pass-fig').setAttribute('aria-label', stick === 'stick'
+      ? 'Five chairs pass, sticking the dealer with the minimum bid of ' + minBid + '.'
+      : 'All six chairs pass and the deal moves clockwise to the next dealer.');
+
+    const dealPane = classic ? 'deal-6' : (deal === '8' ? ('deal-8-' + teams) : 'deal-9');
+    const active = [
+      classic?'low-'+two:two,
+      classic?'none':rank,
+      win,
+      'teams-' + teams,
+      dealPane,
+      'pass-' + stick,
+    ];
+    for (const pane of all('.pane[data-when]')) visibility(pane,active.includes(pane.dataset.when));
     scorebook(state);
   }
 
@@ -592,14 +968,21 @@ function pitchSettings({ body, head, done, cancel, rules, readOnly, solo, seats,
     onChange(seats);
   }
 
+  function syncRadios() {
+    for (const input of body.querySelectorAll('input[type=radio]')) {
+      input.checked = input.value === String(input.name === 'seats' ? seats : rules[input.name]);
+    }
+  }
+
   function restore() {
     Object.assign(rules, saved);
     if (solo) seats = savedSeats;
     customTarget = saved.target_score !== pitchModes[saved.points_mode].target;
+    customMinBid = seats === 6 && saved.min_bid !== pitchSixDefaultMinBid(saved.points_mode, saved.six_player_teams);
+    customStickDealer = seats === 6 && saved.stick_dealer === false;
     target.value = String(saved.target_score);
-    for (const input of body.querySelectorAll('input[type=radio]')) {
-      input.checked = input.value === String(input.name === 'seats' ? seats : rules[input.name]);
-    }
+    syncMinBidChoices();
+    syncRadios();
     update();
   }
 
@@ -638,20 +1021,47 @@ function pitchSettings({ body, head, done, cancel, rules, readOnly, solo, seats,
       const { type, name, value } = event.target;
       if (type !== 'radio') return;
       if (name === 'points_mode') {
-        applyPitchMode(rules, value);
+        if (!customMinBid && seats === 6) {
+          rules.min_bid = pitchSixDefaultMinBid(value, rules.six_player_teams);
+        }
+        applyPitchMode(rules, value, seats);
         if (!customTarget && scoreValid(target.value)) {
           rules.target_score = pitchModes[value].target;
           target.value = String(rules.target_score);
         }
+        syncMinBidChoices();
+        syncRadios();
+      } else if (name === 'six_player_teams') {
+        rules.six_player_teams = value === '2v2v2' ? '2v2v2' : '3v3';
+        if (!customMinBid && seats === 6) {
+          rules.min_bid = pitchSixDefaultMinBid(rules.points_mode, rules.six_player_teams);
+          syncMinBidChoices();
+        }
+      } else if (name === 'deal_cards') {
+        rules.deal_cards = Number(value) === 8 ? 8 : 9;
+      } else if (name === 'min_bid') {
+        rules.min_bid = Number(value);
+        customMinBid = true;
+      } else if (name === 'stick_dealer') {
+        rules.stick_dealer = value === 'true';
+        customStickDealer = true;
       } else {
         rules[name] = value === 'true';
       }
       update();
     };
     if (solo) {
-      body.prepend(choice('seats', 'Players', [[4, '4-handed'], [5, '5-handed']], seats, (_, count) => {
+      body.prepend(choice('seats', 'Players', [[4, '4-handed'], [5, '5-handed'], [6, '6-handed']], seats, (_, count) => {
+        const wasSix = seats === 6;
         seats = count;
         rules.call_partner = count === 5;
+        if (count === 6 && !wasSix) {
+          if (!customStickDealer) rules.stick_dealer = true;
+          if (!customMinBid) rules.min_bid = pitchSixDefaultMinBid(rules.points_mode, rules.six_player_teams);
+        }
+        applyPitchMode(rules, rules.points_mode, seats);
+        syncMinBidChoices();
+        syncRadios();
         update();
       }));
     }
@@ -676,7 +1086,15 @@ function pitchSettings({ body, head, done, cancel, rules, readOnly, solo, seats,
   document.addEventListener('keydown', escape);
   dialog.addEventListener('close', () => document.removeEventListener('keydown', escape), { once: true });
   return count => {
+    const wasSix = seats === 6;
     seats = count;
+    if (!readOnly && count === 6 && !wasSix) {
+      if (!customStickDealer) rules.stick_dealer = true;
+      if (!customMinBid) rules.min_bid = pitchSixDefaultMinBid(rules.points_mode, rules.six_player_teams);
+      applyPitchMode(rules, rules.points_mode, seats);
+      syncMinBidChoices();
+      syncRadios();
+    }
     preview(values());
   };
 }
@@ -692,7 +1110,7 @@ export function openRules({ kind, name, rules, seatCount, solo = false, readOnly
   head.append(actions);
   const error = element('p', 'status-note');
   error.setAttribute('role', 'alert');
-  const original = resolveGameRules(kind, rules);
+  const original = resolveGameRules(kind, rules, seatCount);
   if (kind === 'pitch' && !readOnly && !solo) original.call_partner = true;
   const r = { ...original };
   let seats = seatCount;

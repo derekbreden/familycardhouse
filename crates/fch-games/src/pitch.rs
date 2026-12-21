@@ -57,6 +57,15 @@ impl PointsMode {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SixPlayerTeams {
+    #[default]
+    #[serde(rename = "3v3")]
+    ThreeVsThree,
+    #[serde(rename = "2v2v2")]
+    TwoVsTwoVsTwo,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PitchRules {
@@ -68,6 +77,9 @@ pub struct PitchRules {
     pub max_bid: u8,
     pub allow_moon: bool,
     pub stick_dealer: bool,
+    /// Six-handed partnership structure: `"3v3"` (two alternating teams of three, default)
+    /// or `"2v2v2"` (three opposite pairs, each keeping only its own captured points).
+    pub six_player_teams: SixPlayerTeams,
     /// When `false` (default), "two takes itself" — the player who plays Low keeps
     /// the Low point even when another seat wins the trick.
     pub low_to_captor: bool,
@@ -109,6 +121,7 @@ impl Default for PitchRules {
             max_bid: 13,
             allow_moon: true,
             stick_dealer: false,
+            six_player_teams: SixPlayerTeams::ThreeVsThree,
             low_to_captor: false,
             first_joker_high: true,
             allow_call_joker: false,
@@ -562,7 +575,10 @@ enum PitchAction {
         call_partner_rank: Option<String>,
     },
     KittyDraw,
-    KittyPass,
+    KittyPass {
+        #[serde(default)]
+        to: Option<SeatId>,
+    },
     KittyDone,
     Discard {
         card_ids: Vec<CardId>,
@@ -1007,11 +1023,32 @@ impl PitchEngine {
         self.rules.call_partner && self.seats.len() == 5
     }
 
-    fn uses_four_player_kitty(&self) -> bool {
-        self.seats.len() == 4
+    fn is_three_pairs(&self) -> bool {
+        self.seats.len() == 6 && self.rules.six_player_teams == SixPlayerTeams::TwoVsTwoVsTwo
+    }
+
+    fn uses_team_kitty(&self) -> bool {
+        matches!(self.seats.len(), 4 | 6)
             && !self.uses_called_partner()
             && self.rules.effective_trump_only()
             && !self.stock.is_empty()
+    }
+
+    fn fixed_partner_for_seat(&self, seat_idx: usize) -> Option<usize> {
+        match (self.seats.len(), self.rules.six_player_teams) {
+            (4, _) => Some((seat_idx + 2) % 4),
+            (6, SixPlayerTeams::TwoVsTwoVsTwo) => Some((seat_idx + 3) % 6),
+            _ => None,
+        }
+    }
+
+    fn teammate_indices_clockwise(&self, seat_idx: usize) -> Vec<usize> {
+        match (self.seats.len(), self.rules.six_player_teams) {
+            (4, _) => vec![(seat_idx + 2) % 4],
+            (6, SixPlayerTeams::ThreeVsThree) => vec![(seat_idx + 2) % 6, (seat_idx + 4) % 6],
+            (6, SixPlayerTeams::TwoVsTwoVsTwo) => vec![(seat_idx + 3) % 6],
+            _ => Vec::new(),
+        }
     }
 
     fn ensure_exchange_vectors(&mut self) {
@@ -1159,9 +1196,14 @@ impl PitchEngine {
             return Vec::new();
         };
         if !self.uses_called_partner() {
-            match self.seats.len() {
-                4 => vec![bidder_idx, (bidder_idx + 2) % 4],
-                6 => (0..6).filter(|i| i % 2 == bidder_idx % 2).collect(),
+            match (self.seats.len(), self.rules.six_player_teams) {
+                (4, _) => vec![bidder_idx, (bidder_idx + 2) % 4],
+                (6, SixPlayerTeams::ThreeVsThree) => {
+                    (0..6).filter(|i| i % 2 == bidder_idx % 2).collect()
+                }
+                (6, SixPlayerTeams::TwoVsTwoVsTwo) => {
+                    (0..6).filter(|i| i % 3 == bidder_idx % 3).collect()
+                }
                 _ => vec![bidder_idx],
             }
         } else if let Some(p) = self.partner_idx {
@@ -1667,24 +1709,53 @@ impl PitchEngine {
             }
             PointsMode::Three => {
                 if self.rules.award_game_point {
-                    let mut bid_pips = 0u32;
-                    let mut def_pips = 0u32;
-                    for (_, wb, c) in &played_entries {
-                        if is_bidding_seat(wb) {
-                            bid_pips += game_pip_points(c);
-                        } else {
-                            def_pips += game_pip_points(c);
+                    let (winner_seat, team) = if self.is_three_pairs() {
+                        let mut pair_pips = [0u32; 3];
+                        for (_, wb, c) in &played_entries {
+                            if let Some(i) = self.seat_index(wb) {
+                                pair_pips[i % 3] += game_pip_points(c);
+                            }
                         }
-                    }
-                    let (winner_seat, team) = if bid_pips > def_pips {
-                        (Some(self.seats[bidder_idx].clone()), Some("bidding".into()))
-                    } else if def_pips > bid_pips {
-                        let def_seat = (0..self.seats.len())
-                            .find(|i| !bidding_indices.contains(i))
-                            .map(|i| self.seats[i].clone());
-                        (def_seat, Some("defending".into()))
+                        let max_pips = *pair_pips.iter().max().unwrap_or(&0);
+                        let winners: Vec<usize> =
+                            (0..3).filter(|&t| pair_pips[t] == max_pips).collect();
+                        if winners.len() == 1 && max_pips > 0 {
+                            let win_pair = winners[0];
+                            let bid_pair = bidder_idx % 3;
+                            let rep = if win_pair == bid_pair {
+                                self.seats[bidder_idx].clone()
+                            } else {
+                                self.seats[win_pair].clone()
+                            };
+                            let side = if win_pair == bid_pair {
+                                "bidding"
+                            } else {
+                                "defending"
+                            };
+                            (Some(rep), Some(side.into()))
+                        } else {
+                            (None, None)
+                        }
                     } else {
-                        (None, None)
+                        let mut bid_pips = 0u32;
+                        let mut def_pips = 0u32;
+                        for (_, wb, c) in &played_entries {
+                            if is_bidding_seat(wb) {
+                                bid_pips += game_pip_points(c);
+                            } else {
+                                def_pips += game_pip_points(c);
+                            }
+                        }
+                        if bid_pips > def_pips {
+                            (Some(self.seats[bidder_idx].clone()), Some("bidding".into()))
+                        } else if def_pips > bid_pips {
+                            let def_seat = (0..self.seats.len())
+                                .find(|i| !bidding_indices.contains(i))
+                                .map(|i| self.seats[i].clone());
+                            (def_seat, Some("defending".into()))
+                        } else {
+                            (None, None)
+                        }
                     };
                     awards.push(PointAward {
                         category: "game".into(),
@@ -1702,6 +1773,7 @@ impl PitchEngine {
         let mut bidding_team_points = 0i32;
         let mut defending_team_points = 0i32;
         let mut total_awarded_points = 0i32;
+        let mut pair_points = [0i32; 3];
         for a in &awards {
             if let Some(team) = &a.team {
                 total_awarded_points += a.points;
@@ -1709,6 +1781,13 @@ impl PitchEngine {
                     bidding_team_points += a.points;
                 } else {
                     defending_team_points += a.points;
+                }
+            }
+            if self.is_three_pairs() {
+                if let Some(wb) = &a.won_by {
+                    if let Some(i) = self.seat_index(wb) {
+                        pair_points[i % 3] += a.points;
+                    }
                 }
             }
         }
@@ -1734,6 +1813,8 @@ impl PitchEngine {
                 } else {
                     -i32::from(bid_amount)
                 }
+            } else if self.is_three_pairs() {
+                pair_points[idx % 3]
             } else {
                 defending_team_points
             };
@@ -1854,18 +1935,29 @@ impl PitchEngine {
                     }));
                 }
                 PitchPhase::Kitty if self.kitty_holder == Some(seat_idx) => {
-                    let partner_idx = (seat_idx + 2) % self.seats.len();
-                    // The entire 18-card kitty is always exhausted between bidder and partner;
+                    let teammates = self.teammate_indices_clockwise(seat_idx);
+                    // The entire team kitty is always exhausted among the bidder and partner(s);
                     // nothing is ever left face-down in the kitty.
-                    if !self.stock.is_empty() {
+                    if !self.stock.is_empty() && !teammates.is_empty() {
+                        let default_partner = teammates[0];
+                        let targets: Vec<Value> = teammates
+                            .iter()
+                            .map(|&idx| {
+                                json!({
+                                    "seat": self.seats[idx],
+                                    "hand_count": self.hands[idx].len(),
+                                })
+                            })
+                            .collect();
                         allowed.push(json!({
                             "action": "kitty_draw",
                             "kitty_remaining": self.stock.len(),
                         }));
                         allowed.push(json!({
                             "action": "kitty_pass",
-                            "to": self.seats[partner_idx],
-                            "partner_hand_count": self.hands[partner_idx].len(),
+                            "to": self.seats[default_partner],
+                            "partner_hand_count": self.hands[default_partner].len(),
+                            "targets": targets,
                             "kitty_remaining": self.stock.len(),
                         }));
                     }
@@ -1979,14 +2071,23 @@ impl PitchEngine {
                     .map(|i| self.seats[i].as_str())
                     .unwrap_or("bidder")
             ),
-            PitchPhase::Kitty => format!(
-                "Hand {}: Kitty ({} left) — {} may look at the next card or pass to partner.",
-                self.hand_number,
-                self.stock.len(),
-                self.kitty_holder
-                    .map(|i| self.seats[i].as_str())
-                    .unwrap_or("bidder")
-            ),
+            PitchPhase::Kitty => {
+                let target_word = if self.seats.len() == 6
+                    && self.rules.six_player_teams == SixPlayerTeams::ThreeVsThree
+                {
+                    "a teammate"
+                } else {
+                    "partner"
+                };
+                format!(
+                    "Hand {}: Kitty ({} left) — {} may look at the next card or pass to {target_word}.",
+                    self.hand_number,
+                    self.stock.len(),
+                    self.kitty_holder
+                        .map(|i| self.seats[i].as_str())
+                        .unwrap_or("bidder")
+                )
+            }
             PitchPhase::Exchange => {
                 let remaining = self.exchanged.iter().filter(|&&done| !done).count();
                 format!(
@@ -2355,15 +2456,15 @@ impl GameEngine for PitchEngine {
 
                 let mode = self.rules.points_mode;
 
-                if self.uses_four_player_kitty() {
-                    let partner_idx = (seat_idx + 2) % 4;
+                if self.uses_team_kitty() {
                     self.partner_revealed = true;
-                    self.partner_idx = Some(partner_idx);
+                    self.partner_idx = self.fixed_partner_for_seat(seat_idx);
                     self.going_alone = false;
                     self.push_chatter(format!("{seat} named {} trump.", suit.symbol()));
 
+                    let bidding_team = self.bidding_team_indices();
                     self.exchanged = vec![false; self.seats.len()];
-                    // Automatically sweep non-trumps for all 4 seats so everyone sees initial keeps.
+                    // Automatically sweep non-trumps for all seats so everyone sees initial keeps.
                     for i in 0..self.seats.len() {
                         let (kept, tossed) = self.auto_sweep_offsuit_for_seat(i);
                         self.seat_exchange[i].kept_initial = kept;
@@ -2373,13 +2474,13 @@ impl GameEngine for PitchEngine {
                             kept_trumps: kept,
                             discarded_offsuit: tossed,
                         });
-                        if i != seat_idx && i != partner_idx {
+                        if !bidding_team.contains(&i) {
                             self.auto_burn_excess_for_seat(i);
                         }
                     }
 
                     // Bidder looks through the kitty: auto-fill to keep_cards, then offer
-                    // look-next / pass-to-partner / start-play.
+                    // look-next / pass-to-partner(s) until exhausted.
                     self.phase = PitchPhase::Kitty;
                     self.kitty_holder = Some(seat_idx);
                     self.turn_idx = seat_idx;
@@ -2420,10 +2521,7 @@ impl GameEngine for PitchEngine {
                         ));
                     } else {
                         self.partner_revealed = true;
-                        self.partner_idx = match self.seats.len() {
-                            4 => Some((seat_idx + 2) % 4),
-                            _ => None,
-                        };
+                        self.partner_idx = self.fixed_partner_for_seat(seat_idx);
                         self.going_alone = self.seats.len() == 5;
                         self.push_chatter(format!("{seat} named {} trump.", suit.symbol()));
                     }
@@ -2514,7 +2612,7 @@ impl GameEngine for PitchEngine {
             PitchAction::KittyDraw => {
                 if self.phase != PitchPhase::Kitty {
                     return Err(ActionError::IllegalMove(
-                        "Kitty actions are only allowed during the 4-player kitty phase.".into(),
+                        "Kitty actions are only allowed during the kitty phase.".into(),
                     ));
                 }
                 if self.kitty_holder != Some(seat_idx) {
@@ -2581,10 +2679,10 @@ impl GameEngine for PitchEngine {
                 }
             }
 
-            PitchAction::KittyPass => {
+            PitchAction::KittyPass { to } => {
                 if self.phase != PitchPhase::Kitty {
                     return Err(ActionError::IllegalMove(
-                        "Kitty actions are only allowed during the 4-player kitty phase.".into(),
+                        "Kitty actions are only allowed during the kitty phase.".into(),
                     ));
                 }
                 if self.kitty_holder != Some(seat_idx) {
@@ -2601,12 +2699,31 @@ impl GameEngine for PitchEngine {
                     ));
                 }
 
+                let teammates = self.teammate_indices_clockwise(seat_idx);
+                let partner_idx = match to {
+                    Some(target_seat) => {
+                        let idx = self.seat_index(&target_seat).ok_or_else(|| {
+                            ActionError::IllegalMove(format!(
+                                "Seat '{target_seat}' is not at this table."
+                            ))
+                        })?;
+                        if !teammates.contains(&idx) {
+                            return Err(ActionError::IllegalMove(format!(
+                                "You can only pass the kitty to a teammate (not '{target_seat}')."
+                            )));
+                        }
+                        idx
+                    }
+                    None => *teammates.first().ok_or_else(|| {
+                        ActionError::IllegalMove("No teammate available to receive the kitty.".into())
+                    })?,
+                };
+
                 self.push_checkpoint();
                 self.pending_rewind = None;
                 self.ensure_exchange_vectors();
                 self.flush_kitty_look_run(seat_idx);
 
-                let partner_idx = (seat_idx + 2) % self.seats.len();
                 let partner_seat = self.seats[partner_idx].clone();
                 self.exchange_log.push(ExchangeEvent::KittyPass {
                     from: seat.clone(),
@@ -2634,7 +2751,7 @@ impl GameEngine for PitchEngine {
             PitchAction::KittyDone => {
                 if self.phase != PitchPhase::Kitty {
                     return Err(ActionError::IllegalMove(
-                        "Kitty actions are only allowed during the 4-player kitty phase.".into(),
+                        "Kitty actions are only allowed during the kitty phase.".into(),
                     ));
                 }
                 if self.kitty_holder != Some(seat_idx) {
@@ -2647,7 +2764,7 @@ impl GameEngine for PitchEngine {
                 }
                 if !self.stock.is_empty() {
                     return Err(ActionError::IllegalMove(
-                        "The entire kitty must be gone through between you and your partner — look at the next card or pass it to your partner.".into(),
+                        "The entire kitty must be gone through by the bidding team — look at the next card or pass it to a teammate.".into(),
                     ));
                 }
 
@@ -2919,7 +3036,24 @@ impl GameEngine for PitchEngine {
         } else {
             None
         };
-        let you_are_partner = viewer_idx.is_some() && viewer_idx == self.partner_idx;
+        let you_are_partner = viewer_idx.is_some_and(|v| {
+            if self.uses_called_partner() {
+                Some(v) == self.partner_idx
+            } else {
+                Some(v) != self.high_bidder && self.bidding_team_indices().contains(&v)
+            }
+        });
+        let public_bidding_team: Vec<SeatId> =
+            if self.partner_revealed || !self.uses_called_partner() {
+                self.bidding_team_indices()
+                    .into_iter()
+                    .map(|i| self.seats[i].clone())
+                    .collect()
+            } else {
+                self.high_bidder
+                    .map(|i| vec![self.seats[i].clone()])
+                    .unwrap_or_default()
+            };
         // Even the bidder cannot see whether the called card went undealt.
         let visible_going_alone = self.going_alone
             && (self.partner_revealed
@@ -2954,9 +3088,20 @@ impl GameEngine for PitchEngine {
         let your_exchange: Option<PrivateSeatExchange> =
             viewer_idx.and_then(|i| self.private_exchange.get(i).cloned());
 
+        let kitty_partners: Vec<SeatId> = self
+            .kitty_holder
+            .map(|i| {
+                self.teammate_indices_clockwise(i)
+                    .into_iter()
+                    .map(|p| self.seats[p].clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+
         let kitty_state = json!({
             "holder": self.kitty_holder.map(|i| self.seats[i].clone()),
-            "partner": self.kitty_holder.map(|i| self.seats[(i + 2) % self.seats.len()].clone()),
+            "partner": kitty_partners.first().cloned(),
+            "partners": kitty_partners,
             "remaining": self.stock.len(),
             "current_run_misses": self.kitty_look_run,
         });
@@ -2983,6 +3128,7 @@ impl GameEngine for PitchEngine {
             "called_partner_label": called_partner_label,
             "partner_revealed": self.partner_revealed,
             "partner_seat": public_partner_seat,
+            "bidding_team": public_bidding_team,
             "you_are_partner": you_are_partner,
             "going_alone": visible_going_alone,
             "exchange_done": exchange_done,
@@ -5544,5 +5690,560 @@ mod tests {
             .unwrap();
         assert_eq!(engine.partner_idx, Some(1));
         assert_card_conservation(&engine);
+    }
+
+    #[test]
+    fn six_handed_three_vs_three_nine_each_and_stick_dealer() {
+        let mut rules = PitchRules::default();
+        rules.enable_cut_ritual = false;
+        rules.call_partner = false;
+        rules.six_player_teams = SixPlayerTeams::ThreeVsThree;
+        rules.deal_cards = 9;
+        rules.min_bid = 6;
+        rules.stick_dealer = true;
+        rules.seed = Some(601);
+
+        let seats = six_seats(); // ["p1", "p2", "p3", "p4", "p5", "p6"], dealer = p1 (idx 0)
+        let mut engine = PitchEngine::new(seats.clone(), rules).unwrap();
+        assert_eq!(engine.stock.len(), 0, "6 x 9 = 54 leaves no kitty");
+        assert_card_conservation(&engine);
+        assert_secrecy(&engine);
+
+        // Five players pass -> dealer ("p1") is stuck and must bid at least 6.
+        for s in ["p2", "p3", "p4", "p5", "p6"] {
+            engine
+                .apply_action(s.into(), Some(engine.version()), json!({"action": "pass"}))
+                .unwrap();
+        }
+        assert!(
+            engine
+                .apply_action("p1".into(), Some(engine.version()), json!({"action": "pass"}))
+                .is_err(),
+            "stuck dealer cannot pass"
+        );
+        assert!(
+            engine
+                .apply_action("p1".into(), Some(engine.version()), json!({"action": "bid", "amount": 5}))
+                .is_err(),
+            "bid below min_bid 6 must be rejected"
+        );
+        engine
+            .apply_action("p1".into(), Some(engine.version()), json!({"action": "bid", "amount": 6}))
+            .unwrap();
+        assert_eq!(engine.phase, PitchPhase::ChooseTrumpAndPartner);
+
+        engine
+            .apply_action(
+                "p1".into(),
+                Some(engine.version()),
+                json!({"action": "choose_trump", "suit": "hearts"}),
+            )
+            .unwrap();
+        // No kitty -> moves straight to play (or point burn if >6 protected trumps).
+        assert_ne!(engine.phase, PitchPhase::Kitty);
+        let v_p3 = engine.view_for(Some("p3".into()));
+        let v_p5 = engine.view_for(Some("p5".into()));
+        let v_p2 = engine.view_for(Some("p2".into()));
+        assert_eq!(v_p3.state["you_are_partner"], true);
+        assert_eq!(v_p5.state["you_are_partner"], true);
+        assert_eq!(v_p2.state["you_are_partner"], false);
+        assert_eq!(v_p3.state["bidding_team"], json!(["p1", "p3", "p5"]));
+
+        // Play out the full hand.
+        let mut guard = 0;
+        while engine.phase != PitchPhase::HandSummary && guard < 200 {
+            guard += 1;
+            let active = engine.active_seat_indices()[0];
+            let s = seats[active].clone();
+            let view = engine.view_for(Some(s.clone()));
+            let allowed = view.legal_actions["allowed"].as_array().unwrap();
+            let act = if let Some(d) = allowed.iter().find(|a| a["action"] == "discard") {
+                let min_c = d["min_cards"].as_u64().unwrap() as usize;
+                let ids: Vec<u64> = d["discardable_card_ids"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .take(min_c)
+                    .map(|v| v.as_u64().unwrap())
+                    .collect();
+                json!({"action": "discard", "card_ids": ids})
+            } else {
+                let p = allowed.iter().find(|a| a["action"] == "play_card").unwrap();
+                let cid = p["playable_card_ids"][0].as_u64().unwrap();
+                json!({"action": "play_card", "card_id": cid})
+            };
+            engine.apply_action(s, Some(engine.version()), act).unwrap();
+        }
+        assert_eq!(engine.phase, PitchPhase::HandSummary);
+        let ledger = engine.last_ledger.as_ref().unwrap();
+        assert_eq!(ledger.score_deltas["p1"], ledger.score_deltas["p3"]);
+        assert_eq!(ledger.score_deltas["p1"], ledger.score_deltas["p5"]);
+        assert_eq!(ledger.score_deltas["p2"], ledger.score_deltas["p4"]);
+        assert_eq!(ledger.score_deltas["p2"], ledger.score_deltas["p6"]);
+        assert_card_conservation(&engine);
+    }
+
+    #[test]
+    fn six_handed_three_vs_three_eight_each_plus_six_kitty_pass_both_teammates() {
+        let deck = DeckSpec::PITCH_54.build();
+        let hearts: Vec<Card> = deck
+            .iter()
+            .copied()
+            .filter(|c| is_trump(c, Suit::Hearts, PointsMode::Thirteen))
+            .collect();
+        let off: Vec<Card> = deck
+            .iter()
+            .copied()
+            .filter(|c| !is_trump(c, Suit::Hearts, PointsMode::Thirteen))
+            .collect();
+        assert_eq!(hearts.len(), 17);
+        assert_eq!(off.len(), 37);
+
+        let mut rules = PitchRules::default();
+        rules.enable_cut_ritual = false;
+        rules.call_partner = false;
+        rules.six_player_teams = SixPlayerTeams::ThreeVsThree;
+        rules.deal_cards = 8;
+        rules.min_bid = 6;
+        rules.seed = Some(602);
+
+        let mut engine = PitchEngine::new(six_seats(), rules).unwrap();
+        assert_eq!(engine.stock.len(), 6, "6 x 8 = 48 leaves 6 cards in kitty");
+        assert_card_conservation(&engine);
+
+        let mut h_idx = 0usize;
+        let mut o_idx = 0usize;
+        let mut take_h = |n: usize| -> Vec<Card> {
+            let slice = hearts[h_idx..h_idx + n].to_vec();
+            h_idx += n;
+            slice
+        };
+        let mut take_o = |n: usize| -> Vec<Card> {
+            let slice = off[o_idx..o_idx + n].to_vec();
+            o_idx += n;
+            slice
+        };
+
+        // 6 + 5 + 5 + 1(stock) = 17 trumps; 2 + 3 + 3 + 8 + 8 + 8 + 5(stock) = 37 off-suit.
+        let mut p1_hand = take_h(6);
+        p1_hand.extend(take_o(2));
+        let mut p3_hand = take_h(5);
+        p3_hand.extend(take_o(3));
+        let mut p5_hand = take_h(5);
+        p5_hand.extend(take_o(3));
+        let p2_hand = take_o(8);
+        let p4_hand = take_o(8);
+        let p6_hand = take_o(8);
+        // Stock pops from the end: [off, off, off, off, H, off]
+        let mut stock = Vec::new();
+        stock.extend(take_o(4));
+        stock.extend(take_h(1)); // popped by p5 auto-fill -> fills p5 to 6, leaves 4
+        stock.extend(take_o(1)); // popped by p1 manual kitty_draw -> leaves 5
+        assert_eq!(h_idx, hearts.len());
+        assert_eq!(o_idx, off.len());
+
+        engine.hands = vec![p1_hand, p2_hand, p3_hand, p4_hand, p5_hand, p6_hand];
+        engine.stock = stock;
+        engine.phase = PitchPhase::ChooseTrumpAndPartner;
+        engine.high_bidder = Some(0);
+        engine.high_bid = Some(6);
+        engine.turn_idx = 0;
+        assert_card_conservation(&engine);
+
+        engine
+            .apply_action(
+                "p1".into(),
+                Some(engine.version()),
+                json!({"action": "choose_trump", "suit": "hearts"}),
+            )
+            .unwrap();
+        assert_eq!(engine.phase, PitchPhase::Kitty);
+        assert_eq!(engine.kitty_holder, Some(0));
+        assert_eq!(engine.stock.len(), 6);
+
+        let v1 = engine.view_for(Some("p1".into()));
+        let pass_act = v1.legal_actions["allowed"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["action"] == "kitty_pass")
+            .unwrap();
+        let targets = pass_act["targets"].as_array().unwrap();
+        assert_eq!(targets.len(), 2);
+        assert_eq!(targets[0]["seat"], "p3");
+        assert_eq!(targets[1]["seat"], "p5");
+
+        // Passing to an opponent (p2) is illegal.
+        assert!(
+            engine
+                .apply_action(
+                    "p1".into(),
+                    Some(engine.version()),
+                    json!({"action": "kitty_pass", "to": "p2"}),
+                )
+                .is_err()
+        );
+
+        // p1 looks at 1 off-suit card manually (5 left in kitty).
+        engine
+            .apply_action("p1".into(), Some(engine.version()), json!({"action": "kitty_draw"}))
+            .unwrap();
+        assert_eq!(engine.stock.len(), 5);
+
+        // Pass directly to second teammate p5!
+        engine
+            .apply_action(
+                "p1".into(),
+                Some(engine.version()),
+                json!({"action": "kitty_pass", "to": "p5"}),
+            )
+            .unwrap();
+        assert_eq!(engine.phase, PitchPhase::Kitty);
+        assert_eq!(engine.kitty_holder, Some(4));
+        assert_eq!(engine.hands[4].len(), 6, "p5 auto-filled to 6 from kitty");
+        assert_eq!(engine.stock.len(), 4);
+
+        // Now p5 passes to p3 -> p3 looks through remaining 4 off-suit cards, exhausting the kitty!
+        engine
+            .apply_action(
+                "p5".into(),
+                Some(engine.version()),
+                json!({"action": "kitty_pass", "to": "p3"}),
+            )
+            .unwrap();
+        assert_eq!(engine.stock.len(), 0);
+        assert_eq!(engine.phase, PitchPhase::Play);
+        assert_card_conservation(&engine);
+    }
+
+    #[test]
+    fn six_handed_two_vs_two_vs_two_independent_pair_scoring_and_kitty() {
+        let deck = DeckSpec::PITCH_54.build();
+        let find_std = |suit: Suit, rank: Rank| -> Card {
+            *deck
+                .iter()
+                .find(|c| matches!(c.face, CardFace::Standard { suit: s, rank: r } if s == suit && r == rank))
+                .unwrap()
+        };
+        let hi_joker = *deck
+            .iter()
+            .find(|c| matches!(c.face, CardFace::Joker { joker: JokerKind::High }))
+            .unwrap();
+        let lo_joker = *deck
+            .iter()
+            .find(|c| matches!(c.face, CardFace::Joker { joker: JokerKind::Low }))
+            .unwrap();
+
+        let ace_h = find_std(Suit::Hearts, Rank::Ace);
+        let king_h = find_std(Suit::Hearts, Rank::King);
+        let jack_h = find_std(Suit::Hearts, Rank::Jack);
+        let off_j = find_std(Suit::Diamonds, Rank::Jack);
+        let ten_h = find_std(Suit::Hearts, Rank::Ten);
+        let three_h = find_std(Suit::Hearts, Rank::Three);
+        let off_3 = find_std(Suit::Diamonds, Rank::Three);
+        let two_h = find_std(Suit::Hearts, Rank::Two);
+        let nine_h = find_std(Suit::Hearts, Rank::Nine);
+        let eight_h = find_std(Suit::Hearts, Rank::Eight);
+        let seven_h = find_std(Suit::Hearts, Rank::Seven);
+        let six_h = find_std(Suit::Hearts, Rank::Six);
+
+        let used: HashSet<CardId> = [
+            ace_h, king_h, jack_h, off_j, hi_joker, lo_joker, ten_h, three_h, off_3, two_h, nine_h,
+            eight_h, seven_h, six_h,
+        ]
+        .iter()
+        .map(|c| c.id)
+        .collect();
+        let rest: Vec<Card> = deck.iter().copied().filter(|c| !used.contains(&c.id)).collect();
+
+        // Seats: p1(0), p2(1), p3(2), p4(3), p5(4), p6(5).
+        // Opposite pairs: Pair 0 = {p1, p4}, Pair 1 = {p2, p5}, Pair 2 = {p3, p6}.
+        let run_scenario = |bid: u8, start_scores: [i32; 6], must_bid_to_win: bool| -> PitchEngine {
+            let mut rules = PitchRules::default();
+            rules.enable_cut_ritual = false;
+            rules.call_partner = false;
+            rules.six_player_teams = SixPlayerTeams::TwoVsTwoVsTwo;
+            rules.deal_cards = 8;
+            rules.min_bid = 5;
+            rules.must_bid_to_win = must_bid_to_win;
+            rules.seed = Some(603);
+
+            let mut engine = PitchEngine::new(six_seats(), rules).unwrap();
+            for (i, sc) in start_scores.into_iter().enumerate() {
+                engine.scores.insert(format!("p{}", i + 1), sc);
+            }
+            engine.hands = vec![
+                vec![ace_h, king_h, nine_h, eight_h, seven_h, six_h], // p1 (Pair 0)
+                vec![off_j, off_3],                                   // p2 (Pair 1)
+                vec![hi_joker, two_h],                                // p3 (Pair 2)
+                vec![jack_h, ten_h],                                  // p4 (Pair 0)
+                vec![three_h],                                        // p5 (Pair 1)
+                vec![lo_joker],                                       // p6 (Pair 2)
+            ];
+            engine.stock = vec![rest[0]];
+            engine.discards = rest[1..].to_vec();
+            engine.phase = PitchPhase::ChooseTrumpAndPartner;
+            engine.high_bidder = Some(0);
+            engine.high_bid = Some(bid);
+            engine.turn_idx = 0;
+            assert_card_conservation(&engine);
+
+            engine
+                .apply_action(
+                    "p1".into(),
+                    Some(engine.version()),
+                    json!({"action": "choose_trump", "suit": "hearts"}),
+                )
+                .unwrap();
+            assert_eq!(engine.phase, PitchPhase::Kitty);
+            assert_eq!(engine.partner_idx, Some(3), "opposite seat p4 is partner");
+            assert!(
+                engine
+                    .apply_action(
+                        "p1".into(),
+                        Some(engine.version()),
+                        json!({"action": "kitty_pass", "to": "p3"}),
+                    )
+                    .is_err(),
+                "p3 is not p1's partner in 2v2v2"
+            );
+            engine
+                .apply_action(
+                    "p1".into(),
+                    Some(engine.version()),
+                    json!({"action": "kitty_pass", "to": "p4"}),
+                )
+                .unwrap();
+            assert_eq!(engine.phase, PitchPhase::Play);
+
+            let plays: &[(&str, Card)] = &[
+                // Trick 1: p2 (Pair 1) wins with off_j(13), capturing off_j(1)+ten_h(1)+three_h(3)+lo_joker(1) = 6 pts.
+                // p3 (Pair 2) keeps two_h(1) via two-takes-itself.
+                ("p1", seven_h),
+                ("p2", off_j),
+                ("p3", two_h),
+                ("p4", ten_h),
+                ("p5", three_h),
+                ("p6", lo_joker),
+                // Trick 2: p1 (Pair 0) wins with ace_h(17), capturing off_3(3)+hi_joker(1)+jack_h(1)+ace_h(1) = 6 pts.
+                ("p2", off_3),
+                ("p3", hi_joker),
+                ("p4", jack_h),
+                ("p1", ace_h),
+                // Remaining 4 single-card tricks by p1 (0 pts each).
+                ("p1", king_h),
+                ("p1", nine_h),
+                ("p1", eight_h),
+                ("p1", six_h),
+            ];
+            for &(s, card) in plays {
+                engine
+                    .apply_action(
+                        s.into(),
+                        Some(engine.version()),
+                        json!({"action": "play_card", "card_id": card.id}),
+                    )
+                    .unwrap();
+            }
+            assert_eq!(engine.phase, PitchPhase::HandSummary);
+            engine
+        };
+
+        // Case 1: Pair 0 bids 6 and MAKES 6; Pair 1 takes 6; Pair 2 takes 1 (two-takes-itself).
+        // Under must_bid_to_win = true, Pair 1 crosses 52 (48 + 6 = 54) WITHOUT winning!
+        let made = run_scenario(6, [40, 48, 30, 40, 48, 30], true);
+        let l1 = made.last_ledger.as_ref().unwrap();
+        assert!(l1.bid_made);
+        assert_eq!(l1.bidding_team_points, 6);
+        assert_eq!(l1.defending_team_points, 7);
+        assert_eq!(l1.score_deltas["p1"], 6);
+        assert_eq!(l1.score_deltas["p4"], 6);
+        assert_eq!(l1.score_deltas["p2"], 6, "Pair 1 gets ONLY its own 6 pts");
+        assert_eq!(l1.score_deltas["p5"], 6);
+        assert_eq!(l1.score_deltas["p3"], 1, "Pair 2 gets ONLY its own 1 pt (Low)");
+        assert_eq!(l1.score_deltas["p6"], 1);
+        assert!(!made.finished, "defending Pair 1 cannot win at 54 when must_bid_to_win=true");
+        assert_eq!(made.scores["p2"], 54);
+
+        // Case 2: Pair 0 bids 8 and is SET (-8); Pair 1 still gets +6, Pair 2 still gets +1.
+        // With must_bid_to_win = false, Pair 1 wins at 54!
+        let set_game = run_scenario(8, [40, 48, 30, 40, 48, 30], false);
+        let l2 = set_game.last_ledger.as_ref().unwrap();
+        assert!(!l2.bid_made);
+        assert_eq!(l2.score_deltas["p1"], -8);
+        assert_eq!(l2.score_deltas["p4"], -8);
+        assert_eq!(l2.score_deltas["p2"], 6);
+        assert_eq!(l2.score_deltas["p5"], 6);
+        assert_eq!(l2.score_deltas["p3"], 1);
+        assert_eq!(l2.score_deltas["p6"], 1);
+        assert!(set_game.finished, "Pair 1 wins at 54 when must_bid_to_win=false");
+        assert_eq!(set_game.winner.as_deref(), Some("p2"));
+    }
+
+    #[test]
+    fn six_handed_four_point_three_pair_game_pips_and_tie() {
+        let deck = DeckSpec::STANDARD_52.build();
+        let find_std = |suit: Suit, rank: Rank| -> Card {
+            *deck
+                .iter()
+                .find(|c| matches!(c.face, CardFace::Standard { suit: s, rank: r } if s == suit && r == rank))
+                .unwrap()
+        };
+
+        // 1. Live 6-handed 4-point deal deals 6 each and keeps 16 cards face down.
+        // Dealer is p1 (idx 0), so p2 (idx 1) bids first; opposite partner of p2 is p5 (idx 4).
+        let mut live = create(
+            six_seats(),
+            json!({
+                "points_mode": "three", "award_game_point": true, "target_score": 11,
+                "deal_cards": 6, "keep_cards": 6, "trump_only": false,
+                "min_bid": 2, "max_bid": 4, "allow_moon": false,
+                "six_player_teams": "2v2v2", "call_partner": false,
+                "enable_cut_ritual": false, "seed": 604
+            }),
+        )
+        .unwrap();
+        assert_eq!(live.snapshot()["stock"].as_array().unwrap().len(), 16);
+        live.apply_action("p2".into(), None, json!({"action": "bid", "amount": 2}))
+            .unwrap();
+        for s in ["p3", "p4", "p5", "p6", "p1"] {
+            live.apply_action(s.into(), None, json!({"action": "pass"})).unwrap();
+        }
+        live.apply_action("p2".into(), None, json!({"action": "choose_trump", "suit": "spades"}))
+            .unwrap();
+        let view = live.view_for(Some("p2".into()));
+        assert_eq!(view.phase, "play");
+        assert_eq!(view.state["partner_seat"], "p5");
+
+        // 2. Deterministic 3-pair Game pip test: Pair 2 ({p3, p6}) wins Game uniquely.
+        let ten_d = find_std(Suit::Diamonds, Rank::Ten);
+        let mut rules = PitchRules::default();
+        rules.points_mode = PointsMode::Three;
+        rules.award_game_point = true;
+        rules.target_score = 11;
+        rules.deal_cards = 6;
+        rules.keep_cards = 6;
+        rules.trump_only = false;
+        rules.six_player_teams = SixPlayerTeams::TwoVsTwoVsTwo;
+        rules.call_partner = false;
+        rules.enable_cut_ritual = false;
+        rules.seed = Some(605);
+        let mut e = PitchEngine::new(six_seats(), rules).unwrap();
+
+        let king_s = find_std(Suit::Spades, Rank::King); // 3 pips
+        let two_s = find_std(Suit::Spades, Rank::Two); // 0 pips
+        let ace_c = find_std(Suit::Clubs, Rank::Ace); // 4 pips
+        let four_c = find_std(Suit::Clubs, Rank::Four);
+        let five_c = find_std(Suit::Clubs, Rank::Five);
+        let six_c = find_std(Suit::Clubs, Rank::Six);
+        let seven_c = find_std(Suit::Clubs, Rank::Seven);
+        let eight_c = find_std(Suit::Clubs, Rank::Eight);
+        let nine_c = find_std(Suit::Clubs, Rank::Nine);
+        let ace_d = find_std(Suit::Diamonds, Rank::Ace); // 4 pips
+        let four_d = find_std(Suit::Diamonds, Rank::Four);
+
+        let used: HashSet<CardId> = [
+            king_s, two_s, ace_c, ten_d, four_c, five_c, six_c, seven_c, eight_c, nine_c, ace_d,
+            four_d,
+        ]
+        .iter()
+        .map(|c| c.id)
+        .collect();
+        let rest: Vec<Card> = deck.iter().copied().filter(|c| !used.contains(&c.id)).collect();
+        e.hands = vec![
+            vec![king_s, four_d],
+            vec![four_c, ace_d],
+            vec![five_c, two_s],
+            vec![six_c, nine_c],
+            vec![seven_c, ace_c],
+            vec![eight_c, ten_d],
+        ];
+        e.stock = rest[..16].to_vec();
+        e.discards = rest[16..].to_vec();
+        e.phase = PitchPhase::Play;
+        e.high_bidder = Some(0);
+        e.high_bid = Some(2);
+        e.trump = Some(Suit::Spades);
+        e.partner_idx = Some(3);
+        e.partner_revealed = true;
+        e.exchanged = vec![true; 6];
+        e.trick_leader = Some(0);
+        e.turn_idx = 0;
+
+        for &(s, card) in &[
+            // Trick 1: p1 leads 4♦; p3 is void in diamonds and trumps in with 2♠ -> Pair 2 wins 18 pips!
+            ("p1", four_d), ("p2", ace_d), ("p3", two_s), ("p4", nine_c), ("p5", ace_c), ("p6", ten_d),
+            // Trick 2: p3 leads 5♣; p1 is void in clubs and trumps in with K♠ -> Pair 0 wins 3 pips!
+            ("p3", five_c), ("p4", six_c), ("p5", seven_c), ("p6", eight_c), ("p1", king_s), ("p2", four_c),
+        ] {
+            e.apply_action(s.into(), Some(e.version()), json!({"action": "play_card", "card_id": card.id}))
+                .unwrap();
+        }
+        let l_win = e.last_ledger.clone().unwrap();
+        let game_award = l_win.awards.iter().find(|a| a.category == "game").unwrap();
+        assert_eq!(game_award.won_by.as_deref(), Some("p3"));
+        // Pair 2 ({p3, p6}) got Low (1) + Game (1) = 2; Pair 1 ({p2, p5}) got 0; Pair 0 ({p1, p4}) got High (1) < bid 2 -> set (-2).
+        assert_eq!(l_win.score_deltas["p3"], 2);
+        assert_eq!(l_win.score_deltas["p6"], 2);
+        assert_eq!(l_win.score_deltas["p2"], 0);
+        assert_eq!(l_win.score_deltas["p5"], 0);
+        assert_eq!(l_win.score_deltas["p1"], -2);
+
+        // 3. Tie for Game between Pair 0 ({p1, p4}) and Pair 1 ({p2, p5}) (4 pips each, Pair 2 has 0) -> no Game award.
+        let mut tie_rules = PitchRules::default();
+        tie_rules.points_mode = PointsMode::Three;
+        tie_rules.award_game_point = true;
+        tie_rules.deal_cards = 6;
+        tie_rules.keep_cards = 6;
+        tie_rules.trump_only = false;
+        tie_rules.six_player_teams = SixPlayerTeams::TwoVsTwoVsTwo;
+        tie_rules.call_partner = false;
+        tie_rules.enable_cut_ritual = false;
+        tie_rules.seed = Some(606);
+        let mut tie_e = PitchEngine::new(six_seats(), tie_rules).unwrap();
+        let ace_s = find_std(Suit::Spades, Rank::Ace);
+        let ace_h = find_std(Suit::Hearts, Rank::Ace);
+        let d5 = find_std(Suit::Diamonds, Rank::Five);
+        let d6 = find_std(Suit::Diamonds, Rank::Six);
+        let d7 = find_std(Suit::Diamonds, Rank::Seven);
+        let used2: HashSet<CardId> = [
+            ace_s, two_s, ace_h, four_c, five_c, six_c, seven_c, eight_c, four_d, d5, d6, d7,
+        ]
+        .iter()
+        .map(|c| c.id)
+        .collect();
+        let rest2: Vec<Card> = deck.iter().copied().filter(|c| !used2.contains(&c.id)).collect();
+        tie_e.hands = vec![
+            vec![ace_s, four_d],
+            vec![four_c, two_s],
+            vec![five_c, d5],
+            vec![six_c, d6],
+            vec![seven_c, ace_h],
+            vec![eight_c, d7],
+        ];
+        tie_e.stock = rest2[..16].to_vec();
+        tie_e.discards = rest2[16..].to_vec();
+        tie_e.phase = PitchPhase::Play;
+        tie_e.high_bidder = Some(0);
+        tie_e.high_bid = Some(2);
+        tie_e.trump = Some(Suit::Spades);
+        tie_e.partner_idx = Some(3);
+        tie_e.partner_revealed = true;
+        tie_e.exchanged = vec![true; 6];
+        tie_e.trick_leader = Some(0);
+        tie_e.turn_idx = 0;
+        for &(s, card) in &[
+            // Trick 1: p1 leads 4♦; p2 is void in diamonds and trumps in with 2♠; p5 sloughs A♥ -> Pair 1 wins 4 pips!
+            ("p1", four_d), ("p2", two_s), ("p3", d5), ("p4", d6), ("p5", ace_h), ("p6", d7),
+            // Trick 2: p2 leads 4♣; p1 is void in clubs and trumps in with A♠ -> Pair 0 wins 4 pips!
+            ("p2", four_c), ("p3", five_c), ("p4", six_c), ("p5", seven_c), ("p6", eight_c), ("p1", ace_s),
+        ] {
+            tie_e
+                .apply_action(s.into(), Some(tie_e.version()), json!({"action": "play_card", "card_id": card.id}))
+                .unwrap();
+        }
+        let l_tie = tie_e.last_ledger.as_ref().unwrap();
+        let tie_game = l_tie.awards.iter().find(|a| a.category == "game").unwrap();
+        assert!(tie_game.won_by.is_none(), "tied top pairs (4 vs 4) must not award Game");
     }
 }

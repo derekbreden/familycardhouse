@@ -143,6 +143,10 @@ function bidSlip(s, ctx, me) {
   }
   if (s.going_alone) cell('Play', 'Alone');
   else if (s.partner_revealed && s.partner_seat) cell('With', cleanSeatLabel(ctx.seats, s.partner_seat, me));
+  else if (s.partner_revealed && s.bidding_team?.length > 2) {
+    const others = s.bidding_team.filter(id => id !== a.high_bidder).map(id => cleanSeatLabel(ctx.seats, id, me));
+    if (others.length) cell('With', others.join(' · '));
+  }
   else if (s.called_partner_label) cell('Call', s.called_partner_label, /[♥♦]/.test(s.called_partner_label) ? 'red' : '');
   return slip;
 }

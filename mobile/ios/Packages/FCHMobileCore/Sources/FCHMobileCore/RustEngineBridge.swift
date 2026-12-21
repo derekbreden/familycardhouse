@@ -123,6 +123,17 @@ public enum GameKind: String, CaseIterable, Codable, Equatable, Hashable, Sendab
             return ([human, "Grandpa"], human)
         }
     }
+
+    public func soloSeats(count: Int, humanName: String = "You") -> (seatIDs: [String], humanSeatID: String) {
+        var (seats, human) = defaultSoloSeats(humanName: humanName)
+        guard self == .pitch else { return (seats, human) }
+        if count == 4 {
+            seats = Array(seats.prefix(4))
+        } else if count == 6 {
+            seats.append("Sam")
+        }
+        return (seats, human)
+    }
 }
 
 /// Authoritative game catalog entry returned by `fch_ffi_list_games` and `/api/house`.
@@ -1059,6 +1070,7 @@ public struct PitchRulesWire: Codable, Equatable, Sendable {
     public let maxBid: Int
     public let allowMoon: Bool
     public let stickDealer: Bool
+    public let sixPlayerTeams: String
     public let lowToCaptor: Bool
     public let firstJokerHigh: Bool
     public let allowCallJoker: Bool
@@ -1084,6 +1096,7 @@ public struct PitchRulesWire: Codable, Equatable, Sendable {
         case maxBid = "max_bid"
         case allowMoon = "allow_moon"
         case stickDealer = "stick_dealer"
+        case sixPlayerTeams = "six_player_teams"
         case lowToCaptor = "low_to_captor"
         case firstJokerHigh = "first_joker_high"
         case allowCallJoker = "allow_call_joker"
@@ -1107,6 +1120,7 @@ public struct PitchRulesWire: Codable, Equatable, Sendable {
         maxBid = try c.decode(Int.self, forKey: .maxBid)
         allowMoon = try c.decode(Bool.self, forKey: .allowMoon)
         stickDealer = try c.decode(Bool.self, forKey: .stickDealer)
+        sixPlayerTeams = try c.decodeIfPresent(String.self, forKey: .sixPlayerTeams) ?? "3v3"
         lowToCaptor = try c.decodeIfPresent(Bool.self, forKey: .lowToCaptor) ?? false
         firstJokerHigh = try c.decodeIfPresent(Bool.self, forKey: .firstJokerHigh) ?? true
         allowCallJoker = try c.decodeIfPresent(Bool.self, forKey: .allowCallJoker) ?? false
@@ -1260,19 +1274,41 @@ public struct PitchRewindProposalWire: Codable, Equatable, Sendable {
 public struct PitchKittyStateWire: Codable, Equatable, Sendable {
     public let holder: String?
     public let partner: String?
+    public let partners: [String]
     public let remaining: Int
     public let currentRunMisses: Int
 
     public enum CodingKeys: String, CodingKey {
-        case holder, partner, remaining
+        case holder, partner, partners, remaining
         case currentRunMisses = "current_run_misses"
     }
 
-    public init(holder: String? = nil, partner: String? = nil, remaining: Int = 0, currentRunMisses: Int = 0) {
+    public init(holder: String? = nil, partner: String? = nil, partners: [String] = [], remaining: Int = 0, currentRunMisses: Int = 0) {
         self.holder = holder
         self.partner = partner
+        self.partners = partners
         self.remaining = remaining
         self.currentRunMisses = currentRunMisses
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        holder = try c.decodeIfPresent(String.self, forKey: .holder)
+        partner = try c.decodeIfPresent(String.self, forKey: .partner)
+        partners = try c.decodeIfPresent([String].self, forKey: .partners) ?? (partner.map { [$0] } ?? [])
+        remaining = try c.decodeIfPresent(Int.self, forKey: .remaining) ?? 0
+        currentRunMisses = try c.decodeIfPresent(Int.self, forKey: .currentRunMisses) ?? 0
+    }
+}
+
+public struct PitchKittyPassTarget: Equatable, Sendable, Identifiable {
+    public let seat: String
+    public let handCount: Int
+    public var id: String { seat }
+
+    public init(seat: String, handCount: Int) {
+        self.seat = seat
+        self.handCount = handCount
     }
 }
 
@@ -1337,6 +1373,7 @@ public struct PitchLegalActions: Equatable, Sendable {
     public var kittyRemaining: Int = 0
     public var kittyPassTo: String? = nil
     public var kittyPartnerHandCount: Int = 0
+    public var kittyPassTargets: [PitchKittyPassTarget] = []
     public var discardMinCards: Int? = nil
     public var discardMaxCards: Int? = nil
     public var discardKeepCards: Int? = nil
@@ -1380,6 +1417,14 @@ public struct PitchLegalActions: Equatable, Sendable {
                 out.kittyPassTo = item["to"]?.stringValue
                 out.kittyPartnerHandCount = item["partner_hand_count"]?.intValue ?? 0
                 out.kittyRemaining = item["kitty_remaining"]?.intValue ?? out.kittyRemaining
+                if let rawTargets = item["targets"]?.arrayValue, !rawTargets.isEmpty {
+                    out.kittyPassTargets = rawTargets.compactMap { entry in
+                        guard let seat = entry["seat"]?.stringValue else { return nil }
+                        return PitchKittyPassTarget(seat: seat, handCount: entry["hand_count"]?.intValue ?? 0)
+                    }
+                } else if let seat = out.kittyPassTo {
+                    out.kittyPassTargets = [PitchKittyPassTarget(seat: seat, handCount: out.kittyPartnerHandCount)]
+                }
             case "kitty_done":
                 out.canKittyDone = true
                 out.kittyRemaining = item["kitty_remaining"]?.intValue ?? out.kittyRemaining
@@ -1418,6 +1463,7 @@ public struct PitchSeatState: Codable, Equatable, Sendable {
     public let calledPartnerLabel: String?
     public let partnerRevealed: Bool
     public let partnerSeat: String?
+    public let biddingTeam: [String]
     public let youArePartner: Bool
     public let goingAlone: Bool
     public let exchangeDone: [String: Bool]
@@ -1447,6 +1493,7 @@ public struct PitchSeatState: Codable, Equatable, Sendable {
         case calledPartnerLabel = "called_partner_label"
         case partnerRevealed = "partner_revealed"
         case partnerSeat = "partner_seat"
+        case biddingTeam = "bidding_team"
         case youArePartner = "you_are_partner"
         case goingAlone = "going_alone"
         case exchangeDone = "exchange_done"
@@ -1479,6 +1526,7 @@ public struct PitchSeatState: Codable, Equatable, Sendable {
         calledPartnerLabel = try c.decodeIfPresent(String.self, forKey: .calledPartnerLabel)
         partnerRevealed = try c.decode(Bool.self, forKey: .partnerRevealed)
         partnerSeat = try c.decodeIfPresent(String.self, forKey: .partnerSeat)
+        biddingTeam = try c.decodeIfPresent([String].self, forKey: .biddingTeam) ?? []
         youArePartner = try c.decode(Bool.self, forKey: .youArePartner)
         goingAlone = try c.decode(Bool.self, forKey: .goingAlone)
         exchangeDone = try c.decode([String: Bool].self, forKey: .exchangeDone)

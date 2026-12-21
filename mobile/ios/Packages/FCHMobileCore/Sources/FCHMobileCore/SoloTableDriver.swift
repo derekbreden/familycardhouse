@@ -207,11 +207,22 @@ public enum SoloGameBot {
 
         case "kitty":
             let keepTarget = state.rules.keepCards
-            if legal.canKittyPass && legal.kittyPartnerHandCount < keepTarget {
-                return ["action": "kitty_pass"]
+            if legal.canKittyPass {
+                let targets = legal.kittyPassTargets
+                if let needy = targets.filter({ $0.handCount < keepTarget }).min(by: { $0.handCount < $1.handCount }) {
+                    return ["action": "kitty_pass", "to": .string(needy.seat)]
+                }
+                if targets.isEmpty && legal.kittyPartnerHandCount < keepTarget {
+                    return ["action": "kitty_pass"]
+                }
             }
             if legal.canKittyDraw { return ["action": "kitty_draw"] }
-            if legal.canKittyPass { return ["action": "kitty_pass"] }
+            if legal.canKittyPass {
+                if let first = legal.kittyPassTargets.first {
+                    return ["action": "kitty_pass", "to": .string(first.seat)]
+                }
+                return ["action": "kitty_pass"]
+            }
             return nil
 
         case "exchange":
@@ -501,9 +512,16 @@ public enum SoloGameBot {
             }
         }
 
-        // Check if our partner is currently winning
+        // Check if our partner/teammate is currently winning (respects 4p 2v2, 5p called partner,
+        // 6p 3v3, and 6p 2v2v2 where the two defending pairs are opponents to each other!).
         let partnerIsWinning: Bool
-        if state.youArePartner && winningPlay.seat == state.auction.highBidder {
+        let fixedTeams = !state.rules.callPartner && (state.seats.count == 4 || state.seats.count == 6)
+        if fixedTeams,
+           let myIdx = state.seats.firstIndex(of: seatID),
+           let winIdx = state.seats.firstIndex(of: winningPlay.seat) {
+            let mod = (state.seats.count == 6 && state.rules.sixPlayerTeams == "2v2v2") ? 3 : 2
+            partnerIsWinning = winningPlay.seat != seatID && (myIdx % mod == winIdx % mod)
+        } else if state.youArePartner && winningPlay.seat == state.auction.highBidder {
             partnerIsWinning = true
         } else if seatID == state.auction.highBidder && state.partnerRevealed && winningPlay.seat == state.partnerSeat {
             partnerIsWinning = true

@@ -1,4 +1,4 @@
-import { games } from './engine.mjs';
+import { games, seatRoster } from './engine.mjs';
 import { choose } from './opponents.mjs';
 import { pitchPace } from '../games/pitch-table.js';
 
@@ -6,8 +6,7 @@ export function soloTable(kind, ask, { rules = {}, seatCount } = {}) {
   // Computer seats cannot consent to a takeback.
   if (kind === 'pitch') rules = { ...rules, allow_rewind: false };
   if (kind === 'bridge') rules = { ...rules, allow_undo_agreement: false };
-  const roster = games[kind].seats;
-  const seats = kind === 'pitch' && seatCount === 4 ? roster.slice(0, 4) : roster;
+  const seats = seatRoster(kind, seatCount);
   const realtime = kind === 'nerts' || kind === 'rolling_green';
   const dictionary = kind === 'tiles' ? ask({ max_len: 5 }).map(w => w.toUpperCase()) : null;
   let view, cursor;

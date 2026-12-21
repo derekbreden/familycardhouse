@@ -134,6 +134,49 @@ final class FCHMobileTests: XCTestCase {
         XCTAssertEqual(rules.target, 73)
     }
 
+    func testSixHandedPitchRulesAndDealsAcrossBothTeamFormats() throws {
+        let model = HouseSessionModel.snapshotFixture()
+
+        // Default 6-handed: 3 vs 3, 9 each no kitty, min bid 6, stick dealer ON.
+        var threeVsThree = HouseRules(.pitch, seats: 6)
+        XCTAssertEqual(threeVsThree.sixPlayerTeams, "3v3")
+        XCTAssertEqual(threeVsThree.count("deal_cards"), 9)
+        XCTAssertEqual(threeVsThree.count("min_bid"), 6)
+        XCTAssertTrue(threeVsThree.flag("stick_dealer"))
+        model.startSoloGame(.pitch, seed: 61, setup: threeVsThree)
+        let s1 = try XCTUnwrap(model.tableSnapshot?.pitchState())
+        XCTAssertEqual(s1.seats.count, 6)
+        XCTAssertEqual(s1.yourHand.count, 9)
+        XCTAssertEqual(s1.stockCount, 0)
+        XCTAssertEqual(s1.rules.sixPlayerTeams, "3v3")
+        XCTAssertEqual(s1.rules.minBid, 6)
+        XCTAssertTrue(s1.rules.stickDealer)
+
+        // Switching to Three teams of 2 shifts default min bid to 5; 8 each + 6 kitty deals 8 with 6 in kitty.
+        threeVsThree.chooseSixPlayerTeams("2v2v2")
+        XCTAssertEqual(threeVsThree.count("min_bid"), 5)
+        threeVsThree["deal_cards"] = 8
+        threeVsThree["stick_dealer"] = false
+        model.startSoloGame(.pitch, seed: 62, setup: threeVsThree)
+        let s2 = try XCTUnwrap(model.tableSnapshot?.pitchState())
+        XCTAssertEqual(s2.seats.count, 6)
+        XCTAssertEqual(s2.yourHand.count, 8)
+        XCTAssertEqual(s2.stockCount, 6)
+        XCTAssertEqual(s2.rules.sixPlayerTeams, "2v2v2")
+        XCTAssertEqual(s2.rules.minBid, 5)
+        XCTAssertFalse(s2.rules.stickDealer)
+        let padCols = PitchScorePadBuilder.columns(for: s2, seatID: "You").columns
+        XCTAssertEqual(padCols.count, 3)
+
+        // 4-point 6-handed deals 6 each and leaves 16 undealt.
+        threeVsThree.choosePitchPoints(4)
+        model.startSoloGame(.pitch, seed: 63, setup: threeVsThree)
+        let s3 = try XCTUnwrap(model.tableSnapshot?.pitchState())
+        XCTAssertEqual(s3.yourHand.count, 6)
+        XCTAssertEqual(s3.stockCount, 16)
+        XCTAssertEqual(s3.rules.minBid, 2)
+    }
+
     func testRulesMatchAllSixLiveSeatViews() throws {
         let model = HouseSessionModel.snapshotFixture()
         for kind in GameKind.allCases {

@@ -457,8 +457,7 @@ final class HouseSessionModel {
 
     func startSoloGame(_ kind: GameKind, seed: UInt64? = nil, setup: HouseRules? = nil) {
         let rules = setup ?? soloSetup(kind)
-        var (seats, human) = kind.defaultSoloSeats(humanName: humanDisplayName)
-        if kind == .pitch && rules.seats == 4 { seats.removeLast() }
+        var (seats, human) = kind.soloSeats(count: rules.seats, humanName: humanDisplayName)
         if seats.filter({ $0 == human }).count > 1 {
             // Solo seat IDs double as visible names. Keep the player's own name.
             for i in seats.indices.dropFirst() where seats[i] == human { seats[i] += " 2" }

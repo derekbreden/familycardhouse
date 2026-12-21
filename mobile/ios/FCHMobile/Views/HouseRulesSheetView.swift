@@ -142,10 +142,16 @@ struct HouseRulesSheetView: View {
         switch rules.kind {
         case .pitch:
             if use.isSolo {
-                RoomChoices(title: "Players", choices: [4, 5], selection: Binding(
+                RoomChoices(title: "Players", choices: [4, 5, 6], selection: Binding(
                     get: { rules.seats },
-                    set: { rules.seats = $0; rules["call_partner"] = .bool($0 == 5) }
-                )) { $0 == 4 ? "4 · Partners" : "5 · Call a partner" }
+                    set: { rules.choosePitchSeats($0) }
+                )) { count in
+                    switch count {
+                    case 4: "4 · Partners"
+                    case 6: "6 · Teams"
+                    default: "5 · Call a partner"
+                    }
+                }
                 RoomLine()
             }
             PitchRulesView(rules: $rules, editable: use.editable, invalidTarget: $invalidTarget)
