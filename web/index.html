@@ -9,21 +9,23 @@
   <link rel="stylesheet" href="/app.css">
 </head>
 <body>
-  <section id="doorway" class="doorway hidden" aria-label="Enter house">
+  <section id="doorway" class="doorway hidden" aria-labelledby="door-house-name">
     <div class="door-card">
-      <img src="/icon.svg" width="54" height="54" alt="">
-      <h1 id="door-house-name">Family Card House</h1>
-      <form id="join-form" class="join-form">
-        <label for="guest-name">Your name at the table</label>
-        <input id="guest-name" type="text" maxlength="32" autocomplete="given-name" required>
-        <label class="sheet-row">Join with microphone <input id="door-auto-audio" class="switch" type="checkbox"></label>
-        <label class="sheet-row">Join with camera <input id="door-auto-video" class="switch" type="checkbox"></label>
+      <div class="door-mark"><img src="/icon.svg" width="32" height="32" alt="">Family Card House</div>
+      <h1 id="door-house-name">Join a family table</h1>
+      <form id="join-form" class="join-form hidden">
+        <div id="door-name">
+          <label for="guest-name">Your name at the table</label>
+          <input id="guest-name" type="text" maxlength="32" autocomplete="given-name" autocapitalize="words" spellcheck="false" required>
+        </div>
+        <label class="sheet-row">Join with microphone <input id="door-auto-audio" class="switch" type="checkbox" role="switch"></label>
+        <label class="sheet-row">Join with camera <input id="door-auto-video" class="switch" type="checkbox" role="switch"></label>
         <button id="btn-sit" type="submit" class="btn primary">Sit down</button>
+        <button id="door-other" type="button" class="plain hidden">Join as someone else</button>
+        <p id="door-guest-note">Guests play free. No account needed.</p>
       </form>
-      <p id="door-status" class="status-note" role="status"></p>
-      <div id="door-app-hint" class="app-hint hidden">
-        <span id="door-app-prefix"></span><a id="door-app-link" href="https://familycardhouse.com/#apps" target="_blank" rel="noopener">Get the free app</a>
-      </div>
+      <p id="door-status" role="status"></p>
+      <button id="door-retry" class="btn primary hidden" type="button">Try again</button>
     </div>
   </section>
 

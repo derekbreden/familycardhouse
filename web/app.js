@@ -143,7 +143,7 @@ function rememberSeat(token) {
 async function boot() {
   const hash = new URLSearchParams(location.hash.slice(1));
   const query = new URLSearchParams(location.search);
-  const invite = query.get('invite') || hash.get('invite') || location.pathname.match(/^\/join\/([\w-]+)$/)?.[1];
+  const invite = query.get('invite') ?? hash.get('invite') ?? location.pathname.match(/^\/join\/([^/]*)/)?.[1];
   const seat = hash.get('seat') || hash.get('token') || query.get('token');
   let desktop = hash.get('desktop_token');
   if (desktop || seat || hash.has('admin')) history.replaceState(null, '', '/');
@@ -159,18 +159,10 @@ async function boot() {
   const isAndroid = /Android/i.test(ua);
   const isIOS = !isAndroid && (/iPhone|iPad|iPod/i.test(ua) || (/Macintosh/i.test(ua) && navigator.maxTouchPoints > 1));
   const mobileWeb = (isIOS || isAndroid) && !window.__FCH_NATIVE_PREFS__;
-  state.mobileWeb = mobileWeb;
   if (mobileWeb) {
     const appUrl = isIOS
       ? 'https://familycardhouse.com/ios-beta.html?from=table'
       : 'https://familycardhouse.com/android-beta.html?from=table';
-    const doorPrefix = el('door-app-prefix');
-    if (doorPrefix) doorPrefix.textContent = isIOS ? 'Play right here in Safari, or ' : 'Play right here in Chrome, or ';
-    const doorLink = el('door-app-link');
-    if (doorLink) {
-      doorLink.href = appUrl;
-      doorLink.textContent = isIOS ? 'get the iPhone & iPad beta' : 'get the Android beta';
-    }
     const barLink = el('app-install-link');
     if (barLink) {
       barLink.href = appUrl;
@@ -178,11 +170,9 @@ async function boot() {
     }
   }
   show('app-install-bar', mobileWeb);
-  show('door-app-hint', false);
-
-  if (seat) rememberSeat(seat);
-  else if (hash.get('admin')) state.token = hash.get('admin');
-  else if (!desktop && !invite) {
+  if (seat || invite != null) return showDoorway(invite, '', seat);
+  if (hash.get('admin')) state.token = hash.get('admin');
+  else if (!desktop) {
     try { state.token = localStorage.getItem(tokenKey); } catch {}
   }
   if (state.token) {
@@ -190,10 +180,8 @@ async function boot() {
     catch (error) {
       if (error.status !== 401 && error.status !== 403) throw error;
       rememberSeat(null);
-      if (seat) return showDoorway(null, 'That seat link has been replaced. Ask the host for a fresh one.');
     }
   }
-  if (invite) return showDoorway(invite);
   const credentials = await json('/api/bootstrap', 'GET', null,
     desktop ? { 'X-Desktop-Token': desktop } : {}).catch(() => null);
   if (!credentials) return showDoorway(null, 'Open the invitation from your host to sit down.');
@@ -201,53 +189,163 @@ async function boot() {
   return enterHouse();
 }
 
-async function showDoorway(code, note = '') {
+const expired = 'This invitation has expired or been replaced. Ask the host for a fresh link.';
+const moved = 'That seat link has been replaced. Ask the host for a fresh one.';
+const claimKey = 'fch_pending_admission_v1';
+
+function notice(message, retry) {
+  show('join-form', false);
+  el('door-status').textContent = message;
+  show('door-retry', Boolean(retry));
+  el('door-retry').onclick = retry || null;
+}
+
+async function waitForHost(claim) {
+  const search = new URLSearchParams({ id: claim.id, claim: claim.token });
+  notice('Waiting for the host to let you in…');
+  for (;;) {
+    await new Promise(resolve => setTimeout(resolve, 1500));
+    let answer;
+    try {
+      answer = await json('/api/admission?' + search);
+    } catch (error) {
+      if (error.status !== 404) {
+        notice('Reconnecting to the host. Your request is still here.');
+        continue;
+      }
+    }
+    if (answer?.status === 'pending') {
+      notice('Waiting for the host to let you in…');
+      continue;
+    }
+    try { sessionStorage.removeItem(claimKey); } catch {}
+    if (answer?.session_token) return answer.session_token;
+    notice(answer?.status === 'denied'
+      ? 'The host declined this request. Check with them before trying again.'
+      : 'This request has ended. Ask the host for a fresh invitation.');
+    return null;
+  }
+}
+
+async function showDoorway(code, note = '', privateSeat = null) {
+  document.body.classList.remove('in-game');
   show('app-shell', false);
   show('doorway', true);
-  show('join-form', false);
-  show('door-app-hint', false);
-  el('door-status').textContent = note;
-  if (!code) return;
+  el('door-house-name').textContent = 'Join a family table';
+  notice(note || 'Opening your invitation…');
+  if (!code && !privateSeat) return notice(note || 'This link is incomplete. Open the full invitation from the host.');
+
+  state.token = privateSeat;
+  let claim;
+  try { claim = JSON.parse(sessionStorage.getItem(claimKey)); } catch {}
+  if (!privateSeat && claim?.code === code) {
+    el('door-house-name').textContent = claim.house;
+    const token = await waitForHost(claim);
+    if (!token) return;
+    rememberSeat(token);
+    state.prefs = savePrefs({ ...state.prefs, ...claim.prefs });
+  }
+
+  try {
+    if (!state.token) {
+      try { state.token = localStorage.getItem(tokenKey); } catch {}
+    }
+    if (state.token) {
+      try {
+        // An invitation reopened on the same device must never claim another chair.
+        const house = await json('/api/house');
+        const seat = house.seats.find(s => s.id === house.your_seat_id);
+        if (seat) return prepareEntry(code, house, seat, Boolean(privateSeat));
+      } catch (error) {
+        if (error.status !== 401 && error.status !== 403) throw error;
+      }
+      if (privateSeat) return notice(moved);
+      rememberSeat(null);
+    }
+    await openInvitation(code);
+  } catch {
+    notice('Can’t reach the table. Check your connection and that the host has the house open.',
+      () => showDoorway(code, '', privateSeat));
+  }
+}
+
+async function openInvitation(code) {
   const info = await json('/api/invite-info?code=' + encodeURIComponent(code));
   el('door-house-name').textContent = info.house_name;
-  if (!info.usable) {
-    el('door-status').textContent = 'That invitation has expired or been replaced. Ask the host for a fresh link.';
-    return;
-  }
+  if (!info.usable) return notice(expired);
+  prepareEntry(code, info);
+}
+
+function prepareEntry(code, info, seat = null, isPrivate = false) {
+  const name = el('guest-name');
+  const mic = el('door-auto-audio');
+  const cam = el('door-auto-video');
+  const button = el('btn-sit');
+  const external = state.prefs.video_layout === 'external_call';
+  el('door-house-name').textContent = info.house_name;
+  el('door-status').textContent = '';
   show('join-form', true);
-  show('door-app-hint', Boolean(state.mobileWeb));
-  el('guest-name').value = state.prefs.display_name;
-  el('door-auto-audio').checked = state.prefs.auto_join_audio;
-  el('door-auto-video').checked = state.prefs.auto_join_camera && state.prefs.video_layout !== 'audio_only';
-  if (state.prefs.video_layout === 'external_call') {
-    el('door-auto-video').checked = el('door-auto-audio').checked = false;
-  }
-  el('btn-sit').textContent = info.require_host_admission ? 'Knock' : 'Sit down';
+  show('door-name', !seat);
+  show('door-guest-note', !seat);
+  show('door-other', Boolean(seat && code && !isPrivate));
+  name.disabled = Boolean(seat);
+  name.value = seat?.name || state.prefs.display_name;
+  mic.checked = !external && state.prefs.auto_join_audio;
+  cam.checked = !external && state.prefs.auto_join_camera && state.prefs.video_layout !== 'audio_only';
+  button.textContent = seat ? 'Return as ' + seat.name : info.require_host_admission ? 'Knock to join' : 'Sit down';
+  el('door-other').onclick = e => attempt(e.currentTarget, 'door-status', async () => {
+    await openInvitation(code);
+    name.value = '';
+    name.focus();
+  });
   el('join-form').onsubmit = e => {
     e.preventDefault();
-    const guest_name = el('guest-name').value.trim();
-    if (!guest_name) return el('guest-name').focus();
-    attempt(el('btn-sit'), 'door-status', async () => {
-      const audio = el('door-auto-audio').checked;
-      const camera = el('door-auto-video').checked;
-      const result = await json('/api/join', 'POST', { code, guest_name });
-      let token = result.seat?.session_token;
-      if (result.outcome === 'pending') {
-        el('door-status').textContent = 'Waiting for the host to let you in…';
-        const search = new URLSearchParams({ id: result.admission_id, claim: result.claim_token });
-        while (!token) {
-          await new Promise(resolve => setTimeout(resolve, 1500));
-          const status = await json('/api/admission?' + search);
-          if (status.status === 'denied') throw new Error('The host declined this request.');
-          token = status.session_token;
+    const guest_name = name.value.trim();
+    if (!guest_name) {
+      el('door-status').textContent = 'Enter your name so the table knows who’s joining.';
+      return name.focus();
+    }
+    attempt(button, 'door-status', async () => {
+      const audio = mic.checked;
+      const camera = cam.checked;
+      const prefs = { display_name: guest_name };
+      if (!external || audio) prefs.auto_join_audio = audio;
+      if ((!external && state.prefs.video_layout !== 'audio_only') || camera) prefs.auto_join_camera = camera;
+      let token = state.token;
+      if (!seat) {
+        let result;
+        try {
+          result = await json('/api/join', 'POST', { code, guest_name });
+        } catch (error) {
+          if (error.status === 403) return notice(expired);
+          throw error;
+        }
+        token = result.seat?.session_token;
+        if (result.outcome === 'pending') {
+          const claim = { code, house: info.house_name, id: result.admission_id, token: result.claim_token, prefs };
+          try { sessionStorage.setItem(claimKey, JSON.stringify(claim)); } catch {}
+          token = await waitForHost(claim);
+          if (!token) return;
         }
       }
       if (!token) throw new Error('Try sitting down again.');
-      state.prefs = savePrefs({ ...state.prefs, display_name: guest_name });
+      state.prefs = savePrefs({ ...state.prefs, ...prefs });
       rememberSeat(token);
+      notice('Pulling up your chair…');
+      try {
+        await enterHouse();
+      } catch (error) {
+        if (error.status === 401 || error.status === 403) {
+          rememberSeat(null);
+          return notice(moved);
+        }
+        return notice('Can’t reach the table. Your seat is saved.', () => showDoorway(code, '', token));
+      }
       history.replaceState(null, '', '/');
-      await enterHouse();
-      if (audio || camera) await joinCall(audio, camera);
+      if (audio || camera || !external) {
+        try { await joinCall(audio, camera); }
+        catch { el(inGame() ? 'table-feedback' : 'deal-status').textContent = 'Couldn’t connect the call. You can still play.'; }
+      }
     });
   };
 }
