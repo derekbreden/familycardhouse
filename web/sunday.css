@@ -1,0 +1,102 @@
+/* The valley extends past both sides of the phone, keeping the road at the center. */
+.sunset {
+  background: #0a4141 url('/valley.svg') center 53% / cover no-repeat;
+  flex: none;
+}
+.doorway {
+  background: var(--room);
+  padding: 18px;
+}
+.doorway .door-card {
+  --text: #fff6df;
+  --dim: #d2e9db;
+  --accent: #ffcf6d;
+  --ink: var(--text);
+  background: #0a4141;
+  color: var(--text);
+  overflow: hidden;
+  padding: 0;
+  text-align: center;
+  width: min(100%, 436px);
+}
+.door-card .sunset { height: clamp(115px, 19svh, 156px); }
+.door-inside { padding: 0 8% max(26px, env(safe-area-inset-bottom)); }
+.door-card #door-house-name, .door-card #door-game, #house-title, #rules-game-title {
+  font: 400 clamp(2rem, 7.8vw, 2.45rem)/1.08 Georgia, serif;
+  letter-spacing: -.04em;
+  margin: 0;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+.door-inside:has(#door-game:not(:empty)) #door-house-name {
+  font: 600 1rem/1.4 system-ui, sans-serif;
+  letter-spacing: 0;
+  color: var(--dim);
+  margin-bottom: 4px;
+}
+.door-inside :is(#door-rules, #door-game, #door-art, #door-status):empty { display: none; }
+.door-inside #door-art { width: min(50%, 20svh, 162px); margin: clamp(10px, 3.8svh, 32px) auto 0; }
+.door-inside #door-art > svg { width: 63%; transform: rotate(-6deg); filter: drop-shadow(0 6px 5px #00181738); }
+.door-inside #door-rules { margin: 12px auto 0; font-size: 1rem; color: var(--dim); text-wrap: balance; }
+.door-inside #door-status { font-size: 1.12rem; text-wrap: balance; }
+.door-inside .join-form { text-align: left; gap: 15px; margin-top: clamp(16px, 3.8svh, 34px); }
+.door-card #guest-name {
+  color-scheme: light;
+  color: #123933;
+  border: 1px solid #e2d3b8;
+  background: #fff7e6;
+  padding: 9px 13px;
+  margin: 6px 0 0;
+  border-radius: 9px;
+}
+.door-card #guest-name:focus, .door-media label:has(:focus-visible) {
+  outline: 3px solid var(--accent);
+  outline-offset: 3px;
+}
+.door-media { display: flex; gap: 14px; }
+.door-media label {
+  position: relative;
+  flex: 1;
+  border: 1px solid #fff6df80;
+  border-radius: 9px;
+  padding: 12px 3px;
+  min-height: 48px;
+  text-align: center;
+  font-weight: 530;
+}
+.door-media label:hover { background: #ffe6ae12; }
+.door-media input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; margin: 0; cursor: pointer; }
+.door-media b { color: var(--accent); }
+.door-media input:checked ~ b, .door-media input:not(:checked) ~ span { display: none; }
+.door-card .join-form .btn.primary { margin: 0; }
+.door-card #door-other { color: var(--text); text-decoration: underline; text-underline-offset: 4px; margin-top: -7px; }
+.door-card #door-guest-note { margin-top: 3px; }
+.door-card .join-form + #door-status { color: #ffe0a6; }
+.door-card .btn.primary:enabled, .lobby-table-rim .btn.primary:enabled {
+  border: 0;
+  color: #0b3532;
+  background: #ffcf6d;
+  box-shadow: 0 3px #b67f35;
+  font-weight: 700;
+}
+.door-card .btn.primary:hover:enabled, .lobby-table-rim .btn.primary:hover:enabled { background: #ffdf94; }
+.house-fan { display: flex; justify-content: center; padding: 6% 0 4%; }
+.house-fan > span { flex: 0 0 43%; transform: rotate(var(--tilt)); }
+.house-fan > span + span { margin-left: -16%; }
+.house-fan > span:nth-child(2) { translate: 0 -8%; }
+.house-fan .paper { display: block; width: 100%; border-radius: 7% / 5%; box-shadow: 0 1px #c2ab80, 0 1px 3px #001e1e55, 0 5px 8px #001b1633; }
+@media (max-width: 530px) {
+  .doorway { background: #0a4141; align-items: start; padding: 0; }
+  .doorway .door-card { width: 100%; border-radius: 0; box-shadow: none; }
+  .door-card .sunset { height: clamp(112px, 20svh, 180px); }
+  .door-inside { max-width: 460px; margin: auto; }
+}
+@media (max-height: 709px) {
+  .doorway { padding-block: 0; }
+  .door-card .sunset { height: 17svh; min-height: 70px; }
+  .door-inside { padding-bottom: 14px; }
+  .door-inside .join-form { gap: 11px; margin-top: 12px; }
+  .door-inside #door-art { width: min(43%, 18svh); margin-top: 16px; }
+  .door-inside #door-rules { margin-top: 6px; }
+  .door-card #door-game { font-size: 1.93rem; }
+}
