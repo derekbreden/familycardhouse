@@ -522,7 +522,7 @@ function pitchSettings({ body, head, done, cancel, rules, readOnly, solo, seats,
     node.inert = !show;
   }
   function scorebook({mode,score,win}) {
-    const teams = seats === 4;
+    const teams = seats === 4 || seats === 6;
     const [bidder,defender] = teams?['We','They']:['Pat','May'];
     const bid = pitchModes[rules.points_mode].bid;
     // For short games a made bid would end the game before the example works.

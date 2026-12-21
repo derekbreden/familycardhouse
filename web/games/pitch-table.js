@@ -2,7 +2,7 @@ import { cardParts, cleanSeatLabel, pitchCardRole, renderSeatPod, seatsClockwise
 import { back, deckDefs, face, pip } from './pitch-deck.js';
 
 export const pitchPace = {
-  land: 1100, read: 2450, sweep: 600, linger: 1700,
+  land: 1500, read: 2850, sweep: 700, linger: 2250,
   get nextLead() { return this.land + this.read + this.sweep + this.linger; },
 };
 
@@ -92,11 +92,12 @@ function heldCards(root, view, ctx, ordered, legal, trump) {
       if (Math.hypot(dx,dy) > 10) moved = true;
       drag.ready = dy < -44 && -dy > Math.abs(dx);
       button.classList.toggle('ready', drag.ready);
+      button.classList.toggle('pulling', moved && dy < 0);
       if (moved) button.style.translate = `0 ${Math.min(0,dy)}px`;
     }
     function release() {
       drag = null;
-      button.classList.remove('ready');
+      button.classList.remove('ready','pulling');
       button.style.translate = '';
     }
     button.onpointerdown = e => {
@@ -146,6 +147,46 @@ function bidSlip(s, ctx, me) {
   return slip;
 }
 
+function fitDecision(well, available) {
+  const choices = well.querySelector('.pc-options, .pc-suits');
+  const gap = parseFloat(getComputedStyle(choices).rowGap);
+  const width = well.clientWidth;
+  const slots = choices.children.length + 1; // Alone occupies two card widths.
+  const canFit = min => Math.max(1, Math.floor((width + gap) / (min + gap)));
+  const call = choices.classList.contains('pc-options');
+  const minimumRows = slots > 8 ? 2 : 1;
+  const tightRows = call ? Math.max(minimumRows, Math.ceil(slots / canFit(37))) : 1;
+  const inline = available < (tightRows + 2) * (44 + gap) - gap;
+  well.classList.toggle('pc-inline', inline);
+  const header = well.querySelector('.pc-decision-head').offsetHeight;
+  const action = well.querySelector('.pc-commit').offsetHeight;
+  const fixed = inline ? Math.max(header, action) + gap : header + action + 2 * gap;
+  const room = Math.max(1, Math.floor((available - fixed + gap) / (44 + gap)));
+  let rows = call ? Math.max(minimumRows, Math.ceil(slots / canFit(42))) : 1;
+  if (rows > room) rows = Math.max(tightRows, room);
+  const columns = call ? Math.ceil(slots / rows) : 4;
+  const optionWidth = (width + gap) / columns - gap;
+  const desired = call ? Math.min(79, optionWidth * 1.28) : 74;
+  const height = Math.max(inline ? 36 : 44, Math.floor(Math.min(desired, (available - fixed + gap) / rows - gap)));
+  choices.style.setProperty('--choice-height', height + 'px');
+  if (call) {
+    choices.style.gridTemplateColumns = 'repeat(' + 2 * columns + ', minmax(0,1fr))';
+    // Half-column tracks keep the short rows centered without changing target sizes.
+    let index = 0;
+    for (let row = 0; row < rows; row++) {
+      const count = Math.floor(slots / rows) + (row < slots % rows ? 1 : 0);
+      let start = columns - count + 1;
+      for (let i = 0; i < count;) {
+        const button = choices.children[index++];
+        const span = button.value === 'alone' ? 2 : 1;
+        button.style.gridColumn = start + ' / span ' + 2 * span;
+        start += 2 * span;
+        i += span;
+      }
+    }
+  }
+}
+
 export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bids, partnerStep, extra, openScore }) {
   const { state:s, phase, active_seats:active = [] } = view;
   const me = view.seat || ctx.mySeatId;
@@ -161,6 +202,7 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
   const myself = element('div', 'pc-self');
   const seats = element('div', 'pc-seats');
   const score = element('button', 'pc-scores', 'Scores');
+  score.insertAdjacentHTML('afterbegin', '<svg aria-hidden="true" width="17" height="18" viewBox="0 0 18 19" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><rect x="2.5" y="2" width="13" height="15" rx="2"/><path d="M6 1v3m6-3v3M6 8h6m-6 4h6"/></svg>');
   score.type = 'button';
   score.onclick = openScore;
   score.setAttribute('aria-haspopup', 'dialog');
@@ -210,7 +252,14 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     if (chair.querySelector('.pc-slip')) chair.classList.add('pc-bidder');
     seats.append(chair);
   });
-  details(me, myself, myself, 'You');
+  const decision = center.querySelector('.pc-decision');
+  if (decision) {
+    const beacon = element('span','pc-turn', partnerStep ? 'Your call' : 'Your trump');
+    beacon.setAttribute('role', 'status');
+    const amount = element('span','pc-amount', a.high_bid_moon ? 'Moon' : 'Bid ' + a.high_bid);
+    decision.querySelector('.pc-decision-head').prepend(beacon, amount);
+    table.classList.add('pc-choosing');
+  } else details(me, myself, myself, 'You');
   const live = Boolean(ctx.video);
   if (live) {
     const local = element('div','pc-chair pc-video-self');
@@ -248,38 +297,44 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     const size = Math.floor(Math.min(fit, stacked ? Math.min(w < 620 ? 116 : 150, h * (h < 710 ? .14 : .165))
       : short ? Math.min(108, h * .25, w * .1) : Math.min(150, Math.max(h*.17,w*.13), h*.19)));
     const label = Math.max(44, Math.round(size * .35));
-    const rowGap = 9;
-    const first = stacked ? (ordered.length > 6 ? Math.floor(ordered.length/2) : Math.max(0, ordered.length - 3)) : 0;
-    const height = size * 1.4 + (first ? size * 1.4 + rowGap : 0);
-    const headroom = phase === 'play' ? label + 6 : extra ? 48 : 8;
-    // Layer the two rows from the bottom up without moving a selected card.
-    const overlap = !first ? 0 : phase === 'play'
-      ? Math.max(0, Math.min(rowGap + size * .36, (live ? 353 : 410) - (h - height - headroom)))
-      : Math.max(0, Math.min(size * .76, (live ? 393 : 442) - (h - height - headroom)));
-    const space = phase === 'cut' ? 0 : extra?.classList.contains('pitch-two-tier') ? extra.offsetHeight :
-      height - overlap + headroom;
+    const first = stacked && ordered.length > 6 ? Math.floor(ordered.length / 2) : 0;
     table.classList.toggle('pc-short',short);
     table.classList.toggle('pc-stacked',stacked);
     table.style.setProperty('--width', size+'px');
     table.style.setProperty('--label', label+'px');
-    table.style.setProperty('--space', (scoring ? 0 : space)+'px');
     // Base camera geometry on the viewport, independent of the phase, hand
     // count, media tracks and whose name occupies the caption.
-    const row = !short && (stacked || live);
+    const row = !short && (stacked || live || opponents.length > 4);
+    const threeDeep = short && opponents.length > 4;
     table.classList.toggle('pc-rails',short);
     const count = seats.childElementCount;
-    const cameraW = Math.floor(short ? Math.min(w * .17,h * .35) : row ? Math.min((w - (count + 1)*6)/count, h*.31, 340)
+    const cameraW = Math.floor(short ? Math.min(w * .17,h * .35) : row ? Math.min((w - (count + 1)*4)/count, h*.31, 340)
       : Math.min(w*.222,h*.308,352));
     const head = row && !live ? 52 : 6;
-    const cap = stacked && cameraW < 102 ? 34 : stacked || short ? 25 : Math.min(36, Math.max(28,cameraW*.14));
-    const backW = Math.min(cameraW*.235, h*(stacked ? .026 : short ? .043 : .044),46);
-    const railFilm = Math.max(28, h/2 - cap - backW*1.55 - 40);
-    const cameraH = Math.round(stacked ? Math.min(cameraW*(live ? 1.3 : .98),h*.12)
-      : short ? Math.min(cameraW*.64,h*.21,railFilm) : Math.min(cameraW*.64,h*.194));
+    const cap = threeDeep ? 18 : stacked && cameraW < 102 ? 34 : stacked || short ? 25 : Math.min(36, Math.max(28,cameraW*.14));
+    const backW = Math.min(cameraW*.235, h*(stacked ? .026 : threeDeep ? .034 : short ? .043 : .044),46);
+    const railFilm = Math.max(28, (threeDeep ? h/3 - 5 : h/2 - 40) - cap - backW*1.55);
+    const cameraH = Math.round(stacked ? Math.min(cameraW*1.6,h*(live ? .195 : .18))
+      : short ? Math.min(cameraW*.64,h*.21,railFilm) : Math.min(cameraW*.78,h*.235));
     const bottom = head + cameraH + cap + backW*1.55;
-    const area = field.clientHeight;
-    const low = short ? 34 : stacked ? 43 : phase === 'auction' ? 41 : 54;
-    const tight = phase === 'play' && stacked && first && slip && area - bottom < 244;
+    const low = decision ? 0 : short ? 36 : stacked ? 43 : phase === 'auction' ? 41 : 54;
+    const lane = w * (row ? .95 : short ? .59 : .51);
+    const caption = w < 740 || short ? 36 : 28;
+    const maxTrick = Math.min(lane * .35,160);
+    const headroom = phase === 'play' ? label + (stacked ? 13 : 6) : extra ? 48 : 8;
+    const fullHeight = bottom + low + caption + headroom + size * (1.4 + 1.46) + 14 + Math.min(26,h*.03);
+    const crop = stacked || short || phase === 'play' && h < 950 && h < fullHeight;
+    table.classList.toggle('pc-cropped',crop);
+    // Only the part inside the hand is a target. The entire paper emerges as
+    // the player pulls a card onto the felt.
+    const lowerHeight = crop ? Math.round(size * .96) : size * 1.4;
+    const upperHeight = first ? Math.round(size * .74) : 0;
+    const height = lowerHeight + upperHeight;
+    const space = phase === 'cut' ? 0 : extra?.classList.contains('pitch-two-tier') ? extra.offsetHeight :
+      height + headroom;
+    table.style.setProperty('--space', (scoring ? 0 : space)+'px');
+    const tight = threeDeep || phase === 'play' && row && slip &&
+      field.clientHeight - bottom < maxTrick * 1.46 + caption + low + 52;
     if (slip) {
       const host = tight ? myself : bidder;
       if (host !== slip.parentElement) {
@@ -295,6 +350,8 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     for (const [key,value] of Object.entries(vars)) table.style.setProperty('--'+key,value+'px');
     table.classList.toggle('pc-row',row);
     table.classList.toggle('pc-narrow',cameraW < 102 && stacked);
+    if (decision) fitDecision(decision, field.getBoundingClientRect().height - centerTop - 1);
+    const area = field.clientHeight;
     [...seats.children].forEach((chair,i) => {
       const edge = i === 0 || i === count-1;
       const place = Number(chair.dataset.place);
@@ -303,7 +360,8 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
       const x = short ? (left ? cameraW/2+4 : w-cameraW/2-4)
         : row ? (i+.5)*w/count : edge ? (i === 0 ? .125 : .875)*w : (.5+(i-(count-1)/2)*.25)*w;
       chair.style.left = x+'px';
-      chair.style.top = (short ? (side ? h*.5 : 3) : row || !edge ? head : Math.max(118,h*.19))+'px';
+      const railY = threeDeep && !left ? 2 + (place - 3)*h/3 : side ? h*.5 : 3;
+      chair.style.top = (short ? railY : row || !edge ? head : Math.max(118,h*.19))+'px';
       const slip = chair.querySelector('.pc-slip');
       if (slip) {
         const width = slip.offsetWidth;
@@ -314,25 +372,27 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     });
     const top = short ? centerTop : bottom + (row && flyout ? captionSpace : 0) + 5;
     const available = Math.max(64, area-top-low);
-    const lane = w * (row ? .95 : short ? .59 : .51);
-    const caption = w < 740 || short ? 23 : 28;
-    const trickW = Math.floor(Math.min(lane*.285, (available-caption-5)/1.46, 160));
+    const trickW = Math.floor(Math.min(maxTrick, (available-caption-6)/1.46));
     const geometry = {
       'trick-w':trickW, 'trick-lane':lane, 'trick-y':top + (available-caption)/2,
       'trick-top':top+6, 'trick-bottom':top+available-caption-5,
       'trick-mini': Math.min(trickW * .62, w < 740 ? 47 : 63),
     };
     for (const [key,value] of Object.entries(geometry)) table.style.setProperty('--'+key,value+'px');
-    hand.style.height = height-overlap+'px';
+    hand.style.height = height+'px';
     const handWidth = short ? w - 2*cameraW - 16 : w;
     hand.querySelectorAll('.pc-held').forEach((btn,i) => {
       const top = i < first, total = top ? first : ordered.length-first;
-      const step = Math.min(size*1.16,(handWidth - 20 - size)/Math.max(total-1,1));
+      const inset = stacked ? Math.max(3, Math.min(10,(handWidth - size - (total-1)*44)/2)) : 10;
+      const step = Math.min(size*1.16,(handWidth - 2*inset - size)/Math.max(total-1,1));
       const offset = i - (top ? 0 : first);
       const index = ctx.prefs?.handedness === 'left' ? total - 1 - offset : offset;
       btn.classList.toggle('pc-upper',top);
+      btn.classList.toggle('splayed',offset < total-1 && step < size - 4);
+      btn.style.setProperty('--exposed', Math.min(size,offset === total-1 ? size : step) + 'px');
+      btn.style.height = (top ? upperHeight : lowerHeight)+'px';
       btn.style.left = (w-size)/2 + (index - (total-1)/2)*step + 'px';
-      btn.style.bottom = top ? size*1.4 + rowGap - overlap+'px' : '0';
+      btn.style.bottom = top ? lowerHeight+'px' : '0';
     });
   });
   observer.observe(table);

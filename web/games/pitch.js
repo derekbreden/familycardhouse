@@ -1,3 +1,4 @@
+import { pip } from './pitch-deck.js';
 import { mountPitch, pitchFace, pitchPace } from './pitch-table.js';
 import {
   SUIT_SYMBOLS,
@@ -47,7 +48,7 @@ function partnerCardOptions(suit, hand, pointsMode = 'thirteen', firstJokerHigh 
   });
   const jokerCount = hand.filter((c) => cardParts(c).isJoker).length;
   const std = (key, label, rankKey, cardSuit = suit) => ({
-    key,
+    key, rank: label, suit: cardSuit, name: rankKey + ' of ' + SUIT_NAMES[cardSuit],
     label: `${label}${SUIT_SYMBOLS[cardSuit] || ''}`,
     red: cardSuit === 'hearts' || cardSuit === 'diamonds',
     held: hasStd(cardSuit, rankKey),
@@ -85,6 +86,121 @@ function partnerCardOptions(suit, hand, pointsMode = 'thirteen', firstJokerHigh 
   opts.push(std('two', '2', 'two'));
   return opts;
 }
+
+const pendingChoices = new WeakMap();
+
+function buildTrumpChoice(root, view, ctx, callPartner, options) {
+  const calling = callPartner && partnerStepActive && chosenSuit;
+  const well = document.createElement('div');
+  well.className = 'bid-well pc-decision';
+  const heading = document.createElement('div');
+  heading.className = 'pc-decision-head';
+  const group = document.createElement('div');
+  group.className = calling ? 'pc-options' : 'pc-suits';
+  group.setAttribute('role', 'group');
+  group.setAttribute('aria-label', calling ? 'Call a card or play alone' : 'Trump suit');
+  well.append(heading, group);
+
+  function button(cls, label, click) {
+    const control = document.createElement('button');
+    control.type = 'button';
+    control.className = 'btn ' + cls;
+    control.textContent = label;
+    control.onclick = click;
+    return control;
+  }
+  function redraw(event, select) {
+    ctx.rerender();
+    if (!event.detail) root.querySelector(select)?.focus({ preventScroll: true });
+  }
+  function lock() {
+    well.setAttribute('aria-busy', 'true');
+    for (const control of well.querySelectorAll('button')) control.disabled = true;
+  }
+  const commit = button('primary pc-commit', '', event => {
+    if (!chosenSuit || pendingChoices.has(root) || !well.isConnected) return;
+    if (callPartner && !calling) {
+      partnerStepActive = true;
+      chosenPartnerRank = null;
+      redraw(event, '.pc-options button');
+      return;
+    }
+    if (calling && !chosenPartnerRank) return;
+    const action = { action: 'choose_trump', suit: chosenSuit };
+    if (calling) action.call_partner_rank = chosenPartnerRank;
+    lock();
+    pendingChoices.set(root, view.version);
+    ctx.sendAction(action);
+  });
+  function updateCall() {
+    const selected = options.find(opt => opt.key === chosenPartnerRank);
+    const alone = chosenPartnerRank === 'alone';
+    commit.disabled = !selected && !alone;
+    commit.textContent = alone ? 'Play alone' : selected ? 'Call ' + selected.label : 'Call a card';
+    if (selected && !selected.joker) commit.setAttribute('aria-label', 'Call ' + selected.name);
+    else commit.removeAttribute('aria-label');
+    for (const b of group.children) b.setAttribute('aria-pressed', String(b.value === chosenPartnerRank));
+  }
+  if (calling) {
+    const suit = document.createElement('span');
+    suit.className = 'pc-trump-name';
+    suit.innerHTML = pip(chosenSuit);
+    const name = document.createElement('span');
+    name.textContent = SUIT_NAMES[chosenSuit];
+    suit.append(name);
+    const change = button('pc-change', 'Change', event => {
+      chosenPartnerRank = chosenSuit = previewTrumpSuit = null;
+      partnerStepActive = false;
+      redraw(event, '.pc-suits button');
+    });
+    change.setAttribute('aria-label', 'Change trump suit');
+    heading.append(suit, change);
+    const select = event => {
+      chosenPartnerRank = event.currentTarget.value;
+      updateCall();
+    };
+    for (const opt of options) {
+      const card = button('pc-rank', '', select);
+      card.value = opt.key;
+      card.setAttribute('aria-label', opt.name || opt.label);
+      if (opt.joker) {
+        card.classList.add('pc-joker');
+        card.innerHTML = '<b>' + (opt.key === 'joker' ? 'Jkr' : opt.joker === 'high' ? 'Hi' : 'Lo') + '</b>' + jesterHatSvg(opt.joker === 'high');
+      } else {
+        if (opt.red) card.classList.add('pc-red');
+        card.innerHTML = '<b>' + opt.rank + '</b>' + pip(opt.suit);
+      }
+      group.append(card);
+    }
+    const alone = button('pc-alone', 'Alone', select);
+    alone.value = 'alone';
+    group.append(alone);
+    const footer = document.createElement('div');
+    footer.className = 'fch-row';
+    footer.append(commit);
+    well.append(footer);
+    updateCall();
+  } else {
+    for (const suit of ['clubs', 'diamonds', 'hearts', 'spades']) {
+      const option = button('pc-suit', '', event => {
+        chosenSuit = suit;
+        chosenPartnerRank = null;
+        redraw(event, '.pc-suits [aria-pressed=true]');
+      });
+      option.innerHTML = pip(suit);
+      option.append(SUIT_NAMES[suit]);
+      option.setAttribute('aria-pressed', String(chosenSuit === suit));
+      group.append(option);
+    }
+    commit.disabled = !chosenSuit;
+    commit.textContent = callPartner ? 'Choose a card' : chosenSuit
+      ? 'Make ' + SUIT_NAMES[chosenSuit].toLowerCase() + ' trump' : 'Choose trump';
+    well.append(commit);
+  }
+  if (pendingChoices.has(root)) lock();
+  return well;
+}
+
 
 function prestageOffSuitDiscards(hand, trumpSuit, pointsMode, discardAction) {
   selectedDiscardIds.clear();
@@ -163,6 +279,7 @@ export function renderPitch(root, view, ctx) {
   }
 
   const isChooseTrumpPhase = view.phase === 'choose_trump' || view.phase === 'choose_trump_and_partner';
+  if (ctx.newGame || !isChooseTrumpPhase || pendingChoices.get(root) !== view.version) pendingChoices.delete(root);
   const activeSortTrump = st.trump
     || (isChooseTrumpPhase && myTurn ? chosenSuit : null)
     || previewTrumpSuit;
@@ -397,135 +514,10 @@ export function renderPitch(root, view, ctx) {
   } else if (isChooseTrumpPhase) {
     const chooseAction = getAllowedAction(view, 'choose_trump');
     if (myTurn && chooseAction) {
-      const well = document.createElement('div');
-      well.className = 'fch-panel bid-well';
-
-      if (partnerStepActive && chooseAction.call_partner && chosenSuit) {
-        const opts = partnerCardOptions(chosenSuit, handRaw, pointsMode, firstJokerHigh, allowCallJoker);
-        const head = document.createElement('div');
-        head.className = 'bid-well-head';
-        const backBtn = document.createElement('button');
-        backBtn.type = 'button';
-        backBtn.className = 'btn subtle';
-        backBtn.style.padding = '4px 10px';
-        backBtn.style.fontSize = '.82rem';
-        backBtn.textContent = `← ${SUIT_SYMBOLS[chosenSuit]} ${SUIT_NAMES[chosenSuit]}`;
-        backBtn.onclick = () => {
-          partnerStepActive = false;
-          chosenPartnerRank = null;
-          rerender();
-        };
-        const title = document.createElement('h3');
-        title.textContent = 'Call Partner';
-        head.append(backBtn, title);
-        well.append(head);
-
-        const pGrid = document.createElement('div');
-        pGrid.className = 'pc-options';
-        pGrid.style.display = 'grid';
-        pGrid.style.gridTemplateColumns = 'repeat(6, minmax(0, 1fr))';
-        pGrid.style.gap = '6px';
-        pGrid.style.marginBottom = '10px';
-        for (const opt of opts.filter(o => !o.held)) {
-          const b = document.createElement('button');
-          b.type = 'button';
-          const isPicked = chosenPartnerRank === opt.key;
-          b.className = (isPicked ? 'btn primary' : 'btn subtle')
-            + (opt.joker ? (opt.joker === 'high' ? ' is-joker-hi' : ' is-joker-lo') : '');
-          b.style.padding = '6px 4px';
-          b.style.fontSize = '.84rem';
-          b.style.fontWeight = '700';
-          if (opt.red && !isPicked && !opt.held) {
-            b.style.color = '#f47c86';
-          }
-          if (opt.joker) {
-            b.setAttribute('aria-label', opt.label);
-            b.innerHTML = `<span class="joker-btn-mark">${jesterHatSvg(opt.joker === 'high')}${jokerStarSvg(opt.joker === 'high')}</span>`;
-          } else {
-            b.textContent = opt.label;
-          }
-          b.onclick = () => {
-            chosenPartnerRank = opt.key;
-            rerender();
-          };
-          pGrid.append(b);
-        }
-        well.append(pGrid);
-
-        const footer = document.createElement('div');
-        footer.className = 'fch-row';
-        const aloneBtn = document.createElement('button');
-        aloneBtn.type = 'button';
-        aloneBtn.className = chosenPartnerRank === 'alone' ? 'btn primary' : 'btn';
-        aloneBtn.textContent = 'Play Alone';
-        aloneBtn.onclick = () => {
-          chosenPartnerRank = 'alone';
-          rerender();
-        };
-        const pickedOpt = opts.find((o) => o.key === chosenPartnerRank);
-        const confirm = document.createElement('button');
-        confirm.type = 'button';
-        confirm.className = 'btn primary';
-        confirm.style.flex = '1';
-        confirm.disabled = !chosenPartnerRank;
-        confirm.textContent = chosenPartnerRank === 'alone'
-          ? `${SUIT_SYMBOLS[chosenSuit]} ${SUIT_NAMES[chosenSuit]} · Play Alone`
-          : (pickedOpt
-            ? `${SUIT_SYMBOLS[chosenSuit]} ${SUIT_NAMES[chosenSuit]} · Call ${pickedOpt.label}`
-            : 'Call a card');
-        confirm.onclick = () => {
-          if (!chosenPartnerRank) return;
-          sendAction({ action: 'choose_trump', suit: chosenSuit, call_partner_rank: chosenPartnerRank });
-        };
-        footer.append(aloneBtn, confirm);
-        well.append(footer);
-      } else {
-        const suitRow = document.createElement('div');
-        suitRow.className = 'fch-row pc-suits';
-        suitRow.style.marginBottom = '10px';
-        for (const s of ['clubs', 'diamonds', 'hearts', 'spades']) {
-          const b = document.createElement('button');
-          b.type = 'button';
-          b.className = chosenSuit === s ? 'btn primary' : 'btn';
-          b.style.flex = '1';
-          b.style.whiteSpace = 'nowrap';
-          b.style.padding = '8px 6px';
-          if ((s === 'hearts' || s === 'diamonds') && chosenSuit !== s) b.style.color = '#f47c86';
-          b.textContent = `${SUIT_SYMBOLS[s]} ${SUIT_NAMES[s]}`;
-          b.onclick = () => {
-            chosenSuit = s;
-            chosenPartnerRank = null;
-            rerender();
-          };
-          suitRow.append(b);
-        }
-        well.append(suitRow);
-
-        const nextBtn = document.createElement('button');
-        nextBtn.type = 'button';
-        nextBtn.className = 'btn primary';
-        nextBtn.style.width = '100%';
-        nextBtn.disabled = !chosenSuit;
-        if (!chosenSuit) {
-          nextBtn.textContent = 'Choose a Trump Suit';
-        } else if (chooseAction.call_partner) {
-          nextBtn.textContent = `Next: Call Partner (${SUIT_SYMBOLS[chosenSuit]} ${SUIT_NAMES[chosenSuit]})`;
-        } else {
-          nextBtn.textContent = `Confirm ${SUIT_SYMBOLS[chosenSuit]} ${SUIT_NAMES[chosenSuit]}`;
-        }
-        nextBtn.onclick = () => {
-          if (!chosenSuit) return;
-          if (chooseAction.call_partner) {
-            chosenPartnerRank = null;
-            partnerStepActive = true;
-            rerender();
-          } else {
-            sendAction({ action: 'choose_trump', suit: chosenSuit });
-          }
-        };
-        well.append(nextBtn);
-      }
-      centerEl.append(well);
+      const options = partnerStepActive && chosenSuit
+        ? partnerCardOptions(chosenSuit, handRaw, pointsMode, firstJokerHigh, allowCallJoker).filter(opt => !opt.held)
+        : [];
+      centerEl.append(buildTrumpChoice(root, view, ctx, chooseAction.call_partner, options));
     } else {
       const wait = document.createElement('span');
       wait.className = 'muted';
@@ -789,10 +781,20 @@ export function renderPitch(root, view, ctx) {
     extra = twoTier;
   }
 
-  mountedTables.set(root, mountPitch(root, view, ctx, {
+  const unmount = mountPitch(root, view, ctx, {
     center: centerEl, ordered: orderedHand, legal: playableSet, trump: activeSortTrump,
     bids: lastBidBySeat, partnerStep: partnerStepActive, extra, openScore,
-  }));
+  });
+  // Live WebSocket sends finish before the server accepts or rejects the move.
+  const feedback = isChooseTrumpPhase && myTurn && document.getElementById('table-feedback');
+  const rejected = feedback && new MutationObserver(() => {
+    if (feedback.textContent && pendingChoices.delete(root)) ctx.rerender();
+  });
+  if (feedback) rejected.observe(feedback, {childList: true});
+  mountedTables.set(root, () => {
+    if (rejected) rejected.disconnect();
+    unmount();
+  });
   tricks.mount(centerEl);
 }
 
@@ -1016,18 +1018,25 @@ function pitchTricks(root, view, ctx) {
     function show(plays, won, entering) {
       center.closest('.pitch-surface').classList.toggle('pc-holding', won);
       const field = trickNode('div', 'pc-trick');
-      field.style.setProperty('--steps', Math.max(1, plays.length - 1));
+      const pending = won ? 0 : order.filter(seat =>
+        s.hand_counts?.[seat] > 0 && !plays.some(p => p.seat === seat)).length;
+      const places = plays.length + pending;
+      field.style.setProperty('--steps', Math.max(1, places - 1));
       if (won) {
         const i = order.indexOf(last.winner);
         field.classList.toggle('pc-mine', i === 0);
-        field.style.setProperty('--toward', i === 0 ? 0 : (i - .5) / (order.length - 1) - .5);
+        const chairs = [...root.querySelectorAll('.pc-seats > .pc-chair')];
+        const position = chairs.findIndex(chair => Number(chair.dataset.place) === i);
+        field.style.setProperty('--toward', i === 0 ? 0 : position < 0 ? (i - .5) / (order.length - 1) - .5
+          : (position + .5) / chairs.length - .5);
       }
       const number = won ? last.number : s.trick_number;
       field.setAttribute('aria-label', 'Trick ' + number);
       field.setAttribute('role', 'group');
       plays.forEach((p, i) => {
         const el = spot(p, i, null, false);
-        el.style.setProperty('--delta', i - (plays.length - 1) / 2);
+        el.style.setProperty('--delta', i - (places - 1) / 2);
+        el.classList.toggle('pc-end', i === places - 1);
         el.dataset.place = order.indexOf(p.seat);
         field.append(el);
       });
@@ -1078,7 +1087,11 @@ function pitchTricks(root, view, ctx) {
             key => `${key} ${pitchPace.sweep}ms ease-in-out`).join(',');
         }
         field.classList.add('pc-collected');
-        winner.querySelector('.pc-player').textContent = name(last.winner) + ' won';
+        const final = last.plays.at(-1);
+        winner.querySelector('.pc-player').replaceChildren(
+          trickNode('strong', '', name(last.winner) + ' won'),
+          trickNode('span', '', name(final.seat) + ' played ' + describe(final.card))
+        );
         after(duration, resume);
       }
       function resume() {
