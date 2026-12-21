@@ -20,7 +20,6 @@ struct RollingGreenGameView: View {
     @State private var handSort: RollingGreenHandSort = .bySuit
     @State private var selectedCardIDs: Set<UInt32> = []
     @State private var showScoreSheet = false
-    @State private var showEndRoundConfirm = false
     @State private var lastDragNormalized: CGPoint? = nil
 
     private var opponents: [RollingGreenPlayerWire] {
@@ -92,51 +91,14 @@ struct RollingGreenGameView: View {
                 )
             }
         }
-        .onAppear {
-            syncMenuExtras()
-        }
-        .onDisappear {
-            menuExtras?.items.removeAll { $0.id == "rg_end_round" }
-        }
         .onChange(of: snapshot.phase) { _, newPhase in
             selectedCardIDs.removeAll()
             if newPhase == "round_summary" || newPhase == "game_over" {
                 showScoreSheet = false
             }
-            syncMenuExtras()
-        }
-        .onChange(of: state.legal.endRound) { _, _ in
-            syncMenuExtras()
         }
         .onChange(of: state.yourHand.map(\.id)) { _, ids in
             selectedCardIDs.formIntersection(ids)
-            showEndRoundConfirm = false
-        }
-        .confirmationDialog("End This Round?", isPresented: $showEndRoundConfirm, titleVisibility: .visible) {
-            Button("Score & End Round", role: .destructive) {
-                onAction(["action": "end_round"])
-            }
-            Button("Keep Playing", role: .cancel) {}
-        } message: {
-            Text("Scores everyone's melds and remaining hand cards, then washes for the next round.")
-        }
-    }
-
-    private func syncMenuExtras() {
-        guard let menuExtras else { return }
-        if snapshot.phase == "play" && state.legal.endRound {
-            menuExtras.items = [
-                TableMenuExtraItem(
-                    id: "rg_end_round",
-                    icon: "flag.checkered",
-                    title: "End Round & Score",
-                    subtitle: "Tally melds and remaining hands, then wash",
-                    isDestructive: true,
-                    action: { showEndRoundConfirm = true }
-                )
-            ]
-        } else {
-            menuExtras.items.removeAll { $0.id == "rg_end_round" }
         }
     }
 

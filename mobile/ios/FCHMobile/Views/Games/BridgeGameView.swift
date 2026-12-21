@@ -20,7 +20,6 @@ struct BridgeGameView: View {
     @State private var selectedLevel: Int = 1
     @State private var inspectedCardID: UInt32? = nil
     @State private var showScoreSheet = false
-    @State private var showAuctionSheet = false
     @State private var scoreOverlayShowsAuction = false
 
     private var compassOrder: [String] { ["N", "E", "S", "W"] }
@@ -182,27 +181,6 @@ struct BridgeGameView: View {
         }
     }
 
-    private func syncMenuExtras() {
-        guard let menuExtras else { return }
-        if state.auction.history.isEmpty {
-            menuExtras.items = []
-        } else {
-            let count = state.auction.history.count
-            menuExtras.items = [
-                TableMenuExtraItem(
-                    id: "bridge_auction_record",
-                    icon: "list.number",
-                    title: "Auction Record",
-                    subtitle: "\(count) \(count == 1 ? "call" : "calls") this deal",
-                    action: {
-                        showScoreSheet = false
-                        showAuctionSheet = true
-                    }
-                ),
-            ]
-        }
-    }
-
     var body: some View {
         GeometryReader { geo in
             let profile = TableLayoutProfile(size: geo.size)
@@ -241,7 +219,6 @@ struct BridgeGameView: View {
                         compact: profile.isCompact
                     ) {
                         scoreOverlayShowsAuction = false
-                        showAuctionSheet = false
                         showScoreSheet = true
                     }
                     .padding(.top, profile.isCompact ? 4 : 8)
@@ -281,19 +258,10 @@ struct BridgeGameView: View {
                     }
                 }
             }
-            .peekingPaperOverlay(isPresented: $showAuctionSheet) {
-                BridgeCompassAuctionPadView(
-                    history: state.auction.history,
-                    compassSeats: state.compassSeats,
-                    seatID: seatID,
-                    compact: profile.isCompact
-                )
-            }
         }
         .onChange(of: state.dealNumber) { _, _ in
             selectedLevel = max(1, minLegalLevel)
             inspectedCardID = nil
-            syncMenuExtras()
         }
         .onChange(of: snapshot.phase) { _, newPhase in
             inspectedCardID = nil
@@ -302,11 +270,7 @@ struct BridgeGameView: View {
             }
             if newPhase == "hand_summary" || newPhase == "game_over" {
                 showScoreSheet = false
-                showAuctionSheet = false
             }
-        }
-        .onChange(of: state.auction.history.count) { _, _ in
-            syncMenuExtras()
         }
         .onChange(of: isControllingDummyNow) { _, _ in inspectedCardID = nil }
         .onChange(of: iAmExposedDummy) { _, exposed in
@@ -319,10 +283,6 @@ struct BridgeGameView: View {
         }
         .onAppear {
             selectedLevel = max(1, minLegalLevel)
-            syncMenuExtras()
-        }
-        .onDisappear {
-            menuExtras?.items = []
         }
     }
 

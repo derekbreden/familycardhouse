@@ -98,9 +98,9 @@ struct JoinFamilyTableView: View {
                 .disabled(renameText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             Button("Cancel", role: .cancel) {}
         }
-        .confirmationDialog("Forget this table?", isPresented: Binding(
+        .alert("Forget this table?", isPresented: Binding(
             get: { removing != nil }, set: { if !$0 { removing = nil } }
-        ), titleVisibility: .visible, presenting: removing) { house in
+        ), presenting: removing) { house in
             Button("Forget \(house.name)", role: .destructive) { session.removeBookmark(house) }
             Button("Cancel", role: .cancel) {}
         } message: { _ in

@@ -76,7 +76,7 @@ struct MyDeckView: View {
             }
             RoomLine()
             RoomRow(title: "Reset settings", destructive: true) { confirmingReset = true }
-                .confirmationDialog("Reset settings?", isPresented: $confirmingReset, titleVisibility: .visible) {
+                .alert("Reset settings?", isPresented: $confirmingReset) {
                     Button("Reset settings", role: .destructive) {
                         editingName = false
                         session.personalPrefs = .default

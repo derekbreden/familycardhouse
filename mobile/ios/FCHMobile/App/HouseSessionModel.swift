@@ -196,6 +196,7 @@ final class HouseSessionModel {
     var showQRScanner: Bool = false
 
     private var skipNetworkProbing: Bool = false
+    @ObservationIgnored private weak var pausedSolo: SoloTableSession?
     private var aiLoopTask: Task<Void, Never>?
     private var liveEventTask: Task<Void, Never>?
     private var doorwayTask: Task<Void, Never>?
@@ -579,8 +580,28 @@ final class HouseSessionModel {
         navigationPath = [.joinTable]
     }
 
+    func pauseSoloForMenu() {
+        guard case .solo(let solo) = activeTable else { return }
+        pausedSolo = solo
+        aiLoopTask?.cancel()
+        aiLoopTask = nil
+    }
+
+    func resumeSoloAfterMenu() {
+        guard let paused = pausedSolo else { return }
+        pausedSolo = nil
+        guard case .solo(let solo) = activeTable, solo === paused else { return }
+        scheduleSoloAILoop(for: solo)
+    }
+
+    func chooseAnotherSoloGame() {
+        guard case .solo = activeTable else { return }
+        leaveActiveTable()
+        openGameShelf()
+    }
+
     private func scheduleSoloAILoop(for solo: SoloTableSession) {
-        guard !skipNetworkProbing else { return }
+        guard !skipNetworkProbing, pausedSolo !== solo else { return }
         aiLoopTask?.cancel()
 
         if solo.kind.isRealtime {
@@ -619,7 +640,8 @@ final class HouseSessionModel {
                     let collecting = pitch?.lastTrick != nil && pitch?.currentTrick.isEmpty == true
                     let delay = collecting ? PitchPace.nextLead : pitch == nil ? 460 : solo.view.phase == "play" ? 1350 : 900
                     try? await Task.sleep(for: .milliseconds(delay))
-                    guard !Task.isCancelled else { return }
+                    guard !Task.isCancelled, case .solo(let current) = self.activeTable,
+                          current === solo else { return }
                     let progressed = solo.stepSingleAIAction(preferredSeatID: activeAI[0])
                     if !progressed { return }
                 }

@@ -110,8 +110,8 @@ struct HouseRulesSheetView: View {
         }
         .disabled(saving)
         .interactiveDismissDisabled(saving)
-        .confirmationDialog("Start a new \(rules.kind.shortTitle) game?",
-                            isPresented: $confirmDeal, titleVisibility: .visible) {
+        .alert("Start a new \(rules.kind.shortTitle) game?",
+               isPresented: $confirmDeal) {
             Button("Start new game", role: .destructive) { save() }
             Button("Keep playing", role: .cancel) {}
         } message: {

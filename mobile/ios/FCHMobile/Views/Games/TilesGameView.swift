@@ -35,7 +35,6 @@ struct TilesGameView: View {
     @State private var showLookupSheet = false
     @State private var showScoreSheet = false
     @State private var showBoardAfterFinish = false
-    @State private var lookupWordInput: String = ""
 
     private var opponents: [String] {
         state.seats.filter { $0 != seatID }
@@ -136,19 +135,11 @@ struct TilesGameView: View {
         }
         .onChange(of: snapshot.phase) { _, _ in
             clearDraft()
-            syncMenuExtras()
         }
         .onChange(of: snapshot.finished) { _, finished in
             if finished {
                 showScoreSheet = false
             }
-            syncMenuExtras()
-        }
-        .onChange(of: state.legal.canLookupWord) { _, _ in
-            syncMenuExtras()
-        }
-        .onChange(of: state.pendingChallenge != nil) { _, _ in
-            syncMenuExtras()
         }
         .onChange(of: state.myRack.map(\.id)) { _, newIDs in
             syncRackOrder(newIDs)
@@ -156,12 +147,8 @@ struct TilesGameView: View {
         }
         .onAppear {
             syncRackOrder(state.myRack.map(\.id))
-            syncMenuExtras()
         }
-        .onDisappear {
-            menuExtras?.items.removeAll { $0.id == "tiles_lookup_word" }
-        }
-        .confirmationDialog("Pass Your Turn?", isPresented: $showPassConfirm, titleVisibility: .visible) {
+        .alert("Pass Your Turn?", isPresented: $showPassConfirm) {
             Button("Pass Turn", role: .destructive) {
                 staged.removeAll()
                 onAction(["action": "pass"])
@@ -171,31 +158,13 @@ struct TilesGameView: View {
             Text("You won't score points this turn, and play moves to the next player.")
         }
         .sheet(isPresented: $showLookupSheet) {
-            dictionaryLookupSheet
+            TileWordLookup(state: state, name: { tableSeats.displayName($0, selfSeatID: seatID) }, onAction: onAction)
         }
         .sheet(isPresented: Binding(
             get: { pendingBlankTarget != nil },
             set: { if !$0 { pendingBlankTarget = nil } }
         )) {
             blankLetterPickerSheet
-        }
-    }
-
-    private func syncMenuExtras() {
-        guard let menuExtras else { return }
-        if state.legal.canLookupWord || state.pendingChallenge != nil {
-            menuExtras.items = [
-                TableMenuExtraItem(
-                    id: "tiles_lookup_word",
-                    icon: "book.closed.fill",
-                    title: "Check a Word",
-                    subtitle: "Look up a word in the table dictionary",
-                    isDestructive: false,
-                    action: { showLookupSheet = true }
-                )
-            ]
-        } else {
-            menuExtras.items.removeAll { $0.id == "tiles_lookup_word" }
         }
     }
 
@@ -916,6 +885,14 @@ struct TilesGameView: View {
             .padding(profile.isWide ? 22 : 14)
         }
     }
+}
+
+struct TileWordLookup: View {
+    let state: TilesSeatState
+    let name: (String) -> String
+    let onAction: (JSONValue) -> Void
+    @State private var lookupWordInput = ""
+    @Environment(\.dismiss) private var dismiss
 
     private func submitDictionaryLookup() {
         let cleaned = lookupWordInput.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
@@ -925,9 +902,9 @@ struct TilesGameView: View {
         lookupWordInput = ""
     }
 
-    private var dictionaryLookupSheet: some View {
+    var body: some View {
         let cleanedInput = lookupWordInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        return RoomSheet(title: "Check a Word", action: "Done", onFinish: { showLookupSheet = false }) {
+        return RoomSheet(title: "Check a word") {
             VStack(alignment: .leading, spacing: 16) {
                 if state.legal.canLookupWord {
                     TextField(
@@ -961,7 +938,7 @@ struct TilesGameView: View {
                 } else if let pending = state.pendingChallenge {
                     let words = pending.words.map(\.word).joined(separator: ", ")
                     VStack(alignment: .leading, spacing: 10) {
-                        Text("\(tableSeats.displayName(pending.playedBy, selfSeatID: seatID)) played \(words)")
+                        Text("\(name(pending.playedBy)) played \(words)")
                             .font(.system(size: 18, weight: .bold, design: .serif))
                             .foregroundStyle(Room.ink)
                         Text("Challenge checks the played word directly against the table dictionary.")
@@ -972,7 +949,7 @@ struct TilesGameView: View {
                             Button("Challenge & Check \(words)") {
                                 HouseHaptics.medium()
                                 onAction(["action": "challenge"])
-                                showLookupSheet = false
+                                dismiss()
                             }
                             .buttonStyle(RoomButton(expanded: true))
                         }

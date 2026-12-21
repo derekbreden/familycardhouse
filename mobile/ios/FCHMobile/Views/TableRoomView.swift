@@ -1,19 +1,9 @@
 import SwiftUI
 import FCHMobileCore
 
-struct TableMenuExtraItem: Identifiable {
-    let id: String
-    let icon: String
-    let title: String
-    let subtitle: String
-    var isDestructive: Bool = false
-    let action: () -> Void
-}
-
 @MainActor
 @Observable
 final class TableMenuExtras {
-    var items: [TableMenuExtraItem] = []
     var onStartNewGame: (() -> Void)? = nil
 }
 
@@ -82,7 +72,6 @@ struct TableRoomView: View {
         .onAppear { syncNewGameHandler() }
         .onChange(of: liveAdmin) { _, _ in syncNewGameHandler() }
         .onChange(of: currentGameKind) { _, _ in
-            menuExtras.items = []
             syncNewGameHandler()
         }
         #if os(iOS)
@@ -93,11 +82,13 @@ struct TableRoomView: View {
             let pending = afterMenu
             afterMenu = nil
             pending?()
+            session.resumeSoloAfterMenu()
         }) {
-            TableMenuSheet(session: session, contextualItems: menuExtras.items) { action in
+            TableMenuSheet(session: session) { action in
                 afterMenu = action
                 showTableMenu = false
             }
+            .environment(\.tableSeats, tableSeats)
         }
         .sheet(isPresented: $showScores) { TableScoresSheet(session: session).environment(\.tableSeats, tableSeats) }
         .sheet(isPresented: $showHouse) {
@@ -135,6 +126,7 @@ struct TableRoomView: View {
         HStack(spacing: 8) {
             Button {
                 HouseHaptics.light()
+                session.pauseSoloForMenu()
                 showTableMenu = true
             } label: {
                 if currentGameKind == .pitch {
@@ -574,188 +566,6 @@ struct TableRoomView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 7)
         .background(HousePalette.backBurgundy.opacity(0.92))
-    }
-}
-
-struct TableMenuSheet: View {
-    @Bindable var session: HouseSessionModel
-    var contextualItems: [TableMenuExtraItem] = []
-    let closeThen: (@escaping () -> Void) -> Void
-    @State private var panel: Panel?
-    @State private var confirmExit = false
-    @State private var choosingGame = false
-    @State private var pendingGame: GameKind?
-    @State private var requestTakeback = false
-
-    private enum Panel: String, Identifiable {
-        case rules, setup, guide, scores, trick, deck, house
-        var id: String { rawValue }
-    }
-
-    private var solo: Bool { session.activeTable?.isSolo == true }
-
-    var body: some View {
-        let snapshot = session.tableSnapshot
-        RoomSheet(title: "Table Menu", action: snapshot == nil ? "Done" : "Resume") {
-            if let view = snapshot {
-                let rules = HouseRules(active: view)
-                Text(view.kind.title)
-                    .font(.system(.title2, design: .serif, weight: .semibold))
-                    .padding(.top, 16)
-                RoomRow(title: "House Rules", detail: rules.summary, symbol: "book") { panel = .rules }
-                RoomLine()
-                RoomRow(title: "Score sheet", symbol: "pencil.and.list.clipboard") { panel = .scores }
-                RoomLine()
-                if view.pitchState()?.lastTrick != nil {
-                    RoomRow(title: "Previous trick", symbol: "rectangle.on.rectangle.angled") { panel = .trick }
-                    RoomLine()
-                }
-                ForEach(contextualItems) { item in
-                    RoomRow(title: item.title, detail: item.subtitle, symbol: item.icon, destructive: item.isDestructive) {
-                        closeThen(item.action)
-                    }
-                    RoomLine()
-                }
-                if !solo, view.bridgeState()?.legal.canProposeUndo == true {
-                    RoomRow(title: "Ask for a takeback", symbol: "hand.raised") { requestTakeback = true }
-                        .confirmationDialog("Ask everyone to take back the last play?",
-                                            isPresented: $requestTakeback, titleVisibility: .visible) {
-                            Button("Ask the table") {
-                                guard session.tableSnapshot?.version == view.version else { return }
-                                session.submitTableAction(["action": "propose_undo"])
-                                closeThen({})
-                            }
-                            Button("Cancel", role: .cancel) {}
-                        }
-                    RoomLine()
-                }
-                RoomRow(title: "How to play", symbol: "questionmark.circle") { panel = .guide }
-                RoomLine()
-            }
-            if case .live(let room) = session.activeTable {
-                liveMedia(room)
-                if room.isAdmin {
-                    RoomRow(title: "The House", detail: room.pending.isEmpty ? nil : "\(room.pending.count) at the door", symbol: "house") {
-                        panel = .house
-                    }
-                    RoomLine()
-                }
-            } else {
-                Label("Video off in solo", systemImage: "video.slash")
-                    .font(.subheadline).foregroundStyle(Room.muted)
-                    .frame(minHeight: 50)
-                RoomLine()
-            }
-            RoomRow(title: "Settings", symbol: "slider.horizontal.3") { panel = .deck }
-            if let game = snapshot?.kind {
-                if solo {
-                    RoomLine()
-                    RoomRow(title: "Start a new game", detail: "Choose rules or deal again", symbol: "shuffle") { panel = .setup }
-                } else if case .live(let room) = session.activeTable, room.isAdmin {
-                    RoomLine()
-                    RoomRow(title: "Rules for the next game", symbol: "book.closed") { panel = .setup }
-                    RoomLine()
-                    RoomRow(title: "Deal a new game", symbol: "shuffle") { choosingGame = true }
-                    .confirmationDialog("Choose a game", isPresented: $choosingGame, titleVisibility: .visible) {
-                        ForEach(GameKind.allCases) { kind in
-                            Button(kind == game ? "New \(kind.title) game" : kind.title) { pendingGame = kind }
-                                .disabled(room.setup(for: kind).seats < kind.minPlayers)
-                        }
-                        Button("Cancel", role: .cancel) {}
-                    }
-                    .confirmationDialog("Replace this game for everyone?", isPresented: Binding(
-                        get: { pendingGame != nil }, set: { if !$0 { pendingGame = nil } }
-                    ), titleVisibility: .visible, presenting: pendingGame) { next in
-                        Button("Start \(next.shortTitle)", role: .destructive) {
-                            closeThen { session.startLiveGame(next) }
-                        }
-                        Button("Cancel", role: .cancel) {}
-                    }
-                }
-            }
-            RoomLine().padding(.top, 18)
-            RoomRow(title: solo ? "Choose another game" : "Leave table",
-                    symbol: "rectangle.portrait.and.arrow.right", destructive: true) { confirmExit = true }
-                .confirmationDialog(solo ? "End this solo game?" : "Leave the table and call?",
-                                    isPresented: $confirmExit, titleVisibility: .visible) {
-                    Button(solo ? "End game" : "Leave table", role: .destructive) {
-                        closeThen { session.leaveActiveTable() }
-                    }
-                    Button("Keep playing", role: .cancel) {}
-                } message: {
-                    Text(solo ? "The current score will be cleared." : "You can return to your chair from Home.")
-                }
-        }
-        .sheet(item: $panel) { panel in
-            switch panel {
-            case .deck: MyDeckView(session: session)
-            case .scores: TableScoresSheet(session: session)
-            case .trick:
-                if let pitch = session.tableSnapshot?.pitchState(), let trick = pitch.lastTrick {
-                    RoomSheet(title: "Trick \(trick.number)") {
-                        ForEach(trick.plays) { play in
-                            HStack(spacing: 16) {
-                                PlayingCardView(card: play.card.toPitchCard(), prefs: session.personalPrefs, size: .crest)
-                                Text(session.tableName(play.seat))
-                                if play.seat == trick.winner { Text("took the trick").foregroundStyle(Room.muted) }
-                            }
-                            .padding(.vertical, 8)
-                        }
-                    }
-                    .environment(\.equalPitchJokers, pitch.rules.firstJokerHigh)
-                }
-            case .house:
-                if case .live(let room) = session.activeTable, room.isAdmin {
-                    HouseSheet(session: session, room: room)
-                }
-            case .guide:
-                if let view = session.tableSnapshot { QuickRulesContentView(rules: HouseRules(active: view)) }
-            case .rules:
-                if let view = session.tableSnapshot {
-                    HouseRulesSheetView(HouseRules(active: view), use: .inPlay)
-                }
-            case .setup:
-                if let kind = session.tableSnapshot?.kind {
-                    if case .live(let room) = session.activeTable, room.isAdmin {
-                        HouseRulesSheetView(room.setup(for: kind), use: .host) {
-                            try await session.saveLiveSetup($0, in: room)
-                        }
-                    } else if case .solo(let solo) = session.activeTable {
-                        HouseRulesSheetView(HouseRules(active: solo.view), use: .newSoloGame) { setup in
-                            panelDismissThen {
-                                session.startSoloGame(kind, setup: setup)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    private func panelDismissThen(_ action: @escaping () -> Void) {
-        panel = nil
-        closeThen(action)
-    }
-
-    @ViewBuilder
-    private func liveMedia(_ room: LiveHouseRoomState) -> some View {
-        if !room.inExternalCall {
-            RoomSwitch(title: "Microphone", isOn: Binding(
-                get: { room.audioEnabled }, set: { session.updateLiveMediaState(audio: $0) }
-            ))
-            RoomLine()
-            RoomSwitch(title: "Camera", isOn: Binding(
-                get: { room.videoEnabled }, set: { session.updateLiveMediaState(video: $0) }
-            ))
-            RoomLine()
-        }
-        RoomSwitch(title: "On another call", isOn: Binding(
-            get: { room.inExternalCall },
-            set: { external in
-                session.updateLiveMediaState(audio: false, video: false, externalCall: external)
-            }
-        ))
-        RoomLine()
     }
 }
 
