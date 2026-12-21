@@ -290,7 +290,7 @@ function marks(cards, equal) {
   });
 }
 
-function kittyTable(field, hand, view, h, ctx, me, motion) {
+function kittyTable(field, hand, view, h, ctx, me, motion, waitingForCards) {
   const s = view.state, batch = h.batch;
   const mine = s.your_exchange || {};
   const equal = s.rules?.first_joker_high ?? true;
@@ -508,17 +508,17 @@ function kittyTable(field, hand, view, h, ctx, me, motion) {
   function finish() {
     if (!field.isConnected) return;
     batch.done = true;
+    for (const control of waitingForCards) control.disabled = false;
+    hand.inert = false;
     if (ctx.summary && (batch.turned || outgoing.length)) ctx.summary.textContent = view.summary;
     for (const a of animations) a.cancel();
     for (const p of moving) p.remove();
     if (!stock && deck) deck.style.visibility = 'hidden';
     if (!stock && !waste?.firstChild) pocket.remove();
   }
-  const left = Math.max(end+110,1250+batch.burns.length*160)-elapsed;
+  const left = (batch.burns.length ? 1250 + batch.burns.length * 160 : end + 110) - elapsed;
   if (left <= 0) return finish();
   const timer = window.setTimeout(finish,left);
-  hand.addEventListener('pointerdown',finish,{once:true});
-  hand.addEventListener('keydown',finish,{once:true});
   return () => clearTimeout(timer);
 }
 
@@ -694,6 +694,16 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
   const bar = live && root.closest('.app-shell')?.querySelector('.topbar-left');
   (bar || table).append(score);
   const {hand, clear} = heldCards(root,view,ctx,ordered,legal,trump);
+  // A first click must still land on the same card after a long pause.
+  // The final hand already exists in the view while the kitty is turning.
+  const batch = history.batch;
+  const waitingForCards = [];
+  if (motion && batch && !batch.done && (batch.initial || batch.turned)) {
+    hand.inert = true;
+    waitingForCards.push(...hand.querySelectorAll('button:enabled'),
+      ...center.querySelectorAll('.pc-kitty-actions button:enabled'));
+    for (const control of waitingForCards) control.disabled = true;
+  }
   let entered = false;
   if (!scoring) {
     if (extra?.classList.contains('pitch-two-tier')) table.append(extra);
@@ -835,7 +845,7 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
       entered = true;
       if (motion) dealAndBid(table,view,me,history,hand,seats,center,myself);
       if (opening(view) && s.rules?.points_mode !== 'three')
-        cleanUp = kittyTable(field,hand,view,history,ctx,me,motion);
+        cleanUp = kittyTable(field,hand,view,history,ctx,me,motion,waitingForCards);
     }
   });
   observer.observe(table);

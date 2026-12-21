@@ -289,3 +289,12 @@
 .pc-waste[data-label]::after { content:attr(data-label); display:block; font:500 clamp(11px,1.45cqw,15px)/1 system-ui,sans-serif; margin:7px -8px 0; position:absolute; top:100%; left:0; right:0; text-align:center; color:#fff9e9; }
 .pc-waste { position:relative; }
 .pc-kitty .pc-pocket:has(.pc-waste[data-label]) { margin-bottom:16px; }
+@container (max-height: 358px) and (max-width: 480px) {
+  .pc-stacked .pc-field > .pc-pocket { left:10px; bottom:20px; }
+  .pc-stacked .pc-field:has(> .pc-pocket) .pc-self { left:calc(50% + 47px); }
+}
+@container (max-width: 725px) {
+  .pc-rails[data-phase=play]:has(.pc-pocket, .pc-trace, .pc-burn-preview:not(:empty)) .pc-self {
+    left:calc(50% + 58px);
+  }
+}
