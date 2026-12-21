@@ -162,7 +162,8 @@ struct RollingGreenGameView: View {
             180,
             min(
                 size.width - (profile.isCompact ? 32 : 120),
-                size.height * (profile.isCompact ? 0.46 : (profile.isLandscape ? 0.44 : 0.50))
+                profile.isCompact ? min(size.height * 0.46, size.height - 320)
+                                  : size.height * (profile.isLandscape ? 0.44 : 0.50)
             )
         )
 
@@ -344,8 +345,7 @@ struct RollingGreenGameView: View {
     }
 
     private func washControlButtons(profile: TableLayoutProfile) -> some View {
-        let washRatio = state.washEnergyTarget > 0 ? min(1.0, Double(state.washEnergy) / Double(state.washEnergyTarget)) : 1.0
-        return HStack(spacing: 10) {
+        HStack(spacing: 10) {
             if state.legal.quickWash {
                 Button {
                     HouseHaptics.medium()
@@ -361,7 +361,7 @@ struct RollingGreenGameView: View {
                     HouseHaptics.medium()
                     onAction(["action": "start_deal"])
                 } label: {
-                    Label(washRatio >= 1.0 ? "Deal Hands" : "Deal Now", systemImage: "rectangle.stack.fill")
+                    Label("Practice deal", systemImage: "rectangle.stack.fill")
                 }
                 .buttonStyle(IvoryCommitButtonStyle(compact: profile.isCompact))
             }
