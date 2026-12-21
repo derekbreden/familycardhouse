@@ -9,10 +9,10 @@ final class PitchOpeningTests: XCTestCase {
     private func position(_ view: SeatViewSnapshot) throws -> PitchOpening.Position {
         let state = try XCTUnwrap(view.pitchState())
         let seat = try XCTUnwrap(view.seat)
-        let layout = PitchHandPlaces(width: 393, card: 116, first: state.yourHand.count > 6 ? 4 : 0,
-                                     stepY: 86, lowCenter: CGPoint(x: 196.5, y: 730), left: false)
+        let layout = PitchHandPlaces(width: 393, card: 116, first: state.yourHand.count > 6 ? state.yourHand.count / 2 : 0,
+                                     stepY: state.yourHand.count > 6 ? 136 : 0, lowCenter: CGPoint(x: 196.5, y: 730), left: false)
         let ordered = CardHandOrdering.orderPitchHand(state.yourHand, trump: state.trump, pointsMode: state.rules.pointsMode)
-        return PitchOpening.Position(view, state, viewer: seat, cards: ordered.map(\.card), layout: layout)
+        return PitchOpening.Position(view, state, viewer: seat, cards: ordered.map(\.card), layout: layout, back: 20)
     }
 
     private func act(_ action: JSONValue, at game: RustGameSession) throws {
@@ -144,6 +144,106 @@ final class PitchOpeningTests: XCTestCase {
             let led = try XCTUnwrap(state.currentTrick.first)
             XCTAssertEqual(led.card.shortLabel, "A♦")
             XCTAssertEqual(led.burnedCards.map(\.shortLabel), ["4♦", "5♦"])
+        }
+    }
+
+    func testEveryPlayLeavesTheHandOnceAndClosesWithoutJumping() throws {
+        let game = try RustGameSession(kind: .pitch, seatIDs: Array(seats.prefix(5)),
+                                       rules: HouseRules(.pitch, seats: 5).payload, seed: 1_061_448_718)
+        for _ in 0..<4 { try act(["action": "pass"], at: game) }
+        try act(["action": "bid", "amount": 10], at: game)
+        let bidding = try position(game.view(for: "You"))
+        try act(["action": "choose_trump", "suit": "diamonds", "call_partner_rank": "jack"], at: game)
+        let opening = try position(game.view(for: "You"))
+        let drawn = PitchPresentation(opening, after: PitchPresentation(bidding, after: nil))
+        XCTAssertEqual(drawn.motion?.kind, .exchange)
+        XCTAssertEqual(PitchPresentation(opening, after: drawn).motion?.start, drawn.motion?.start)
+        XCTAssertNil(PitchPresentation(opening, after: nil).motion)
+
+        var table = try game.view(for: nil)
+        var plays = 0
+        while table.phase == "play", plays < 54 {
+            let actor = try XCTUnwrap(table.activeSeats.first)
+            let view = try game.view(for: actor)
+            let before = try position(view)
+            let choices = try XCTUnwrap(view.pitchState()?.legal.playableCardIDs)
+            let card = try XCTUnwrap(before.hand.first { choices.contains($0.id) })
+            let swipe = plays == 0 ? PitchSwipe(card: card.id, offset: -96) : nil
+            try act(["action": "play_card", "card_id": .from(card.id)], at: game)
+            let next = try position(game.view(for: actor))
+            let first = PitchPresentation(next, after: PitchPresentation(before, after: nil), swipe: swipe)
+            let move = try XCTUnwrap(first.motion)
+            let arrival = try XCTUnwrap(move.play)
+            XCTAssertEqual(arrival.card, card)
+            XCTAssertEqual(move.kind, plays == 0 ? .burn : .play)
+            XCTAssertNil(PitchPresentation(next, after: nil).motion)
+            let end = move.start.addingTimeInterval(Double(move.duration) / 1000)
+            let redraw = PitchPresentation(next, after: first, start: end)
+            XCTAssertEqual(redraw.motion?.start, move.start)
+            XCTAssertEqual(move.waitingToBurn(at: move.start), arrival.burnedCards.count)
+            XCTAssertEqual(move.waitingToBurn(at: end), 0)
+
+            let frames = stride(from: 0, to: move.duration, by: 16).map {
+                move.start.addingTimeInterval(Double($0) / 1000)
+            } + [end]
+            for (index, held) in before.hand.enumerated() {
+                if let destination = next.hand.firstIndex(of: held) {
+                    let points = frames.compactMap { move.retained(index, in: next, at: $0) }
+                    XCTAssertEqual(points.count, frames.count)
+                    XCTAssertEqual(points.first, before.center(index))
+                    XCTAssertEqual(points.last, next.center(destination))
+                    for (a, b) in zip(points, points.dropFirst()) {
+                        XCTAssertLessThan(hypot(a.x - b.x, a.y - b.y), 20)
+                    }
+                } else {
+                    let burn = arrival.burnedCards.firstIndex(of: held)
+                    XCTAssertTrue(held == card || burn != nil)
+                    XCTAssertNil(move.retained(index, in: next, at: move.start))
+                    var source = before.center(index)
+                    if held == card { source.y += swipe?.offset ?? 0 }
+                    XCTAssertEqual(move.origin(of: held, from: .zero), source)
+                    let progress = frames.map { move.flight($0, burn: burn) }
+                    XCTAssertEqual(progress.first, 0)
+                    XCTAssertEqual(progress.last, 1)
+                    for (a, b) in zip(progress, progress.dropFirst()) {
+                        XCTAssertTrue((0...0.08).contains(b - a))
+                    }
+                }
+            }
+            plays += 1
+            table = try game.view(for: nil)
+        }
+        XCTAssertEqual(table.phase, "hand_summary")
+        XCTAssertEqual(plays, 15)
+    }
+
+    func testFifthPlayerBurnsWithoutMovingTheFourLandedCards() throws {
+        let game = try RustGameSession(kind: .pitch, seatIDs: Array(seats.prefix(5)),
+                                       rules: HouseRules(.pitch, seats: 5).payload, seed: 117)
+        for _ in 0..<4 { try act(["action": "pass"], at: game) }
+        try act(["action": "bid", "amount": 10], at: game)
+        try act(["action": "choose_trump", "suit": "diamonds", "call_partner_rank": "jack"], at: game)
+        var offsets: [CGFloat] = []
+        for count in 1...5 {
+            let actor = try XCTUnwrap(game.view(for: nil).activeSeats.first)
+            let card = try XCTUnwrap(game.view(for: actor).pitchState()?.legal.playableCardIDs.first)
+            try act(["action": "play_card", "card_id": .from(card)], at: game)
+            let state = try XCTUnwrap(game.view(for: "Jo").pitchState())
+            let trick = PitchTrickLayout(state, viewer: "Jo")
+            XCTAssertEqual(trick.plays.count, count)
+            XCTAssertEqual(trick.burns.count, 5)
+            XCTAssertEqual(trick.burns.reduce(0, +), 2)
+            XCTAssertEqual(trick.handCount, 8)
+            let lane = PitchTrickPlaces(lane: 373, maxCard: 140, places: trick.burns.count, burns: trick.burns)
+            for (index, offset) in offsets.enumerated() {
+                XCTAssertEqual(lane.offset(index), offset)
+            }
+            offsets.append(lane.offset(count - 1))
+            if count == 5 {
+                XCTAssertTrue(state.currentTrick.isEmpty)
+                XCTAssertEqual(state.lastTrick?.plays.last?.burnedCards.count, 2)
+                XCTAssertEqual(state.yourHand.count, 5)
+            }
         }
     }
 

@@ -1,0 +1,146 @@
+// Run on demand with node tests/windows/pitch-motion.mjs from a Windows checkout.
+import { chromium } from 'playwright-core';
+import { fileURLToPath } from 'node:url';
+
+async function exercise({ seed = 28, viewer = 'You', skip = 0, plays = 5, live, refresh, reduced, sweep }) {
+  const asset = path => new URL('../../../../' + path, location.href);
+  const { engine, games } = await import(asset('web/solo/engine.mjs'));
+  const { tableSetup } = await import(asset('web/solo/setup.mjs'));
+  const { choose } = await import(asset('web/solo/opponents.mjs'));
+  const { renderPitch } = await import(asset('web/games/pitch.js'));
+  const ask = await engine(await (await fetch(asset('site/solo/solo.wasm'))).arrayBuffer());
+  const root = document.querySelector('#game-root');
+  const ids = games.pitch.seats;
+  const seats = ids.map(id => ({ id, name:id }));
+  let view = ask({ kind:'pitch', seats:ids, rules:{ ...tableSetup('pitch').rules, seed } });
+  function move(action) {
+    const seat = view.active_seats[0];
+    view = ask({ seat, version:view.version, action:action || choose(ask({ viewer:seat })) });
+  }
+  for (let i = 1; i < ids.length; i++) move({ action:'pass' });
+  move({ action:'bid', amount:7 });
+  move({ action:'choose_trump', suit:'hearts', call_partner_rank:'jack' });
+  for (let i = 0; i < skip; i++) move();
+
+  const draw = (newGame = false) => renderPitch(root, ask({viewer}), {
+    newGame, mySeatId:viewer, seats, onlineSeatIds:ids, prefs:{},
+    video: live ? {} : null, sendAction(action) { move(action); draw(); },
+  });
+  const check = (condition, what) => {
+    if (!condition) throw new Error(`Deal ${seed}, seen by ${viewer}: ${what}`);
+  };
+  // Sample after layout and resize observers, starting at the first paint.
+  // Waiting for the destination to be visible skips exactly the fault under test.
+  const painted = () => new Promise(done => requestAnimationFrame(() => setTimeout(done, 0)));
+  const all = selector => [...root.querySelectorAll(selector)];
+  const center = node => {
+    const b = node.getBoundingClientRect();
+    return { x:b.left + b.width/2, y:b.top + b.height/2, width:b.width };
+  };
+  const distance = (a,b) => Math.hypot(a.x-b.x, a.y-b.y);
+  const still = (a,b) => distance(a,b) < 1 && Math.abs(a.width-b.width) < 1;
+  function cards() {
+    const positions = new Map();
+    for (const el of all('.pc-held, .pc-trick [data-card]')) {
+      const id = Number(el.dataset.card);
+      const paper = el.querySelector('.pc-paper') || el;
+      check(paper.checkVisibility({ opacityProperty:true, visibilityProperty:true }), `invisible card ${id}`);
+      check(!positions.has(id), `duplicate card ${id}`);
+      positions.set(id, center(paper));
+    }
+    return positions;
+  }
+
+  draw(true);
+  await painted();
+  check(!root.querySelector('.pc-landing'), 'rejoining replayed a move');
+  for (let i = 0; i < plays; i++) {
+    const actor = view.active_seats[0];
+    const action = choose(ask({viewer:actor}));
+    const id = action.card_id;
+    const before = cards();
+    const resting = all('.pc-trick [data-card]').map(el => Number(el.dataset.card));
+    let from;
+    if (viewer === actor) {
+      from = before.get(id);
+      const button = root.querySelector(`.pc-held[data-card="${id}"]`);
+      button.click();
+      button.click();
+    } else {
+      const chair = all('.pc-seats .pc-chair').find(c => c.querySelector('.pc-name').textContent === actor);
+      from = center(chair.querySelector('.pc-backs'));
+      move(action);
+      draw();
+    }
+    const frames = [];
+    const start = performance.now();
+    do {
+      await painted();
+      frames.push(cards());
+      if (refresh && frames.length === 4) draw();
+      check(performance.now()-start < 2200, `play ${id} never settled`);
+    } while (frames.length < 6 || root.getAnimations({subtree:true}).length);
+
+    for (const card of resting)
+      check(frames.every(f => still(f.get(card), before.get(card))), `${actor} displaced ${card}`);
+    const end = frames.at(-1).get(id);
+    if (reduced) {
+      check(frames.every(f => still(f.get(id), end)), 'travel with reduced motion');
+      continue;
+    }
+    for (const [card, pos] of before)
+      check(still(frames[0].get(card), pos), `card ${card} jumped on release`);
+    check(distance(frames[0].get(id), from) < 2, `${actor} did not start at their hand`);
+    let remaining = distance(end,from);
+    for (const frame of frames) {
+      const next = distance(frame.get(id), end);
+      check(next <= remaining + 2, `card ${id} reversed or restarted`);
+      remaining = next;
+    }
+    check(frames.some(f => distance(f.get(id),from) > 8 && distance(f.get(id),end) > 8), `card ${id} jumped to the trick`);
+  }
+  if (!sweep) return;
+  const spread = cards();
+  const frames = [];
+  const start = performance.now();
+  while (root.querySelector('.pc-holding')) {
+    await painted();
+    frames.push(cards());
+    check(performance.now()-start < 8000, 'trick never collected');
+  }
+  const pile = frames.at(-1);
+  for (const el of all('.pc-trick [data-card]')) {
+    const id = Number(el.dataset.card);
+    check(frames.some(f => f.get(id).width < spread.get(id).width - 5 &&
+      f.get(id).width > pile.get(id).width + 5), `no visible sweep for ${id}`);
+  }
+  // The two burns move in with the ace, never disappearing beneath it in one paint.
+  const gap = f => distance(f.get(39), f.get(31));
+  check(frames.some(f => gap(f) < gap(spread)*.8 && gap(f) > gap(spread)*.3), 'burns snapped shut');
+}
+
+const browser = await chromium.launch({ channel:'msedge' });
+try {
+  const page = await browser.newPage();
+  await page.route('http://localhost/**', route => {
+    const path = new URL(route.request().url()).pathname;
+    if (!/^\/(web\/|docs\/studies\/pitch\/arena\/|site\/solo\/solo\.wasm$)/.test(path)) return route.abort();
+    return route.fulfill({ path:fileURLToPath(new URL('../..' + path,import.meta.url)) });
+  });
+  for (const [width,height, options] of [
+    [590,744, {sweep:true}],
+    [320,568, {seed:19, viewer:'Grandpa', skip:1, plays:1}],
+    [1280,800, {viewer:'Jo', live:true, refresh:true}],
+    [393,852, {seed:1, skip:16, plays:1}],
+    [844,390, {reduced:true}],
+  ]) {
+    await page.setViewportSize({width,height});
+    await page.emulateMedia({reducedMotion:options.reduced ? 'reduce' : 'no-preference'});
+    await page.goto('http://localhost/docs/studies/pitch/arena/table.html');
+    await page.waitForFunction(() => Boolean(window.study));
+    await page.evaluate(exercise, options);
+    console.log('Pitch motion passed', width, height, options);
+  }
+} finally {
+  await browser.close();
+}

@@ -10,6 +10,7 @@ extension PitchPace {
     static let look = 850
     static let lingerAfterLook = 1800
     static let afterBurn = 2600
+    static let burn = 2150
 
     static func computerDelay(_ state: PitchSeatState, phase: String, after prior: PitchSeatState? = nil) -> Int {
         switch phase {
@@ -70,6 +71,34 @@ struct PitchHandPlaces: Equatable {
     }
 }
 
+/// Reserve the entire trick, including the surplus still visible in the other
+/// hands. A reply must not move the earlier cards when its burns turn face up.
+struct PitchTrickLayout {
+    let plays: [PitchTrickPlayWire]
+    let burns: [Int]
+    let handCount: Int
+    let reserveDrawLift: Bool
+
+    init(_ state: PitchSeatState, viewer: String) {
+        let closing = state.currentTrick.isEmpty ? state.lastTrick : nil
+        let visible = closing?.plays ?? state.currentTrick
+        plays = visible
+        let played = Set(visible.map(\.seat))
+        let pending = closing == nil ? state.seats.compactMap { seat -> Int? in
+            guard !played.contains(seat), let count = state.handCounts[seat], count > 0 else { return nil }
+            return max(0, count - state.rules.keepCards)
+        } : []
+        burns = visible.map { $0.burnedCards.count } + pending
+
+        // Size the lane for the hand just after the lead. The last reply and
+        // the completed trick use that same lane until the winner gathers it.
+        let reply = visible.dropFirst().first { $0.seat == viewer }
+        handCount = state.yourHand.count + (reply.map { 1 + $0.burnedCards.count } ?? 0)
+        reserveDrawLift = visible.first?.seat != viewer && (closing?.number == 1 || state.lastTrick == nil)
+            && state.rules.effectiveTrumpOnly && state.yourExchange?.drawnTrumps.isEmpty == false
+    }
+}
+
 /// A played card and its tucked corners take one place in the trick.
 struct PitchTrickPlaces {
     static let tuckFraction: CGFloat = 0.24
@@ -97,6 +126,27 @@ struct PitchTrickPlaces {
     }
 }
 
+struct PitchSwipe {
+    let card: UInt32
+    let offset: CGFloat
+}
+
+/// Project the first frame from the last presented seat before SwiftUI runs
+/// onChange. A redraw of the same version keeps the original clock.
+struct PitchPresentation {
+    let position: PitchOpening.Position
+    let motion: PitchOpening?
+
+    init(_ next: PitchOpening.Position, after previous: Self?, swipe: PitchSwipe? = nil, start: Date = .now) {
+        position = next
+        if let previous, previous.position.table == next.table, previous.position.version == next.version {
+            motion = previous.motion
+        } else {
+            motion = PitchOpening(from: previous?.position ?? next, to: next, swipe: swipe, start: start)
+        }
+    }
+}
+
 struct PitchOpening {
     struct Position: Equatable {
         struct Table: Equatable {
@@ -114,6 +164,10 @@ struct PitchOpening {
         let counts: [String: Int]
         let layout: PitchHandPlaces
         let discard: CGPoint?
+        let seatCenter: CGPoint
+        let back: CGFloat
+        let lastPlay: PitchTrickPlayWire?
+        let lifted: Bool
         let draws: [UInt32]
         let setAside: Set<UInt32>
         let drawOrder: [UInt32]
@@ -128,8 +182,12 @@ struct PitchOpening {
         let firstTrick: Bool
         let exchanging: Bool
 
+        func raised(_ card: WireCard) -> Bool {
+            lifted && draws.contains(card.id)
+        }
+
         func center(_ index: Int) -> CGPoint {
-            layout.center(index, count: hand.count, drawn: draws.contains(hand[index].id))
+            layout.center(index, count: hand.count, drawn: raised(hand[index]))
         }
 
         var lastMiss: WireCard? {
@@ -137,7 +195,7 @@ struct PitchOpening {
         }
 
         init(_ snapshot: SeatViewSnapshot, _ state: PitchSeatState, viewer: String,
-             cards: [WireCard], layout: PitchHandPlaces, discard: CGPoint? = nil) {
+             cards: [WireCard], layout: PitchHandPlaces, back: CGFloat, discard: CGPoint? = nil, seatCenter: CGPoint = .zero) {
             table = Table(seat: viewer, viewer: snapshot.seat, players: state.seats, hand: state.handNumber,
                           dealer: state.dealer)
             version = snapshot.version
@@ -146,10 +204,16 @@ struct PitchOpening {
             counts = state.handCounts
             self.layout = layout
             self.discard = discard
+            self.seatCenter = seatCenter
+            self.back = back
+            lastPlay = state.currentTrick.last ?? state.lastTrick?.plays.last
+            lifted = state.lastTrick == nil && !state.currentTrick.contains { $0.seat == viewer }
+                && state.rules.effectiveTrumpOnly && !state.exchangeLog.isEmpty
             drawOrder = state.yourHand.map(\.id)
             kittyCards = state.yourExchange?.kittyCards ?? []
             publicBurns = state.seatExchange.mapValues(\.burnedTrumps)
-            draws = state.yourExchange?.drawnTrumps.map(\.id) ?? []
+            let ids = state.yourExchange?.drawnCardIDs ?? []
+            draws = ids.isEmpty ? state.yourExchange?.drawnTrumps.map(\.id) ?? [] : ids
             setAside = Set(state.yourExchange?.setAsideCardIDs ?? [])
             burned = state.yourExchange?.burnedCards.map(\.id) ?? []
             kitty = state.stockCount
@@ -163,7 +227,7 @@ struct PitchOpening {
     }
 
     enum Kind {
-        case deal, exchange, handoff, pickup, burn
+        case deal, exchange, handoff, pickup, play, burn
     }
 
     let start: Date
@@ -171,16 +235,18 @@ struct PitchOpening {
     let before: Position
     let version: UInt64
     let looks: Int
-    let burns: Int
-    let burner: String?
+    let play: PitchTrickPlayWire?
+    let swipe: PitchSwipe?
+    var burns: Int { play?.burnedCards.count ?? 0 }
+    var burner: String? { burns > 0 ? play?.seat : nil }
 
-    init?(from old: Position, to new: Position, start: Date = .now) {
+    init?(from old: Position, to new: Position, swipe: PitchSwipe? = nil, start: Date = .now) {
         guard new.table.viewer == new.table.seat else { return nil }
         self.start = start
+        self.swipe = swipe
         version = new.version
         looks = max(0, old.kitty - new.kitty)
-        burns = new.publicBurns.reduce(0) { $0 + max(0, $1.value - (old.publicBurns[$1.key] ?? 0)) }
-        burner = new.publicBurns.first { $0.value > (old.publicBurns[$0.key] ?? 0) }?.key
+        play = old.phase == "play" && new.lastPlay != old.lastPlay ? new.lastPlay : nil
         if new.firstBid && (old == new || old.table != new.table || old.phase != "auction" || old.version > new.version) {
             before = new
             kind = .deal
@@ -189,11 +255,11 @@ struct PitchOpening {
         // No reconstructed private cards on a reconnect. Visible draw marks and
         // the burn pile can still be restored directly from the owner's view.
         guard old.table == new.table, old.version < new.version,
-              new.version - old.version == 1, new.exchanging else { return nil }
+              new.version - old.version == 1 else { return nil }
         before = old
-        if burns > 0 && old.phase == "play" {
-            kind = .burn
-        } else if new.firstTrick && (new.phase == "kitty" || new.phase == "play") {
+        if let play, (old.counts[play.seat] ?? 0) > (new.counts[play.seat] ?? 0) {
+            kind = play.burnedCards.isEmpty ? .play : .burn
+        } else if new.exchanging && new.firstTrick && (new.phase == "kitty" || new.phase == "play") {
             if old.trump == nil && new.trump != nil {
                 kind = .exchange
             } else if old.phase == "kitty", let pass = new.lastPass, old.lastPass != pass, old.holder == pass.from {
@@ -226,7 +292,8 @@ struct PitchOpening {
         switch kind {
         case .deal: return PitchPace.deal
         case .exchange, .handoff, .pickup: return beforeFirstLook + looks * PitchPace.look
-        case .burn: return 2150
+        case .play: return 530
+        case .burn: return PitchPace.burn
         }
     }
 
@@ -259,14 +326,36 @@ struct PitchOpening {
 
     func localCount(in position: Position, at now: Date) -> Int {
         guard matches(position) else { return position.hand.count }
-        if kind == .burn {
-            return position.hand.count + position.burned.indices.filter { burn(now, index: $0) == 0 }.count
-        }
+        if play != nil { return position.hand.count + waitingToBurn(at: now) }
         if kind == .exchange, progress(now, 0.03, 0.96) < 0.8 { return before.hand.count }
         let arrived = looksFinished(now)
         let turns = position.kittyCards.dropFirst(before.kittyCards.count)
         let pending = turns.dropFirst(arrived).filter { position.draws.contains($0.id) }.count
         return max(0, position.hand.count - pending)
+    }
+
+    func waitingToBurn(at now: Date) -> Int {
+        (0..<burns).filter { burn(now, index: $0) == 0 }.count
+    }
+
+    func origin(of card: WireCard, from chair: CGPoint) -> CGPoint {
+        guard play?.seat == before.table.seat, let index = before.hand.firstIndex(of: card) else { return chair }
+        var point = before.center(index)
+        if let swipe, swipe.card == card.id { point.y += swipe.offset }
+        return point
+    }
+
+    func retained(_ index: Int, in position: Position, at now: Date) -> CGPoint? {
+        guard let i = position.hand.firstIndex(of: before.hand[index]) else { return nil }
+        return before.center(index).moved(to: position.center(i), by: closeHand(now))
+    }
+
+    func closeHand(_ now: Date) -> CGFloat {
+        kind == .burn ? progress(now, 1.75, 2.13) : progress(now, 0.10, 0.50)
+    }
+
+    func flight(_ now: Date, burn index: Int? = nil) -> CGFloat {
+        index.map { burn(now, index: $0) } ?? progress(now, 0, 0.49)
     }
 
     func burn(_ now: Date, index: Int) -> CGFloat {
@@ -289,14 +378,18 @@ struct PitchBacks: View {
 
     var body: some View {
         Group {
-            if let opening, opening.kind != .burn, opening.kind == .deal || opening.kind == .exchange || opening.before.counts[seat] != count {
+            if let opening, opening.burner == seat {
+                TimelineView(.animation(minimumInterval: 1.0 / 30)) { tick in
+                    fan(count + opening.waitingToBurn(at: tick.date), divideAt: nil)
+                }
+            } else if let opening, opening.play == nil, opening.kind == .deal || opening.kind == .exchange || opening.before.counts[seat] != count {
                 TimelineView(.animation(minimumInterval: 1.0 / 30)) { tick in
                     moving(opening, now: tick.date)
                 }
             } else {
                 let drawn = summary?.drewFromKitty ?? 0
                 let split = drawn > 0 && summary?.burnedTrumps == 0 && (summary?.keptInitial ?? 0) + drawn == count
-                fan(divideAt: split ? summary?.keptInitial : nil)
+                fan(count, divideAt: split ? summary?.keptInitial : nil)
             }
         }
         .frame(width: width, height: back * 1.55)
@@ -326,7 +419,7 @@ struct PitchBacks: View {
         return CardBackView(width: back).rotationEffect(.degrees(degrees))
     }
 
-    private func fan(divideAt split: Int?) -> some View {
+    private func fan(_ count: Int, divideAt split: Int?) -> some View {
         ZStack {
             ForEach(0..<count, id: \.self) { index in
                 card(index, count).offset(x: x(index, count, split: split))
@@ -362,7 +455,7 @@ struct PitchBacks: View {
                 }
             }
         } else {
-            fan(divideAt: nil)
+            fan(count, divideAt: nil)
         }
     }
 

@@ -2844,7 +2844,6 @@ body.in-game:has(.pitch-surface) #table-feedback:empty { display: none; }
 .pc-inline-home .pc-slip { grid-row: 1/3; grid-column: 1; }
 .pc-inline-home .pc-name, .pc-inline-home .pc-backs { grid-column: 2; }
 .pc-home .pc-slip { margin-bottom: 2px; }
-.pc-home .pc-backs:empty { display: none; }
 .pc-field > .pc-slip {
   position:absolute; bottom:0; left:calc(var(--result-left) + 1px);
 }
@@ -2921,7 +2920,7 @@ body.in-game:has(.pitch-surface) #table-feedback:empty { display: none; }
 .pitch-two-tier .fch-fan .discard-x { top: calc(var(--paper) * .61); }
 .pc-center:has(.pt-stage) { inset: 0; max-width: 100%; overflow: visible; }
 .pitch-surface[data-phase="score"]:not(.pc-holding) .pc-center { bottom: 0; padding: 6px 4px; }
-.pitch-surface[data-phase="score"]:not(.pc-holding) .pc-backs { visibility: hidden; }
+.pitch-surface[data-phase="score"]:not(.pc-holding) :is(.pc-backs,.pc-home,.pc-slip) { visibility: hidden; }
 .pc-center .pt-stage,.pc-trick { position: absolute; inset: 0; padding: 0; container-type: size; }
 .pc-trick {
   --play-width: var(--trick-w);
@@ -2933,9 +2932,10 @@ body.in-game:has(.pitch-surface) #table-feedback:empty { display: none; }
   --w: var(--play-width); --visible: min(var(--w),var(--stride));
   position: absolute; translate: -50% -50%; display: block; aspect-ratio: 5/7; width: var(--w);
   top: var(--trick-y); left: calc(50% + var(--delta) * var(--stride) + var(--shift) * var(--spread));
-  rotate: calc(1.4deg * var(--delta)); border-radius: 8% / 6%; box-shadow: 0 4px 8px #021a1866;
+  rotate: calc(1.4deg * var(--delta)); border-radius: 8% / 6%;
 }
-.pc-trick:has(.pc-under) {
+.pc-trick .pt-spot > :first-child { box-shadow: 0 4px 8px #021a1866; }
+.pc-trick.pc-tucked {
   --play-width: min(var(--trick-w), calc(var(--trick-lane) / (1 + var(--steps) * .54 + min(.85, var(--extras) * .34))));
 }
 .pt-spot .pc-under {
@@ -2946,8 +2946,7 @@ body.in-game:has(.pitch-surface) #table-feedback:empty { display: none; }
 .pt-spot:has(.pc-under) { isolation: isolate; }
 .pc-trick:not(.pc-collected) .pc-under { top: min(8%, calc(var(--depth) * 3%)); }
 .pc-trick .pc-under .paper { filter: brightness(.82) saturate(.68); }
-.pc-trick .pt-spot:has(.pc-under) { box-shadow:none; }
-.pc-trick:not(.pc-collected):has(.pc-under) .pc-player { top: calc(108% + 4px); }
+.pc-trick.pc-tucked:not(.pc-collected) .pc-player { top: calc(108% + 4px); }
 .pc-trick:not(.pc-collected) .pt-spot:has(.pc-under) .pc-player {
   left:calc(-1 * var(--tucked) * var(--spread));
   width:calc(var(--visible) + var(--tucked) * var(--spread));
@@ -3089,7 +3088,11 @@ body.in-game:has(.pitch-surface) #table-feedback:empty { display: none; }
 .pc-holding .pc-self { visibility: hidden; }
 .pc-landing .pc-field { z-index: 2; pointer-events: none; }
 .pc-landing .pc-center { z-index: 2; }
+.pc-landing .pt-result { visibility: hidden; }
 .pc-holding .pc-center .pt-result { z-index: 2; }
+.pc-holding .pc-field:has(> .pc-slip) .pt-result {
+  top: calc(100% + 4px); bottom: auto; right: var(--result-left);
+}
 .pc-cropped { --foot: 0px; }
 .pc-cropped:not(.pc-stacked) .pc-self .pc-slip { font-size: 12px; }
 .pc-stacked .pc-slip,.pc-short .pc-slip { font-size: 10.5px; padding: 3px; }

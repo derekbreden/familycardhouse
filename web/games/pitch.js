@@ -817,7 +817,7 @@ export function renderPitch(root, view, ctx) {
 
   const unmount = mountPitch(root, view, ctx, {
     center: centerEl, ordered: orderedHand, legal: playableSet, trump: activeSortTrump,
-    bids: lastBidBySeat, partnerStep: partnerStepActive, extra, openScore,
+    bids: lastBidBySeat, partnerStep: partnerStepActive, extra, openScore, holding: tricks.holding,
   });
   // Live WebSocket sends finish before the server accepts or rejects the move.
   const feedback = isChooseTrumpPhase && myTurn && document.getElementById('table-feedback');
@@ -853,6 +853,94 @@ function trickButton(label, action, cls = '') {
   return b;
 }
 
+// Capture the physical paper, including any distance already covered by a swipe.
+// The clipped button and a full card have different centers on a short table.
+function position(node) {
+  const b = node?.getBoundingClientRect();
+  return b?.width ? { x:b.left + b.width/2, y:b.top + b.height/2, width:b.width } : null;
+}
+
+const handDetails = ['.pc-home .pc-backs', '.pc-home .pc-name', '.pc-slip'];
+
+function releasePositions(root, play, place) {
+  const papers = new Map();
+  const details = new Map();
+  if (!place) {
+    const lower = [...root.querySelectorAll('.pc-held:not(.pc-upper)')].map(el => el.getBoundingClientRect());
+    for (const tile of root.querySelectorAll('.pc-held')) {
+      const from = position(tile.querySelector('.pc-paper'));
+      if (from && tile.matches('.pc-upper:not(.pulling)')) {
+        const edge = lower.filter(b => Math.abs(b.left + b.width/2 - from.x) < from.width);
+        from.covered = Math.max(0, from.y + from.width*.7 - Math.min(...edge.map(b => b.top)));
+      }
+      papers.set(Number(tile.dataset.card), from);
+    }
+    for (const selector of handDetails) details.set(selector, position(root.querySelector(selector)));
+  } else {
+    const backs = root.querySelector('.pc-chair[data-place="' + place + '"] .pc-backs');
+    const from = position(backs);
+    if (from) {
+      from.width = backs.clientHeight / 1.55;
+      for (const card of [play.card, ...play.burned_cards || []]) papers.set(card.id, from);
+    }
+  }
+  return { papers, details, start:document.timeline.currentTime };
+}
+
+// A view can be replaced by another seat's play or an ordinary refresh while a
+// card is moving. Keep the original journey on the document's animation clock.
+function landPlay(spot, flight, table, hand) {
+  const elapsed = document.timeline.currentTime - flight.start;
+  const under = [...spot.querySelectorAll('.pc-under')];
+  const gap = under.length ? Math.min(150, 490 / under.length) : 0;
+  const travel = under.length ? 760 : 440;
+  const end = travel + gap * under.length;
+  if (elapsed >= end) return [];
+  const animations = [];
+  function run(node, frames, at, duration) {
+    if (elapsed >= at + duration) return;
+    animations.push(node.animate(frames, {
+      delay:at - elapsed, duration, fill:'backwards', easing:'cubic-bezier(.32,.1,.22,1)',
+    }));
+  }
+  const angle = parseFloat(getComputedStyle(spot).rotate) || 0;
+  function bring(node, id, delay) {
+    const from = flight.papers.get(Number(id));
+    const to = position(node);
+    if (!from || !to) return;
+    // Cancel the spot's tilt before translating in screen coordinates.
+    const scale = from.width / parseFloat(getComputedStyle(node).width);
+    const transform = `rotate(${-angle}deg) translate(${from.x-to.x}px,${from.y-to.y}px) scale(${scale})`;
+    run(node, [{transform}, {transform:'none'}], delay, travel);
+    if (from.covered > 0) {
+      const clipPath = `inset(0 0 ${from.covered / scale}px)`;
+      run(node, [{clipPath}, {clipPath:'inset(0)'}], delay, travel*.22);
+    }
+  }
+  bring(spot.firstElementChild, spot.dataset.card, 0);
+  under.forEach((node,i) => bring(node, node.dataset.card, gap*(i+1)));
+  run(spot.querySelector('.pc-player'), [{opacity:0},{opacity:1}], end-120, 120);
+
+  // Slide across into the open columns before lowering an upper row. A
+  // delayed first keyframe holds every survivor still until the burns lift.
+  const close = under.length ? 500 : 110;
+  function slide(node, from, target = node) {
+    const to = position(target);
+    if (!from || !to) return;
+    const x = from.x - to.x, y = from.y - to.y;
+    if (Math.hypot(x,y) < .5) return;
+    const frames = [{transform:`translate(${x}px,${y}px)`}];
+    if (y < -40) frames.push({transform:`translate(${x*.18}px,${y*.78}px)`,offset:.48});
+    run(node, [...frames, {transform:'none'}], close, end-close);
+  }
+  if (flight.details.size) {
+    for (const tile of hand?.querySelectorAll('.pc-held') || [])
+      slide(tile, flight.papers.get(Number(tile.dataset.card)), tile.querySelector('.pc-paper'));
+    for (const [selector,from] of flight.details) slide(table.querySelector(selector), from);
+  }
+  return animations;
+}
+
 function pitchTricks(root, view, ctx) {
   const s = view.state;
   const me = view.seat || ctx.mySeatId;
@@ -873,28 +961,28 @@ function pitchTricks(root, view, ctx) {
   const now = performance.now();
   // A card already led to the next trick always takes precedence.
   const fresh = previous && last && last.number > previous.number && !current.length;
-  const arriving = (fresh ? last.plays : current).at(-1);
-  const origins = new Map();
-  if (arriving?.seat === me && previous) {
-    for (const card of [arriving.card, ...arriving.burned_cards || []]) {
-      const box = previous.hand.get(card.id)?.getBoundingClientRect();
-      if (box?.width) origins.set(card.id, box);
-    }
-  }
   const collecting = pitchPace.land + pitchPace.read;
   const duration = collecting + pitchPace.sweep + (scoring ? pitchPace.linger : 0);
   let holdUntil = 0;
   if (fresh || (previous?.paused && !ctx.holdResult && !current.length)) holdUntil = now + duration;
   else if (last && !current.length && previous?.key === key) holdUntil = previous.holdUntil;
+  const holding = last && !current.length && (ctx.holdResult || holdUntil > now || inPlay);
   const snapshot = {
     handKey, key, number: last?.number || 0, holdUntil, paused: ctx.holdResult,
-    review: previous?.review, current: current.map(playKey), hand: new Map(),
+    review: previous?.review, current: current.map(playKey), flights: new Map(),
+    sweep: previous?.key === key ? previous?.sweep : null,
   };
   pitchTables.set(root, snapshot);
   const name = seat => seat === me ? 'You' : seatName(ctx.seats, seat);
   const { opponents } = seatsClockwiseFrom(ctx.seats, s.seats, me);
   const order = [me, ...opponents.map(o => o.id)];
   const motion = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const arriving = fresh ? last.plays.at(-1) : current.at(-1);
+  const entering = previous && arriving && !previous.current.includes(playKey(arriving));
+  if (motion && entering) {
+    const place = order.indexOf(arriving.seat);
+    snapshot.flights.set(arriving.card.id, releasePositions(root, arriving, place));
+  }
   const ledger = scoring ? s.last_ledger : null;
   const awards = ledger?.awards || [];
   const describe = card => {
@@ -1053,19 +1141,8 @@ function pitchTricks(root, view, ctx) {
     return plays.reduce((n, p) => n + (p.burned_cards?.length || 0), 0);
   }
 
-  function seatOffset(el, seat, source) {
-    const pod = Array.from(root.querySelectorAll('.fch-seat-pod')).find(p => p.dataset.seat === seat);
-    const target = source || (pod?.querySelector('.fch-seat-video-frame') || pod || root).getBoundingClientRect();
-    const box = el.getBoundingClientRect();
-    const x = target.left + target.width / 2 - box.left - box.width / 2;
-    const y = source ? target.top + target.height / 2 - box.top - box.height / 2 : -Math.min(70, box.height * .42);
-    return `translate(${x}px, ${y}px)`;
-  }
-
   function mount(center) {
     const content = Array.from(center.childNodes);
-    for (const slot of root.querySelectorAll('.pc-held'))
-      snapshot.hand.set(Number(slot.dataset.card), slot.querySelector('.pc-paper'));
     if (last) {
       if (ctx.setTableMenuContent) {
         const menuTricksBtn = document.createElement('button');
@@ -1083,13 +1160,12 @@ function pitchTricks(root, view, ctx) {
     stage.setAttribute('aria-live', 'polite');
     const table = center.closest('.pitch-surface');
     const hand = table.querySelector('.pc-hand');
-    function show(plays, won, entering) {
-      table.classList.toggle('pc-holding', won);
+    function show(plays, won) {
       if (won && hand) hand.inert = true;
       const field = trickNode('div', 'pc-trick');
-      const pending = won ? 0 : order.filter(seat =>
-        s.hand_counts?.[seat] > 0 && !plays.some(p => p.seat === seat)).length;
-      const places = plays.length + pending;
+      const pending = won ? [] : order.filter(seat =>
+        s.hand_counts?.[seat] > 0 && !plays.some(p => p.seat === seat));
+      const places = plays.length + pending.length;
       field.style.setProperty('--steps', Math.max(1, places - 1));
       if (won) {
         const i = order.indexOf(last.winner);
@@ -1102,7 +1178,11 @@ function pitchTricks(root, view, ctx) {
       const number = won ? last.number : s.trick_number;
       field.setAttribute('aria-label', 'Trick ' + number);
       field.setAttribute('role', 'group');
-      const extra = countUnder(plays);
+      // Reserve space for all surplus cards from public hand counts, even
+      // when the player who must burn is the last one to follow.
+      const keep = s.rules?.keep_cards ?? 6;
+      const extra = pending.reduce((n, seat) => n + Math.max(0, s.hand_counts[seat] - keep), countUnder(plays));
+      field.classList.toggle('pc-tucked', extra > 0);
       field.style.setProperty('--extras', extra);
       let shift = -extra / 2;
       plays.forEach((p, i) => {
@@ -1121,57 +1201,30 @@ function pitchTricks(root, view, ctx) {
         stage.append(win);
       }
       center.replaceChildren(stage);
-      if (entering && plays.length) {
-        const el = field.lastElementChild;
-        ctx.onCardLand?.();
-        if (!motion) return;
-        // Measure the new trick after the table has sized its slots. Each
-        // piece of paper starts at its own old location, including both rows.
-        const waiting = plays.at(-1).burned_cards?.length && !won;
-        if (waiting) {
-          table.classList.add('pc-landing');
-          if (hand) hand.inert = true;
-        }
-        el.style.visibility = 'hidden';
-        requestAnimationFrame(() => requestAnimationFrame(() => {
-          if (!el.isConnected) return;
-          el.style.visibility = '';
-          const under = [...el.querySelectorAll('.pc-under')];
-          const play = plays.at(-1);
-          if (!under.length) {
-            const from = origins.get(play.card.id);
-            el.animate([
-              { transform: seatOffset(el, play.seat, from) + (from ? '' : ' scale(.48)') + ' rotate(-12deg)', opacity: .3 },
-              { transform: 'none', opacity: 1 },
-            ], { duration: 320, easing: 'cubic-bezier(.18,.75,.29,1)' });
-            return;
-          }
-          const gap = Math.min(150, 490 / under.length);
-          const time = 760 + gap * under.length;
-          const peer = root.querySelector('.pc-chair[data-place="' + el.dataset.place + '"] .pc-backs')?.getBoundingClientRect();
-          function bring(node, id, delay, duration) {
-            const from = origins.get(id) || peer;
-            const to = node.getBoundingClientRect();
-            const scale = origins.has(id) ? from.width / to.width : .4;
-            const start = seatOffset(node, play.seat, from);
-            return node.animate([
-              { transform: start + ' scale(' + scale + ')', opacity: from ? 1 : 0 },
-              { opacity: 1, offset: .24 },
-              { transform: 'none', opacity: 1 },
-            ], { delay, duration, fill:'backwards', easing:'cubic-bezier(.3,.12,.2,1)' });
-          }
-          bring(el.firstElementChild, play.card.id, 0, 780);
-          const drops = under.map((card,i) => bring(card, Number(card.dataset.card), gap*(i+1), 760));
-          el.querySelector('.pc-player').animate([{opacity:0},{opacity:1}], {delay:time-150,duration:150,fill:'backwards'});
-          if (waiting) Promise.allSettled(drops.map(a=>a.finished)).then(() => {
-            table.classList.remove('pc-landing');
-            if (hand) hand.inert = false;
-          });
-        }));
+      if (entering) ctx.onCardLand?.();
+      if (!motion) return;
+      const moving = [];
+      for (const spot of field.children) {
+        const id = Number(spot.dataset.card);
+        const flight = snapshot.flights.get(id) || previous?.flights.get(id);
+        if (!flight) continue;
+        const animations = landPlay(spot, flight, table, hand);
+        if (animations.length) snapshot.flights.set(id, flight);
+        moving.push(...animations);
+      }
+      if (moving.length) {
+        table.classList.add('pc-landing');
+        if (hand) hand.inert = true;
+        Promise.allSettled(moving.map(a => a.finished)).then(() => {
+          if (!table.isConnected) return;
+          snapshot.flights.clear();
+          table.classList.remove('pc-landing');
+          if (hand && !won) hand.inert = false;
+        });
       }
     }
-    if (last && !current.length && (ctx.holdResult || holdUntil > now || inPlay)) {
-      show(last.plays, true, fresh);
+    if (holding) {
+      show(last.plays, true);
       const field = stage.querySelector('.pc-trick');
       const cards = [...field.children];
       const winner = cards.find(el => el.dataset.player === last.winner);
@@ -1196,11 +1249,21 @@ function pitchTricks(root, view, ctx) {
         if (!ctx.holdResult) after(collecting, gather);
       }
       function gather() {
-        if (motion && performance.now() - started < collecting + 80) {
-          for (const el of cards) el.style.transition = ['top','left','width','rotate'].map(
-            key => `${key} ${pitchPace.sweep}ms ease-in-out`).join(',');
-        }
+        // A busy frame can delay a timer. Start from the spread that was on
+        // screen, or resume the same sweep on refresh. Rejoins have no hold.
+        const clock = document.timeline.currentTime;
+        snapshot.sweep ??= clock;
+        const elapsed = clock - snapshot.sweep;
+        const sweep = motion && holdUntil && elapsed < pitchPace.sweep;
+        const papers = sweep ? [...field.querySelectorAll('.pt-spot,.pc-under')] : [];
+        const from = papers.map(node => {
+          const {left, top, width, rotate} = getComputedStyle(node);
+          return node.classList.contains('pc-under') ? {left,top} : {left,top,width,rotate};
+        });
         field.classList.add('pc-collected');
+        const moving = papers.map((node,i) => node.animate([from[i], {}], {
+          duration:pitchPace.sweep, delay:-elapsed, easing:'ease-in-out', fill:'backwards',
+        }));
         const review = document.createElement('button');
         review.className = 'pc-open-trick';
         review.type = 'button';
@@ -1212,13 +1275,16 @@ function pitchTricks(root, view, ctx) {
           trickNode('strong', '', name(last.winner) + ' won'),
           trickNode('span', '', name(final.seat) + ' played ' + describe(final.card))
         );
-        after(duration, resume);
+        if (moving.length) {
+          Promise.allSettled(moving.map(a => a.finished)).then(() => {
+            if (stage.isConnected) after(duration, resume);
+          });
+        } else after(duration, resume);
       }
       function resume() {
         snapshot.holdUntil = 0;
         table.classList.remove('pc-holding');
         if (hand) hand.inert = false;
-        for (const el of cards) el.style.transition = '';
         caption.remove();
         if (!inPlay) {
           if (motion) content[0]?.classList.add('pitch-counting');
@@ -1228,7 +1294,7 @@ function pitchTricks(root, view, ctx) {
       if (ctx.holdResult) reveal();
       else after(pitchPace.land, reveal);
     } else if (inPlay) {
-      show(current, false, previous && !previous.current.includes(playKey(current.at(-1))));
+      show(current, false);
     }
   }
   function linkAwards(slip) {
@@ -1250,5 +1316,5 @@ function pitchTricks(root, view, ctx) {
       chip.replaceWith(button);
     }
   }
-  return {mount, linkAwards};
+  return {mount, linkAwards, holding};
 }

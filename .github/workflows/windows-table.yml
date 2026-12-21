@@ -2,6 +2,10 @@ name: Windows release table in Edge
 on:
   workflow_dispatch:
     inputs:
+      motion:
+        description: Follow each Pitch card from release through the first painted frame and collection
+        type: boolean
+        default: false
       video:
         description: Exercise delayed permissions, camera controls and returning on video
         type: boolean
@@ -22,6 +26,9 @@ jobs:
       - run: cargo +stable test --workspace --release --locked
       - name: Install the isolated test driver
         run: npm ci --prefix tests/windows --ignore-scripts --no-audit --no-fund
+      - name: Check Pitch movement frame by frame
+        if: inputs.motion
+        run: node tests/windows/pitch-motion.mjs
       - name: Exercise three seats on video with synthetic cameras and microphones
         if: inputs.video
         run: node tests/windows/video.mjs target/release/family-card-house.exe

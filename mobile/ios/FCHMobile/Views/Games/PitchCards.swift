@@ -136,7 +136,8 @@ struct PitchHeldCard: View {
     let span: CGFloat
     let tracking: (Bool) -> Void
     let select: () -> Void
-    let play: () -> Void
+    let heldOffset: CGFloat
+    let play: (CGFloat) -> Void
     @GestureState private var movement = CGSize.zero
 
     private func upright(_ translation: CGSize) -> Bool {
@@ -149,7 +150,7 @@ struct PitchHeldCard: View {
         let value = paper.card.joker != nil && paper.equalJokers ? "Joker" : paper.card.shortLabel
         let marked = selected || upright(movement)
         let left = paper.prefs.handedness == .left
-        Button(action: { if playable { selected ? play() : select() } }) {
+        Button(action: { if playable { selected ? play(0) : select() } }) {
             VStack(alignment: left ? .trailing : .leading, spacing: 0) {
                 if selected {
                     Text("Play \(value)")
@@ -173,10 +174,10 @@ struct PitchHeldCard: View {
         .accessibilityLabel((playable ? (selected ? "Play " : "Select ") : "") + paper.spokenName)
         .highPriorityGesture(DragGesture(minimumDistance: 12, coordinateSpace: .global)
             .updating($movement) { drag, value, _ in if playable { value = drag.translation } }
-            .onEnded { if playable && upright($0.translation) { play() } })
+            .onEnded { if playable && upright($0.translation) { play($0.translation.height) } })
         .onChange(of: upright(movement)) { _, lifted in tracking(lifted) }
         .accessibilityRemoveTraits(playable ? [] : .isButton)
-        .offset(y: min(0, movement.height))
+        .offset(y: min(heldOffset, movement.height))
         .frame(width: width, height: width * 1.4, alignment: .bottom)
     }
 }
