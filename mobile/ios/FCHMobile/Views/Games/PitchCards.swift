@@ -2,10 +2,10 @@ import SwiftUI
 import FCHMobileCore
 
 enum PitchPace {
-    static let land = 1100
-    static let read = 2450
-    static let sweep = 600
-    static let linger = 1700
+    static let land = 1500
+    static let read = 2850
+    static let sweep = 700
+    static let linger = 2250
     static let nextLead = land + read + sweep + linger
 }
 
@@ -36,6 +36,7 @@ struct PitchPaper: View {
             sheet.fill(LinearGradient(colors: [Color(red: 1, green: 0.996, blue: 0.969),
                                                 Color(red: 0.965, green: 0.93, blue: 0.86)],
                                       startPoint: .topLeading, endPoint: .bottomTrailing))
+                .shadow(color: .black.opacity(0.24), radius: 4, y: 3)
             if let source = Self.deck?.page(at: page) {
                 let indexScale = prefs.indexSize == .extraLarge ? 1.10 : prefs.indexSize == .standard ? 0.94 : 1.0
                 Canvas { context, size in
@@ -71,10 +72,10 @@ struct PitchPaper: View {
                     .foregroundStyle(trump.isRed ? Color(red: 0.65, green: 0.07, blue: 0.14) : Color.black)
                     .padding(3).background(.yellow.opacity(0.24), in: Circle())
                     .padding(.horizontal, 3)
+                    .offset(y: onTable ? 0 : -width * 0.094)
             }
         }
         .frame(width: width, height: width * 1.4)
-        .shadow(color: .black.opacity(0.24), radius: 4, y: 3)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(spokenName)
     }
@@ -128,9 +129,8 @@ struct PitchHeldCard: View {
         .buttonStyle(.plain)
         .accessibilityLabel((playable ? (selected ? "Play " : "Select ") : "") + paper.spokenName)
         .highPriorityGesture(DragGesture(minimumDistance: 12, coordinateSpace: .global)
-            .updating($movement) { drag, value, _ in value = drag.translation }
+            .updating($movement) { drag, value, _ in if playable { value = drag.translation } }
             .onEnded { if playable && upright($0.translation) { play() } })
-        .allowsHitTesting(playable)
         .accessibilityRemoveTraits(playable ? [] : .isButton)
         .offset(y: min(0, movement.height))
         .frame(width: width, height: width * 1.4, alignment: .bottom)
@@ -199,12 +199,17 @@ struct PitchTurn: View {
     let size: CGFloat
 
     var body: some View {
-        Text(label)
-            .font(.system(size: size, weight: .bold))
-            .lineLimit(1).minimumScaleFactor(0.68)
-            .foregroundStyle(Color(red: 0.17, green: 0.12, blue: 0.03))
-            .padding(.horizontal, size * 0.55).padding(.vertical, size * 0.29)
-            .background(Color(red: 1, green: 0.81, blue: 0.44), in: Capsule())
-            .overlay(Capsule().strokeBorder(.white.opacity(0.6)))
+        HStack(spacing: size * 0.38) {
+            Circle()
+                .fill(Color(red: 1, green: 0.77, blue: 0.29))
+                .overlay(Circle().strokeBorder(.white.opacity(0.45), lineWidth: 1))
+                .frame(width: size * 0.65, height: size * 0.65)
+                .accessibilityHidden(true)
+            Text(label)
+                .font(.system(size: size, weight: .bold))
+                .lineLimit(1).minimumScaleFactor(0.72)
+                .foregroundStyle(Color(red: 1, green: 0.84, blue: 0.52))
+        }
+        .accessibilityElement(children: .combine)
     }
 }

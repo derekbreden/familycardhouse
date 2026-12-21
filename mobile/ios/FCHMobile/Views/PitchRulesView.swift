@@ -529,7 +529,7 @@ private struct ScoreExample: View {
     let rules: HouseRules
 
     var body: some View {
-        let teams = rules.seats == 4
+        let teams = rules.seats == 4 || rules.seats == 6
         let bidToWin = rules.flag("must_bid_to_win")
         let goal = rules.target
         let bid = rules.pitchPoints == 13 ? 8 : rules.pitchPoints == 10 ? 6 : 2

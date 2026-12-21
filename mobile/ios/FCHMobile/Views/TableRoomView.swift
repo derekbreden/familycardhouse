@@ -123,19 +123,20 @@ struct TableRoomView: View {
                 HouseHaptics.light()
                 showTableMenu = true
             } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "line.3.horizontal")
-                        .font(.system(size: profile.isCompact ? 13 : 14, weight: .semibold))
-                    if profile.isWide || currentGameKind == .pitch {
-                        Text("Menu")
-                            .font(.subheadline.weight(.semibold))
+                if currentGameKind == .pitch {
+                    pitchTool("Menu", icon: "line.3.horizontal")
+                } else {
+                    HStack(spacing: 6) {
+                        Image(systemName: "line.3.horizontal")
+                            .font(.system(size: profile.isCompact ? 13 : 14, weight: .semibold))
+                        if profile.isWide { Text("Menu").font(.subheadline.weight(.semibold)) }
                     }
+                    .foregroundStyle(HousePalette.textPrimary)
+                    .padding(.horizontal, profile.isWide ? 13 : 11)
+                    .frame(minWidth: 44, minHeight: 40)
+                    .background(HousePalette.well.opacity(0.76), in: Capsule(style: .circular))
+                    .overlay(Capsule(style: .circular).strokeBorder(HousePalette.hairlineStrong, lineWidth: 1))
                 }
-                .foregroundStyle(HousePalette.textPrimary)
-                .padding(.horizontal, profile.isWide ? 13 : 11)
-                .frame(minWidth: 44, minHeight: 40)
-                .background(HousePalette.well.opacity(0.76), in: Capsule(style: .circular))
-                .overlay(Capsule(style: .circular).strokeBorder(HousePalette.hairlineStrong, lineWidth: 1))
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Table Menu")
@@ -158,12 +159,7 @@ struct TableRoomView: View {
 
             if currentGameKind == .pitch {
                 Button { showScores = true } label: {
-                    Text("Scores")
-                        .font(.system(size: 17, weight: .semibold, design: .serif).italic())
-                        .foregroundStyle(ScorePadPalette.inkHeader)
-                        .padding(.horizontal, 13).frame(minHeight: 44)
-                        .background(ScorePadPalette.paperTop, in: RoundedRectangle(cornerRadius: 5))
-                        .rotationEffect(.degrees(3))
+                    pitchTool("Scores", icon: "list.number")
                 }
                 .buttonStyle(.plain)
             }
@@ -215,6 +211,17 @@ struct TableRoomView: View {
         .padding(.horizontal, profile.isWide ? 18 : 12)
         .padding(.top, 6)
         .padding(.bottom, profile.isLandscape ? 2 : 4)
+    }
+
+    private func pitchTool(_ title: String, icon: String) -> some View {
+        HStack(spacing: 7) {
+            Image(systemName: icon).font(.system(size: 15, weight: .medium))
+            Text(title).font(.system(size: 16, weight: .semibold)).lineLimit(1)
+        }
+        .foregroundStyle(HousePalette.textPrimary)
+        .padding(.horizontal, 4)
+        .frame(minHeight: 44)
+        .contentShape(Rectangle())
     }
 
     private func mediaTogglePill(icon: String, label: String?, active: Bool, action: @escaping () -> Void) -> some View {

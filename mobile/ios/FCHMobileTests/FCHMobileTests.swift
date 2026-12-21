@@ -4,6 +4,22 @@ import FCHMobileCore
 
 @MainActor
 final class FCHMobileTests: XCTestCase {
+    func testPitchCallKeepsItsActionAndEveryChoiceInBounds() {
+        let phone = PitchCallLayout(width: 373, available: 287, options: 12)
+        XCTAssertEqual(phone.columns, 7)
+        XCTAssertEqual(phone.rows, 2)
+        XCTAssertGreaterThanOrEqual(phone.cellWidth, 44)
+        for (width, height) in [(373, 287), (355, 249), (300, 208), (427, 176), (502, 185), (526, 432)] {
+            for count in 1...17 {
+                let layout = PitchCallLayout(width: CGFloat(width), available: CGFloat(height), options: count)
+                XCTAssertGreaterThanOrEqual(layout.columns * layout.rows, count + 2)
+                XCTAssertEqual(layout.gridHeight, layout.cardArea)
+                XCTAssertLessThanOrEqual(layout.height, CGFloat(height))
+                XCTAssertGreaterThanOrEqual(layout.height - layout.gridHeight, layout.inlineAction ? 52 : 104)
+            }
+        }
+    }
+
     func testSessionModelParsesIncomingUniversalInviteLinkIntoNativeDoorway() {
         let suiteName = "com.familycardhouse.app.tests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
