@@ -66,11 +66,28 @@
         body: JSON.stringify({ stripe_session_id: sessionId }),
       });
       const data = await res.json();
-      if (!res.ok || !data.house_id) return showStatus(unconfirmed);
-      const access = data.admin_token
-        ? `Save this private admin token somewhere safe. ${data.admin_token}`
-        : 'Keep your existing admin token.';
-      showStatus(`Your house ID is ${data.house_id}. ${access}`);
+      if (!res.ok || !/^[A-Za-z0-9_-]{16,64}$/.test(data.house_id || '')) return showStatus(unconfirmed);
+      const open = document.createElement('a');
+      open.href = RELAY_BASE + '/v1/managed/' + data.house_id + '/';
+      open.textContent = 'Open your house';
+      open.referrerPolicy = 'no-referrer';
+      if (data.admin_token) {
+        open.hash = new URLSearchParams({ admin: data.admin_token });
+        const save = document.createElement('button');
+        save.type = 'button';
+        save.textContent = 'Copy private host link';
+        save.onclick = async () => {
+          try {
+            await navigator.clipboard.writeText(open.href);
+            save.textContent = 'Private host link copied';
+          } catch {
+            save.textContent = 'Use Copy Link on “Open your house”';
+          }
+        };
+        showStatus('Keep this link for yourself. Use Invite family inside the house to share a guest link.', open, save);
+      } else {
+        showStatus('Use the device where you saved your host link.', open);
+      }
       history.replaceState(null, '', location.pathname + '#plans');
     } catch {
       showStatus(unconfirmed);
