@@ -996,6 +996,7 @@ function pitchTricks(root, view, ctx) {
     book.append(header, left);
     if (ledger) {
       const total = ledger.bidding_team_points;
+      const points = total === 1 ? '1 point' : total + ' points';
       const delta = ledger.score_deltas?.[ledger.high_bidder];
       const bookSeats = s.seats || [];
       const fixedBook = !s.rules?.call_partner && (bookSeats.length === 4 || bookSeats.length === 6);
@@ -1010,7 +1011,7 @@ function pitchTricks(root, view, ctx) {
       const result = ledger.bid_made ? 'Made' : 'Set';
       const summary = trickNode('div', 'pt-contract');
       summary.append(trickNode('span', '', team + '  ·  ' + contract),
-        trickNode('b', '', `${total} points  ·  ${result}${delta == null ? '' : '  ' + (delta >= 0 ? '+' : '−') + Math.abs(delta)}`));
+        trickNode('b', '', `${points}  ·  ${result}${delta == null ? '' : '  ' + (delta >= 0 ? '+' : '−') + Math.abs(delta)}`));
       left.append(summary);
       tally.append(trickNode('b', '', `Bidders ${total}  ·  Defenders ${ledger.defending_team_points}`));
       for (const a of awards) {
