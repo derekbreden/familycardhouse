@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en" data-index-size="large">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The first lead · Pitch</title>
+<link rel="stylesheet" href="../../../../web/app.css">
+<link rel="stylesheet" href="../../../../web/solo/solo.css">
+<link rel="stylesheet" href="../../../../web/games/deck.css">
+<style>
+  body.in-game { overflow:hidden; background:radial-gradient(ellipse at 50% 50%,#2b684f,#0a3027); }
+  .pc-scores { display:none }
+  .pc-hand[data-lift] .pc-burn-preview { z-index:5 }
+  .pc-burn-preview .loss { background:#89291f; color:white; font-size:14px; padding:4px 6px; border-radius:4px }
+  .pc-burn-preview .loss:empty {display:none}
+  .pc-hand[data-lift] .pc-burn-preview {
+    width:max-content; margin:auto; left:0; right:0; background:#0b3027; border-radius:5px; padding:3px 7px;
+  }
+  .pc-hand[data-lift] .pc-held.pulling:not(.ready) { box-shadow:none }
+  .pc-hand[data-lift] .pc-held.pulling.ready .pc-paper { box-shadow:0 0 0 3px #65b6ff,0 6px 16px #04191669 }
+  .pc-hand[data-lift] .pc-held.pulling.ready { box-shadow:none }
+  .pc-hand[data-lift] .pc-burn-preview b { line-height:1.08 }
+  .pc-hand[data-lift] .pc-burn-preview { pointer-events:none }
+  @media(max-width:440px){.pc-hand[data-lift] .pc-burn-preview {font-size:13px}}
+</style>
+<body class="in-game">
+  <div class="app-shell"><main class="workspace"><section class="table-view" aria-label="Opening lead">
+    <div id="game-root" class="game-root"></div>
+  </section></main></div>
+  <script type="module" src="table.mjs"></script>
+</body>
+</html>

@@ -13,6 +13,12 @@ local-url --open docs/studies/pitch/tricks.html
 
 Any static HTTP server rooted at the repository root also works. The build writes the Wasm module under the ignored `target/` folder here.
 
+## [What burns if I let go?](arena/index.html)
+
+Compare the shared web preview with a proposed preview on the same lifted card. The [point-card deal](arena/index.html#points) and [partner exchanges](arena/index.html#kitty) use the Solo engine in `site/solo/` directly. Serve from the repository root with `local-url docs/studies/pitch/arena/index.html`. The source links in the study open external articles and footage.
+
+Run `node --test docs/studies/pitch/arena/deals.test.mjs` to check every legal lead, both point totals through scoring, the return pass between full hands and all three destinations for the final card.
+
 ## Playing a card at a full table
 
 [Start with Play solo](hand.html?home), [watch the opening lead](hand.html?lead), [play the first trick](hand.html) or [start with the three selected](hand.html?selected). The [size comparison](sizes.html) keeps the table at one CSS pixel per pixel of the selected viewport. Rotate or change sizes during a turn to carry the same selection across layouts.
