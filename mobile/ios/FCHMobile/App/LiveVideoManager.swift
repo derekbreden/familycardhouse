@@ -43,6 +43,7 @@ final class LiveVideoManager {
         return true
     }()
 
+    private var joinGeneration = 0
     private var factory: RTCPeerConnectionFactory?
     private var localAudioTrack: RTCAudioTrack?
     private var localVideoSource: RTCVideoSource?
@@ -59,7 +60,8 @@ final class LiveVideoManager {
         let peerID: String
         let polite: Bool
         let connection: RTCPeerConnection
-        var makingOffer: Bool = false
+        var makingOffer = false
+        var pendingCandidates: [RTCIceCandidate] = []
         var remoteVideoTrack: RTCVideoTrack?
         var remoteAudioTracks: [RTCAudioTrack] = []
         weak var owner: LiveVideoManager?
@@ -93,29 +95,23 @@ final class LiveVideoManager {
         self.inExternalCall = inExternalCall
         self.localAudioEnabled = inExternalCall ? false : audioEnabled
         self.localVideoEnabled = inExternalCall ? false : videoEnabled
-        self.isJoined = true
-
         #if canImport(WebRTC) && canImport(UIKit)
         guard let factory else { return }
+        joinGeneration &+= 1
+        let generation = joinGeneration
 
-        if !inExternalCall {
-            configureAudioSession()
-        }
-
-        // Request microphone permission gracefully
+        // Presence can arrive during either permission sheet. A connection created
+        // here would negotiate without our senders for the entire call.
+        if !inExternalCall { configureAudioSession() }
         if localAudioEnabled {
-            let micGranted = await requestMicPermission()
-            if !micGranted {
-                localAudioEnabled = false
-            }
+            let granted = await requestMicPermission()
+            guard generation == joinGeneration else { return }
+            if !granted { localAudioEnabled = false }
         }
-
-        // Request camera permission gracefully
         if localVideoEnabled {
-            let camGranted = await requestCameraPermission()
-            if !camGranted {
-                localVideoEnabled = false
-            }
+            let granted = await requestCameraPermission()
+            guard generation == joinGeneration else { return }
+            if !granted { localVideoEnabled = false }
         }
 
         if localAudioTrack == nil {
@@ -155,6 +151,7 @@ final class LiveVideoManager {
         hasLocalVideoTrack = localVideoTrack != nil && localVideoEnabled && !inExternalCall
         trackRevision &+= 1
         #endif
+        isJoined = true
     }
 
     func updateMediaState(audioEnabled: Bool, videoEnabled: Bool, inExternalCall: Bool) async {
@@ -163,12 +160,15 @@ final class LiveVideoManager {
         self.localVideoEnabled = inExternalCall ? false : videoEnabled
 
         #if canImport(WebRTC) && canImport(UIKit)
+        let generation = joinGeneration
         if !inExternalCall && localAudioEnabled {
             let ok = await requestMicPermission()
+            guard generation == joinGeneration else { return }
             if !ok { self.localAudioEnabled = false }
         }
         if !inExternalCall && localVideoEnabled {
             let ok = await requestCameraPermission()
+            guard generation == joinGeneration else { return }
             if !ok { self.localVideoEnabled = false }
         }
 
@@ -209,10 +209,7 @@ final class LiveVideoManager {
             if peers[peerID] == nil {
                 let polite = mySeatID < peerID
                 let entry = ensurePeer(peerID: peerID, polite: polite)
-                // Impolite peer initiates the offer cleanly to avoid initial deadlock
-                if !polite {
-                    initiateOffer(for: entry)
-                }
+                if peerMediaStates[peerID] != nil { offerIfReady(entry) }
             }
         }
         #endif
@@ -226,6 +223,9 @@ final class LiveVideoManager {
                 videoEnabled: video,
                 inExternalCall: external
             )
+            #if canImport(WebRTC) && canImport(UIKit)
+            if let entry = peers[fromSeat] { offerIfReady(entry) }
+            #endif
             return
 
         case .offer, .answer, .iceCandidate:
@@ -244,35 +244,16 @@ final class LiveVideoManager {
             if !entry.polite && offerCollision {
                 return
             }
-            let remoteDesc = RTCSessionDescription(type: .offer, sdp: sdp)
-            pc.setRemoteDescription(remoteDesc) { [weak self, weak entry] err in
-                guard err == nil, let self, let entry else { return }
-                let constraints = RTCMediaConstraints(
-                    mandatoryConstraints: [
-                        "OfferToReceiveAudio": "true",
-                        "OfferToReceiveVideo": "true",
-                    ],
-                    optionalConstraints: nil
-                )
-                entry.connection.answer(for: constraints) { [weak self, weak entry] answerSdp, ansErr in
-                    guard ansErr == nil, let answerSdp, let self, let entry else { return }
-                    entry.connection.setLocalDescription(answerSdp) { [weak self] localErr in
-                        guard localErr == nil, let self else { return }
-                        let sdpString = answerSdp.sdp
-                        let target = entry.peerID
-                        Task { @MainActor in
-                            self.onSendSignal?(target, .answer(sdp: sdpString))
-                        }
-                    }
-                }
-            }
+            accept(.offer, sdp: sdp, from: entry)
 
         case .answer(let sdp):
-            let remoteDesc = RTCSessionDescription(type: .answer, sdp: sdp)
-            pc.setRemoteDescription(remoteDesc) { _ in }
+            accept(.answer, sdp: sdp, from: entry)
 
         case .iceCandidate(let raw):
-            if let candidate = Self.parseICECandidate(raw) {
+            guard let candidate = Self.parseICECandidate(raw) else { return }
+            if pc.remoteDescription == nil {
+                entry.pendingCandidates.append(candidate)
+            } else {
                 pc.add(candidate) { _ in }
             }
 
@@ -289,6 +270,7 @@ final class LiveVideoManager {
         peerMediaStates.removeAll()
 
         #if canImport(WebRTC) && canImport(UIKit)
+        joinGeneration &+= 1
         stopCameraCapture()
         for entry in peers.values {
             entry.connection.close()
@@ -317,6 +299,7 @@ final class LiveVideoManager {
         let config = RTCConfiguration()
         config.iceServers = iceServers
         config.sdpSemantics = .unifiedPlan
+        config.enableImplicitRollback = polite
         config.continualGatheringPolicy = .gatherContinually
 
         let constraints = RTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil)
@@ -334,34 +317,46 @@ final class LiveVideoManager {
 
         let entry = PeerEntry(peerID: peerID, polite: polite, connection: pc, owner: self)
         peers[peerID] = entry
+        // Late arrivals missed the broadcast sent when we sat down.
+        onSendSignal?(peerID, .mediaState(audioEnabled: localAudioEnabled,
+            videoEnabled: localVideoEnabled, inExternalCall: inExternalCall, sharingMoment: false))
         return entry
     }
 
-    private func initiateOffer(for entry: PeerEntry) {
-        guard !entry.makingOffer else { return }
+    private func offerIfReady(_ entry: PeerEntry) {
+        let pc = entry.connection
+        guard isJoined, !entry.polite, !entry.makingOffer,
+              pc.signalingState == .stable, pc.remoteDescription == nil else { return }
         entry.makingOffer = true
-        let constraints = RTCMediaConstraints(
-            mandatoryConstraints: [
-                "OfferToReceiveAudio": "true",
-                "OfferToReceiveVideo": "true",
-            ],
-            optionalConstraints: nil
-        )
-        entry.connection.offer(for: constraints) { [weak self, weak entry] sdp, err in
-            guard let entry else { return }
-            guard err == nil, let sdp, let self else {
-                entry.makingOffer = false
-                return
+        Task { @MainActor in
+            defer { entry.makingOffer = false }
+            do {
+                let offer = try await pc.offer(for: RTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil))
+                guard peers[entry.peerID] === entry, pc.signalingState == .stable else { return }
+                try await pc.setLocalDescription(offer)
+                guard peers[entry.peerID] === entry else { return }
+                onSendSignal?(entry.peerID, .offer(sdp: offer.sdp))
+            } catch {
+                // A simultaneous remote offer or the seat leaving can cancel negotiation.
             }
-            entry.connection.setLocalDescription(sdp) { [weak self, weak entry] localErr in
-                guard let entry else { return }
-                entry.makingOffer = false
-                guard localErr == nil, let self else { return }
-                let sdpText = sdp.sdp
-                let target = entry.peerID
-                Task { @MainActor in
-                    self.onSendSignal?(target, .offer(sdp: sdpText))
-                }
+        }
+    }
+
+    private func accept(_ type: RTCSdpType, sdp: String, from entry: PeerEntry) {
+        let pc = entry.connection
+        Task { @MainActor in
+            do {
+                try await pc.setRemoteDescription(RTCSessionDescription(type: type, sdp: sdp))
+                guard peers[entry.peerID] === entry else { return }
+                for candidate in entry.pendingCandidates { try? await pc.add(candidate) }
+                entry.pendingCandidates.removeAll()
+                guard type == .offer else { return }
+                let answer = try await pc.answer(for: RTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil))
+                try await pc.setLocalDescription(answer)
+                guard peers[entry.peerID] === entry else { return }
+                onSendSignal?(entry.peerID, .answer(sdp: answer.sdp))
+            } catch {
+                // A closed or superseded connection cannot accept a late description.
             }
         }
     }
@@ -458,12 +453,6 @@ final class LiveVideoManager {
             }()
             parsed.append(RTCIceServer(urlStrings: urls, username: username, credential: credential))
         }
-        if parsed.isEmpty {
-            parsed.append(RTCIceServer(urlStrings: [
-                "stun:stun.cloudflare.com:3478",
-                "stun:stun.l.google.com:19302",
-            ]))
-        }
         return parsed
     }
 
@@ -518,12 +507,9 @@ extension LiveVideoManager.PeerEntry: RTCPeerConnectionDelegate {
 
     nonisolated func peerConnection(_ peerConnection: RTCPeerConnection, didRemove stream: RTCMediaStream) {}
 
-    nonisolated func peerConnectionShouldNegotiate(_ peerConnection: RTCPeerConnection) {
-        Task { @MainActor [weak owner, weak self] in
-            guard let owner, let self else { return }
-            owner.initiateOffer(for: self)
-        }
-    }
+    // Both transceivers are installed up front. The two seats negotiate once
+    // after exchanging media states, including for a listener with no camera.
+    nonisolated func peerConnectionShouldNegotiate(_ peerConnection: RTCPeerConnection) {}
 
     nonisolated func peerConnection(_ peerConnection: RTCPeerConnection, didChange newState: RTCIceConnectionState) {
         if newState == .disconnected || newState == .failed || newState == .closed {

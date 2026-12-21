@@ -35,7 +35,8 @@ export class VideoHangout {
     this.iceServers = [{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }];
 
     this.localStream = null;
-    this.peers = new Map(); // seatId -> { pc, stream, polite, makingOffer }
+    this.peers = new Map();
+    this.rejoining = new Set();
     this.tiles = new Map(); // seatId -> HTMLElement (.video-tile)
     this.lastMountRoot = null;
     window.addEventListener('resize', () => this.placeFloatingTiles());
@@ -60,7 +61,7 @@ export class VideoHangout {
         if (label) label.textContent = s.id === this.mySeatId ? s.name + ' (You)' : s.name;
       }
     }
-    if (Array.isArray(iceServers) && iceServers.length > 0) {
+    if (Array.isArray(iceServers)) {
       this.iceServers = iceServers;
     }
     if (prefs) {
@@ -210,6 +211,7 @@ export class VideoHangout {
 
   leave() {
     this.joined = false;
+    this.rejoining = new Set(this.peers.keys());
     for (const [, entry] of this.peers) {
       try { entry.pc.close(); } catch {}
     }
@@ -227,11 +229,15 @@ export class VideoHangout {
   }
 
   broadcastMedia() {
-    this.sendMediaState({
+    this.sendMediaState(this.mediaState());
+  }
+
+  mediaState() {
+    return {
       audio_enabled: this.joined && this.audioEnabled && !this.inExternalCall,
       video_enabled: this.joined && this.videoEnabled && !this.inExternalCall,
       in_external_call: this.inExternalCall,
-    });
+    };
   }
 
   async setTrackEnabled(kind, enabled) {
@@ -310,8 +316,14 @@ export class VideoHangout {
   }
 
   syncOnlinePeers(onlineSeatIds) {
-    if (!this.joined || !this.mySeatId) return;
     const onlineSet = new Set(onlineSeatIds || []);
+    for (const id of this.peerMediaStates.keys()) {
+      if (!onlineSet.has(id)) {
+        this.peerMediaStates.delete(id);
+        this.rejoining.delete(id);
+      }
+    }
+    if (!this.joined || !this.mySeatId) return;
     for (const [peerId, entry] of this.peers) {
       if (!onlineSet.has(peerId)) {
         try { entry.pc.close(); } catch {}
@@ -333,7 +345,7 @@ export class VideoHangout {
     if (this.peers.has(peerId)) return this.peers.get(peerId);
     const pc = new RTCPeerConnection({ iceServers: this.iceServers });
     const remoteStream = new MediaStream();
-    const entry = { pc, stream: remoteStream, polite, makingOffer: false };
+    const entry = { pc, stream: remoteStream, polite, makingOffer: false, candidates: [] };
     this.peers.set(peerId, entry);
 
     if (this.localStream) {
@@ -343,12 +355,13 @@ export class VideoHangout {
     }
 
     pc.onicecandidate = (ev) => {
-      if (ev.candidate) {
+      if (ev.candidate && this.peers.get(peerId) === entry) {
         this.sendSignal(peerId, { signal: 'ice_candidate', candidate: ev.candidate.toJSON() });
       }
     };
 
     pc.ontrack = (ev) => {
+      if (this.peers.get(peerId) !== entry) return;
       for (const track of ev.streams[0]?.getTracks() || [ev.track]) {
         remoteStream.addTrack(track);
       }
@@ -358,19 +371,41 @@ export class VideoHangout {
       this.onStateChange();
     };
 
-    pc.onnegotiationneeded = async () => {
-      try {
-        entry.makingOffer = true;
-        await pc.setLocalDescription();
-        this.sendSignal(peerId, { signal: 'offer', sdp: pc.localDescription.sdp });
-      } catch {
-        // Polite peer reconciles negotiation races automatically.
-      } finally {
-        entry.makingOffer = false;
-      }
+    // One initial offer per pair, after both sides have finished their permission
+    // prompts. Subsequent changes (e.g. turning a camera on) can come from either.
+    pc.onnegotiationneeded = () => {
+      if (pc.remoteDescription) this.offer(peerId);
     };
-
+    this.sendSignal(peerId, { signal: 'media_state', ...this.mediaState(), sharing_moment: false });
+    if (this.peerMediaStates.has(peerId)) this.offer(peerId);
     return entry;
+  }
+
+  async offer(peerId) {
+    const entry = this.peers.get(peerId);
+    if (!entry || entry.makingOffer || entry.pc.signalingState !== 'stable') return;
+    const { pc } = entry;
+    if (!pc.remoteDescription && entry.polite && !this.rejoining.has(peerId)) return;
+    this.rejoining.delete(peerId);
+    entry.makingOffer = true;
+    try {
+      if (!pc.remoteDescription) {
+        // A listener still needs both media sections in the first offer.
+        for (const kind of ['audio', 'video']) {
+          if (!pc.getTransceivers().some(t => t.receiver.track.kind === kind)) {
+            pc.addTransceiver(kind, { direction: 'recvonly' });
+          }
+        }
+      }
+      await pc.setLocalDescription();
+      if (this.peers.get(peerId) === entry && pc.localDescription?.type === 'offer') {
+        this.sendSignal(peerId, { signal: 'offer', sdp: pc.localDescription.sdp });
+      }
+    } catch {
+      // Closing this seat or accepting a simultaneous offer cancels our offer.
+    } finally {
+      entry.makingOffer = false;
+    }
   }
 
   async handleSignal(fromSeat, payload) {
@@ -381,6 +416,7 @@ export class VideoHangout {
         video_enabled: Boolean(payload.video_enabled),
         in_external_call: Boolean(payload.in_external_call),
       });
+      if (!this.peers.get(fromSeat)?.pc.remoteDescription) this.offer(fromSeat);
       this.remountTiles();
       this.onStateChange();
       return;
@@ -395,11 +431,16 @@ export class VideoHangout {
       if (!entry.polite && offerCollision) return;
       await pc.setRemoteDescription({ type: 'offer', sdp: payload.sdp });
       await pc.setLocalDescription();
+      if (this.peers.get(fromSeat) !== entry) return;
       this.sendSignal(fromSeat, { signal: 'answer', sdp: pc.localDescription.sdp });
     } else if (payload.signal === 'answer') {
       await pc.setRemoteDescription({ type: 'answer', sdp: payload.sdp }).catch(() => {});
     } else if (payload.signal === 'ice_candidate' && payload.candidate) {
-      await pc.addIceCandidate(payload.candidate).catch(() => {});
+      if (!pc.remoteDescription) entry.candidates.push(payload.candidate);
+      else await pc.addIceCandidate(payload.candidate).catch(() => {});
+    }
+    if (pc.remoteDescription) {
+      for (const c of entry.candidates.splice(0)) await pc.addIceCandidate(c).catch(() => {});
     }
   }
 

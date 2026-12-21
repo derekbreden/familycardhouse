@@ -907,10 +907,16 @@ public actor LiveHouseConnection {
                 await self?.runPingLoop(task: task, intervalNanoseconds: intervalNs)
             }
 
-            continuation.onTermination = { [weak self] _ in
-                Task { await self?.disconnect() }
+            continuation.onTermination = { [weak self, weak task] _ in
+                guard let task else { return }
+                Task { await self?.disconnectIfCurrent(task) }
             }
         }
+    }
+
+    private func disconnectIfCurrent(_ task: URLSessionWebSocketTask) {
+        guard socketTask === task else { return }
+        disconnect()
     }
 
     /// Gracefully closes the active WebSocket connection and stops ping/receive loops.
@@ -1010,6 +1016,7 @@ public actor LiveHouseConnection {
                 @unknown default:
                     continue
                 }
+                guard socketTask === task else { return }
                 if let decoded = try? decoder.decode(LiveServerMessage.self, from: data) {
                     continuation?.yield(.message(decoded))
                 }

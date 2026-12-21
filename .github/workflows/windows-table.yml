@@ -1,5 +1,11 @@
 name: Windows release table in Edge
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      video:
+        description: Exercise delayed permissions, camera controls and returning on video
+        type: boolean
+        default: false
 permissions:
   contents: read
 
@@ -16,6 +22,9 @@ jobs:
       - run: cargo +stable test --workspace --release --locked
       - name: Install the isolated test driver
         run: npm ci --prefix tests/windows --ignore-scripts --no-audit --no-fund
+      - name: Exercise three seats on video with synthetic cameras and microphones
+        if: inputs.video
+        run: node tests/windows/video.mjs target/release/family-card-house.exe
       - name: Play five seats from a standalone copy of the executable
         run: node tests/windows/table.mjs target/release/family-card-house.exe
       - name: Exercise all six games and doorway invites in five Edge sessions
