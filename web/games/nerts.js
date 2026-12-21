@@ -394,7 +394,8 @@ export function renderNerts(root, view, ctx) {
     const ace = foundationMove(null);
     newAce.className = ace ? 'btn primary' : 'btn subtle';
     newAce.disabled = !ace;
-    newAce.textContent = '+ Start Ace';
+    newAce.setAttribute('aria-label', 'Start an ace');
+    newAce.innerHTML = '+ A<span>ce</span>';
     newAce.onclick = () => nState.latest.move(ace);
     sc.riverRow.append(newAce);
 
@@ -440,6 +441,18 @@ export function renderNerts(root, view, ctx) {
     }
 
     sc.riverRow.scrollLeft = prevScroll;
+    // Peers can play at speed without moving a target under the local pointer.
+    // Bring a distant destination into reach only when this player selects a card.
+    if (selectedSource && sc.focusSource !== selectedSource) {
+      const target = ace ? newAce : sc.riverRow.querySelector('.accepts-card');
+      if (target) {
+        const row = sc.riverRow.getBoundingClientRect();
+        const box = target.getBoundingClientRect();
+        if (box.left < row.left) sc.riverRow.scrollLeft += box.left - row.left - 4;
+        else if (box.right > row.right) sc.riverRow.scrollLeft += box.right - row.right + 4;
+      }
+    }
+    sc.focusSource = selectedSource;
   }
 
   if (!myBoard) return;

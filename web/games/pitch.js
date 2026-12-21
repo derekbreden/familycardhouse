@@ -1095,15 +1095,35 @@ function pitchTricks(root, view, ctx, pState) {
   }
   function lowerHands(table) {
     if (!exposed.size) return;
+    // A paper moving inside the scrolling score sheet would resize and clip it.
+    const frame = table.getBoundingClientRect();
     for (const paper of table.querySelectorAll('[data-exposed]')) {
       const flight = exposed.get(Number(paper.dataset.exposed));
       const target = position(paper);
       if (!flight || !target) continue;
-      const {origin,delay} = flight;
-      const angle = parseFloat(getComputedStyle(paper).rotate) || 0;
-      const parent = parseFloat(getComputedStyle(paper.parentElement).rotate) || 0;
-      const transform = `rotate(${-angle-parent}deg) translate(${origin.x-target.x}px,${origin.y-target.y}px) scale(${origin.width/target.width})`;
-      paper.animate([{transform},{transform:'none'}],{delay, duration:520, fill:'backwards', easing:'cubic-bezier(.32,.1,.22,1)'});
+      const {origin, delay} = flight;
+      const style = getComputedStyle(paper);
+      const width = parseFloat(style.width), height = parseFloat(style.height);
+      const angle = (parseFloat(style.rotate) || 0) + (parseFloat(getComputedStyle(paper.parentElement).rotate) || 0);
+      const moving = paper.cloneNode(true);
+      moving.removeAttribute('data-exposed');
+      moving.setAttribute('aria-hidden','true');
+      moving.dataset.lowering = paper.dataset.exposed;
+      Object.assign(moving.style, {
+        position: 'absolute', pointerEvents: 'none', zIndex: '3', width: style.width, height: style.height,
+        left: (target.x - width/2 - frame.left) + 'px', top: (target.y - height/2 - frame.top) + 'px',
+        boxShadow: style.boxShadow,
+      });
+      table.append(moving);
+      paper.style.opacity = '0';
+      const transform = `translate(${origin.x-target.x}px,${origin.y-target.y}px) scale(${origin.width/width})`;
+      const animation = moving.animate([{transform}, {transform:`rotate(${angle}deg)`}],
+        {delay, duration:520, fill:'both', easing:'cubic-bezier(.32,.1,.22,1)'});
+      const settle = () => {
+        paper.style.opacity = '';
+        moving.remove();
+      };
+      animation.finished.then(settle, settle);
     }
   }
   const ledger = scoring ? s.last_ledger : null;
@@ -1330,7 +1350,6 @@ function pitchTricks(root, view, ctx, pState) {
     stage.setAttribute('aria-live', 'polite');
     const table = center.closest('.pitch-surface');
     const hand = table.querySelector('.pc-hand');
-    lowerHands(table);
     function show(plays, won) {
       if (won && hand) hand.inert = true;
       const field = trickNode('div', 'pc-trick');
@@ -1474,6 +1493,7 @@ function pitchTricks(root, view, ctx, pState) {
     } else if (inPlay) {
       show(current, false);
     } else countAlong(center);
+    lowerHands(table);
   }
   function linkAwards(slip) {
     for (const chip of slip.querySelectorAll('.pitch-point-chip[data-card]')) {

@@ -2,7 +2,7 @@
 import { chromium } from 'playwright-core';
 import { fileURLToPath } from 'node:url';
 
-async function exercise({ seed = 28, viewer = 'You', skip = 0, plays = 5, live, refresh, reduced, sweep, opening }) {
+async function exercise({ seed = 28, viewer = 'You', skip = 0, plays = 5, declare, live, refresh, reduced, sweep, opening }) {
   const asset = path => new URL('../../../../' + path, location.href);
   const { engine, games } = await import(asset('web/solo/engine.mjs'));
   const { tableSetup } = await import(asset('web/solo/setup.mjs'));
@@ -79,9 +79,42 @@ async function exercise({ seed = 28, viewer = 'You', skip = 0, plays = 5, live, 
   draw(true);
   await painted();
   check(!root.querySelector('.pc-landing'), 'rejoining replayed a move');
+  if (declare) {
+    const before = cards();
+    const prior = ask({viewer});
+    const out = root.querySelector('.pc-declare');
+    check(view.active_seats[0] === viewer && out && !out.disabled, 'missing turn to go out');
+    check(!root.querySelector('.pc-held:enabled'), 'off-suit entered the trick');
+    const held = prior.state.your_hand;
+    check(held.length === 3 && held.every(c => before.has(c.id)), 'lost the off-suits before going out');
+    out.click();
+    check(view.phase === 'hand_summary', 'another turn after the last opponent went out');
+    const pile = all('.pc-away [data-exposed]');
+    check(pile.length === held.length && pile.every(el => before.has(+el.dataset.exposed)), 'wrong discard pile');
+    check(all('.pc-open-fan:not(.pc-away)').length === 3, 'remaining hands did not come down');
+    const moving = root.querySelector(`[data-lowering="${pile[0].dataset.exposed}"]`);
+    check(moving, 'missing journey to the discard pile');
+    const from = center(moving);
+    const at = before.get(+pile[0].dataset.exposed);
+    check(still(at, from), 'discard jumped out of hand');
+    await Promise.all(moving.getAnimations().map(a => a.finished));
+    check(distance(at, center(pile[0])) > 24, 'discard did not leave the hand');
+    const waiting = all('.pitch-point-chip[data-running] .pitch-mark-face');
+    check(waiting.length > 0, 'missing point cards');
+    const slide = waiting[0].getAnimations().find(a => a.effect.getKeyframes()[0].translate);
+    check(slide, 'first point did not slide');
+    await slide.ready;
+    await new Promise(res => {
+      const inspect = () => slide.currentTime < slide.effect.getTiming().delay ? requestAnimationFrame(inspect) : res();
+      inspect();
+    });
+    check(getComputedStyle(waiting[0]).filter === 'none', 'moving card remained in shade');
+    return;
+  }
   for (let i = 0; i < plays; i++) {
     const actor = view.active_seats[0];
     const action = choose(ask({viewer:actor}));
+    check(action.action === 'play_card', 'expected a card, got ' + action.action);
     const id = action.card_id;
     const before = cards();
     const resting = all('.pc-trick [data-card]').map(el => Number(el.dataset.card));
@@ -169,7 +202,9 @@ try {
     [590,744, {sweep:true}],
     [320,568, {seed:19, viewer:'Grandpa', skip:1, plays:1}],
     [1280,800, {viewer:'Jo', live:true, refresh:true}],
-    [393,852, {seed:1, skip:16, plays:1}],
+    [393,852, {seed:1, skip:12, plays:1}],
+    [393,852, {seed:1, skip:16, declare:true}],
+    [393,852, {seed:652, skip:19, plays:1}],
     [844,390, {reduced:true}],
   ]) {
     await page.setViewportSize({width,height});

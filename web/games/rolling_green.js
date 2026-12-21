@@ -292,7 +292,7 @@ export function renderRollingGreen(root, view, ctx) {
     deal.type = 'button';
     deal.className = 'btn primary';
     deal.disabled = !legal.start_deal;
-    deal.textContent = 'Deal Hands';
+    deal.textContent = 'Practice deal';
     deal.onclick = () => {
       lockActionButtons(deal);
       wash.sendAction({ action: 'start_deal' });

@@ -1137,6 +1137,7 @@ body.in-game .feedback:not(:empty) {
 
 /* Nerts Layout (Bare-Baize Ace Foundations + 4 Work Columns + 3-Card Waste Fan!) */
 .nerts-ace-area {
+  container-type: inline-size;
   width: 100%;
   padding: 4px 8px;
 }
@@ -1148,6 +1149,13 @@ body.in-game .feedback:not(:empty) {
   padding-block: 4px;
 }
 .nerts-ace-row > * { flex-shrink: 0; }
+@container (width < 540px) {
+  .nerts-ace-area .nerts-ace-row { gap: 6px; padding-inline: 4px; }
+  .nerts-ace-row > .btn { min-width: 44px; padding-inline: 5px; white-space: nowrap; }
+  .nerts-ace-row > .btn span { display: none; }
+  .nerts-ace-row > .fch-card.compact { width: clamp(44px, calc((100cqw - 80px) / 4), 76px); }
+  .nerts-ace-row .nerts-owner { width: max(15px, 23%); }
+}
 .nerts-completed-group {
   display: inline-flex; align-items: center; gap: 5px;
   padding-left: 8px; border-left: 1px solid var(--hairline-strong);

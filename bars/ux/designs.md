@@ -30,6 +30,14 @@ The [two-trick opening](https://familycardhouse.com/#two-tricks) and the [six ga
 
 Use the [two practice houses](../../README.md#try-both-sides-of-an-invitation-on-one-computer) to play either side of an invitation. On a live Pitch table the camera row follows the order of play and ends with the local seat. Touch the winner’s pile for the trick. While a new game is in progress, look under Scores or in the lobby for previous results. Preserve each match’s actual winner through a later name change, a new partner and a restart.
 
+### Two identical cards in Nerts
+
+Play from two different packs to the same ace. Whichever two reaches it first should carry that player's back on its corner, even after someone else plays on another pile. The other two stays in its own column. Include a fourth open pile on a narrow phone and check again when another player acts during a selection.
+
+### The shared shuffle in Rolling Green
+
+Several people can push the same face-down cards around. The button for continuing past the shuffle says **Practice deal**. The family has described the shuffle. The melds and scoring in the exercise still need an actual game to establish them.
+
 ### A word that comes back in Tiles
 
 Keep the attempted crossing visible to both players after a rejected word, including which square held a blank. The return leaves no letters on the board and consumes no premiums. The player picking up a new tile needs a clear board. The other chair can still see the attempt until the next move. Check the same letters through two different copies of an existing letter, automatic and manual challenges, and a reconnect. The trace must never reveal a rack or pre-judge the next word.
