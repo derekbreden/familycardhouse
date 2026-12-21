@@ -13,7 +13,11 @@
     "rating_stars": 0,
     "rating_count": "",
     "icon": "assets/app-icon.png",
-    "meta_chips": ["Card", "Family", "Derek Bredensteiner"],
+    "meta_chips": [
+      "Card",
+      "Family",
+      "Derek Bredensteiner"
+    ],
     "description": "Play six classic family card and tile games together with small, comfortable live video that keeps the cards at center stage. Play all six games offline solo for free. When the family gathers, one host opens the house (on a Mac or Windows laptop, or an always-on cloud house for $20/month) and everyone invited joins free.",
     "screenshots": [
       "assets/shot-01-pitch.jpg",
@@ -42,7 +46,10 @@
       "icon_bg": "#d62828",
       "icon_fg": "#ffd60a",
       "icon_text": "UNO",
-      "meta_chips": ["#4 in Card", "Mattel163 Limited"]
+      "meta_chips": [
+        "#4 in Card",
+        "Mattel163 Limited"
+      ]
     },
     {
       "name": "Plato — Games to Play Together",
@@ -53,7 +60,10 @@
       "icon_bg": "#2563eb",
       "icon_fg": "#ffffff",
       "icon_text": "P",
-      "meta_chips": ["Board & Card", "Plato Team Inc."]
+      "meta_chips": [
+        "Board & Card",
+        "Plato Team Inc."
+      ]
     }
   ],
   "splash": {
@@ -70,17 +80,17 @@
       "hotspots": [
         {
           "label": "Play — All 6 games free offline",
-          "box": [9, 44.5, 82, 9.0],
+          "box": [5.5, 39.8, 89, 9.0],
           "to": "play-solo"
         },
         {
           "label": "Always-on house ($20 / month)",
-          "box": [50.5, 57.5, 40.5, 19.8],
+          "box": [51.4, 54.4, 43.1, 21.2],
           "to": "always-on"
         },
         {
           "label": "Join a table",
-          "box": [24, 79.2, 52, 5.2],
+          "box": [22, 78.0, 56, 5.4],
           "to": "join-table"
         }
       ]
@@ -91,30 +101,126 @@
       "has_status_bar": true,
       "hotspots": [
         {
-          "label": "Back to Home",
-          "box": [2, 5.5, 24, 5.0],
-          "to": "welcome"
+          "label": "Home",
+          "box": [2, 7.4, 21, 5.4],
+          "back": true
+        },
+        {
+          "label": "House Rules",
+          "box": [70.5, 14.6, 27, 5.6],
+          "to": "house-rules"
         },
         {
           "label": "Play Pitch (5 players · 13-point to 52)",
-          "box": [4, 21.0, 92, 9.8],
+          "box": [4.5, 23.7, 44, 20.3],
           "to": "pitch-table"
+        },
+        {
+          "label": "Host or join a table",
+          "box": [27, 88.0, 46, 5.7],
+          "to": "family"
+        }
+      ]
+    },
+    "family": {
+      "title": "Play together",
+      "image": "assets/screen-family.jpg",
+      "has_status_bar": true,
+      "hotspots": [
+        {
+          "label": "Back to Play",
+          "box": [2, 6.8, 21, 5.5],
+          "back": true
+        },
+        {
+          "label": "Always-on house ($20 / month)",
+          "box": [51.4, 45.9, 43.1, 21.2],
+          "to": "always-on"
+        },
+        {
+          "label": "Join a table",
+          "box": [22, 69.2, 56, 5.4],
+          "to": "join-table"
+        }
+      ]
+    },
+    "join-table": {
+      "title": "Join a family table",
+      "image": "assets/screen-join-table.jpg",
+      "has_status_bar": true,
+      "hotspots": [
+        {
+          "label": "Back",
+          "box": [2, 26.0, 21, 5.5],
+          "back": true
+        }
+      ]
+    },
+    "house-rules": {
+      "title": "House Rules",
+      "image": "assets/screen-house-rules.jpg",
+      "has_status_bar": true,
+      "hotspots": [
+        {
+          "label": "Done",
+          "box": [76, 8.5, 19, 5.8],
+          "back": true
+        },
+        {
+          "label": "Pitch — 13-point to 52",
+          "box": [5, 15.9, 90, 10.5],
+          "to": "pitch-rules"
+        }
+      ]
+    },
+    "pitch-rules": {
+      "title": "House Rules — 13-point Pitch",
+      "image": "assets/screen-pitch-rules.jpg",
+      "has_status_bar": true,
+      "hotspots": [
+        {
+          "label": "Done",
+          "box": [76, 9.6, 19, 5.8],
+          "back": true
         }
       ]
     },
     "pitch-table": {
-      "title": "Pitch — Live Sunday Table",
+      "title": "Pitch — Your bid",
       "image": "assets/shot-01-pitch.jpg",
       "has_status_bar": true,
       "hotspots": [
         {
-          "label": "Table menu",
-          "box": [2.5, 5.5, 14, 5.5],
+          "label": "Table Menu",
+          "box": [1, 7.3, 24, 6.0],
           "sheet": {
-            "title": "Pitch · Table menu",
-            "body": "Leave this hand and return to the game shelf?",
-            "primary": "Leave table",
-            "cancel": "Resume game",
+            "title": "End this solo game?",
+            "body": "The current score will be cleared.",
+            "primary": "End game",
+            "cancel": "Keep playing",
+            "confirm_to": "play-solo"
+          }
+        },
+        {
+          "label": "Pass",
+          "box": [9.6, 55.4, 44, 4.7],
+          "to": "pitch-play"
+        }
+      ]
+    },
+    "pitch-play": {
+      "title": "Pitch — Jo led the ace of diamonds. Your play.",
+      "image": "assets/screen-pitch-play.jpg",
+      "has_status_bar": true,
+      "hotspots": [
+        {
+          "label": "Table Menu",
+          "box": [1, 7.3, 24, 6.0],
+          "sheet": {
+            "title": "End this solo game?",
+            "body": "The current score will be cleared.",
+            "primary": "End game",
+            "cancel": "Keep playing",
             "confirm_to": "play-solo"
           }
         }
@@ -126,30 +232,8 @@
       "has_status_bar": true,
       "hotspots": [
         {
-          "label": "Back to Home",
+          "label": "Back",
           "box": [3, 5.5, 21, 5.5],
-          "back": true
-        },
-        {
-          "label": "Subscribe · $20 / month",
-          "box": [9, 66.5, 82, 7.5],
-          "sheet": {
-            "title": "App Store · Always-on house",
-            "body": "Family Card House — $20.00 / month. Renews monthly until canceled in Apple Settings. Guests always join free.",
-            "primary": "Continue in preview",
-            "cancel": "Cancel"
-          }
-        }
-      ]
-    },
-    "join-table": {
-      "title": "Join a family table",
-      "image": "assets/screen-join-table.jpg",
-      "has_status_bar": true,
-      "hotspots": [
-        {
-          "label": "Back to Home",
-          "box": [2, 5.5, 24, 5.0],
           "back": true
         }
       ]
