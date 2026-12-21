@@ -44,8 +44,6 @@ Five checks, all required. Counts are the floor; fresh readers are the bar.
 4. **The Copy Read.** Hand a reader every visible string on the site, doorway, table, score sheet, settings, and errors with no context. Quote anything that reads like a software-widget cliché, a printed requirement, an internal term, or a rebuttal to an old debate. It passes empty.
 5. **The Craft & Parity Read.** Inspect rendered Light and Dark screens across desktop, tablet, and phone (Web, Desktop, iOS, Android). Check affordances against [Design idioms](https://derekbreden.com/idioms/). Require zero instances of clipped text, horizontal overflow, raw seat IDs, console errors or dropped inputs. Every screen passes only when nothing looks stacked from a generic template and nothing needs removing.
 
-[Golden Critiques](../../.agents/skills/golden-critiques/references/index.md) is an optional reference for comparable situations. Keep collecting rendered examples with Derek’s own reactions, including what he loves and why. Keep blind readers independent. Reconsider required calibration once the examples span different contexts, reveal recurring preferences and show when opposite choices both work.
-
 ## How the work runs
 
 Keep three roles distinct — **Designer + Engineer + Insider-User** — moving past an engineer-with-toolkit *engineering draft* through independent review.
