@@ -63,16 +63,16 @@
     for (const [i,winner] of v.winners.entries()) {
       const cards = v.plays.slice(i*5,i*5+5);
       const line = element('div','summary');
-      line.append(element('span','', 'Trick ' + (i+1)),element('span','ranks',cards.map(p=>rank(p.card)).join('  ')),element('b','',name(winner)+' won'));
+      line.append(element('span','', i === 0 ? 'First of two' : 'Last trick'),element('span','ranks',cards.map(p=>rank(p.card)).join('  ')),element('b','',name(winner)+' won'));
       recap.append(line);
     }
     if (end) {
       call.textContent = 'That’s the hand.';
-      prompt.textContent = 'Grandpa called the ace. Sam had it.';
+      prompt.textContent = 'Sam played the jack Grandpa called on the first trick.';
       hint.textContent = 'Start the host again for a fresh deal.';
     } else {
       call.textContent = mine ? 'Your turn, '+players[me]+'.' : players[v.next]+' to play.';
-      prompt.textContent = (me===0 ? 'You called' : 'Grandpa called')+' the ace of hearts. High card takes the trick.';
+      prompt.textContent = (me===0 ? 'You called' : 'Grandpa called')+' the jack of hearts. Sam played it on the first trick.';
       if (played) hand.append(element('span','played','You played '+rank(played.card)+'♥'));
       for (const r of v.hand) hand.append(card(r,mine));
       hint.textContent = mine ? 'Choose a card to play.' : 'Your seat stays here if you refresh.';

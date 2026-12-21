@@ -35,18 +35,18 @@ if (section) {
     el.style.zIndex = z;
   }
   function locate(el, i, n) {
-    const tilt = n === 4 ? [-7, -1.8, 3.2, 7] : [-8, -4, 0.1, 4, 8];
-    const offset = n === 4 ? [6.6, 1, 1.5, 6.6] : [6, 1.9, 0, 1.9, 6];
+    const tilt = n === 3 ? [-6, 0, 6] : [-7, -1.8, 3.2, 7];
+    const offset = n === 3 ? [5, 1, 5] : [6.6, 1, 1.5, 6.6];
     place(
       el,
-      (n === 4 ? 15.1 : 13.3) + i * (n === 4 ? 23.3 : 18.35),
+      50 + (i - (n - 1) / 2) * 23.3,
       9 + offset[i],
-      n === 4 ? 22.3 : 20.5,
+      22.3,
       tilt[i],
       i + 1,
     );
   }
-  function card(r, seat, i, n = 5, start = false) {
+  function card(r, seat, i, n = 4, start = false) {
     let el = document.createElement('div');
     el.className = 'trick';
     el.dataset.owner = players[seat];
@@ -140,13 +140,13 @@ if (section) {
     busy = false;
     table.replaceChildren();
     hand.replaceChildren();
-    ['K', '10', '8', '6'].forEach((r, i) => card(r, i, i, 5));
+    ['K', '10', '9'].forEach((r, i) => card(r, i, i, 4));
     button('A', 34);
     button('4', 66);
     select(null);
     $('#after').hidden = reset.hidden = true;
     text.textContent =
-      'Grandpa called the ace of hearts. You hold it, so you’re partners. His king is winning.';
+      'You played the jack Grandpa called on the first trick. You’re partners. His king is winning.';
     label.innerHTML = 'Five-handed Pitch <b>' + heartPip + '</b> Two tricks left';
     hint.textContent = 'Choose a card, then tap it again to play.';
     status('Your play', true);
@@ -178,10 +178,10 @@ if (section) {
     if (one) first = r;
     const b = hand.querySelector('[data-rank="' + r + '"]');
     const lead = !one && first === 'A',
-      i = lead ? 0 : 4;
-    const c = card(r, 4, i);
+      i = lead ? 0 : one ? 3 : 2;
+    const c = card(r, 4, i, one ? 4 : 3);
     home(c, b);
-    locate(c, i, 5);
+    locate(c, i, one ? 4 : 3);
     b.remove();
     for (const btn of hand.children) {
       btn.disabled = true;
@@ -191,11 +191,11 @@ if (section) {
     status(lead ? 'You led the four' : 'You played ' + r + '♥');
     hint.textContent = '';
     if (lead) {
-      for (const [seat, other] of ['9', '5', 'Q', '7'].entries()) {
+      for (const [seat, other] of [[0, '3'], [2, 'Q']]) {
         status(players[seat] + '’s play', true);
         await wait(1150, 260);
         if (!ok()) return;
-        card(other, seat, seat + 1, 5, true);
+        card(other, seat, seat === 0 ? 1 : 2, 3, true);
       }
     }
     await wait(1150, 220);
@@ -204,7 +204,7 @@ if (section) {
       papers = Array.from(table.children);
     const won = papers.find((el) => el.dataset.owner === winner);
     const result = winner + ' won';
-    const last = lead ? 'Jo played 7♥' : 'You played ' + r + '♥';
+    const last = lead ? 'Frank played Q♥' : 'You played ' + r + '♥';
     status(last + ' · ' + result);
     won.classList.add('won');
     won.insertAdjacentHTML('beforeend', '<span class="tag">' + result + '</span>');
@@ -230,11 +230,11 @@ if (section) {
     table.replaceChildren();
     if (one) {
       if (first === '4') {
-        for (const [seat, other] of ['9', '5', 'Q', '7'].entries()) {
+        for (const [seat, other] of [[0, '3'], [2, 'Q']]) {
           status(players[seat] + '’s play', true);
           await wait(1080, 260);
           if (!ok()) return;
-          card(other, seat, seat, 5, true);
+          card(other, seat, seat === 0 ? 0 : 1, 3, true);
         }
       }
       if (first === '4') {
@@ -249,8 +249,8 @@ if (section) {
     } else {
       text.textContent =
         first === '4'
-          ? 'Grandpa’s king took the first trick. You saved the ace for Frank’s queen.'
-          : 'Your ace beat Grandpa’s king. When you led the four, Frank’s queen took the last trick.';
+          ? 'You saved the ace and caught Grandpa’s three. Together you took all 13 points.'
+          : 'Frank caught Grandpa’s three with the queen. You and Grandpa took 10 points.';
       label.innerHTML = 'Five-handed Pitch <b>' + heartPip + '</b> Both tricks played';
       status('');
       turn.className = 'end';
@@ -258,16 +258,18 @@ if (section) {
         first === '4'
           ? '<strong>You and Grandpa took both.</strong>'
           : '<strong>One trick for each side.</strong>';
-      const a = card('K', 0, 0),
-        f = card('Q', 2, 1),
-        ah = card('A', 4, 2);
-      place(a, 29, 6.8, 18, -8, 1);
-      place(f, 68, 6.8, 18, 6, 3);
-      place(ah, first === '4' ? 78 : 39, 9, 18, first === '4' ? 12 : 2, 5);
-      for (const el of [a, f, ah]) el.querySelector('label').hidden = true;
-      const four = card('4', 4, 3);
-      four.querySelector('label').hidden = true;
-      place(four, first === '4' ? 18 : 58, 9, 18, -10, 0);
+      // Keep the winner on top and every corner visible, including the ten and three.
+      const kingWins = first === '4';
+      const piles = [
+        [['10', 1], ['9', 2], ...(kingWins ? [['4', 4], ['K', 0]] : [['K', 0], ['A', 4]])],
+        kingWins ? [['3', 0], ['Q', 2], ['A', 4]] : [['4', 4], ['3', 0], ['Q', 2]],
+      ];
+      piles.forEach((pile, p) => pile.forEach(([rank, seat], index) => {
+        const paper = card(rank, seat, index);
+        paper.querySelector('label').hidden = true;
+        const x = p ? 62 + index * 10 : 12 + index * 9;
+        place(paper, x, 8 + Math.abs(index - 1.5) * 1.3, 18, index * 4 - 6, index + 1);
+      }));
       $('#after').hidden = false;
       reset.hidden = true;
       hint.textContent = 'Try the other card first.';

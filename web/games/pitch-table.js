@@ -36,6 +36,8 @@ function heldCards(root, view, ctx, ordered, legal, trump) {
   const selection = !ctx.newGame && last?.turn === turn ? last : { turn, id: null };
   selections.set(root, selection);
   const equal = s.rules?.first_joker_high ?? true;
+  const showing = view.legal_actions?.allowed?.some(a => a.action === 'show_off_card');
+  const verb = showing ? 'Show' : 'Play';
   const buttons = [];
   const live = element('span', 'pc-announce');
   live.setAttribute('role', 'status');
@@ -48,9 +50,9 @@ function heldCards(root, view, ctx, ordered, legal, trump) {
     for (const { button, card, label } of buttons) {
       const picked = card.id === id;
       button.classList.toggle('chosen', picked);
-      button.setAttribute('aria-label', (button.disabled ? '' : picked ? 'Play ' : 'Select ') + label);
+      button.setAttribute('aria-label', (button.disabled ? '' : picked ? verb + ' ' : 'Select ') + label);
       if (picked) live.textContent = label + ' selected. ' +
-        (leaving.length ? 'Burns ' + leaving.join(', ') + '. ' : '') + 'Activate again to play.';
+        (leaving.length ? 'Burns ' + leaving.join(', ') + '. ' : '') + 'Activate again to ' + verb.toLowerCase() + '.';
     }
     if (id == null) live.textContent = '';
   }
@@ -74,7 +76,7 @@ function heldCards(root, view, ctx, ordered, legal, trump) {
         hand.inert = false;
       },
     });
-    ctx.sendAction({action:'play_card', card_id:id});
+    ctx.sendAction({action:showing ? 'show_off_card' : 'play_card', card_id:id});
   }
   hand.onkeydown = e => {
     if (e.key === 'Escape' && selection.id != null) {
@@ -102,6 +104,8 @@ function heldCards(root, view, ctx, ordered, legal, trump) {
     } else {
       tab.innerHTML = `<span class="pc-play-verb">Play </span><span class="pc-play-rank">${p.label}</span>${pip(p.suitKey)}`;
     }
+    if (showing && legal.has(card.id)) tab.querySelector('.pc-play-verb').textContent = 'Show ';
+    if (s.showing_off?.card.id === card.id) button.classList.add('pc-showing');
     button.append(tab, pitchFace(card, equal));
     buttons.push({button, card, label});
     hand.append(button);
@@ -804,7 +808,7 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
   score.type = 'button';
   score.onclick = openScore;
   score.setAttribute('aria-haspopup', 'dialog');
-  const turn = { auction:'bid', cut:'cut', play:s.current_trick?.length ? 'play' : 'lead', exchange:'discard', kitty:'kitty',
+  const turn = { auction:'bid', cut:'cut', play:s.showing_off ? 'turn' : s.current_trick?.length ? 'play' : 'lead', exchange:'discard', kitty:'kitty',
     choose_trump:'trump', choose_trump_and_partner:partnerStep ? 'call' : 'trump' }[phase] || 'turn';
   const acting = active.includes(me) ? me : active[0];
   function details(id, chair, camera, name) {
@@ -837,6 +841,11 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     chair.append(pod,caption);
     const n = phase === 'cut' ? 0 : s.hand_counts?.[seat.id] ?? 0;
     chair.append(backsFor(name, n));
+    if (!scoring && s.out_hands?.some(p => p.seat === seat.id)) {
+      const fan = chair.querySelector('.pc-backs');
+      fan.append(element('span','pc-out','Out'));
+      fan.setAttribute('aria-label', name + ' is out, 0 cards left');
+    }
     details(seat.id, chair, caption, name);
     if (chair.querySelector('.pc-slip')) chair.classList.add('pc-bidder');
     seats.append(chair);
@@ -857,6 +866,42 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     fan.setAttribute('aria-hidden', 'true');
     ownSeat.append(element('b','pc-name','You'), fan);
     field.append(ownSeat);
+  }
+  const canDeclare = phase === 'play' && view.legal_actions?.allowed?.some(a => a.action === 'announce_out');
+  if (canDeclare) {
+    const declare = element('button','pc-declare', 'I’m out');
+    declare.type = 'button';
+    declare.onclick = () => {
+      if (declare.disabled || !declare.isConnected || hand?.inert) return;
+      lockActionButtons(declare);
+      ctx.sendAction({action: 'announce_out'});
+    };
+    myself.replaceChildren(declare);
+  }
+  const latestOut = s.out_hands?.at(-1);
+  const dealer = s.seats[(s.seats.indexOf(s.dealer) + 1) % s.seats.length];
+  const resting = latestOut?.cards?.length && playing ? element('div','pc-resting') : null;
+  if (resting) {
+    const outName = cleanSeatLabel(ctx.seats,latestOut.seat,me);
+    resting.setAttribute('role','img');
+    resting.setAttribute('aria-label', outName + (latestOut.seat === me ? ' are' : ' is') +
+      ' out. Discarded ' + latestOut.cards.map(c => cardName(c, true)).join(', '));
+    for (const card of latestOut.cards) {
+      const paper = pitchFace(card,true);
+      paper.dataset.exposed = card.id;
+      resting.append(paper);
+    }
+    field.append(resting);
+  }
+  if (playing && s.showing_off) {
+    const { seat, card } = s.showing_off;
+    const tease = element('div','pc-off-ace');
+    tease.setAttribute('role','img');
+    tease.setAttribute('aria-label', cleanSeatLabel(ctx.seats,seat,me) + ' showing ' + cardName(card,true));
+    const paper = pitchFace(card,true);
+    paper.dataset.exposed = card.id;
+    tease.append(paper,element('strong','pc-shown-by',cleanSeatLabel(ctx.seats,seat,me)));
+    field.append(tease);
   }
   const live = Boolean(ctx.video);
   if (live && isSeated) {
@@ -1076,6 +1121,21 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     // a resized table gets to change the footprint of a trick in progress.
     history.trick = fixed || {key:layoutKey, geometry, tight};
     for (const [key,value] of Object.entries(history.trick.geometry)) table.style.setProperty('--'+key,value+'px');
+    if (resting) {
+      // Leave the won trick and its caption clear, even if its winner deals next.
+      const other = opponents.findIndex(o => o.id === dealer) + 1;
+      const chair = seats.querySelector('[data-place="' + other + '"]');
+      const leftSide = chair && parseFloat(chair.style.left) <= w/2;
+      const edge = row || short ? rail + 5 : 15;
+      const x = leftSide ? edge : w - edge - resting.offsetWidth;
+      const dealerHere = dealer === me;
+      const together = !s.current_trick?.length && s.last_trick && s.last_trick.winner !== me &&
+        (opponents.findIndex(o => o.id === s.last_trick.winner) < leftCount) === !!leftSide;
+      const high = row || short ? top + 4 : Math.max(top, Math.max(118,h*.19) + cameraH + cap + backW*1.55) + 8;
+      const low = area - base - resting.offsetHeight - 8;
+      resting.style.left = x + 'px';
+      resting.style.top = (dealerHere || together ? Math.max(high, low) : high) + 'px';
+    }
     if (hand) {
       hand.style.height = height+'px';
       const handWidth = short ? w - 2*cameraW - 16 : w;

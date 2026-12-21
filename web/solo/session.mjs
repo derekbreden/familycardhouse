@@ -4,6 +4,10 @@ import { pitchPace, pitchActivity } from '../games/pitch-table.js';
 import { prefersReducedMotion } from '../games/common.js';
 
 export function pitchDelay(view, previous, elapsed = 0, { reduced = prefersReducedMotion() } = {}) {
+  if (view.phase === 'play' && (view.state.out_hands?.length || 0) > (previous?.out_hands?.length || 0)
+      && view.state.completed_tricks?.length === previous?.completed_tricks?.length) {
+    return Math.max(0, (reduced ? 1150 : 2350) - elapsed);
+  }
   if (reduced) {
     if (view.phase === 'auction') return 650;
     if (view.phase.startsWith('choose_trump')) return 650;

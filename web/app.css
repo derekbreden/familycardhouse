@@ -1615,6 +1615,52 @@ body.in-game .feedback:not(:empty) {
   overflow: visible;
 }
 
+/* Hands go face up only after their holders speak. */
+.pc-declare {
+  border: none; border-radius: 9px; background: #ffda86; color: #142f28;
+  min-width: 96px; min-height: 44px; padding: 7px 14px;
+  font: 700 17px/1.15 system-ui; cursor: pointer; box-shadow: 0 2px 3px #0c181c55;
+}
+.pc-declare:hover { background: #ffe6ae; }
+.pc-declare:focus-visible { outline: 3px solid white; outline-offset: 3px; }
+.pc-declare::before { content: ''; display: inline-block; border-radius: 100%; width: .55em; height: .55em; background: currentColor; margin-right: 7px; }
+.pc-landing .pc-declare, .pc-holding .pc-declare, .pc-field:has(+ .pc-hand[inert]) .pc-declare { visibility: hidden; }
+.pc-out { font: 650 clamp(12px,1.3vw,15px)/1.4 system-ui; color: #e9e1cc; }
+.pc-showing { visibility: hidden; }
+.pc-resting, .pc-off-ace { position: absolute; display: flex; pointer-events: none; }
+.pc-resting {
+  --size: clamp(18px, min(7.2cqw, var(--trick-w) * .25), 36px);
+  rotate: -5deg; z-index: 0;
+}
+.pc-resting .pc-paper, .pc-open-fan .pc-paper, .pc-off-ace .pc-paper {
+  width: var(--size); height: calc(var(--size) * 1.4);
+  box-shadow: 0 1px 2px #12281e80, 0 1.5px 5px #0719154a;
+}
+.pc-resting .pc-paper + .pc-paper, .pc-open-fan .pc-paper + .pc-paper { margin-left: calc(-.67 * var(--size)); }
+.pc-resting .pc-paper:nth-child(2n) { rotate: 6deg; }
+.pc-off-ace {
+  --size: min(var(--trick-w), 18cqw, 108px);
+  left: min(calc(50% + var(--trick-w) * .72),calc(100% - var(--size) - var(--result-left) - 6px));
+  top: var(--trick-y); translate: 0 -45%; rotate: 13deg; z-index: 1;
+}
+.pc-hands-down {
+  display: flex; align-items: flex-end; justify-content: center; gap: clamp(6px,2cqw,16px);
+  margin: 12px 0 10px; font-size: clamp(14px,3.2cqw,17px);
+}
+.pc-open-fan { text-align: center; min-width: 0; --size: clamp(22px,9cqw,50px); }
+.pc-hands-down:has(> :nth-child(4)) .pc-open-fan { --size: clamp(18px,7cqw,44px); }
+.pc-open-fan.pc-away { margin-right: auto; --size: clamp(17px,6.4cqw,33px); color: #e5d9c5; }
+.pc-spread { display: flex; justify-content: center; margin-bottom: 6px; }
+.pc-open-fan small { display: block; font-weight: 600; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.pc-open-fan .pc-paper { rotate: -2deg; }
+.pc-open-fan .pc-paper:nth-child(2n) { rotate: 2deg; }
+.pc-away .pc-spread { rotate: -7deg; }
+.pc-shown-by {
+  position: absolute; top: calc(100% + 5px); width: 132%; left: -10%;
+  text-align: center; rotate: -13deg; font: 650 14px/1.2 system-ui;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+
 /* Pitch. Count the point cards on the felt, then write each column on the pad. */
 .paper-summary-stack {
   width: min(540px, 100%);
@@ -1729,6 +1775,13 @@ button.pitch-point-chip:focus-visible { outline: 2px solid #ffdf97; outline-offs
   .pc-center .paper-summary-stack .pitch-felt-summary { grid-column: 1; grid-row: 2 / 4; }
   .pc-center .paper-summary-stack .paper-pad { grid-column: 2; grid-row: 2; align-self: end; }
   .pitch-surface .pc-center .paper-summary-stack :is(.pitch-next-hand-btn,.deal-again) { grid-column: 2; grid-row: 3; align-self: start; }
+}
+@container pitch-score (height < 325px) {
+  .pc-hands-down { margin-block: 4px; }
+  .pc-hands-down .pc-open-fan { --size: 26px; }
+  .pc-hands-down .pc-spread { margin-bottom: 3px; }
+  .pitch-felt-summary:has(.pc-hands-down) .pitch-felt-group { padding-block: 2px; }
+  .pitch-felt-summary:has(.pc-hands-down) .pitch-felt-marks { margin-top: 1px; }
 }
 @container pitch-score (height < 425px) {
   .paper-summary-stack { gap: 6px; }
@@ -3679,3 +3732,29 @@ body.in-game:has(.pc-rails) .topbar:has(#hand-controls) { left: 22%; }
 [data-handedness=left] .pc-held .pc-art { translate: -28px 0; }
 [data-handedness=left] .pc-held .paper > g:last-child > g:first-child { translate: 122px 0; }
 [data-handedness=left] .pc-held .paper > g:last-child > g:last-child { translate: -150px 0; }
+
+.tiles-cell:has(.tiles-returned) { container-type: inline-size; }
+.tiles-returned:not([hidden]) {
+  position: absolute; inset: 0; border-radius: inherit; display: grid; place-items: center;
+  background: #f3cbbb; color: #802e2a; pointer-events: none;
+  font: italic 700 56cqi/1 ui-rounded, system-ui, sans-serif;
+  outline: 1px dashed #a54c41; outline-offset: -2px;
+}
+.tiles-returned.was-blank::after {
+  content: ""; position: absolute; bottom: 12%; right: 11%; width: 15%; aspect-ratio: 1;
+  border: 1px solid; border-radius: 1px;
+}
+@media (min-width: 921px), (max-height: 470px) and (orientation: landscape) {
+  .fch-score-peek ~ .tiles-layout .tiles-chairs-grid { padding-right: 72px; }
+}
+@media (max-height: 470px) and (orientation: landscape) {
+  .game-root:has(.tiles-layout):has(.fch-score-peek) { padding-top: 0; }
+  .tiles-board-wrap > .tiles-board-head:first-child { min-height: 0; padding-right: 4px; margin-bottom: 3px; }
+  .tiles-board:not(.zoomed) {
+    width: min(100%, clamp(222px, 100dvh - 98px, 327px));
+    grid-template-columns: repeat(15, minmax(0, 1fr));
+  }
+  .tiles-sidebar, .tiles-rack-area { gap: 6px; }
+  .tiles-rack-actions { gap: 5px; }
+  .tiles-rack-actions .btn { padding-inline: 7px; font-size: 12px; min-height: 40px; }
+}

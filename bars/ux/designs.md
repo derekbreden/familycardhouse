@@ -30,19 +30,25 @@ The [two-trick opening](https://familycardhouse.com/#two-tricks) and the [six ga
 
 Use the [two practice houses](../../README.md#try-both-sides-of-an-invitation-on-one-computer) to play either side of an invitation. On a live Pitch table the camera row follows the order of play and ends with the local seat. Touch the winner’s pile for the trick. While a new game is in progress, look under Scores or in the lobby for previous results. Preserve each match’s actual winner through a later name change, a new partner and a restart.
 
+### A word that comes back in Tiles
+
+Keep the attempted crossing visible to both players after a rejected word, including which square held a blank. The return leaves no letters on the board and consumes no premiums. The player picking up a new tile needs a clear board. The other chair can still see the attempt until the next move. Check the same letters through two different copies of an existing letter, automatic and manual challenges, and a reconnect. The trace must never reveal a rack or pre-judge the next word.
+
 ### What is left in a Pitch hand
 
 **Family play.** Count every card still in a person’s hand, including off-suits. With two trumps and seven off-suits, discard three off-suits and keep six cards. After both trumps are played, four backs remain. The other chairs can remember the exchange and guess. Only the holder sees the faces of the cards still in hand. Keep surplus trumps until the holder commits their first play under the [burn rule](../../docs/games.md#settled-rules-of-13-point-pitch).
 
 A person can hold the cards up until play comes around to them. Then they say “I’m out” and lay the rest face up on the next dealer’s right. The deal moves clockwise, from the previous dealer’s left to the next dealer’s right. Even the last opponent may toss an off-suit ace as if it could take the trick, then wait for a reaction. The player owns the timing. The ace never enters the trick or the score.
 
-**Open across clients.** The engine sweeps every off-suit and skips hands without trump. Web and Swift draw and announce the resulting counts. Preserve exact physical counts everywhere, including accessible names. Check the exchange recap, turn order, trick layout, computer seats and rejoining for early disclosures of playable counts. Observe which off-suits stay when replenishing a hand from the kitty.
+**Five-handed, trump-only 13-point play.** The engine, web table and Apple table use physical counts. The called card goes on the first trick, even when the bidder drew it. Automatic discards make room for the off ace first. That preference is a design choice. Observe how the family chooses between off-suits. Check the same turn after leaving and rejoining, including an ace already on show.
 
 **When the last opponent says “I’m out.”** That is the cue to show the remaining hands. The last opponent’s cards go away to the discard pile. The partners lay their hands face up together in the middle, among the loose cards. A point still in a partner’s hand comes down with that hand. Nobody needs to play it to a partner’s lead.
 
 **Counting is a group activity.** When both sides have followed the points in the piles, the score may already be on paper and the next hand underway. Sometimes one person on each side counts aloud for the whole table. Anyone can catch up without being singled out. If a count stalls, others can look for a card, recall who played it or help establish which side took it. The same people can move between these moments in one hand.
 
 **Following a count.** Give the uncounted cards a little shade. As each point joins its side’s running count, slide the card a little and bring it into the light. Leave it where it moved so anyone looking back can pick up the count. Lift the shade when the count ends. An ace and jack sound like “1, 2”. With both threes people often start “3, 6, 7” as they find the next single point. Either order is natural. Keep the two with its player and any forced burns out of the count.
+
+The web and Apple counts start with threes. A moving card lights up at once. The running count follows the movement. The pad has the settled score and anyone can go straight to the next deal. Looking back at a trick or rejoining does not start another count.
 
 **To try across homes.** Let anyone point to a possible seventh point while the shared count stays at six. Distinguish a suggestion from a counted card. If two people find the same card, it counts once. Looking back at a trick must preserve everyone’s place. Keep counting optional and leave everyone free to help.
 

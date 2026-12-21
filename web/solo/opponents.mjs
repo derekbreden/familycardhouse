@@ -69,6 +69,7 @@ function pitch(view) {
       return { action: 'discard', card_ids: discards.map(c => c.id) };
     }
     case 'play': {
+      if (allowed(view, 'announce_out')) return { action: 'announce_out' };
       const ids = allowed(view, 'play_card').playable_card_ids;
       const led = trick[0]?.card.face.suit;
       const power = c => !classic ? strength(c) : c.face.suit === trump ? 20 + rank(c)

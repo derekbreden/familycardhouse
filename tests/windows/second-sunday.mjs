@@ -174,6 +174,7 @@ async function firstSunday() {
         action: 'discard',
         card_ids: moves.discard.discardable_card_ids.slice(0, moves.discard.min_cards),
       };
+    else if (moves.announce_out) action = { action: 'announce_out' };
     else if (moves.play_card) action = { action: 'play_card', card_id: moves.play_card.playable_card_ids[0] };
     else if (moves.next_hand) action = { action: 'next_hand' };
     else throw new Error('Cannot finish the first match in phase ' + view.phase);

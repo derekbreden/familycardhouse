@@ -882,17 +882,17 @@ export function renderLiveDemoHtml() {
         status.style.textAlign = "center";
         var h = "", p = "";
         if (pitch.phase === "trick1") {
-          h = "Grandpa called the Ace of Hearts. You’re his partner.";
+          h = "You played the jack Grandpa called on the first trick. You’re his partner.";
           p = "Can you win both tricks together? Tap a card from your hand below.";
         } else if (pitch.phase === "trick2_grandpa") {
-          h = "Grandpa took Trick 1 with the King!";
+          h = "Grandpa’s king won.";
           p = "He led the 9♥ and Frank’s Queen is high. Play your Ace to sweep both tricks.";
         } else if (pitch.phase === "trick2_you") {
-          h = "You took Trick 1 with the Ace.";
-          p = "You lead Trick 2 with your remaining 4♥.";
+          h = "Your ace took Grandpa’s king.";
+          p = "You lead the last trick with the 4♥.";
         } else if (pitch.phase === "won_both") {
           h = "You got both tricks!";
-          p = "You let Grandpa’s King stand on trick one, and your Ace took the last trick.";
+          p = "You let Grandpa’s king stand, and your Ace took the last trick.";
         } else {
           h = "One trick each.";
           p = "Your Ace beat your partner’s King, so Frank’s Queen took the final trick.";
@@ -907,7 +907,7 @@ export function renderLiveDemoHtml() {
             var line = document.createElement("div");
             line.className = "fch-between";
             line.style.fontSize = "0.86rem";
-            line.innerHTML = '<strong style="color:var(--gold)">Trick ' + r.n + '</strong><span>' + r.text + '</span><span>' + r.winner + ' won</span>';
+            line.innerHTML = '<strong style="color:var(--gold)">' + (r.n === 1 ? 'First of two' : 'Last trick') + '</strong><span>' + r.text + '</span><span>' + r.winner + ' won</span>';
             rec.appendChild(line);
           });
           root.appendChild(rec);

@@ -252,7 +252,9 @@ export function pitchScoreSides(state) {
   const defenders = pairs ? rest.slice(0, 2).map(id => [id, seats[seats.indexOf(id) + 3]]) : [rest];
   const game = ledger.awards.some(a => a.category === 'game') && tricks?.length;
   const values = {ten:10, ace:4, king:3, queen:2, jack:1};
-  const order = ['high','jack','off_jack','high_joker','low_joker','ten','three','off_three','low','game'];
+  const order = !fixed && rules.points_mode === 'thirteen'
+    ? ['three','off_three','high','jack','off_jack','high_joker','low_joker','ten','low']
+    : ['high','jack','off_jack','high_joker','low_joker','ten','three','off_three','low','game'];
   return [[bidder, ...mates], ...defenders].map(members => {
     const awards = ledger.awards.filter(a => members.includes(a.won_by))
       .sort((a,b) => order.indexOf(a.category) - order.indexOf(b.category));
@@ -457,6 +459,28 @@ export function renderPitch(root, view, ctx) {
     headline.append(bid, trickNode('strong','',(ledger.bid_made ? 'Made ' : 'Set ') + signedPoints(delta)));
     wrap.append(headline);
 
+    const family = st.seats.length === 5 && pointsMode === 'thirteen';
+    if (family && st.laid_hands?.length) {
+      const down = trickNode('div', 'pc-hands-down');
+      const out = st.out_hands?.at(-1);
+      for (const pile of [out, ...st.laid_hands]) {
+        if (!pile?.cards?.length) continue;
+        const fan = trickNode('div', 'pc-open-fan');
+        const caption = name(pile.seat) + (pile === out ? ' · Out' : '');
+        if (pile === out) fan.classList.add('pc-away');
+        const papers = trickNode('div','pc-spread');
+        for (const card of pile.cards) {
+          const paper = pitchFace(card, firstJokerHigh);
+          paper.dataset.exposed = card.id;
+          papers.append(paper);
+        }
+        papers.setAttribute('role', 'img');
+        papers.setAttribute('aria-label', pile.cards.map(c => cardParts(c).label + ' ' + (cardParts(c).suitKey || 'joker')).join(', '));
+        fan.append(papers,trickNode('small','',caption));
+        down.append(fan);
+      }
+      if (down.children.length) wrap.append(down);
+    }
     for (const side of pitchScoreSides(st)) {
       const group = trickNode('section', 'pitch-felt-group');
       const line = trickNode('div','pitch-felt-line');
@@ -464,6 +488,7 @@ export function renderPitch(root, view, ctx) {
         trickNode('b','',countPoints(side.points)));
       group.append(line);
       const marks = trickNode('div','pitch-felt-marks');
+      let total = 0;
       for (const credits of side.marks) {
         const a = credits[0];
         const card = a.card && cardParts(a.card);
@@ -490,6 +515,11 @@ export function renderPitch(root, view, ctx) {
         for (const credit of credits) {
           const value = pointsMode === 'three' && card ? credit.label + ' ' + credit.points : String(credit.points);
           values.append(trickNode('span', '', value));
+        }
+        if (family) {
+          total += credits.reduce((n, credit) => n + credit.points, 0);
+          mark.dataset.running = total;
+          mark.setAttribute('aria-label', (a.label || 'Point') + ', ' + countPoints(total) + ' so far');
         }
         mark.append(values);
         marks.append(mark);
@@ -791,7 +821,7 @@ export function renderPitch(root, view, ctx) {
   }
 
   const playableSet = new Set(view.phase === 'play' && myTurn
-    ? getAllowedAction(view, 'play_card')?.playable_card_ids : []);
+    ? getAllowedAction(view, 'play_card')?.playable_card_ids ?? getAllowedAction(view, 'show_off_card')?.card_ids : []);
 
   if (view.phase === 'auction') {
     const bar = document.createElement('div');
@@ -1004,7 +1034,8 @@ function pitchTricks(root, view, ctx, pState) {
   const now = performance.now();
   const motion = !prefersReducedMotion();
   // A card already led to the next trick always takes precedence.
-  const fresh = previous && last && last.number > previous.number && !current.length;
+  const handsDown = scoring && s.laid_hands?.length;
+  const fresh = !handsDown && previous && last && last.number > previous.number && !current.length;
   const landMs = motion ? pitchPace.land : 0;
   const readMs = motion ? pitchPace.read : 900;
   const sweepMs = motion ? pitchPace.sweep : 0;
@@ -1014,9 +1045,12 @@ function pitchTricks(root, view, ctx, pState) {
   let holdUntil = 0;
   if (fresh || (previous?.paused && !ctx.holdResult && !current.length)) holdUntil = now + duration;
   else if (last && !current.length && previous?.key === key) holdUntil = previous.holdUntil;
-  const holding = last && !current.length && (ctx.holdResult || holdUntil > now || inPlay);
+  const holding = !handsDown && last && !current.length && (ctx.holdResult || holdUntil > now || inPlay);
   const snapshot = {
     handKey, key, number: last?.number || 0, holdUntil, paused: ctx.holdResult,
+    scoring, shown: s.showing_off?.card.id, out: s.out_hands?.length || 0,
+    countAt: previous?.countAt ?? (previous && !previous.scoring && scoring && motion
+      ? now + (handsDown ? 1350 : fresh ? duration + 520 : 520) : null),
     review: previous?.review, current: current.map(playKey), flights: new Map(),
     sweep: previous?.key === key ? previous?.sweep : null,
   };
@@ -1035,6 +1069,42 @@ function pitchTricks(root, view, ctx, pState) {
   if (motion && entering) {
     const place = isSeated ? order.indexOf(arriving.seat) : order.indexOf(arriving.seat) + 1;
     snapshot.flights.set(arriving.card.id, releasePositions(root, arriving, place));
+  }
+  // Capture the visible sources before this seat view replaces the old table.
+  const exposed = new Map();
+  if (motion && previous) {
+    function reveal(seat, card, delay) {
+      const place = isSeated ? order.indexOf(seat) : order.indexOf(seat) + 1;
+      const from = previous.shown === card.id ? root.querySelector('.pc-off-ace .pc-paper')
+        : place ? root.querySelector('.pc-chair[data-place="' + place + '"] .pc-backs')
+        : root.querySelector('.pc-held[data-card="' + card.id + '"] .pc-paper');
+      const origin = position(from);
+      if (!origin) return;
+      if (from.classList.contains('pc-backs')) origin.width = from.clientHeight / 1.55;
+      exposed.set(card.id, {origin, delay});
+    }
+    if (s.showing_off && previous.shown !== snapshot.shown)
+      reveal(s.showing_off.seat, s.showing_off.card, 0);
+    if (snapshot.out > previous.out) {
+      const out = s.out_hands.at(-1);
+      for (const card of out.cards) reveal(out.seat, card, 0);
+    }
+    if (handsDown && !previous.scoring) {
+      for (const pile of s.laid_hands) for (const card of pile.cards) reveal(pile.seat, card, 540);
+    }
+  }
+  function lowerHands(table) {
+    if (!exposed.size) return;
+    for (const paper of table.querySelectorAll('[data-exposed]')) {
+      const flight = exposed.get(Number(paper.dataset.exposed));
+      const target = position(paper);
+      if (!flight || !target) continue;
+      const {origin,delay} = flight;
+      const angle = parseFloat(getComputedStyle(paper).rotate) || 0;
+      const parent = parseFloat(getComputedStyle(paper.parentElement).rotate) || 0;
+      const transform = `rotate(${-angle-parent}deg) translate(${origin.x-target.x}px,${origin.y-target.y}px) scale(${origin.width/target.width})`;
+      paper.animate([{transform},{transform:'none'}],{delay, duration:520, fill:'backwards', easing:'cubic-bezier(.32,.1,.22,1)'});
+    }
   }
   const ledger = scoring ? s.last_ledger : null;
   const awards = ledger?.awards || [];
@@ -1163,6 +1233,7 @@ function pitchTricks(root, view, ctx, pState) {
       tally.append(trickNode('b', '', tallyTitle));
       for (const a of awards) {
         const found = trickFor(a.card);
+        const down = a.card && s.laid_hands?.find(p => p.cards.some(c => c.id === a.card.id));
         const text = a.card && !cardParts(a.card).isJoker ? `${a.label} ${describe(a.card)}` : a.label;
         const item = found ? trickButton('', () => {
           read(found, a.card.id);
@@ -1175,7 +1246,7 @@ function pitchTricks(root, view, ctx, pState) {
         item.append(trickNode('span', '', text),
           trickNode('span', '', a.won_by ? name(a.won_by) : 'Unclaimed'),
           trickNode('b', '', a.won_by ? '+' + a.points : '–'),
-          trickNode('span', '', found ? `Trick ${found.number} ›` : ''));
+          trickNode('span', '', found ? `Trick ${found.number} ›` : down ? name(down.seat) + ' · Hand' : ''));
         tally.append(item);
       }
       bodyNodes.push(tally);
@@ -1208,6 +1279,38 @@ function pitchTricks(root, view, ctx, pState) {
     return plays.reduce((n, p) => n + (p.burned_cards?.length || 0), 0);
   }
 
+  function countAlong(center) {
+    if (!scoring || !motion || !snapshot.countAt) return;
+    const elapsed = performance.now() - snapshot.countAt;
+    const interval = 830;
+    for (const side of center.querySelectorAll('.pitch-felt-group')) {
+      const marks = [...side.querySelectorAll('.pitch-point-chip[data-running]')];
+      const label = side.querySelector('.pitch-felt-line b');
+      if (!marks.length || !label || elapsed >= marks.length * interval) continue;
+      const settled = label.textContent;
+      label.setAttribute('aria-label', settled);
+      const stack = side.closest('.paper-summary-stack');
+      stack.classList.remove('pitch-counting');
+      marks.forEach((mark, i) => {
+        const delay = i * interval - elapsed;
+        if (delay < -330) return;
+        // Only the waiting card stays in shade. The moving face is fully lit on its first frame.
+        const face = mark.querySelector('.pitch-mark-face');
+        if (delay > 0) face.animate([{filter:'brightness(.72)'},{filter:'brightness(.72)'}], delay);
+        face.animate([{translate:'0 6px'},{translate:'0 0'}], {
+          delay, duration:320, easing:'ease-out', fill:'backwards'
+        });
+      });
+      function tick() {
+        if (!side.isConnected || pitchTables.get(root) !== snapshot) return;
+        const ms = performance.now() - snapshot.countAt - 350;
+        const i = Math.floor(ms / interval);
+        label.textContent = i < 0 ? '…' : i >= marks.length - 1 ? settled : countPoints(+marks[i].dataset.running);
+        if (i < marks.length - 1) setTimeout(tick, Math.max(15, (Math.max(-1,i)+1)*interval-ms));
+      }
+      tick();
+    }
+  }
   function mount(center) {
     const content = Array.from(center.childNodes);
     if (last) {
@@ -1227,6 +1330,7 @@ function pitchTricks(root, view, ctx, pState) {
     stage.setAttribute('aria-live', 'polite');
     const table = center.closest('.pitch-surface');
     const hand = table.querySelector('.pc-hand');
+    lowerHands(table);
     function show(plays, won) {
       if (won && hand) hand.inert = true;
       const field = trickNode('div', 'pc-trick');
@@ -1361,6 +1465,7 @@ function pitchTricks(root, view, ctx, pState) {
         if (!inPlay) {
           if (motion) content[0]?.classList.add('pitch-counting');
           center.replaceChildren(...content);
+          countAlong(center);
         }
         table._relayout?.();
       }
@@ -1368,17 +1473,25 @@ function pitchTricks(root, view, ctx, pState) {
       else after(landMs, reveal);
     } else if (inPlay) {
       show(current, false);
-    }
+    } else countAlong(center);
   }
   function linkAwards(slip) {
     for (const chip of slip.querySelectorAll('.pitch-point-chip[data-card]')) {
       const cardId = Number(chip.dataset.card);
       const award = awards.find(a => a.card?.id === cardId);
       const t = trickFor(award?.card);
-      if (!t) continue;
+      if (!t) {
+        const held = s.laid_hands?.find(p => p.cards.some(c => c.id === cardId));
+        if (held) {
+          const label = describe(award.card) + ', ' + countPoints(award.points) + (held.seat === me ? ' in your hand' : ' in ' + name(held.seat) + '’s hand');
+          chip.setAttribute('aria-label', label);
+          chip.title = label;
+        }
+        continue;
+      }
       const button = trickButton('', () => openBook(t.number, award.card.id, button));
       button.className = chip.className;
-      button.dataset.card = chip.dataset.card;
+      Object.assign(button.dataset, chip.dataset);
       button.setAttribute('aria-haspopup', 'dialog');
       const credits = awards.filter(a => a.card?.id === award.card.id);
       const points = countPoints(credits.reduce((sum, a) => sum + a.points, 0));
