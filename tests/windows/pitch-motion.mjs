@@ -113,16 +113,27 @@ async function exercise({ seed = 28, viewer = 'You', skip = 0, plays = 5, live, 
       check(frames.every(f => still(f.get(id), end)), 'travel with reduced motion');
       continue;
     }
-    for (const [card, pos] of before)
-      check(still(frames[0].get(card), pos), `card ${card} jumped on release`);
-    check(distance(frames[0].get(id), from) < 2, `${actor} did not start at their hand`);
-    let remaining = distance(end,from);
-    for (const frame of frames) {
-      const next = distance(frame.get(id), end);
-      check(next <= remaining + 2, `card ${id} reversed or restarted`);
-      remaining = next;
+    function follow(card, origin) {
+      const target = frames.at(-1).get(card);
+      const length = distance(origin, target);
+      let remaining = length;
+      let between = false;
+      for (const frame of frames) {
+        const point = frame.get(card);
+        const next = distance(point, target);
+        check(next <= remaining + 2, `card ${card} reversed or restarted`);
+        if (next > 8 && distance(point, origin) > 8) between = true;
+        remaining = next;
+      }
+      if (length > 24) check(between, `card ${card} skipped straight to its destination`);
     }
-    check(frames.some(f => distance(f.get(id),from) > 8 && distance(f.get(id),end) > 8), `card ${id} jumped to the trick`);
+    // A delayed snap in the remaining hand would pass a release-only check.
+    for (const [card, pos] of before) {
+      check(still(frames[0].get(card), pos), `card ${card} jumped on release`);
+      if (!resting.includes(card)) follow(card, pos);
+    }
+    check(distance(frames[0].get(id), from) < 2, `${actor} did not start at their hand`);
+    if (viewer !== actor) follow(id, from);
   }
   if (!sweep) return;
   const spread = cards();
