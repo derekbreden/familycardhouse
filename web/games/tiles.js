@@ -320,6 +320,15 @@ export function renderTiles(root, view, ctx) {
 
   const boardEl = document.createElement('div');
   boardEl.className = 'tiles-board' + (tState.zoomed ? ' zoomed' : '');
+  const returned = new Map((st.returned_tiles || []).map(tile => [tile.row * 15 + tile.col, tile]));
+  const traces = [];
+  function showReturnedLetters() {
+    const placing = tState.selectedTileId != null || tState.pendingPlacements.length > 0;
+    for (const { cell, mark, label, description } of traces) {
+      mark.hidden = placing;
+      cell.setAttribute('aria-label', placing ? label : description);
+    }
+  }
   for (let r = 0; r < 15; r++) {
     for (let c = 0; c < 15; c++) {
       const cellData = board[r]?.[c];
@@ -367,7 +376,18 @@ export function renderTiles(root, view, ctx) {
       } else {
         cell.className = cls;
         cell.textContent = bonusLabel;
-        cell.setAttribute('aria-label', `Row ${r + 1}, Column ${c + 1}${bonusName ? `, ${bonusName}` : ''}`);
+        const label = `Row ${r + 1}, Column ${c + 1}${bonusName ? `, ${bonusName}` : ''}`;
+        cell.setAttribute('aria-label', label);
+        const trace = returned.get(r * 15 + c);
+        if (trace) {
+          const mark = document.createElement('span');
+          mark.className = 'tiles-returned' + (trace.is_blank ? ' was-blank' : '');
+          mark.textContent = trace.letter;
+          mark.setAttribute('aria-hidden', 'true');
+          cell.append(mark);
+          const description = `${label}, empty, returned ${trace.is_blank ? 'blank as ' : ''}${trace.letter}`;
+          traces.push({ cell, mark, label, description });
+        }
         cell.onclick = () => {
           if (!canPlayTiles || tState.swapMode || tState.selectedTileId == null) return;
           tState.confirmPass = false;
@@ -393,6 +413,7 @@ export function renderTiles(root, view, ctx) {
       boardEl.append(cell);
     }
   }
+  showReturnedLetters();
   boardWrap.append(boardEl);
   layout.append(boardWrap);
 
@@ -460,7 +481,7 @@ export function renderTiles(root, view, ctx) {
     card.className = 'tiles-lookup-residue ' + (isValidPlay ? 'is-valid' : 'is-invalid');
     const verdict = isValidPlay
       ? (counting ? '' : `+${lcl.total_points ?? 0} pts`)
-      : 'Returned to rack · turn passed';
+      : 'Tiles returned · turn passed';
     card.innerHTML = `<div class="tiles-lookup-head"><span>${escapeHtml(who)}</span><span class="muted">${escapeHtml(verdict)}</span></div><div class="tiles-lookup-chips">${items}</div>`;
     sidebar.append(card);
   }
@@ -544,6 +565,7 @@ export function renderTiles(root, view, ctx) {
   let swapConfirmBtnRef = null;
 
   const syncRackSelectionInPlace = () => {
+    showReturnedLetters();
     for (const btn of rackEl.querySelectorAll('.tile-piece[data-tile-id]')) {
       const tid = Number(btn.dataset.tileId);
       const picked = tState.swapMode ? tState.swapTileIds.has(tid) : tState.selectedTileId === tid;
