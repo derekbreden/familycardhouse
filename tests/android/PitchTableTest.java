@@ -155,10 +155,14 @@ public class PitchTableTest {
             + " && [...document.querySelectorAll('.pc-held')].every(b => {"
             + " const paper = b.querySelector('.pc-paper'), ready = !b.disabled && !b.closest('[inert]');"
             + " const edge = getComputedStyle(paper,'::before').content !== 'none';"
+            + " const burn = b.classList.contains('pc-burning');"
+            + " const dashed = getComputedStyle(paper,'::after').borderTopStyle === 'dashed';"
+            + " const brightness = burn ? 0.72 : ready ? 1.028 : 0.855;"
             + " const tab = getComputedStyle(b.querySelector('.pc-play')).display !== 'none';"
             + " const selected = b.classList.contains('chosen');"
             + " return edge === (ready && !selected) && tab === (ready && selected)"
-            + " && getComputedStyle(paper).filter.includes(ready ? 'brightness(1.028)' : 'brightness(0.855)'); })");
+            + " && dashed === burn && (!burn || (b.disabled && !selected))"
+            + " && getComputedStyle(paper).filter.includes('brightness(' + brightness + ')'); })");
     }
 
     private void playExchange() throws Exception {
@@ -185,30 +189,31 @@ public class PitchTableTest {
         waitFor("$('.pc-held:enabled') && !$('.pc-hand[inert]') && !$('.pc-flight')");
         checkHandCues(true);
         capture("06-ready");
-        int trumps = Integer.parseInt(js("count('.pc-held')"));
-        int extras = Math.max(0, trumps - 6);
-        assertEquals("The local seat mirrors the whole hand", trumps, Integer.parseInt(js("count('.pc-home .back')")));
+        int held = Integer.parseInt(js("count('.pc-held')"));
+        assertTrue("Keep off-suits to fill a short hand", held >= 6);
+        int extras = held - 6;
+        assertEquals("The local seat mirrors the whole hand", held, Integer.parseInt(js("count('.pc-home .back')")));
         assertEquals("No labels or second suits on the paper", "0", js("count('.pc-drawn,.pc-burn,.pc-off')"));
         assertEquals("Burns are disabled before selection", extras, Integer.parseInt(js("count('.pc-burning:disabled')")));
         String burns = js("[...document.querySelectorAll('.pc-burning')].map(b=>b.dataset.card)");
         tap(".pc-held:enabled");
         waitFor("$('.pc-held.chosen')");
         checkHandCues(true);
-        assertEquals("Selecting keeps the hand intact", trumps, Integer.parseInt(js("count('.pc-held')")));
-        assertEquals("Only the set-aside cards are dimmed", extras, Integer.parseInt(js("count('.pc-burning')")));
+        assertEquals("Selecting keeps the hand intact", held, Integer.parseInt(js("count('.pc-held')")));
+        assertEquals("Only the extra cards are set aside", extras, Integer.parseInt(js("count('.pc-burning')")));
         capture("07-choice");
         String chosen = js("$('.pc-held.chosen').dataset.card");
         if ("true".equals(js("!!$('.pc-held:enabled:not(.chosen)')"))) {
             tap(".pc-held:enabled:not(.chosen)");
             waitFor("$('.pc-held.chosen')?.dataset.card !== " + chosen);
             chosen = js("$('.pc-held.chosen').dataset.card");
-            assertEquals("Switching keeps the hand intact", trumps, Integer.parseInt(js("count('.pc-held')")));
+            assertEquals("Switching keeps the hand intact", held, Integer.parseInt(js("count('.pc-held')")));
             assertEquals(extras, Integer.parseInt(js("count('.pc-burning')")));
             capture("08-changed");
         }
         assertEquals("The same cards stay set aside", burns, js("[...document.querySelectorAll('.pc-burning')].map(b=>b.dataset.card)"));
         tap(".pc-held.chosen");
-        waitFor("$('.pt-spot') && count('.pc-held') === " + (trumps - extras - 1));
+        waitFor("$('.pt-spot') && count('.pc-held') === 5");
         assertEquals("The chosen card leads", chosen, js("$('.pt-spot').dataset.card"));
         assertEquals("No burn stays in hand", "true", js("[...document.querySelectorAll('.pc-held')]"
             + ".every(b=>!" + burns + ".includes(b.dataset.card))"));
