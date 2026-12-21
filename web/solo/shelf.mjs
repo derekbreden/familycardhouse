@@ -1,4 +1,6 @@
 import './illustrations.mjs';
+import './opening.mjs';
+import { pitchFan } from '../games/pitch-deck.js';
 import { parseInviteLink } from '../../mobile/android/src/invite.ts';
 import { applyPrefs, element, loadPrefs, openDeck, sheet } from '../settings.js';
 import { openRules, summarizeRules } from '../rules-ui.js';
@@ -32,7 +34,11 @@ if (join) {
 function refresh() {
   for (const link of choices) {
     const kind = new URL(link.href).searchParams.get('game');
-    const [players, variant] = gameCaption(kind, loadSetup(kind)).split(' · ');
+    const setup = loadSetup(kind);
+    const fan = link.querySelector('[data-art="pitch"]');
+    if (fan) fan.innerHTML = pitchFan(setup.rules);
+    const [players, ...details] = gameCaption(kind, setup).split(' · ');
+    const variant = details.join(' · ');
     const caption = link.querySelector('small');
     caption.textContent = players;
     if (variant) caption.append(' · ', element('span', 'variation', variant));

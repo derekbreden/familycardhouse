@@ -20,6 +20,7 @@
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="stylesheet" href="house.css">
   <link rel="stylesheet" href="home.css">
+  <link rel="stylesheet" href="two-tricks.css">
   <link rel="stylesheet" id="solo-style" href="solo/table.css" disabled>
   <script type="module" src="art.js"></script>
   <script defer src="store.js"></script>
@@ -82,6 +83,7 @@
     </section>
 
     <section id="home" class="felt" aria-labelledby="house-name" tabindex="-1">
+      <div class="landscape" aria-hidden="true"></div>
       <div class="company" aria-hidden="true">
         <img class="court king" src="illustrations/king.svg" width="360" height="504" alt="">
         <svg class="mark" viewBox="0 0 120 120"><use href="icon.svg#cards"/></svg>
@@ -105,6 +107,33 @@
         </a>
       </nav>
       <p class="joining"><b>Guests play free.</b> Open the link your host sent you, or join the <a href="ios-beta.html">iPhone &amp; iPad</a> or <a href="android-beta.html">Android</a> beta.</p>
+      <a class="play-a-trick" href="#two-tricks">Would you play the ace? <span aria-hidden="true">↓</span></a>
+    </section>
+
+    <section id="two-tricks" aria-labelledby="ace-title" hidden>
+      <div class="cover">
+        <div class="question">
+          <div class="eyeline">Five-handed Pitch <b>♥</b> Two tricks left</div>
+          <h2 id="ace-title">Would you <br>play the <em>ace?</em></h2>
+          <p>Grandpa called the ace of hearts. You hold it, so you’re partners. His king is winning.</p>
+          <span class="instruction">Choose a card, then tap it again to play.</span>
+        </div>
+        <div class="cloth">
+          <div id="stage">
+            <div id="played"></div>
+            <div id="turn" role="status" aria-live="polite"></div>
+            <div id="cards"></div>
+            <div id="after" hidden>
+              <button id="replay"><span>Deal again</span></button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="under">
+        <a href="solo/index.html?game=pitch">Play a full game of Pitch →</a>
+        <button id="reset" hidden>Start over</button>
+        <a href="#solo">All six games</a>
+      </div>
     </section>
 
     <section id="plans" aria-labelledby="hosting-title" tabindex="-1">
@@ -139,8 +168,8 @@
           </svg>
           <h3>Always-on house</h3>
           <strong>$20 a month · In development</strong>
-          <p>We keep your house open on our server. Play even when your laptop is closed.</p>
-          <button type="button" data-checkout-plan="managed_monthly">Subscribe to hosting</button>
+          <p>Store your house on our server. Play with the laptop closed and automatic backups are in development.</p>
+          <button type="button" data-checkout-plan="managed_monthly">Subscribe to hosted storage</button>
           <a href="terms.html">Ownership &amp; terms</a>
         </article>
       </div>

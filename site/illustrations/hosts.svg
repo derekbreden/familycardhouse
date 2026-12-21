@@ -42,6 +42,11 @@
       </g>
     </g>
     <g id="cloud">
+      <g transform="translate(195 147)">
+        <rect x="-78" y="-8" width="156" height="8" rx="4" fill="#82b6aa" stroke="#092f35" stroke-width="3"/>
+        <path d="M-94 0H94Q94 12 80 12H-80Q-94 12-94 0Z" fill="#82b6aa" stroke="#092f35" stroke-width="4"/>
+        <path d="M-20 3H20" stroke="#092f35" stroke-width="5" stroke-linecap="round"/>
+      </g>
       <path d="M139 77C75 76 96 126 55 126M263 77C337 76 315 125 347 125" fill="none" stroke="#cd8723" stroke-width="5" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="4 11" />
       <g transform="translate(195 155) scale(0.99)">
         <path d="M-54-21C-99-21-96-80-62-80C-59-99-44-107-30-105C-10-144 54-136 57-90C95-88 104-21 53-21Z" fill="#82b6aa" stroke="#092f35" stroke-width="4.5" stroke-linejoin="round" stroke-linecap="round" />

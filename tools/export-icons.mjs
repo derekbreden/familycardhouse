@@ -26,6 +26,11 @@ const files = new Map();
 const png = (input, width, height = width) =>
   execFileSync('rsvg-convert', ['-w', String(width), '-h', String(height)], { input });
 const catalog = 'mobile/ios/FCHMobile/Resources/Assets.xcassets';
+const valley = readFileSync('site/illustrations/valley.svg');
+files.set('mobile/ios/FCHMobile/Resources/Valley.pdf',
+  execFileSync('rsvg-convert', ['-f', 'pdf'], {
+    input: valley, env: { ...process.env, SOURCE_DATE_EPOCH: '1704067200' },
+  }));
 const icon = png(master, 1024);
 if (icon[25] !== 2) throw new Error('iOS requires an RGB app icon without an alpha channel');
 files.set(`${catalog}/AppIcon.appiconset/AppIcon-1024.png`, icon);
@@ -45,7 +50,7 @@ files.set('relay/src/icon.mjs', Buffer.from(
 // A shared link shows the same two players even in clients that skip SVG and CSS.
 function court(name, x, tilt) {
   const art = png(readFileSync(`site/illustrations/${name}.svg`), 780, 1092);
-  return `<g transform="translate(${x} 315) rotate(${tilt})">
+  return `<g transform="translate(${x} 391) rotate(${tilt})">
     <rect x="-130" y="-171" width="260" height="364" rx="15" fill="#012f32" opacity=".56"/>
     <rect x="-130" y="-178" width="260" height="364" rx="15" fill="#e0cca0"/>
     <image x="-130" y="-182" width="260" height="364" xlink:href="data:image/png;base64,${art.toString('base64')}"/>
@@ -53,12 +58,11 @@ function court(name, x, tilt) {
 }
 files.set('site/sunday.png', png(`<svg xmlns="http://www.w3.org/2000/svg"
     xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1200 630">
-  <radialGradient id="felt"><stop stop-color="#136253"/><stop offset="1" stop-color="${color}"/></radialGradient>
-  <rect width="1200" height="630" fill="url(#felt)"/>
-  ${court('king', 203, -12)}
-  ${court('queen', 997, 12)}
-  <image width="166" height="166" x="517" y="106" xlink:href="${svgUrl(mark)}"/>
-  <image width="460" height="210" x="370" y="296" xlink:href="${svgUrl(wordmark)}"/>
+  <rect width="1200" height="630" fill="${color}"/>
+  <image width="1200" height="263.333" x="0" y="-27" xlink:href="${svgUrl(valley)}"/>
+  ${court('king', 246, -12)}
+  ${court('queen', 954, 12)}
+  <image width="196" height="196" x="502" y="310" xlink:href="${svgUrl(mark)}"/>
 </svg>`, 1200, 630));
 
 const dir = mkdtempSync(join(tmpdir(), 'fch-icons-'));

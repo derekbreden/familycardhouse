@@ -1,0 +1,439 @@
+#two-tricks[hidden],
+#after[hidden],
+#reset[hidden] {
+  display: none;
+}
+#two-tricks {
+  --face: Georgia, serif;
+  background: radial-gradient(ellipse at 65% 32%, #28604e, #174c40 40%, #093b36 76%, #0b3532);
+  color: var(--cream);
+  isolation: isolate;
+  font-family: system-ui, sans-serif;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: min(100svh, 990px);
+  padding: clamp(22px, 5svh, 78px) 0 12px;
+}
+#two-tricks button {
+  background: transparent;
+  border: none;
+  margin: 0;
+  padding: 0;
+  line-height: 1.3;
+  color: inherit;
+}
+#two-tricks :is(button, a):focus-visible {
+  outline: 3px solid #ffc858;
+  outline-offset: 5px;
+}
+#two-tricks :is(button, a):hover {
+  text-decoration: underline;
+}
+.cover,
+.under {
+  width: min(89%, 1420px);
+  margin-inline: auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+#turn.end strong {
+  color: var(--cream);
+}
+.under {
+  gap: 10px 20px;
+  flex-wrap: wrap;
+}
+#two-tricks .under a {
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+}
+.cover {
+  flex: 1;
+  gap: 2%;
+}
+.cover .question {
+  width: 44%;
+  padding-bottom: 4%;
+}
+.eyeline {
+  font-weight: 620;
+  font-size: clamp(14px, 1.23vw, 19px);
+  display: flex;
+  align-items: center;
+  gap: 0.8em;
+  color: #c6e3d3;
+}
+.eyeline b {
+  font-size: 0.9em;
+  color: var(--gold);
+}
+#ace-title {
+  font: normal clamp(62px, 6.55vw, 106px) / 1.015 var(--face);
+  letter-spacing: -0.058em;
+  margin: 0.25em 0 0.38em;
+}
+#ace-title em {
+  color: var(--gold);
+  font-weight: 400;
+}
+.cover p {
+  font:
+    normal clamp(21px, 2.02vw, 31px) / 1.35 Georgia,
+    serif;
+  letter-spacing: -0.014em;
+  max-width: 16em;
+  text-wrap: pretty;
+}
+.instruction {
+  font-size: clamp(14px, 1.22vw, 19px);
+  color: #c6e3d3;
+  display: block;
+  line-height: 1.4;
+  margin-top: 1.28em;
+}
+.under {
+  color: #d8e6d9;
+  font-size: 15px;
+  padding: 8px 0 25px;
+  min-height: 60px;
+}
+.under a {
+  font-weight: 560;
+  text-decoration: none;
+}
+
+.under button {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.cloth {
+  width: min(55%, 83svh);
+  container-type: inline-size;
+  margin-inline: auto;
+  position: relative;
+  isolation: isolate;
+}
+#stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1/0.96;
+  font-weight: 600;
+  font-size: clamp(14px, 2.85cqw, 22px);
+  user-select: none;
+  -webkit-user-select: none;
+}
+.trick,
+.down {
+  position: absolute;
+  left: var(--x);
+  top: var(--y);
+  width: var(--w);
+  transform: translateX(-50%) rotate(var(--rot));
+  transition:
+    left 0.6s,
+    top 0.6s,
+    width 0.6s,
+    transform 0.6s,
+    opacity 0.45s;
+}
+.trick svg,
+.down svg,
+#replay svg {
+  display: block;
+  width: 100%;
+  border-radius: 6.7%/4.8%;
+  background: #fff9e9;
+  box-shadow:
+    0 1px 0 #cfbb99,
+    0 2px 3px #09171859,
+    0 6px 10px #051a192e,
+    0 12px 23px #03251d30;
+}
+.trick label,
+.trick .tag {
+  position: absolute;
+  bottom: calc(100% + 1.3cqw);
+  left: 50%;
+  transform: translateX(-50%) rotate(calc(-1 * var(--rot)));
+  white-space: nowrap;
+  text-shadow: 0 2px 3px #04241d55;
+  font-size: 1em;
+  transition: opacity 0.25s;
+}
+.trick .tag {
+  background: #fef2cf;
+  color: #133b35;
+  text-shadow: none;
+  font-weight: 700;
+  font-size: 0.93em;
+  padding: 0.15em 0.5em 0.17em;
+  border-radius: 4px;
+}
+.trick.won svg {
+  outline: 3px solid #bfe8c5;
+  outline-offset: 0;
+}
+.trick.won label {
+  display: none;
+}
+.trick.settled label,
+.trick.settled .tag {
+  opacity: 0;
+}
+#turn {
+  position: absolute;
+  top: 48.6%;
+  width: 100%;
+  text-align: center;
+  line-height: 1.28;
+  min-height: 1.25em;
+  font-size: clamp(16px, 3.65cqw, 27px);
+  letter-spacing: -0.015em;
+  z-index: 15;
+}
+#turn.go {
+  color: var(--gold);
+  font-weight: 700;
+}
+#turn.go:before {
+  content: '';
+  display: inline-block;
+  vertical-align: 0.095em;
+  background: currentColor;
+  width: 0.55em;
+  height: 0.55em;
+  border-radius: 50%;
+  margin-right: 0.4em;
+}
+#turn.end {
+  top: 42%;
+  font-size: clamp(16px, 3.6cqw, 28px);
+  font-family: Georgia, serif;
+  font-weight: 500;
+}
+#turn.end strong {
+  font-weight: 680;
+  display: block;
+  font-size: 1.13em;
+}
+.down {
+  --w: 24%;
+  --rot: 0deg;
+  --y: 61%;
+  border-radius: 6.7%/4.8%;
+  touch-action: none;
+  z-index: 12;
+  width: var(--w);
+  aspect-ratio: 5/7;
+}
+.down svg {
+  pointer-events: none;
+  z-index: 1;
+  position: relative;
+}
+.down span {
+  display: none;
+  position: absolute;
+  bottom: 83%;
+  left: -2.2%;
+  width: 104.4%;
+  height: 38%;
+  color: white;
+  background: #125ec5;
+  font-size: clamp(14px, 3cqw, 24px);
+  font-weight: 700;
+  border-radius: 1.9cqw 1.9cqw 0 0;
+  padding-top: 0.85cqw;
+  white-space: nowrap;
+}
+.down.picked span {
+  display: block;
+}
+.down.picked svg {
+  outline: 2.7px solid #125ec5;
+}
+@media (hover: hover) {
+  .down:enabled:hover:not(.picked) svg {
+    outline: 2px solid #fffde4;
+    filter: brightness(1.025);
+  }
+}
+#after {
+  position: absolute;
+  top: 60%;
+  width: 100%;
+  text-align: center;
+  z-index: 30;
+}
+#replay {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3.6cqw;
+  font-size: clamp(16px, 3.1cqw, 22px);
+  font-weight: 700;
+  color: #fff4d7;
+}
+#replay svg {
+  width: 16cqw;
+  rotate: -5deg;
+  box-shadow:
+    0 2px #bea780,
+    0 3px #fff8db,
+    0 5px #ada380,
+    0 7px #fff9de,
+    0 8px #d2ba87,
+    0 12px 14px #042b23;
+}
+#replay:hover svg {
+  rotate: 0deg;
+}
+@media (max-width: 940px) and (min-aspect-ratio: 1/1) {
+  #ace-title {
+    font-size: 6.8vw;
+  }
+  .cover p {
+    font-size: 2.18vw;
+  }
+  .instruction {
+    font-size: 1.68vw;
+  }
+}
+@media (max-aspect-ratio: 1/1), (max-width: 690px) {
+  .cover,
+  .under {
+    width: 90%;
+  }
+  .cover {
+    flex-direction: column;
+    justify-content: center;
+    gap: 2.6svh;
+    margin-block: 4svh 1svh;
+  }
+  .cover .question {
+    width: 100%;
+    text-align: center;
+    padding: 0;
+  }
+  .cover p {
+    margin: auto;
+    font-size: clamp(19px, 4vw, 25px);
+    max-width: 21em;
+  }
+  #ace-title {
+    font-size: clamp(36px, 8.7vw, 68px);
+    margin: 0.21em 0 0.33em;
+    line-height: 1.1;
+  }
+  #ace-title br {
+    display: none;
+  }
+  #ace-title br + em {
+    margin-left: 0;
+  }
+  .eyeline {
+    justify-content: center;
+    font-size: clamp(13px, 2.65vw, 17px);
+  }
+  .instruction {
+    font-size: clamp(14px, 2.75vw, 17px);
+    margin: 0.9em auto 0;
+  }
+  .cloth {
+    width: min(100%, 61svh, 650px);
+    margin-top: 1.1svh;
+  }
+  .under {
+    font-size: 14px;
+    min-height: 56px;
+    padding-bottom: 18px;
+  }
+}
+@media (max-width: 590px) {
+  .cover {
+    margin-block: 3svh 0;
+    gap: 3svh;
+  }
+  .cover p {
+    font-size: clamp(17px, 4.45vw, 20px);
+    max-width: 18em;
+  }
+  .down {
+    --w: 27%;
+  }
+  #turn {
+    top: 47%;
+  }
+  #stage {
+    aspect-ratio: 1/1.05;
+  }
+  .down {
+    --y: 59%;
+  }
+  .down span {
+    padding-top: 1.3cqw;
+  }
+  .trick label {
+    font-size: 12.5px;
+  }
+  .trick .tag {
+    font-size: 11px;
+  }
+  #turn.end {
+    top: 42%;
+  }
+  #after {
+    top: 59%;
+  }
+  #replay svg {
+    width: 19cqw;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #stage * {
+    transition-duration: 0.01ms !important;
+  }
+}
+
+@media (max-aspect-ratio: 1/1), (max-width: 690px) {
+  .cover .question p {
+    min-height: 4.05em;
+  }
+  .cover .instruction {
+    min-height: 1.4em;
+  }
+}
+@media (max-width: 360px) {
+  .cover #ace-title {
+    font-size: 8.9vw;
+  }
+  .cover p {
+    font-size: 16px;
+  }
+  .down span {
+    font-size: 13px;
+  }
+}
+
+#two-tricks button.down {
+  padding: 0;
+}
+#two-tricks .under button {
+  color: #fff2c2;
+}
+#stage .tag {
+  line-height: 1.3;
+}
+@media (max-width: 540px) {
+  #two-tricks {
+    padding-top: 12px;
+  }
+  #two-tricks .under {
+    justify-content: space-around;
+    gap: 6px 14px;
+  }
+}

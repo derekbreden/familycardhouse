@@ -53,7 +53,7 @@ main {
 .entry svg { width: 1.15em; }
 .entry a:first-child svg { width: 1.48em; }
 .entry svg, .back-home svg { stroke: currentColor; fill: none; stroke-width: 2.25; stroke-linecap: round; stroke-linejoin: round; }
-.entry a:hover { transform: translateY(-3px); }
+.entry a:hover { filter: brightness(1.06); }
 .entry a:active { transform: translateY(3px); box-shadow: none; }
 .joining { color: var(--mint); font-size: .97rem; font-weight: 500; line-height: 1.45; }
 .joining b { color: var(--cream); }
@@ -264,4 +264,58 @@ body:has(#solo:target) { --ink: inherit; --red: inherit; }
   .games .art { --width: 26px; }
   .games a { min-height: 108px; padding-block: 5px; }
   .games small { font-size: .79rem; }
+}
+
+/* The same hills meet the top edge of a host's invitation. */
+#home {
+  --horizon: clamp(96px, min(19vw, 29svh), 349px);
+  padding-top: calc(var(--horizon) - 3svh);
+  padding-bottom: 3svh;
+  background: linear-gradient(#0a4141 28%, #0c403b 70%, #0b3733);
+}
+#home .landscape {
+  position: absolute;
+  inset: 0 0 auto;
+  height: var(--horizon);
+  background: url('illustrations/valley.svg') center 40% / cover no-repeat;
+  z-index: -2;
+}
+#home .mark { width: clamp(65px, 10.4svh, 142px); }
+#home .name { width: min(35vw, 45svh, 500px); }
+#home .court { top: 54%; }
+#home .sunday { margin-top: clamp(8px,2.35svh,28px); }
+#home .entry { margin-block: clamp(14px,3.2svh,30px) clamp(16px,3svh,26px); }
+#home .play-a-trick {
+  display: inline-flex; min-height: 44px; gap: 9px; align-items: center; font-size: .97rem;
+  color: var(--gold); font-weight: 600; margin-top: 1.3svh;
+}
+#home .play-a-trick:hover { text-decoration: underline; }
+#home .play-a-trick span { font-size: 1.35em; }
+@media (max-width: 880px) and (orientation: portrait), (max-width: 750px) and (min-height: 561px), (max-width: 550px) {
+  #home { --horizon: min(30vw, 16svh); --piece: min(25vw, 15svh, 190px); }
+  #home { padding-top: calc(var(--horizon) + 8px); }
+  #home .company { margin: 10px 0 clamp(12px, 3.5svh, 38px); }
+  #home .mark { width: calc(.77 * var(--piece)); }
+  #home .name { width: min(79vw, 35svh, 400px); }
+  #home .entry { margin-block: clamp(12px, 2.3svh, 26px); }
+}
+@media (max-height: 705px) and (max-width: 550px) {
+  #home { --piece: min(24vw, 12svh); --horizon: 15svh; }
+  #home .sunday { font-size: .95rem; }
+  #home .entry { width: min(86vw, 315px); }
+  #home .name { width: min(68vw, 32svh); }
+  #home .joining { font-size: .83rem; }
+  #home .play-a-trick { margin: 0; font-size: .93rem; }
+}
+@media (min-width: 551px) and (max-height: 560px), (min-aspect-ratio: 2/1) {
+  #home .landscape { display: none; }
+  #home { padding-top: 14px; }
+  #home .mark { width: 14svh; }
+}
+@media (min-width: 751px) and (max-height: 850px) {
+  #home .mark { margin-top: 1svh; }
+}
+@media (min-width: 551px) and (max-height: 560px) {
+  #home .joining { max-width: 53vw; }
+  #home .court { top: 47%; max-width: 18vw; }
 }
