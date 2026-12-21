@@ -46,11 +46,15 @@ async function start() {
   function draw(newGame = false) {
     const { view, seats } = game;
     const players = seats.map(id => ({ id, name: id === 'You' && prefs.display_name || id }));
-    $('summary').textContent = view.summary;
+    const summary = $('summary');
+    if (kind === 'pitch' && view.phase.startsWith('choose_trump')) {
+      const winner = view.active_seats[0];
+      summary.textContent = winner === 'You' ? 'You won the bid. Choose trump.' : winner + ' won the bid and is choosing trump.';
+    } else summary.textContent = view.summary;
     $('again').hidden = !view.finished || kind === 'pitch';
     tools.update(view, name, seats.length, null, newGame);
     renderers[kind](root, view, {
-      newGame, seats: players, mySeatId: 'You', onlineSeatIds: seats, video: null, prefs,
+      newGame, summary, seats: players, mySeatId: 'You', onlineSeatIds: seats, video: null, prefs,
       playAgain: () => restart(false),
       rerender: () => { if (game.view === view) draw(); },
       sendAction: action => {

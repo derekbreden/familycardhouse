@@ -1262,114 +1262,164 @@ body.in-game .workspace { width: 100%; max-width: 1240px; margin: 0 auto; paddin
   overflow: visible;
 }
 
-/* Pitch Post-Hand Summary: Notebook Page + Quiet Bare-Felt Headline & Point Marks */
+/* Pitch. Count the point cards on the felt, then write each column on the pad. */
 .paper-summary-stack {
-  width: min(560px, 100%);
+  width: min(540px, 100%);
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 14px;
+  gap: clamp(9px, 1.6vh, 16px);
 }
 .pc-victory { margin: 0; text-align: center; color: inherit; font: bold clamp(20px, 4.7vw, 26px) Georgia, serif; }
 .pitch-felt-summary {
-  width: 100%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 10px;
+  width: 100%; container-type: inline-size;
+  color: #fff9eb; font: 600 16px/1.22 system-ui, sans-serif;
+}
+.pitch-felt-headline, .pitch-felt-line {
+  display: flex; align-items: baseline; justify-content: space-between;
+  gap: 8px; overflow-wrap: anywhere;
 }
 .pitch-felt-headline {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  align-items: baseline;
-  gap: 7px;
-  font: 600 15.5px/1.3 var(--book);
-  color: var(--text);
-  text-align: center;
+  margin-bottom: 8px; font: bold clamp(19px, 5.45cqw, 25px)/1.2 Georgia, serif;
 }
-.pitch-felt-headline.is-set strong {
-  color: #f47c86;
-}
-.pitch-felt-dot {
-  color: var(--text-muted);
-}
-.pitch-felt-suit.red {
-  color: #f47c86;
-}
-.pitch-felt-groups {
-  width: 100%;
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 16px;
-  padding-top: 2px;
-}
-.pitch-felt-group {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-}
-.pitch-felt-group-lbl {
-  font: 600 11.5px/1.2 system-ui, -apple-system, sans-serif;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--text-muted);
-}
-.pitch-felt-group-lbl b {
-  color: var(--text);
-  font-size: 13px;
-  margin-left: 3px;
-  font-variant-numeric: tabular-nums;
-}
+.pitch-felt-headline strong { color: #ffdf97; }
+.pitch-felt-headline.is-set strong { color: #ffaba9; }
+.pitch-felt-headline strong, .pitch-felt-line b { white-space: nowrap; }
+.pitch-felt-suit { margin-left: 2px; }
+.pitch-felt-suit:is(.hearts, .diamonds) { color: #ff989d; }
+.pitch-felt-group { padding-block: 9px; border-top: 1px solid #e1eed846; }
+.pitch-felt-line { font-size: clamp(15px, 4.55cqw, 19px); }
+.pitch-felt-line b { font-variant-numeric: tabular-nums; }
 .pitch-felt-marks {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  align-items: center;
-  gap: 4px 10px;
-}
-.pitch-felt-none {
-  font-style: italic;
-  font-size: 12.5px;
-  color: var(--text-muted);
+  margin-top: 6px; display: flex; gap: 0; margin-inline: -2px;
 }
 .pitch-point-chip {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 2.5px;
-  padding: 3px 6px;
-  border: none;
-  border-radius: 7px;
-  background: transparent;
-  box-shadow: none;
-  font: 700 15px/1.2 system-ui, -apple-system, sans-serif;
-  color: var(--text);
+  display: flex; flex: 0 1 clamp(40px, 12.5cqw, 56px); min-width: 0; flex-direction: column;
+  gap: 4px; padding: 0 2px; border: 0; border-radius: 5px; background: transparent;
+  color: inherit; font: 650 clamp(15px, 4cqw, 18px)/1 system-ui, sans-serif;
 }
-.pitch-point-chip.red { color: #f47c86; }
-.pitch-point-chip.is-joker-hi { color: var(--joker-hi-dark); }
-.pitch-point-chip.is-joker-lo { color: var(--joker-lo-dark); }
-.pitch-point-chip .jester-hat-svg { width: 17px; height: 17px; }
-.pitch-point-chip .joker-star-svg { width: 12px; height: 12px; }
-.pitch-point-chip small { font-weight: 600; font-size: 11px; color: var(--text-muted); }
-button.pitch-point-chip {
-  min-height: 32px;
-  cursor: pointer;
-  touch-action: manipulation;
-  transition: background 120ms ease;
+.pitch-mark-face {
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+  width: 100%; height: clamp(44px, 13cqw, 62px);
+  font: 750 clamp(18px, 5.45cqw, 25px)/1 system-ui, sans-serif;
+  color: #13242b; background: #fff9ee; border-radius: 5px; box-shadow: 0 2px 4px #00170f55;
 }
-button.pitch-point-chip:hover {
-  background: rgba(245, 239, 228, 0.12);
+.pitch-mark-face :is(.pip, .joker-star-svg) { width: .87em; height: .87em; }
+.pitch-mark-face .jester-hat-svg { width: 1.1em; height: 1em; }
+.pitch-mark-face:is(.hearts,.diamonds) { color: #ac1626; }
+[data-contrast=true] .pitch-mark-face.diamonds { color: var(--blue-suit); }
+[data-contrast=true] .pitch-mark-face.clubs { color: var(--green-suit); }
+.pitch-mark-face.joker-hi { color: #50236f; }
+.pitch-mark-value { text-align: center; }
+.pitch-game-point { flex-basis: 58px; }
+.pitch-game-point .pitch-mark-face { font-size: .92em; }
+.pitch-felt-note { color: #daebdf; font-size: clamp(14px, 3.8cqw, 16px); }
+.pitch-felt-group .pitch-felt-note { margin-top: 5px; }
+button.pitch-point-chip { cursor: pointer; touch-action: manipulation; }
+button.pitch-point-chip:hover .pitch-mark-face { transform: translateY(-2px); }
+button.pitch-point-chip:focus-visible { outline: 2px solid #ffdf97; outline-offset: 1px; }
+.paper-summary-stack > .paper-pad:has(.paper-cell-note) {
+  max-height: none; overflow: visible; padding: 10px 8px;
 }
-button.pitch-point-chip:focus-visible {
-  outline: 2.5px solid var(--parchment);
-  outline-offset: 2px;
+.paper-summary-stack .paper-pad-table:has(.paper-cell-note) th { padding: 0 2px 4px; }
+.paper-summary-stack .paper-pad-table:has(.paper-cell-note) td { padding: 1px 0; }
+.paper-summary-stack .paper-col-sub { font-size: 12px; }
+.paper-summary-stack .paper-cell-note {
+  color: #206145; font-size: 16px; font-weight: 700; margin-block: 1px 2px;
 }
-.pitch-next-hand-btn {
-  width: min(320px, 100%);
+.paper-summary-stack .paper-col-name { padding-inline: 0; }
+.paper-summary-stack .paper-score-num { padding-inline: 2px; }
+.paper-summary-stack .paper-score-num.winner { padding-inline: 6px; }
+@container (width < 390px) {
+  .paper-summary-stack .paper-col-name { font-size: 13px; }
+  .paper-summary-stack .paper-score-num { font-size: 19px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .pitch-counting .pitch-point-chip { animation: pitch-tally .36s ease-out backwards; }
+  .pitch-counting .pitch-felt-group:nth-of-type(2) .pitch-point-chip { animation-delay: .24s; }
+  .pitch-counting .pitch-felt-group:nth-of-type(3) .pitch-point-chip { animation-delay: .4s; }
+  .pitch-counting .paper-cell-note { animation: pitch-tally .42s ease-out .62s backwards; }
+  .pitch-counting .paper-score-num:not(.crossed) { animation: pitch-tally .45s ease-out .96s backwards; }
+}
+@keyframes pitch-tally { from { opacity: .45; transform: translateY(-4px); } }
+.pitch-next-hand-btn { width: min(320px, 100%); min-height: 44px; }
+
+.pitch-surface[data-phase="score"]:not(.pc-holding) .pc-field { bottom: 0; }
+.pitch-surface[data-phase="score"]:not(.pc-holding,.pc-short) .pc-center {
+  top: calc(var(--tray-top) - var(--back) * 1.55);
+}
+.pc-center:has(.paper-summary-stack) { container: pitch-score / size; }
+.pitch-score-classic .pitch-point-chip { flex-basis: 62px; }
+.pitch-score-classic .pitch-mark-value { font-size: 14px; }
+.paper-summary-stack td.pitch-minus .paper-cell-note { color: #a11c2a; }
+.paper-summary-stack .paper-pad-table:has(.paper-cell-note) { table-layout: auto; }
+.paper-summary-stack .paper-pad-table:has(.paper-cell-note) .paper-col-name { overflow-wrap: anywhere; }
+.paper-summary-stack .pitch-next-hand-btn { min-height: 44px; }
+@container pitch-score (height < 555px) {
+  .paper-summary-stack { gap: 9px; }
+  .pitch-felt-group { padding-block: 6px; }
+  .pitch-felt-headline { font-size: 20px; margin-bottom: 6px; }
+  .pitch-felt-line { font-size: 16px; }
+  .pitch-felt-note { font-size: 14px; }
+  .pitch-mark-face { height: 46px; font-size: 20px; }
+  .pitch-point-chip { flex-basis: 44px; font-size: 15px; }
+  .pitch-felt-marks { margin-top: 4px; }
+}
+@container pitch-score ((height < 580px) and (width >= 735px)) or ((height < 360px) and (width >= 490px)) {
+  .pitch-surface .pc-center .paper-summary-stack {
+    display: grid; width: min(100%, 990px); grid-template-columns: 1fr 1fr;
+    grid-template-rows: auto auto auto; column-gap: 16px; justify-items: center;
+  }
+  .pc-center .paper-summary-stack .pc-victory { grid-column: 1 / -1; grid-row: 1; }
+  .pc-center .paper-summary-stack .pitch-felt-summary { grid-column: 1; grid-row: 2 / 4; }
+  .pc-center .paper-summary-stack .paper-pad { grid-column: 2; grid-row: 2; align-self: end; }
+  .pitch-surface .pc-center .paper-summary-stack :is(.pitch-next-hand-btn,.deal-again) { grid-column: 2; grid-row: 3; align-self: start; }
+}
+@container pitch-score (height < 425px) {
+  .paper-summary-stack { gap: 6px; }
+  .pitch-felt-group { padding-block: 4px; }
+  .pitch-felt-headline { font-size: 17px; margin-bottom: 4px; }
+  .pitch-felt-line { font-size: 14px; }
+  .pitch-felt-note { font-size: 13px; }
+  .pitch-point-chip { gap: 2px; font-size: 14px; }
+  .pitch-mark-face { height: 40px; font-size: 17px; }
+  .paper-summary-stack > .paper-pad:has(.paper-cell-note) { padding-block: 6px; }
+  .paper-summary-stack .paper-col-name { font-size: 13px; }
+  .paper-summary-stack .paper-score-num { font-size: 18px; }
+  .paper-summary-stack .paper-score-num.crossed { font-size: 15px; }
 }
 
+.pitch-felt-summary > .pitch-felt-note { border-top: 1px solid #e1eed846; padding-top: 6px; }
+@container pitch-score (width >= 735px) and (height < 580px) {
+  .pitch-surface .pc-center .paper-summary-stack .deal-again { display: flex; flex-direction: row; min-height: 56px; }
+  .pitch-surface .pc-center .paper-summary-stack .deal-again .back { width: 42px; }
+}
+.pitch-score-sheet .paper-pad-table { table-layout: auto; }
+.pitch-score-sheet .paper-col-sub { white-space: normal; overflow-wrap: anywhere; }
+@media (max-width: 450px) {
+  .pitch-score-sheet .paper-col-name { padding-inline: 0; font-size: 13px; }
+  .pitch-score-sheet .paper-pad-table th { padding-inline: 1px; }
+  .pitch-score-sheet .paper-score-num { padding-inline: 4px; }
+}
+@container pitch-score (height < 616px) {
+  .pitch-felt-summary:has(.pitch-felt-group:nth-of-type(3)) { --mark: 41px; }
+  .pitch-felt-summary:has(.pitch-felt-group:nth-of-type(3)) .pitch-felt-group { padding-block: 4px; }
+  .pitch-felt-summary:has(.pitch-felt-group:nth-of-type(3)) .pitch-mark-face {
+    height: var(--mark); font-size: 18px;
+  }
+  .pitch-felt-summary:has(.pitch-felt-group:nth-of-type(3)) .pitch-point-chip { gap: 2px; }
+}
+@container pitch-score (height < 350px) {
+  .pitch-felt-summary:has(.pitch-felt-group:nth-of-type(3)) { --mark: 38px; }
+  .pitch-felt-summary .pitch-felt-group { padding-block: 3px; }
+  .pitch-felt-marks { margin-top: 3px; }
+}
+.pitch-score-classic .pitch-combined {
+  flex-basis: 106px; flex-direction: row; align-items: center; gap: 6px;
+}
+.pitch-combined .pitch-mark-face { width: min(43%, 45px); }
+.pitch-combined .pitch-mark-value { display: grid; gap: 4px; text-align: left; white-space: nowrap; }
+.pitch-combined .pitch-mark-value span { display: block; }
 /* Pure Unlined Bridge T-Pad (WE | THEY, vertical pen line, horizontal T-bar, game lines, sum line) */
 .paper-pad.bridge-tpad {
   max-width: 440px;
@@ -1601,7 +1651,6 @@ body:has(.paper-pad-backdrop) .fch-score-peek {
   .tiles-board:not(.zoomed) .tiles-cell .pts { font-size: 6px; bottom: 0; right: 0; }
   .tile-rack { padding-inline: 4px; gap: 4px; }
   .tiles-chairs-grid { display: flex; justify-content: space-around; flex-wrap: nowrap; gap: 6px; padding-top: 6px; }
-  .pitch-felt-groups { grid-template-columns: 1fr; gap: 10px; }
 }
 
 /* ============================================================================

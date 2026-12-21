@@ -486,11 +486,11 @@ function pitchSettings({ body, head, done, hasChanges, rules, readOnly, solo, se
           </div>
           <div class="pane" data-when="deal-8-3v3" inert>
             <h3>Bidder and teammates share a 6-card kitty.</h3>
-            <p>Eight cards go to each chair and six wait face down in the middle. After trump is named, the bidder and both teammates look through all six—passing the kitty to fill each hand—and burn extras over six.</p>
+            <p>Eight cards go to each chair and six wait face down in the middle. The bidder and both teammates can pass the kitty back and forth until it’s empty. On your first play, the lowest eligible extras over six burn automatically.</p>
           </div>
           <div class="pane" data-when="deal-8-2v2v2" inert>
             <h3>Bidder and partner share a 6-card kitty.</h3>
-            <p>Eight cards go to each chair and six wait face down in the middle. After trump is named, the bidder and opposite partner look through all six—passing the kitty to fill each hand—and burn extras over six.</p>
+            <p>Eight cards go to each chair and six wait face down in the middle. The bidder and opposite partner can pass the kitty back and forth until it’s empty. On your first play, the lowest eligible extras over six burn automatically.</p>
           </div>
           <div class="pane" data-when="deal-6" inert>
             <h3>Six cards each, sixteen left face down.</h3>

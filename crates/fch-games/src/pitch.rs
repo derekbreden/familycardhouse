@@ -456,6 +456,9 @@ pub struct PrivateKittyFlip {
 /// Strictly seat-private details of the viewer's own drawn trumps, burned trumps, and kitty flips.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PrivateSeatExchange {
+    /// Every card this seat turned up, in order, including off-suit misses.
+    #[serde(default)]
+    pub kitty_cards: Vec<Card>,
     pub drawn_card_ids: Vec<CardId>,
     pub drawn_trumps: Vec<Card>,
     pub burned_cards: Vec<Card>,
@@ -551,6 +554,18 @@ pub struct PitchEngine {
     chatter: Vec<String>,
     rewind_stack: Vec<PitchCheckpoint>,
     pending_rewind: Option<RewindProposal>,
+}
+
+struct PlayChoice {
+    card: Card,
+    burns: Vec<Card>,
+}
+
+struct DiscardOptions {
+    min_cards: usize,
+    max_cards: usize,
+    keep_cards: usize,
+    off_suit_ids: Vec<CardId>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1251,7 +1266,9 @@ impl PitchEngine {
         None
     }
 
-    fn legal_play_card_ids(&self, seat_idx: usize) -> Vec<CardId> {
+    /// Preview and commit use the same choices. An oversized hand lasts until
+    /// its owner plays, so the first card counts toward the limit of six.
+    fn legal_plays(&self, seat_idx: usize) -> Vec<PlayChoice> {
         if self.phase != PitchPhase::Play || self.turn_idx != seat_idx {
             return Vec::new();
         }
@@ -1260,36 +1277,65 @@ impl PitchEngine {
         };
         let hand = &self.hands[seat_idx];
         let mode = self.rules.points_mode;
-        if self.rules.effective_trump_only() {
-            return hand
-                .iter()
-                .filter(|c| is_trump(c, trump, mode))
-                .map(|c| c.id)
-                .collect();
+        let required_suit = if self.rules.effective_trump_only() {
+            Some(trump)
+        } else {
+            self.current_trick
+                .first()
+                .map(|lead| effective_suit(&lead.card, trump, mode))
+                .filter(|&suit| hand.iter().any(|c| effective_suit(c, trump, mode) == suit))
+        };
+
+        let excess = hand.len().saturating_sub(self.rules.keep_cards);
+        let mut eligible = Vec::new();
+        if excess > 0 {
+            eligible.extend(hand.iter().copied().filter(|c| {
+                Some(c.id) != self.called_partner_card_id && is_trump(c, trump, mode)
+            }));
+            eligible.sort_by_key(|c| {
+                (
+                    is_point_trump_card(c, trump, mode),
+                    trump_strength_with_rules(c, trump, mode, self.rules.first_joker_high),
+                    c.id,
+                )
+            });
         }
-        if let Some(first) = self.current_trick.first() {
-            let led_suit = effective_suit(&first.card, trump, mode);
-            let matching: Vec<CardId> = hand
-                .iter()
-                .filter(|c| effective_suit(c, trump, mode) == led_suit)
-                .map(|c| c.id)
-                .collect();
-            if !matching.is_empty() {
-                return matching;
-            }
-        }
-        hand.iter().map(|c| c.id).collect()
+        // Playing a non-point cannot justify sacrificing an extra point.
+        let point_count = |cards: &[Card]| {
+            cards.iter().filter(|c| is_point_trump_card(c, trump, mode)).count()
+        };
+        let forced_points = point_count(&eligible[..excess.min(eligible.len())]);
+        hand.iter()
+            .filter(|c| required_suit.is_none_or(|s| effective_suit(c, trump, mode) == s))
+            .filter_map(|&card| {
+                let burns: Vec<Card> = eligible
+                    .iter()
+                    .copied()
+                    .filter(|c| c.id != card.id)
+                    .take(excess)
+                    .collect();
+                (burns.len() == excess && point_count(&burns) == forced_points)
+                    .then_some(PlayChoice { card, burns })
+            })
+            .collect()
     }
 
-    // The called card occupies one place even when it has no point value.
-    // Count it once when deciding whether a point discard is unavoidable.
-    fn protected_count(&self, hand: &[Card], trump: Suit) -> usize {
-        hand.iter()
-            .filter(|c| {
-                Some(c.id) == self.called_partner_card_id
-                    || is_point_trump_card(c, trump, self.rules.points_mode)
-            })
-            .count()
+    fn discard_options(&self, seat_idx: usize, trump: Suit) -> DiscardOptions {
+        let hand = &self.hands[seat_idx];
+        let off_suit_ids: Vec<CardId> = hand
+            .iter()
+            .filter(|c| !is_trump(c, trump, self.rules.points_mode))
+            .map(|c| c.id)
+            .collect();
+        let trumps = hand.len() - off_suit_ids.len();
+        let keep_cards = if self.rules.effective_trump_only() {
+            trumps
+        } else {
+            trumps.max(self.rules.keep_cards)
+        };
+        let min_cards = hand.len().saturating_sub(keep_cards);
+        let max_cards = off_suit_ids.len().min(min_cards + self.stock.len());
+        DiscardOptions { min_cards, max_cards, keep_cards, off_suit_ids }
     }
 
     fn validate_discard(&self, seat_idx: usize, card_ids: &[CardId]) -> Result<(), ActionError> {
@@ -1306,8 +1352,7 @@ impl PitchEngine {
         let trump = self
             .trump
             .ok_or_else(|| ActionError::IllegalMove("Trump has not been chosen.".into()))?;
-        let hand = &self.hands[seat_idx];
-
+        let options = self.discard_options(seat_idx, trump);
         let mut discard_set = HashSet::with_capacity(card_ids.len());
         for &cid in card_ids {
             if !discard_set.insert(cid) {
@@ -1315,94 +1360,19 @@ impl PitchEngine {
                     "Duplicate card_id {cid} in discard list."
                 )));
             }
-            if !hand.iter().any(|c| c.id == cid) {
-                return Err(ActionError::IllegalMove(format!(
-                    "Card {cid} is not in your hand."
-                )));
-            }
-        }
-
-        let mode = self.rules.points_mode;
-        let trump_only = self.rules.effective_trump_only();
-        let remaining_count = hand.len() - card_ids.len();
-        if remaining_count > self.rules.keep_cards {
-            return Err(ActionError::IllegalMove(format!(
-                "Must discard down to at most {} cards (would keep {}).",
-                self.rules.keep_cards, remaining_count
-            )));
-        }
-
-        let discarded_cards: Vec<&Card> = hand
-            .iter()
-            .filter(|c| discard_set.contains(&c.id))
-            .collect();
-        let kept_cards: Vec<&Card> = hand
-            .iter()
-            .filter(|c| !discard_set.contains(&c.id))
-            .collect();
-
-        let kept_any_non_trump = kept_cards.iter().any(|c| !is_trump(c, trump, mode));
-        let discarded_any_trump = discarded_cards.iter().any(|c| is_trump(c, trump, mode));
-
-        if trump_only {
-            if kept_any_non_trump {
+            if !options.off_suit_ids.contains(&cid) {
                 return Err(ActionError::IllegalMove(
-                    "In trump-only Pitch, all non-trump cards must be discarded.".into(),
-                ));
-            }
-            let trump_count = hand.iter().filter(|c| is_trump(c, trump, mode)).count();
-            let required_keep = trump_count.min(self.rules.keep_cards);
-            if remaining_count != required_keep {
-                return Err(ActionError::IllegalMove(format!(
-                    "Must keep {required_keep} trump card(s) and discard all {} other card(s).",
-                    hand.len() - required_keep
-                )));
-            }
-        } else {
-            if remaining_count < self.rules.keep_cards {
-                let need = self.rules.keep_cards - remaining_count;
-                if self.stock.len() < need {
-                    return Err(ActionError::IllegalMove(format!(
-                        "Not enough cards in stock ({}) to draw {} replacement cards; keep at least {} cards.",
-                        self.stock.len(),
-                        need,
-                        self.rules.keep_cards - self.stock.len()
-                    )));
-                }
-            }
-            if discarded_any_trump && kept_any_non_trump {
-                return Err(ActionError::IllegalMove(
-                    "Must discard non-trump cards before discarding trump.".into(),
+                    "Only off-suit cards in your hand can be discarded. Keep all trumps until your first play.".into(),
                 ));
             }
         }
-
-        // Never discard the called partner card.
-        if let Some(called_id) = self.called_partner_card_id {
-            if discard_set.contains(&called_id) && remaining_count >= 1 {
-                return Err(ActionError::IllegalMove(
-                    "Cannot discard the called partner card.".into(),
-                ));
-            }
+        if card_ids.len() < options.min_cards || card_ids.len() > options.max_cards {
+            return Err(ActionError::IllegalMove(if options.min_cards == options.max_cards {
+                format!("Discard exactly {} off-suit cards.", options.min_cards)
+            } else {
+                format!("Discard {} to {} off-suit cards.", options.min_cards, options.max_cards)
+            }));
         }
-
-        let protected = self.protected_count(hand, trump);
-        let discarded_point_trump = discarded_cards
-            .iter()
-            .any(|c| is_point_trump_card(c, trump, mode));
-        let kept_non_point_trump = kept_cards.iter().any(|c| {
-            Some(c.id) != self.called_partner_card_id
-                && is_trump(c, trump, mode)
-                && !is_point_trump_card(c, trump, mode)
-        });
-        if discarded_point_trump
-            && (protected <= self.rules.keep_cards || kept_non_point_trump || kept_any_non_trump)
-        {
-            return Err(ActionError::IllegalMove(
-                "Point cards (including 2s and Aces of trump) can only be discarded as a last resort after all non-point trumps.".into(),
-            ));
-        }
-
         Ok(())
     }
 
@@ -1963,69 +1933,37 @@ impl PitchEngine {
                     }
                 }
                 PitchPhase::Exchange if !self.exchanged[seat_idx] => {
-                    let hand = &self.hands[seat_idx];
-                    let trump = self.trump.unwrap_or(Suit::Hearts);
-                    let mode = self.rules.points_mode;
-                    let trump_only = self.rules.effective_trump_only();
-                    let trump_count = hand.iter().filter(|x| is_trump(x, trump, mode)).count();
-                    let protected = self.protected_count(hand, trump);
-                    let (must_discard, max_discard, keep_target) = if trump_only {
-                        let keep = trump_count.min(self.rules.keep_cards);
-                        let exact = hand.len().saturating_sub(keep);
-                        (exact, exact, keep)
+                    let trump = self.trump.expect("trump set during exchange");
+                    let options = self.discard_options(seat_idx, trump);
+                    let mandatory = if options.min_cards == options.off_suit_ids.len() {
+                        options.off_suit_ids.as_slice()
                     } else {
-                        let min_d = hand.len().saturating_sub(self.rules.keep_cards);
-                        let max_d = hand
-                            .len()
-                            .saturating_sub(self.rules.keep_cards.saturating_sub(self.stock.len()));
-                        (min_d, max_d, self.rules.keep_cards)
+                        &[]
                     };
-                    let discardable_ids: Vec<CardId> = hand
-                        .iter()
-                        .filter(|c| Some(c.id) != self.called_partner_card_id)
-                        .filter(|c| {
-                            if !is_trump(c, trump, mode) {
-                                true
-                            } else if trump_count <= self.rules.keep_cards {
-                                false
-                            } else if is_point_trump_card(c, trump, mode) {
-                                protected > self.rules.keep_cards
-                            } else {
-                                true
-                            }
-                        })
-                        .map(|c| c.id)
-                        .collect();
-                    let mandatory_discard_ids: Vec<CardId> = hand
-                        .iter()
-                        .filter(|c| Some(c.id) != self.called_partner_card_id)
-                        .filter(|c| {
-                            if !is_trump(c, trump, mode) {
-                                trump_only || trump_count >= self.rules.keep_cards
-                            } else if !is_point_trump_card(c, trump, mode) {
-                                trump_count > self.rules.keep_cards
-                                    && protected >= self.rules.keep_cards
-                            } else {
-                                false
-                            }
-                        })
-                        .map(|c| c.id)
-                        .collect();
                     allowed.push(json!({
                         "action": "discard",
-                        "min_cards": must_discard,
-                        "max_cards": max_discard,
-                        "keep_cards": keep_target,
+                        "min_cards": options.min_cards,
+                        "max_cards": options.max_cards,
+                        "keep_cards": options.keep_cards,
                         "stock_available": self.stock.len(),
-                        "discardable_card_ids": discardable_ids,
-                        "mandatory_discard_card_ids": mandatory_discard_ids,
+                        "discardable_card_ids": options.off_suit_ids,
+                        "mandatory_discard_card_ids": mandatory,
                     }));
                 }
                 PitchPhase::Play if self.turn_idx == seat_idx => {
-                    let playable = self.legal_play_card_ids(seat_idx);
+                    let choices = self.legal_plays(seat_idx);
+                    let playable: Vec<_> = choices.iter().map(|p| p.card.id).collect();
+                    let burns_by_play: BTreeMap<_, _> = choices
+                        .iter()
+                        .map(|p| {
+                            let ids: Vec<_> = p.burns.iter().map(|c| c.id).collect();
+                            (p.card.id.to_string(), ids)
+                        })
+                        .collect();
                     allowed.push(json!({
                         "action": "play_card",
                         "playable_card_ids": playable,
+                        "burns_by_play": burns_by_play,
                     }));
                 }
                 PitchPhase::HandSummary => {
@@ -2091,8 +2029,8 @@ impl PitchEngine {
             PitchPhase::Exchange => {
                 let remaining = self.exchanged.iter().filter(|&&done| !done).count();
                 format!(
-                    "Hand {}: Exchange — waiting on {remaining} seat(s) to discard to {} cards.",
-                    self.hand_number, self.rules.keep_cards
+                    "Hand {}: Exchange — waiting on {remaining} seat(s) to discard.",
+                    self.hand_number
                 )
             }
             PitchPhase::Play => format!(
@@ -2472,153 +2410,79 @@ impl GameEngine for PitchEngine {
                 self.trump = Some(suit);
                 self.called_partner_spec = spec;
 
-                let mode = self.rules.points_mode;
-
-                if self.uses_team_kitty() {
+                if call_partner {
+                    self.partner_revealed = self.rules.reveal_partner_immediately;
+                    let spec_label = spec.expect("partner call validated").display_label(suit);
+                    self.push_chatter(format!(
+                        "{seat} named {} trump and called {spec_label}.",
+                        suit.symbol()
+                    ));
+                } else {
                     self.partner_revealed = true;
                     self.partner_idx = self.fixed_partner_for_seat(seat_idx);
-                    self.going_alone = false;
+                    self.going_alone = self.seats.len() == 5;
                     self.push_chatter(format!("{seat} named {} trump.", suit.symbol()));
+                }
 
-                    let bidding_team = self.bidding_team_indices();
-                    self.exchanged = vec![false; self.seats.len()];
-                    // Automatically sweep non-trumps for all seats so everyone sees initial keeps.
+                let team_kitty = self.uses_team_kitty();
+                let play_as_dealt = self.rules.points_mode == PointsMode::Three
+                    && self.rules.award_game_point
+                    && self.rules.deal_cards == 6
+                    && self.rules.keep_cards == 6;
+                if team_kitty || (self.rules.auto_discard && self.rules.effective_trump_only()) {
                     for i in 0..self.seats.len() {
                         let (kept, tossed) = self.auto_sweep_offsuit_for_seat(i);
                         self.seat_exchange[i].kept_initial = kept;
-                        self.seat_exchange[i].discarded_offsuit += tossed;
+                        self.seat_exchange[i].discarded_offsuit = tossed;
                         self.exchange_log.push(ExchangeEvent::KeptInitial {
                             seat: self.seats[i].clone(),
                             kept_trumps: kept,
                             discarded_offsuit: tossed,
                         });
-                        if !bidding_team.contains(&i) {
-                            self.auto_burn_excess_for_seat(i);
-                        }
                     }
-
-                    // Bidder looks through the kitty: auto-fill to keep_cards, then offer
-                    // look-next / pass-to-partner(s) until exhausted.
-                    self.phase = PitchPhase::Kitty;
-                    self.kitty_holder = Some(seat_idx);
-                    self.turn_idx = seat_idx;
-                    self.auto_fill_kitty_holder(seat_idx);
-                    self.rebuild_seat_exchange_summaries();
-
-                    if self.stock.is_empty() {
-                        self.finish_kitty_and_burn()
+                    self.exchanged.fill(true);
+                    if team_kitty {
+                        for i in self.bidding_team_indices() {
+                            self.exchanged[i] = false;
+                        }
+                        self.give_kitty_to(seat_idx, "trump_chosen_kitty")
                     } else {
-                        "trump_chosen_kitty".to_string()
+                        let total_cards = self.stock.len();
+                        if total_cards > 0 {
+                            while !self.stock.is_empty() {
+                                self.turn_kitty_card(seat_idx);
+                            }
+                            let kept_trumps = self.seat_exchange[seat_idx].drew_from_kitty;
+                            self.exchange_log.push(ExchangeEvent::KittyPickupAll {
+                                seat: seat.clone(),
+                                total_cards,
+                                kept_trumps,
+                                discarded_offsuit: total_cards - kept_trumps,
+                                hand_count: self.hands[seat_idx].len(),
+                            });
+                        }
+                        self.refresh_called_partner_owner();
+                        self.rebuild_seat_exchange_summaries();
+                        self.enter_play_or_score("trump_chosen_ready")
                     }
                 } else {
-                    // In six-card, four-point Pitch the undealt cards stay face down.
-                    let play_as_dealt = mode == PointsMode::Three
-                        && self.rules.award_game_point
-                        && self.rules.deal_cards == 6
-                        && self.rules.keep_cards == 6;
-                    let pre_kitty_len = self.hands[seat_idx].len();
-                    let mut picked_cards: Vec<Card> = Vec::new();
-                    if !play_as_dealt && !self.stock.is_empty() {
-                        let take = self.stock.len().min(9);
-                        let split_at = self.stock.len() - take;
-                        picked_cards = self.stock.drain(split_at..).collect();
-                        self.hands[seat_idx].extend(picked_cards.iter().copied());
-                    }
-
-                    if call_partner {
-                        self.refresh_called_partner_owner();
-                        if self.rules.reveal_partner_immediately {
-                            self.partner_revealed = true;
+                    // The undealt cards stay face down in six-card, four-point Pitch.
+                    if !play_as_dealt {
+                        let take = if self.rules.effective_trump_only() {
+                            self.stock.len()
+                        } else {
+                            self.stock.len().min(9)
+                        };
+                        for _ in 0..take {
+                            let card = self.stock.pop().expect("kitty card available");
+                            self.private_exchange[seat_idx].kitty_cards.push(card);
+                            self.hands[seat_idx].push(card);
                         }
-                        let spec_label = spec
-                            .map(|s| s.display_label(suit))
-                            .unwrap_or_else(|| "Alone".to_string());
-                        self.push_chatter(format!(
-                            "{seat} named {} trump and called {spec_label}.",
-                            suit.symbol()
-                        ));
-                    } else {
-                        self.partner_revealed = true;
-                        self.partner_idx = self.fixed_partner_for_seat(seat_idx);
-                        self.going_alone = self.seats.len() == 5;
-                        self.push_chatter(format!("{seat} named {} trump.", suit.symbol()));
                     }
-
-                    self.exchanged = vec![play_as_dealt; self.seats.len()];
-
+                    self.refresh_called_partner_owner();
+                    self.exchanged.fill(play_as_dealt);
                     if play_as_dealt {
                         self.enter_play_or_score("trump_chosen_ready")
-                    } else if self.rules.auto_discard && self.rules.effective_trump_only() {
-                        // Formulaic discard: sweep all off-suit cards and burn lowest non-point
-                        // trumps automatically; only pause in Exchange if a seat holds > keep_cards
-                        // protected (point/called) trumps and genuinely must choose which to drop.
-                        let picked_ids: HashSet<CardId> =
-                            picked_cards.iter().map(|c| c.id).collect();
-                        let bidder_initial_trumps = self.hands[seat_idx][..pre_kitty_len]
-                            .iter()
-                            .filter(|c| is_trump(c, suit, mode))
-                            .count();
-                        let bidder_initial_off = pre_kitty_len - bidder_initial_trumps;
-                        let kitty_trumps: Vec<Card> = picked_cards
-                            .iter()
-                            .copied()
-                            .filter(|c| is_trump(c, suit, mode))
-                            .collect();
-                        let kitty_off = picked_cards.len() - kitty_trumps.len();
-
-                        for i in 0..self.seats.len() {
-                            let (kept_total, tossed_total) = self.auto_sweep_offsuit_for_seat(i);
-                            if i == seat_idx && !picked_cards.is_empty() {
-                                self.seat_exchange[i].kept_initial = bidder_initial_trumps;
-                                self.seat_exchange[i].discarded_offsuit += tossed_total;
-                                self.seat_exchange[i].drew_from_kitty += kitty_trumps.len();
-                                self.seat_exchange[i].kitty_cards_looked += picked_cards.len();
-                                self.private_exchange[i].drawn_card_ids = self.hands[i]
-                                    .iter()
-                                    .filter(|c| picked_ids.contains(&c.id))
-                                    .map(|c| c.id)
-                                    .collect();
-                                self.private_exchange[i].drawn_trumps = kitty_trumps.clone();
-                                self.exchange_log.push(ExchangeEvent::KeptInitial {
-                                    seat: self.seats[i].clone(),
-                                    kept_trumps: bidder_initial_trumps,
-                                    discarded_offsuit: bidder_initial_off,
-                                });
-                                self.exchange_log.push(ExchangeEvent::KittyPickupAll {
-                                    seat: self.seats[i].clone(),
-                                    total_cards: picked_cards.len(),
-                                    kept_trumps: kitty_trumps.len(),
-                                    discarded_offsuit: kitty_off,
-                                    hand_count: kept_total,
-                                });
-                            } else {
-                                self.seat_exchange[i].kept_initial = kept_total;
-                                self.seat_exchange[i].discarded_offsuit += tossed_total;
-                                self.exchange_log.push(ExchangeEvent::KeptInitial {
-                                    seat: self.seats[i].clone(),
-                                    kept_trumps: kept_total,
-                                    discarded_offsuit: tossed_total,
-                                });
-                            }
-                            self.auto_burn_excess_for_seat(i);
-                        }
-
-                        if call_partner {
-                            self.refresh_called_partner_owner();
-                        }
-                        self.rebuild_seat_exchange_summaries();
-
-                        if self.exchanged.iter().all(|&d| d) {
-                            self.enter_play_or_score("trump_chosen_ready")
-                        } else {
-                            self.phase = PitchPhase::Exchange;
-                            self.turn_idx = self
-                                .exchanged
-                                .iter()
-                                .position(|&d| !d)
-                                .unwrap_or(seat_idx);
-                            "trump_chosen_point_burn_needed".to_string()
-                        }
                     } else {
                         self.phase = PitchPhase::Exchange;
                         self.turn_idx = seat_idx;
@@ -2641,20 +2505,16 @@ impl GameEngine for PitchEngine {
                             .unwrap_or("bidder")
                     )));
                 }
-                let card = self.stock.pop().ok_or_else(|| {
-                    ActionError::IllegalMove("The kitty is already empty.".into())
-                })?;
+                if self.stock.is_empty() {
+                    return Err(ActionError::IllegalMove("The kitty is already empty.".into()));
+                }
 
                 self.push_checkpoint();
                 self.pending_rewind = None;
                 self.ensure_exchange_vectors();
 
-                let trump = self.trump.expect("trump set during kitty");
-                let mode = self.rules.points_mode;
                 self.kitty_look_run += 1;
-                self.seat_exchange[seat_idx].kitty_cards_looked += 1;
-
-                let kept_trump = is_trump(&card, trump, mode);
+                let (card, kept_trump) = self.turn_kitty_card(seat_idx);
                 self.private_exchange[seat_idx].last_kitty_flip = Some(PrivateKittyFlip {
                     card,
                     kept_trump,
@@ -2662,10 +2522,6 @@ impl GameEngine for PitchEngine {
                 });
 
                 if kept_trump {
-                    self.hands[seat_idx].push(card);
-                    self.private_exchange[seat_idx].drawn_card_ids.push(card.id);
-                    self.private_exchange[seat_idx].drawn_trumps.push(card);
-                    self.seat_exchange[seat_idx].drew_from_kitty += 1;
                     let attempts = self.kitty_look_run;
                     self.kitty_look_run = 0;
                     self.exchange_log.push(ExchangeEvent::KittyLook {
@@ -2679,14 +2535,11 @@ impl GameEngine for PitchEngine {
                         "{seat} found a trump on kitty card #{attempts} (now holding {}).",
                         self.hands[seat_idx].len()
                     ));
-                } else {
-                    self.discards.push(card);
-                    self.seat_exchange[seat_idx].discarded_offsuit += 1;
                 }
 
                 if self.stock.is_empty() {
                     self.flush_kitty_look_run(seat_idx);
-                    self.finish_kitty_and_burn()
+                    self.finish_kitty()
                 } else {
                     self.rebuild_seat_exchange_summaries();
                     if kept_trump {
@@ -2753,17 +2606,7 @@ impl GameEngine for PitchEngine {
                     self.stock.len()
                 ));
 
-                self.kitty_holder = Some(partner_idx);
-                self.turn_idx = partner_idx;
-                self.kitty_look_run = 0;
-                self.auto_fill_kitty_holder(partner_idx);
-                self.rebuild_seat_exchange_summaries();
-
-                if self.stock.is_empty() {
-                    self.finish_kitty_and_burn()
-                } else {
-                    "kitty_passed".to_string()
-                }
+                self.give_kitty_to(partner_idx, "kitty_passed")
             }
 
             PitchAction::KittyDone => {
@@ -2794,7 +2637,7 @@ impl GameEngine for PitchEngine {
                     seat: seat.clone(),
                     kitty_remaining: 0,
                 });
-                self.finish_kitty_and_burn()
+                self.finish_kitty()
             }
 
             PitchAction::Discard { card_ids } => {
@@ -2805,43 +2648,27 @@ impl GameEngine for PitchEngine {
 
                 let trump = self.trump.expect("trump set during exchange");
                 let mode = self.rules.points_mode;
-                let discard_set: HashSet<CardId> = card_ids.iter().copied().collect();
-                let mut kept = Vec::with_capacity(self.hands[seat_idx].len());
-                let mut burned_trumps = Vec::new();
-                let mut tossed_off = 0usize;
-                for card in self.hands[seat_idx].drain(..) {
-                    if discard_set.contains(&card.id) {
-                        if is_trump(&card, trump, mode) {
-                            burned_trumps.push(card);
-                        } else {
-                            tossed_off += 1;
-                        }
-                        self.discards.push(card);
+                self.hands[seat_idx].retain(|card| {
+                    if card_ids.contains(&card.id) {
+                        self.discards.push(*card);
+                        false
                     } else {
-                        kept.push(card);
+                        true
                     }
-                }
-                self.hands[seat_idx] = kept;
-
-                if !burned_trumps.is_empty() {
-                    self.seat_exchange[seat_idx].burned_trumps += burned_trumps.len();
-                    self.private_exchange[seat_idx]
-                        .burned_cards
-                        .extend(burned_trumps.iter().copied());
-                    self.exchange_log.push(ExchangeEvent::BurnedTrumps {
-                        seat: seat.clone(),
-                        count: burned_trumps.len(),
-                        hand_count: self.hands[seat_idx].len(),
-                    });
-                }
-                if tossed_off > 0 && self.seat_exchange[seat_idx].kept_initial == 0 {
-                    let kept_trumps = self.hands[seat_idx]
-                        .iter()
-                        .filter(|c| is_trump(c, trump, mode))
-                        .count();
-                    self.seat_exchange[seat_idx].kept_initial = kept_trumps;
-                    self.seat_exchange[seat_idx].discarded_offsuit += tossed_off;
-                }
+                });
+                let kept_trumps = self.hands[seat_idx]
+                    .iter()
+                    .filter(|c| is_trump(c, trump, mode))
+                    .count();
+                let private = &mut self.private_exchange[seat_idx];
+                private.drawn_trumps = private.kitty_cards.iter()
+                    .copied().filter(|c| is_trump(c, trump, mode)).collect();
+                private.drawn_card_ids = private.drawn_trumps.iter().map(|c| c.id).collect();
+                let summary = &mut self.seat_exchange[seat_idx];
+                summary.kept_initial = kept_trumps - private.drawn_trumps.len();
+                summary.discarded_offsuit = card_ids.len();
+                summary.drew_from_kitty = private.drawn_trumps.len();
+                summary.kitty_cards_looked = private.kitty_cards.len();
 
                 // Draw replacements from remaining stock if under keep_cards.
                 if self.hands[seat_idx].len() < self.rules.keep_cards && !self.stock.is_empty() {
@@ -2885,12 +2712,20 @@ impl GameEngine for PitchEngine {
                         self.seats[self.turn_idx]
                     )));
                 }
-                let legal = self.legal_play_card_ids(seat_idx);
-                if !legal.contains(&card_id) {
+                let Some(PlayChoice { card, burns }) = self
+                    .legal_plays(seat_idx)
+                    .into_iter()
+                    .find(|p| p.card.id == card_id)
+                else {
                     if !self.hands[seat_idx].iter().any(|c| c.id == card_id) {
                         return Err(ActionError::IllegalMove(format!(
                             "Card {card_id} is not in your hand."
                         )));
+                    }
+                    if self.hands[seat_idx].len() > self.rules.keep_cards {
+                        return Err(ActionError::IllegalMove(
+                            "Choose a card that protects the called card and keeps as many points as possible.".into(),
+                        ));
                     }
                     if self.rules.effective_trump_only() {
                         return Err(ActionError::IllegalMove(
@@ -2900,16 +2735,28 @@ impl GameEngine for PitchEngine {
                     return Err(ActionError::IllegalMove(
                         "You must follow the suit that was led.".into(),
                     ));
-                }
+                };
 
                 self.push_checkpoint();
                 self.pending_rewind = None;
-
-                let pos = self.hands[seat_idx]
-                    .iter()
-                    .position(|c| c.id == card_id)
-                    .expect("validated in hand");
-                let card = self.hands[seat_idx].remove(pos);
+                self.hands[seat_idx].retain(|c| c.id != card_id && !burns.contains(c));
+                if !burns.is_empty() {
+                    self.ensure_exchange_vectors();
+                    let count = burns.len();
+                    self.discards.extend_from_slice(&burns);
+                    self.private_exchange[seat_idx].burned_cards = burns;
+                    self.seat_exchange[seat_idx].burned_trumps = count;
+                    self.exchange_log.push(ExchangeEvent::BurnedTrumps {
+                        seat: seat.clone(),
+                        count,
+                        hand_count: self.hands[seat_idx].len(),
+                    });
+                    self.rebuild_seat_exchange_summaries();
+                    self.push_chatter(format!(
+                        "{seat} burned {count} excess {}.",
+                        if count == 1 { "trump" } else { "trumps" }
+                    ));
+                }
 
                 // Reveal partner if the called card (or called Joker) was just played.
                 if !self.partner_revealed {
@@ -3205,123 +3052,64 @@ impl PitchEngine {
         (kept_count, tossed)
     }
 
-    /// Formulaically burns excess trumps (`> keep_cards`) for `seat_idx` obeying the
-    /// strict point-protection hierarchy: all non-point trumps (lowest first, including K/Q
-    /// when holding enough point cards) are burned before any point card.
-    /// Returns `true` when the seat is finished (`<= keep_cards`), or `false` only when
-    /// `protected > keep_cards` so the player must choose which point card to drop.
-    fn auto_burn_excess_for_seat(&mut self, seat_idx: usize) -> bool {
-        let keep_limit = self.rules.keep_cards;
-        if self.hands[seat_idx].len() <= keep_limit {
-            self.exchanged[seat_idx] = true;
-            return true;
-        }
-        let trump = self.trump.expect("trump set before burn");
-        let mode = self.rules.points_mode;
-        let first_joker_high = self.rules.first_joker_high;
-        let called_id = self.called_partner_card_id;
-
-        let mut protected: Vec<Card> = Vec::new();
-        let mut non_points: Vec<Card> = Vec::new();
-        for card in self.hands[seat_idx].drain(..) {
-            if Some(card.id) == called_id || is_point_trump_card(&card, trump, mode) {
-                protected.push(card);
-            } else {
-                non_points.push(card);
-            }
-        }
-        // Weakest non-point trumps burn first (4 < 5 < ... < 9 < Q < K).
-        non_points.sort_by_key(|c| {
-            (
-                trump_strength_with_rules(c, trump, mode, first_joker_high).unwrap_or(0),
-                c.id,
-            )
-        });
-
-        let burned: Vec<Card>;
-        let finished: bool;
-        if protected.len() <= keep_limit {
-            let need_burn = (protected.len() + non_points.len()).saturating_sub(keep_limit);
-            burned = non_points.drain(..need_burn.min(non_points.len())).collect();
-            protected.extend(non_points);
-            self.hands[seat_idx] = protected;
-            self.exchanged[seat_idx] = true;
-            finished = true;
+    fn turn_kitty_card(&mut self, seat_idx: usize) -> (Card, bool) {
+        let card = self.stock.pop().expect("kitty card available");
+        let trump = self.trump.expect("trump set during kitty");
+        let kept = is_trump(&card, trump, self.rules.points_mode);
+        let private = &mut self.private_exchange[seat_idx];
+        let summary = &mut self.seat_exchange[seat_idx];
+        private.kitty_cards.push(card);
+        summary.kitty_cards_looked += 1;
+        if kept {
+            self.hands[seat_idx].push(card);
+            private.drawn_card_ids.push(card.id);
+            private.drawn_trumps.push(card);
+            summary.drew_from_kitty += 1;
         } else {
-            // Forced point sacrifice: sweep every remaining non-point trump automatically,
-            // leaving only protected point/called trumps for the player to pick among.
-            burned = non_points;
-            self.hands[seat_idx] = protected;
-            self.exchanged[seat_idx] = false;
-            finished = false;
+            self.discards.push(card);
+            summary.discarded_offsuit += 1;
         }
-
-        if !burned.is_empty() {
-            let count = burned.len();
-            self.discards.extend(burned.iter().copied());
-            self.private_exchange[seat_idx]
-                .burned_cards
-                .extend(burned.iter().copied());
-            self.seat_exchange[seat_idx].burned_trumps += count;
-            self.exchange_log.push(ExchangeEvent::BurnedTrumps {
-                seat: self.seats[seat_idx].clone(),
-                count,
-                hand_count: self.hands[seat_idx].len(),
-            });
-            self.push_chatter(format!(
-                "{} burned {count} excess {}.",
-                self.seats[seat_idx],
-                if count == 1 { "trump" } else { "trumps" }
-            ));
-        }
-        finished
+        (card, kept)
     }
 
-    fn auto_fill_kitty_holder(&mut self, seat_idx: usize) {
-        let trump = self.trump.expect("trump set during kitty fill");
-        let mode = self.rules.points_mode;
+    fn give_kitty_to(&mut self, seat_idx: usize, event: &str) -> String {
+        self.phase = PitchPhase::Kitty;
+        self.kitty_holder = Some(seat_idx);
+        self.turn_idx = seat_idx;
+        self.kitty_look_run = 0;
         let target = self.rules.keep_cards;
-        let mut cards_looked = 0usize;
-        let mut drawn: Vec<Card> = Vec::new();
+        let initial_count = self.hands[seat_idx].len();
+        let initial_stock = self.stock.len();
         while self.hands[seat_idx].len() < target && !self.stock.is_empty() {
-            if let Some(card) = self.stock.pop() {
-                cards_looked += 1;
-                if is_trump(&card, trump, mode) {
-                    self.hands[seat_idx].push(card);
-                    self.private_exchange[seat_idx].drawn_card_ids.push(card.id);
-                    drawn.push(card);
-                } else {
-                    self.discards.push(card);
-                    self.seat_exchange[seat_idx].discarded_offsuit += 1;
-                }
-            }
+            self.turn_kitty_card(seat_idx);
         }
+        let cards_looked = initial_stock - self.stock.len();
         if cards_looked > 0 {
-            self.private_exchange[seat_idx]
-                .drawn_trumps
-                .extend(drawn.iter().copied());
-            self.seat_exchange[seat_idx].drew_from_kitty += drawn.len();
-            self.seat_exchange[seat_idx].kitty_cards_looked += cards_looked;
             let hand_count = self.hands[seat_idx].len();
-            let seat_name = self.seats[seat_idx].clone();
+            let drew_trumps = hand_count - initial_count;
+            let seat = self.seats[seat_idx].clone();
             self.exchange_log.push(ExchangeEvent::KittyAutoFill {
-                seat: seat_name.clone(),
-                drew_trumps: drawn.len(),
+                seat: seat.clone(),
+                drew_trumps,
                 cards_looked,
                 hand_count,
                 kitty_remaining: self.stock.len(),
             });
             if hand_count >= target {
                 self.push_chatter(format!(
-                    "{seat_name} drew {} from the kitty to fill to {hand_count}.",
-                    drawn.len()
+                    "{seat} drew {drew_trumps} from the kitty to fill to {hand_count}."
                 ));
             } else {
                 self.push_chatter(format!(
-                    "{seat_name} drew {} from the kitty (now {hand_count}; kitty empty).",
-                    drawn.len()
+                    "{seat} drew {drew_trumps} from the kitty (now {hand_count}, kitty empty)."
                 ));
             }
+        }
+        if self.stock.is_empty() {
+            self.finish_kitty()
+        } else {
+            self.rebuild_seat_exchange_summaries();
+            event.to_string()
         }
     }
 
@@ -3339,22 +3127,12 @@ impl PitchEngine {
         }
     }
 
-    fn finish_kitty_and_burn(&mut self) -> String {
+    fn finish_kitty(&mut self) -> String {
         self.kitty_holder = None;
         self.kitty_look_run = 0;
-        for i in 0..self.seats.len() {
-            if !self.exchanged[i] {
-                self.auto_burn_excess_for_seat(i);
-            }
-        }
+        self.exchanged.fill(true);
         self.rebuild_seat_exchange_summaries();
-        if self.exchanged.iter().all(|&d| d) {
-            self.enter_play_or_score("kitty_complete")
-        } else {
-            self.phase = PitchPhase::Exchange;
-            self.turn_idx = self.exchanged.iter().position(|&d| !d).unwrap_or(0);
-            "kitty_complete_point_burn_needed".to_string()
-        }
+        self.enter_play_or_score("kitty_complete")
     }
 
     fn enter_play_or_score(&mut self, play_event: &str) -> String {
@@ -3589,10 +3367,40 @@ mod tests {
             );
         }
         assert_eq!(spec_view.state["your_hand"].as_array().unwrap().len(), 0);
+        assert!(spec_view.state["your_exchange"].is_null());
+        assert_eq!(spec_view.legal_actions["allowed"], json!([]));
 
         // Each seated player sees ONLY their own hand — never another seat's hand or stock.
         for (idx, seat_id) in engine.seats.iter().enumerate() {
             let view = engine.view_for(Some(seat_id.clone()));
+            let play = view.legal_actions["allowed"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|a| a.get("burns_by_play").is_some());
+            if engine.phase == PitchPhase::Play && idx == engine.turn_idx {
+                let play = play.expect("active player must see their own preview");
+                let previews = play["burns_by_play"].as_object().unwrap();
+                let ids = play["playable_card_ids"].as_array().unwrap();
+                assert_eq!(previews.len(), ids.len());
+                let hand = &engine.hands[idx];
+                for id in ids {
+                    let burns = previews[&id.to_string()].as_array().unwrap();
+                    assert_eq!(
+                        burns.len(),
+                        hand.len().saturating_sub(engine.rules.keep_cards)
+                    );
+                    for burn in burns {
+                        assert_ne!(burn, id);
+                        assert!(hand.iter().any(|c| c.id == *burn));
+                    }
+                }
+            } else {
+                assert!(
+                    play.is_none(),
+                    "non-acting seat received a private burn preview"
+                );
+            }
             let mut visible = HashSet::new();
             collect_card_ids_in_json(&view.state, &mut visible);
             for (other_idx, other_hand) in engine.hands.iter().enumerate() {
@@ -3622,7 +3430,7 @@ mod tests {
                     pe.burned_cards
                         .iter()
                         .map(|c| c.id)
-                        .chain(pe.last_kitty_flip.iter().map(|f| f.card.id))
+                        .chain(pe.kitty_cards.iter().map(|c| c.id))
                         .collect()
                 })
                 .unwrap_or_default();
@@ -3650,28 +3458,21 @@ mod tests {
         }
     }
 
-    /// Pick legal discard IDs for a seat to satisfy current Pitch rules.
     fn choose_legal_discards(engine: &PitchEngine, seat_idx: usize) -> Vec<CardId> {
-        let trump = engine.trump.unwrap();
-        let mode = engine.rules.points_mode;
-        let hand = &engine.hands[seat_idx];
-        let trump_count = hand.iter().filter(|c| is_trump(c, trump, mode)).count();
-        let need_drop = if engine.rules.effective_trump_only() {
-            hand.len().saturating_sub(trump_count.min(engine.rules.keep_cards))
-        } else {
-            hand.len().saturating_sub(engine.rules.keep_cards)
-        };
-        let mut candidates: Vec<&Card> = hand
-            .iter()
-            .filter(|c| Some(c.id) != engine.called_partner_card_id)
-            .collect();
-        // Sort non-trump first, then non-point trump, then point trump last.
-        candidates.sort_by_key(|c| {
-            let t = is_trump(c, trump, mode) as u8;
-            let p = is_point_trump_card(c, trump, mode) as u8;
-            (t, p, c.id)
-        });
-        candidates.into_iter().take(need_drop).map(|c| c.id).collect()
+        let view = engine.view_for(Some(engine.seats[seat_idx].clone()));
+        let options = &view.legal_actions["allowed"][0];
+        assert_eq!(options["action"], "discard");
+        let mut ids: Vec<CardId> =
+            serde_json::from_value(options["discardable_card_ids"].clone()).unwrap();
+        ids.truncate(options["min_cards"].as_u64().unwrap() as usize);
+        ids
+    }
+
+    fn playable_ids(engine: &PitchEngine) -> Vec<CardId> {
+        let view = engine.view_for(Some(engine.seats[engine.turn_idx].clone()));
+        let play = &view.legal_actions["allowed"][0];
+        assert_eq!(play["action"], "play_card");
+        serde_json::from_value(play["playable_card_ids"].clone()).unwrap()
     }
 
     #[test]
@@ -3771,32 +3572,13 @@ mod tests {
         }
         assert!(engine.view_for(None).state["partner_seat"].is_null());
 
-        // 4. Auto-discard: formulaic discards already swept straight into Play;
-        //    only seats with > 6 protected point/called trumps pause in Exchange.
-        if engine.phase == PitchPhase::Exchange {
-            for i in 0..5 {
-                if !engine.exchanged[i] {
-                    let s = engine.seats[i].clone();
-                    let drop_ids = choose_legal_discards(&engine, i);
-                    engine
-                        .apply_action(
-                            s,
-                            Some(engine.version()),
-                            json!({"action": "discard", "card_ids": drop_ids}),
-                        )
-                        .unwrap();
-                    assert_card_conservation(&engine);
-                    assert_secrecy(&engine);
-                }
-            }
-        }
         assert_eq!(engine.phase, PitchPhase::Play);
         assert!(
             !engine.exchange_log.is_empty(),
             "public exchange_log must explain what each seat kept/drew/burned"
         );
+        assert_eq!(engine.hands.iter().map(Vec::len).sum::<usize>(), 17);
         for h in &engine.hands {
-            assert!(h.len() <= 6);
             assert!(
                 h.iter().all(|c| is_trump(c, chosen_suit, PointsMode::Thirteen)),
                 "default 13-pt Pitch is trump-only; no non-trump card may enter Play"
@@ -3815,7 +3597,7 @@ mod tests {
         // Test agreed rewind on the very first card play!
         let pre_play_version = engine.version();
         let leader = engine.seats[engine.turn_idx].clone();
-        let first_card = engine.legal_play_card_ids(engine.turn_idx)[0];
+        let first_card = playable_ids(&engine)[0];
         engine
             .apply_action(
                 leader.clone(),
@@ -3867,7 +3649,7 @@ mod tests {
         while engine.phase == PitchPhase::Play {
             let turn = engine.turn_idx;
             let seat = engine.seats[turn].clone();
-            let legal = engine.legal_play_card_ids(turn);
+            let legal = playable_ids(&engine);
             assert!(!legal.is_empty());
             let card_id = legal[0];
             let was_revealed = engine.partner_revealed;
@@ -4012,7 +3794,7 @@ mod tests {
         while engine.phase == PitchPhase::Play {
             let turn = engine.turn_idx;
             let seat = engine.seats[turn].clone();
-            let legal = engine.legal_play_card_ids(turn);
+            let legal = playable_ids(&engine);
             if !tested_illegal_follow {
                 if let Some(illegal_card) = engine.hands[turn]
                     .iter()
@@ -4073,21 +3855,11 @@ mod tests {
                     json!({"action": "choose_trump", "suit": "spades", "call_partner_rank": "ace"}),
                 )
                 .unwrap();
-            if engine.phase == PitchPhase::Exchange {
-                for i in 0..5 {
-                    if !engine.exchanged[i] {
-                        let s = engine.seats[i].clone();
-                        let d = choose_legal_discards(&engine, i);
-                        engine
-                            .apply_action(s, Some(engine.version()), json!({"action": "discard", "card_ids": d}))
-                            .unwrap();
-                    }
-                }
-            }
+            assert_eq!(engine.phase, PitchPhase::Play);
             while engine.phase == PitchPhase::Play {
                 let turn = engine.turn_idx;
                 let s = engine.seats[turn].clone();
-                let cid = engine.legal_play_card_ids(turn)[0];
+                let cid = playable_ids(&engine)[0];
                 engine
                     .apply_action(s, Some(engine.version()), json!({"action": "play_card", "card_id": cid}))
                     .unwrap();
@@ -4204,8 +3976,8 @@ mod tests {
         }
         assert_eq!(e4.stock.len(), 0, "entire 4-player kitty must be exhausted");
         assert_eq!(e4.phase, PitchPhase::Play);
+        assert_eq!(e4.hands.iter().map(Vec::len).sum::<usize>(), 16);
         for h in &e4.hands {
-            assert!(h.len() <= 6);
             assert!(h.iter().all(|c| is_trump(c, Suit::Clubs, PointsMode::Ten)));
         }
         assert_card_conservation(&e4);
@@ -4564,21 +4336,12 @@ mod tests {
             json!({"action": "choose_trump", "suit": "hearts", "call_partner_rank": "ace"}),
         )
         .unwrap();
-        if fast.phase == PitchPhase::Exchange {
-            for i in 0..5 {
-                if !fast.exchanged[i] {
-                    let s = fast.seats[i].clone();
-                    let d = choose_legal_discards(&fast, i);
-                    fast.apply_action(s, Some(fast.version()), json!({"action": "discard", "card_ids": d}))
-                        .unwrap();
-                }
-            }
-        }
+        assert_eq!(fast.phase, PitchPhase::Play);
         let mut last_res = None;
         while fast.phase == PitchPhase::Play {
             let turn = fast.turn_idx;
             let s = fast.seats[turn].clone();
-            let cid = fast.legal_play_card_ids(turn)[0];
+            let cid = playable_ids(&fast)[0];
             last_res = Some(
                 fast.apply_action(s, Some(fast.version()), json!({"action": "play_card", "card_id": cid}))
                     .unwrap(),
@@ -4642,26 +4405,15 @@ mod tests {
             assert_card_conservation(&engine);
             assert_secrecy(&engine);
 
-            // Exchange (auto-discard already completes formulaic seats; only point-burn pauses)
-            if engine.phase == PitchPhase::Exchange {
-                for i in 0..5 {
-                    if !engine.exchanged[i] {
-                        let s = engine.seats[i].clone();
-                        let d = choose_legal_discards(&engine, i);
-                        engine
-                            .apply_action(s, Some(engine.version()), json!({"action": "discard", "card_ids": d}))
-                            .unwrap();
-                        assert_card_conservation(&engine);
-                        assert_secrecy(&engine);
-                    }
-                }
-            }
+            assert_eq!(engine.phase, PitchPhase::Play);
+            assert_eq!(engine.hands.iter().map(Vec::len).sum::<usize>(), 17);
+            assert!(engine.seat_exchange.iter().all(|e| e.burned_trumps == 0));
 
             // Play all tricks (every played card MUST be trump under default trump-only rules!)
             while engine.phase == PitchPhase::Play {
                 let turn = engine.turn_idx;
                 let s = engine.seats[turn].clone();
-                let legal = engine.legal_play_card_ids(turn);
+                let legal = playable_ids(&engine);
                 assert!(!legal.is_empty());
                 let cid = legal[0];
                 let card = engine.hands[turn].iter().find(|c| c.id == cid).copied().unwrap();
@@ -4682,237 +4434,397 @@ mod tests {
                 ledger.bidding_team_points + ledger.defending_team_points,
                 ledger.total_awarded_points
             );
-            // Unless a single seat literally drew 7+ point trumps in one hand and had to discard 1
-            // as an enforced last resort, every 5-handed 13-point hand awards all 13 points!
-            let discarded_point_cards = engine
+            let dead_points: i32 = engine
                 .discards
                 .iter()
                 .filter(|c| is_point_trump_card(c, suit, PointsMode::Thirteen))
-                .count();
-            if discarded_point_cards == 0 {
-                assert_eq!(
-                    ledger.total_awarded_points, 13,
-                    "seed {seed} expected 13 awarded points, got {:?}",
-                    ledger.awards
-                );
-            }
+                .map(|c| if c.rank() == Some(Rank::Three) { 3 } else { 1 })
+                .sum();
+            assert_eq!(ledger.total_awarded_points + dead_points, 13, "seed {seed}");
         }
     }
 
-    #[test]
-    fn called_king_and_six_point_trumps_fit_the_exchange() {
-        let mut game = PitchEngine::new(five_seats(), PitchRules::default()).unwrap();
-        let deck = DeckSpec::PITCH_54.build();
-        let hand = [
-            "3♥", "Lo☆", "8♣", "5♦", "8♥", "7♦", "A♥", "10♠", "Q♣",
-            "J♣", "J♦", "6♣", "3♦", "10♦", "K♥", "7♠", "J♥", "A♣",
-        ];
-        let id = |label: &str| deck.iter().find(|c| c.short_label() == label).unwrap().id;
-        let (king, eight, joker) = (id("K♥"), id("8♥"), id("Lo☆"));
-        game.hands = vec![vec![]; 5];
-        game.stock.clear();
-        (game.hands[3], game.discards) = deck
-            .into_iter()
-            .partition(|c| hand.contains(&c.short_label().as_str()));
-        game.high_bidder = Some(3);
-        game.trump = Some(Suit::Hearts);
-        game.called_partner_spec = Some(CalledPartnerSpec::TrumpRank { rank: Rank::King });
-        game.refresh_called_partner_owner();
-        game.phase = PitchPhase::Exchange;
-        assert_eq!(game.called_partner_card_id, Some(king));
-        let view = game.view_for(Some("jo".into()));
-        let discard = &view.legal_actions["allowed"][0];
-        let options: Vec<CardId> =
-            serde_json::from_value(discard["discardable_card_ids"].clone()).unwrap();
-        let mut drop: Vec<CardId> =
-            serde_json::from_value(discard["mandatory_discard_card_ids"].clone()).unwrap();
-        assert_eq!(discard["min_cards"], 12);
-        assert_eq!(drop.len(), 11);
-        assert!(drop.contains(&eight));
-        assert!(!options.contains(&king));
-        assert!(options.contains(&joker));
-        drop.push(king);
-        assert!(game.validate_discard(3, &drop).is_err());
-        drop.pop();
-        drop.push(joker);
-        game.apply_action("jo".into(), None, json!({"action": "discard", "card_ids": drop}))
-            .unwrap();
-        assert_eq!(game.hands[3].len(), 6);
-        assert!(game.hands[3].iter().any(|c| c.id == king));
-        assert_card_conservation(&game);
-    }
-
-    #[test]
-    fn two_and_ace_are_protected_point_cards_enforced_last_resort() {
-        let deck = DeckSpec::PITCH_54.build();
-        let find_std = |s: Suit, r: Rank| {
-            *deck
-                .iter()
-                .find(|c| matches!(c.face, CardFace::Standard { suit, rank } if suit == s && rank == r))
-                .unwrap()
+    // The first two chairs and the kitty have the specified cards, padded
+    // with off-suits. Deal the rest of the physical deck to the other seats.
+    fn hearts_deal(
+        seats: Vec<SeatId>,
+        deal_cards: usize,
+        bidder: &[&str],
+        next: &[&str],
+        kitty: &[&str],
+    ) -> PitchEngine {
+        let rules = PitchRules {
+            deal_cards,
+            enable_cut_ritual: false,
+            seed: Some(1),
+            ..PitchRules::default()
         };
-        let hi_joker = *deck
-            .iter()
-            .find(|c| matches!(c.face, CardFace::Joker { joker: JokerKind::High }))
-            .unwrap();
-        let lo_joker = *deck
-            .iter()
-            .find(|c| matches!(c.face, CardFace::Joker { joker: JokerKind::Low }))
-            .unwrap();
-
-        let trump = Suit::Clubs;
-        let a_c = find_std(Suit::Clubs, Rank::Ace);
-        let j_c = find_std(Suit::Clubs, Rank::Jack);
-        let off_j = find_std(Suit::Spades, Rank::Jack);
-        let ten_c = find_std(Suit::Clubs, Rank::Ten);
-        let nine_c = find_std(Suit::Clubs, Rank::Nine);
-        let eight_c = find_std(Suit::Clubs, Rank::Eight);
-        let four_c = find_std(Suit::Clubs, Rank::Four);
-        let three_c = find_std(Suit::Clubs, Rank::Three);
-        let two_c = find_std(Suit::Clubs, Rank::Two);
-
-        assert!(is_point_trump_card(&a_c, trump, PointsMode::Thirteen));
-        assert!(is_point_trump_card(&two_c, trump, PointsMode::Thirteen));
-        assert!(is_point_trump_card(&three_c, trump, PointsMode::Thirteen));
-        assert!(is_point_trump_card(&off_j, trump, PointsMode::Thirteen));
-        assert!(is_point_trump_card(&lo_joker, trump, PointsMode::Thirteen));
-        assert!(!is_point_trump_card(&nine_c, trump, PointsMode::Thirteen));
-        assert!(!is_point_trump_card(&eight_c, trump, PointsMode::Thirteen));
-        assert!(!is_point_trump_card(&four_c, trump, PointsMode::Thirteen));
-
-        // Scenario 1: Exact hand from live playtest — 5 point trumps (A♣, J♠, LO☆, 3♣, 2♣)
-        // + 3 non-point trumps (9♣, 8♣, 4♣) + 10 off-suit cards = 18 cards.
-        let off_ten: Vec<Card> = deck
-            .iter()
-            .copied()
-            .filter(|c| !is_trump(c, trump, PointsMode::Thirteen))
-            .take(10)
-            .collect();
-        let mut bidder_hand = vec![a_c, off_j, lo_joker, nine_c, eight_c, four_c, three_c, two_c];
-        bidder_hand.extend(off_ten.iter().copied());
-
-        let mut rules = PitchRules::default();
-        rules.enable_cut_ritual = false;
-        rules.seed = Some(7);
-        let mut engine = PitchEngine::new(five_seats(), rules).unwrap();
-        engine.phase = PitchPhase::Exchange;
-        engine.trump = Some(trump);
-        engine.high_bidder = Some(0);
-        engine.high_bid = Some(7);
-        engine.going_alone = true;
-        engine.exchanged = vec![false, true, true, true, true];
-        engine.stock.clear();
-        let used: HashSet<CardId> = bidder_hand.iter().map(|c| c.id).collect();
-        engine.hands = vec![bidder_hand, vec![], vec![], vec![], vec![]];
-        engine.discards = deck.iter().copied().filter(|c| !used.contains(&c.id)).collect();
-        assert_card_conservation(&engine);
-
-        // Legal actions must protect ALL 5 point cards (including 2♣ and A♣)!
-        let view = engine.view_for(Some("grandpa".into()));
-        let disc_action = view.legal_actions["allowed"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|a| a["action"] == "discard")
-            .unwrap();
-        let discardable: HashSet<CardId> = disc_action["discardable_card_ids"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|v| v.as_u64().unwrap() as CardId)
-            .collect();
-        for protected in [a_c, off_j, lo_joker, three_c, two_c] {
-            assert!(
-                !discardable.contains(&protected.id),
-                "Point card {:?} MUST NOT be discardable when <= 6 point trumps exist",
-                protected
-            );
+        let mut game = PitchEngine::new(seats, rules).unwrap();
+        let mut deck = DeckSpec::PITCH_54.build();
+        let mut take = |labels: &[&str]| -> Vec<Card> {
+            labels
+                .iter()
+                .map(|&label| {
+                    let i = deck.iter().position(|c| c.short_label() == label).unwrap();
+                    deck.remove(i)
+                })
+                .collect()
+        };
+        let kitty_size = game.stock.len();
+        game.stock = take(kitty);
+        game.hands[0] = take(bidder);
+        game.hands[1] = take(next);
+        deck.sort_by_key(|c| is_trump(c, Suit::Hearts, game.rules.points_mode));
+        game.stock
+            .extend(deck.drain(..kitty_size - game.stock.len()));
+        game.stock.reverse();
+        for (i, hand) in game.hands.iter_mut().enumerate() {
+            if i > 1 {
+                hand.clear();
+            }
+            hand.extend(deck.drain(..deal_cards - hand.len()));
         }
-        for flex in [nine_c, eight_c, four_c] {
-            assert!(discardable.contains(&flex.id));
-        }
+        game.phase = PitchPhase::ChooseTrumpAndPartner;
+        game.high_bidder = Some(0);
+        game.high_bid = Some(7);
+        game.turn_idx = 0;
+        assert_card_conservation(&game);
+        game
+    }
 
-        // Attempting to discard 2♣ + 4♣ while keeping 9♣ and 8♣ MUST fail!
-        let mut bad_ids: Vec<CardId> = off_ten.iter().map(|c| c.id).collect();
-        bad_ids.push(four_c.id);
-        bad_ids.push(two_c.id);
-        let err = engine
-            .apply_action(
-                "grandpa".into(),
-                Some(engine.version()),
-                json!({"action": "discard", "card_ids": bad_ids}),
-            )
-            .unwrap_err();
-        assert!(matches!(err, ActionError::IllegalMove(_)));
-
-        // Attempting to discard A♣ + 4♣ while keeping 9♣ and 8♣ MUST also fail!
-        let mut bad_ace_ids: Vec<CardId> = off_ten.iter().map(|c| c.id).collect();
-        bad_ace_ids.push(four_c.id);
-        bad_ace_ids.push(a_c.id);
-        let err = engine
-            .apply_action(
-                "grandpa".into(),
-                Some(engine.version()),
-                json!({"action": "discard", "card_ids": bad_ace_ids}),
-            )
-            .unwrap_err();
-        assert!(matches!(err, ActionError::IllegalMove(_)));
-
-        // Discarding all 10 off-suits + 4♣ + 8♣ (keeping A♣, J♠, LO☆, 9♣, 3♣, 2♣) SUCCEEDS!
-        let mut good_ids: Vec<CardId> = off_ten.iter().map(|c| c.id).collect();
-        good_ids.push(four_c.id);
-        good_ids.push(eight_c.id);
-        engine
-            .apply_action(
-                "grandpa".into(),
-                Some(engine.version()),
-                json!({"action": "discard", "card_ids": good_ids}),
-            )
-            .unwrap();
-        assert_eq!(engine.hands[0].len(), 6);
-        assert!(engine.hands[0].iter().any(|c| c.id == two_c.id));
-        assert_card_conservation(&engine);
-
-        // Scenario 2 (Enforced last resort): 7 point trumps + 1 non-point trump (4♣) + 10 off-suits.
-        let mut last_resort_hand = vec![a_c, j_c, off_j, hi_joker, lo_joker, ten_c, two_c, four_c];
-        last_resort_hand.extend(off_ten.iter().copied());
-        let mut e2 = PitchEngine::new(five_seats(), PitchRules { enable_cut_ritual: false, seed: Some(8), ..Default::default() }).unwrap();
-        e2.phase = PitchPhase::Exchange;
-        e2.trump = Some(trump);
-        e2.high_bidder = Some(0);
-        e2.high_bid = Some(8);
-        e2.going_alone = true;
-        e2.exchanged = vec![false, true, true, true, true];
-        e2.stock.clear();
-        let used2: HashSet<CardId> = last_resort_hand.iter().map(|c| c.id).collect();
-        e2.hands = vec![last_resort_hand, vec![], vec![], vec![], vec![]];
-        e2.discards = deck.iter().copied().filter(|c| !used2.contains(&c.id)).collect();
-        assert_card_conservation(&e2);
-
-        // Still forbidden to keep 4♣ while tossing 2♣ + 10♣!
-        let mut illegal_keep_nonpoint: Vec<CardId> = off_ten.iter().map(|c| c.id).collect();
-        illegal_keep_nonpoint.push(two_c.id);
-        illegal_keep_nonpoint.push(ten_c.id);
-        assert!(e2
-            .apply_action(
-                "grandpa".into(),
-                Some(e2.version()),
-                json!({"action": "discard", "card_ids": illegal_keep_nonpoint}),
-            )
-            .is_err());
-
-        // Dropping all 10 off-suits + 4♣ + 2♣ (last-resort point drop) SUCCEEDS!
-        let mut legal_last_resort: Vec<CardId> = off_ten.iter().map(|c| c.id).collect();
-        legal_last_resort.push(four_c.id);
-        legal_last_resort.push(two_c.id);
-        e2.apply_action(
-            "grandpa".into(),
-            Some(e2.version()),
-            json!({"action": "discard", "card_ids": legal_last_resort}),
+    fn choose_hearts(game: &mut PitchEngine, call: &str) {
+        game.apply_action(
+            game.seats[0].clone(),
+            None,
+            json!({"action": "choose_trump", "suit": "hearts", "call_partner_rank": call}),
         )
         .unwrap();
-        assert_eq!(e2.hands[0].len(), 6);
-        assert_card_conservation(&e2);
+    }
+
+    fn rewind_with_host(game: &mut PitchEngine, proposer: &str) {
+        game.apply_action(proposer.into(), None, json!({"action": "propose_rewind"}))
+            .unwrap();
+        let result = game
+            .apply_action(
+                game.seats[0].clone(),
+                None,
+                json!({"action": "approve_rewind"}),
+            )
+            .unwrap();
+        assert_eq!(result.event, "rewound");
+    }
+
+    fn card_named(label: &str) -> Card {
+        DeckSpec::PITCH_54
+            .build()
+            .into_iter()
+            .find(|c| c.short_label() == label)
+            .unwrap()
+    }
+
+    #[test]
+    fn five_handed_kitty_is_private_and_each_lead_has_its_own_burn() {
+        let kitty = ["4♣", "J♦", "6♦", "K♠", "9♥", "3♣", "4♦", "7♦", "A♥"];
+        let mut game = hearts_deal(
+            five_seats(),
+            9,
+            &["6♥", "2♥", "3♥", "Lo☆", "K♥"],
+            &[],
+            &kitty,
+        );
+        choose_hearts(&mut game, "jack");
+        assert_eq!(game.phase, PitchPhase::Play);
+        let bidder = game.view_for(Some("grandpa".into()));
+        let exchange = &bidder.state["your_exchange"];
+        assert_eq!(exchange["kitty_cards"], json!(kitty.map(card_named)));
+        assert_eq!(
+            exchange["drawn_trumps"],
+            json!(["J♦", "9♥", "A♥"].map(card_named))
+        );
+        assert_eq!(exchange["burned_cards"], json!([]));
+        assert_eq!(bidder.state["your_hand"].as_array().unwrap().len(), 8);
+        let public = game.view_for(None);
+        assert!(public.state["your_exchange"].is_null());
+        assert_eq!(public.state["hand_counts"]["grandpa"], 8);
+        let counts = &public.state["seat_exchange"]["grandpa"];
+        assert_eq!(counts["kept_initial"], 5);
+        assert_eq!(counts["kitty_cards_looked"], 9);
+        assert_eq!(counts["drew_from_kitty"], 3);
+        assert_eq!(counts["burned_trumps"], 0);
+        assert_secrecy(&game);
+
+        let [six, nine, king, ace] = ["6♥", "9♥", "K♥", "A♥"].map(card_named);
+        let previews = &bidder.legal_actions["allowed"][0]["burns_by_play"];
+        assert_eq!(previews[ace.id.to_string()], json!([six.id, nine.id]));
+        assert_eq!(previews[six.id.to_string()], json!([nine.id, king.id]));
+        let before = game.snapshot();
+        for (actor, version, card) in [
+            ("may", game.version(), six),
+            ("grandpa", game.version() - 1, ace),
+            ("grandpa", game.version(), card_named("4♣")),
+        ] {
+            assert!(
+                game.apply_action(
+                    actor.into(),
+                    Some(version),
+                    json!({"action": "play_card", "card_id": card.id})
+                )
+                .is_err()
+            );
+            assert_eq!(game.snapshot(), before);
+        }
+        for (play, burns) in [(six, [nine, king]), (ace, [six, nine])] {
+            let mut restored = restore(before.clone()).unwrap();
+            let actor = "grandpa".to_string();
+            restored
+                .apply_action(
+                    actor.clone(),
+                    None,
+                    json!({"action": "play_card", "card_id": play.id}),
+                )
+                .unwrap();
+            let own = restored.view_for(Some(actor));
+            assert_eq!(own.state["current_trick"][0]["card"], json!(play));
+            assert_eq!(own.state["your_exchange"]["burned_cards"], json!(burns));
+            assert_eq!(own.state["your_hand"].as_array().unwrap().len(), 5);
+            let other = restored.view_for(Some("may".into()));
+            assert_eq!(other.state["your_exchange"]["kitty_cards"], json!([]));
+            assert_eq!(other.state["your_exchange"]["burned_cards"], json!([]));
+            assert_eq!(other.state["hand_counts"]["grandpa"], 5);
+            assert_eq!(
+                other.state["exchange_log"]
+                    .as_array()
+                    .unwrap()
+                    .last()
+                    .unwrap(),
+                &json!({"kind": "burned_trumps", "seat": "grandpa", "count": 2, "hand_count": 5})
+            );
+        }
+    }
+
+    #[test]
+    fn defender_keeps_excess_across_team_kitty_and_another_players_lead() {
+        for (seats, deal) in [
+            (four_seats(), 9),
+            (five_seats(), 9),
+            (six_seats(), 8),
+            (six_seats(), 9),
+        ] {
+            let mut game = hearts_deal(
+                seats,
+                deal,
+                &["A♥", "J♦", "J♥", "10♥", "9♥", "8♥"],
+                &["2♥", "3♥", "4♥", "5♥", "6♥", "7♥", "K♥"],
+                &[],
+            );
+            let bidder = game.seats[0].clone();
+            let defender = game.seats[1].clone();
+            choose_hearts(&mut game, "alone");
+            if game.phase == PitchPhase::Kitty {
+                assert_eq!(game.hands[1].len(), 7);
+                assert_eq!(game.seat_exchange[1].burned_trumps, 0);
+                game.apply_action(bidder.clone(), None, json!({"action": "kitty_pass"}))
+                    .unwrap();
+            }
+            assert_eq!(game.phase, PitchPhase::Play);
+            assert_eq!(game.hands[1].len(), 7);
+            let ace = card_named("A♥");
+            let lead = &game.view_for(Some(bidder.clone())).legal_actions["allowed"][0];
+            assert_eq!(lead["burns_by_play"][ace.id.to_string()], json!([]));
+            game.apply_action(
+                bidder,
+                None,
+                json!({"action": "play_card", "card_id": ace.id}),
+            )
+            .unwrap();
+            let public = game.view_for(None);
+            assert_eq!(public.state["hand_counts"][&defender], 7);
+            assert_eq!(public.state["seat_exchange"][&defender]["burned_trumps"], 0);
+            assert!(game.private_exchange[1].burned_cards.is_empty());
+            let [four, five] = ["4♥", "5♥"].map(card_named);
+            game.apply_action(
+                defender.clone(),
+                None,
+                json!({"action": "play_card", "card_id": four.id}),
+            )
+            .unwrap();
+            assert_eq!(game.private_exchange[1].burned_cards, [five]);
+            assert_eq!(game.view_for(None).state["hand_counts"][&defender], 5);
+            assert_eq!(game.seat_exchange[1].burned_trumps, 1);
+            assert_card_conservation(&game);
+            assert_secrecy(&game);
+        }
+    }
+
+    #[test]
+    fn called_king_is_protected_even_when_a_point_must_burn() {
+        let mut game = hearts_deal(
+            five_seats(),
+            9,
+            &["3♥", "Lo☆", "8♥", "A♥", "J♦", "3♦", "K♥", "J♥"],
+            &[],
+            &[],
+        );
+        choose_hearts(&mut game, "king");
+        assert_eq!(game.phase, PitchPhase::Play);
+        let [king, eight, three, off_three] = ["K♥", "8♥", "3♥", "3♦"].map(card_named);
+        let allowed = game.view_for(Some("grandpa".into())).legal_actions;
+        let previews = &allowed["allowed"][0]["burns_by_play"];
+        assert!(previews.get(eight.id.to_string()).is_none());
+        assert_eq!(
+            previews[king.id.to_string()],
+            json!([eight.id, off_three.id])
+        );
+        assert_eq!(
+            previews[off_three.id.to_string()],
+            json!([eight.id, three.id])
+        );
+        game.apply_action(
+            "grandpa".into(),
+            None,
+            json!({"action": "play_card", "card_id": off_three.id}),
+        )
+        .unwrap();
+        assert_eq!(game.private_exchange[0].burned_cards, [eight, three]);
+        assert!(game.hands[0].contains(&king));
+        assert!(!game.partner_revealed);
+        assert_card_conservation(&game);
+        assert_secrecy(&game);
+    }
+
+    #[test]
+    fn a_play_that_would_burn_the_called_card_is_never_offered() {
+        let mut game = hearts_deal(five_seats(), 9, &["K♥", "A♥", "4♥", "2♥"], &[], &[]);
+        game.rules.keep_cards = 1;
+        choose_hearts(&mut game, "king");
+        let [king, ace, four, two] = ["K♥", "A♥", "4♥", "2♥"].map(card_named);
+        assert_eq!(playable_ids(&game), [king.id]);
+        let before = game.snapshot();
+        assert!(
+            game.apply_action(
+                "grandpa".into(),
+                None,
+                json!({"action": "play_card", "card_id": ace.id})
+            )
+            .is_err()
+        );
+        assert_eq!(game.snapshot(), before);
+        game.apply_action(
+            "grandpa".into(),
+            None,
+            json!({"action": "play_card", "card_id": king.id}),
+        )
+        .unwrap();
+        assert!(game.partner_revealed);
+        assert!(game.hands[0].is_empty());
+        assert_eq!(game.private_exchange[0].burned_cards, [four, two, ace]);
+        assert_card_conservation(&game);
+        assert_secrecy(&game);
+    }
+
+    #[test]
+    fn manual_exchange_discards_only_off_suits_even_with_eight_trumps() {
+        for trump_only in [true, false] {
+            let mut game = hearts_deal(
+                five_seats(),
+                9,
+                &["A♥", "J♦", "Lo☆", "9♥", "8♥", "4♥", "3♥", "2♥"],
+                &[],
+                &[],
+            );
+            game.rules.auto_discard = false;
+            game.rules.trump_only = trump_only;
+            choose_hearts(&mut game, "alone");
+            assert_eq!(game.phase, PitchPhase::Exchange);
+            let discard = &game.view_for(Some("grandpa".into())).legal_actions["allowed"][0];
+            assert_eq!(discard["min_cards"], 10);
+            assert_eq!(discard["max_cards"], 10);
+            assert_eq!(discard["keep_cards"], 8);
+            assert_eq!(
+                discard["mandatory_discard_card_ids"],
+                discard["discardable_card_ids"]
+            );
+            let off = choose_legal_discards(&game, 0);
+            let before = game.snapshot();
+            for card in ["2♥", "A♥", "4♥"] {
+                let mut illegal = off.clone();
+                illegal[0] = card_named(card).id;
+                assert!(
+                    game.apply_action(
+                        "grandpa".into(),
+                        None,
+                        json!({"action": "discard", "card_ids": illegal})
+                    )
+                    .is_err()
+                );
+                assert_eq!(game.snapshot(), before);
+            }
+            for i in 0..5 {
+                let drop = choose_legal_discards(&game, i);
+                game.apply_action(
+                    game.seats[i].clone(),
+                    None,
+                    json!({"action": "discard", "card_ids": drop}),
+                )
+                .unwrap();
+            }
+            assert_eq!(game.phase, PitchPhase::Play);
+            assert_eq!(game.hands[0].len(), 8);
+            assert!(game.private_exchange[0].burned_cards.is_empty());
+            let [ace, two, four, eight] = ["A♥", "2♥", "4♥", "8♥"].map(card_named);
+            game.apply_action(
+                "grandpa".into(),
+                None,
+                json!({"action": "play_card", "card_id": ace.id}),
+            )
+            .unwrap();
+            assert_eq!(game.private_exchange[0].burned_cards, [four, eight]);
+            assert!(game.hands[0].contains(&two));
+            assert_card_conservation(&game);
+            assert_secrecy(&game);
+        }
+    }
+
+    #[test]
+    fn seven_points_burn_the_lowest_unplayed_point_and_it_scores_for_nobody() {
+        let mut game = hearts_deal(
+            five_seats(),
+            9,
+            &["A♥", "J♥", "J♦", "Hi★", "Lo☆", "10♥", "2♥"],
+            &[],
+            &[],
+        );
+        choose_hearts(&mut game, "alone");
+        assert_eq!(game.phase, PitchPhase::Play);
+        let [ace, two, ten] = ["A♥", "2♥", "10♥"].map(card_named);
+        let allowed = game.view_for(Some("grandpa".into())).legal_actions;
+        let previews = &allowed["allowed"][0]["burns_by_play"];
+        assert_eq!(previews[ace.id.to_string()], json!([two.id]));
+        assert_eq!(previews[two.id.to_string()], json!([ten.id]));
+        game.apply_action(
+            "grandpa".into(),
+            None,
+            json!({"action": "play_card", "card_id": ace.id}),
+        )
+        .unwrap();
+        assert_eq!(game.private_exchange[0].burned_cards, [two]);
+        while game.phase == PitchPhase::Play {
+            let actor = game.seats[game.turn_idx].clone();
+            let card_id = playable_ids(&game)[0];
+            game.apply_action(
+                actor,
+                None,
+                json!({"action": "play_card", "card_id": card_id}),
+            )
+            .unwrap();
+        }
+        assert_eq!(game.private_exchange[0].burned_cards, [two]);
+        let ledger = game.last_ledger.as_ref().unwrap();
+        let low = ledger.awards.iter().find(|a| a.category == "low").unwrap();
+        assert!(low.won_by.is_none());
+        assert!(low.played_by.is_none());
+        assert_eq!(ledger.total_awarded_points, 12);
+        assert_card_conservation(&game);
     }
 
     #[test]
@@ -5186,96 +5098,52 @@ mod tests {
     }
 
     #[test]
-    fn auto_discard_forces_burning_king_to_keep_ten_and_all_point_cards() {
-        let deck = DeckSpec::PITCH_54.build();
-        let find_std = |s: Suit, r: Rank| {
-            *deck
-                .iter()
-                .find(|c| matches!(c.face, CardFace::Standard { suit, rank } if suit == s && rank == r))
-                .unwrap()
-        };
-        let trump = Suit::Hearts;
-        // 6 point trumps (A, J, Off-J, 10, 3, 2) + 1 non-point King (K♥) + 2 off-suit cards!
-        let ace_h = find_std(Suit::Hearts, Rank::Ace);
-        let king_h = find_std(Suit::Hearts, Rank::King);
-        let jack_h = find_std(Suit::Hearts, Rank::Jack);
-        let off_j = find_std(Suit::Diamonds, Rank::Jack);
-        let ten_h = find_std(Suit::Hearts, Rank::Ten);
-        let three_h = find_std(Suit::Hearts, Rank::Three);
-        let two_h = find_std(Suit::Hearts, Rank::Two);
-        let off_cards: Vec<Card> = deck
-            .iter()
-            .copied()
-            .filter(|c| !is_trump(c, trump, PointsMode::Thirteen))
-            .collect();
-
-        let mut rules = PitchRules::default();
-        rules.enable_cut_ritual = false;
-        rules.seed = Some(77);
-        let mut engine = PitchEngine::new(five_seats(), rules).unwrap();
-
-        // Rig dealt hands & empty stock (9 non-trumps in stock) right before ChooseTrump.
-        let bidder_hand = vec![
-            ace_h,
-            king_h,
-            jack_h,
-            off_j,
-            ten_h,
-            three_h,
-            two_h,
-            off_cards[0],
-            off_cards[1],
-        ];
-        let stock_off: Vec<Card> = off_cards[2..11].to_vec();
-        let used: HashSet<CardId> = bidder_hand
-            .iter()
-            .chain(stock_off.iter())
-            .map(|c| c.id)
-            .collect();
-        let rest: Vec<Card> = deck
-            .iter()
-            .copied()
-            .filter(|c| !used.contains(&c.id))
-            .collect();
-        engine.hands = vec![
-            bidder_hand,
-            rest[0..9].to_vec(),
-            rest[9..18].to_vec(),
-            rest[18..27].to_vec(),
-            rest[27..36].to_vec(),
-        ];
-        engine.stock = stock_off;
-        engine.discards.clear();
-        engine.phase = PitchPhase::ChooseTrumpAndPartner;
-        engine.high_bidder = Some(0);
-        engine.high_bid = Some(7);
-        engine.turn_idx = 0;
-        assert_card_conservation(&engine);
-
+    fn first_play_forces_burning_king_to_keep_ten_and_all_point_cards() {
+        let names = ["A♥", "K♥", "J♥", "J♦", "10♥", "3♥", "2♥"];
+        let [ace_h, king_h, jack_h, off_j, ten_h, three_h, two_h] = names.map(card_named);
+        let mut engine = hearts_deal(five_seats(), 9, &names, &[], &[]);
+        choose_hearts(&mut engine, "alone");
+        assert_eq!(engine.phase, PitchPhase::Play);
+        assert_eq!(engine.hands[0].len(), 7);
+        let choices = engine.view_for(Some("grandpa".into())).legal_actions;
+        let preview = &choices["allowed"][0]["burns_by_play"];
+        assert!(preview.get(king_h.id.to_string()).is_none());
+        assert!(!playable_ids(&engine).contains(&king_h.id));
+        for pt in [ace_h, jack_h, off_j, ten_h, three_h, two_h] {
+            assert_eq!(preview[pt.id.to_string()], json!([king_h.id]));
+        }
+        let before = engine.snapshot();
+        assert!(
+            engine
+                .apply_action(
+                    "grandpa".into(),
+                    None,
+                    json!({"action": "play_card", "card_id": king_h.id})
+                )
+                .is_err()
+        );
+        assert_eq!(before, engine.snapshot());
         engine
             .apply_action(
                 "grandpa".into(),
-                Some(engine.version()),
-                json!({"action": "choose_trump", "suit": "hearts", "call_partner_rank": "alone"}),
+                None,
+                json!({"action": "play_card", "card_id": ace_h.id}),
             )
             .unwrap();
-
-        // Formulaic auto-discard skips Exchange completely and enters Play!
-        assert_eq!(engine.phase, PitchPhase::Play);
-        assert_eq!(engine.hands[0].len(), 6);
-        // MUST have burned K♥ and kept 10♥ + all other 5 point cards!
-        assert!(!engine.hands[0].iter().any(|c| c.id == king_h.id));
-        for pt in [ace_h, jack_h, off_j, ten_h, three_h, two_h] {
-            assert!(engine.hands[0].iter().any(|c| c.id == pt.id));
-        }
+        assert_eq!(engine.hands[0], [jack_h, off_j, ten_h, three_h, two_h]);
 
         // Public summary announces "burned 1" without leaking K♥; grandpa's private view shows K♥!
         let pub_view = engine.view_for(Some("may".into()));
-        assert_eq!(pub_view.state["seat_exchange"]["grandpa"]["burned_trumps"], 1);
-        assert!(pub_view.state["seat_exchange"]["grandpa"]["summary"]
-            .as_str()
-            .unwrap()
-            .contains("burned 1"));
+        assert_eq!(
+            pub_view.state["seat_exchange"]["grandpa"]["burned_trumps"],
+            1
+        );
+        assert!(
+            pub_view.state["seat_exchange"]["grandpa"]["summary"]
+                .as_str()
+                .unwrap()
+                .contains("burned 1")
+        );
         let grandpa_view = engine.view_for(Some("grandpa".into()));
         let burned = grandpa_view.state["your_exchange"]["burned_cards"]
             .as_array()
@@ -5387,7 +5255,7 @@ mod tests {
         // Exact scenario described by Derek:
         // South (bidder, idx 2) keeps 4, auto-draws 2 to fill to 6, digs through kitty and on the
         // 3rd card finds a trump (7), passes to North (partner, idx 0) who fills to 6, North passes
-        // back to South, South finds 1 more trump (8), and burns 2 lowest non-point trumps down to 6!
+        // back to South, who finds one more trump (8) and burns two with the opening lead.
         let deck = DeckSpec::PITCH_54.build();
         let trump = Suit::Spades;
         let find_std = |s: Suit, r: Rank| {
@@ -5460,7 +5328,7 @@ mod tests {
         //  7..10 (North auto-fill +2): off[28], Q♠ (trumps_s[2]), off[29], 7♠ (trumps_s[10]) -> North has 6!
         //  11..12 (South gets kitty back, digs 2): off[30], 3♣ (trumps_s[15]) -> South has 8!
         //  13..18 (remaining 6 off-suit): off[31..37]
-        let mut pop_order = vec![
+        let pop_order = [
             off[25],
             trumps_s[12], // 5♠
             trumps_s[13], // 4♠
@@ -5480,14 +5348,13 @@ mod tests {
             off[35],
             off[36],
         ];
-        pop_order.reverse(); // so .pop() yields in exact `pop_order`
 
         let mut rules = PitchRules::default();
         rules.enable_cut_ritual = false;
         rules.seed = Some(77);
         let mut engine = PitchEngine::new(four_seats(), rules).unwrap();
         engine.hands = vec![north_hand, east_hand, south_hand, west_hand];
-        engine.stock = pop_order;
+        engine.stock = pop_order.iter().copied().rev().collect();
         engine.discards.clear();
         engine.phase = PitchPhase::ChooseTrumpAndPartner;
         engine.high_bidder = Some(2); // south
@@ -5506,6 +5373,16 @@ mod tests {
         assert_eq!(engine.stock.len(), 15);
         assert_card_conservation(&engine);
         assert_secrecy(&engine);
+
+        // Rewinding a look restores both the actual top card and private history.
+        let before_look = engine.checkpoint();
+        engine
+            .apply_action("south".into(), None, json!({"action": "kitty_draw"}))
+            .unwrap();
+        rewind_with_host(&mut engine, "south");
+        assert_eq!(engine.stock, before_look.stock);
+        assert_eq!(engine.private_exchange, before_look.private_exchange);
+        assert_card_conservation(&engine);
 
         // 2. South digs 3 cards from kitty: miss, miss, HIT (3♠) -> holding 7!
         assert_eq!(
@@ -5589,10 +5466,40 @@ mod tests {
         assert_eq!(final_res.unwrap().event, "kitty_complete");
         assert_eq!(engine.phase, PitchPhase::Play);
         assert_eq!(engine.turn_idx, 2); // South leads first trick!
-        // South had 8 trumps: A♠, K♠, 10♠, 6♠, 5♠, 4♠, 3♠, 3♣ (4 points + 4 non-points K, 6, 5, 4)
-        // Must have burned the 2 lowest non-points (4♠, 5♠) and kept A♠, K♠, 10♠, 6♠, 3♠, 3♣!
-        assert_eq!(engine.hands[2].len(), 6);
-        assert!(!engine.hands[2].iter().any(|c| c.id == trumps_s[12].id || c.id == trumps_s[13].id));
+        assert_eq!(engine.hands[2].len(), 8);
+        let south = engine.view_for(Some("south".into()));
+        let north = engine.view_for(Some("north".into()));
+        let seen_by_south = [&pop_order[..6], &pop_order[10..]].concat();
+        assert_eq!(
+            south.state["your_exchange"]["kitty_cards"],
+            json!(seen_by_south)
+        );
+        assert_eq!(
+            north.state["your_exchange"]["kitty_cards"],
+            json!(pop_order[6..10])
+        );
+        assert_eq!(south.state["your_exchange"]["burned_cards"], json!([]));
+        assert_eq!(north.state["seat_exchange"]["south"]["burned_trumps"], 0);
+        assert_eq!(north.state["hand_counts"]["south"], 8);
+        assert_secrecy(&engine);
+
+        let burns = &south.legal_actions["allowed"][0]["burns_by_play"];
+        let (ace, six, five, four) = (trumps_s[0], trumps_s[11], trumps_s[12], trumps_s[13]);
+        assert_eq!(burns[ace.id.to_string()], json!([four.id, five.id]));
+        assert_eq!(burns[four.id.to_string()], json!([five.id, six.id]));
+        engine
+            .apply_action(
+                "south".into(),
+                None,
+                json!({"action": "play_card", "card_id": ace.id}),
+            )
+            .unwrap();
+        assert_eq!(engine.hands[2].len(), 5);
+        assert!(
+            !engine.hands[2]
+                .iter()
+                .any(|c| c.id == trumps_s[12].id || c.id == trumps_s[13].id)
+        );
         assert!(engine.hands[2].iter().any(|c| c.id == trumps_s[1].id)); // kept K♠
         assert!(engine.hands[2].iter().any(|c| c.id == trumps_s[11].id)); // kept 6♠
 
@@ -5608,6 +5515,8 @@ mod tests {
         assert!(south_summary.contains("got kitty back"), "summary was: {south_summary}");
         assert!(south_summary.contains("burned 2"), "summary was: {south_summary}");
         assert_eq!(east_view.state["seat_exchange"]["south"]["burned_trumps"], 2);
+        assert_eq!(east_view.state["hand_counts"]["south"], 5);
+        assert_eq!(east_view.state["your_exchange"]["kitty_cards"], json!([]));
 
         // Private view lets South see the exact 2 burned cards (4♠, 5♠), while East cannot!
         let south_view = engine.view_for(Some("south".into()));
@@ -5618,6 +5527,27 @@ mod tests {
             .map(|c| c["id"].as_u64().unwrap() as CardId)
             .collect();
         assert_eq!(burned_ids, HashSet::from([trumps_s[12].id, trumps_s[13].id]));
+        rewind_with_host(&mut engine, "south");
+        let returned = engine.view_for(Some("south".into()));
+        assert_eq!(returned.legal_actions, south.legal_actions);
+        for key in [
+            "your_hand",
+            "hand_counts",
+            "current_trick",
+            "exchange_log",
+            "your_exchange",
+            "seat_exchange",
+        ] {
+            assert_eq!(returned.state[key], south.state[key]);
+        }
+        engine
+            .apply_action(
+                "south".into(),
+                None,
+                json!({"action": "play_card", "card_id": four.id}),
+            )
+            .unwrap();
+        assert_eq!(engine.private_exchange[2].burned_cards, [five, six]);
         assert_card_conservation(&engine);
         assert_secrecy(&engine);
     }
@@ -5764,8 +5694,8 @@ mod tests {
                 json!({"action": "choose_trump", "suit": "hearts"}),
             )
             .unwrap();
-        // No kitty -> moves straight to play (or point burn if >6 protected trumps).
-        assert_ne!(engine.phase, PitchPhase::Kitty);
+        assert_eq!(engine.phase, PitchPhase::Play);
+        assert_eq!(engine.hands.iter().map(Vec::len).sum::<usize>(), 17);
         let v_p3 = engine.view_for(Some("p3".into()));
         let v_p5 = engine.view_for(Some("p5".into()));
         let v_p2 = engine.view_for(Some("p2".into()));
@@ -5782,21 +5712,8 @@ mod tests {
             let s = seats[active].clone();
             let view = engine.view_for(Some(s.clone()));
             let allowed = view.legal_actions["allowed"].as_array().unwrap();
-            let act = if let Some(d) = allowed.iter().find(|a| a["action"] == "discard") {
-                let min_c = d["min_cards"].as_u64().unwrap() as usize;
-                let ids: Vec<u64> = d["discardable_card_ids"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .take(min_c)
-                    .map(|v| v.as_u64().unwrap())
-                    .collect();
-                json!({"action": "discard", "card_ids": ids})
-            } else {
-                let p = allowed.iter().find(|a| a["action"] == "play_card").unwrap();
-                let cid = p["playable_card_ids"][0].as_u64().unwrap();
-                json!({"action": "play_card", "card_id": cid})
-            };
+            let p = allowed.iter().find(|a| a["action"] == "play_card").unwrap();
+            let act = json!({"action": "play_card", "card_id": p["playable_card_ids"][0]});
             engine.apply_action(s, Some(engine.version()), act).unwrap();
         }
         assert_eq!(engine.phase, PitchPhase::HandSummary);

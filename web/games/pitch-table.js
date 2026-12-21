@@ -2,7 +2,7 @@ import { cardName, cardParts, cleanSeatLabel, pitchCardRole, renderSeatPod, seat
 import { back, face, pip } from './pitch-deck.js';
 
 export const pitchPace = {
-  exchange: 7200, land: 1500, read: 2850, sweep: 700, linger: 6000,
+  deal: 2400, bid: 1800, winner: 2400, drop: 1000, flip: 850, settle: 1800, land: 1500, read: 2850, sweep: 700, linger: 6000,
   get nextLead() { return this.land + this.read + this.sweep + this.linger; },
 };
 
@@ -43,16 +43,25 @@ function heldCards(root, view, ctx, ordered, legal, trump) {
   const live = element('span', 'pc-announce');
   live.setAttribute('role', 'status');
   hand.append(live);
+  const burns = view.legal_actions?.allowed?.find(a => a.action === 'play_card')?.burns_by_play || {};
+  const preview = element('div','pc-burn-preview');
+  hand.append(preview);
   let sent = false;
   function select(id) {
     selection.id = id;
+    const leaving = (burns[id] || []).map(n => ordered.find(entry => entry.card.id === n)?.card).filter(Boolean);
+    preview.replaceChildren();
+    if (leaving.length) preview.append('Burns', ...marks(leaving, equal));
     for (const { button, card, label } of buttons) {
       const picked = card.id === id;
+      const burn = leaving.some(c => c.id === card.id);
+      button.classList.toggle('pc-burning', burn);
       button.classList.toggle('chosen', picked);
       const drew = button.querySelector('.pc-drawn');
       button.setAttribute('aria-label', (button.disabled ? '' : picked ? 'Play ' : 'Select ') + label +
-        (drew && !picked ? ', drawn from kitty' : ''));
-      if (picked) live.textContent = label + ' selected. Activate again to play.';
+        (drew ? ', drawn from kitty' : '') + (burn ? ', will burn' : ''));
+      if (picked) live.textContent = label + ' selected. ' +
+        (leaving.length ? 'Burns ' + leaving.map(c => cardName(c, equal)).join(', ') + '. ' : '') + 'Activate again to play.';
     }
     if (id == null) live.textContent = 'Selection cleared';
   }
@@ -80,10 +89,12 @@ function heldCards(root, view, ctx, ordered, legal, trump) {
     button.dataset.card = card.id;
     const tab = element('span', 'pc-play', 'Play ' + (p.isJoker ? (equal ? 'Joker' : p.label + ' ★') : p.label));
     if (!p.isJoker) tab.insertAdjacentHTML('beforeend', pip(p.suitKey));
-    button.append(tab, pitchFace(card, equal, role));
-    if (beforeLead(view) && s.your_exchange?.drawn_card_ids?.includes(card.id)) {
-      button.append(element('span', 'pc-drawn', 'Drawn'));
+    const mark = element('span', 'pc-mark');
+    if (opening(view) && !s.current_trick?.some(p => p.seat === view.seat) && s.your_exchange?.drawn_card_ids?.includes(card.id)) {
+      mark.append(element('span', 'pc-drawn', 'Drew'));
     }
+    mark.append(element('strong', 'pc-burn', 'Burn'), tab);
+    button.append(mark, pitchFace(card, equal, role));
     buttons.push({button, card, label});
     hand.append(button);
     if (button.disabled) {
@@ -196,9 +207,69 @@ function fitDecision(well, available) {
   }
 }
 
-// Only counts are public. Close the split before removing any burns, so
-// nobody can infer which group a burned card came from.
-const exchanges = new WeakMap();
+const histories = new WeakMap();
+
+function opening({ phase, state }) {
+  return phase === 'kitty' || phase === 'play' && state.trick_number === 1 && !state.last_trick;
+}
+
+// Count only the cards handled by this action. A pass can refill a teammate,
+// or return an unchanged pack to a teammate who already has six.
+export function pitchActivity(before, view) {
+  const s = view.state;
+  const initial = Boolean(before && !before.trump && s.trump && s.rules?.points_mode !== 'three');
+  const changes = [];
+  if (before && s.trump && s.rules?.points_mode !== 'three') {
+    for (const [seat, stats] of Object.entries(s.seat_exchange || {})) {
+      const prev = before.seat_exchange?.[seat];
+      const turned = stats.kitty_cards_looked - (prev?.kitty_cards_looked || 0);
+      const kept = stats.drew_from_kitty - (prev?.drew_from_kitty || 0);
+      const burned = stats.burned_trumps - (prev?.burned_trumps || 0);
+      const drops = initial ? Math.max(0, (before.hand_counts?.[seat] || 0) - stats.kept_initial) : 0;
+      if (turned || burned || drops) changes.push({seat, turned, kept, burned, drops});
+    }
+  }
+  return { initial, changes, turned: changes.reduce((n, c) => n + c.turned, 0),
+    burned: changes.some(c => c.burned) };
+}
+
+function remember(root, view, me, reset) {
+  const { state: s, phase } = view;
+  const id = JSON.stringify([me, view.seat, s.hand_number, s.dealer, s.seats]);
+  const previous = histories.get(root);
+  const fresh = reset || previous?.id !== id || view.version < previous.version;
+  const h = fresh ? { id, poses:new Map() } : previous;
+  const now = performance.now();
+  if (phase === 'auction' && !s.auction?.history?.length && (reset || previous?.phase !== phase))
+    h.dealt = now;
+  if (h.phase === 'auction' && s.auction?.history?.length > h.bids)
+    h.bid = { seat: s.auction.history.at(-1).seat, time: now };
+  h.bids = s.auction?.history?.length || 0;
+  if (h.phase === 'auction' && phase.startsWith('choose_trump')) h.won = now;
+  if (h.version !== view.version) {
+    const batch = pitchActivity(h.before, view);
+    const own = s.your_exchange;
+    const seen = h.before?.your_exchange;
+    // A late join has no prior hand to animate. Never reconstruct anyone
+    // else's faces from public counts or the discard log.
+    if (batch.initial && own) {
+      const retained = new Set(s.your_hand.map(c => c.id));
+      h.discards = h.before.your_hand.filter(c => !retained.has(c.id));
+    }
+    h.batch = opening(view) ? {
+      ...batch, start: now, from: h.poses,
+      flips: (own?.kitty_cards || []).slice(seen?.kitty_cards?.length || 0),
+      burns: (own?.burned_cards || []).slice(seen?.burned_cards?.length || 0),
+    } : null;
+    h.poses = new Map();
+    h.before = phase === 'auction' || phase.startsWith('choose_trump') || opening(view) || phase === 'exchange' ? s : null;
+    if (phase === 'play' && s.current_trick?.length || !h.before) h.discards = null;
+  }
+  h.phase = phase;
+  h.version = view.version;
+  histories.set(root, h);
+  return h;
+}
 
 function backPose(index, n) {
   const offset = index - (n - 1) / 2;
@@ -206,77 +277,333 @@ function backPose(index, n) {
     rotate: `${offset * Math.min(8, 32 / n)}deg` };
 }
 
-function showDraw(cards, n, name, summary, events, id) {
-  const kept = summary?.kept_initial;
-  const drawn = summary?.drew_from_kitty;
-  const burned = summary?.burned_trumps;
-  const total = kept + drawn;
-  if ((!drawn && !burned) || total - burned !== n) return;
-  const now = performance.now();
-  const last = events.get(id);
-  const draw = last?.drawn === drawn && last.burned === burned ? last :
-    { drawn, burned, start: now, previous: last?.drawn || 0 };
-  events.set(id, draw);
-  const elapsed = now - draw.start;
-  const duration = pitchPace.exchange;
-  if (elapsed >= duration) return;
+function faceAt(from, to) {
+  return 'translate(' + (from.left - to.left) + 'px,' + (from.top - to.top) + 'px) scale(' + from.width / to.width + ')';
+}
 
-  const motion = !matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const original = cards.getAttribute('aria-label');
-  const counts = `${name} kept ${kept} and drew ${drawn}`;
-  cards.setAttribute('aria-label', burned ? `${counts}, then burned ${burned}` : counts);
-  cards.insertAdjacentHTML('beforeend', back.repeat(burned));
-  [...cards.children].forEach((node, i) => {
-    const pose = backPose(i, total);
-    const dx = kept && drawn ? (i < kept ? -22 : 22) : 0;
-    const split = { ...pose, transform: `translateX(${dx}%)` };
-    const arrive = motion && i >= kept + draw.previous;
-    const before = Math.min(.3, .055 * (i - kept - draw.previous));
-    const close = burned ? .55 : .93;
-    const end = i < n ? backPose(i, n) : { ...pose, opacity: 0, transform: 'translateY(90%)' };
-    const animation = node.animate([
-      ...(arrive ? [{ ...pose, transform: `translate(${dx}%, 72%)`, opacity: .35, offset: 0 },
-        { ...pose, transform: `translate(${dx}%, 72%)`, opacity: .35, offset: before }] : []),
-      { ...split, opacity: 1, offset: arrive ? before + .075 : 0 },
-      { ...split, opacity: 1, offset: close },
-      { ...pose, transform: 'none', opacity: 1, offset: close + (motion ? .06 : 0) },
-      { ...end, offset: burned ? (motion ? .77 : .55) : 1 },
-      { ...end, offset: 1 },
-    ], { duration, delay: -elapsed });
-    animation.onfinish = () => {
-      if (i === 0) cards.setAttribute('aria-label', original);
-      if (i >= n) node.remove();
-    };
+function marks(cards, equal) {
+  return cards.map(card => {
+    const p = cardParts(card);
+    const mark = element('b', p.red ? 'red' : '', p.isJoker ? p.suit : cardName(card));
+    mark.setAttribute('aria-label', cardName(card, equal));
+    return mark;
   });
 }
 
-// Keep each face in one place: in the player's hand or on their private
-// burn pile. Only the server's seat-specific view supplies those identities.
-function beforeLead({ phase, state }) {
-  return phase === 'play' && state.trick_number === 1 && !state.current_trick?.length;
+function kittyTable(field, hand, view, h, ctx, me, motion) {
+  const s = view.state, batch = h.batch;
+  const mine = s.your_exchange || {};
+  const equal = s.rules?.first_joker_high ?? true;
+  const drawn = new Set(mine.drawn_card_ids);
+  const look = mine.kitty_cards || [];
+  const elapsed = batch ? performance.now() - batch.start : Infinity;
+  const rolling = motion && batch && !batch.done;
+  const begin = batch?.initial ? pitchPace.drop : 0;
+  const end = begin + (batch?.turned || 0) * pitchPace.flip;
+  const animations = [], moving = [];
+  function run(node, frames, start, duration, easing = 'ease-in-out') {
+    if (!rolling || !node || elapsed >= start + duration) return;
+    const fx = node.animate(frames, {delay:start - elapsed, duration, fill:'backwards', easing});
+    animations.push(fx);
+  }
+  function reveal(node, at) {
+    run(node, [{visibility:'hidden',opacity:0}, {visibility:'visible',opacity:1}], at, 90);
+  }
+  const area = field.getBoundingClientRect();
+  const pileWidth = Math.max(26, Math.min(area.width * .102, area.height * .105, 52));
+  const occupied = s.current_trick?.length;
+  const seenBefore = look.length - (batch?.flips.length || 0);
+  const finalDiscards = [...(h.discards || []), ...look.filter(c => !drawn.has(c.id))];
+  const stock = s.kitty?.remaining ?? s.stock_count ?? 0;
+  const waiting = !occupied && (view.phase === 'kitty' || rolling && elapsed < end);
+  const pocket = element('div', 'pc-pocket');
+  pocket.style.setProperty('--pile',pileWidth+'px');
+  let deck, waste;
+  if (waiting || !occupied && finalDiscards.length) {
+    if (view.phase !== 'kitty' || stock || batch?.turned) {
+      deck = element('span','pc-stock');
+      deck.innerHTML = back;
+      deck.setAttribute('role', 'img');
+      deck.setAttribute('aria-label', 'Kitty');
+      if (!waiting) deck.style.visibility = 'hidden';
+      pocket.append(deck);
+    }
+    waste = element('span','pc-waste');
+    const top = finalDiscards.at(-1);
+    if (top) {
+      waste.append(pitchFace(top, equal));
+      waste.dataset.label = 'Discard';
+      waste.setAttribute('role','img');
+      waste.setAttribute('aria-label','Discard pile, ' + cardName(top, equal) + ' on top');
+    }
+    pocket.append(waste);
+    if (view.phase === 'kitty') field.querySelector('.pc-kitty')?.prepend(pocket);
+    else field.append(pocket);
+  }
+  const receipt = element('div', 'pc-trace');
+  receipt.setAttribute('role', 'status');
+  const mineBurned = mine.burned_cards || [];
+  if (mineBurned.length) {
+    receipt.append('Burned', ...marks(mineBurned, equal));
+  } else {
+    const peers = Object.entries(s.seat_exchange || {}).filter(([seat]) => seat !== me);
+    const peer = peers.find(([,v]) => v.burned_trumps) || (!occupied && !look.length &&
+      peers.find(([,v]) => v.drew_from_kitty));
+    if (peer) {
+      const count = peer[1].burned_trumps || peer[1].drew_from_kitty;
+      const backs = element('span','pc-tally');
+      backs.innerHTML = back.repeat(count);
+      backs.setAttribute('role','img');
+      backs.setAttribute('aria-label', count + ' cards');
+      receipt.append(cleanSeatLabel(ctx.seats,peer[0],me) + (peer[1].burned_trumps ? ' burned' : ' drew'), backs);
+    }
+  }
+  if (receipt.childNodes.length) {
+    hand.append(receipt);
+    if (!batch?.burned) reveal(receipt, end);
+  }
+  if (!rolling) return;
+
+  // Use a single small landing spot. Only the latest face is visible,
+  // regardless of the number of misses or how many times a pack is passed.
+  const wasteRect = waste?.getBoundingClientRect();
+  const deckRect = deck?.getBoundingClientRect();
+  const targets = new Map([...hand.querySelectorAll('.pc-held')].map(b => [Number(b.dataset.card),b]));
+  function flight(card, from, to, start, ms, turn = false, stays = false) {
+    if (!from || !to || !from.width || !to.width || elapsed >= start + ms && !stays) return;
+    const piece = element('span', 'pc-flight');
+    piece.setAttribute('aria-hidden','true');
+    const paper = pitchFace(card,equal,pitchCardRole(card,s.trump,s.rules?.points_mode));
+    piece.append(paper);
+    Object.assign(piece.style, { left:to.left-area.left+'px',top:to.top-area.top+'px',width:to.width+'px' });
+    field.append(piece);
+    moving.push(piece);
+    const small = Math.min(from.width,to.width);
+    const inHand = turn ? to : from;
+    const atHand = {left:inHand.left, top:inHand.top, width:small};
+    const edge = {left:(turn ? from : to).left, top:atHand.top - small * 1.47, width:small};
+    const lifted = {left:from.left+((wasteRect?.left ?? from.left)-from.left)*.74, top:from.top-small*.33, width:small};
+    const near = {left:to.left,top:atHand.top-small*.9,width:small};
+    const frame = (pos, offset, opacity = 1) => ({transform:faceAt(pos,to), offset, opacity});
+    if (turn) {
+      piece.insertAdjacentHTML('beforeend',back);
+      run(piece.lastChild,[{opacity:1},{opacity:1,offset:.46},{opacity:0,offset:.52},{opacity:0}], start, 360);
+      piece.lastChild.style.opacity = 0;
+    }
+    // Only expand a keeper as it enters the hand. Outgoing paper folds
+    // down at the hand edge before crossing the table.
+    const travel = turn ? [
+      frame(from,0,0),frame(from,.07),
+      {...frame(lifted,.23),transform:faceAt(lifted,to)+' rotateY(90deg)'},
+      frame(lifted,.32),
+      ...(!stays ? [frame(edge,.47),frame(near,.79),frame(atHand,.84)] : []),
+    ] : [
+      frame(from,0,0),frame(atHand,.27),
+      ...(stays ? [frame(edge,.54)] : []),
+    ];
+    run(piece, [...travel,frame(to,.95),frame(to,1,stays ? 1 : 0)],start,ms,'linear');
+    piece.style.opacity = stays ? 1 : 0;
+  }
+  const outgoing = batch.initial ? h.discards || [] : [];
+  // Close the gaps in each row as it fills. No empty slot should give
+  // away the rank of the next keeper.
+  const arrivals = new Map();
+  const incoming = batch.flips.flatMap((card,i) =>
+    drawn.has(card.id) ? [{id:card.id, at:begin+i*pitchPace.flip+645}] : []);
+  if (incoming.length || batch.initial) {
+    for (const upper of [true,false]) {
+      const row = [...targets].filter(([,btn]) => btn.classList.contains('pc-upper') === upper);
+      const line = row.map(([id,btn]) => ({id,btn,box:btn.getBoundingClientRect()}))
+        .sort((a,b) => a.box.left - b.box.left);
+      const order = incoming.filter(c => row.some(([id]) => id === c.id));
+      if (!line.length) continue;
+      const finish = end || pitchPace.drop;
+      const frames = new Map();
+      const visible = line.filter(p => !order.some(c => c.id === p.id));
+      const place = (at, ms) => {
+        const step = line.length < 2 ? 0 : line[1].box.left - line[0].box.left;
+        const center = (line[0].box.left + line.at(-1).box.left) / 2;
+        visible.sort((a,b) => a.box.left - b.box.left);
+        visible.forEach(({id,box},i) => {
+          const left = center + step*(i-(visible.length-1)/2);
+          const pos = {width:box.width,top:box.top,left};
+          const key = {transform:faceAt(pos,box),offset:at/finish,easing:'ease-in-out'};
+          const list = frames.get(id) || [];
+          const old = batch.from.get(id);
+          if (list.length) list.push({...list.at(-1),offset:(at-ms)/finish});
+          else if (!at || (at < begin && old)) list.push({...key,transform:faceAt(old||pos,box),offset:0});
+          else arrivals.set(id,pos);
+          list.push(key);
+          frames.set(id,list);
+        });
+      };
+      place(batch.initial ? 875 : 0,0);
+      for (const c of order) {
+        visible.push(line.find(p => p.id === c.id));
+        place(c.at,320);
+      }
+      for (const [id,keys] of frames)
+        run(targets.get(id),[...keys,{transform:'none',offset:1}],0,finish,'linear');
+    }
+  }
+  if (wasteRect) {
+    const earlier = look.slice(0,seenBefore).filter(c => !drawn.has(c.id)).at(-1) || (!batch.initial && h.discards?.at(-1));
+    if (earlier) flight(earlier,wasteRect,wasteRect,-1,1,false,true);
+    outgoing.forEach((c, i) => flight(c,batch.from.get(c.id),wasteRect,50+i*55,505,false,true));
+    batch.flips.forEach((card,i)=>{
+      const kept = drawn.has(card.id);
+      const btn = targets.get(card.id);
+      const start = begin+i*pitchPace.flip;
+      if (kept) reveal(btn, start+720);
+      flight(card,deckRect,kept ? arrivals.get(card.id) : wasteRect,start,780,true,!kept);
+    });
+    reveal(waste.firstChild, end);
+    if (outgoing.length) run(waste, [{opacity:0},{opacity:1}],400,160);
+  }
+  if (batch.turned || outgoing.length) {
+    reveal(field.querySelector('.pc-self .pc-turn'),end);
+    if (ctx.summary && elapsed < end) {
+      ctx.summary.textContent = batch.turned ? 'Going through the kitty.' : 'Discarding off-suit cards.';
+    }
+    if (view.phase === 'kitty') {
+      reveal(field.querySelector('.pc-kitty > span'),end);
+      reveal(field.querySelector('.pc-kitty-actions'),end);
+    }
+  }
+  const traceBox = receipt.getBoundingClientRect();
+  batch.burns.forEach((card,i)=>{
+    const target = { left: area.left + area.width * .22 + i * 6, top: traceBox.bottom-23, width: 26 };
+    flight(card,batch.from.get(card.id),target,240+i*160,780);
+  });
+  if (batch.burned) reveal(receipt, 800);
+  // Back counts are public. Do not convey the order in which another
+  // player found trump or which of their originals they burned.
+  for (const change of batch.changes) {
+    if (change.seat === me) continue;
+    const index = (s.seats.indexOf(change.seat) - s.seats.indexOf(me) + s.seats.length) % s.seats.length;
+    const cards = field.querySelector('[data-place="' + index + '"] .pc-backs');
+    if (!cards) continue;
+    const last = [...cards.children];
+    const base = last.length - change.kept;
+    const excess = change.drops + change.burned;
+    const source = element('span', '');
+    source.innerHTML = back.repeat(excess);
+    for (const [i, node] of [...source.children].entries()) {
+      if (elapsed > 880+i*35) break;
+      cards.append(node);
+      moving.push(node);
+      Object.assign(node.style,backPose(i+base,excess+base), {opacity:0});
+      run(node,[{opacity:1,transform:'none'}, {opacity:0,transform:'translateY(100%) scale(.72)'}],160+i*35,670);
+    }
+    last.forEach((node,i)=>{
+      if (i<base && base+excess) run(node,[backPose(i,base+excess),backPose(i,last.length)],190,660);
+      if (i>=base) {
+        const time = begin + (end - begin)*(i-base+1)/change.kept - 510;
+        const dest = node.getBoundingClientRect();
+        const source = deckRect ? faceAt(deckRect,dest) : 'translateY(94%)';
+        run(node,[{transform:source,opacity:0},{opacity:1,offset:.2},{transform:'none',opacity:1}],time,510);
+      }
+    });
+  }
+  function finish() {
+    if (!field.isConnected) return;
+    batch.done = true;
+    if (ctx.summary && (batch.turned || outgoing.length)) ctx.summary.textContent = view.summary;
+    for (const a of animations) a.cancel();
+    for (const p of moving) p.remove();
+    if (!stock && deck) deck.style.visibility = 'hidden';
+    if (!stock && !waste?.firstChild) pocket.remove();
+  }
+  const left = Math.max(end+110,1250+batch.burns.length*160)-elapsed;
+  if (left <= 0) return finish();
+  const timer = window.setTimeout(finish,left);
+  hand.addEventListener('pointerdown',finish,{once:true});
+  hand.addEventListener('keydown',finish,{once:true});
+  return () => clearTimeout(timer);
 }
 
-function privateBurns(field, s) {
-  const { drawn_card_ids: drawn = [], burned_cards: burned = [] } = s.your_exchange || {};
-  if (!burned.length) return;
-  const pile = element('div', 'pc-burn');
-  const faces = element('div', 'pc-burnt-cards');
-  const labels = [];
-  const equal = s.rules?.first_joker_high ?? true;
-  for (const card of burned) {
-    const role = pitchCardRole(card, s.trump, s.rules?.points_mode);
-    const cardEl = pitchFace(card, equal, role);
-    const fromKitty = drawn.includes(card.id);
-    if (fromKitty) cardEl.append(element('span', 'pc-drawn', 'Drawn'));
-    labels.push(cardName(card, equal) + (fromKitty ? ' from kitty' : ''));
-    faces.append(cardEl);
+
+function dealAndBid(table, view, me, h, hand, seats, center, myself) {
+  const s = view.state;
+  const now = performance.now();
+  const chairs = new Map();
+  const players = s.seats || [];
+  const start = players.indexOf(me);
+  for (const chair of seats.querySelectorAll('[data-place]'))
+    chairs.set(players[(start + Number(chair.dataset.place)) % players.length], chair);
+  chairs.set(me, myself);
+  const current = table.querySelector('.pc-turn');
+  const spot = current?.getBoundingClientRect();
+  const previous = h.lastSpot;
+  h.lastSpot = spot;
+  const elapsed = now - h.dealt;
+  const dealing = view.phase === 'auction' && !h.bids && elapsed < pitchPace.deal;
+  const wait = (node, delay) => {
+    if (node && delay > 0) node.animate([{ opacity: 0, visibility: 'hidden' }, { opacity: 0, visibility: 'hidden' }],
+      {duration:delay});
+  };
+  if (dealing) {
+    const dealer = players.indexOf(s.dealer);
+    const source = (chairs.get(s.dealer)?.querySelector('.pc-backs') || hand).getBoundingClientRect();
+    const origin = { x:source.left + source.width / 2, y: source.top + 20 };
+    const count = Math.max(1, players.length * (s.your_hand?.length || s.rules?.deal_cards || 9) - 1);
+    const flights = [];
+    for (const [id, chair] of chairs) {
+      const held = id === me;
+      const cards = held ? hand.querySelectorAll('.pc-held') : chair.querySelectorAll('.pc-backs .back');
+      const place = (players.indexOf(id) - dealer - 1 + players.length) % players.length;
+      cards.forEach((card, i) => {
+        const index = i * players.length + place;
+        const delay = index / count * (pitchPace.deal - 490) - elapsed;
+        if (delay < -470) return;
+        const end = card.getBoundingClientRect();
+        const x = origin.x - end.left - (held ? 14 : end.width / 2);
+        const y = origin.y - end.top;
+        flights.push([card, delay, 'translate(' + x + 'px,' + y + 'px) scale(' + (held ? .24 : .85) + ')']);
+      });
+    }
+    for (const [card, delay, transform] of flights)
+      card.animate([{ transform, opacity:0 }, { opacity:1, offset:.25 }, { transform:'none', opacity:1 }],
+        { delay, duration:470, fill:'backwards', easing:'cubic-bezier(.22,.64,.27,1)' });
+    const pause = pitchPace.deal - elapsed;
+    wait(current, pause);
+    wait(center, pause);
+    wait(table.querySelector('.pitch-preview-bar'), pause);
+    const name = current?.closest('.pc-caption')?.querySelector('.pc-name');
+    if (name) {
+      current.animate([{display:'none'},{display:'none'}], {duration:pause});
+      name.animate([{display:'block'},{display:'block'}], {duration:pause});
+    }
   }
-  faces.style.setProperty('--burned', burned.length);
-  pile.append(faces, element('span', '', 'Burned'));
-  pile.setAttribute('role', 'img');
-  pile.setAttribute('aria-label', 'Burned ' + labels.join(', '));
-  field.append(pile);
+  const bid = h.bid;
+  const note = chairs.get(bid?.seat)?.querySelector('.pc-bid');
+  if (note && now - bid.time < 380)
+    note.animate([{opacity:0,transform:'translateY(-11px)'},{opacity:1,transform:'none'}],
+      {delay:bid.time-now,duration:380,easing:'ease-out'});
+  if (s.auction?.high_bidder && view.phase === 'auction')
+    h.high = table.querySelector('.pc-bid.leading')?.getBoundingClientRect();
+  if (view.phase.startsWith('choose_trump') && now - h.won < 500) {
+    const win = table.querySelector('.pc-slip') || table.querySelector('.pc-amount');
+    if (win && h.high) {
+      const dest = win.getBoundingClientRect();
+      win.animate([{transform:faceAt(h.high, dest)},{transform:'none'}],
+        {duration:500,delay:h.won-now,easing:'ease-out'});
+    }
+  }
+  if (spot && previous && !dealing && (note || now - h.won < 500) &&
+      Math.hypot(spot.left - previous.left, spot.top - previous.top) > 20) {
+    // Move only the turn pip. Names, video and bid slips stay at their chairs.
+    const pip = element('span','pc-travel');
+    const area = table.getBoundingClientRect();
+    table.append(pip);
+    const point = box => 'translate(' + (box.left-area.left) + 'px,' + (box.bottom-area.top-13) + 'px)';
+    const travel = pip.animate([{transform:point(previous)}, {transform:point(spot)}],
+      {duration:370, easing:'ease-in-out'});
+    current.classList.add('pc-arriving');
+    travel.onfinish = () => { pip.remove(); current.classList.remove('pc-arriving'); };
+  }
 }
+
 
 export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bids, partnerStep, extra, openScore }) {
   const { state:s, phase, active_seats:active = [] } = view;
@@ -317,9 +644,9 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
   if (a.high_bidder && !['cut','auction'].includes(phase)) {
     table.dataset.bidder = String(opponents.findIndex(seat => seat.id === a.high_bidder) + 1);
   }
-  const inExchange = phase === 'kitty' || phase === 'exchange' || phase === 'play' && s.trick_number === 1;
-  if (ctx.newGame || !inExchange) exchanges.delete(root);
-  if (inExchange && !exchanges.has(root)) exchanges.set(root, new Map());
+  const history = remember(root, view, me, ctx.newGame);
+  const motion = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let cleanUp;
   opponents.forEach((seat, i) => {
     const chair = element('div','pc-chair');
     chair.dataset.place = i + 1;
@@ -338,7 +665,6 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     cards.setAttribute('aria-label', countLabel);
     cards.innerHTML = back.repeat(n);
     [...cards.children].forEach((node, j) => Object.assign(node.style, backPose(j, n)));
-    if (inExchange) showDraw(cards, n, name, s.seat_exchange?.[seat.id], exchanges.get(root), seat.id);
     chair.append(cards);
     details(seat.id, chair, caption, name);
     if (chair.querySelector('.pc-slip')) chair.classList.add('pc-bidder');
@@ -365,12 +691,10 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
   center.className = 'pc-center';
   field.append(seats, center, myself);
   table.append(field);
-  if (!scoring) {
-    const bar = live && root.closest('.app-shell')?.querySelector('.topbar-left');
-    (bar || table).append(score);
-  }
+  const bar = live && root.closest('.app-shell')?.querySelector('.topbar-left');
+  (bar || table).append(score);
   const {hand, clear} = heldCards(root,view,ctx,ordered,legal,trump);
-  if (beforeLead(view)) privateBurns(field, s);
+  let entered = false;
   if (!scoring) {
     if (extra?.classList.contains('pitch-two-tier')) table.append(extra);
     else table.append(hand);
@@ -390,7 +714,8 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     const size = Math.floor(Math.min(fit, stacked ? Math.min(w < 620 ? 116 : 150, h * (h < 710 ? .14 : .165))
       : short ? Math.min(108, h * .25, w * .1) : Math.min(150, Math.max(h*.17,w*.13), h*.19)));
     const label = Math.max(44, Math.round(size * .35));
-    const first = stacked && ordered.length > 6 ? Math.floor(ordered.length / 2) : 0;
+    const first = (stacked && ordered.length > 6 || w < 990 && !short && ordered.length > 10) ?
+      Math.floor(ordered.length / 2) : 0;
     table.classList.toggle('pc-short',short);
     table.classList.toggle('pc-stacked',stacked);
     table.style.setProperty('--width', size+'px');
@@ -414,14 +739,18 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     const lane = w * (row ? .95 : short ? .59 : .51);
     const caption = w < 740 || short ? 36 : 28;
     const maxTrick = Math.min(lane * .35,160);
-    const headroom = phase === 'play' ? label + (stacked ? 13 : 6) : extra ? 48 : 8;
+    const trace = opening(view) && Object.entries(s.seat_exchange || {})
+      .some(([id,deal]) => deal.burned_trumps || (id !== me && deal.drew_from_kitty) ||
+        deal.kept_initial + deal.drew_from_kitty > (s.rules?.keep_cards || 6));
+    const headroom = (phase === 'play' || phase === 'kitty') ? label + (stacked ? 13 : 6) + (trace && h >= 520 ? 26 : 0) : extra ? 48 : 8;
     const fullHeight = bottom + low + caption + headroom + size * (1.4 + 1.46) + 14 + Math.min(26,h*.03);
     const crop = stacked || short || phase === 'play' && h < 950 && h < fullHeight;
     table.classList.toggle('pc-cropped',crop);
     // Only the part inside the hand is a target. The entire paper emerges as
     // the player pulls a card onto the felt.
     const lowerHeight = crop ? Math.round(size * .96) : size * 1.4;
-    const upperHeight = first ? Math.round(size * .74) : 0;
+    const upperHeight = !first ? 0 : phase === 'play'
+      ? Math.ceil(size * .60 + label + 10) : Math.round(size * .74);
     const height = lowerHeight + upperHeight;
     const space = phase === 'cut' ? 0 : extra?.classList.contains('pitch-two-tier') ? extra.offsetHeight :
       height + headroom;
@@ -443,6 +772,16 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     for (const [key,value] of Object.entries(vars)) table.style.setProperty('--'+key,value+'px');
     table.classList.toggle('pc-row',row);
     table.classList.toggle('pc-narrow',cameraW < 102 && stacked);
+    const offers = center.querySelector('.pc-offers');
+    if (offers) {
+      const slots = offers.querySelectorAll('.bid-btn').length;
+      const width = Math.min(548,center.clientWidth);
+      const room = center.clientHeight;
+      const rows = slots > Math.floor((width + 5) / 49) && room >= 139 ? 2 : 1;
+      const columns = Math.max(1,Math.ceil(slots/rows));
+      offers.style.setProperty('--number',Math.min(85,(width+4)/columns-4)+'px');
+      offers.style.setProperty('--choice', Math.min(60,Math.floor((room+4)/(rows+1))-4)+'px');
+    }
     if (decision) fitDecision(decision, field.getBoundingClientRect().height - centerTop - 1);
     const area = field.clientHeight;
     [...seats.children].forEach((chair,i) => {
@@ -487,8 +826,19 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
       btn.style.left = (w-size)/2 + (index - (total-1)/2)*step + 'px';
       btn.style.bottom = top ? lowerHeight+'px' : '0';
     });
+    if (!s.trump || opening(view)) {
+      for (const btn of hand.querySelectorAll('.pc-held')) {
+        history.poses.set(Number(btn.dataset.card), btn.getBoundingClientRect());
+      }
+    }
+    if (!entered && w && h) {
+      entered = true;
+      if (motion) dealAndBid(table,view,me,history,hand,seats,center,myself);
+      if (opening(view) && s.rules?.points_mode !== 'three')
+        cleanUp = kittyTable(field,hand,view,history,ctx,me,motion);
+    }
   });
   observer.observe(table);
   if (extra) observer.observe(extra);
-  return () => { observer.disconnect(); score.remove(); };
+  return () => { cleanUp?.(); observer.disconnect(); score.remove(); };
 }

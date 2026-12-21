@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { engine, games } from './engine.mjs';
-import { soloTable } from './session.mjs';
+import { pitchDelay, soloTable } from './session.mjs';
 import { gameCaption, tableSetup } from './setup.mjs';
 import { choose } from './opponents.mjs';
 import { cardName } from '../games/common.js';
@@ -86,23 +86,51 @@ test('multiple Nerts hands can contain identical faces with independent prints',
   assert.equal(fabrics.size, 8);
 });
 
-test('a draw can burn a new card without giving away either face at another chair', async () => {
-  const ask = await engine(wasm);
-  const rules = { ...tableSetup('pitch').rules, seed: 28 };
-  let view = ask({ kind: 'pitch', seats: games.pitch.seats, rules });
-  const move = action => { view = ask({ seat: view.active_seats[0], version: view.version, action }); };
-  for (let i = 0; i < 4; i++) move({ action: 'pass' });
-  move({ action: 'bid', amount: 7 });
-  move({ action: 'choose_trump', suit: 'hearts', call_partner_rank: 'jack' });
-  const { drawn_trumps, burned_cards, drawn_card_ids } = view.state.your_exchange;
-  assert.deepEqual(drawn_trumps.map(c => cardName(c)), ['A♥', '9♥', 'J♦']);
-  assert.deepEqual(burned_cards.map(c => cardName(c)), ['6♥', '9♥']);
-  assert.deepEqual(view.state.your_hand.filter(c => drawn_card_ids.includes(c.id)).map(c => cardName(c)), ['A♥', 'J♦']);
-  const other = ask({ viewer: 'May' }).state;
-  const { kept_initial, drew_from_kitty, burned_trumps } = other.seat_exchange.You;
-  assert.deepEqual([kept_initial, drew_from_kitty, burned_trumps, other.hand_counts.You], [5, 3, 2, 6]);
-  assert.deepEqual(other.your_exchange.drawn_trumps, []);
-  assert.deepEqual(other.your_exchange.burned_cards, []);
+test('the kitty belongs to its viewer and only an accepted first play burns the surplus', async () => {
+  for (const lead of ['A♥', '9♥', '6♥']) {
+    const ask = await engine(wasm);
+    const rules = { ...tableSetup('pitch').rules, seed: 28 };
+    let view = ask({ kind: 'pitch', seats: games.pitch.seats, rules });
+    const move = action => { view = ask({ seat: view.active_seats[0], version: view.version, action }); };
+    assert.equal(pitchDelay(view), 4200);
+    for (let i = 0; i < 4; i++) {
+      move({ action: 'pass' });
+      assert.equal(pitchDelay(view), 1800);
+    }
+    move({ action: 'bid', amount: 7 });
+    const auction = view.state;
+    move({ action: 'choose_trump', suit: 'hearts', call_partner_rank: 'jack' });
+    assert.equal(pitchDelay(view, auction), 10450);
+    const { your_hand: hand, your_exchange: privateView } = view.state;
+    assert.equal(hand.length, 8, 'All eight trumps must be in hand before choosing the lead');
+    assert.deepEqual(privateView.burned_cards, []);
+    assert.equal(privateView.kitty_cards.length, 9);
+    const drawn = privateView.kitty_cards.filter(c => privateView.drawn_card_ids.includes(c.id));
+    assert.deepEqual(drawn.map(c => cardName(c)).sort(), ['9♥', 'A♥', 'J♦']);
+    const other = ask({ viewer: 'May' });
+    assert.deepEqual(other.state.your_exchange.kitty_cards, []);
+    assert.equal(other.state.hand_counts.You, 8);
+    assert.equal(other.state.seat_exchange.You.burned_trumps, 0);
+    assert.doesNotMatch(JSON.stringify(other.legal_actions), /burns_by_play/);
+    const play = view.legal_actions.allowed.find(a => a.action === 'play_card');
+    const id = hand.find(c => cardName(c) === lead).id;
+    assert.ok(play.playable_card_ids.includes(id));
+    const expected = lead === 'A♥' ? ['6♥','9♥'] : [lead === '9♥' ? '6♥' : '9♥', 'K♥'];
+    assert.deepEqual(play.burns_by_play[id].map(i => cardName(hand.find(c => c.id === i))), expected);
+    assert.throws(() => move({action:'play_card',card_id:999}));
+    assert.deepEqual(ask({ viewer:'You' }).state.your_exchange.burned_cards, []);
+    const beforePlay = view.state;
+    move({action:'play_card',card_id:id});
+    assert.equal(pitchDelay(view, beforePlay), 2600);
+    assert.deepEqual(view.state.your_exchange.burned_cards.map(c => cardName(c)), expected);
+    assert.equal(view.state.your_hand.length, 5);
+    assert.equal(cardName(view.state.current_trick[0].card), lead);
+    const peer = ask({ viewer:'May' }).state;
+    assert.equal(peer.hand_counts.You, 5);
+    assert.equal(peer.seat_exchange.You.burned_trumps, 2);
+    assert.deepEqual(peer.your_exchange.burned_cards, []);
+    assert.deepEqual(peer.your_exchange.drawn_trumps, []);
+  }
 });
 
 test('the picker shows the actual solo seats and rules before a one-tap deal', () => {

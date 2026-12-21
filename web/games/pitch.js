@@ -1,4 +1,4 @@
-import { pip } from './pitch-deck.js';
+import { back, pip } from './pitch-deck.js';
 import { mountPitch, pitchFace, pitchPace } from './pitch-table.js';
 import {
   SUIT_SYMBOLS,
@@ -8,8 +8,6 @@ import {
   orderPitchHand,
   pitchExchangePartition,
   pitchCardRole,
-  pitchTrumpStrength,
-  pitchPointValue,
   renderCardEl,
   renderHeldFan,
   seatsClockwiseFrom,
@@ -226,20 +224,41 @@ function prestageOffSuitDiscards(hand, trumpSuit, pointsMode, discardAction) {
     if (selectedDiscardIds.size >= target) break;
     selectedDiscardIds.add(c.id);
   }
-  if (selectedDiscardIds.size < minDiscard) {
-    const rest = hand
-      .filter((c) => discardable.has(c.id) && !selectedDiscardIds.has(c.id))
-      .sort((a, b) => {
-        const pa = pitchPointValue(a, trumpSuit, pointsMode);
-        const pb = pitchPointValue(b, trumpSuit, pointsMode);
-        if (pa !== pb) return pa - pb;
-        return (pitchTrumpStrength(a, trumpSuit, pointsMode) || 0) - (pitchTrumpStrength(b, trumpSuit, pointsMode) || 0);
-      });
-    for (const c of rest) {
-      if (selectedDiscardIds.size >= minDiscard) break;
-      selectedDiscardIds.add(c.id);
+}
+
+const signedPoints = n => n < 0 ? '−' + -n : '+' + n;
+const countPoints = n => n + (n === 1 ? ' point' : ' points');
+
+// Physical cards in trump order. Low belongs to its ledger recipient, which can
+// differ from the trick winner. Game is a single award for the most pips.
+export function pitchScoreSides(state) {
+  const {last_ledger: ledger, seats, rules = {}, completed_tricks: tricks} = state;
+  const fixed = seats.length === 4 || seats.length === 6;
+  const pairs = seats.length === 6 && rules.six_player_teams === '2v2v2';
+  const bidder = ledger.high_bidder;
+  const others = seats.filter(id => id !== bidder);
+  const mates = fixed
+    ? others.filter(id => (seats.indexOf(id) - seats.indexOf(bidder)) % (pairs ? 3 : 2) === 0)
+    : [ledger.partner].filter(Boolean);
+  const rest = others.filter(id => !mates.includes(id));
+  const defenders = pairs ? rest.slice(0, 2).map(id => [id, seats[seats.indexOf(id) + 3]]) : [rest];
+  const game = ledger.awards.some(a => a.category === 'game') && tricks?.length;
+  const values = {ten:10, ace:4, king:3, queen:2, jack:1};
+  const order = ['high','jack','off_jack','high_joker','low_joker','ten','three','off_three','low','game'];
+  return [[bidder, ...mates], ...defenders].map(members => {
+    const awards = ledger.awards.filter(a => members.includes(a.won_by))
+      .sort((a,b) => order.indexOf(a.category) - order.indexOf(b.category));
+    const pips = game ? tricks.filter(t => members.includes(t.winner)).reduce((sum,t) =>
+      sum + t.plays.reduce((n,p) => n + (values[cardParts(p.card).rankKey] || 0), 0), 0) : null;
+    // A single Jack can also be the highest or lowest trump in classic Pitch.
+    const byCard = new Map();
+    for (const award of awards) {
+      const key = award.card?.id ?? award.category;
+      if (!byCard.has(key)) byCard.set(key, []);
+      byCard.get(key).push(award);
     }
-  }
+    return {members, awards, marks: [...byCard.values()], pips, points: awards.reduce((sum,a) => sum + a.points, 0)};
+  });
 }
 
 export function renderPitch(root, view, ctx) {
@@ -306,7 +325,7 @@ export function renderPitch(root, view, ctx) {
   root.replaceChildren();
 
   const seatList = st.seats || seats.map((s) => s.id);
-  const isFixedTeams = !st.rules?.call_partner && (seatList.length === 4 || seatList.length === 6);
+  const isFixedTeams = seatList.length === 4 || seatList.length === 6;
   const isThreePairs = isFixedTeams && seatList.length === 6 && st.rules?.six_player_teams === '2v2v2';
   const teamForSeat = (sid) => {
     const idx = seatList.indexOf(sid);
@@ -323,7 +342,7 @@ export function renderPitch(root, view, ctx) {
     ? st.ledger_history
     : (st.last_ledger ? [st.last_ledger] : []);
 
-  const buildPitchPad = () => {
+  const buildPitchPad = (summary = false) => {
     let columns = [];
     let teamMembers = {};
     if (isThreePairs) {
@@ -364,14 +383,15 @@ export function renderPitch(root, view, ctx) {
     }
 
     const lastIdx = history.length - 1;
-    const rows = history.map((ledger, idx) => {
-      const isLatest = idx === lastIdx;
+    const rows = (summary ? history.slice(-1) : history).map((ledger, idx) => {
+      const isLatest = summary || idx === lastIdx;
       const cells = {};
       for (const col of columns) {
         const rep = teamMembers[col.id]?.[0];
         if (!rep) continue;
         cells[col.id] = {
           cumulative: ledger.cumulative_scores?.[rep] ?? scores[rep] ?? 0,
+          note: summary ? signedPoints(ledger.score_deltas[rep]) : null,
           isCrossedOff: !isLatest,
           isWinnerScore: isLatest && col.isWinner,
         };
@@ -383,7 +403,24 @@ export function renderPitch(root, view, ctx) {
       const cells = Object.fromEntries(columns.map(({id}) => [id, {cumulative:scores[teamMembers[id][0]] ?? 0}]));
       rows.push({cells});
     }
-    return renderPaperScorePad({ columns, rows });
+    if (summary && history.length) {
+      const ledger = history.at(-1);
+      const cells = {};
+      for (const {id} of columns) {
+        const rep = teamMembers[id][0];
+        cells[id] = {cumulative: ledger.cumulative_scores[rep] - ledger.score_deltas[rep], isCrossedOff:true};
+      }
+      rows.unshift({cells});
+    }
+    const sheet = renderPaperScorePad({ columns, rows });
+    sheet.classList.add('pitch-score-sheet');
+    if (summary) {
+      sheet.querySelectorAll('tbody tr:last-child td').forEach((cell, i) => {
+        const { id } = columns[i];
+        if (history.at(-1)?.score_deltas[teamMembers[id][0]] < 0) cell.classList.add('pitch-minus');
+      });
+    }
+    return sheet;
   };
   const openScore = () => openPaperPadOverlay(buildPitchPad(), ctx.previousGames);
   ctx.setScoreSheet?.(openScore);
@@ -391,89 +428,69 @@ export function renderPitch(root, view, ctx) {
   const buildPitchFeltSummary = (ledger) => {
     if (!ledger) return null;
     const wrap = document.createElement('div');
-    wrap.className = 'pitch-felt-summary';
+    wrap.className = 'pitch-felt-summary' + (pointsMode === 'three' ? ' pitch-score-classic' : '');
 
-    const sym = SUIT_SYMBOLS[ledger.trump] || '';
-    const suitName = SUIT_NAMES[ledger.trump] || ledger.trump || '';
-    const isRedTrump = ledger.trump === 'hearts' || ledger.trump === 'diamonds';
-    const bidTeamIds = isFixedTeams
-      ? teamForSeat(ledger.high_bidder)
-      : [ledger.high_bidder, ledger.partner].filter(Boolean);
-    const teamNames = joinNames(bidTeamIds);
-    const bidStr = ledger.bid_moon ? 'Moon' : String(ledger.bid_amount);
-    const verb = ledger.bid_made ? 'made' : 'missed';
-
-    const awarded = (ledger.awards || []).filter((a) => Boolean(a.won_by));
-    const isBiddingAward = (a) => a.team === 'bidding'
-      || (!a.team && bidTeamIds.includes(a.won_by));
-    const biddingAwards = awarded.filter(isBiddingAward);
-    const defendingAwards = awarded.filter((a) => !isBiddingAward(a));
-
-    const defendingPairGroups = isThreePairs
-      ? [0, 1, 2]
-        .map((g) => seatList.filter((_, i) => i % 3 === g))
-        .filter((pair) => !pair.includes(ledger.high_bidder))
-        .map((pair) => {
-          const list = defendingAwards.filter((a) => pair.includes(a.won_by));
-          const pts = list.reduce((sum, a) => sum + (a.points || 0), 0);
-          return { label: pair.map((s) => cleanSeatLabel(seats, s, me)).join(' & '), pts, list };
-        })
-      : null;
-
-    const scoreSummaryText = defendingPairGroups
-      ? `${ledger.bidding_team_points} · ${defendingPairGroups.map((g) => g.pts).join(' · ')}`
-      : `${ledger.bidding_team_points} to ${ledger.defending_team_points}`;
-
-    const headline = document.createElement('div');
-    headline.className = 'pitch-felt-headline' + (ledger.bid_made ? '' : ' is-set');
-    headline.innerHTML = `
-      <strong>${escapeHtml(teamNames)} ${verb} ${escapeHtml(bidStr)}</strong>
-      <span class="pitch-felt-dot">·</span>
-      <span class="pitch-felt-suit${isRedTrump ? ' red' : ''}">${escapeHtml(sym)} ${escapeHtml(suitName)}</span>
-      <span class="pitch-felt-dot">·</span>
-      <span>${escapeHtml(scoreSummaryText)}</span>
-    `;
+    const bidder = ledger.high_bidder;
+    const name = id => cleanSeatLabel(seats, id, me);
+    const contract = ledger.bid_moon ? 'Moon' : ledger.bid_amount;
+    const delta = ledger.score_deltas[bidder];
+    const headline = trickNode('div','pitch-felt-headline' + (ledger.bid_made ? '' : ' is-set'));
+    const bid = trickNode('span', '', name(bidder) + ' bid ' + contract);
+    const suit = trickNode('span','pitch-felt-suit ' + ledger.trump, SUIT_SYMBOLS[ledger.trump]);
+    suit.setAttribute('aria-label', 'Trump ' + SUIT_NAMES[ledger.trump]);
+    bid.append(suit);
+    headline.append(bid, trickNode('strong','',(ledger.bid_made ? 'Made ' : 'Set ') + signedPoints(delta)));
     wrap.append(headline);
 
-    const renderMarks = (list) => {
-      if (!list.length) return '<span class="pitch-felt-none">None</span>';
-      return list.map((a) => {
-        const p = a.card ? cardParts(a.card) : null;
-        const pts = a.points > 1 ? `<small>(${a.points})</small>` : '';
-        const cardAttr = a.card?.id != null ? ` data-card="${Number(a.card.id)}"` : '';
-        if (p?.isJoker) {
-          const filled = firstJokerHigh || p.isHighJoker;
-          const jCls = filled ? 'is-joker-hi' : 'is-joker-lo';
-          const jLbl = firstJokerHigh ? 'Joker' : (p.isHighJoker ? 'High Joker' : 'Low Joker');
-          return `<span${cardAttr} class="pitch-point-chip ${jCls}" aria-label="${jLbl}">${jesterHatSvg(filled)}${jokerStarSvg(filled)}${pts}</span>`;
+    for (const side of pitchScoreSides(st)) {
+      const group = trickNode('section', 'pitch-felt-group');
+      const line = trickNode('div','pitch-felt-line');
+      line.append(trickNode('span','',joinNames(side.members)),
+        trickNode('b','',countPoints(side.points)));
+      group.append(line);
+      const marks = trickNode('div','pitch-felt-marks');
+      for (const credits of side.marks) {
+        const a = credits[0];
+        const card = a.card && cardParts(a.card);
+        const mark = trickNode('span','pitch-point-chip');
+        const face = trickNode('span','pitch-mark-face');
+        if (card) {
+          mark.dataset.card = a.card.id;
+          mark.dataset.category = a.category;
+          if (card.isJoker) {
+            const filled = firstJokerHigh || card.isHighJoker;
+            face.classList.add(filled ? 'joker-hi' : 'joker-lo');
+            face.innerHTML = jesterHatSvg(filled) + jokerStarSvg(filled);
+          } else {
+            face.classList.add(card.suitKey);
+            face.innerHTML = escapeHtml(card.label) + pip(card.suitKey);
+          }
+        } else {
+          face.textContent = a.label;
+          mark.classList.add('pitch-game-point');
         }
-        const lbl = p ? `${p.label}${p.suit}` : a.label;
-        const red = p?.red;
-        return `<span${cardAttr} class="pitch-point-chip${red ? ' red' : ''}">${escapeHtml(lbl)}${pts}</span>`;
-      }).join('');
-    };
-
-    const groups = document.createElement('div');
-    groups.className = 'pitch-felt-groups';
-    if (defendingPairGroups) {
-      groups.innerHTML = [
-        `<div class="pitch-felt-group"><span class="pitch-felt-group-lbl">Bidding <b>${ledger.bidding_team_points}</b></span><div class="pitch-felt-marks">${renderMarks(biddingAwards)}</div></div>`,
-        ...defendingPairGroups.map((g) => `<div class="pitch-felt-group"><span class="pitch-felt-group-lbl">${escapeHtml(g.label)} <b>${g.pts}</b></span><div class="pitch-felt-marks">${renderMarks(g.list)}</div></div>`),
-      ].join('');
-    } else {
-      groups.innerHTML = `
-        <div class="pitch-felt-group">
-          <span class="pitch-felt-group-lbl">Bidding <b>${ledger.bidding_team_points}</b></span>
-          <div class="pitch-felt-marks">${renderMarks(biddingAwards)}</div>
-        </div>
-        <div class="pitch-felt-group">
-          <span class="pitch-felt-group-lbl">Defending <b>${ledger.defending_team_points}</b></span>
-          <div class="pitch-felt-marks">${renderMarks(defendingAwards)}</div>
-        </div>
-      `;
+        mark.append(face);
+        if (credits.length > 1) mark.classList.add('pitch-combined');
+        const values = trickNode('span', 'pitch-mark-value');
+        for (const credit of credits) {
+          const value = pointsMode === 'three' && card ? credit.label + ' ' + credit.points : String(credit.points);
+          values.append(trickNode('span', '', value));
+        }
+        mark.append(values);
+        marks.append(mark);
+      }
+      if (side.awards.length) group.append(marks);
+      const notes = [];
+      const low = side.awards.find(a => a.category === 'low');
+      if (low) notes.push(name(low.won_by) + (rules.low_to_captor ? ' took Low' : ' kept Low'));
+      if (side.pips != null) notes.push(side.pips + (side.pips === 1 ? ' pip' : ' pips'));
+      if (notes.length) group.append(trickNode('div','pitch-felt-note',notes.join(' · ')));
+      wrap.append(group);
     }
-    wrap.append(groups);
-    if (scoring) tricks.linkAwards(wrap);
+    const dead = ledger.awards.filter(a => !a.won_by);
+    if (dead.length) wrap.append(trickNode('div','pitch-felt-note',
+      'Unclaimed · ' + dead.map(a => a.label + ' (' + a.points + ')').join(', ')));
+    tricks.linkAwards(wrap);
     return wrap;
   };
 
@@ -515,7 +532,7 @@ export function renderPitch(root, view, ctx) {
     const moonAction = getAllowedAction(view, 'moon');
     if (myTurn && (bidAction || passAction)) {
       const well = document.createElement('div');
-      well.className = 'fch-panel bid-well';
+      well.className = 'pc-offers';
       const grid = document.createElement('div');
       grid.className = 'bid-grid';
       const legalMin = bidAction?.min_amount ?? 99;
@@ -525,6 +542,7 @@ export function renderPitch(root, view, ctx) {
         b.type = 'button';
         b.className = 'btn bid-btn';
         b.textContent = String(amt);
+        b.setAttribute('aria-label','Bid ' + amt);
         b.onclick = () => sendAction({ action: 'bid', amount: amt });
         grid.append(b);
       }
@@ -554,16 +572,14 @@ export function renderPitch(root, view, ctx) {
       centerEl.append(well);
     } else {
       const count = st.stock_count ?? 0;
-      const stub = document.createElement('div');
-      stub.className = 'fch-trick-slot';
-      if (count > 0) stub.append(renderCardEl(null, { back: true, compact: true }));
-      const lbl = document.createElement('span');
-      lbl.className = 'muted';
-      lbl.textContent = count > 0
-        ? `${count} ${st.rules?.points_mode === 'three' ? 'undealt' : 'in kitty'}`
-        : 'All 54 dealt · no kitty';
-      stub.append(lbl);
-      centerEl.append(stub);
+      if (count) {
+        const pack = document.createElement('div');
+        pack.className = 'pc-deck';
+        pack.innerHTML = back;
+        pack.append(st.rules?.points_mode === 'three' ? 'Undealt' : 'Kitty');
+        pack.setAttribute('aria-label',count + ' cards ' + (st.rules?.points_mode === 'three' ? 'undealt' : 'in kitty'));
+        centerEl.append(pack);
+      }
     }
   } else if (isChooseTrumpPhase) {
     const chooseAction = getAllowedAction(view, 'choose_trump');
@@ -572,90 +588,34 @@ export function renderPitch(root, view, ctx) {
         ? partnerCardOptions(chosenSuit, handRaw, pointsMode, firstJokerHigh, allowCallJoker).filter(opt => !opt.held)
         : [];
       centerEl.append(buildTrumpChoice(root, view, ctx, chooseAction.call_partner, options));
-    } else {
-      const wait = document.createElement('span');
-      wait.className = 'muted';
-      wait.textContent = `${seatName(seats, auc.high_bidder)} is naming trump`;
-      centerEl.append(wait);
     }
   } else if (view.phase === 'kitty') {
-    const drawAction = getAllowedAction(view, 'kitty_draw');
-    const passAction = getAllowedAction(view, 'kitty_pass');
-    const doneAction = getAllowedAction(view, 'kitty_done');
-    const kitty = st.kitty || {};
-    const remaining = kitty.remaining ?? st.stock_count ?? 0;
-    const holder = kitty.holder || activeSeats[0];
-    const myEx = st.your_exchange || {};
-    const mySummary = st.seat_exchange?.[me]?.summary || '';
-
-    const well = document.createElement('div');
-    well.className = 'fch-panel bid-well';
-    if (myTurn && (drawAction || passAction || doneAction)) {
-      const head = document.createElement('div');
-      head.className = 'bid-well-head';
-      head.innerHTML = `<div class="bid-well-title"><h3>Kitty</h3><span class="muted">${remaining} ${remaining === 1 ? 'card' : 'cards'} left · holding ${handRaw.length}</span></div>`;
-      well.append(head);
-
-      if (mySummary) {
-        const note = document.createElement('p');
-        note.className = 'muted';
-        note.style.margin = '0 0 8px';
-        note.style.fontSize = '.84rem';
-        note.textContent = mySummary;
-        well.append(note);
-      }
-
-      if (myEx.last_kitty_flip?.card) {
-        const flip = myEx.last_kitty_flip;
-        const fp = cardParts(flip.card);
-        const cardTxt = fp.isJoker ? 'Joker' : `${fp.label}${fp.suit}`;
-        const flipNote = document.createElement('p');
-        flipNote.style.margin = '0 0 10px';
-        flipNote.style.fontSize = '.88rem';
-        flipNote.style.fontWeight = '600';
-        flipNote.textContent = flip.kept_trump
-          ? `Turned ${cardTxt} — kept`
-          : `Turned ${cardTxt} — off-suit (card #${flip.attempt_in_run})`;
-        well.append(flipNote);
-      }
-
+    const kit = document.createElement('div');
+    kit.className = 'pc-kitty';
+    const current = st.kitty || {};
+    const count = current.remaining ?? st.stock_count ?? 0;
+    const label = document.createElement('span');
+    label.textContent = count + ' left in the kitty';
+    kit.append(label);
+    if (myTurn) {
       const actions = document.createElement('div');
-      actions.className = 'fch-row';
-      actions.style.flexWrap = 'wrap';
-      actions.style.gap = '8px';
-      const targets = passAction?.targets?.length
-        ? passAction.targets
-        : (passAction?.to ? [{ seat: passAction.to, hand_count: passAction.partner_hand_count ?? 0 }] : []);
-      const keep = rules.keep_cards ?? 6;
-      const anyNeeds = targets.some((t) => (t.hand_count ?? 0) < keep);
-      for (const target of targets) {
-        const pBtn = document.createElement('button');
-        pBtn.type = 'button';
-        const needs = (target.hand_count ?? 0) < keep;
-        pBtn.className = needs ? 'btn primary' : 'btn';
-        pBtn.textContent = `Pass to ${seatName(seats, target.seat)}`;
-        pBtn.onclick = () => sendAction({ action: 'kitty_pass', to: target.seat });
-        actions.append(pBtn);
+      actions.className = 'pc-kitty-actions';
+      function option(label, action, prominent = false) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'btn' + (prominent ? ' primary' : '');
+        button.textContent = label;
+        button.onclick = () => sendAction(action);
+        actions.append(button);
       }
-      if (drawAction) {
-        const dBtn = document.createElement('button');
-        dBtn.type = 'button';
-        dBtn.className = anyNeeds ? 'btn' : 'btn primary';
-        dBtn.textContent = 'Look at Next Card';
-        dBtn.onclick = () => sendAction({ action: 'kitty_draw' });
-        actions.append(dBtn);
-      }
-      well.append(actions);
-    } else {
-      const wait = document.createElement('span');
-      wait.className = 'muted';
-      const holderSum = st.seat_exchange?.[holder]?.summary;
-      wait.textContent = holderSum
-        ? `${seatName(seats, holder)}: ${holderSum} (${remaining} left in kitty)`
-        : `${seatName(seats, holder)} is looking through the kitty (${remaining} left)`;
-      well.append(wait);
+      const pass = getAllowedAction(view,'kitty_pass');
+      for (const target of pass?.targets?.length ? pass.targets : pass?.to ? [{seat:pass.to}] : [])
+        option('Pass to ' + seatName(seats,target.seat), {action:'kitty_pass',to:target.seat});
+      if (getAllowedAction(view,'kitty_draw')) option('Look at next card', {action:'kitty_draw'}, true);
+      if (getAllowedAction(view,'kitty_done')) option('Done', {action:'kitty_done'},true);
+      kit.append(actions);
     }
-    centerEl.append(well);
+    centerEl.append(kit);
   } else if (view.phase === 'exchange') {
     const discAction = getAllowedAction(view, 'discard');
     if (myTurn && discAction) {
@@ -739,10 +699,9 @@ export function renderPitch(root, view, ctx) {
       const winningSeats = teamForSeat(st.winner);
       summaryStack.append(trickNode('h2', 'pc-victory', joinNames(winningSeats) + ' won the game'));
     }
-    summaryStack.append(buildPitchPad());
-
     const feltSummary = buildPitchFeltSummary(ledger);
     if (feltSummary) summaryStack.append(feltSummary);
+    summaryStack.append(buildPitchPad(true));
 
     if (getAllowedAction(view, 'next_hand')) {
       const next = document.createElement('button');
@@ -946,7 +905,7 @@ function pitchTricks(root, view, ctx) {
       for (const a of earned) {
         const note = `${a.label} · ${a.points}${a.won_by !== winner ? ' to ' + name(a.won_by) : ''}`;
         const credit = trickNode('small', 'pt-credit');
-        credit.textContent = `+${a.points} ${a.points === 1 ? 'pt' : 'pts'}`;
+        credit.textContent = (earned.length > 1 ? a.label + ' ' : '') + `+${a.points} ${a.points === 1 ? 'pt' : 'pts'}`;
         if (a.won_by !== winner) credit.append(' to ' + name(a.won_by));
         el.append(credit);
         el.setAttribute('aria-label', el.getAttribute('aria-label') + ', ' + note);
@@ -1166,7 +1125,10 @@ function pitchTricks(root, view, ctx) {
         center.closest('.pitch-surface').classList.remove('pc-holding');
         for (const el of cards) el.style.transition = '';
         caption.remove();
-        if (!inPlay) center.replaceChildren(...content);
+        if (!inPlay) {
+          if (motion) content[0]?.classList.add('pitch-counting');
+          center.replaceChildren(...content);
+        }
       }
       if (ctx.holdResult) reveal();
       else after(pitchPace.land, reveal);
@@ -1176,15 +1138,19 @@ function pitchTricks(root, view, ctx) {
   }
   function linkAwards(slip) {
     for (const chip of slip.querySelectorAll('.pitch-point-chip[data-card]')) {
-      const award = awards.find(a => a.card?.id === Number(chip.dataset.card));
+      const award = awards.find(a => a.category === chip.dataset.category);
       const t = trickFor(award?.card);
       if (!t) continue;
       const button = trickButton('', () => openBook(t.number, award.card.id, button));
       button.className = chip.className;
       button.dataset.card = chip.dataset.card;
       button.setAttribute('aria-haspopup', 'dialog');
-      const points = award.points === 1 ? '1 point' : award.points + ' points';
-      button.setAttribute('aria-label', `${describe(award.card)}, ${points}, review trick ${t.number}`);
+      const credits = awards.filter(a => a.card?.id === award.card.id);
+      const points = countPoints(credits.reduce((sum, a) => sum + a.points, 0));
+      const label = describe(award.card);
+      const labels = credits.map(a => a.label).join(' and ');
+      const kind = labels.toLowerCase() === label.toLowerCase() ? '' : labels + ', ';
+      button.setAttribute('aria-label', `${kind}${label}, ${points} to ${name(award.won_by)}, review trick ${t.number}`);
       button.append(...chip.childNodes);
       chip.replaceWith(button);
     }
