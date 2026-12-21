@@ -897,7 +897,6 @@ public actor LiveHouseConnection {
             self.socketTask = task
             self.emitState(.connecting)
             task.resume()
-            self.emitState(.connected)
 
             let intervalNs = self.pingIntervalNanoseconds
             self.receiveLoopTask = Task { [weak self] in
@@ -1017,6 +1016,7 @@ public actor LiveHouseConnection {
                     continue
                 }
                 guard socketTask === task else { return }
+                if connectionState == .connecting { emitState(.connected) }
                 if let decoded = try? decoder.decode(LiveServerMessage.self, from: data) {
                     continuation?.yield(.message(decoded))
                 }

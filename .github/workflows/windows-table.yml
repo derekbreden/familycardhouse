@@ -29,3 +29,6 @@ jobs:
         run: node tests/windows/table.mjs target/release/family-card-house.exe
       - name: Exercise all six games and doorway invites in five Edge sessions
         run: node tests/windows/full-house.mjs target/release/family-card-house.exe
+      - name: Reopen a saved house, admit a fifth player on video and resume the hand
+        if: inputs.video
+        run: node tests/windows/second-sunday.mjs target/release/family-card-house.exe

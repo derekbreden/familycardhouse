@@ -1,12 +1,6 @@
 import Foundation
 import Observation
 import FCHMobileCore
-#if canImport(AVFoundation)
-import AVFoundation
-#endif
-#if canImport(UIKit)
-import UIKit
-#endif
 
 // MARK: - Live House Presence & Doorway State
 
@@ -207,7 +201,6 @@ final class HouseSessionModel {
             bookmarkStore.remove(id: legacy.id)
         }
         self.savedHouses = loaded.filter { $0.origin.host != "demo.familycardhouse.com" }
-        configureCallAudioSession()
 
         let conn = liveConnection
         self.videoManager.onSendSignal = { toSeat, payload in
@@ -1009,18 +1002,15 @@ final class HouseSessionModel {
                 housePath: bookmark.housePath,
                 token: token
             )
-            liveEventTask = Task { @MainActor [weak self, weak room] in
-                for await event in stream {
-                    guard !Task.isCancelled, let self, let room else { break }
-                    self.handleLiveEvent(event, for: room)
-                }
-            }
+            guard case .live(let active) = activeTable, active === room else { return }
+            observeSeat(room, token: token, events: stream)
 
             await videoManager.join(
                 audioEnabled: room.audioEnabled,
                 videoEnabled: room.videoEnabled,
                 inExternalCall: room.inExternalCall
             )
+            guard case .live(let current) = activeTable, current === room else { return }
             room.audioEnabled = videoManager.localAudioEnabled
             room.videoEnabled = videoManager.localVideoEnabled
             videoManager.syncOnlinePeers(room.onlineSeatIDs)
@@ -1041,6 +1031,52 @@ final class HouseSessionModel {
             }
         } catch {
             if !Task.isCancelled { doorway?.stage = .failed(connectionHint(bookmark.origin)) }
+        }
+    }
+
+    private func observeSeat(_ room: LiveHouseRoomState, token: String, events: AsyncStream<LiveHouseEvent>) {
+        let client = liveClient
+        let connection = liveConnection
+        let bookmark = room.bookmark
+        liveEventTask = Task { @MainActor [weak self, weak room] in
+            var stream = events
+            while !Task.isCancelled {
+                for await event in stream {
+                    guard !Task.isCancelled, let self, let room else { return }
+                    self.handleLiveEvent(event, for: room)
+                }
+                guard !Task.isCancelled, let room, case .failed = room.connectionState else { return }
+                room.onlineSeatIDs = []
+                self?.videoManager.syncOnlinePeers([])
+
+                // A host can reopen the same saved house while we're still at the
+                // table. Verify this chair before reattaching, without joining again.
+                var delay = 1
+                while !Task.isCancelled {
+                    do {
+                        try await Task.sleep(for: .seconds(delay))
+                        let snapshot = try await client.fetchHouse(
+                            origin: bookmark.origin, housePath: bookmark.housePath, token: token
+                        )
+                        guard !Task.isCancelled, case .live(let current) = self?.activeTable,
+                              current === room else { return }
+                        guard snapshot.yourSeatID == room.yourSeatID else { throw LiveHouseError.unauthorized }
+                        room.refreshHostInfo(snapshot)
+                        stream = await connection.connect(
+                            origin: bookmark.origin, housePath: bookmark.housePath, token: token
+                        )
+                        break
+                    } catch LiveHouseError.unauthorized, LiveHouseError.httpError(statusCode: 403, _) {
+                        guard !Task.isCancelled else { return }
+                        try? client.clearToken(for: bookmark.origin, housePath: bookmark.housePath)
+                        self?.leaveTableAndOpenJoin()
+                        self?.inviteErrorMessage = "This seat is no longer on this device. Ask the host for a fresh invitation."
+                        return
+                    } catch {
+                        delay = min(delay * 2, 10)
+                    }
+                }
+            }
         }
     }
 
@@ -1100,26 +1136,5 @@ final class HouseSessionModel {
         liveEventTask?.cancel()
         liveEventTask = nil
         videoManager.leave()
-    }
-
-    private func configureCallAudioSession() {
-        #if canImport(UIKit) && canImport(AVFoundation)
-        let session = AVAudioSession.sharedInstance()
-        do {
-            #if compiler(>=6.2)
-            let bluetoothHFP: AVAudioSession.CategoryOptions = .allowBluetoothHFP
-            #else
-            let bluetoothHFP: AVAudioSession.CategoryOptions = .allowBluetooth
-            #endif
-            try session.setCategory(
-                .playAndRecord,
-                mode: .videoChat,
-                options: [.defaultToSpeaker, bluetoothHFP, .allowBluetoothA2DP, .mixWithOthers]
-            )
-            try session.setActive(true, options: .notifyOthersOnDeactivation)
-        } catch {
-            // Audio session configuration can be deferred when restricted.
-        }
-        #endif
     }
 }
