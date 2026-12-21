@@ -200,13 +200,16 @@ async function liveCameras(page, count) {
 }
 
 async function checkCall(pages, muted) {
-  await Promise.all(pages.map(async page => {
+  await Promise.all(pages.map(async (page, index) => {
     await page.waitForFunction(() => document.querySelectorAll('.pc-live video').length >= 5);
-    await page.waitForFunction(
-      microphones => window.mediaAdvancing(microphones),
-      page === muted ? 4 : 3,
-      { polling: 250 },
-    );
+    const microphones = page === muted ? 4 : 3;
+    const deadline = Date.now() + 45000;
+    // This Playwright version treats a pending Promise as a successful predicate.
+    while (Date.now() < deadline) {
+      if (await page.evaluate(count => window.mediaAdvancing(count), microphones)) return;
+      await wait(250);
+    }
+    throw new Error(`Seat ${index + 1} did not receive four advancing videos and ${microphones} microphones`);
   }));
 }
 
