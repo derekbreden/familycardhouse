@@ -310,14 +310,12 @@ function kittyTable(field, hand, view, h, ctx, me, motion, waitingForCards) {
     run(node, [{visibility:'hidden',opacity:0}, {visibility:'visible',opacity:1}], at, 90);
   }
   const area = field.getBoundingClientRect();
-  const pileWidth = Math.max(26, Math.min(area.width * .102, area.height * .105, 52));
   const occupied = s.current_trick?.length;
   const seenBefore = look.length - (batch?.flips.length || 0);
   const finalDiscards = [...(h.discards || []), ...look.filter(c => !drawn.has(c.id))];
   const stock = s.kitty?.remaining ?? s.stock_count ?? 0;
   const waiting = !occupied && (view.phase === 'kitty' || rolling && elapsed < end);
   const pocket = element('div', 'pc-pocket');
-  pocket.style.setProperty('--pile',pileWidth+'px');
   let deck, waste;
   if (waiting || !occupied && finalDiscards.length) {
     if (view.phase !== 'kitty' || stock || batch?.turned) {
@@ -382,7 +380,7 @@ function kittyTable(field, hand, view, h, ctx, me, motion, waitingForCards) {
     const inHand = turn ? to : from;
     const atHand = {left:inHand.left, top:inHand.top, width:small};
     const edge = {left:(turn ? from : to).left, top:atHand.top - small * 1.47, width:small};
-    const lifted = {left:from.left+((wasteRect?.left ?? from.left)-from.left)*.74, top:from.top-small*.33, width:small};
+    const lifted = {left:from.left + (stays ? Math.sign(to.left - from.left) : 1) * small, top:from.top-small*.33, width:small};
     const near = {left:to.left,top:atHand.top-small*.9,width:small};
     const frame = (pos, offset, opacity = 1) => ({transform:faceAt(pos,to), offset, opacity});
     if (turn) {
@@ -752,7 +750,7 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     const trace = opening(view) && Object.entries(s.seat_exchange || {})
       .some(([id,deal]) => deal.burned_trumps || (id !== me && deal.drew_from_kitty) ||
         deal.kept_initial + deal.drew_from_kitty > (s.rules?.keep_cards || 6));
-    const headroom = (phase === 'play' || phase === 'kitty') ? label + (stacked ? 13 : 6) + (trace && h >= 520 ? 26 : 0) : extra ? 48 : 8;
+    const headroom = (phase === 'play' || phase === 'kitty') ? label + (stacked ? 13 : 6) + (trace && !short ? 26 : 0) : extra ? 48 : 8;
     const fullHeight = bottom + low + caption + headroom + size * (1.4 + 1.46) + 14 + Math.min(26,h*.03);
     const crop = stacked || short || phase === 'play' && h < 950 && h < fullHeight;
     table.classList.toggle('pc-cropped',crop);
