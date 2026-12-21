@@ -40,9 +40,13 @@ public class PitchTableTest {
                 capture("01-home");
                 tap("#open-join");
                 waitFor("document.body.dataset.view === 'join' && $('#invite').getBoundingClientRect().width > 0");
-                js("void import('./generated/jsQR.js')");
-                waitFor("typeof window.jsQR === 'function'");
                 capture("01-join");
+                // The emulator has no camera. Load the decoder from the actual Scan action.
+                js("Object.defineProperty(navigator.mediaDevices, 'getUserMedia', "
+                    + "{configurable:true, value:async () => {throw new DOMException('No camera','NotFoundError')}})");
+                tap("#scan-invite");
+                waitFor("typeof window.jsQR === 'function' && !$('#invite-scanner').open && $('#error').textContent");
+                js("delete navigator.mediaDevices.getUserMedia");
                 tap("#nav-back");
                 waitFor("document.body.dataset.view === 'home'");
                 tap("#open-play");
