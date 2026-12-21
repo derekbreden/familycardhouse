@@ -47,12 +47,39 @@ struct PitchPaper: View {
     }
 }
 
+struct PitchHandMark: View {
+    let drawn: Bool
+    let burn: Bool
+    let span: CGFloat
+
+    var body: some View {
+        let w = max(18, span - 4)
+        let h: CGFloat = drawn && burn ? 39 : 21
+        VStack(spacing: 0) {
+            if drawn { Text("Drew") }
+            if burn { Text("Burn").bold() }
+        }
+        .font(.system(size: min(15, w * 0.33), weight: .medium))
+        .lineLimit(1).minimumScaleFactor(0.65)
+        .foregroundStyle(.white)
+        .frame(width: w, height: h)
+        .background(burn ? Color(red: 0.5, green: 0.16, blue: 0.10) : Color(red: 0.06, green: 0.21, blue: 0.17),
+                    in: UnevenRoundedRectangle(topLeadingRadius: 5, topTrailingRadius: 5))
+        .offset(y: -h)
+        .allowsHitTesting(false)
+    }
+}
+
 struct PitchHeldCard: View {
     let paper: PitchPaper
     let selected: Bool
     let playable: Bool
     let dimmed: Bool
     let labelHeight: CGFloat
+    let span: CGFloat
+    let drawn: Bool
+    let burns: Bool
+    let tracking: (Bool) -> Void
     let select: () -> Void
     let play: () -> Void
     @GestureState private var movement = CGSize.zero
@@ -67,16 +94,26 @@ struct PitchHeldCard: View {
         let width = paper.width
         let value = paper.card.joker != nil && paper.equalJokers ? "Joker" : paper.card.shortLabel
         let marked = selected || upright(movement)
+        let left = paper.prefs.handedness == .left
         Button(action: { if playable { selected ? play() : select() } }) {
-            VStack(spacing: 0) {
+            VStack(alignment: left ? .trailing : .leading, spacing: 0) {
                 if selected {
-                    Text("Play \(value)")
-                        .font(.system(size: min(21, width * 0.17), weight: .bold))
-                        .foregroundStyle(.white)
-                        .frame(width: width, height: labelHeight)
+                    VStack(spacing: 0) {
+                        if drawn { Text("Drew").font(.system(size: 12, weight: .medium)) }
+                        Text("Play \(value)")
+                            .font(.system(size: min(21, width * 0.17), weight: .bold))
+                    }
+                    .lineLimit(1).minimumScaleFactor(0.56)
+                    .foregroundStyle(.white)
+                    .frame(width: span, height: labelHeight)
                 }
                 paper
                     .brightness(dimmed ? -0.25 : 0)
+                    .overlay(alignment: left ? .topTrailing : .topLeading) {
+                        if !selected && (drawn || burns) {
+                            PitchHandMark(drawn: drawn, burn: burns, span: span)
+                        }
+                    }
             }
             .background {
                 if marked {
@@ -92,6 +129,7 @@ struct PitchHeldCard: View {
         .highPriorityGesture(DragGesture(minimumDistance: 12, coordinateSpace: .global)
             .updating($movement) { drag, value, _ in if playable { value = drag.translation } }
             .onEnded { if playable && upright($0.translation) { play() } })
+        .onChange(of: upright(movement)) { _, lifted in tracking(lifted) }
         .accessibilityRemoveTraits(playable ? [] : .isButton)
         .offset(y: min(0, movement.height))
         .frame(width: width, height: width * 1.4, alignment: .bottom)
@@ -155,21 +193,35 @@ struct PitchCamera: View {
     }
 }
 
+extension EnvironmentValues {
+    @Entry var pitchTurnSpot: Namespace.ID? = nil
+}
+
 struct PitchTurn: View {
+    @Environment(\.pitchTurnSpot) private var turnSpot
     let label: String
     let size: CGFloat
 
+    private var marker: some View {
+        Circle()
+            .fill(Color(red: 1, green: 0.77, blue: 0.29))
+            .overlay(Circle().strokeBorder(.white.opacity(0.45), lineWidth: 1))
+            .frame(width: size * 0.65, height: size * 0.65)
+            .accessibilityHidden(true)
+    }
+
     var body: some View {
         HStack(spacing: size * 0.38) {
-            Circle()
-                .fill(Color(red: 1, green: 0.77, blue: 0.29))
-                .overlay(Circle().strokeBorder(.white.opacity(0.45), lineWidth: 1))
-                .frame(width: size * 0.65, height: size * 0.65)
-                .accessibilityHidden(true)
+            if let turnSpot {
+                marker.matchedGeometryEffect(id: "turn", in: turnSpot, properties: .position)
+            } else {
+                marker
+            }
             Text(label)
                 .font(.system(size: size, weight: .bold))
                 .lineLimit(1).minimumScaleFactor(0.72)
                 .foregroundStyle(Color(red: 1, green: 0.84, blue: 0.52))
+                .transition(.identity)
         }
         .accessibilityElement(children: .combine)
     }

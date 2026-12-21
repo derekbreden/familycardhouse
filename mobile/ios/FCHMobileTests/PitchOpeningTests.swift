@@ -1,0 +1,150 @@
+import XCTest
+@testable import FamilyCardHouse
+import FCHMobileCore
+
+@MainActor
+final class PitchOpeningTests: XCTestCase {
+    private let seats = ["You", "Grandpa", "May", "Frank", "Jo", "Sam"]
+
+    private func position(_ view: SeatViewSnapshot) throws -> PitchOpening.Position {
+        let state = try XCTUnwrap(view.pitchState())
+        let seat = try XCTUnwrap(view.seat)
+        let layout = PitchHandPlaces(width: 393, card: 116, first: state.yourHand.count > 6 ? 4 : 0,
+                                     stepY: 86, lowCenter: CGPoint(x: 196.5, y: 730), left: false)
+        let ordered = CardHandOrdering.orderPitchHand(state.yourHand, trump: state.trump, pointsMode: state.rules.pointsMode)
+        return PitchOpening.Position(view, state, viewer: seat, cards: ordered.map(\.card), layout: layout)
+    }
+
+    private func act(_ action: JSONValue, at game: RustGameSession) throws {
+        let visible = try game.view(for: nil)
+        let player = try XCTUnwrap(visible.activeSeats.first)
+        try game.applyAction(seatID: player, action: action, expectedVersion: visible.version)
+    }
+
+    func testDealAndPrivateBurnFollowConsecutiveOwnerViews() throws {
+        let game = try RustGameSession(kind: .pitch, seatIDs: Array(seats.prefix(5)),
+                                       rules: HouseRules(.pitch, seats: 5).payload, seed: 48)
+        let initial = try game.view(for: "You")
+        let first = try position(initial)
+        let deal = try XCTUnwrap(PitchOpening(from: first, to: first))
+        XCTAssertEqual(deal.kind, .deal)
+        let start = deal.start.addingTimeInterval(0.035)
+        XCTAssertGreaterThan(deal.dealt(start, index: 0, seat: "Grandpa"), 0)
+        XCTAssertEqual(deal.dealt(start, index: 0, seat: "You"), 0)
+        let bidding = try XCTUnwrap(initial.pitchState())
+        XCTAssertEqual(PitchPace.computerDelay(bidding, phase: initial.phase), PitchPace.deal + PitchPace.bid)
+
+        for _ in 0..<4 { try act(["action": "pass"], at: game) }
+        try act(["action": "bid", "amount": 7], at: game)
+        let prior = try position(game.view(for: "You"))
+        let previousPeer = try position(game.view(for: "May"))
+        try act(["action": "choose_trump", "suit": "hearts", "call_partner_rank": "jack"], at: game)
+        let visible = try game.view(for: "You")
+        let state = try XCTUnwrap(visible.pitchState())
+        let now = try position(visible)
+        let peer = try position(game.view(for: "May"))
+        let motion = try XCTUnwrap(PitchOpening(from: prior, to: now))
+        XCTAssertEqual(motion.kind, .exchange)
+        XCTAssertEqual(Set(motion.discarded(in: now).map(\.shortLabel)), ["10♦", "7♦", "J♣", "Q♠"])
+        XCTAssertEqual(now.kittyCards.map(\.shortLabel), ["4♣", "A♣", "10♣", "A♥", "8♣", "6♦", "5♣", "J♦", "9♥"])
+        let detail = try XCTUnwrap(state.yourExchange)
+        XCTAssertEqual(detail.drawnTrumps.map(\.shortLabel), ["A♥", "J♦", "9♥"])
+        XCTAssertTrue(now.burned.isEmpty)
+        XCTAssertEqual(now.hand.count, 8)
+        XCTAssertEqual(motion.duration, 8650)
+        XCTAssertEqual(motion.looksFinished(motion.start.addingTimeInterval(8.4)), 8)
+        XCTAssertEqual(PitchPace.computerDelay(state, phase: "play"), 10450)
+        XCTAssertTrue(peer.draws.isEmpty)
+        XCTAssertTrue(peer.kittyCards.isEmpty)
+        XCTAssertTrue(peer.burned.isEmpty)
+        XCTAssertEqual(peer.publicBurns["You"], 0)
+        XCTAssertEqual(peer.counts["You"], 8)
+        XCTAssertNil(PitchOpening(from: previousPeer, to: now))
+        XCTAssertNil(PitchOpening(from: first, to: now))
+        XCTAssertNil(PitchOpening(from: now, to: now))
+        XCTAssertFalse(motion.matches(peer))
+        XCTAssertTrue(motion.discarded(in: peer).isEmpty)
+
+        func id(_ label: String) throws -> UInt32 {
+            try XCTUnwrap(now.hand.first { $0.shortLabel == label }?.id)
+        }
+        let ace = try id("A♥")
+        let nine = try id("9♥")
+        let seven = try id("7♥")
+        let king = try id("K♥")
+        XCTAssertEqual(state.legal.burnsByPlay[ace], [seven, nine])
+        XCTAssertEqual(state.legal.burnsByPlay[nine], [seven, king])
+        try act(["action": "play_card", "card_id": .from(ace)], at: game)
+        let ledView = try game.view(for: "You")
+        let led = try position(ledView)
+        let publicView = try game.view(for: "May")
+        let publicLed = try position(publicView)
+        XCTAssertTrue(publicLed.burned.isEmpty)
+        XCTAssertTrue(publicLed.kittyCards.isEmpty)
+        XCTAssertEqual(publicLed.publicBurns["You"], 2)
+        XCTAssertEqual(publicLed.counts["You"], 5)
+        XCTAssertEqual(PitchOpening(from: peer, to: publicLed)?.kind, .burn)
+        XCTAssertFalse(motion.matches(led))
+        XCTAssertEqual(led.draws, now.draws)
+        XCTAssertEqual(led.burned, [seven, nine])
+        XCTAssertEqual(led.hand.count, 5)
+        XCTAssertEqual(Set(led.draws).intersection(led.burned), [nine])
+        let arrival = try XCTUnwrap(PitchOpening(from: now, to: led))
+        XCTAssertEqual(arrival.kind, .burn)
+        let halfway = arrival.start.addingTimeInterval(0.68)
+        XCTAssertGreaterThan(arrival.burn(halfway, index: 0), 0)
+        XCTAssertEqual(arrival.burn(halfway, index: 1), 0)
+        let after = try XCTUnwrap(ledView.pitchState())
+        XCTAssertEqual(PitchPace.computerDelay(after, phase: "play", after: state), 2600)
+    }
+
+    func testOpeningSkipsFourPointAndHandlesBothKittySizes() throws {
+        for count in [4, 6] {
+            for points in [4, 10, 13] {
+                var rules = HouseRules(.pitch, seats: count)
+                rules.choosePitchPoints(points)
+                if count == 6 && points != 4 { rules["deal_cards"] = 8 }
+                let game = try RustGameSession(kind: .pitch, seatIDs: Array(seats.prefix(count)),
+                                               rules: rules.payload, seed: count == 4 ? 1 : 6763)
+                for _ in 1..<count { try act(["action": "pass"], at: game) }
+                try act(["action": "bid", "amount": .from(points == 4 ? 2 : 7)], at: game)
+                let prior = try position(game.view(for: "You"))
+                try act(["action": "choose_trump", "suit": "hearts"], at: game)
+                var visible = try game.view(for: "You")
+                let now = try position(visible)
+                let opening = PitchOpening(from: prior, to: now)
+                if points == 4 {
+                    XCTAssertNil(opening)
+                    XCTAssertEqual(visible.phase, "play")
+                    XCTAssertEqual(Set(prior.drawOrder), Set(now.drawOrder))
+                    continue
+                }
+                XCTAssertEqual(prior.kitty, count == 4 ? 18 : 6)
+                XCTAssertEqual(opening?.kind, .exchange)
+                XCTAssertEqual(visible.phase, "kitty")
+                for next in ["May", "You"] {
+                    let priorState = try XCTUnwrap(visible.pitchState())
+                    try act(["action": "kitty_pass", "to": .string(next)], at: game)
+                    visible = try game.view(for: "You")
+                    let current = try XCTUnwrap(visible.pitchState())
+                    XCTAssertEqual(current.kitty.holder, next)
+                    XCTAssertEqual(current.yourExchange?.kittyCards, priorState.yourExchange?.kittyCards)
+                    let turns = priorState.stockCount - current.stockCount
+                    XCTAssertEqual(PitchPace.computerDelay(current, phase: "kitty", after: priorState), 1800 + turns * 850)
+                }
+                XCTAssertEqual(visible.pitchState()?.kitty.holder, "You")
+                for _ in 0..<prior.kitty where visible.phase == "kitty" {
+                    let last = try position(visible)
+                    try act(["action": "kitty_draw"], at: game)
+                    visible = try game.view(for: "You")
+                    let next = try position(visible)
+                    XCTAssertEqual(PitchOpening(from: last, to: next)?.kind, .pickup)
+                    XCTAssertEqual(last.kitty - next.kitty, 1)
+                    XCTAssertEqual(next.kittyCards.count - last.kittyCards.count, 1)
+                }
+                XCTAssertEqual(try position(visible).kitty, 0)
+            }
+        }
+        XCTAssertEqual(PitchPace.linger, 6000)
+    }
+}

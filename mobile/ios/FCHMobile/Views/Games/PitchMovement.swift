@@ -1,0 +1,333 @@
+import SwiftUI
+import FCHMobileCore
+
+extension PitchPace {
+    static let deal = 2400
+    static let bid = 1800
+    static let declare = 2400
+    static let discard = 1000
+    static let look = 850
+    static let lingerAfterLook = 1800
+    static let afterBurn = 2600
+
+    static func exchangeTime(discarding: Bool, looks: Int) -> Int {
+        (discarding ? discard : 0) + max(0, looks) * look
+    }
+
+    static func computerDelay(_ state: PitchSeatState, phase: String, after prior: PitchSeatState? = nil) -> Int {
+        switch phase {
+        case "auction": return bid + (state.auction.history.isEmpty ? deal : 0)
+        case "choose_trump", "choose_trump_and_partner": return declare
+        case "play":
+            if let last = state.currentTrick.last {
+                let burned = state.seatExchange[last.seat]?.burnedTrumps ?? 0
+                return state.lastTrick == nil && burned > 0 ? afterBurn : 1350
+            }
+            if state.lastTrick != nil { return nextLead }
+            fallthrough
+        case "kitty", "exchange":
+            guard state.rules.effectiveTrumpOnly && !state.exchangeLog.isEmpty else { return bid }
+            let looks = prior.map { $0.stockCount - state.stockCount } ??
+                state.seatExchange.values.reduce(0) { $0 + $1.kittyCardsLooked }
+            return exchangeTime(discarding: prior?.trump == nil, looks: looks) + lingerAfterLook
+        default: return 900
+        }
+    }
+}
+
+/// One calculation places the touch target, the outgoing cards and the landing point of a deal.
+struct PitchHandPlaces: Equatable {
+    let width: CGFloat
+    let card: CGFloat
+    let first: Int
+    let stepY: CGFloat
+    let lowCenter: CGPoint
+    let left: Bool
+
+    var top: CGFloat { lowCenter.y - card * 0.7 - stepY }
+
+    func showing(_ count: Int) -> Self {
+        guard first > 0 else { return self }
+        return Self(width: width, card: card, first: count > 6 ? count / 2 : 0,
+                    stepY: count > 6 ? stepY : 0, lowCenter: lowCenter, left: left)
+    }
+
+    func exposed(_ index: Int, count: Int) -> CGFloat {
+        min(card, index == first - 1 || index == count - 1 ? card : spacing(index, count: count))
+    }
+
+    func spacing(_ index: Int, count: Int) -> CGFloat {
+        let row = index < first ? first : count - first
+        return min(card * 1.16, (width - 20 - card) / CGFloat(max(1, row - 1)))
+    }
+
+    func center(_ index: Int, count: Int) -> CGPoint {
+        let upper = index < first
+        let row = upper ? first : count - first
+        let delta = CGFloat(upper ? index : index - first) - CGFloat(row - 1) / 2
+        return CGPoint(x: lowCenter.x + (left ? -delta : delta) * spacing(index, count: count),
+                       y: lowCenter.y - (upper ? stepY : 0))
+    }
+}
+
+struct PitchOpening {
+    struct Position: Equatable {
+        struct Table: Equatable {
+            let seat: String
+            let viewer: String?
+            let players: [String]
+            let hand: Int
+            let dealer: String
+        }
+
+        let table: Table
+        let version: UInt64
+        let phase: String
+        let hand: [WireCard]
+        let counts: [String: Int]
+        let layout: PitchHandPlaces
+        let draws: [UInt32]
+        let drawOrder: [UInt32]
+        let kittyCards: [WireCard]
+        let publicBurns: [String: Int]
+        let burned: [UInt32]
+        let kitty: Int
+        let trump: WireSuit?
+        let firstBid: Bool
+        let firstTrick: Bool
+        let exchanging: Bool
+
+        var lastMiss: WireCard? {
+            kittyCards.last { !draws.contains($0.id) }
+        }
+
+        init(_ snapshot: SeatViewSnapshot, _ state: PitchSeatState, viewer: String,
+             cards: [WireCard], layout: PitchHandPlaces) {
+            table = Table(seat: viewer, viewer: snapshot.seat, players: state.seats, hand: state.handNumber,
+                          dealer: state.dealer)
+            version = snapshot.version
+            phase = snapshot.phase
+            hand = cards
+            counts = state.handCounts
+            self.layout = layout
+            drawOrder = state.yourHand.map(\.id)
+            kittyCards = state.yourExchange?.kittyCards ?? []
+            publicBurns = state.seatExchange.mapValues(\.burnedTrumps)
+            draws = state.yourExchange?.drawnTrumps.map(\.id) ?? []
+            burned = state.yourExchange?.burnedCards.map(\.id) ?? []
+            kitty = state.stockCount
+            trump = state.trump
+            firstBid = snapshot.phase == "auction" && state.auction.history.isEmpty
+            firstTrick = state.lastTrick == nil && state.currentTrick.isEmpty
+            exchanging = state.rules.effectiveTrumpOnly && !state.exchangeLog.isEmpty
+        }
+    }
+
+    enum Kind {
+        case deal, exchange, pickup, burn
+    }
+
+    let start: Date
+    let kind: Kind
+    let before: Position
+    let version: UInt64
+    let looks: Int
+    let burns: Int
+
+    init?(from old: Position, to new: Position, start: Date = .now) {
+        guard new.table.viewer == new.table.seat else { return nil }
+        self.start = start
+        version = new.version
+        looks = max(0, old.kitty - new.kitty)
+        burns = new.publicBurns.reduce(0) { $0 + max(0, $1.value - (old.publicBurns[$1.key] ?? 0)) }
+        if new.firstBid && (old == new || old.table != new.table || old.phase != "auction" || old.version > new.version) {
+            before = new
+            kind = .deal
+            return
+        }
+        // No reconstructed private cards on a reconnect. Visible draw marks and
+        // the burn pile can still be restored directly from the owner's view.
+        guard old.table == new.table, old.version < new.version,
+              new.version - old.version == 1, new.exchanging else { return nil }
+        before = old
+        if burns > 0 && old.phase == "play" {
+            kind = .burn
+        } else if new.firstTrick && (new.phase == "kitty" || new.phase == "play") {
+            if old.trump == nil && new.trump != nil {
+                kind = .exchange
+            } else if old.phase == "kitty" && looks > 0 {
+                kind = .pickup
+            } else {
+                return nil
+            }
+        } else {
+            return nil
+        }
+    }
+
+    func discarded(in position: Position) -> [WireCard] {
+        guard matches(position), kind == .exchange else { return [] }
+        let ids = Set(position.drawOrder + position.burned)
+        return before.hand.filter { !ids.contains($0.id) }
+    }
+
+    func matches(_ position: Position) -> Bool {
+        before.table == position.table && version == position.version
+    }
+
+    var duration: Int {
+        switch kind {
+        case .deal: return PitchPace.deal
+        case .exchange, .pickup: return PitchPace.exchangeTime(discarding: kind == .exchange, looks: looks)
+        case .burn: return 2150
+        }
+    }
+
+    func progress(_ now: Date, _ begin: Double, _ end: Double) -> CGFloat {
+        let t = min(1, max(0, (now.timeIntervalSince(start) - begin) / (end - begin)))
+        return CGFloat(t * t * (3 - 2 * t))
+    }
+
+    func dealt(_ now: Date, index: Int, seat: String) -> CGFloat {
+        let seats = before.table.players
+        let dealer = seats.firstIndex(of: before.table.dealer) ?? 0
+        let player = seats.firstIndex(of: seat) ?? 0
+        let count = max(1, seats.count)
+        let place = index * count + (player + count - dealer - 1) % count
+        let last = max(1, before.counts.values.reduce(0, +) - 1)
+        let delay = Double(place) / Double(last) * (Double(PitchPace.deal) / 1000 - 0.49)
+        return progress(now, delay, delay + 0.44)
+    }
+
+    func looksFinished(_ now: Date) -> Int {
+        let total = Int(now.timeIntervalSince(start) * 1000)
+        let offset = kind == .exchange ? PitchPace.discard : 0
+        return min(looks, max(0, (total - offset) / PitchPace.look))
+    }
+
+    func look(_ now: Date, index: Int) -> CGFloat {
+        let span = Double(PitchPace.look) / 1000
+        let begin = Double(index) * span + (kind == .exchange ? Double(PitchPace.discard) / 1000 : 0)
+        return CGFloat(min(1, max(0, (now.timeIntervalSince(start) - begin) / span)))
+    }
+
+    func burn(_ now: Date, index: Int) -> CGFloat {
+        guard kind == .burn else { return 0 }
+        let span = 1.64 / Double(max(1, burns))
+        let start = 0.18 + Double(index) * span
+        return progress(now, start, start + span * 0.95)
+    }
+}
+
+struct PitchBacks: View {
+    let seat: String
+    let name: String
+    let count: Int
+    let summary: PitchSeatExchangeSummaryWire?
+    let opening: PitchOpening?
+    let width: CGFloat
+    let back: CGFloat
+    let fromStock: CGSize
+
+    var body: some View {
+        Group {
+            if let opening {
+                TimelineView(.animation(minimumInterval: 1.0 / 30)) { tick in
+                    moving(opening, now: tick.date)
+                }
+            } else {
+                let drawn = summary?.drewFromKitty ?? 0
+                let split = drawn > 0 && summary?.burnedTrumps == 0 && (summary?.keptInitial ?? 0) + drawn == count
+                fan(divideAt: split ? summary?.keptInitial : nil)
+            }
+        }
+        .frame(width: width, height: back * 1.55)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(description)
+        .allowsHitTesting(false)
+    }
+
+    private var description: String {
+        guard let summary else { return "\(name) has \(count) cards left" }
+        let taken = summary.drewFromKitty
+        let total = summary.kittyCardsLooked
+        let draw = total > 0 ? ", drew \(taken) from \(total)" : ""
+        let burn = summary.burnedTrumps > 0 ? ", burned \(summary.burnedTrumps)" : ""
+        return "\(name) kept \(summary.keptInitial)\(draw)\(burn) and has \(count) cards"
+    }
+
+    private func x(_ index: Int, _ total: Int, split: Int? = nil) -> CGFloat {
+        let delta = CGFloat(index) - CGFloat(total - 1) / 2
+        let gap: CGFloat = split == nil || split == 0 ? 0 : back * 0.45
+        let step = min(back * 0.66, (width - 1.32 * back - gap) / CGFloat(max(1, total - 1)))
+        return delta * step + (index < (split ?? 0) ? -gap / 2 : gap / 2)
+    }
+
+    private func card(_ index: Int, _ total: Int) -> some View {
+        let degrees = (Double(index) - Double(total - 1) / 2) * min(8, 32 / Double(max(1, total)))
+        return CardBackView(width: back).rotationEffect(.degrees(degrees))
+    }
+
+    private func fan(divideAt split: Int?) -> some View {
+        ZStack {
+            ForEach(0..<count, id: \.self) { index in
+                card(index, count).offset(x: x(index, count, split: split))
+            }
+        }
+    }
+
+    @ViewBuilder private func moving(_ opening: PitchOpening, now: Date) -> some View {
+        let before = opening.before.counts[seat] ?? count
+        if opening.kind == .deal {
+            ZStack {
+                ForEach(0..<count, id: \.self) { index in
+                    let fraction = opening.dealt(now, index: index, seat: seat)
+                    card(index, count)
+                        .offset(x: x(index, count) * fraction + fromStock.width * (1 - fraction),
+                                y: fromStock.height * (1 - fraction))
+                        .opacity(fraction == 0 ? 0 : 1)
+                }
+            }
+        } else if let summary {
+            let initial = opening.kind == .exchange
+            let kept = initial ? summary.keptInitial : before
+            let burns = max(0, summary.burnedTrumps - (opening.before.publicBurns[seat] ?? 0))
+            let total = count + burns
+            let sweep = opening.progress(now, 0.06, 0.94)
+            ZStack {
+                ForEach(0..<total, id: \.self) { index in
+                    movingBack(index, total: total, before: before, kept: kept, motion: opening, now: now)
+                }
+                ForEach(0..<max(0, before - kept), id: \.self) { item in
+                    let index = kept + item
+                    card(index, before)
+                        .offset(x: x(index, before) * (1 - sweep), y: back * 2.1 * sweep)
+                        .opacity(Double(1 - sweep * sweep))
+                }
+            }
+        } else {
+            fan(divideAt: nil)
+        }
+    }
+
+    private func movingBack(_ index: Int, total: Int, before: Int, kept: Int,
+                            motion: PitchOpening, now: Date) -> some View {
+        let arrivals = max(0, total - kept)
+        // Between public snapshots, distribute backs evenly. Never index a
+        // different seat's private sequence to reveal where a trump turned up.
+        let offset = (index - kept + 1) * motion.looks / max(1, arrivals) - 1
+        let arrived = index < kept ? 1 : motion.look(now, index: max(0, offset))
+        let depart = index >= count
+        let burn = depart ? motion.burn(now, index: index - count) : motion.progress(now, 1.76, 2.12)
+        let gap = arrivals > 0 ? kept : nil
+        let target = x(index, total, split: gap)
+        let start = index < kept ? x(index, before) : fromStock.width
+        let spread = index < kept ? motion.progress(now, 0, 0.50) : arrived
+        let current = start + (target - start) * spread
+        let location = depart ? current : current + (x(index, count) - current) * burn
+        let y = (1 - arrived) * fromStock.height + (depart ? burn * 1.5 * back : 0)
+        return card(index, total)
+            .offset(x: location, y: y)
+            .opacity(Double(arrived * (depart ? 1 - burn : 1)))
+    }
+}

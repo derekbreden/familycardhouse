@@ -521,8 +521,9 @@ final class HouseSessionModel {
     func submitTableAction(_ action: JSONValue) {
         switch activeTable {
         case .solo(let solo):
+            let previous = solo.view.pitchState()
             if solo.submitHumanAction(action) {
-                scheduleSoloAILoop(for: solo)
+                scheduleSoloAILoop(for: solo, after: previous)
             }
         case .live(let live):
             let expectedVersion = live.activeGame?.version
@@ -600,7 +601,7 @@ final class HouseSessionModel {
         openGameShelf()
     }
 
-    private func scheduleSoloAILoop(for solo: SoloTableSession) {
+    private func scheduleSoloAILoop(for solo: SoloTableSession, after previousPitch: PitchSeatState? = nil) {
         guard !skipNetworkProbing, pausedSolo !== solo else { return }
         aiLoopTask?.cancel()
 
@@ -621,6 +622,7 @@ final class HouseSessionModel {
             }
         } else {
             aiLoopTask = Task { @MainActor [weak self, weak solo] in
+                var before = previousPitch
                 while !Task.isCancelled {
                     guard let self, let solo,
                           case .solo(let active) = self.activeTable, active === solo
@@ -637,11 +639,13 @@ final class HouseSessionModel {
                     }
 
                     let pitch = solo.view.pitchState()
-                    let collecting = pitch?.lastTrick != nil && pitch?.currentTrick.isEmpty == true
-                    let delay = collecting ? PitchPace.nextLead : pitch == nil ? 460 : solo.view.phase == "play" ? 1350 : 900
+                    let delay = pitch.map {
+                        PitchPace.computerDelay($0, phase: solo.view.phase, after: before)
+                    } ?? 460
                     try? await Task.sleep(for: .milliseconds(delay))
                     guard !Task.isCancelled, case .solo(let current) = self.activeTable,
                           current === solo else { return }
+                    before = pitch
                     let progressed = solo.stepSingleAIAction(preferredSeatID: activeAI[0])
                     if !progressed { return }
                 }

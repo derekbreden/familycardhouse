@@ -1343,16 +1343,27 @@ public struct PitchPrivateKittyFlipWire: Codable, Equatable, Sendable {
 }
 
 public struct PitchPrivateSeatExchangeWire: Codable, Equatable, Sendable {
+    public let kittyCards: [WireCard]
     public let drawnCardIDs: [UInt32]
     public let drawnTrumps: [WireCard]
     public let burnedCards: [WireCard]
     public let lastKittyFlip: PitchPrivateKittyFlipWire?
 
     public enum CodingKeys: String, CodingKey {
+        case kittyCards = "kitty_cards"
         case drawnCardIDs = "drawn_card_ids"
         case drawnTrumps = "drawn_trumps"
         case burnedCards = "burned_cards"
         case lastKittyFlip = "last_kitty_flip"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        kittyCards = try c.decodeIfPresent([WireCard].self, forKey: .kittyCards) ?? []
+        drawnCardIDs = try c.decode([UInt32].self, forKey: .drawnCardIDs)
+        drawnTrumps = try c.decode([WireCard].self, forKey: .drawnTrumps)
+        burnedCards = try c.decode([WireCard].self, forKey: .burnedCards)
+        lastKittyFlip = try c.decodeIfPresent(PitchPrivateKittyFlipWire.self, forKey: .lastKittyFlip)
     }
 }
 
@@ -1381,6 +1392,7 @@ public struct PitchLegalActions: Equatable, Sendable {
     public var discardableCardIDs: [UInt32] = []
     public var mandatoryDiscardCardIDs: [UInt32] = []
     public var playableCardIDs: [UInt32] = []
+    public var burnsByPlay: [UInt32: [UInt32]] = [:]
     public var canNextHand: Bool = false
     public var canProposeRewind: Bool = false
     public var canApproveRewind: Bool = false
@@ -1437,6 +1449,13 @@ public struct PitchLegalActions: Equatable, Sendable {
                 out.mandatoryDiscardCardIDs = (item["mandatory_discard_card_ids"]?.arrayValue ?? []).compactMap(\.uint32Value)
             case "play_card":
                 out.playableCardIDs = (item["playable_card_ids"]?.arrayValue ?? []).compactMap(\.uint32Value)
+                if let predictions = item["burns_by_play"]?.objectValue {
+                    for card in out.playableCardIDs {
+                        if let burns = predictions[String(card)]?.arrayValue {
+                            out.burnsByPlay[card] = burns.compactMap(\.uint32Value)
+                        }
+                    }
+                }
             case "next_hand": out.canNextHand = true
             case "propose_rewind": out.canProposeRewind = true
             case "approve_rewind": out.canApproveRewind = true

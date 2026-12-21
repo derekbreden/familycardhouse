@@ -1,0 +1,356 @@
+import SwiftUI
+import FCHMobileCore
+
+private extension CGPoint {
+    func moved(to end: CGPoint, by amount: CGFloat, lift: CGFloat = 0) -> CGPoint {
+        CGPoint(x: x + (end.x - x) * amount, y: y + (end.y - y) * amount - 4 * amount * (1 - amount) * lift)
+    }
+}
+
+struct PitchPiles {
+    let size: CGFloat
+    let stock: CGPoint
+    let discard: CGPoint
+    let remaining: CGRect
+
+    init(_ area: CGRect) {
+        let width = max(24, min(54, area.width * 0.115, (area.height - 29) / 1.4))
+        let y = area.midY - 10
+        size = width
+        stock = CGPoint(x: area.minX + width * 0.69, y: y)
+        discard = CGPoint(x: area.minX + width * 2.25, y: y)
+        let space = width * 3.14
+        remaining = CGRect(x: area.minX + space, y: area.minY, width: max(1, area.width - space), height: area.height)
+    }
+
+    // Stay below the call slip until the card reaches the clear lane by the stock.
+    func route(hand: CGPoint, top: CGFloat, to end: CGPoint, distance: CGFloat) -> CGPoint {
+        let edge = CGPoint(x: stock.x, y: top + size * 0.68)
+        if distance < 0.42 {
+            return hand.moved(to: edge, by: distance / 0.42)
+        }
+        let vertical = min(1, (distance - 0.42) / 0.58)
+        let horizontal = max(0, (vertical - 0.68) / 0.32)
+        return CGPoint(x: edge.x + horizontal * (end.x - edge.x), y: edge.y + vertical * (end.y - edge.y))
+    }
+
+    @ViewBuilder func deck(_ count: Int) -> some View {
+        if count > 0 {
+            ZStack {
+                if count > 1 { CardBackView(width: size).rotationEffect(.degrees(-6)).offset(x: -2, y: 2) }
+                CardBackView(width: size)
+            }
+            .position(stock)
+            .accessibilityHidden(true)
+            caption("\(count) left", at: stock)
+        }
+    }
+
+    func caption(_ label: String, at center: CGPoint) -> some View {
+        Text(label)
+            .font(.system(size: min(15, max(11, size * 0.33)), weight: .medium))
+            .lineLimit(1).minimumScaleFactor(0.76).foregroundStyle(.white)
+            .frame(width: size * 1.45)
+            .position(x: center.x, y: center.y + size * 0.7 + 13)
+    }
+
+    @MainActor @ViewBuilder func pile(_ card: WireCard?, paper: (WireCard, CGFloat) -> PitchPaper) -> some View {
+        if let card {
+            let top = paper(card, size)
+            top.position(discard).accessibilityLabel("Discarded " + top.spokenName)
+            caption("Discard", at: discard).accessibilityHidden(true)
+        }
+    }
+}
+
+struct PitchPeerExchange: Identifiable {
+    let id: String
+    let name: String
+    let draws: Int
+    let burns: Int
+}
+
+struct PitchBackTrace: View {
+    let peers: [PitchPeerExchange]
+    let width: CGFloat
+    let rowHeight: CGFloat
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ForEach(peers) { entry in
+                let summary = (entry.draws > 0 ? " drew \(entry.draws)" : "") + (entry.burns > 0 ? " burned \(entry.burns)" : "")
+                HStack(spacing: min(10, width * 0.017)) {
+                    Text(entry.name).bold().lineLimit(1).minimumScaleFactor(0.72)
+                    if entry.draws > 0 {
+                        tally("drew", entry.draws, total: entry.draws + entry.burns)
+                    }
+                    if entry.burns > 0 {
+                        tally("burned", entry.burns, total: entry.draws + entry.burns)
+                    }
+                }
+                .font(.system(size: min(19, max(13, width * 0.042)), weight: .medium))
+                .foregroundStyle(.white)
+                .frame(width: width, height: rowHeight)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(entry.name + summary)
+            }
+        }
+        .allowsHitTesting(false)
+    }
+
+    private func tally(_ label: String, _ count: Int, total: Int) -> some View {
+        let size = min(24, rowHeight * 0.57)
+        let step = min(size * 0.72, width * 0.38 / CGFloat(max(1, total)))
+        return HStack(spacing: 5) {
+            Text(label).lineLimit(1).fixedSize()
+            HStack(spacing: step - size) {
+                ForEach(0..<count, id: \.self) { _ in
+                    CardBackView(width: size)
+                }
+            }
+        }
+    }
+}
+
+struct PitchRestingExchange: View {
+    let top: WireCard?
+    let peers: [PitchPeerExchange]
+    let stock: Int
+    let piles: PitchPiles
+    let paper: (WireCard, CGFloat) -> PitchPaper
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            piles.deck(stock)
+            piles.pile(top, paper: paper)
+            if !peers.isEmpty {
+                let rect = piles.remaining
+                let height = min(42, rect.height / CGFloat(max(1, peers.count)))
+                PitchBackTrace(peers: peers, width: rect.width, rowHeight: height)
+                    .position(x: rect.midX, y: rect.midY)
+            }
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+struct PitchDrawTrace: View {
+    let detail: PitchPrivateSeatExchangeWire
+    let width: CGFloat
+    let equalJokers: Bool
+    private var total: Int { detail.drawnTrumps.count + detail.burnedCards.count }
+    private var twoLines: Bool { total > 0 && CGFloat(total) * 36 + 136 > width }
+
+    var body: some View {
+        if total > 0 {
+            let layout = twoLines ? AnyLayout(VStackLayout(spacing: 2)) : AnyLayout(HStackLayout(spacing: 16))
+            layout {
+                line("Drew", detail.drawnTrumps)
+                line("Burned", detail.burnedCards)
+            }
+            .frame(width: width, height: 44)
+            .allowsHitTesting(false)
+            .accessibilityElement(children: .combine)
+        }
+    }
+
+    @ViewBuilder private func line(_ title: String, _ cards: [WireCard]) -> some View {
+        if !cards.isEmpty {
+            let tally = twoLines ? cards.count : total
+            let available = width - (twoLines ? 66 : 156)
+            let span = min(twoLines ? 36 : 48, available / CGFloat(tally) - 3)
+            HStack(spacing: 3) {
+                Text(title)
+                    .font(.system(size: twoLines ? 13 : 15, weight: .semibold))
+                    .lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                    .foregroundStyle(.white).padding(.trailing, 2)
+                ForEach(cards) { card in
+                    let text = card.joker != nil && equalJokers ? "Joker" : card.shortLabel
+                    Text(text)
+                        .font(.system(size: twoLines ? 14 : 18, weight: .bold))
+                        .foregroundStyle(card.suit?.isRed == true ? Color(red: 0.67, green: 0.07, blue: 0.14) : ScorePadPalette.inkHeader)
+                        .lineLimit(1).minimumScaleFactor(0.6)
+                        .frame(width: span, height: twoLines ? 20 : 29)
+                        .background(ScorePadPalette.paperTop, in: RoundedRectangle(cornerRadius: 4))
+                }
+            }
+        }
+    }
+}
+
+/// The motion belongs to one consecutive pair of snapshots from the same seat.
+struct PitchOpeningCards: View {
+    let opening: PitchOpening
+    let current: PitchOpening.Position
+    let peers: [PitchPeerExchange]
+    let space: CGRect
+    let paper: (WireCard, CGFloat, Bool) -> PitchPaper
+
+    private var before: PitchOpening.Position { opening.before }
+    private var deck: CGPoint { CGPoint(x: space.midX, y: space.midY) }
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30)) { tick in
+            ZStack(alignment: .topLeading) {
+                switch opening.kind {
+                case .deal: deal(now: tick.date)
+                case .exchange, .pickup: exchange(now: tick.date)
+                case .burn: burn(now: tick.date)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    @ViewBuilder private func deal(now: Date) -> some View {
+        let width = max(24, min(68, space.height / 1.7))
+        let fade = current.kitty == 0 ? opening.progress(now, 1.87, 2.25) : 0
+        stock(width: width).position(deck).opacity(Double(1 - fade))
+        ForEach(Array(current.hand.enumerated()), id: \.element.id) { index, card in
+            let place = current.layout.center(index, count: current.hand.count)
+            let dealIndex = current.drawOrder.firstIndex(of: card.id) ?? index
+            let distance = opening.dealt(now, index: dealIndex, seat: current.table.seat)
+            let size = current.layout.card
+            let side = width + (size - width) * distance
+            if distance > 0 {
+                Group {
+                    if distance < 0.4 {
+                        CardBackView(width: size)
+                    } else {
+                        paper(card, size, false)
+                    }
+                }
+                .scaleEffect(x: side / size * max(0.08, min(1, abs(distance - 0.4) * 5)), y: side / size)
+                .position(deck.moved(to: place, by: distance, lift: 8))
+            }
+        }
+    }
+
+    private func stock(width: CGFloat) -> some View {
+        ZStack {
+            CardBackView(width: width).rotationEffect(.degrees(-6)).offset(x: -2, y: 2)
+            CardBackView(width: width).rotationEffect(.degrees(2))
+        }
+    }
+
+    @ViewBuilder private func exchange(now: Date) -> some View {
+        let piles = PitchPiles(space)
+        let initial = opening.kind == .exchange
+        let tossed = opening.discarded(in: current)
+        let sweep = initial ? opening.progress(now, 0.03, 0.96) : CGFloat(1)
+        let exposed = opening.looksFinished(now)
+        let turns = Array(current.kittyCards.dropFirst(before.kittyCards.count))
+        let step = opening.look(now, index: exposed)
+        let passed = turns.prefix(exposed)
+        let kept = before.hand.filter { !tossed.contains($0) }
+        let shown = Set(kept.map(\.id) + passed.map(\.id))
+        let face = turns.indices.contains(exposed) ? turns[exposed] : nil
+        let source = current.hand.filter { shown.contains($0.id) }
+        let next = current.hand.filter { shown.contains($0.id) || face?.id == $0.id }
+        let origin = current.layout.showing(source.count)
+        let layout = current.layout.showing(next.count)
+        let travel = min(1, max(0, (step - 0.24) / 0.53))
+        let grow = min(1, max(0, (step - 0.77) / 0.22))
+        let slide = travel * travel * (3 - 2 * travel)
+        let missed = passed.last { !current.draws.contains($0.id) } ?? before.lastMiss
+        let remaining = current.kitty + opening.looks - exposed
+        piles.deck(remaining - (step > 0.15 ? 1 : 0))
+        if let missed {
+            piles.pile(missed, paper: { paper($0, $1, true) })
+        } else if !tossed.isEmpty {
+            piles.caption("Discard", at: piles.discard).opacity(Double(opening.progress(now, 0.80, 1)))
+        }
+        if exposed == opening.looks && !peers.isEmpty {
+            let area = piles.remaining
+            PitchBackTrace(peers: peers, width: area.width, rowHeight: min(40, area.height / CGFloat(peers.count)))
+                .position(x: area.midX, y: area.midY)
+        }
+
+        if missed == nil {
+            ForEach(Array(tossed.enumerated()), id: \.element.id) { index, card in
+                let offset = 0.23 * Double(index) / Double(max(1, tossed.count - 1))
+                let shrink = opening.progress(now, offset, offset + 0.18)
+                let distance = opening.progress(now, offset + 0.18, offset + 0.75)
+                let originalIndex = before.hand.firstIndex(of: card) ?? index
+                let point = before.layout.center(originalIndex, count: before.hand.count)
+                paper(card, before.layout.card, false)
+                    .scaleEffect(1 - shrink + shrink * piles.size / before.layout.card)
+                    .position(piles.route(hand: point, top: current.layout.top, to: piles.discard, distance: distance))
+                    .zIndex(24 + Double(index))
+            }
+        }
+        ForEach(Array(next.enumerated()), id: \.element.id) { index, card in
+            let destination = layout.center(index, count: next.count)
+            if let prior = source.firstIndex(of: card) {
+                let from = origin.center(prior, count: source.count)
+                let point = from.moved(to: destination, by: slide)
+                let oldIndex = before.hand.firstIndex(of: card) ?? 0
+                let previous = before.layout.center(oldIndex, count: before.hand.count)
+                let width = before.layout.card + sweep * (layout.card - before.layout.card)
+                paper(card, layout.card, false)
+                    .overlay(alignment: layout.left ? .topTrailing : .topLeading) {
+                        if current.draws.contains(card.id) {
+                            PitchHandMark(drawn: true, burn: false, span: layout.exposed(index, count: next.count))
+                        }
+                    }
+                    .scaleEffect(width / layout.card)
+                    .position(previous.moved(to: point, by: sweep))
+                    .zIndex(Double(index))
+            }
+        }
+        if step > 0, exposed < opening.looks {
+            if let face {
+                let index = next.firstIndex(of: face)
+                let destination = index.map { layout.center($0, count: next.count) } ?? piles.discard
+                let point = index == nil
+                    ? piles.stock.moved(to: destination, by: min(1, step / 0.56), lift: 9)
+                    : piles.route(hand: destination, top: current.layout.top, to: piles.stock, distance: 1 - slide)
+                let width = index == nil ? piles.size : piles.size + (layout.card - piles.size) * grow
+                Group {
+                    if step < 0.12 { CardBackView(width: layout.card) }
+                    else { paper(face, layout.card, index == nil) }
+                }
+                .scaleEffect(x: width / layout.card * max(0.06, min(1, abs(step - 0.12) * 8.4)), y: width / layout.card)
+                .position(point)
+                .zIndex(grow > 0.88 && index != nil ? Double(index ?? 0) : 42)
+            } else {
+                // Another seat owns this turn. Even a miss stays face down.
+                CardBackView(width: piles.size)
+                    .position(piles.stock.moved(to: CGPoint(x: piles.stock.x, y: space.minY), by: step))
+                    .opacity(Double(1 - step))
+            }
+        }
+    }
+
+    @ViewBuilder private func burn(now: Date) -> some View {
+        let layout = before.layout
+        let size = min(43, layout.card * 0.34)
+        let pile = CGPoint(x: space.minX + size * 0.70, y: layout.top - size * 0.70 - 7)
+        let close = opening.progress(now, 1.75, 2.13)
+        ForEach(Array(before.hand.enumerated()), id: \.element.id) { index, card in
+            let point = layout.center(index, count: before.hand.count)
+            if let order = current.burned.firstIndex(of: card.id) {
+                let amount = opening.burn(now, index: order)
+                let shrink = min(1, amount / 0.20)
+                let travel = max(0, (amount - 0.20) / 0.80)
+                paper(card, layout.card, false)
+                    .overlay(alignment: layout.left ? .topTrailing : .topLeading) {
+                        if amount == 0 {
+                            PitchHandMark(drawn: current.draws.contains(card.id), burn: true,
+                                          span: layout.exposed(index, count: before.hand.count))
+                        }
+                    }
+                    .scaleEffect(1 + (size / layout.card - 1) * shrink)
+                    .position(point.moved(to: pile, by: travel, lift: 6))
+                    .zIndex(amount == 0 ? Double(index) : Double(32 + order))
+            } else if let i = current.hand.firstIndex(of: card) {
+                let end = current.layout.center(i, count: current.hand.count)
+                paper(card, current.layout.card, false)
+                    .position(point.moved(to: end, by: close))
+                    .zIndex(Double(index))
+            }
+        }
+    }
+}

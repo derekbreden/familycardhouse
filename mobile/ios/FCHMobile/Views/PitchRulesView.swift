@@ -749,8 +749,8 @@ private struct SixDealExample: View {
             "From a 52-card deck, thirty-six cards go out and sixteen stay untouched in the middle. Play the six cards you’re dealt."
         case 8:
             threePairs
-                ? "Eight cards go to each chair and six wait face down in the middle. After trump is named, the bidder and opposite partner look through all six—passing the kitty to fill each hand—and burn extras over six."
-                : "Eight cards go to each chair and six wait face down in the middle. After trump is named, the bidder and both teammates look through all six—passing the kitty to fill each hand—and burn extras over six."
+                ? "Eight cards go to each chair and six wait face down in the middle. The bidder and opposite partner can pass the kitty back and forth until it’s empty. On your first play, the lowest eligible extras over six burn automatically."
+                : "Eight cards go to each chair and six wait face down in the middle. The bidder and both teammates can pass the kitty back and forth until it’s empty. On your first play, the lowest eligible extras over six burn automatically."
         default:
             "Nine cards go to every chair with nothing left in the middle. After trump is named, off-suits sweep away and you play the trumps you hold (up to six)."
         }

@@ -58,6 +58,7 @@ struct TableRoomView: View {
                                 peerMediaStates: session.videoManager.peerMediaStates
                             )
                         )
+                        .id(ObjectIdentifier(room))
                     }
                     .background(FeltBackgroundView())
                 } else {
