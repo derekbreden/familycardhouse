@@ -15,14 +15,18 @@ export function seatRoster(kind, seatCount) {
   return game.seats;
 }
 
-export async function engine(bytes) {
-  const { instance } = await WebAssembly.instantiate(bytes, {
-    env: {
-      random_bytes(ptr, size) {
-        crypto.getRandomValues(new Uint8Array(wasm.memory.buffer, ptr, size));
-      },
-    },
-  });
+let activeEngine = null;
+
+export function getActiveEngine() {
+  return activeEngine;
+}
+
+export function setActiveEngine(ask) {
+  activeEngine = ask;
+  return ask;
+}
+
+function createAsk(instance) {
   const wasm = instance.exports;
   const encoder = new TextEncoder(), decoder = new TextDecoder();
   return request => {
@@ -34,4 +38,34 @@ export async function engine(bytes) {
     if (result.error) throw new Error(result.error);
     return result;
   };
+}
+
+function wasmImports(getMemory) {
+  return {
+    env: {
+      random_bytes(ptr, size) {
+        crypto.getRandomValues(new Uint8Array(getMemory().buffer, ptr, size));
+      },
+    },
+  };
+}
+
+export function engineSync(bytes) {
+  let wasm;
+  const instance = new WebAssembly.Instance(
+    new WebAssembly.Module(bytes),
+    wasmImports(() => wasm.memory),
+  );
+  wasm = instance.exports;
+  return setActiveEngine(createAsk(instance));
+}
+
+export async function engine(bytes) {
+  let wasm;
+  const { instance } = await WebAssembly.instantiate(
+    bytes,
+    wasmImports(() => wasm.memory),
+  );
+  wasm = instance.exports;
+  return setActiveEngine(createAsk(instance));
 }

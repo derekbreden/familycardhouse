@@ -1,19 +1,12 @@
-import { cardName, cardParts, cleanSeatLabel, lockActionButtons, pitchCardRole, prefersReducedMotion, renderSeatPod, seatsClockwiseFrom } from './common.js';
+import { cardName, cardParts, pitchCardRole } from './cards.js';
+import { prefersReducedMotion } from './hand.js';
+import { cleanSeatLabel, element, lockActionButtons, possessive, renderSeatPod, seatsClockwiseFrom } from './table.js';
 import { back, face, pip } from './pitch-deck.js';
-
-const possessive = name => name + (/[sS]$/.test(name) ? '’' : '’s');
 
 export const pitchPace = {
   deal: 2400, bid: 1800, winner: 2400, drop: 1000, pass: 700, flip: 850, settle: 1800, land: 1500, read: 2850, sweep: 700, linger: 6000,
   get nextLead() { return this.land + this.read + this.sweep + this.linger; },
 };
-
-function element(tag, cls, text) {
-  const node = document.createElement(tag);
-  node.className = cls;
-  if (text != null) node.textContent = text;
-  return node;
-}
 
 export function pitchFace(card, equal) {
   const p = cardParts(card);

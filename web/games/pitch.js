@@ -8,20 +8,20 @@ import {
   orderPitchHand,
   pitchExchangePartition,
   pitchCardRole,
-  renderHeldFan,
+  jesterHatSvg,
+  jokerStarSvg,
+} from './cards.js';
+import { renderHeldFan, prefersReducedMotion } from './hand.js';
+import { renderPaperScorePad, openPaperPadOverlay, replayOnTable } from './scorepad.js';
+import {
   seatsClockwiseFrom,
   seatName,
   cleanSeatLabel,
-  renderPaperScorePad,
-  openPaperPadOverlay,
-  jesterHatSvg,
-  jokerStarSvg,
   escapeHtml,
-  replayOnTable,
   getRootState,
   lockActionButtons,
-  prefersReducedMotion,
-} from './common.js';
+  element,
+} from './table.js';
 
 const mountedTables = new WeakMap();
 
@@ -451,24 +451,24 @@ export function renderPitch(root, view, ctx) {
     const name = id => cleanSeatLabel(seats, id, me);
     const contract = ledger.bid_moon ? 'Moon' : ledger.bid_amount;
     const delta = ledger.score_deltas?.[bidder] ?? 0;
-    const headline = trickNode('div','pitch-felt-headline' + (ledger.bid_made ? '' : ' is-set'));
-    const bid = trickNode('span', '', name(bidder) + ' bid ' + contract);
-    const suit = trickNode('span','pitch-felt-suit ' + ledger.trump, SUIT_SYMBOLS[ledger.trump]);
+    const headline = element('div','pitch-felt-headline' + (ledger.bid_made ? '' : ' is-set'));
+    const bid = element('span', '', name(bidder) + ' bid ' + contract);
+    const suit = element('span','pitch-felt-suit ' + ledger.trump, SUIT_SYMBOLS[ledger.trump]);
     suit.setAttribute('aria-label', 'Trump ' + SUIT_NAMES[ledger.trump]);
     bid.append(suit);
-    headline.append(bid, trickNode('strong','',(ledger.bid_made ? 'Made ' : 'Set ') + signedPoints(delta)));
+    headline.append(bid, element('strong','',(ledger.bid_made ? 'Made ' : 'Set ') + signedPoints(delta)));
     wrap.append(headline);
 
     const family = st.seats.length === 5 && pointsMode === 'thirteen';
     if (family && st.laid_hands?.length) {
-      const down = trickNode('div', 'pc-hands-down');
+      const down = element('div', 'pc-hands-down');
       const out = st.out_hands?.at(-1);
       for (const pile of [out, ...st.laid_hands]) {
         if (!pile?.cards?.length) continue;
-        const fan = trickNode('div', 'pc-open-fan');
+        const fan = element('div', 'pc-open-fan');
         const caption = name(pile.seat) + (pile === out ? ' · Out' : '');
         if (pile === out) fan.classList.add('pc-away');
-        const papers = trickNode('div','pc-spread');
+        const papers = element('div','pc-spread');
         for (const card of pile.cards) {
           const paper = pitchFace(card, firstJokerHigh);
           paper.dataset.exposed = card.id;
@@ -476,24 +476,24 @@ export function renderPitch(root, view, ctx) {
         }
         papers.setAttribute('role', 'img');
         papers.setAttribute('aria-label', pile.cards.map(c => cardParts(c).label + ' ' + (cardParts(c).suitKey || 'joker')).join(', '));
-        fan.append(papers,trickNode('small','',caption));
+        fan.append(papers,element('small','',caption));
         down.append(fan);
       }
       if (down.children.length) wrap.append(down);
     }
     for (const side of pitchScoreSides(st)) {
-      const group = trickNode('section', 'pitch-felt-group');
-      const line = trickNode('div','pitch-felt-line');
-      line.append(trickNode('span','',joinNames(side.members)),
-        trickNode('b','',countPoints(side.points)));
+      const group = element('section', 'pitch-felt-group');
+      const line = element('div','pitch-felt-line');
+      line.append(element('span','',joinNames(side.members)),
+        element('b','',countPoints(side.points)));
       group.append(line);
-      const marks = trickNode('div','pitch-felt-marks');
+      const marks = element('div','pitch-felt-marks');
       let total = 0;
       for (const credits of side.marks) {
         const a = credits[0];
         const card = a.card && cardParts(a.card);
-        const mark = trickNode('span','pitch-point-chip');
-        const face = trickNode('span','pitch-mark-face');
+        const mark = element('span','pitch-point-chip');
+        const face = element('span','pitch-mark-face');
         if (card) {
           mark.dataset.card = a.card.id;
           mark.dataset.category = a.category;
@@ -511,10 +511,10 @@ export function renderPitch(root, view, ctx) {
         }
         mark.append(face);
         if (credits.length > 1) mark.classList.add('pitch-combined');
-        const values = trickNode('span', 'pitch-mark-value');
+        const values = element('span', 'pitch-mark-value');
         for (const credit of credits) {
           const value = pointsMode === 'three' && card ? credit.label + ' ' + credit.points : String(credit.points);
-          values.append(trickNode('span', '', value));
+          values.append(element('span', '', value));
         }
         if (family) {
           total += credits.reduce((n, credit) => n + credit.points, 0);
@@ -529,11 +529,11 @@ export function renderPitch(root, view, ctx) {
       const low = side.awards.find(a => a.category === 'low');
       if (low) notes.push(name(low.won_by) + (rules.low_to_captor ? ' took Low' : ' kept Low'));
       if (side.pips != null) notes.push(side.pips + (side.pips === 1 ? ' pip' : ' pips'));
-      if (notes.length) group.append(trickNode('div','pitch-felt-note',notes.join(' · ')));
+      if (notes.length) group.append(element('div','pitch-felt-note',notes.join(' · ')));
       wrap.append(group);
     }
     const dead = ledger.awards.filter(a => !a.won_by);
-    if (dead.length) wrap.append(trickNode('div','pitch-felt-note',
+    if (dead.length) wrap.append(element('div','pitch-felt-note',
       'Unclaimed · ' + dead.map(a => a.label + ' (' + a.points + ')').join(', ')));
     tricks.linkAwards(wrap);
     return wrap;
@@ -797,7 +797,7 @@ export function renderPitch(root, view, ctx) {
     summaryStack.className = 'paper-summary-stack';
     if (st.winner) {
       const winningSeats = teamForSeat(st.winner);
-      summaryStack.append(trickNode('h2', 'pc-victory', joinNames(winningSeats) + ' won the game'));
+      summaryStack.append(element('h2', 'pc-victory', joinNames(winningSeats) + ' won the game'));
     }
     const feltSummary = buildPitchFeltSummary(ledger);
     if (feltSummary) summaryStack.append(feltSummary);
@@ -902,15 +902,8 @@ const pitchTables = new WeakMap();
 const trickKey = t => t && [t.number, ...t.plays.map(p => p.card.id)].join('/');
 const playKey = p => p && p.card.id;
 
-function trickNode(tag, cls, text) {
-  const el = document.createElement(tag);
-  el.className = cls;
-  if (text != null) el.textContent = text;
-  return el;
-}
-
 function trickButton(label, action, cls = '') {
-  const b = trickNode('button', 'pt-btn ' + cls, label);
+  const b = element('button', 'pt-btn ' + cls, label);
   b.type = 'button';
   b.onclick = action;
   return b;
@@ -1135,7 +1128,7 @@ function pitchTricks(root, view, ctx, pState) {
   };
 
   function spot(play, i, winner, review) {
-    const el = trickNode('div', 'pt-spot');
+    const el = element('div', 'pt-spot');
     el.dataset.player = play.seat;
     el.dataset.card = play.card.id;
     const who = name(play.seat);
@@ -1147,7 +1140,7 @@ function pitchTricks(root, view, ctx, pState) {
     if (under.length) flags.push('burned ' + under.map(describe).join(', '));
     el.setAttribute('role', 'img');
     el.setAttribute('aria-label', [who, describe(play.card), ...flags].join(', '));
-    const tag = trickNode('span', 'pt-owner', who);
+    const tag = element('span', 'pt-owner', who);
     tag.title = who;
     if (won) {
       el.classList.add('pt-won');
@@ -1166,12 +1159,12 @@ function pitchTricks(root, view, ctx, pState) {
       });
     }
     if (review) el.append(tag);
-    if (!review) el.append(trickNode('span','pc-player',who + (i === 0 ? ' led' : '')));
+    if (!review) el.append(element('span','pc-player',who + (i === 0 ? ' led' : '')));
     if (review) {
       const earned = awards.filter(a => a.card?.id === play.card.id && a.won_by);
       for (const a of earned) {
         const note = `${a.label} · ${a.points}${a.won_by !== winner ? ' to ' + name(a.won_by) : ''}`;
-        const credit = trickNode('small', 'pt-credit');
+        const credit = element('small', 'pt-credit');
         credit.textContent = (earned.length > 1 ? a.label + ' ' : '') + `+${a.points} ${a.points === 1 ? 'pt' : 'pts'}`;
         if (a.won_by !== winner) credit.append(' to ' + name(a.won_by));
         el.append(credit);
@@ -1192,13 +1185,13 @@ function pitchTricks(root, view, ctx, pState) {
       book.setAttribute('aria-label', 'Tricks this hand');
     }
     const close = trickButton('Done', () => book.close());
-    const header = trickNode('div', 'pt-book-head');
-    header.append(trickNode('h2', '', 'Hand ' + s.hand_number), close);
-    const pages = trickNode('div', 'pt-pages');
-    const detail = trickNode('div', 'pt-detail');
+    const header = element('div', 'pt-book-head');
+    header.append(element('h2', '', 'Hand ' + s.hand_number), close);
+    const pages = element('div', 'pt-pages');
+    const detail = element('div', 'pt-detail');
     detail.setAttribute('aria-live', 'polite');
-    const left = trickNode('div', 'pt-overview');
-    const tally = trickNode('div', 'pt-tally');
+    const left = element('div', 'pt-overview');
+    const tally = element('div', 'pt-tally');
     function read(t, cardId) {
       if (!t) return;
       snapshot.review = { number: t.number, cardId };
@@ -1206,7 +1199,7 @@ function pitchTricks(root, view, ctx, pState) {
       for (const b of tally.querySelectorAll('button')) {
         b.setAttribute('aria-pressed', String(cardId != null && b.value === String(cardId)));
       }
-      const line = trickNode('div', 'pt-line');
+      const line = element('div', 'pt-line');
       line.style.setProperty('--extras', countUnder(t.plays));
       line.style.setProperty('--seats',t.plays.length);
       t.plays.forEach((p, i) => {
@@ -1215,10 +1208,10 @@ function pitchTricks(root, view, ctx, pState) {
         line.append(el);
       });
       const winner = `${name(t.winner)} won trick ${t.number}`;
-      detail.replaceChildren(trickNode('h3', '', winner), line);
+      detail.replaceChildren(element('h3', '', winner), line);
       const next = history.find(n => n.number === t.number + 1)?.plays[0]?.seat
         ?? current[0]?.seat ?? (inPlay ? view.active_seats[0] : null);
-      if (next && next !== t.winner) detail.append(trickNode('p', 'pt-next', name(next) + (next === me ? ' lead next' : ' leads next')));
+      if (next && next !== t.winner) detail.append(element('p', 'pt-next', name(next) + (next === me ? ' lead next' : ' leads next')));
     }
     history.forEach(t => {
       const button = trickButton(String(t.number), () => read(t));
@@ -1242,15 +1235,15 @@ function pitchTricks(root, view, ctx, pState) {
       const team = joinTeamNames(teamIds);
       const contract = ledger.bid_moon ? 'Moon' : 'Bid ' + ledger.bid_amount;
       const result = ledger.bid_made ? 'Made' : 'Set';
-      const summary = trickNode('div', 'pt-contract');
-      summary.append(trickNode('span', '', team + '  ·  ' + contract),
-        trickNode('b', '', `${points}  ·  ${result}${delta == null ? '' : '  ' + (delta >= 0 ? '+' : '−') + Math.abs(delta)}`));
+      const summary = element('div', 'pt-contract');
+      summary.append(element('span', '', team + '  ·  ' + contract),
+        element('b', '', `${points}  ·  ${result}${delta == null ? '' : '  ' + (delta >= 0 ? '+' : '−') + Math.abs(delta)}`));
       left.append(summary);
       const sides = pitchScoreSides(s);
       const tallyTitle = sides.length > 2
         ? sides.map(side => `${joinTeamNames(side.members)} ${side.points}`).join('  ·  ')
         : `Bidders ${total}  ·  Defenders ${ledger.defending_team_points}`;
-      tally.append(trickNode('b', '', tallyTitle));
+      tally.append(element('b', '', tallyTitle));
       for (const a of awards) {
         const found = trickFor(a.card);
         const down = a.card && s.laid_hands?.find(p => p.cards.some(c => c.id === a.card.id));
@@ -1261,12 +1254,12 @@ function pitchTricks(root, view, ctx, pState) {
             book.scrollTop = 0;
             pages.querySelector('[aria-pressed=true]')?.focus({preventScroll: true});
           }
-        }, 'pt-award') : trickNode('div', 'pt-award');
+        }, 'pt-award') : element('div', 'pt-award');
         if (found) item.value = a.card.id;
-        item.append(trickNode('span', '', text),
-          trickNode('span', '', a.won_by ? name(a.won_by) : 'Unclaimed'),
-          trickNode('b', '', a.won_by ? '+' + a.points : '–'),
-          trickNode('span', '', found ? `Trick ${found.number} ›` : down ? name(down.seat) + ' · Hand' : ''));
+        item.append(element('span', '', text),
+          element('span', '', a.won_by ? name(a.won_by) : 'Unclaimed'),
+          element('b', '', a.won_by ? '+' + a.points : '–'),
+          element('span', '', found ? `Trick ${found.number} ›` : down ? name(down.seat) + ' · Hand' : ''));
         tally.append(item);
       }
       bodyNodes.push(tally);
@@ -1346,13 +1339,13 @@ function pitchTricks(root, view, ctx, pState) {
       }
       if (snapshot.review) openBook(snapshot.review.number, snapshot.review.cardId);
     }
-    const stage = trickNode('div', 'pt-stage');
+    const stage = element('div', 'pt-stage');
     stage.setAttribute('aria-live', 'polite');
     const table = center.closest('.pitch-surface');
     const hand = table.querySelector('.pc-hand');
     function show(plays, won) {
       if (won && hand) hand.inert = true;
-      const field = trickNode('div', 'pc-trick');
+      const field = element('div', 'pc-trick');
       const pending = won ? [] : order.filter(seat =>
         s.hand_counts?.[seat] > 0 && !plays.some(p => p.seat === seat));
       const places = plays.length + pending.length;
@@ -1392,7 +1385,7 @@ function pitchTricks(root, view, ctx, pState) {
       stage.replaceChildren(field);
       if (won) {
         const final = plays.at(-1);
-        const win = trickNode('strong', 'pt-result', `${name(final.seat)} played ${describe(final.card)}`);
+        const win = element('strong', 'pt-result', `${name(final.seat)} played ${describe(final.card)}`);
         stage.append(win);
       }
       center.replaceChildren(stage);
@@ -1467,8 +1460,8 @@ function pitchTricks(root, view, ctx, pState) {
         winner.append(review);
         const final = last.plays.at(-1);
         winner.querySelector('.pc-player').replaceChildren(
-          trickNode('strong', '', name(last.winner) + ' won'),
-          trickNode('span', '', name(final.seat) + ' played ' + describe(final.card))
+          element('strong', '', name(last.winner) + ' won'),
+          element('span', '', name(final.seat) + ' played ' + describe(final.card))
         );
         if (moving.length) {
           Promise.allSettled(moving.map(a => a.finished)).then(() => {

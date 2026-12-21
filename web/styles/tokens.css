@@ -1,0 +1,171 @@
+/* ============================================================================
+   DESIGN TOKENS — PARLOR BAIZE, LIGHT/DARK ROOMS, CARD INKS & FOCUS RINGS
+   ============================================================================ */
+
+:root {
+  /* Full-bleed radial parlor-lamp baize */
+  --baize-center: #194e38;
+  --baize-mid: #123b2a;
+  --baize-edge: #0b241a;
+
+  /* Quiet smoked glass & tonal felt */
+  --well: #081610;
+  --chrome-bg: rgba(8, 22, 16, 0.62);
+  --chrome-hairline: rgba(245, 239, 228, 0.18);
+  --raised: #184c37;
+  --raised-hover: #1f5d44;
+
+  /* Strictly exclusive active Turn / Bid Beacon */
+  --beacon: #f4b942;
+  --beacon-ink: #1a1408;
+  --residue: #f3ebdc;
+
+  /* Non-beacon tabletop hardware (Ceramic Ivory, Parchment, Emerald, Coral) */
+  --dealer-bg: #f5efe4;
+  --dealer-border: #c8bea8;
+  --parchment: #f3ebdc;
+  --parchment-ink: #1a1d1b;
+  --selected-bg: #faf6ee;
+  --selected-ink: #123626;
+  --card-lift: #2a7f62;
+
+  /* Card stock & Bicycle/Kem inks */
+  --ivory: #fcf9f2;
+  --ivory-bot: #f5efe2;
+  --trump-top: #f9f2e0;
+  --trump-bot: #f0e6ce;
+  --card-ink: #1a1e1c;
+  --red: #b81d2c;
+  --joker-hi: #5a2d82;
+  --joker-lo: #1b5e6b;
+  --blue-suit: #1a53a6;
+  --green-suit: #146c3e;
+
+  --emerald: #4ade80;
+  --coral: #d6443e;
+  --text: #f7f2e8;
+  --text-2: #ccded6;
+  --text-muted: #9ebcb0;
+  --hairline: rgba(245, 239, 228, 0.14);
+  --hairline-strong: rgba(245, 239, 228, 0.26);
+  --book: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+  --card-scale: 1;
+}
+
+/* Light card room and dark parlor. The playing surface stays green under either lamp. */
+:root, [data-theme="dark"] {
+  color-scheme: dark;
+  --room: #0b251e;
+  --sheet: #13352b;
+  --ink: #f8f4e9;
+  --dim: #b5c9be;
+  --line: #38564b;
+  --accent: #96dbb7;
+  --on-accent: #0b251e;
+  --wash: #214739;
+  --alert: #ffaaa3;
+  --rail: #759488;
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+  --room: #f1ede4;
+  --sheet: #fffcf5;
+  --ink: #192e27;
+  --dim: #52645b;
+  --line: #d9d7ca;
+  --accent: #146045;
+  --on-accent: #fff;
+  --wash: #e2ece3;
+  --alert: #a32e30;
+  --rail: #77847a;
+}
+
+[data-index-size="large"] { --card-scale: 1.06; }
+[data-index-size="extra_large"] { --card-scale: 1.16; }
+
+[data-contrast="true"] {
+  --baize-edge: #061811;
+  --baize-mid: #0d2e20;
+  --ivory: #ffffff;
+  --ivory-bot: #f7f4ec;
+  --card-ink: #151918;
+  --red: #c41e2e;
+}
+
+[data-theme="light"] body.in-game {
+  --baize-center: #2e6c53;
+  --baize-mid: #225640;
+  --baize-edge: #174231;
+  --text-muted: #d3e4d9;
+}
+
+/* Base Document & Typography */
+* { box-sizing: border-box; }
+
+html { margin: 0; padding: 0; min-height: 100%; background: var(--room); }
+
+body {
+  margin: 0;
+  padding: 0;
+  min-height: 100vh;
+  background:
+    radial-gradient(ellipse 84% 72% at 50% 42%, rgba(244, 224, 178, 0.045), transparent 72%),
+    radial-gradient(ellipse at 50% 44%, var(--baize-center) 0%, var(--baize-mid) 54%, var(--baize-edge) 100%);
+  color: var(--text);
+  font: 15px/1.45 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+body:not(.in-game), .sheet {
+  --text: var(--ink);
+  --text-2: var(--dim);
+  --text-muted: var(--dim);
+  --emerald: var(--accent);
+  --coral: var(--alert);
+  --chrome-hairline: var(--line);
+  --hairline: var(--line);
+  --hairline-strong: var(--rail);
+  --raised: var(--wash);
+  --raised-hover: var(--sheet);
+  --chrome-bg: transparent;
+  --selected-bg: var(--accent);
+  --selected-ink: var(--on-accent);
+  background: var(--room);
+  color: var(--ink);
+  font-size: 1rem;
+}
+
+h1, h2, h3, h4 {
+  margin: 0;
+  font-family: var(--book);
+  letter-spacing: -.02em;
+  line-height: 1.18;
+  color: var(--text);
+}
+
+.hidden, [hidden] { display: none !important; }
+.muted { color: var(--text-muted); font-size: .86rem; }
+.row, .fch-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+/* Focus Rings & Touch Ergonomics */
+:where(button, a, select, summary, input):focus-visible, .choices input:focus-visible + span { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+:is(body.in-game, .pitch-surface, .fch-parlor-table) :where(button, a, select, summary, input):focus-visible {
+  outline: 3px solid #f4e5b5;
+  outline-offset: 2px;
+}
+
+:is(dialog.sheet, .paper-pad, .past-games) :where(button, a, select, summary, input):focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+:where(.sheet, .door-card, .lobby, .topbar) :where(button, input, summary, select, a) {
+  touch-action: manipulation;
+}
+
+:where(.companion-bar, .sheet, .topbar) :where(button, summary) {
+  -webkit-user-select: none;
+  user-select: none;
+}

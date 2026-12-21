@@ -14,23 +14,17 @@ struct PitchGameView: View {
 
     @Environment(TableMenuExtras.self) private var menuExtras: TableMenuExtras?
 
-    @State private var previewTrump: WireSuit? = nil
-    @State private var selectedTrump: WireSuit? = nil
-    @State private var partnerStepActive: Bool = false
-    @State private var selectedPartnerRank: String? = nil
+    @State private var trumpChoice = TrumpDeclarationState()
     @State private var selectedDiscardIDs: Set<UInt32> = []
     @State private var inspectedCardID: UInt32? = nil
     @State private var submitted: UInt64?
     @State private var swipingCardID: UInt32?
     @State private var swipe: PitchSwipe?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var revealed: Int?
-    @State private var sweeping: Int?
-    @State private var collected: Int?
-    @State private var shownPlace: (CGPoint, CGFloat)?
+    @State private var trickClosing = TrickClosingState()
     private var showingTrick: PitchCompletedTrickWire? {
         guard state.currentTrick.isEmpty, state.laidHands.isEmpty, state.showingOff == nil,
-              let last = state.lastTrick, last.number != collected else { return nil }
+              let last = state.lastTrick, last.number != trickClosing.collected else { return nil }
         return last
     }
     @State private var presentation: PitchPresentation?
@@ -38,6 +32,40 @@ struct PitchGameView: View {
     @State private var trickBookSelection: TrickBookSelection?
     @Namespace private var turnSpot
     @State private var autoPreselectedHand: Int = -1
+
+    private struct TrumpDeclarationState {
+        var preview: WireSuit? = nil
+        var selected: WireSuit? = nil
+        var partnerStepActive: Bool = false
+        var selectedPartnerRank: String? = nil
+
+        mutating func beginDeclaration() {
+            selected = preview
+            partnerStepActive = false
+            selectedPartnerRank = nil
+        }
+
+        mutating func reset() {
+            preview = nil
+            selected = nil
+            partnerStepActive = false
+            selectedPartnerRank = nil
+        }
+    }
+
+    private struct TrickClosingState {
+        var revealed: Int? = nil
+        var sweeping: Int? = nil
+        var collected: Int? = nil
+        var shownPlace: (CGPoint, CGFloat)? = nil
+
+        mutating func reset() {
+            revealed = nil
+            sweeping = nil
+            collected = nil
+            shownPlace = nil
+        }
+    }
 
     private struct TrickBookSelection: Identifiable {
         let trickNumber: Int
@@ -74,9 +102,9 @@ struct PitchGameView: View {
     private var activeSortTrump: WireSuit? {
         if let declared = state.trump { return declared }
         if (snapshot.phase == "choose_trump" || snapshot.phase == "choose_trump_and_partner") && state.legal.canChooseTrump {
-            return selectedTrump ?? previewTrump
+            return trumpChoice.selected ?? trumpChoice.preview
         }
-        return previewTrump
+        return trumpChoice.preview
     }
 
     private var orderedHand: [OrderedHandCard] {
@@ -143,24 +171,24 @@ struct PitchGameView: View {
             guard let showingTrick else { return }
             do {
                 if reduceMotion {
-                    revealed = showingTrick.number
+                    trickClosing.revealed = showingTrick.number
                     try await Task.sleep(for: .milliseconds(snapshot.phase == "play" ? 1200 : 1600))
-                    sweeping = showingTrick.number
-                    collected = showingTrick.number
+                    trickClosing.sweeping = showingTrick.number
+                    trickClosing.collected = showingTrick.number
                     return
                 }
                 let landing = showingTrick.plays.last?.burnedCards.isEmpty == false ? PitchPace.burn : PitchPace.land
                 try await Task.sleep(for: .milliseconds(landing))
-                revealed = showingTrick.number
+                trickClosing.revealed = showingTrick.number
                 try await Task.sleep(for: .milliseconds(PitchPace.land + PitchPace.read - landing))
                 withAnimation(.easeInOut(duration: Double(PitchPace.sweep) / 1000)) {
-                    sweeping = showingTrick.number
+                    trickClosing.sweeping = showingTrick.number
                 }
                 try await Task.sleep(for: .milliseconds(PitchPace.sweep))
                 if snapshot.phase != "play" {
                     try await Task.sleep(for: .milliseconds(PitchPace.linger))
                 }
-                collected = showingTrick.number
+                trickClosing.collected = showingTrick.number
             } catch { return }
         }
         .task(id: submitted) {
@@ -194,45 +222,35 @@ struct PitchGameView: View {
         .onChange(of: snapshot.phase) { _, newPhase in
             inspectedCardID = nil
             if newPhase == "choose_trump" || newPhase == "choose_trump_and_partner" {
-                selectedTrump = previewTrump
-                partnerStepActive = false
-                selectedPartnerRank = nil
+                trumpChoice.beginDeclaration()
             }
             if newPhase == "exchange" {
                 autoPrestageOffSuitDiscards()
             } else {
                 selectedDiscardIDs.removeAll()
                 if newPhase == "play" {
-                    previewTrump = nil
+                    trumpChoice.preview = nil
                 }
             }
         }
         .onChange(of: state.handNumber) { _, _ in
-            collected = nil
-            shownPlace = nil
-            revealed = nil
-            sweeping = nil
+            trickClosing.reset()
+            trumpChoice.reset()
             submitted = nil
             swipe = nil
             swipingCardID = nil
             trickBookSelection = nil
-            previewTrump = nil
-            selectedTrump = nil
-            partnerStepActive = false
-            selectedPartnerRank = nil
             selectedDiscardIDs.removeAll()
             inspectedCardID = nil
             autoPreselectedHand = -1
         }
         .onAppear {
-            if collected == nil { collected = state.lastTrick?.number }
+            if trickClosing.collected == nil { trickClosing.collected = state.lastTrick?.number }
             if snapshot.phase == "exchange" {
                 autoPrestageOffSuitDiscards()
             }
             if snapshot.phase == "choose_trump" || snapshot.phase == "choose_trump_and_partner" {
-                selectedTrump = previewTrump
-                partnerStepActive = false
-                selectedPartnerRank = nil
+                trumpChoice.beginDeclaration()
             }
         }
     }
@@ -360,11 +378,6 @@ struct PitchGameView: View {
             state.lastTrick == nil && (snapshot.phase == "play" || snapshot.phase == "kitty" || snapshot.phase == "exchange")
     }
 
-    private var privateDraw: Bool {
-        guard exchangeVisible, let detail = state.yourExchange else { return false }
-        return !detail.drawnTrumps.isEmpty || !detail.burnedCards.isEmpty
-    }
-
     private var peerExchanges: [PitchPeerExchange] {
         guard exchangeVisible else { return [] }
         return clockwiseOpponents.compactMap { seat in
@@ -474,8 +487,8 @@ struct PitchGameView: View {
         let previous = state.currentTrick.isEmpty && state.showingOff == nil ? state.lastTrick : nil
         let closing = showingTrick ?? previous
         let plays = trick.plays
-        let result = closing != nil && (revealed == closing?.number || showingTrick == nil)
-        let gathered = result && (sweeping == closing?.number || showingTrick == nil)
+        let result = closing != nil && (trickClosing.revealed == closing?.number || showingTrick == nil)
+        let gathered = result && (trickClosing.sweeping == closing?.number || showingTrick == nil)
         let lane = width * (row ? 0.95 : short ? 0.59 : 0.51)
         let room = max(64, bottom - top)
         let label: CGFloat = width < 740 || short ? 22 : 27
@@ -543,7 +556,7 @@ struct PitchGameView: View {
                 let face = paper(shown.card, width: card, onTable: true)
                 PitchFaceUpCard(paper: face, origin: from, center: aim, degrees: 5)
                     .accessibilityLabel("\(name(shown.seat)) showing \(face.spokenName)")
-                    .onChange(of: aim, initial: true) { _, point in shownPlace = (point, card) }
+                    .onChange(of: aim, initial: true) { _, point in trickClosing.shownPlace = (point, card) }
                     .zIndex(9)
                 Text(name(shown.seat))
                     .font(.system(size: label * 0.69, weight: .semibold))
@@ -603,7 +616,7 @@ struct PitchGameView: View {
             ForEach(Array(cards.dropFirst(start).enumerated()), id: \.element.card.id) { i, item in
                 let fromAce = release?.before.showingOff?.card == item.card
                 let origin = arriving.contains(item.card)
-                    ? fromAce ? shownPlace : release?.source(item.card, seat: item.seat, chair: sourceFor(item.seat))
+                    ? fromAce ? trickClosing.shownPlace : release?.source(item.card, seat: item.seat, chair: sourceFor(item.seat))
                     : nil
                 let delta = CGFloat((start + i) % 4) - 1.5
                 let destination = CGPoint(x: point.x + delta * 2.7, y: point.y + (i.isMultiple(of: 2) ? -2 : 2))
@@ -702,7 +715,7 @@ struct PitchGameView: View {
         let peers = peerExchanges
         let trick = PitchTrickLayout(state, viewer: seatID)
         let reserveLane = play && (!state.currentTrick.isEmpty || state.lastTrick == nil ||
-                                   showingTrick != nil && sweeping != showingTrick?.number)
+                                   showingTrick != nil && trickClosing.sweeping != showingTrick?.number)
         let lift = reserveLane && trick.reserveDrawLift ? PitchHandPlaces.drawLift(card) : 0
         let above: CGFloat = play ? label + 6 + lift : snapshot.phase == "auction" ? 48 : snapshot.phase == "kitty" ? 28 : 8
         let rowTab: CGFloat = play ? label + 6 : snapshot.phase == "kitty" ? 27 : 0
@@ -731,8 +744,8 @@ struct PitchGameView: View {
         let controlTop = short ? 0 : chairH + (scoring ? 0 : infoH) + 10
         let handWidth = short ? w - rail * 2 - 16 : w
         let declaring = state.legal.canChooseTrump && isMyTurn && !play
-        let choices = declaring && partnerStepActive && state.legal.callPartnerRequired
-            ? selectedTrump.map(partnerCardOptions) : nil
+        let choices = declaring && trumpChoice.partnerStepActive && state.legal.callPartnerRequired
+            ? trumpChoice.selected.map(partnerCardOptions) : nil
         let minimumStep = min(naturalStep, ceil(card * 0.69))
         let aboveHand = h - controlTop - margin - above - visible
         let call = PitchCallLayout(width: row ? w - 20 : short ? handWidth : w * 0.51,
@@ -873,7 +886,7 @@ struct PitchGameView: View {
                           bid: state.auction.highBidMoon ? "Moon" : "Bid \(state.auction.highBid ?? 0)",
                           options: choices, needsCall: state.legal.callPartnerRequired,
                           fourColor: prefs.highContrast, busy: submitted == snapshot.version,
-                          trump: $selectedTrump, calling: $partnerStepActive, selected: $selectedPartnerRank) { suit, rank in
+                          trump: $trumpChoice.selected, calling: $trumpChoice.partnerStepActive, selected: $trumpChoice.selectedPartnerRank) { suit, rank in
                     guard submitted != snapshot.version, state.legal.canChooseTrump else { return }
                     submitted = snapshot.version
                     var action: [String: JSONValue] = ["action": "choose_trump", "suit": .string(suit.rawValue)]
@@ -919,7 +932,7 @@ struct PitchGameView: View {
                         let result = final.seat == closing.winner
                             ? "\(name(closing.winner)) won with \(card)"
                             : "\(lastPlay)  ·  \(name(closing.winner)) won"
-                        Text(revealed == closing.number ? result : lastPlay)
+                        Text(trickClosing.revealed == closing.number ? result : lastPlay)
                             .opacity(motion?.play == nil ? 1 : 0)
                             .font(.system(size: stacked || short ? 16 : 22, weight: .bold, design: .serif))
                             .lineLimit(1).minimumScaleFactor(0.68)
@@ -1215,10 +1228,10 @@ struct PitchGameView: View {
                 .font(.system(size: profile.isCompact ? 14 : 16, weight: .medium))
                 .foregroundStyle(HousePalette.textSecondary).padding(.trailing, 7)
             ForEach([WireSuit.spades, .hearts, .clubs, .diamonds], id: \.self) { suit in
-                let active = previewTrump == suit
+                let active = trumpChoice.preview == suit
                 Button {
                     HouseHaptics.selection()
-                    previewTrump = active ? nil : suit
+                    trumpChoice.preview = active ? nil : suit
                 } label: {
                     Image(systemName: suit.playingSuit.sfSymbolName)
                         .font(.system(size: profile.isCompact ? 19 : 21, weight: .semibold))
@@ -1358,21 +1371,6 @@ struct PitchGameView: View {
         guard state.legal.canDiscard else { return }
         selectedDiscardIDs = computeDefaultOffSuitDiscards()
         autoPreselectedHand = state.handNumber
-    }
-
-    private func strongestSuitInHand() -> WireSuit {
-        var best: WireSuit = .hearts
-        var bestScore = -1
-        for suit in WireSuit.allCases {
-            let count = state.yourHand.filter {
-                CardHandOrdering.pitchTrumpStrength($0, trump: suit, pointsMode: pointsMode) != nil
-            }.count
-            if count > bestScore {
-                bestScore = count
-                best = suit
-            }
-        }
-        return best
     }
 
     private func summaryPhase(size: CGSize, profile: TableLayoutProfile, release: PitchRelease?,

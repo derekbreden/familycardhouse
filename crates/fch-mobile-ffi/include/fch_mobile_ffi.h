@@ -70,6 +70,50 @@ char *fch_ffi_apply_action(uint64_t handle, const char *seat_id, const char *act
 char *fch_ffi_view_for(uint64_t handle, const char *seat_id);
 
 /**
+ * Choose a legal Solo AI action for `seat_id` on an active game handle using
+ * that handle's isolated per-session bot memory.
+ *
+ * Returns a heap-allocated UTF-8 JSON string:
+ *   `{"ok": true, "action": <ActionJSON or null>}`
+ *   or `{"ok": false, "error": "..."}`.
+ *
+ * The caller owns the returned string and MUST free it with `fch_ffi_free_string`.
+ */
+char *fch_ffi_choose_bot_action(uint64_t handle, const char *seat_id);
+
+/**
+ * Stateless Solo AI helper that evaluates a serialized `SeatView` JSON snapshot
+ * directly with fresh bot memory (useful for synthetic unit tests).
+ *
+ * `kind_json` may be NULL/empty (falls back to `seat_view.kind`), a bare slug,
+ * a JSON string, or `{"kind": "..."}`.
+ *
+ * Returns a heap-allocated UTF-8 JSON string:
+ *   `{"ok": true, "action": <ActionJSON or null>}`
+ *   or `{"ok": false, "error": "..."}`.
+ *
+ * The caller owns the returned string and MUST free it with `fch_ffi_free_string`.
+ */
+char *fch_ffi_choose_bot_action_for_view(const char *kind_json, const char *seat_view_json);
+
+/**
+ * Reset the per-session bot memory attached to an active game handle.
+ * Unknown handles are safely ignored.
+ */
+void fch_ffi_reset_bot_memory(uint64_t handle);
+
+/**
+ * Check whether `word` passes the family-safe Solo AI bot filter.
+ *
+ * Returns a heap-allocated UTF-8 JSON string:
+ *   `{"ok": true, "safe": true|false}`
+ *   or `{"ok": false, "error": "..."}`.
+ *
+ * The caller owns the returned string and MUST free it with `fch_ffi_free_string`.
+ */
+char *fch_ffi_is_family_safe_bot_word(const char *word);
+
+/**
  * List all games in the authoritative catalog from `fch_games::catalog()`.
  *
  * Returns a heap-allocated UTF-8 JSON string:

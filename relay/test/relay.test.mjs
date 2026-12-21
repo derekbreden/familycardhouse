@@ -2048,8 +2048,24 @@ test("RelayRoom: KIND_HTTP_REQ/RES tunnels guest REST + rich /status + web asset
   assert.match(jsRes.headers.get("Content-Type") || "", /javascript/i);
   assert.equal(await jsRes.text(), "console.log('fch');");
 
-  for (const asset of ["/games/prints.js", "/games/deck.css", "/games/pitch-deck.js",
-    "/valley.svg", "/sunday.css", "/apple-touch-icon.png"]) {
+  for (const asset of [
+    "/games/prints.js",
+    "/games/cards.js",
+    "/games/hand.js",
+    "/games/scorepad.js",
+    "/games/table.js",
+    "/styles/tokens.css",
+    "/styles/chrome.css",
+    "/styles/sheets.css",
+    "/styles/cards.css",
+    "/styles/pitch.css",
+    "/styles/games.css",
+    "/styles/responsive.css",
+    "/games/pitch-deck.js",
+    "/valley.svg",
+    "/sunday.css",
+    "/apple-touch-icon.png",
+  ]) {
     await worker.fetch(new Request(`https://${subHost}${asset}`), env);
     assert.equal(seenTunnelReqs.at(-1).path, asset);
   }

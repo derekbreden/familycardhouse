@@ -1,25 +1,25 @@
 import { nertsBack, pip } from './pitch-deck.js';
+import { cardParts, renderCardEl } from './cards.js';
+import { attachCardInteractions } from './hand.js';
 import {
-  cardParts,
-  renderCardEl,
-  renderSeatPod,
-  seatsClockwiseFrom,
-  seatName,
-  cleanSeatLabel,
   renderPaperScorePad,
   renderPeekingScoreEdge,
   openPaperPadOverlay,
   replayOnTable,
+} from './scorepad.js';
+import {
+  seatsClockwiseFrom,
+  seatName,
+  cleanSeatLabel,
   getRootState,
   lockActionButtons,
-  attachCardInteractions,
   escapeHtml,
-} from './common.js';
+  mountTableScaffold,
+} from './table.js';
 
 function nertsStateFor(root) {
   return getRootState(root, () => ({
     pick: null,
-    scaffold: null,
     latest: null,
   }), 'nerts');
 }
@@ -46,48 +46,6 @@ function unambiguousFoundationMove(source, legal) {
 function playTabMarkup(card) {
   const p = cardParts(card);
   return `<span class="fch-play-tab-text">Play ${escapeHtml(p.label)}</span>${pip(p.suitKey)}`;
-}
-
-// Patch a mounted .fch-seat-pod in place so <video> elements inside .fch-seat-video-inner NEVER detach!
-function patchSeatPod(pod, { isOnline, statText, nertsCount, calloutText }) {
-  pod.classList.toggle('is-offline', !isOnline);
-  const identity = pod.querySelector('.fch-seat-identity');
-  if (identity) {
-    let statEl = identity.querySelector('.fch-seat-stat');
-    if (statText) {
-      if (!statEl) {
-        statEl = document.createElement('span');
-        statEl.className = 'fch-seat-stat';
-        identity.append(statEl);
-      }
-      if (statEl.textContent !== statText) statEl.textContent = statText;
-    } else if (statEl) {
-      statEl.remove();
-    }
-  }
-  const frame = pod.querySelector('.fch-seat-video-frame');
-  if (frame && nertsCount != null) {
-    let nb = frame.querySelector('.fch-nerts-badge');
-    if (!nb) {
-      nb = document.createElement('span');
-      nb.className = 'fch-nerts-badge';
-      frame.append(nb);
-    }
-    nb.classList.toggle('urgent', nertsCount <= 3);
-    const txt = String(nertsCount);
-    if (nb.textContent !== txt) nb.textContent = txt;
-  }
-  let chip = pod.querySelector('.fch-callout');
-  if (calloutText) {
-    if (!chip) {
-      chip = document.createElement('span');
-      chip.className = 'fch-callout subtle';
-      pod.append(chip);
-    }
-    if (chip.textContent !== calloutText) chip.textContent = calloutText;
-  } else if (chip) {
-    chip.remove();
-  }
 }
 
 export function renderNerts(root, view, ctx) {
@@ -205,34 +163,23 @@ export function renderNerts(root, view, ctx) {
   };
   nState.latest = latest;
 
-  const rosterKey = JSON.stringify([me, opponents.map((o) => o.id), myBoard?.deck_index ?? null]);
-  let sc = nState.scaffold;
-  const needScaffold = !sc || ctx.newGame || sc.rosterKey !== rosterKey || !root.contains(sc.bottomRow);
-
-  if (needScaffold) {
-    root.replaceChildren();
-    const pods = new Map();
-
+  const rosterKey = JSON.stringify([me, opponents.map((o) => o.id)]);
+  const sc = mountTableScaffold(root, 'nerts', ({ seatPod }) => {
     const topRow = document.createElement('div');
     topRow.className = 'fch-perimeter-top nerts-opponents-row';
     for (const seat of opponents) {
       const p = boardBySeat.get(seat.id);
-      const pod = renderSeatPod(seat, {
+      topRow.append(seatPod(seat, {
         isTurn: false,
         isOnline: onlineSet.has(seat.id),
-        mediaState: video?.getSeatMediaState?.(seat.id),
+        mediaState: video?.getSeatMediaState?.(seat.id) ?? null,
         statText: `${view.scores?.[seat.id] ?? p?.score ?? 0} pts`,
         nertsCount: p?.nerts_count ?? 13,
         deckIndex: p?.deck_index,
         calloutText: p?.stuck_voted ? 'Stuck' : '',
         calloutKind: 'subtle',
-      });
-      pods.set(seat.id, pod);
-      topRow.append(pod);
+      }));
     }
-
-    const peekSlot = document.createElement('div');
-    peekSlot.className = 'nerts-peek-slot';
 
     const aceArea = document.createElement('div');
     aceArea.className = 'nerts-ace-area';
@@ -250,13 +197,13 @@ export function renderNerts(root, view, ctx) {
     const bottomRow = document.createElement('div');
     bottomRow.className = 'fch-row nerts-bottom-row';
 
-    const selfPod = renderSeatPod(
+    const selfPod = seatPod(
       { id: me, name: seatName(seats, me) },
       {
         isSelf: true,
         isTurn: false,
         isOnline: true,
-        mediaState: video?.getSeatMediaState?.(me),
+        mediaState: video?.getSeatMediaState?.(me) ?? null,
         statText: `${view.scores?.[me] ?? myBoard?.score ?? 0} pts`,
         nertsCount: null,
         deckIndex: myBoard?.deck_index,
@@ -266,14 +213,14 @@ export function renderNerts(root, view, ctx) {
     swGroup.className = 'fch-row nerts-sw-group';
     bottomRow.append(selfPod, swGroup);
 
-    if (opponents.length) root.append(topRow);
-    root.append(peekSlot, aceArea, split, summaryWrap, bottomRow);
+    const nodes = opponents.length
+      ? [topRow, aceArea, split, summaryWrap, bottomRow]
+      : [aceArea, split, summaryWrap, bottomRow];
 
-    sc = {
-      rosterKey,
+    return {
+      nodes,
+      anchor: bottomRow,
       topRow,
-      pods,
-      peekSlot,
       aceArea,
       riverRow,
       split,
@@ -286,31 +233,38 @@ export function renderNerts(root, view, ctx) {
       lastSwSig: '',
       lastSummarySig: '',
     };
-    nState.scaffold = sc;
-  } else {
+  }, { key: rosterKey, reset: Boolean(ctx.newGame) });
+
+  if (!sc.mountedFresh) {
     // Patch opponent & self pods in place without detaching mounted <video> slots
     for (const seat of opponents) {
-      const pod = sc.pods.get(seat.id);
-      if (!pod) continue;
       const p = boardBySeat.get(seat.id);
-      patchSeatPod(pod, {
+      sc.patchSeat(seat.id, {
+        seat,
         isOnline: onlineSet.has(seat.id),
+        mediaState: video?.getSeatMediaState?.(seat.id) ?? null,
         statText: `${view.scores?.[seat.id] ?? p?.score ?? 0} pts`,
         nertsCount: p?.nerts_count ?? 13,
+        deckIndex: p?.deck_index,
         calloutText: p?.stuck_voted ? 'Stuck' : '',
+        calloutKind: 'subtle',
       });
     }
-    patchSeatPod(sc.selfPod, {
+    sc.patchSeat(me, {
+      seat: { id: me, name: seatName(seats, me) },
+      isSelf: true,
       isOnline: true,
+      mediaState: video?.getSeatMediaState?.(me) ?? null,
       statText: `${view.scores?.[me] ?? myBoard?.score ?? 0} pts`,
       nertsCount: null,
+      deckIndex: myBoard?.deck_index,
       calloutText: '',
     });
   }
 
   const scoring = view.phase === 'round_summary' || view.phase === 'game_over' || Boolean(view.finished);
   if (scoring) {
-    sc.peekSlot.replaceChildren();
+    sc.syncSlot('scorePeek', null, sc.aceArea);
     sc.aceArea.hidden = true;
     sc.split.hidden = true;
     sc.swGroup.hidden = true;
@@ -362,7 +316,7 @@ export function renderNerts(root, view, ctx) {
     .slice(0, -1)
     .slice(-2);
   const nextOpp = opponents[0];
-  sc.peekSlot.replaceChildren(renderPeekingScoreEdge({
+  sc.syncSlot('scorePeek', renderPeekingScoreEdge({
     mode: 'individual',
     myLabel: cleanSeatLabel(seats, me, me),
     myScore: view.scores?.[me] ?? myBoard?.score ?? 0,
@@ -371,7 +325,7 @@ export function renderNerts(root, view, ctx) {
     nextScore: nextOpp ? (view.scores?.[nextOpp.id] ?? boardBySeat.get(nextOpp.id)?.score ?? 0) : null,
     nextPriorScores: nextOpp ? priorsFor(nextOpp.id) : [],
     onClick: openScore,
-  }));
+  }), sc.aceArea);
 
   const foundationMove = (index) => legal.foundation_plays?.find((option) =>
     option.foundation_index === index && sameSource(option.source, selectedSource));

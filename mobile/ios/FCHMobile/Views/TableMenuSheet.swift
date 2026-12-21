@@ -360,7 +360,7 @@ struct TableMenuSheet: View {
     @ViewBuilder private func subview(_ destination: Panel) -> some View {
         let view = session.tableSnapshot
         switch destination {
-        case .settings: MyDeckView(session: session, isSolo: live == nil)
+        case .settings: SettingsSheetView(session: session, isSolo: live == nil)
         case .scores: TableScoresSheet(session: session)
         case .trick:
             if let pitch = view?.pitchState(), !pitch.completedTricks.isEmpty {
@@ -541,35 +541,5 @@ struct TableMenuSheet: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-    }
-}
-
-struct PitchTrickReview: View, Identifiable {
-    let trick: PitchCompletedTrickWire
-    let prefs: PersonalPrefs
-    let equalJokers: Bool
-    let name: (String) -> String
-
-    nonisolated var id: Int { trick.number }
-
-    var body: some View {
-        let widest = trick.plays.map { PitchReviewStack.span($0) }.max() ?? 1
-        let cardWidth = min(62, 158 / widest)
-        RoomSheet(title: "Trick \(trick.number)") {
-            ForEach(trick.plays) { play in
-                let won = play.seat == trick.winner
-                HStack(spacing: 16) {
-                    PitchReviewStack(play: play, won: won, prefs: prefs, equalJokers: equalJokers, width: cardWidth)
-                        .frame(width: widest * cardWidth, alignment: .trailing)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(name(play.seat)).fontWeight(.semibold)
-                        if won { Text("took the trick").foregroundStyle(Room.muted) }
-                    }
-                    .fixedSize(horizontal: false, vertical: true)
-                }
-                .accessibilityElement(children: .combine)
-                .padding(.vertical, 8)
-            }
-        }
     }
 }

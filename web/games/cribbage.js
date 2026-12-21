@@ -2,23 +2,28 @@ import {
   cardParts,
   orderCribbageHand,
   renderCardEl,
+} from './cards.js';
+import {
   renderHeldFan,
   createCardChoice,
-  renderParlorTable,
-  renderPlayerDock,
-  seatName,
-  cleanSeatLabel,
-  possessiveSeatLabel,
-  renderPaperScorePad,
-  openPaperPadOverlay,
-  escapeHtml,
-  replayOnTable,
-  getRootState,
-  lockActionButtons,
   captureCardPositions,
   animateCardFlight,
   animateHandReflow,
-} from './common.js';
+} from './hand.js';
+import {
+  renderPaperScorePad,
+  openPaperPadOverlay,
+  replayOnTable,
+} from './scorepad.js';
+import {
+  seatName,
+  cleanSeatLabel,
+  possessiveSeatLabel,
+  escapeHtml,
+  getRootState,
+  lockActionButtons,
+  mountTableScaffold,
+} from './table.js';
 
 // Peg colors appear ONLY as small dots beside player names and on the walnut board (NEVER amber / video border!)
 const PEG_COLORS = ['#d6443e', '#faf6ee', '#4ade80', '#60a5fa'];
@@ -287,8 +292,6 @@ export function renderCribbage(root, view, ctx) {
     sendAction(payload);
   };
 
-  root.replaceChildren();
-
   const buildPegTallyPad = () => {
     const rawTracks = st.tracks || [];
     const columns = rawTracks.map((t) => ({
@@ -326,52 +329,85 @@ export function renderCribbage(root, view, ctx) {
     return renderPaperScorePad({ columns, rows });
   };
 
-  // 2-Peg Leapfrog Walnut Board — clicking opens the unlined cream Peg Tally on demand
-  const board = document.createElement('div');
-  board.className = 'crib-walnut';
-  board.setAttribute('role', 'button');
-  board.setAttribute('tabindex', '0');
-  board.setAttribute('aria-label', 'Open cribbage peg tally');
-  board.title = 'Tap board to view peg tally';
   const openTally = () => openPaperPadOverlay(buildPegTallyPad(), ctx.previousGames);
   ctx.setScoreSheet?.(openTally);
-  board.onclick = openTally;
-  board.onkeydown = (e) => {
-    if (e.key === 'Enter' || e.key === ' ') {
-      e.preventDefault();
-      openTally();
-    }
-  };
-  const isShort = target <= 65;
-  board.innerHTML = isShort
-    ? `<div class="crib-streets-head"><span>START</span><span>15</span><span class="skunk">30 · S</span><span>45</span><span>${target}</span></div>`
-    : `<div class="crib-streets-head"><span>START</span><span>30</span><span>60</span><span class="skunk">90 · S</span><span>${target}</span></div>`;
 
-  // Distinct position for 0 vs 1 and safe left/right bounds (>= 1.2% .. <= 98%)
-  const pegPct = (score) => {
-    const s = Math.min(target, Math.max(0, score));
-    if (s === 0) return 2.0;
-    return 3.4 + ((s - 1) / Math.max(1, target - 1)) * 94.6;
-  };
-  for (const laneData of tracks) {
-    const fPct = pegPct(laneData.frontPeg);
-    const rawBackPct = pegPct(laneData.backPeg);
-    const bPct = laneData.backPeg === laneData.frontPeg
-      ? Math.max(1.2, fPct - 1.1)
-      : Math.max(1.2, Math.min(fPct - 1.1, rawBackPct));
-    const lane = document.createElement('div');
-    lane.className = 'crib-lane';
-    lane.innerHTML = `
-      <span class="crib-lane-name" title="${escapeHtml(laneData.label)}"><span class="crib-peg-dot" style="background:${laneData.color}"></span><span class="crib-lane-name-text">${escapeHtml(laneData.label)}</span></span>
-      <div class="crib-track${isShort ? ' is-short' : ''}">
-        <span class="crib-peg back" style="left:${bPct.toFixed(2)}%;background:${laneData.color}"></span>
-        <span class="crib-peg front" style="left:${fPct.toFixed(2)}%;background:${laneData.color}"></span>
-      </div>
-      <span class="crib-lane-score">${laneData.frontPeg}</span>
-    `;
-    board.append(lane);
+  const rosterKey = JSON.stringify([me, orderedSeats]);
+  const sc = mountTableScaffold(root, 'cribbage', ({ parlor, dock }) => {
+    const board = document.createElement('div');
+    board.className = 'crib-walnut';
+    board.setAttribute('role', 'button');
+    board.setAttribute('tabindex', '0');
+    board.setAttribute('aria-label', 'Open cribbage peg tally');
+    board.title = 'Tap board to view peg tally';
+    const p = parlor({
+      seats,
+      orderedSeatIds: orderedSeats,
+      mySeatId: me,
+      onlineSeatIds,
+      video,
+    });
+    const d = dock({
+      mySeatId: me,
+      myName: seatName(seats, me),
+      video,
+      prefs,
+    });
+    const shell = {
+      nodes: [board, p.table, d.dock],
+      anchor: p.table,
+      board,
+      parlor: p,
+      dock: d,
+      lastBoardSig: '',
+      latest: null,
+    };
+    board.onclick = () => shell.latest?.openTally?.();
+    board.onkeydown = (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        shell.latest?.openTally?.();
+      }
+    };
+    return shell;
+  }, { key: rosterKey, reset: Boolean(ctx.newGame) });
+
+  sc.latest = { openTally };
+
+  // 2-Peg Leapfrog Walnut Board — patch lanes in place when target or peg positions change
+  const boardSig = JSON.stringify([target, tracks.map((t) => [t.label, t.color, t.frontPeg, t.backPeg])]);
+  if (sc.lastBoardSig !== boardSig) {
+    sc.lastBoardSig = boardSig;
+    const isShort = target <= 65;
+    sc.board.innerHTML = isShort
+      ? `<div class="crib-streets-head"><span>START</span><span>15</span><span class="skunk">30 · S</span><span>45</span><span>${target}</span></div>`
+      : `<div class="crib-streets-head"><span>START</span><span>30</span><span>60</span><span class="skunk">90 · S</span><span>${target}</span></div>`;
+
+    // Distinct position for 0 vs 1 and safe left/right bounds (>= 1.2% .. <= 98%)
+    const pegPct = (score) => {
+      const s = Math.min(target, Math.max(0, score));
+      if (s === 0) return 2.0;
+      return 3.4 + ((s - 1) / Math.max(1, target - 1)) * 94.6;
+    };
+    for (const laneData of tracks) {
+      const fPct = pegPct(laneData.frontPeg);
+      const rawBackPct = pegPct(laneData.backPeg);
+      const bPct = laneData.backPeg === laneData.frontPeg
+        ? Math.max(1.2, fPct - 1.1)
+        : Math.max(1.2, Math.min(fPct - 1.1, rawBackPct));
+      const lane = document.createElement('div');
+      lane.className = 'crib-lane';
+      lane.innerHTML = `
+        <span class="crib-lane-name" title="${escapeHtml(laneData.label)}"><span class="crib-peg-dot" style="background:${laneData.color}"></span><span class="crib-lane-name-text">${escapeHtml(laneData.label)}</span></span>
+        <div class="crib-track${isShort ? ' is-short' : ''}">
+          <span class="crib-peg back" style="left:${bPct.toFixed(2)}%;background:${laneData.color}"></span>
+          <span class="crib-peg front" style="left:${fPct.toFixed(2)}%;background:${laneData.color}"></span>
+        </div>
+        <span class="crib-lane-score">${laneData.frontPeg}</span>
+      `;
+      sc.board.append(lane);
+    }
   }
-  root.append(board);
 
   const centerEl = document.createElement('div');
   centerEl.style.width = '100%';
@@ -739,13 +775,13 @@ export function renderCribbage(root, view, ctx) {
     show: 'COUNTING',
   }[view.phase] || 'TURN';
 
-  const table = renderParlorTable({
+  sc.parlor.arenaCenter.replaceChildren(centerEl);
+  sc.parlor.patchOpponents({
     seats,
     orderedSeatIds: orderedSeats,
     mySeatId: me,
     onlineSeatIds,
     video,
-    centerEl,
     seatProps: (seat) => {
       const isDealer = st.dealer === seat.id;
       const cribNote = isDealer && st.crib_count > 0 ? `Crib (${st.crib_count})` : '';
@@ -761,7 +797,6 @@ export function renderCribbage(root, view, ctx) {
       };
     },
   });
-  root.append(table);
 
   // Bottom Player Dock: Pitch handFocus elevation across pegging & discard_to_crib
   const isDiscard = view.phase === 'discard_to_crib' && myTurn;
@@ -808,7 +843,7 @@ export function renderCribbage(root, view, ctx) {
     selfCompanionEl = crib;
   }
 
-  root.append(renderPlayerDock({
+  sc.dock.patchDock({
     mySeatId: me,
     myName: seatName(seats, me),
     video,
@@ -823,7 +858,7 @@ export function renderCribbage(root, view, ctx) {
     fanEl,
     utilityEl: null,
     prefs,
-  }));
+  });
 
   if (prevPositions.size > 0 && view.phase === 'pegging') {
     for (const el of root.querySelectorAll('.crib-peg-stream .fch-card[data-card]')) {

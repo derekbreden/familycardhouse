@@ -4,8 +4,8 @@ description = "Read the sidecar endpoint, handle house files and invitations, an
 commands.allow = [
   "get_house_endpoint",
   "retry_house_startup",
-  "read_deck",
-  "save_deck",
+  "read_settings",
+  "save_settings",
   "export_house_dialog",
   "import_house_dialog",
   "copy_invite_link",

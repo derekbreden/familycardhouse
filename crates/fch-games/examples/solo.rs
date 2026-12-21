@@ -1,6 +1,6 @@
 //! One local table per browser tab. Inputs and seat views use the house wire format.
 use fch_core::{Card, GameEngine, GameKind, SeatId};
-use fch_games::{create_game, cribbage, restore_game, tiles};
+use fch_games::{bot, create_game, cribbage, restore_game, tiles};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::cell::RefCell;
@@ -37,6 +37,12 @@ enum Request {
         version: u64,
         action: Value,
     },
+    BotAction {
+        bot: SeatId,
+    },
+    BotForView {
+        bot_view: fch_core::SeatView,
+    },
     Look {
         viewer: SeatId,
     },
@@ -59,6 +65,7 @@ enum Request {
 thread_local! {
     static GAME: RefCell<Option<Box<dyn GameEngine>>> = const { RefCell::new(None) };
     static START: RefCell<Option<Value>> = const { RefCell::new(None) };
+    static BOT_MEMORY: RefCell<bot::BotMemory> = RefCell::new(bot::BotMemory::new());
     static BUFFER: RefCell<Vec<u8>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -72,6 +79,7 @@ fn answer(request: Request) -> Result<Value, String> {
                     create_game(kind, seats, Some(Value::Object(rules)))
                         .map_err(|e| e.to_string())?,
                 );
+                BOT_MEMORY.with_borrow_mut(bot::BotMemory::reset);
                 save_deal = matches!(kind, GameKind::Pitch | GameKind::Bridge);
                 if !save_deal {
                     START.with_borrow_mut(|saved| *saved = None);
@@ -90,11 +98,25 @@ fn answer(request: Request) -> Result<Value, String> {
                     .map_err(|e| e.to_string())?;
                 save_deal |= result.event == "all_passed_redealt";
             }
+            Request::BotAction { bot: seat } => {
+                let game = slot.as_ref().ok_or("No deal")?;
+                let action = BOT_MEMORY.with_borrow_mut(|memory| {
+                    bot::choose_action_for_engine(game.as_ref(), &seat, memory)
+                });
+                return Ok(json!({ "action": action }));
+            }
+            Request::BotForView { bot_view } => {
+                let action = BOT_MEMORY.with_borrow_mut(|memory| {
+                    bot::choose_action(bot_view.kind, &bot_view, memory)
+                });
+                return Ok(json!({ "action": action }));
+            }
             Request::Replay { replay } => {
                 let snapshot = START
                     .with_borrow(|saved| saved.clone())
                     .ok_or("No saved deal")?;
                 *slot = Some(restore_game(replay, snapshot).map_err(|e| e.to_string())?);
+                BOT_MEMORY.with_borrow_mut(bot::BotMemory::reset);
             }
             Request::Look { viewer: seat } => viewer = seat,
             Request::Words { max_len } => {
@@ -238,5 +260,30 @@ mod tests {
             .unwrap(),
             json!(false)
         );
+    }
+
+    #[test]
+    fn bot_action_returns_legal_move_and_resets_memory_on_deal() {
+        let pitch_rules = serde_json::from_value(json!({ "seed": 42 })).unwrap();
+        let initial = answer(Request::Deal {
+            kind: GameKind::Pitch,
+            seats: seats(&["You", "Grandpa", "May", "Frank", "Jo"]),
+            rules: pitch_rules,
+        })
+        .unwrap();
+        let active = initial["active_seats"][0].as_str().unwrap().to_owned();
+        let bot_resp = answer(Request::BotAction {
+            bot: active.clone(),
+        })
+        .unwrap();
+        let action = bot_resp["action"].clone();
+        assert!(action.is_object(), "expected legal bot action: {bot_resp}");
+        let version = initial["version"].as_u64().unwrap();
+        answer(Request::Move {
+            seat: active,
+            version,
+            action,
+        })
+        .expect("bot action must be accepted by authoritative engine");
     }
 }

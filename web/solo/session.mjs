@@ -1,5 +1,5 @@
 import { games, seatRoster } from './engine.mjs';
-import { choose } from './opponents.mjs';
+import { chooseForSeat } from './opponents.mjs';
 import { pitchPace, pitchActivity } from '../games/pitch-table.js';
 import { prefersReducedMotion } from '../games/common.js';
 
@@ -45,7 +45,6 @@ export function soloTable(kind, ask, { rules = {}, seatCount } = {}) {
   if (kind === 'bridge') rules = { ...rules, allow_undo_agreement: false };
   const seats = seatRoster(kind, seatCount);
   const realtime = kind === 'nerts' || kind === 'rolling_green';
-  const dictionary = kind === 'tiles' ? ask({ max_len: 5 }).map(w => w.toUpperCase()) : null;
   let view, previous, cursor, movedAt;
   function move(seat, action) {
     const before = view.state;
@@ -61,7 +60,7 @@ export function soloTable(kind, ask, { rules = {}, seatCount } = {}) {
     const candidates = computerSeats();
     for (let n = 0; n < candidates.length; n++) {
       const seat = candidates[cursor++ % candidates.length];
-      const action = choose(ask({ viewer: seat }), dictionary, ask);
+      const action = chooseForSeat(seat, ask);
       if (action) {
         move(seat, action);
         return true;

@@ -1,16 +1,18 @@
 import {
-  renderSeatPod,
-  seatsClockwiseFrom,
-  seatName,
-  cleanSeatLabel,
   renderPaperScorePad,
   renderPeekingScoreEdge,
   openPaperPadOverlay,
-  escapeHtml,
   replayOnTable,
+} from './scorepad.js';
+import {
+  seatsClockwiseFrom,
+  seatName,
+  cleanSeatLabel,
+  escapeHtml,
   getRootState,
   lockActionButtons,
-} from './common.js';
+  mountTableScaffold,
+} from './table.js';
 
 const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
 const BONUS_LABELS = { start: '★', dl: '2L', tl: '3L', dw: '2W', tw: '3W' };
@@ -33,8 +35,6 @@ function tilesStateFor(root) {
     swapMode: false,
     swapTileIds: new Set(),
     lastBoardKey: '',
-    scrollLeft: 0,
-    scrollTop: 0,
   }), 'tiles');
 }
 
@@ -70,20 +70,11 @@ export function renderTiles(root, view, ctx) {
   const orderedIds = st.seats || seats.map((s) => s.id);
   const tState = tilesStateFor(root);
 
-  // Save current board scroll offset BEFORE replacing DOM so zoomed phone play never jumps back to left edge
-  const existingBoardWrap = root.querySelector('.tiles-board-wrap');
-  if (existingBoardWrap) {
-    tState.scrollLeft = existingBoardWrap.scrollLeft;
-    tState.scrollTop = existingBoardWrap.scrollTop;
-  }
-
   // Key draft resets on move_number + board_hash (NOT view.phase) so resolving a prior pending_challenge preserves staged tiles!
   const boardKey = `${me}:${st.move_number || 0}:${boardSignature(board)}`;
   if (ctx.newGame) {
     tState.rackOrderIds = [];
     tState.zoomed = false;
-    tState.scrollLeft = 0;
-    tState.scrollTop = 0;
   }
   if (ctx.newGame || boardKey !== tState.lastBoardKey) {
     tState.lastBoardKey = boardKey;
@@ -129,8 +120,6 @@ export function renderTiles(root, view, ctx) {
     lockActionButtons(container);
     sendAction(payload);
   };
-
-  root.replaceChildren();
 
   const perSeat = new Map(orderedIds.map((sid) => [sid, []]));
   for (const entry of st.score_history || []) {
@@ -264,6 +253,105 @@ export function renderTiles(root, view, ctx) {
     ctx.setTableMenuContent('Check a word', [buildDictionaryLookup()]);
   }
 
+  // Mount persistent keyed scaffold so .tiles-board-wrap keeps zoomed scroll naturally
+  // and live WebRTC <video> tiles inside .tiles-chairs-grid NEVER detach on server ticks!
+  const rosterKey = JSON.stringify([me, orderedIds]);
+  const sc = mountTableScaffold(root, 'tiles', ({ seatPod }) => {
+    const layout = document.createElement('div');
+    layout.className = 'tiles-layout';
+
+    // Left: persistent 15x15 Walnut Board resting directly on bare baize
+    const boardWrap = document.createElement('div');
+    boardWrap.className = 'tiles-board-wrap';
+
+    const boardHead = document.createElement('div');
+    boardHead.className = 'fch-row tiles-board-head';
+    const bagLabel = document.createElement('span');
+    bagLabel.className = 'muted';
+    const zoomBtn = document.createElement('button');
+    zoomBtn.type = 'button';
+    zoomBtn.className = 'pill tiles-zoom-btn';
+    boardHead.append(bagLabel, zoomBtn);
+    boardWrap.append(boardHead);
+
+    const boardEl = document.createElement('div');
+    boardEl.className = 'tiles-board';
+    const cells = [];
+    const shell = {
+      nodes: [layout],
+      anchor: layout,
+      layout,
+      boardWrap,
+      bagLabel,
+      zoomBtn,
+      boardEl,
+      cells,
+      statusBox: null,
+      rackRow: null,
+      actRow: null,
+      endgameBox: null,
+      latest: null,
+    };
+
+    zoomBtn.onclick = () => shell.latest?.toggleZoom();
+
+    for (let r = 0; r < 15; r++) {
+      for (let c = 0; c < 15; c++) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'tiles-cell';
+        btn.onclick = () => shell.latest?.onCellClick(r, c);
+        boardEl.append(btn);
+        cells.push({ btn, lastSig: '', mark: null, label: '', description: '' });
+      }
+    }
+    boardWrap.append(boardEl);
+    layout.append(boardWrap);
+
+    // Right Area: persistent bare-baize 4:3 Chairs + dynamic status + Walnut Rack + endgame
+    const sidebar = document.createElement('div');
+    sidebar.className = 'tiles-sidebar';
+
+    const chairsRow = document.createElement('div');
+    chairsRow.className = 'tiles-chairs-grid';
+    for (const sid of orderedIds) {
+      const seat = (seats || []).find((s) => s.id === sid) || { id: sid, name: sid };
+      chairsRow.append(seatPod(seat, {
+        isSelf: sid === me,
+        isOnline: onlineSet.has(sid),
+        mediaState: video?.getSeatMediaState?.(sid) ?? null,
+      }));
+    }
+    sidebar.append(chairsRow);
+
+    const statusBox = document.createElement('div');
+    statusBox.style.display = 'none';
+    statusBox.hidden = true;
+    sidebar.append(statusBox);
+
+    const rackArea = document.createElement('div');
+    rackArea.className = 'tiles-rack-area';
+    const rackRow = document.createElement('div');
+    rackRow.className = 'tiles-rack-row';
+    const actRow = document.createElement('div');
+    actRow.className = 'fch-row tiles-rack-actions';
+    rackArea.append(rackRow, actRow);
+    sidebar.append(rackArea);
+
+    const endgameBox = document.createElement('div');
+    endgameBox.style.display = 'none';
+    endgameBox.hidden = true;
+    sidebar.append(endgameBox);
+
+    layout.append(sidebar);
+
+    shell.statusBox = statusBox;
+    shell.rackRow = rackRow;
+    shell.actRow = actRow;
+    shell.endgameBox = endgameBox;
+    return shell;
+  }, { key: rosterKey, reset: Boolean(ctx.newGame) });
+
   // Peeking-Edge Score Sheet (hidden when full score sheet is already visible at match end)
   if (!view.finished) {
     const priorsFor = (sid) => (perSeat.get(sid) || [])
@@ -274,7 +362,7 @@ export function renderTiles(root, view, ctx) {
       .slice(-2);
     const { opponents } = seatsClockwiseFrom(seats, orderedIds, me);
     const nextOpp = opponents[0];
-    root.append(renderPeekingScoreEdge({
+    sc.syncSlot('scorePeek', renderPeekingScoreEdge({
       mode: 'individual',
       myLabel: cleanSeatLabel(seats, me, me),
       myScore: view.scores?.[me] ?? 0,
@@ -283,162 +371,176 @@ export function renderTiles(root, view, ctx) {
       nextScore: nextOpp ? (view.scores?.[nextOpp.id] ?? 0) : null,
       nextPriorScores: nextOpp ? priorsFor(nextOpp.id) : [],
       onClick: openScore,
-    }));
+    }), sc.layout);
+  } else {
+    sc.syncSlot('scorePeek', null, sc.layout);
   }
 
-  const layout = document.createElement('div');
-  layout.className = 'tiles-layout';
-
-  // Left: 15x15 Walnut Board resting directly on bare baize
-  const boardWrap = document.createElement('div');
-  boardWrap.className = 'tiles-board-wrap';
-  boardWrap.addEventListener('scroll', () => {
-    tState.scrollLeft = boardWrap.scrollLeft;
-    tState.scrollTop = boardWrap.scrollTop;
-  }, { passive: true });
-
-  const boardHead = document.createElement('div');
-  boardHead.className = 'fch-row tiles-board-head';
-  const bagCount = st.bag_count ?? 0;
-  boardHead.innerHTML = `<span class="muted">${bagCount} ${bagCount === 1 ? 'tile' : 'tiles'} in bag</span>`;
-
-  const zoomBtn = document.createElement('button');
-  zoomBtn.type = 'button';
-  zoomBtn.className = 'pill tiles-zoom-btn';
-  zoomBtn.setAttribute('aria-pressed', String(tState.zoomed));
-  zoomBtn.textContent = tState.zoomed ? 'Reset Zoom' : 'Zoom In';
-  zoomBtn.onclick = () => {
-    tState.zoomed = !tState.zoomed;
-    if (!tState.zoomed) {
-      tState.scrollLeft = 0;
-      tState.scrollTop = 0;
-    }
-    rerender();
+  // Update latest click handlers for persistent board cells and zoom control
+  sc.latest = {
+    toggleZoom() {
+      tState.zoomed = !tState.zoomed;
+      if (!tState.zoomed) {
+        sc.boardWrap.scrollLeft = 0;
+        sc.boardWrap.scrollTop = 0;
+      }
+      rerender();
+    },
+    onCellClick(r, c) {
+      const cellData = board[r]?.[c];
+      const placed = cellData?.tile !== undefined ? cellData.tile : cellData;
+      if (placed) return;
+      const pend = tState.pendingPlacements.find((p) => p.row === r && p.col === c);
+      if (pend) {
+        tState.confirmPass = false;
+        tState.selectedTileId = pend.tile_id;
+        tState.pendingPlacements = tState.pendingPlacements.filter((p) => !(p.row === r && p.col === c));
+        rerender();
+        return;
+      }
+      if (!canPlayTiles || tState.swapMode || tState.selectedTileId == null) return;
+      tState.confirmPass = false;
+      const tile = rack.find((t) => t.id === tState.selectedTileId);
+      if (!tile) return;
+      if (!tile.letter) {
+        tState.blankPickTarget = { tile, row: r, col: c };
+        rerender();
+        return;
+      }
+      tState.pendingPlacements.push({
+        tile_id: tile.id,
+        letter: tile.letter,
+        points: tile.points,
+        row: r,
+        col: c,
+        assigned_letter: null,
+      });
+      tState.selectedTileId = null;
+      rerender();
+    },
   };
-  boardHead.append(zoomBtn);
-  boardWrap.append(boardHead);
 
-  const boardEl = document.createElement('div');
-  boardEl.className = 'tiles-board' + (tState.zoomed ? ' zoomed' : '');
-  const returned = new Map((st.returned_tiles || []).map(tile => [tile.row * 15 + tile.col, tile]));
+  // Patch board header + zoom class without detaching .tiles-board-wrap
+  const bagCount = st.bag_count ?? 0;
+  const bagText = `${bagCount} ${bagCount === 1 ? 'tile' : 'tiles'} in bag`;
+  if (sc.bagLabel.textContent !== bagText) sc.bagLabel.textContent = bagText;
+  sc.zoomBtn.setAttribute('aria-pressed', String(tState.zoomed));
+  sc.zoomBtn.textContent = tState.zoomed ? 'Reset Zoom' : 'Zoom In';
+  sc.boardEl.classList.toggle('zoomed', tState.zoomed);
+
+  // Patch ONLY changed board cells in place
+  const returned = new Map((st.returned_tiles || []).map((tile) => [tile.row * 15 + tile.col, tile]));
   const traces = [];
   function showReturnedLetters() {
     const placing = tState.selectedTileId != null || tState.pendingPlacements.length > 0;
-    for (const { cell, mark, label, description } of traces) {
-      mark.hidden = placing;
-      cell.setAttribute('aria-label', placing ? label : description);
+    for (const entry of traces) {
+      entry.mark.hidden = placing;
+      entry.btn.setAttribute('aria-label', placing ? entry.label : entry.description);
     }
   }
+
   for (let r = 0; r < 15; r++) {
     for (let c = 0; c < 15; c++) {
+      const idx = r * 15 + c;
+      const entry = sc.cells[idx];
+      const cell = entry.btn;
       const cellData = board[r]?.[c];
       const placed = cellData?.tile !== undefined ? cellData.tile : cellData;
       const bonusRaw = cellData?.bonus || '';
       const bonus = typeof bonusRaw === 'string' && bonusRaw !== 'none' ? bonusRaw : '';
       const pend = tState.pendingPlacements.find((p) => p.row === r && p.col === c);
 
-      const cell = document.createElement('button');
-      cell.type = 'button';
-      let cls = 'tiles-cell';
-      if (bonus) cls += ' ' + bonus.toLowerCase();
-      if (placed || pend) cls += ' has-tile';
-      if (pend) cls += ' pending-tile';
-
       const bonusKey = (r === 7 && c === 7) ? 'start' : bonus.toLowerCase();
       const bonusLabel = BONUS_LABELS[bonusKey] || '';
       const bonusName = BONUS_NAMES[bonusKey] || '';
       const isLastMove = Boolean(placed && st.move_number && placed.move_number === st.move_number);
-      if (isLastMove) cls += ' is-last-move';
+      const trace = (!placed && !pend) ? returned.get(idx) : null;
 
+      let cellSig;
       if (placed) {
         const isBlank = Boolean(placed.is_blank || (!placed.letter && !placed.tile?.letter));
-        if (isBlank) cls += ' blank-tile';
         const ch = (placed.assigned_letter || placed.letter || placed.tile?.letter || '').toUpperCase();
         const pts = placed.points ?? placed.tile?.points ?? 0;
-        const modPip = isLastMove && bonusLabel ? `<span class="tiles-mod-pip ${bonusKey}">${bonusLabel}</span>` : '';
-        cell.className = cls;
-        cell.innerHTML = `${modPip}${escapeHtml(ch)}${!isBlank && pts > 0 ? `<span class="pts">${pts}</span>` : ''}`;
-        cell.setAttribute('aria-label', `Row ${r + 1}, Column ${c + 1}, ${ch}${isBlank ? ' (blank)' : ` (${pts} pts)`}`);
+        cellSig = `P:${bonus}:${bonusKey}:${isLastMove ? 1 : 0}:${isBlank ? 1 : 0}:${ch}:${pts}`;
       } else if (pend) {
-        if (!pend.letter) cls += ' blank-tile';
         const ch = (pend.assigned_letter || pend.letter || '').toUpperCase();
-        const modPip = bonusLabel ? `<span class="tiles-mod-pip ${bonusKey}">${bonusLabel}</span>` : '';
-        cell.className = cls;
-        cell.innerHTML = `${modPip}${escapeHtml(ch)}${pend.letter && pend.points > 0 ? `<span class="pts">${pend.points}</span>` : ''}`;
-        cell.title = 'Recall tile';
-        cell.setAttribute('aria-label', `Recall ${ch} from Row ${r + 1}, Column ${c + 1}`);
-        cell.onclick = () => {
-          tState.confirmPass = false;
-          tState.selectedTileId = pend.tile_id;
-          tState.pendingPlacements = tState.pendingPlacements.filter((p) => !(p.row === r && p.col === c));
-          rerender();
-        };
+        cellSig = `D:${bonus}:${bonusKey}:${pend.letter ? 1 : 0}:${ch}:${pend.points ?? 0}`;
       } else {
-        cell.className = cls;
-        cell.textContent = bonusLabel;
-        const label = `Row ${r + 1}, Column ${c + 1}${bonusName ? `, ${bonusName}` : ''}`;
-        cell.setAttribute('aria-label', label);
-        const trace = returned.get(r * 15 + c);
-        if (trace) {
-          const mark = document.createElement('span');
-          mark.className = 'tiles-returned' + (trace.is_blank ? ' was-blank' : '');
-          mark.textContent = trace.letter;
-          mark.setAttribute('aria-hidden', 'true');
-          cell.append(mark);
-          const description = `${label}, empty, returned ${trace.is_blank ? 'blank as ' : ''}${trace.letter}`;
-          traces.push({ cell, mark, label, description });
-        }
-        cell.onclick = () => {
-          if (!canPlayTiles || tState.swapMode || tState.selectedTileId == null) return;
-          tState.confirmPass = false;
-          const tile = rack.find((t) => t.id === tState.selectedTileId);
-          if (!tile) return;
-          if (!tile.letter) {
-            tState.blankPickTarget = { tile, row: r, col: c };
-            rerender();
-            return;
-          }
-          tState.pendingPlacements.push({
-            tile_id: tile.id,
-            letter: tile.letter,
-            points: tile.points,
-            row: r,
-            col: c,
-            assigned_letter: null,
-          });
-          tState.selectedTileId = null;
-          rerender();
-        };
+        cellSig = `E:${bonus}:${bonusKey}:${trace ? `${trace.letter}:${trace.is_blank ? 1 : 0}` : ''}`;
       }
-      boardEl.append(cell);
+
+      if (entry.lastSig !== cellSig) {
+        entry.lastSig = cellSig;
+        entry.mark = null;
+        entry.label = '';
+        entry.description = '';
+
+        let cls = 'tiles-cell';
+        if (bonus) cls += ' ' + bonus.toLowerCase();
+        if (placed || pend) cls += ' has-tile';
+        if (pend) cls += ' pending-tile';
+        if (isLastMove) cls += ' is-last-move';
+
+        if (placed) {
+          const isBlank = Boolean(placed.is_blank || (!placed.letter && !placed.tile?.letter));
+          if (isBlank) cls += ' blank-tile';
+          const ch = (placed.assigned_letter || placed.letter || placed.tile?.letter || '').toUpperCase();
+          const pts = placed.points ?? placed.tile?.points ?? 0;
+          const modPip = isLastMove && bonusLabel ? `<span class="tiles-mod-pip ${bonusKey}">${bonusLabel}</span>` : '';
+          cell.className = cls;
+          cell.title = '';
+          cell.innerHTML = `${modPip}${escapeHtml(ch)}${!isBlank && pts > 0 ? `<span class="pts">${pts}</span>` : ''}`;
+          cell.setAttribute('aria-label', `Row ${r + 1}, Column ${c + 1}, ${ch}${isBlank ? ' (blank)' : ` (${pts} pts)`}`);
+        } else if (pend) {
+          if (!pend.letter) cls += ' blank-tile';
+          const ch = (pend.assigned_letter || pend.letter || '').toUpperCase();
+          const modPip = bonusLabel ? `<span class="tiles-mod-pip ${bonusKey}">${bonusLabel}</span>` : '';
+          cell.className = cls;
+          cell.title = 'Recall tile';
+          cell.innerHTML = `${modPip}${escapeHtml(ch)}${pend.letter && pend.points > 0 ? `<span class="pts">${pend.points}</span>` : ''}`;
+          cell.setAttribute('aria-label', `Recall ${ch} from Row ${r + 1}, Column ${c + 1}`);
+        } else {
+          cell.className = cls;
+          cell.title = '';
+          cell.textContent = bonusLabel;
+          const label = `Row ${r + 1}, Column ${c + 1}${bonusName ? `, ${bonusName}` : ''}`;
+          cell.setAttribute('aria-label', label);
+          if (trace) {
+            const mark = document.createElement('span');
+            mark.className = 'tiles-returned' + (trace.is_blank ? ' was-blank' : '');
+            mark.textContent = trace.letter;
+            mark.setAttribute('aria-hidden', 'true');
+            cell.append(mark);
+            entry.mark = mark;
+            entry.label = label;
+            entry.description = `${label}, empty, returned ${trace.is_blank ? 'blank as ' : ''}${trace.letter}`;
+          }
+        }
+      }
+      if (entry.mark) traces.push(entry);
     }
   }
   showReturnedLetters();
-  boardWrap.append(boardEl);
-  layout.append(boardWrap);
 
-  // Right Area: Bare-baize 4:3 Chairs + Challenge / Lookup Residue + Walnut Rack
-  const sidebar = document.createElement('div');
-  sidebar.className = 'tiles-sidebar';
-
-  const chairsRow = document.createElement('div');
-  chairsRow.className = 'tiles-chairs-grid';
+  // Patch ALL seat pods IN PLACE so live <video> elements NEVER detach
   for (const sid of orderedIds) {
     const seat = (seats || []).find((s) => s.id === sid) || { id: sid, name: sid };
     // Light up EVERY active seat (including all opponents in 3–4P pending_final_challenge)
     const isTurn = activeSeats.includes(sid) && !view.finished;
     const tileCount = rackCounts[sid] ?? 0;
-    chairsRow.append(renderSeatPod(seat, {
+    sc.patchSeat(sid, {
+      seat,
       isSelf: sid === me,
       isTurn,
       turnLabel: st.pending_challenge ? 'REVIEW' : sid === me ? 'YOUR TURN' : 'PLAYING',
       isOnline: onlineSet.has(sid),
-      mediaState: video?.getSeatMediaState?.(sid),
+      mediaState: video?.getSeatMediaState?.(sid) ?? null,
       statText: `${view.scores?.[sid] ?? 0} pts · ${tileCount === 1 ? '1 tile' : `${tileCount} tiles`}`,
-    }));
+    });
   }
-  sidebar.append(chairsRow);
 
+  // Dynamic status / challenge / lookup / write-score / blank-picker panels
+  const statusNodes = [];
   const inChallenge = (view.phase === 'pending_challenge' || view.phase === 'pending_final_challenge') && st.pending_challenge;
   if (inChallenge) {
     const pc = st.pending_challenge;
@@ -468,7 +570,7 @@ export function renderTiles(root, view, ctx) {
       }
       cPanel.append(row);
     }
-    sidebar.append(cPanel);
+    statusNodes.push(cPanel);
   } else if (st.last_challenge_lookup && Array.isArray(st.last_challenge_lookup.words) && st.last_challenge_lookup.words.length) {
     // Connected transient residue: both players see the exact word-by-word lookup of the latest play
     const lcl = st.last_challenge_lookup;
@@ -483,7 +585,7 @@ export function renderTiles(root, view, ctx) {
       ? (counting ? '' : `+${lcl.total_points ?? 0} pts`)
       : 'Tiles returned · turn passed';
     card.innerHTML = `<div class="tiles-lookup-head"><span>${escapeHtml(who)}</span><span class="muted">${escapeHtml(verdict)}</span></div><div class="tiles-lookup-chips">${items}</div>`;
-    sidebar.append(card);
+    statusNodes.push(card);
   }
 
   // Living-table persistence for shared dictionary lookups visible to all seated players
@@ -497,7 +599,7 @@ export function renderTiles(root, view, ctx) {
         <span class="tiles-lookup-chip ${dictCheck.valid ? 'is-valid' : 'is-invalid'}">${escapeHtml(String(dictCheck.word).toUpperCase())} ${dictCheck.valid ? '✓' : '✕'}</span>
       </div>
     `;
-    sidebar.append(checkCard);
+    statusNodes.push(checkCard);
   }
 
   if (legal.can_record_score && (st.score_history || []).some((line) => line.written_total == null)) {
@@ -506,7 +608,7 @@ export function renderTiles(root, view, ctx) {
     pen.className = 'btn';
     pen.textContent = 'Write on the score sheet';
     pen.onclick = openScore;
-    sidebar.append(pen);
+    statusNodes.push(pen);
   }
 
   // Blank letter picker inline when placing a smooth blank tile
@@ -550,16 +652,14 @@ export function renderTiles(root, view, ctx) {
       grid.append(b);
     }
     bp.append(grid);
-    sidebar.append(bp);
+    statusNodes.push(bp);
   }
 
+  sc.statusBox.replaceChildren(...statusNodes);
+  sc.statusBox.hidden = statusNodes.length === 0;
+  sc.statusBox.style.display = statusNodes.length ? 'contents' : 'none';
+
   // Single-row sculpted walnut rack resting directly on bare green baize
-  const rackArea = document.createElement('div');
-  rackArea.className = 'tiles-rack-area';
-
-  const rackRow = document.createElement('div');
-  rackRow.className = 'tiles-rack-row';
-
   const rackEl = document.createElement('div');
   rackEl.className = 'tile-rack' + (canPlayTiles ? ' is-active-rack' : ' is-waiting');
   let swapConfirmBtnRef = null;
@@ -602,27 +702,24 @@ export function renderTiles(root, view, ctx) {
         } else {
           tState.selectedTileId = tState.selectedTileId === tile.id ? null : tile.id;
         }
-        // Update rack selection in place without tearing down the zoomed board!
         syncRackSelectionInPlace();
       };
     }
     rackEl.append(piece);
   }
-  rackRow.append(rackEl);
 
+  const rackRowNodes = [rackEl];
   if (tState.pendingPlacements.length) {
     const recallBtn = document.createElement('button');
     recallBtn.type = 'button';
     recallBtn.className = 'btn subtle tiles-recall-btn';
     recallBtn.textContent = 'Recall';
     recallBtn.onclick = () => { tState.confirmPass = false; tState.pendingPlacements = []; rerender(); };
-    rackRow.append(recallBtn);
+    rackRowNodes.push(recallBtn);
   }
-  rackArea.append(rackRow);
+  sc.rackRow.replaceChildren(...rackRowNodes);
 
-  const actRow = document.createElement('div');
-  actRow.className = 'fch-row tiles-rack-actions';
-
+  const actNodes = [];
   if (tState.swapMode) {
     const swapConfirmBtn = document.createElement('button');
     swapConfirmBtn.type = 'button';
@@ -634,10 +731,10 @@ export function renderTiles(root, view, ctx) {
       const tile_ids = [...tState.swapTileIds];
       tState.swapMode = false;
       tState.swapTileIds.clear();
-      sendLocked(actRow, { action: 'exchange', tile_ids });
+      sendLocked(sc.actRow, { action: 'exchange', tile_ids });
     };
     swapConfirmBtnRef = swapConfirmBtn;
-    actRow.append(swapConfirmBtn);
+    actNodes.push(swapConfirmBtn);
 
     const cancelBtn = document.createElement('button');
     cancelBtn.type = 'button';
@@ -648,7 +745,7 @@ export function renderTiles(root, view, ctx) {
       tState.swapTileIds.clear();
       rerender();
     };
-    actRow.append(cancelBtn);
+    actNodes.push(cancelBtn);
   } else {
     const shuffleBtn = document.createElement('button');
     shuffleBtn.type = 'button';
@@ -662,7 +759,7 @@ export function renderTiles(root, view, ctx) {
       }
       rerender();
     };
-    actRow.append(shuffleBtn);
+    actNodes.push(shuffleBtn);
 
     const playBtn = document.createElement('button');
     playBtn.type = 'button';
@@ -676,9 +773,9 @@ export function renderTiles(root, view, ctx) {
         return obj;
       });
       // Keep pendingPlacements on board until the server accepts and advances move_number
-      sendLocked(actRow, { action: 'play_tiles', placements });
+      sendLocked(sc.actRow, { action: 'play_tiles', placements });
     };
-    actRow.append(playBtn);
+    actNodes.push(playBtn);
 
     if (canPlayTiles && legal.can_exchange && !tState.pendingPlacements.length) {
       const swapBtn = document.createElement('button');
@@ -692,7 +789,7 @@ export function renderTiles(root, view, ctx) {
         tState.swapTileIds.clear();
         rerender();
       };
-      actRow.append(swapBtn);
+      actNodes.push(swapBtn);
     }
 
     if (legal.can_pass) {
@@ -704,16 +801,16 @@ export function renderTiles(root, view, ctx) {
         if (!tState.confirmPass) { tState.confirmPass = true; rerender(); return; }
         tState.confirmPass = false;
         tState.pendingPlacements = [];
-        sendLocked(actRow, { action: 'pass' });
+        sendLocked(sc.actRow, { action: 'pass' });
       };
-      actRow.append(passBtn);
+      actNodes.push(passBtn);
     }
   }
-  rackArea.append(actRow);
-  sidebar.append(rackArea);
+  sc.actRow.replaceChildren(...actNodes);
 
+  // Endgame summary + paper score pad + replay
+  const endgameNodes = [];
   if (view.finished) {
-    // Render endgame leftover-rack adjustments clearly above the final paper score pad
     if (Array.isArray(st.endgame_adjustments) && st.endgame_adjustments.length) {
       const adjCard = document.createElement('div');
       adjCard.className = 'fch-panel tiles-endgame-card';
@@ -736,18 +833,13 @@ export function renderTiles(root, view, ctx) {
         list.append(row);
       }
       adjCard.append(list);
-      sidebar.append(adjCard);
+      endgameNodes.push(adjCard);
     }
-    sidebar.append(buildTilesPad());
-    replayOnTable(sidebar, view, ctx);
+    endgameNodes.push(buildTilesPad());
   }
-
-  layout.append(sidebar);
-  root.append(layout);
-
-  // Restore saved zoomed board scroll position immediately after mounting
-  if (tState.zoomed && (tState.scrollLeft || tState.scrollTop)) {
-    boardWrap.scrollLeft = tState.scrollLeft;
-    boardWrap.scrollTop = tState.scrollTop;
-  }
+  sc.endgameBox.replaceChildren(...endgameNodes);
+  if (view.finished) replayOnTable(sc.endgameBox, view, ctx);
+  const hasEndgame = sc.endgameBox.childNodes.length > 0;
+  sc.endgameBox.hidden = !hasEndgame;
+  sc.endgameBox.style.display = hasEndgame ? 'contents' : 'none';
 }

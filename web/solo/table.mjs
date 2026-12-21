@@ -1,11 +1,10 @@
 import '../app.css';
 import './solo.css';
-import '../games/deck.css';
 import { engine, games } from './engine.mjs';
 import { soloTable } from './session.mjs';
 import { loadSetup, saveSetup, tableSetup } from './setup.mjs';
 import { openRules, summarizeRules, gamePiece } from '../rules-ui.js';
-import { loadPrefs, applyPrefs, openDeck, confirmChoice, tableMenu } from '../settings.js';
+import { loadPrefs, applyPrefs, openSettings, confirmChoice, tableMenu } from '../settings.js';
 import { renderPitch } from '../games/pitch.js';
 import { renderCribbage } from '../games/cribbage.js';
 import { renderBridge } from '../games/bridge.js';
@@ -105,7 +104,7 @@ async function start() {
 
   $('menu').disabled = false;
   $('menu').onclick = () => { tools.open(); schedule(); };
-  $('deck').onclick = () => openDeck({
+  $('settings-btn').onclick = () => openSettings({
     kind, prefs, solo: true,
     onChange: next => { prefs = next; draw(); },
   });

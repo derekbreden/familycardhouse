@@ -158,7 +158,7 @@ test('the picker shows the actual solo seats and rules before a one-tap deal', (
   assert.equal(caption('tiles', { extra_high_value_tiles: 2 }), '2 players · +2 each of Q, Z & X');
 });
 
-function finishHand(table, words, ask) {
+function finishHand(table, ask) {
   for (let i = 0; i < 300; i++) {
     const v = table.view;
     if (v.finished || v.phase === 'hand_summary') {
@@ -170,7 +170,7 @@ function finishHand(table, words, ask) {
       assert.ok(table.step(), v.summary);
     } else {
       assert.ok(v.active_seats.includes('You'), v.summary);
-      const action = choose(v, words, ask);
+      const action = choose(v, ask);
       assert.ok(action, v.summary);
       table.play(action);
     }
@@ -286,7 +286,7 @@ test('a short Cribbage game with Muggins lets each side count and check the show
   const rules = { target_score: 61, scoring_mode: 'count_aloud' };
   const game = soloTable('cribbage', ask, tableSetup('cribbage', { rules }));
   assert.equal(game.view.state.rules.target_score, 61);
-  finishHand(game, null, ask);
+  finishHand(game, ask);
   assert.equal(game.view.state.scored_shows.length, 3);
   for (const show of game.view.state.scored_shows) {
     assert.equal(show.awarded_points, show.claimed_points);
@@ -334,9 +334,8 @@ for (const kind of ['pitch', 'bridge', 'cribbage', 'tiles']) {
   test(kind + ' waits for you, reaches scoring and only deals again on request', async () => {
     const ask = await engine(wasm);
     const table = soloTable(kind, ask);
-    const words = kind === 'tiles' && ask({ max_len: 5 }).map(w => w.toUpperCase());
     const start = table.view;
-    finishHand(table, words);
+    finishHand(table, ask);
     if (kind === 'tiles') {
       assert.ok(table.view.finished);
       assert.ok(Object.values(table.view.scores).some(x => x > 0));

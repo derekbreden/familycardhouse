@@ -164,7 +164,7 @@ function preview(kind) {
   return hand;
 }
 
-export function openDeck({ prefs = loadPrefs(), kind, onChange, solo = false } = {}) {
+export function openSettings({ prefs = loadPrefs(), kind, onChange, solo = false } = {}) {
   const { dialog, body } = sheet('prefs-dialog', 'Settings');
   function change(name, value) {
     prefs = savePrefs(name ? { ...prefs, [name]: value } : defaults);
@@ -340,7 +340,7 @@ export function tableMenu(dialog, { solo = false, gamePiece, summarizeRules }) {
     wrapper.append(...items);
     return wrapper;
   };
-  const settings = row(null, solo ? 'deck' : 'menu-open-prefs', 'Settings', '', 'settings-hint');
+  const settings = row(null, solo ? 'settings-btn' : 'menu-open-prefs', 'Settings', '', 'settings-hint');
   body.append(group('menu-group', group('menu-quick', score, help), tools),
     group('menu-group menu-values', rules, settings));
   if (solo) {

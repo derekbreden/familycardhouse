@@ -1,7 +1,7 @@
 import SwiftUI
 import FCHMobileCore
 
-struct MyDeckView: View {
+struct SettingsSheetView: View {
     @Bindable var session: HouseSessionModel
     var isSolo: Bool = false
     @AppStorage(RoomAppearance.key) private var appearance = RoomAppearance.device

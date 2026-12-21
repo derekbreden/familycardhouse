@@ -5,26 +5,31 @@ import {
   orderBridgeHand,
   bridgeDummyColumns,
   renderCardEl,
+} from './cards.js';
+import {
   renderHeldFan,
   createCardChoice,
   attachCardInteractions,
   renderBridgeDummyColumns,
-  renderParlorTable,
-  renderPlayerDock,
-  seatName,
-  cleanSeatLabel,
-  renderBridgeTPad,
-  renderPeekingScoreEdge,
-  openPaperPadOverlay,
-  applyTrickCascadeSlot,
-  escapeHtml,
-  replayOnTable,
-  getRootState,
-  lockActionButtons,
   captureCardPositions,
   animateCardFlight,
   animateHandReflow,
-} from './common.js';
+} from './hand.js';
+import {
+  renderBridgeTPad,
+  renderPeekingScoreEdge,
+  openBridgeTPadOverlay,
+  replayOnTable,
+} from './scorepad.js';
+import {
+  seatName,
+  cleanSeatLabel,
+  applyTrickCascadeSlot,
+  escapeHtml,
+  getRootState,
+  lockActionButtons,
+  mountTableScaffold,
+} from './table.js';
 
 const STRAINS = [
   ['clubs', '♣', false],
@@ -199,9 +204,26 @@ export function renderBridge(root, view, ctx) {
     sendAction(payload);
   };
 
-  root.replaceChildren();
-
   const myCompass = seatCompass.get(me) || 'S';
+  const rosterKey = JSON.stringify([me, orderedSeats]);
+  const sc = mountTableScaffold(root, 'bridge', ({ parlor, dock }) => {
+    const p = parlor({
+      seats,
+      orderedSeatIds: orderedSeats,
+      mySeatId: me,
+      onlineSeatIds,
+      video,
+    });
+    const d = dock({
+      mySeatId: me,
+      myName: `${seatName(seats, me)} (${myCompass})`,
+      video,
+      prefs,
+      extraClass: 'bridge-dock',
+    });
+    return { nodes: [p.table, d.dock], anchor: p.table, parlor: p, dock: d };
+  }, { key: rosterKey, reset: Boolean(ctx.newGame) });
+
   const scoring = view.phase === 'hand_summary' || view.phase === 'game_over' || Boolean(view.finished);
   const vulText = vulnerabilityLabel(st.vulnerability);
   const contractShort = contractObj
@@ -212,8 +234,9 @@ export function renderBridge(root, view, ctx) {
     ? `${contractShort} by ${declarerSeat === me ? 'You' : seatName(seats, declarerSeat)}`
     : '';
 
+  let ctxBar = null;
   if (view.phase === 'play' && contractObj) {
-    const ctxBar = document.createElement('div');
+    ctxBar = document.createElement('div');
     ctxBar.className = 'fch-context-bar';
     ctxBar.innerHTML = `
       <span><strong style="color:${isRedContract ? '#f58890' : 'var(--text)'}">${escapeHtml(contractShort)}</strong> by ${escapeHtml(declarerSeat === me ? 'You' : seatName(seats, declarerSeat))}</span>
@@ -221,13 +244,12 @@ export function renderBridge(root, view, ctx) {
       <span>Tricks NS ${tricksWon.ns ?? tricksWon.NS ?? 0} / EW ${tricksWon.ew ?? tricksWon.EW ?? 0}</span>
       ${vulText ? `<span class="muted">·</span><span class="bridge-vul-note">${escapeHtml(vulText)}</span>` : ''}
     `;
-    root.append(ctxBar);
   } else if (view.phase === 'auction' && vulText) {
-    const ctxBar = document.createElement('div');
+    ctxBar = document.createElement('div');
     ctxBar.className = 'fch-context-bar';
     ctxBar.innerHTML = `<span class="bridge-vul-note">${escapeHtml(vulText)}</span>`;
-    root.append(ctxBar);
   }
+  sc.syncSlot('contextBar', ctxBar, sc.getSlot('scorePeek') || sc.parlor.table);
 
   function buildAuction() {
     const cols = ['north', 'east', 'south', 'west'];
@@ -264,9 +286,9 @@ export function renderBridge(root, view, ctx) {
     return tbl;
   }
 
-  const openScore = () => openPaperPadOverlay(renderBridgeTPad({
+  const openScore = () => openBridgeTPadOverlay({
     state: st, scores: view.scores || {}, seats, mySeatId: me, isFinished: Boolean(view.finished),
-  }), ctx.previousGames);
+  }, ctx.previousGames);
   ctx.setScoreSheet?.(openScore);
 
   if (ctx.setTableMenuContent) {
@@ -303,12 +325,14 @@ export function renderBridge(root, view, ctx) {
 
   if (!scoring) {
     const { weTotal, theyTotal } = bridgeSideTotals(st, view.scores || {}, me);
-    root.append(renderPeekingScoreEdge({
+    sc.syncSlot('scorePeek', renderPeekingScoreEdge({
       mode: 'bridge',
       weScore: weTotal,
       theyScore: theyTotal,
       onClick: openScore,
-    }));
+    }), sc.parlor.table);
+  } else {
+    sc.syncSlot('scorePeek', null, sc.parlor.table);
   }
 
   const centerEl = document.createElement('div');
@@ -710,13 +734,13 @@ export function renderBridge(root, view, ctx) {
     }
   }
 
-  const table = renderParlorTable({
+  sc.parlor.arenaCenter.replaceChildren(centerEl);
+  sc.parlor.patchOpponents({
     seats,
     orderedSeatIds: orderedSeats,
     mySeatId: me,
     onlineSeatIds,
     video,
-    centerEl,
     seatProps: (seat) => {
       const isTurn = actor === seat.id;
       const isDummy = dummySeat === seat.id && st.dummy_exposed;
@@ -740,7 +764,6 @@ export function renderBridge(root, view, ctx) {
       };
     },
   });
-  root.append(table);
 
   const iAmExposedDummy = view.phase === 'play' && dummySeat === me && Boolean(st.dummy_exposed);
   const fanEl = !iAmExposedDummy && orderedHand.length
@@ -756,7 +779,8 @@ export function renderBridge(root, view, ctx) {
     : null;
 
   const myCall = view.phase === 'auction' ? lastCallBySeat.get(me) : null;
-  const dock = renderPlayerDock({
+  sc.dock.dock.classList.toggle('is-dummy-viewer', iAmExposedDummy);
+  sc.dock.patchDock({
     mySeatId: me,
     myName: `${seatName(seats, me)} (${myCompass})`,
     video,
@@ -770,9 +794,6 @@ export function renderBridge(root, view, ctx) {
     utilityEl: null,
     prefs,
   });
-  dock.classList.add('bridge-dock');
-  if (iAmExposedDummy) dock.classList.add('is-dummy-viewer');
-  root.append(dock);
 
   // Smooth card flight into the trick + hand reflow on state updates
   if (prevPositions.size > 0 && view.phase === 'play') {

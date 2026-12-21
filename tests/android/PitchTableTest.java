@@ -55,11 +55,11 @@ public class PitchTableTest {
                 tap("#nav-back");
                 waitFor("document.body.dataset.view === 'home'");
                 tap("#open-play");
-                waitFor("document.body.dataset.view === 'solo' && !$('#house-rules').disabled && !$('#my-deck').disabled");
+                waitFor("document.body.dataset.view === 'solo' && !$('#house-rules').disabled && !$('#settings').disabled");
                 // A touch during the first paint of the illustrated picker can turn into a long press.
                 waitForPaint();
                 String initialTheme = js("document.documentElement.dataset.theme");
-                tap("#my-deck");
+                tap("#settings");
                 waitFor("$('#prefs-dialog[open] select[name=appearance]')");
                 js("(() => { const picker = $('#prefs-dialog select[name=appearance]');"
                     + " picker.value = " + theme + "; picker.dispatchEvent(new Event('change', {bubbles:true})); })()");
@@ -241,7 +241,7 @@ public class PitchTableTest {
         tap("#score");
         waitFor("$('.paper-pad-backdrop[open]')");
         backToMenu();
-        tap("#deck");
+        tap("#settings-btn");
         waitFor("$('#prefs-dialog[open]')");
         backToMenu();
         tap("#rules");

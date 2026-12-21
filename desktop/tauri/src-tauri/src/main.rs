@@ -745,11 +745,11 @@ fn retry_house_startup(
     state.retry(app)
 }
 
-// Each launch binds a fresh port. WebView storage belongs to an origin, so
-// personal equipment lives separately from the portable family house.
-#[tauri::command]
-fn read_deck(state: tauri::State<'_, AppServerState>) -> Result<Option<serde_json::Value>, String> {
-    let path = state.house_path()?.with_file_name("my-deck.json");
+fn settings_path_for(house_path: &std::path::Path) -> PathBuf {
+    house_path.with_file_name("settings.json")
+}
+
+fn read_settings_at(path: &std::path::Path) -> Result<Option<serde_json::Value>, String> {
     match fs::read(path) {
         Ok(data) => serde_json::from_slice(&data).map(Some).map_err(|e| e.to_string()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -757,16 +757,28 @@ fn read_deck(state: tauri::State<'_, AppServerState>) -> Result<Option<serde_jso
     }
 }
 
+fn save_settings_at(path: &std::path::Path, prefs: &serde_json::Value) -> Result<(), String> {
+    let tmp = path.with_extension("json.tmp");
+    let data = serde_json::to_vec(prefs).map_err(|e| e.to_string())?;
+    fs::write(&tmp, data).map_err(|e| e.to_string())?;
+    fs::rename(tmp, path).map_err(|e| e.to_string())
+}
+
+// Each launch binds a fresh port. WebView storage belongs to an origin, so
+// personal settings live separately from the portable family house.
 #[tauri::command]
-fn save_deck(
+fn read_settings(state: tauri::State<'_, AppServerState>) -> Result<Option<serde_json::Value>, String> {
+    let path = settings_path_for(&state.house_path()?);
+    read_settings_at(&path)
+}
+
+#[tauri::command]
+fn save_settings(
     state: tauri::State<'_, AppServerState>,
     prefs: serde_json::Value,
 ) -> Result<(), String> {
-    let path = state.house_path()?.with_file_name("my-deck.json");
-    let tmp = path.with_extension("json.tmp");
-    let data = serde_json::to_vec(&prefs).map_err(|e| e.to_string())?;
-    fs::write(&tmp, data).map_err(|e| e.to_string())?;
-    fs::rename(tmp, path).map_err(|e| e.to_string())
+    let path = settings_path_for(&state.house_path()?);
+    save_settings_at(&path, &prefs)
 }
 
 /// Opens a native Save dialog to export a `.fchhouse` backup / hand-down bundle.
@@ -992,8 +1004,8 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             get_house_endpoint,
             retry_house_startup,
-            read_deck,
-            save_deck,
+            read_settings,
+            save_settings,
             export_house_dialog,
             import_house_dialog,
             open_external_url,
@@ -1134,6 +1146,29 @@ mod tests {
             let resolved_staged = resolve_sidecar_binary_from(Some(fake_desktop_exe), None);
             assert_eq!(resolved_staged, staged);
         }
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn reads_and_saves_personal_settings_next_to_house_file() {
+        let root = std::env::temp_dir().join(format!(
+            "fch-settings-test-{}",
+            generate_desktop_token().unwrap()
+        ));
+        fs::create_dir_all(&root).unwrap();
+        let house_path = root.join("family.fchhouse");
+        let path = settings_path_for(&house_path);
+        assert_eq!(path, root.join("settings.json"));
+        assert_eq!(read_settings_at(&path).unwrap(), None);
+
+        let prefs = serde_json::json!({
+            "display_name": "Grandpa",
+            "index_size": "extra_large",
+            "high_contrast": true
+        });
+        save_settings_at(&path, &prefs).unwrap();
+        assert_eq!(read_settings_at(&path).unwrap(), Some(prefs));
 
         let _ = fs::remove_dir_all(&root);
     }

@@ -11,7 +11,7 @@ Free 100%-native SwiftUI app for playing all six Family Card House games offline
   - `PersonalPrefs` & `PersonalPrefsStore`: handedness, 4-color high-contrast suits, card index size, sort order, display name, and family video/audio preferences.
   - `InviteLinkParser`, `OriginPolicy` & `HouseBookmarkStore`: validates Universal Links, direct HTTPS/LAN links, and `familycardhouse://` deep links while rejecting untrusted schemes and plain public HTTP.
 - **`FCHMobile`** — 100%-native SwiftUI app (iPhone & iPad, iOS 17+, Swift 6):
-  - `WelcomeHomeView`, `HostOptionArtworkView`, `AlwaysOnHouseDetailView`, `CloudSubscriptionManager` (StoreKit 2 `$20/month` Always-on house + Keychain-backed credentials + `.storekit` local test config), `HouseSheet` (native QR + ShareLink + `.fchhouse` backup + Manage Subscription), `JoinFamilyTableView` (QR camera scanner + invite link + native Doorway/Knock admission), `GameShelfView`, `MyDeckView`, and `TableRoomView`.
+  - `WelcomeHomeView`, `HostOptionArtworkView`, `AlwaysOnHouseDetailView`, `CloudSubscriptionManager` (StoreKit 2 `$20/month` Always-on house + Keychain-backed credentials + `.storekit` local test config), `HouseSheet` (native QR + ShareLink + `.fchhouse` backup + Manage Subscription), `JoinFamilyTableView` (QR camera scanner + invite link + native Doorway/Knock admission), `GameShelfView`, `SettingsSheetView`, and `TableRoomView`.
   - Six dedicated native game tables under `FCHMobile/Views/Games/`: `PitchGameView`, `RollingGreenGameView`, `NertsGameView`, `CribbageGameView`, `BridgeGameView`, and `TilesGameView`.
 
 ## Build and Test

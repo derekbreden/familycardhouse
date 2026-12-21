@@ -40,7 +40,7 @@ struct RootHouseView: View {
             QRScannerSheet(session: session)
         }
         .sheet(isPresented: $session.showPrefsSheet) {
-            MyDeckView(
+            SettingsSheetView(
                 session: session,
                 isSolo: session.navigationPath.last == .gameShelf || session.activeTable?.isSolo == true
             )

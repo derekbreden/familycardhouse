@@ -1,6 +1,7 @@
 //! All six authoritative game engines for Family Card House:
 //! Pitch, Tiles, Nerts, Rolling Green Shuffle, Cribbage, and Bridge.
 
+pub mod bot;
 pub mod bridge;
 pub mod cribbage;
 pub mod invitation;

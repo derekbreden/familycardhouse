@@ -5,23 +5,24 @@ import {
   orderRollingGreenHand,
   cardName,
   renderCardEl,
-  renderHeldFan,
-  renderParlorTable,
-  renderPlayerDock,
-  seatsClockwiseFrom,
-  seatName,
-  cleanSeatLabel,
+} from './cards.js';
+import { renderHeldFan, attachCardInteractions } from './hand.js';
+import {
   renderPaperScorePad,
   renderPeekingScoreEdge,
   openPaperPadOverlay,
   replayOnTable,
+} from './scorepad.js';
+import {
+  seatsClockwiseFrom,
+  seatName,
+  cleanSeatLabel,
   getRootState,
   lockActionButtons,
-  attachCardInteractions,
   escapeHtml,
-} from './common.js';
+  mountTableScaffold,
+} from './table.js';
 
-const washes = new WeakMap();
 const washPrintCache = new Map();
 
 function deckPrintUrl(deckIndex) {
@@ -197,29 +198,23 @@ export function renderRollingGreen(root, view, ctx) {
   const openScore = () => openPaperPadOverlay(buildRGPad(), ctx.previousGames);
   ctx.setScoreSheet?.(openScore);
 
-  let wash;
-  if (view.phase === 'wash') {
-    // Keep wash teardown signature strictly independent of peer online/media toggles so active drags never break
-    const signature = JSON.stringify([
-      roundKey,
-      seats.map((s) => s.id),
-      Boolean(legal.push_wash),
-      orderedSeats.map((id) => [id, playerMap.get(id)?.score]),
-    ]);
-    const prior = washes.get(root);
-    if (!ctx.newGame && prior?.signature === signature && root.contains(prior.arena)) {
-      prior.sendAction = sendAction;
-      prior.move(circle);
-      if (prior.quickBtn) prior.quickBtn.disabled = !legal.quick_wash;
-      if (prior.dealBtn) prior.dealBtn.disabled = !legal.start_deal;
-      return;
-    }
-    wash = washArena(signature, circle, legal, sendAction);
-    washes.set(root, wash);
-  } else {
-    washes.delete(root);
-  }
-  root.replaceChildren();
+  const rosterKey = JSON.stringify([me, orderedSeats]);
+  const sc = mountTableScaffold(root, 'rolling_green', ({ parlor, dock }) => {
+    const p = parlor({
+      seats,
+      orderedSeatIds: orderedSeats,
+      mySeatId: me,
+      onlineSeatIds,
+      video,
+    });
+    const d = dock({
+      mySeatId: me,
+      myName: seatName(seats, me),
+      video,
+      prefs,
+    });
+    return { nodes: [p.table, d.dock], anchor: p.table, parlor: p, dock: d, wash: null };
+  }, { key: rosterKey, reset: Boolean(ctx.newGame) });
 
   // Peeking-Edge Score Sheet (hidden when full score sheet is already visible)
   if (!scoring) {
@@ -230,7 +225,7 @@ export function renderRollingGreen(root, view, ctx) {
       .slice(-2);
     const { opponents } = seatsClockwiseFrom(seats, orderedSeats, me);
     const nextOpp = opponents[0];
-    root.append(renderPeekingScoreEdge({
+    sc.syncSlot('scorePeek', renderPeekingScoreEdge({
       mode: 'individual',
       myLabel: cleanSeatLabel(seats, me, me),
       myScore: playerMap.get(me)?.score ?? view.scores?.[me] ?? 0,
@@ -239,7 +234,9 @@ export function renderRollingGreen(root, view, ctx) {
       nextScore: nextOpp ? (playerMap.get(nextOpp.id)?.score ?? view.scores?.[nextOpp.id] ?? 0) : null,
       nextPriorScores: nextOpp ? priorsFor(nextOpp.id) : [],
       onClick: openScore,
-    }));
+    }), sc.parlor.table);
+  } else {
+    sc.syncSlot('scorePeek', null, sc.parlor.table);
   }
 
   if (view.phase === 'play' && legal.end_round && ctx.setTableMenuContent) {
@@ -261,13 +258,6 @@ export function renderRollingGreen(root, view, ctx) {
     ctx.setTableMenuContent('This Round', [endBtn]);
   }
 
-  const centerEl = document.createElement('div');
-  centerEl.style.width = '100%';
-  centerEl.style.display = 'flex';
-  centerEl.style.flexDirection = 'column';
-  centerEl.style.alignItems = 'center';
-  centerEl.style.gap = '10px';
-
   const selList = canActPlay ? [...rgState.selectedCardIds] : [];
   const canCenter = Boolean(canActPlay && legal.play_to_center);
   const canDiscard = Boolean(canActPlay && legal.discard);
@@ -275,269 +265,298 @@ export function renderRollingGreen(root, view, ctx) {
     ? 'play_to_center'
     : (canDiscard && !canCenter ? 'discard' : null);
 
+  let reuseWash = false;
+  let wash = null;
   if (view.phase === 'wash') {
-    centerEl.append(wash.arena);
-    const washControls = document.createElement('div');
-    washControls.className = 'fch-row';
-    washControls.style.justifyContent = 'center';
-
-    const quick = document.createElement('button');
-    quick.type = 'button';
-    quick.className = 'btn';
-    quick.textContent = 'Swirl Wash';
-    quick.disabled = !legal.quick_wash;
-    quick.onclick = () => wash.sendAction({ action: 'quick_wash' });
-
-    const deal = document.createElement('button');
-    deal.type = 'button';
-    deal.className = 'btn primary';
-    deal.disabled = !legal.start_deal;
-    deal.textContent = 'Practice deal';
-    deal.onclick = () => {
-      lockActionButtons(deal);
-      wash.sendAction({ action: 'start_deal' });
-    };
-
-    wash.quickBtn = quick;
-    wash.dealBtn = deal;
-    washControls.append(quick, deal);
-    centerEl.append(washControls);
-  } else if (view.phase === 'play') {
-    const tableRow = document.createElement('div');
-    tableRow.className = 'fch-row';
-    tableRow.style.justifyContent = 'center';
-    tableRow.style.gap = '20px';
-
-    const drawSlot = document.createElement('div');
-    drawSlot.className = 'fch-trick-slot';
-    const circlePile = document.createElement('div');
-    circlePile.className = 'fch-pile-stack' + (circle.length > 1 ? ' is-stacked' : '');
-    const topCircleDeck = circle.length ? circle[circle.length - 1].deck_index : null;
-    circlePile.append(renderCardEl(null, {
-      back: true,
-      compact: true,
-      deckIndex: topCircleDeck,
-      playable: Boolean(legal.draw_from_circle) && circle.length > 0,
-      onClick: legal.draw_from_circle && circle.length > 0
-        ? () => sendLocked(circlePile, { action: 'draw_from_circle', card_id: null })
-        : null,
-    }));
-    drawSlot.append(circlePile);
-    const dLbl = document.createElement('span');
-    dLbl.className = 'muted';
-    dLbl.textContent = `Circle (${circle.length})`;
-    drawSlot.append(dLbl);
-    tableRow.append(drawSlot);
-
-    if (centerCards.length > 0) {
-      const centerSlot = document.createElement('div');
-      centerSlot.className = 'fch-trick-slot';
-      const centerPile = document.createElement('div');
-      centerPile.className = 'fch-pile-stack' + (centerCards.length > 1 ? ' is-stacked' : '');
-      centerPile.append(renderCardEl(centerCards[centerCards.length - 1].card, { compact: true }));
-      centerSlot.append(centerPile);
-      if (legal.claim_center) {
-        const claim = document.createElement('button');
-        claim.type = 'button';
-        claim.className = 'btn primary';
-        claim.style.padding = '4px 10px';
-        claim.style.fontSize = '.8rem';
-        claim.textContent = `Claim (${centerCards.length})`;
-        claim.onclick = () => sendLocked(claim, { action: 'claim_center' });
-        centerSlot.append(claim);
-      } else {
-        const cLbl = document.createElement('span');
-        cLbl.className = 'muted';
-        cLbl.textContent = `Center (${centerCards.length})`;
-        centerSlot.append(cLbl);
-      }
-      tableRow.append(centerSlot);
-    }
-
-    const discSlot = document.createElement('div');
-    discSlot.className = 'fch-trick-slot';
-    if (st.discard_top) {
-      const discPile = document.createElement('div');
-      discPile.className = 'fch-pile-stack' + ((st.discard_count || 0) > 1 ? ' is-stacked' : '');
-      discPile.append(renderCardEl(st.discard_top, {
-        compact: true,
-        playable: Boolean(legal.draw_from_discard),
-        onClick: legal.draw_from_discard ? () => sendLocked(discPile, { action: 'draw_from_discard' }) : null,
-      }));
-      discSlot.append(discPile);
+    // Keep wash teardown signature strictly independent of peer online/media/score updates so active drags never break
+    const washSig = JSON.stringify([roundKey, Boolean(legal.push_wash)]);
+    if (!ctx.newGame && sc.wash?.signature === washSig && sc.parlor.arenaCenter.contains(sc.wash.arena)) {
+      sc.wash.sendAction = sendAction;
+      sc.wash.move(circle);
+      if (sc.wash.quickBtn) sc.wash.quickBtn.disabled = !legal.quick_wash;
+      if (sc.wash.dealBtn) sc.wash.dealBtn.disabled = !legal.start_deal;
+      reuseWash = true;
     } else {
-      const empty = document.createElement('div');
-      empty.className = 'fch-card compact dimmed rg-empty-pile';
-      discSlot.append(empty);
+      wash = washArena(washSig, circle, legal, sendAction);
+      sc.wash = wash;
     }
-    const discLbl = document.createElement('span');
-    discLbl.className = 'muted';
-    discLbl.textContent = legal.draw_from_discard
-      ? 'Draw discard'
-      : ((st.discard_count || 0) > 0 ? `Discard (${st.discard_count})` : 'Discard');
-    discSlot.append(discLbl);
-    tableRow.append(discSlot);
-    centerEl.append(tableRow);
-
-    if (melds.length) {
-      const mRow = document.createElement('div');
-      mRow.className = 'fch-row rg-melds-row';
-      const canExtendMeld = Boolean(canActPlay && legal.play_meld && selList.length >= 1);
-      for (const m of melds) {
-        const fan = document.createElement(canExtendMeld ? 'button' : 'div');
-        if (canExtendMeld) {
-          fan.type = 'button';
-          fan.className = 'rg-meld-fan is-targetable';
-          fan.setAttribute('aria-label', `Add ${selList.length} selected ${selList.length === 1 ? 'card' : 'cards'} to meld`);
-          fan.onclick = () => {
-            const ids = [...rgState.selectedCardIds];
-            rgState.selectedCardIds.clear();
-            sendLocked(mRow, { action: 'play_meld', card_ids: ids, target_meld_id: m.id, shared: Boolean(m.shared) });
-          };
-        } else {
-          fan.className = 'rg-meld-fan';
-        }
-        for (const c of m.cards || []) {
-          fan.append(renderCardEl(c, { compact: true }));
-        }
-        if (canExtendMeld) {
-          const addChip = document.createElement('span');
-          addChip.className = 'rg-meld-add-chip';
-          addChip.textContent = `+ Add ${selList.length}`;
-          fan.append(addChip);
-        }
-        mRow.append(fan);
-      }
-      centerEl.append(mRow);
-    }
-
-    // Compact action strip + clear 2-card meld hint
-    const actRow = document.createElement('div');
-    actRow.className = 'fch-row rg-action-row';
-    const chosen = handRaw.find((c) => c.id === selList[0]);
-    if (canCenter && selList.length === 1) {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'btn primary';
-      b.textContent = `Center ${cardName(chosen)}`;
-      b.onclick = () => {
-        const id = selList[0];
-        rgState.selectedCardIds.clear();
-        sendLocked(actRow, { action: 'play_to_center', card_id: id });
-      };
-      actRow.append(b);
-    }
-    if (canActPlay && legal.play_meld && selList.length >= 3) {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'btn primary';
-      b.textContent = `Lay Meld (${selList.length})`;
-      b.onclick = () => {
-        const ids = [...selList];
-        rgState.selectedCardIds.clear();
-        sendLocked(actRow, { action: 'play_meld', card_ids: ids, shared: false });
-      };
-      actRow.append(b);
-    }
-    if (canDiscard && selList.length === 1) {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'btn';
-      b.textContent = `Discard ${cardName(chosen)}`;
-      b.onclick = () => {
-        const id = selList[0];
-        rgState.selectedCardIds.clear();
-        sendLocked(actRow, { action: 'discard', card_id: id });
-      };
-      actRow.append(b);
-    }
-    if (canActPlay && selList.length === 2) {
-      const hint = document.createElement('span');
-      hint.className = 'rg-selection-hint';
-      hint.textContent = 'Pick 1 more card for a meld, or keep 1 card to play/discard';
-      actRow.append(hint);
-    }
-    if (canActPlay && selList.length >= 2) {
-      const clr = document.createElement('button');
-      clr.type = 'button';
-      clr.className = 'btn subtle';
-      clr.textContent = 'Clear';
-      clr.onclick = () => { rgState.selectedCardIds.clear(); rerender(); };
-      actRow.append(clr);
-    }
-    if (actRow.childNodes.length) centerEl.append(actRow);
   } else {
-    const wrap = document.createElement('div');
-    wrap.className = 'rg-summary-wrap';
-
-    // Show revealed hands from round end for transparent family verification
-    if (st.revealed_hands && typeof st.revealed_hands === 'object') {
-      const entries = orderedSeats
-        .filter((sid) => Object.prototype.hasOwnProperty.call(st.revealed_hands, sid))
-        .map((sid) => [sid, st.revealed_hands[sid] || []]);
-      if (entries.length) {
-        const revBox = document.createElement('div');
-        revBox.className = 'rg-revealed-hands';
-        for (const [sid, cards] of entries) {
-          const row = document.createElement('div');
-          row.className = 'rg-revealed-row';
-          const lbl = document.createElement('span');
-          lbl.className = 'rg-revealed-name';
-          lbl.textContent = cleanSeatLabel(seats, sid, me);
-          row.append(lbl);
-          if (!cards.length) {
-            const out = document.createElement('span');
-            out.className = 'rg-revealed-out';
-            out.textContent = 'Out!';
-            row.append(out);
-          } else {
-            const fan = document.createElement('div');
-            fan.className = 'rg-meld-fan rg-revealed-fan';
-            for (const item of orderRollingGreenHand(cards, 'bySuit')) {
-              fan.append(renderCardEl(item.card, { compact: true }));
-            }
-            row.append(fan);
-          }
-          revBox.append(row);
-        }
-        wrap.append(revBox);
-      }
-    }
-
-    wrap.append(buildRGPad());
-
-    if (legal.next_wash || legal.finish_session) {
-      const btnRow = document.createElement('div');
-      btnRow.className = 'fch-row rg-summary-actions';
-      if (legal.next_wash) {
-        const next = document.createElement('button');
-        next.type = 'button';
-        next.className = 'btn primary';
-        next.textContent = 'Wash Next Round';
-        next.onclick = () => sendLocked(btnRow, { action: 'next_wash' });
-        btnRow.append(next);
-      }
-      if (legal.finish_session) {
-        const fin = document.createElement('button');
-        fin.type = 'button';
-        fin.className = 'btn subtle';
-        fin.textContent = 'Finish Session';
-        fin.onclick = () => sendLocked(btnRow, { action: 'finish_session' });
-        btnRow.append(fin);
-      }
-      wrap.append(btnRow);
-    }
-    replayOnTable(wrap, view, ctx);
-    centerEl.append(wrap);
+    sc.wash = null;
   }
 
-  const table = renderParlorTable({
+  if (!reuseWash) {
+    const centerEl = document.createElement('div');
+    centerEl.style.width = '100%';
+    centerEl.style.display = 'flex';
+    centerEl.style.flexDirection = 'column';
+    centerEl.style.alignItems = 'center';
+    centerEl.style.gap = '10px';
+
+    if (view.phase === 'wash') {
+      centerEl.append(wash.arena);
+      const washControls = document.createElement('div');
+      washControls.className = 'fch-row';
+      washControls.style.justifyContent = 'center';
+
+      const quick = document.createElement('button');
+      quick.type = 'button';
+      quick.className = 'btn';
+      quick.textContent = 'Swirl Wash';
+      quick.disabled = !legal.quick_wash;
+      quick.onclick = () => wash.sendAction({ action: 'quick_wash' });
+
+      const deal = document.createElement('button');
+      deal.type = 'button';
+      deal.className = 'btn primary';
+      deal.disabled = !legal.start_deal;
+      deal.textContent = 'Practice deal';
+      deal.onclick = () => {
+        lockActionButtons(deal);
+        wash.sendAction({ action: 'start_deal' });
+      };
+
+      wash.quickBtn = quick;
+      wash.dealBtn = deal;
+      washControls.append(quick, deal);
+      centerEl.append(washControls);
+    } else if (view.phase === 'play') {
+      const tableRow = document.createElement('div');
+      tableRow.className = 'fch-row';
+      tableRow.style.justifyContent = 'center';
+      tableRow.style.gap = '20px';
+
+      const drawSlot = document.createElement('div');
+      drawSlot.className = 'fch-trick-slot';
+      const circlePile = document.createElement('div');
+      circlePile.className = 'fch-pile-stack' + (circle.length > 1 ? ' is-stacked' : '');
+      const topCircleDeck = circle.length ? circle[circle.length - 1].deck_index : null;
+      circlePile.append(renderCardEl(null, {
+        back: true,
+        compact: true,
+        deckIndex: topCircleDeck,
+        playable: Boolean(legal.draw_from_circle) && circle.length > 0,
+        onClick: legal.draw_from_circle && circle.length > 0
+          ? () => sendLocked(circlePile, { action: 'draw_from_circle', card_id: null })
+          : null,
+      }));
+      drawSlot.append(circlePile);
+      const dLbl = document.createElement('span');
+      dLbl.className = 'muted';
+      dLbl.textContent = `Circle (${circle.length})`;
+      drawSlot.append(dLbl);
+      tableRow.append(drawSlot);
+
+      if (centerCards.length > 0) {
+        const centerSlot = document.createElement('div');
+        centerSlot.className = 'fch-trick-slot';
+        const centerPile = document.createElement('div');
+        centerPile.className = 'fch-pile-stack' + (centerCards.length > 1 ? ' is-stacked' : '');
+        centerPile.append(renderCardEl(centerCards[centerCards.length - 1].card, { compact: true }));
+        centerSlot.append(centerPile);
+        if (legal.claim_center) {
+          const claim = document.createElement('button');
+          claim.type = 'button';
+          claim.className = 'btn primary';
+          claim.style.padding = '4px 10px';
+          claim.style.fontSize = '.8rem';
+          claim.textContent = `Claim (${centerCards.length})`;
+          claim.onclick = () => sendLocked(claim, { action: 'claim_center' });
+          centerSlot.append(claim);
+        } else {
+          const cLbl = document.createElement('span');
+          cLbl.className = 'muted';
+          cLbl.textContent = `Center (${centerCards.length})`;
+          centerSlot.append(cLbl);
+        }
+        tableRow.append(centerSlot);
+      }
+
+      const discSlot = document.createElement('div');
+      discSlot.className = 'fch-trick-slot';
+      if (st.discard_top) {
+        const discPile = document.createElement('div');
+        discPile.className = 'fch-pile-stack' + ((st.discard_count || 0) > 1 ? ' is-stacked' : '');
+        discPile.append(renderCardEl(st.discard_top, {
+          compact: true,
+          playable: Boolean(legal.draw_from_discard),
+          onClick: legal.draw_from_discard ? () => sendLocked(discPile, { action: 'draw_from_discard' }) : null,
+        }));
+        discSlot.append(discPile);
+      } else {
+        const empty = document.createElement('div');
+        empty.className = 'fch-card compact dimmed rg-empty-pile';
+        discSlot.append(empty);
+      }
+      const discLbl = document.createElement('span');
+      discLbl.className = 'muted';
+      discLbl.textContent = legal.draw_from_discard
+        ? 'Draw discard'
+        : ((st.discard_count || 0) > 0 ? `Discard (${st.discard_count})` : 'Discard');
+      discSlot.append(discLbl);
+      tableRow.append(discSlot);
+      centerEl.append(tableRow);
+
+      if (melds.length) {
+        const mRow = document.createElement('div');
+        mRow.className = 'fch-row rg-melds-row';
+        const canExtendMeld = Boolean(canActPlay && legal.play_meld && selList.length >= 1);
+        for (const m of melds) {
+          const fan = document.createElement(canExtendMeld ? 'button' : 'div');
+          if (canExtendMeld) {
+            fan.type = 'button';
+            fan.className = 'rg-meld-fan is-targetable';
+            fan.setAttribute('aria-label', `Add ${selList.length} selected ${selList.length === 1 ? 'card' : 'cards'} to meld`);
+            fan.onclick = () => {
+              const ids = [...rgState.selectedCardIds];
+              rgState.selectedCardIds.clear();
+              sendLocked(mRow, { action: 'play_meld', card_ids: ids, target_meld_id: m.id, shared: Boolean(m.shared) });
+            };
+          } else {
+            fan.className = 'rg-meld-fan';
+          }
+          for (const c of m.cards || []) {
+            fan.append(renderCardEl(c, { compact: true }));
+          }
+          if (canExtendMeld) {
+            const addChip = document.createElement('span');
+            addChip.className = 'rg-meld-add-chip';
+            addChip.textContent = `+ Add ${selList.length}`;
+            fan.append(addChip);
+          }
+          mRow.append(fan);
+        }
+        centerEl.append(mRow);
+      }
+
+      // Compact action strip + clear 2-card meld hint
+      const actRow = document.createElement('div');
+      actRow.className = 'fch-row rg-action-row';
+      const chosen = handRaw.find((c) => c.id === selList[0]);
+      if (canCenter && selList.length === 1) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'btn primary';
+        b.textContent = `Center ${cardName(chosen)}`;
+        b.onclick = () => {
+          const id = selList[0];
+          rgState.selectedCardIds.clear();
+          sendLocked(actRow, { action: 'play_to_center', card_id: id });
+        };
+        actRow.append(b);
+      }
+      if (canActPlay && legal.play_meld && selList.length >= 3) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'btn primary';
+        b.textContent = `Lay Meld (${selList.length})`;
+        b.onclick = () => {
+          const ids = [...selList];
+          rgState.selectedCardIds.clear();
+          sendLocked(actRow, { action: 'play_meld', card_ids: ids, shared: false });
+        };
+        actRow.append(b);
+      }
+      if (canDiscard && selList.length === 1) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'btn';
+        b.textContent = `Discard ${cardName(chosen)}`;
+        b.onclick = () => {
+          const id = selList[0];
+          rgState.selectedCardIds.clear();
+          sendLocked(actRow, { action: 'discard', card_id: id });
+        };
+        actRow.append(b);
+      }
+      if (canActPlay && selList.length === 2) {
+        const hint = document.createElement('span');
+        hint.className = 'rg-selection-hint';
+        hint.textContent = 'Pick 1 more card for a meld, or keep 1 card to play/discard';
+        actRow.append(hint);
+      }
+      if (canActPlay && selList.length >= 2) {
+        const clr = document.createElement('button');
+        clr.type = 'button';
+        clr.className = 'btn subtle';
+        clr.textContent = 'Clear';
+        clr.onclick = () => { rgState.selectedCardIds.clear(); rerender(); };
+        actRow.append(clr);
+      }
+      if (actRow.childNodes.length) centerEl.append(actRow);
+    } else {
+      const wrap = document.createElement('div');
+      wrap.className = 'rg-summary-wrap';
+
+      // Show revealed hands from round end for transparent family verification
+      if (st.revealed_hands && typeof st.revealed_hands === 'object') {
+        const entries = orderedSeats
+          .filter((sid) => Object.prototype.hasOwnProperty.call(st.revealed_hands, sid))
+          .map((sid) => [sid, st.revealed_hands[sid] || []]);
+        if (entries.length) {
+          const revBox = document.createElement('div');
+          revBox.className = 'rg-revealed-hands';
+          for (const [sid, cards] of entries) {
+            const row = document.createElement('div');
+            row.className = 'rg-revealed-row';
+            const lbl = document.createElement('span');
+            lbl.className = 'rg-revealed-name';
+            lbl.textContent = cleanSeatLabel(seats, sid, me);
+            row.append(lbl);
+            if (!cards.length) {
+              const out = document.createElement('span');
+              out.className = 'rg-revealed-out';
+              out.textContent = 'Out!';
+              row.append(out);
+            } else {
+              const fan = document.createElement('div');
+              fan.className = 'rg-meld-fan rg-revealed-fan';
+              for (const item of orderRollingGreenHand(cards, 'bySuit')) {
+                fan.append(renderCardEl(item.card, { compact: true }));
+              }
+              row.append(fan);
+            }
+            revBox.append(row);
+          }
+          wrap.append(revBox);
+        }
+      }
+
+      wrap.append(buildRGPad());
+
+      if (legal.next_wash || legal.finish_session) {
+        const btnRow = document.createElement('div');
+        btnRow.className = 'fch-row rg-summary-actions';
+        if (legal.next_wash) {
+          const next = document.createElement('button');
+          next.type = 'button';
+          next.className = 'btn primary';
+          next.textContent = 'Wash Next Round';
+          next.onclick = () => sendLocked(btnRow, { action: 'next_wash' });
+          btnRow.append(next);
+        }
+        if (legal.finish_session) {
+          const fin = document.createElement('button');
+          fin.type = 'button';
+          fin.className = 'btn subtle';
+          fin.textContent = 'Finish Session';
+          fin.onclick = () => sendLocked(btnRow, { action: 'finish_session' });
+          btnRow.append(fin);
+        }
+        wrap.append(btnRow);
+      }
+      replayOnTable(wrap, view, ctx);
+      centerEl.append(wrap);
+    }
+
+    sc.parlor.arenaCenter.replaceChildren(centerEl);
+  }
+
+  sc.parlor.patchOpponents({
     seats,
     orderedSeatIds: orderedSeats,
     mySeatId: me,
     onlineSeatIds,
     video,
-    centerEl,
     seatProps: (seat) => {
       const p = playerMap.get(seat.id);
       const isTurn = usesTurnBeacon && activeSeats.includes(seat.id);
@@ -549,7 +568,6 @@ export function renderRollingGreen(root, view, ctx) {
       };
     },
   });
-  root.append(table);
 
   // Ceramic-Ivory `Suit | Rank` Sort Toggle Pill beside the Jumbo Hand Fan
   let sortPill = null;
@@ -640,7 +658,7 @@ export function renderRollingGreen(root, view, ctx) {
   }
 
   const myP = playerMap.get(me);
-  root.append(renderPlayerDock({
+  sc.dock.patchDock({
     mySeatId: me,
     myName: seatName(seats, me),
     video,
@@ -650,5 +668,5 @@ export function renderRollingGreen(root, view, ctx) {
     fanEl,
     utilityEl: sortPill,
     prefs,
-  }));
+  });
 }

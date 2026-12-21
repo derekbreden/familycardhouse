@@ -2,14 +2,14 @@ import './illustrations.mjs';
 import './opening.mjs';
 import { pitchFan } from '../games/pitch-deck.js';
 import { parseInviteLink } from '../../mobile/android/src/invite.ts';
-import { applyPrefs, element, loadPrefs, openDeck, sheet } from '../settings.js';
+import { applyPrefs, element, loadPrefs, openSettings, sheet } from '../settings.js';
 import { openRules, summarizeRules } from '../rules-ui.js';
 import { games } from './engine.mjs';
 import { gameCaption, loadSetup, saveSetup } from './setup.mjs';
 export { confirmChoice } from '../settings.js';
 
 const playStyles = document.getElementById('solo-style');
-const deckButton = document.getElementById('my-deck'), rulesButton = document.getElementById('house-rules');
+const settingsButton = document.getElementById('settings'), rulesButton = document.getElementById('house-rules');
 const choices = [...document.querySelectorAll('#solo a[href*="?game="]')];
 const join = document.getElementById('join-table');
 
@@ -84,9 +84,9 @@ async function showShelf(event) {
   if (event?.persisted) await bridge?.getPersonalPrefs();
   applyPrefs(loadPrefs());
   refresh();
-  deckButton.disabled = rulesButton.disabled = false;
+  settingsButton.disabled = rulesButton.disabled = false;
 }
-deckButton.onclick = () => openDeck({ solo: Boolean(playStyles) });
+settingsButton.onclick = () => openSettings({ solo: Boolean(playStyles) });
 rulesButton.onclick = chooseRules;
 window.addEventListener('pageshow', showShelf);
 window.addEventListener('hashchange', showShelf);

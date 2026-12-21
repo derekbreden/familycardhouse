@@ -102,7 +102,7 @@ body.companion[data-view="home"] .companion-bar {
   display: none;
 }
 
-body.companion:not([data-view="solo"]) #my-deck {
+body.companion:not([data-view="solo"]) #settings {
   visibility: hidden;
   pointer-events: none;
 }

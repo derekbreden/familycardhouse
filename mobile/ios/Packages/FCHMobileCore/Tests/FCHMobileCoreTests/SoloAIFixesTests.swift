@@ -544,9 +544,8 @@ final class SoloAIFixesTests: XCTestCase {
             canVoteStuck: false,
             canFlipStock: true
         )
-        let tracker = SoloGameBot.NertsIdleFlipTracker()
         let idleResult = SoloGameBot.chooseAction(
-            for: "May", kind: .nerts, seatView: alreadyStuckView, nertsFlipTracker: tracker
+            for: "May", kind: .nerts, seatView: alreadyStuckView
         )
         XCTAssertNil(idleResult, "Already-stuck Nerts bot must NOT fall through to flip_stock and cancel its own stuck vote")
 
@@ -562,39 +561,35 @@ final class SoloAIFixesTests: XCTestCase {
             foundationPlays: [["source": "nerts", "foundation_index": .null]]
         )
         let productiveAction = try XCTUnwrap(SoloGameBot.chooseAction(
-            for: "May", kind: .nerts, seatView: productiveView, nertsFlipTracker: tracker
+            for: "May", kind: .nerts, seatView: productiveView
         ))
         XCTAssertEqual(productiveAction["action"]?.stringValue, "play_to_foundation")
     }
 
-    func testNertsFlipTrackerIsIsolatedAcrossIndependentTrackers() throws {
-        let trackerA = SoloGameBot.NertsIdleFlipTracker()
-        let trackerB = SoloGameBot.NertsIdleFlipTracker()
-        let deadlocked = nertsView(
-            seat: "May",
-            players: [nertsPlayerJSON(seatID: "May", stuckVoted: false, stockCount: 6, wasteCount: 3)],
-            canVoteStuck: true,
-            canFlipStock: true
-        )
+    func testRustNertsBotMemoryIsIsolatedAcrossIndependentSessions() throws {
+        let sessionA = try RustGameSession(kind: .nerts, seatIDs: ["You", "May"], seed: 99)
+        let sessionB = try RustGameSession(kind: .nerts, seatIDs: ["You", "May"], seed: 99)
 
-        // Advance trackerA right up to the stuck-vote threshold (cycleThreshold == 4 flips).
-        for _ in 0..<4 {
-            let act = try XCTUnwrap(SoloGameBot.chooseAction(
-                for: "May", kind: .nerts, seatView: deadlocked, nertsFlipTracker: trackerA
-            ))
-            XCTAssertEqual(act["action"]?.stringValue, "flip_stock")
+        // Advance sessionA until May exhausts moves and cycles into vote_stuck.
+        var aVotedStuck = false
+        for _ in 0..<120 {
+            let action = try XCTUnwrap(try sessionA.chooseBotAction(for: "May"))
+            if action["action"]?.stringValue == "vote_stuck" {
+                aVotedStuck = true
+                break
+            }
+            _ = try sessionA.applyAction(seatID: "May", action: action)
         }
+        XCTAssertTrue(aVotedStuck, "Session A should reach vote_stuck after cycling stock/waste")
 
-        // Next call on trackerA votes stuck, while trackerB (same seat name "May"!) starts fresh at 0 flips.
-        let aVote = try XCTUnwrap(SoloGameBot.chooseAction(
-            for: "May", kind: .nerts, seatView: deadlocked, nertsFlipTracker: trackerA
-        ))
-        XCTAssertEqual(aVote["action"]?.stringValue, "vote_stuck")
+        // Session B (same seat name "May"!) must have completely isolated Rust BotMemory.
+        let bFirst = try XCTUnwrap(try sessionB.chooseBotAction(for: "May"))
+        XCTAssertNotEqual(bFirst["action"]?.stringValue, "vote_stuck", "Rust BotMemory must not leak across sessions")
 
-        let bFirst = try XCTUnwrap(SoloGameBot.chooseAction(
-            for: "May", kind: .nerts, seatView: deadlocked, nertsFlipTracker: trackerB
-        ))
-        XCTAssertEqual(bFirst["action"]?.stringValue, "flip_stock", "Flip counts must not leak across sessions/trackers")
+        // Resetting bot memory on Session A resets its idle-flip counter back to flip_stock.
+        sessionA.resetBotMemory()
+        let aAfterReset = try XCTUnwrap(try sessionA.chooseBotAction(for: "May"))
+        XCTAssertEqual(aAfterReset["action"]?.stringValue, "flip_stock", "resetBotMemory must clear Nerts idle-flip state")
     }
 
     @MainActor

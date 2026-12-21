@@ -282,7 +282,7 @@ test("bundled web/index.html matches the 4-path cold launch and Google Play revi
   assert.equal(bookmark.name, "Live Demo House");
 
   const html = readFileSync(new URL("../web/index.html", import.meta.url), "utf8");
-  assert.match(html, /id="my-deck"[^>]*>Settings/);
+  assert.match(html, /id="settings"[^>]*>Settings/);
   assert.match(html, /id="house-rules"[^>]*>House Rules/);
   const table = readFileSync(new URL("../web/solo/index.html", import.meta.url), "utf8");
   assert.ok(table.includes('src="../native.js"'));

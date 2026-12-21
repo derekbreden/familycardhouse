@@ -14,17 +14,23 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
 use fch_core::{ActionError, GameEngine, GameKind, SeatId, SeatView};
+use fch_games::bot::BotMemory;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-static NEXT_HANDLE: AtomicU64 = AtomicU64::new(1);
-static ENGINES: OnceLock<Mutex<HashMap<u64, Box<dyn GameEngine>>>> = OnceLock::new();
+struct GameSlot {
+    engine: Box<dyn GameEngine>,
+    bot_memory: BotMemory,
+}
 
-fn engines() -> &'static Mutex<HashMap<u64, Box<dyn GameEngine>>> {
+static NEXT_HANDLE: AtomicU64 = AtomicU64::new(1);
+static ENGINES: OnceLock<Mutex<HashMap<u64, GameSlot>>> = OnceLock::new();
+
+fn engines() -> &'static Mutex<HashMap<u64, GameSlot>> {
     ENGINES.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn lock_engines() -> MutexGuard<'static, HashMap<u64, Box<dyn GameEngine>>> {
+fn lock_engines() -> MutexGuard<'static, HashMap<u64, GameSlot>> {
     match engines().lock() {
         Ok(guard) => guard,
         Err(poisoned) => poisoned.into_inner(),
@@ -252,7 +258,13 @@ pub unsafe extern "C" fn fch_ffi_create_game(request_json: *const c_char) -> *mu
 
         let views = collect_views(engine.as_ref());
         let handle = next_handle();
-        lock_engines().insert(handle, engine);
+        lock_engines().insert(
+            handle,
+            GameSlot {
+                engine,
+                bot_memory: BotMemory::new(),
+            },
+        );
 
         json!({
             "ok": true,
@@ -327,7 +339,7 @@ pub unsafe extern "C" fn fch_ffi_apply_action(
         };
 
         let mut map = lock_engines();
-        let Some(engine) = map.get_mut(&handle) else {
+        let Some(slot) = map.get_mut(&handle) else {
             return json!({
                 "ok": false,
                 "error": format!("unknown game handle {handle}"),
@@ -335,7 +347,8 @@ pub unsafe extern "C" fn fch_ffi_apply_action(
         };
 
         let apply_outcome = panic::catch_unwind(AssertUnwindSafe(|| {
-            engine.apply_action(seat_str.clone(), expected_version, action_val)
+            slot.engine
+                .apply_action(seat_str.clone(), expected_version, action_val)
         }));
 
         match apply_outcome {
@@ -349,8 +362,8 @@ pub unsafe extern "C" fn fch_ffi_apply_action(
                 "error_code": action_error_code(&err),
             }),
             Ok(Ok(result)) => {
-                let view = engine.view_for(Some(seat_str));
-                let views = collect_views(engine.as_ref());
+                let view = slot.engine.view_for(Some(seat_str));
+                let views = collect_views(slot.engine.as_ref());
                 json!({
                     "ok": true,
                     "result": result,
@@ -382,14 +395,15 @@ pub unsafe extern "C" fn fch_ffi_view_for(handle: u64, seat_id: *const c_char) -
         };
 
         let map = lock_engines();
-        let Some(engine) = map.get(&handle) else {
+        let Some(slot) = map.get(&handle) else {
             return json!({
                 "ok": false,
                 "error": format!("unknown game handle {handle}"),
             });
         };
 
-        let view_outcome = panic::catch_unwind(AssertUnwindSafe(|| engine.view_for(seat_opt)));
+        let view_outcome =
+            panic::catch_unwind(AssertUnwindSafe(|| slot.engine.view_for(seat_opt)));
         match view_outcome {
             Err(payload) => json!({
                 "ok": false,
@@ -400,6 +414,143 @@ pub unsafe extern "C" fn fch_ffi_view_for(handle: u64, seat_id: *const c_char) -
                 "view": view,
             }),
         }
+    }))
+}
+
+/// Choose a legal Solo AI action for `seat_id` on an active game handle using
+/// that handle's isolated per-session [`BotMemory`].
+///
+/// # Safety
+/// `seat_id` must be NULL or point to a valid NUL-terminated UTF-8 C string.
+/// The returned pointer MUST be freed with [`fch_ffi_free_string`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fch_ffi_choose_bot_action(
+    handle: u64,
+    seat_id: *const c_char,
+) -> *mut c_char {
+    run_ffi_json(AssertUnwindSafe(|| {
+        let seat_str = match unsafe { c_str_to_str(seat_id, "seat_id") } {
+            Ok(s) if !s.is_empty() => s.to_string(),
+            Ok(_) => {
+                return json!({
+                    "ok": false,
+                    "error": "seat_id must not be empty",
+                    "error_code": "invalid_payload",
+                });
+            }
+            Err(err) => return json!({ "ok": false, "error": err }),
+        };
+
+        let mut map = lock_engines();
+        let Some(slot) = map.get_mut(&handle) else {
+            return json!({
+                "ok": false,
+                "error": format!("unknown game handle {handle}"),
+            });
+        };
+
+        let outcome = panic::catch_unwind(AssertUnwindSafe(|| {
+            fch_games::bot::choose_action_for_engine(
+                slot.engine.as_ref(),
+                &seat_str,
+                &mut slot.bot_memory,
+            )
+        }));
+        match outcome {
+            Err(payload) => json!({
+                "ok": false,
+                "error": format!("internal engine panic: {}", panic_message(payload)),
+            }),
+            Ok(action) => json!({
+                "ok": true,
+                "action": action,
+            }),
+        }
+    }))
+}
+
+/// Stateless Solo AI helper that evaluates a serialized [`SeatView`] JSON snapshot
+/// directly with a fresh [`BotMemory`]. Ideal for deterministic unit tests.
+///
+/// # Safety
+/// `kind_json` (optional; falls back to `seat_view.kind` when NULL/empty) and
+/// `seat_view_json` must be NULL or point to valid NUL-terminated UTF-8 C strings.
+/// The returned pointer MUST be freed with [`fch_ffi_free_string`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fch_ffi_choose_bot_action_for_view(
+    kind_json: *const c_char,
+    seat_view_json: *const c_char,
+) -> *mut c_char {
+    run_ffi_json(AssertUnwindSafe(|| {
+        let view_raw = match unsafe { c_str_to_str(seat_view_json, "seat_view_json") } {
+            Ok(s) => s,
+            Err(err) => return json!({ "ok": false, "error": err }),
+        };
+        let view: SeatView = match serde_json::from_str(view_raw) {
+            Ok(v) => v,
+            Err(err) => {
+                return json!({
+                    "ok": false,
+                    "error": format!("invalid seat_view_json: {err}"),
+                    "error_code": "invalid_payload",
+                });
+            }
+        };
+        let kind = if kind_json.is_null() {
+            view.kind
+        } else {
+            match unsafe { c_str_to_str(kind_json, "kind_json") } {
+                Ok(raw) if raw.trim().is_empty() => view.kind,
+                Ok(raw) => match parse_game_kind(raw) {
+                    Ok(k) => k,
+                    Err(err) => {
+                        return json!({
+                            "ok": false,
+                            "error": err,
+                            "error_code": "invalid_payload",
+                        });
+                    }
+                },
+                Err(err) => return json!({ "ok": false, "error": err }),
+            }
+        };
+
+        let mut memory = BotMemory::new();
+        let action = fch_games::bot::choose_action(kind, &view, &mut memory);
+        json!({
+            "ok": true,
+            "action": action,
+        })
+    }))
+}
+
+/// Reset the per-session [`BotMemory`] attached to an active game handle.
+/// Unknown handles are safely ignored.
+#[unsafe(no_mangle)]
+pub extern "C" fn fch_ffi_reset_bot_memory(handle: u64) {
+    let _ = panic::catch_unwind(|| {
+        if let Some(slot) = lock_engines().get_mut(&handle) {
+            slot.bot_memory.reset();
+        }
+    });
+}
+
+/// Check whether `word` passes the family-safe Solo AI bot filter.
+///
+/// # Safety
+/// `word` must be NULL or point to a valid NUL-terminated UTF-8 C string.
+/// The returned pointer MUST be freed with [`fch_ffi_free_string`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn fch_ffi_is_family_safe_bot_word(word: *const c_char) -> *mut c_char {
+    run_ffi_json(AssertUnwindSafe(|| {
+        let raw = match unsafe { c_str_to_str(word, "word") } {
+            Ok(s) => s,
+            Err(err) => return json!({ "ok": false, "error": err }),
+        };
+        json!({
+            "ok": true,
+            "safe": fch_games::bot::is_family_safe_bot_word(raw),
+        })
     }))
 }
 
@@ -910,9 +1061,12 @@ mod tests {
         let panic_handle = next_handle();
         lock_engines().insert(
             panic_handle,
-            Box::new(PanickingEngine {
-                seats: vec!["x".into()],
-            }),
+            GameSlot {
+                engine: Box::new(PanickingEngine {
+                    seats: vec!["x".into()],
+                }),
+                bot_memory: BotMemory::new(),
+            },
         );
 
         let caught_apply = call_action(panic_handle, "x", json!({ "action": "pass" }));
@@ -1015,5 +1169,58 @@ mod tests {
         }));
         assert_eq!(bad_rules["ok"], false);
         assert_eq!(bad_rules["error_code"], "invalid_payload");
+    }
+
+    #[test]
+    fn bot_action_and_view_helpers_work_across_ffi() {
+        let created = call_create(json!({
+            "kind": "pitch",
+            "seat_ids": ["You", "Grandpa", "May", "Frank", "Jo"],
+            "seed": 42
+        }));
+        assert_eq!(created["ok"], true);
+        let handle = created["handle"].as_u64().unwrap();
+        let initial_view = call_view(handle, Some("You"));
+        let active = initial_view["view"]["active_seats"][0]
+            .as_str()
+            .unwrap()
+            .to_string();
+
+        let seat_c = CString::new(active.as_str()).unwrap();
+        let bot_res = take_json(unsafe { fch_ffi_choose_bot_action(handle, seat_c.as_ptr()) });
+        assert_eq!(bot_res["ok"], true, "bot action failed: {bot_res}");
+        assert!(bot_res["action"].is_object());
+
+        let applied = call_action(handle, &active, bot_res["action"].clone());
+        assert_eq!(applied["ok"], true, "bot action rejected: {applied}");
+
+        // Stateless view helper matches the handle-based bot decision cleanly.
+        let next_active = applied["view"]["active_seats"][0]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let next_view = call_view(handle, Some(&next_active))["view"].clone();
+        let kind_c = CString::new("pitch").unwrap();
+        let view_c = CString::new(next_view.to_string()).unwrap();
+        let view_bot = take_json(unsafe {
+            fch_ffi_choose_bot_action_for_view(kind_c.as_ptr(), view_c.as_ptr())
+        });
+        assert_eq!(view_bot["ok"], true, "view bot failed: {view_bot}");
+        assert!(view_bot["action"].is_object());
+
+        // Family-safe word helper.
+        let safe_c = CString::new("QUARTZ").unwrap();
+        assert_eq!(
+            take_json(unsafe { fch_ffi_is_family_safe_bot_word(safe_c.as_ptr()) })["safe"],
+            true
+        );
+        let unsafe_c = CString::new("shit").unwrap();
+        assert_eq!(
+            take_json(unsafe { fch_ffi_is_family_safe_bot_word(unsafe_c.as_ptr()) })["safe"],
+            false
+        );
+
+        fch_ffi_reset_bot_memory(handle);
+        fch_ffi_destroy_game(handle);
     }
 }

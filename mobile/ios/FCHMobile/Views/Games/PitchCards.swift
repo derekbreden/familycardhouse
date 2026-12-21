@@ -9,29 +9,28 @@ enum PitchPace {
     static let nextLead = land + read + sweep + linger
 }
 
+/// Thin Pitch wrapper over the shared `CardPaperView` surface.
 struct PitchPaper: View {
     let card: WireCard
     let prefs: PersonalPrefs
     let equalJokers: Bool
     let width: CGFloat
     var onTable = false
+
     var body: some View {
-        let sheet = RoundedRectangle(cornerRadius: width * 0.08, style: .continuous)
         let left = !onTable && prefs.handedness == .left
-        ZStack(alignment: left ? .trailing : .leading) {
-            Group {
-                if onTable {
-                    sheet.fill(LinearGradient(colors: [Color(red: 1, green: 0.996, blue: 0.969),
-                                                        Color(red: 0.965, green: 0.93, blue: 0.86)],
-                                              startPoint: .topLeading, endPoint: .bottomTrailing))
-                } else {
-                    sheet.fill(PitchHandTone.stock)
-                }
-            }
-            .shadow(color: .black.opacity(0.24), radius: 4, y: 3)
-            PlayingCardPrint(face: card.toPitchCard(), prefs: prefs, equalJokers: equalJokers,
-                             mirror: left, reserveEdge: !onTable)
-        }
+        CardPaperView(
+            face: card.toPitchCard(),
+            prefs: prefs,
+            equalJokers: equalJokers,
+            stock: onTable ? .ivory : .warm,
+            cornerRadius: width * 0.08,
+            mirrorIndexRight: left,
+            reserveTopEdge: !onTable,
+            paperShadowColor: .black.opacity(0.24),
+            paperShadowRadius: 4,
+            paperShadowY: 3
+        )
         .frame(width: width, height: width * 1.4)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(spokenName)
@@ -172,22 +171,6 @@ struct PitchCamera: View {
     let width: CGFloat
     let height: CGFloat
     let caption: CGFloat
-    @Environment(LiveVideoManager.self) private var videoManager: LiveVideoManager?
-
-    @ViewBuilder private var videoLayer: some View {
-        let _ = videoManager?.trackRevision
-        #if canImport(WebRTC) && canImport(UIKit)
-        if isSelf, case .liveCamera = video, let track = videoManager?.selfVideoTrack {
-            LiveVideoTrackView(track: track, mirror: true)
-        } else if !isSelf, case .liveCamera = video, let track = videoManager?.remoteVideoTrack(for: seat) {
-            LiveVideoTrackView(track: track, mirror: false)
-        } else {
-            cameraOff
-        }
-        #else
-        cameraOff
-        #endif
-    }
 
     private var cameraOff: some View {
         ZStack {
@@ -202,10 +185,12 @@ struct PitchCamera: View {
         let shape = RoundedRectangle(cornerRadius: 10)
         let narrow = width < 102
         VStack(spacing: 0) {
-            videoLayer
-                .frame(width: width, height: height)
-                .clipShape(shape)
-                .overlay(shape.strokeBorder(.white.opacity(0.22)))
+            TableCameraFeedView(seatID: seat, isSelf: isSelf, videoState: video) {
+                cameraOff
+            }
+            .frame(width: width, height: height)
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(.white.opacity(0.22)))
             Group {
                 if let turn {
                     let turnSize = max(10, min(width * (narrow ? 0.16 : 0.138), caption * (narrow ? 0.44 : 0.54)))

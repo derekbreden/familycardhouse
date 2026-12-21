@@ -125,17 +125,6 @@ enum HousePalette {
     static let backCopper = Color(red: 140.0 / 255.0, green: 59.0 / 255.0, blue: 32.0 / 255.0)
     static let backSlate = Color(red: 56.0 / 255.0, green: 72.0 / 255.0, blue: 90.0 / 255.0)
 
-    static let allDeckBackColors: [Color] = [
-        backBurgundy,
-        backMidnight,
-        backPine,
-        backOchre,
-        backPlum,
-        backTeal,
-        backCopper,
-        backSlate,
-    ]
-
     // Concentric Corner Radii
     static let outerRadius: CGFloat = 20
     static let innerRadius: CGFloat = 12
@@ -152,42 +141,6 @@ enum HousePalette {
             }
         }
         return suit.isRedStandard ? cardCrimson : cardInk
-    }
-
-    static func deckBackColor(for style: DeckBackStyle) -> Color {
-        switch style {
-        case .burgundy: return backBurgundy
-        case .midnight: return backMidnight
-        case .pine: return backPine
-        case .ochre: return backOchre
-        }
-    }
-
-    static func deckBackColor(forIndex index: Int) -> Color {
-        allDeckBackColors[abs(index) % allDeckBackColors.count]
-    }
-
-    /// Maps all 8 Rust Nerts deck back themes (`crimson`, `navy`, `forest`, `amber`,
-    /// `plum`, `teal`, `copper`, `slate`) plus legacy aliases to 8 distinct parlor colors.
-    static func deckBackColor(forName name: String) -> Color {
-        switch name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
-        case "navy", "midnight", "blue":
-            return backMidnight
-        case "forest", "pine", "green", "emerald":
-            return backPine
-        case "amber", "ochre", "gold":
-            return backOchre
-        case "plum", "purple":
-            return backPlum
-        case "teal", "cyan":
-            return backTeal
-        case "copper", "rust", "bronze":
-            return backCopper
-        case "slate", "steel", "gray", "grey":
-            return backSlate
-        default:
-            return backBurgundy
-        }
     }
 }
 

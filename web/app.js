@@ -1,5 +1,5 @@
 import { resolveGameRules, summarizeRules, openRules, gamePiece } from './rules-ui.js';
-import { applyPrefs, loadPrefs, savePrefs, openDeck, confirmChoice, element, tableMenu } from './settings.js';
+import { applyPrefs, loadPrefs, savePrefs, openSettings, confirmChoice, element, tableMenu } from './settings.js';
 import { linkQR } from './qr.js';
 import { VideoHangout } from './video.js';
 import { roadBack } from './games/pitch-deck.js';
@@ -169,7 +169,7 @@ async function boot() {
   bindControls();
   if (invoke) {
     if (!desktop) desktop = (await invoke('get_house_endpoint').catch(() => null))?.adminBootstrapToken;
-    const stored = await invoke('read_deck').catch(() => null);
+    const stored = await invoke('read_settings').catch(() => null);
     if (stored) state.prefs = savePrefs(stored);
   }
   video.configure({ prefs: state.prefs });
@@ -1261,7 +1261,7 @@ function updatePrefs(prefs) {
   const previous = state.prefs;
   state.prefs = prefs;
   const status = inGame() ? el('table-feedback') : el('deal-status');
-  if (invoke) invoke('save_deck', { prefs }).catch(() => {
+  if (invoke) invoke('save_settings', { prefs }).catch(() => {
     status.textContent = 'Couldn’t save settings on this computer.';
   });
   if (prefs.display_name && previous.display_name !== prefs.display_name) {
@@ -1274,8 +1274,8 @@ function updatePrefs(prefs) {
   if (inGame()) renderGameView(state.activeView);
 }
 
-function myDeck() {
-  openDeck({
+function openSettingsDialog() {
+  openSettings({
     prefs: { ...state.prefs, display_name: state.prefs.display_name || myself()?.name || '' },
     kind: inGame() ? state.activeView.kind : state.selectedGame,
     onChange: updatePrefs,
@@ -1331,7 +1331,7 @@ function bindMedia() {
 function bindControls() {
   bindHouse();
   bindMedia();
-  el('btn-prefs').onclick = el('menu-open-prefs').onclick = myDeck;
+  el('btn-prefs').onclick = el('menu-open-prefs').onclick = openSettingsDialog;
   el('btn-toggle-rules').onclick = editRules;
   el('btn-start-game').onclick = e => attempt(e.currentTarget, 'deal-status', deal);
   el('btn-table-menu').onclick = () => {

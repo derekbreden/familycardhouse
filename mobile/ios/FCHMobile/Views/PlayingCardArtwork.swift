@@ -209,6 +209,82 @@ struct CardWithTabShape: Shape {
     }
 }
 
+// MARK: - Shared Vector Card Paper Surface (Used by Both PlayingCardView & PitchPaper)
+
+enum CardPaperStock: Equatable, Sendable {
+    case ivory
+    case warm
+    case trumpParchment
+
+    var gradientColors: [Color] {
+        switch self {
+        case .ivory:
+            return [HousePalette.cardIvory, HousePalette.cardIvoryBottom]
+        case .warm:
+            return [CardHandTone.stock, CardHandTone.stock]
+        case .trumpParchment:
+            return [HousePalette.trumpParchmentTop, HousePalette.trumpParchmentBottom]
+        }
+    }
+}
+
+/// Single shared vector card-paper surface rendered by both `PlayingCardView` and `PitchPaper`
+/// across all six games — eliminating duplicated stock gradients, corner clipping, and PDF print layout.
+struct CardPaperView: View {
+    let face: PitchCard
+    let prefs: PersonalPrefs
+    var equalJokers: Bool = false
+    var stock: CardPaperStock = .ivory
+    var cornerRadius: CGFloat
+    var mirrorIndexRight: Bool = false
+    var cascade: Bool = false
+    var reserveTopEdge: Bool = false
+    var trumpAccentBarColor: Color? = nil
+    var trumpAccentBarWidth: CGFloat? = nil
+    var paperShadowColor: Color? = nil
+    var paperShadowRadius: CGFloat = 4
+    var paperShadowY: CGFloat = 3
+
+    var body: some View {
+        let sheet = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        ZStack {
+            sheet
+                .fill(
+                    LinearGradient(
+                        colors: stock.gradientColors,
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+                .shadow(
+                    color: paperShadowColor ?? .clear,
+                    radius: paperShadowColor == nil ? 0 : paperShadowRadius,
+                    y: paperShadowColor == nil ? 0 : paperShadowY
+                )
+
+            if let accent = trumpAccentBarColor, !cascade {
+                HStack(spacing: 0) {
+                    if mirrorIndexRight { Spacer(minLength: 0) }
+                    Rectangle()
+                        .fill(accent.opacity(0.86))
+                        .frame(width: trumpAccentBarWidth ?? 3.2)
+                    if !mirrorIndexRight { Spacer(minLength: 0) }
+                }
+                .clipShape(sheet)
+            }
+
+            PlayingCardPrint(
+                face: face,
+                prefs: prefs,
+                equalJokers: equalJokers,
+                mirror: mirrorIndexRight,
+                cascade: cascade,
+                reserveEdge: reserveTopEdge
+            )
+        }
+    }
+}
+
 // MARK: - Ground-Up Bicycle/Kem Jumbo-Index Playing Card
 
 extension EnvironmentValues {
@@ -351,38 +427,25 @@ struct PlayingCardView: View {
     private var cardBody: some View {
         let sheet = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         let reserveTopRim = pitchExchange || showDirectPlayableRim || (handTone == .choice && !isSelected && !isMarkedForDiscard)
+        let stock: CardPaperStock = (pitchExchange || useWarmStock)
+            ? .warm
+            : (isTrumpParchment ? .trumpParchment : .ivory)
         return ZStack {
             // Card paper + artwork layer (tinted/shaded by handTone or isDimmed without muddying discard/selection chrome)
             ZStack {
-                // Physical linen ivory stock (warm paper in hand-focus / exchange, parchment tint on Pitch trump)
-                sheet
-                    .fill(
-                        LinearGradient(
-                            colors: (pitchExchange || useWarmStock)
-                                ? [CardHandTone.stock, CardHandTone.stock]
-                                : isTrumpParchment
-                                    ? [HousePalette.trumpParchmentTop, HousePalette.trumpParchmentBottom]
-                                    : [HousePalette.cardIvory, HousePalette.cardIvoryBottom],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
+                CardPaperView(
+                    face: face,
+                    prefs: prefs,
+                    equalJokers: equalJokers,
+                    stock: stock,
+                    cornerRadius: cornerRadius,
+                    mirrorIndexRight: mirrorIndexRight,
+                    cascade: displayMode == .cascadeTopStrip,
+                    reserveTopEdge: reserveTopRim,
+                    trumpAccentBarColor: (isTrumpParchment && displayMode == .fanSideIndex) ? trumpAccentColor : nil,
+                    trumpAccentBarWidth: max(2.8, width * 0.036)
+                )
 
-                // Pitch trump vertical edge bar on the exposed fan edge (100% visible under 68% overlap!)
-                if isTrumpParchment && displayMode == .fanSideIndex {
-                    HStack(spacing: 0) {
-                        if mirrorIndexRight { Spacer(minLength: 0) }
-                        Rectangle()
-                            .fill(trumpAccentColor.opacity(0.86))
-                            .frame(width: max(2.8, width * 0.036))
-                        if !mirrorIndexRight { Spacer(minLength: 0) }
-                    }
-                    .clipShape(sheet)
-                }
-
-                PlayingCardPrint(face: face, prefs: prefs, equalJokers: equalJokers,
-                                 mirror: mirrorIndexRight, cascade: displayMode == .cascadeTopStrip,
-                                 reserveEdge: reserveTopRim)
                 if displayMode == .cascadeTopStrip {
                     cascadeTopStripLayer(topRimInset: showDirectPlayableRim ? 2.5 : 0)
                 }
@@ -506,30 +569,6 @@ struct PlayingCardView: View {
         }
     }
 
-}
-
-struct PlayCardButton: View {
-    @Environment(\.equalPitchJokers) private var equalJokers
-    let hand: [WireCard]
-    let playableIDs: [UInt32]
-    @Binding var selection: UInt32?
-    let onAction: (JSONValue) -> Void
-
-    var body: some View {
-        let card = hand.first { $0.id == selection && playableIDs.contains($0.id) }
-        Button {
-            guard let card, selection == card.id else { return }
-            selection = nil
-            HouseHaptics.medium()
-            onAction(["action": "play_card", "card_id": .from(card.id)])
-        } label: {
-            Text(card.map { equalJokers && $0.joker != nil ? "Play Joker" : "Play \($0.buttonLabel)" } ?? "Play")
-                .frame(minWidth: 82, minHeight: 44)
-        }
-        .accessibilityLabel(card.map { equalJokers && $0.joker != nil ? "Play Joker" : "Play \($0.accessibleName)" } ?? "Play")
-        .disabled(card == nil)
-        .buttonStyle(IvoryCommitButtonStyle(compact: true))
-    }
 }
 
 struct HeldCardFan: View {
