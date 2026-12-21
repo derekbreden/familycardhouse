@@ -146,63 +146,53 @@ export class VideoHangout {
 
   async join({ audio = true, video = true, audioOnly = false, silentOnNoDevice = false } = {}) {
     if (this.joined) return true;
-    const wantAudio = audio;
-    const wantVideo = video && !audioOnly;
+    if (this.localStream) return false;
 
     this.inExternalCall = false;
-    this.audioEnabled = wantAudio;
-    this.videoEnabled = wantVideo;
-
-    const videoConstraints = wantVideo && this.videoConstraints();
-
-    const audioConstraints = wantAudio
+    const stream = this.localStream = new MediaStream();
+    const videoConstraints = video && !audioOnly && this.videoConstraints();
+    const audioConstraints = audio
       ? { echoCancellation: true, noiseSuppression: true, autoGainControl: true }
       : false;
 
-    if (!navigator.mediaDevices?.getUserMedia) {
-      if (silentOnNoDevice) return false;
-      this.audioEnabled = false;
-      this.videoEnabled = false;
-      this.localStream = new MediaStream();
-    } else {
+    const capture = async constraints => {
+      if (stream !== this.localStream) return;
+      const media = await navigator.mediaDevices.getUserMedia(constraints);
+      for (const track of media.getTracks()) this.attachLocalTrack(stream, track);
+    };
+    if (navigator.mediaDevices?.getUserMedia && (audioConstraints || videoConstraints)) {
       try {
-        if (audioConstraints || videoConstraints) {
-          this.localStream = await navigator.mediaDevices.getUserMedia({
-            audio: audioConstraints,
-            video: videoConstraints,
-          });
-        } else {
-          this.localStream = new MediaStream();
-        }
-      } catch {
-        // Camera unavailable or denied -> fall back to audio-only, then receive-only.
-        this.videoEnabled = false;
-        if (audioConstraints) {
-          try {
-            this.localStream = await navigator.mediaDevices.getUserMedia({
-              audio: audioConstraints,
-              video: false,
-            });
-          } catch {
-            if (silentOnNoDevice) {
-              this.audioEnabled = false;
-              return false;
-            }
-            this.audioEnabled = false;
-            this.localStream = new MediaStream();
+        await capture({ audio: audioConstraints, video: videoConstraints });
+      } catch (error) {
+        if (audioConstraints && videoConstraints) {
+          // A combined request fails if either device is missing or blocked.
+          // After a denial use only devices the browser already allows.
+          const denied = error.name === 'NotAllowedError' || error.name === 'SecurityError';
+          for (const [name, constraints] of [
+            ['microphone', { audio: audioConstraints }], ['camera', { video: videoConstraints }],
+          ]) {
+            if (stream !== this.localStream) return false;
+            try {
+              if (denied && (await navigator.permissions.query({ name })).state !== 'granted') continue;
+              await capture(constraints);
+            } catch {}
           }
-        } else if (silentOnNoDevice) {
-          return false;
-        } else {
-          this.localStream = new MediaStream();
         }
       }
     }
 
+    if (stream !== this.localStream) return false;
+    this.audioEnabled = stream.getAudioTracks().length > 0;
+    this.videoEnabled = stream.getVideoTracks().length > 0;
+    if (silentOnNoDevice && !this.audioEnabled && !this.videoEnabled && (audioConstraints || videoConstraints)) {
+      this.localStream = null;
+      return false;
+    }
     this.joined = true;
     const selfLabel = (this.myName || '').trim().toLowerCase() === 'you' ? 'You' : `${this.myName} (You)`;
     this.ensureTile(this.mySeatId || 'self', selfLabel, this.localStream, true);
     await this.populateAudioOutputs();
+    if (stream !== this.localStream) return false;
     this.broadcastMedia();
     this.remountTiles();
     this.onStateChange();
@@ -240,6 +230,22 @@ export class VideoHangout {
     };
   }
 
+  attachLocalTrack(stream, track) {
+    // The seat or its sharing choices can change while a permission sheet is open.
+    if (stream !== this.localStream || this.inExternalCall ||
+        (track.kind === 'video' && this.layout === 'audio_only') ||
+        stream.getTracks().some(t => t.kind === track.kind && t.readyState === 'live')) {
+      track.stop();
+      return false;
+    }
+    stream.addTrack(track);
+    track.addEventListener('ended', () => {
+      stream.removeTrack(track);
+      if (stream === this.localStream && this.joined) this.setTrackEnabled(track.kind, false);
+    }, { once: true });
+    return true;
+  }
+
   async setTrackEnabled(kind, enabled) {
     const stream = this.localStream;
     if (!this.joined || !stream || this.inExternalCall) return;
@@ -251,12 +257,15 @@ export class VideoHangout {
           [kind]: kind === 'video' ? this.videoConstraints() : true,
         });
         track = media.getTracks()[0];
-        if (stream !== this.localStream || this.inExternalCall) {
-          track.stop();
-          return;
+        if (!this.attachLocalTrack(stream, track)) return;
+        for (const { pc } of [...this.peers.values()]) {
+          if (stream !== this.localStream || this.inExternalCall || track.readyState === 'ended') return;
+          if (pc.signalingState === 'closed') continue;
+          const prior = pc.getSenders().find(s => s.track?.kind === kind && s.track.readyState === 'ended');
+          if (prior) await prior.replaceTrack(track);
+          else pc.addTrack(track, stream);
         }
-        stream.addTrack(track);
-        for (const { pc } of this.peers.values()) pc.addTrack(track, stream);
+        if (stream !== this.localStream || this.inExternalCall || track.readyState === 'ended') return;
       } catch {
         throw new Error(kind === 'audio' ? 'Allow microphone access to speak.' : 'Allow camera access to share video.');
       }
@@ -271,6 +280,7 @@ export class VideoHangout {
 
   setExternalCall(onExternal) {
     this.inExternalCall = onExternal;
+    if (onExternal && !this.joined && this.localStream) return this.leave();
     if (onExternal && this.joined) {
       // Do not clobber the user's active FaceTime/Discord/phone call.
       this.audioEnabled = false;

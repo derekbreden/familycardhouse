@@ -409,6 +409,10 @@ function connectWs() {
   };
   ws.onclose = () => {
     if (state.ws !== ws) return;
+    // The other seats discard our peer when the host marks us offline. Keep
+    // our local tracks but negotiate fresh connections when the socket returns.
+    state.house.online_seat_ids = [];
+    video.syncOnlinePeers([]);
     el('connection-badge').textContent = reconnecting;
     if (state.activeView) el('table-feedback').textContent = reconnecting;
     state.reconnectTimer = setTimeout(async () => {
@@ -443,7 +447,7 @@ function renderHouse(house) {
     mySeatId: house.your_seat_id, myName: myself()?.name, seats: house.seats,
     iceServers: house.ice_servers, prefs: state.prefs,
   });
-  video.syncOnlinePeers(house.online_seat_ids || []);
+  if (state.ws?.readyState === WebSocket.OPEN) video.syncOnlinePeers(house.online_seat_ids || []);
   if (changedCatalog) renderGameCatalog();
   renderSeats();
   renderStewardship();
@@ -974,8 +978,8 @@ async function joinCall(audio = state.prefs.auto_join_audio, camera = state.pref
     updatePrefs(savePrefs({ ...state.prefs, video_layout: 'around_table' }));
   }
   if (video.inExternalCall) video.setExternalCall(false);
-  if (!video.joined) await video.join({ audio, video: camera });
-  video.syncOnlinePeers(state.house.online_seat_ids);
+  if (!video.joined && !await video.join({ audio, video: camera })) return;
+  if (state.ws?.readyState === WebSocket.OPEN) video.syncOnlinePeers(state.house.online_seat_ids);
 }
 
 function bindMedia() {
