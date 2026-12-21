@@ -46,9 +46,11 @@ jobs:
             printf 'avd.ini.encoding=UTF-8\npath=%s/fch.avd\ntarget=android-35\n' "$ANDROID_AVD_HOME" > "$ANDROID_AVD_HOME/fch.ini"
           fi
           "$sdk/emulator/emulator" -list-avds | grep -Fx fch
-          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
-          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
+          {
+            echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME"
+            echo "ANDROID_HOME=$sdk"
+            echo "ANDROID_SDK_ROOT=$sdk"
+          } >> "$GITHUB_ENV"
 
       - name: Test and sync the companion
         working-directory: mobile/android

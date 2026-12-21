@@ -36,8 +36,16 @@ public class PitchTableTest {
                 waitFor("window.fchNative?.platform === 'android' && $('#open-play')?.onclick");
                 capture("01-home");
                 tap("#open-play");
-                waitFor("document.body.dataset.view === 'solo' && !$('#house-rules').disabled"
+                waitFor("document.body.dataset.view === 'solo' && !$('#house-rules').disabled");
+                // The emulator's night setting doesn't always change WebView's media query.
+                tap("#my-deck");
+                waitFor("$('#prefs-dialog[open] select[name=appearance]')");
+                js("(() => { const picker = $('#prefs-dialog select[name=appearance]');"
+                    + " picker.value = " + theme + "; picker.dispatchEvent(new Event('change', {bubbles:true})); })()");
+                waitFor("document.documentElement.dataset.appearance === " + theme
                     + " && document.documentElement.dataset.theme === " + theme);
+                tap("#prefs-dialog .sheet-head button");
+                waitFor("!$('#prefs-dialog[open]')");
                 capture("02-shelf");
                 tap("#house-rules");
                 waitFor("$('#solo-rules[open] .sheet-link')?.innerText.includes('Pitch')");
@@ -93,7 +101,11 @@ public class PitchTableTest {
                     + " && count('.pt-award') === 4 && $('.pt-tally').textContent.includes('Game')");
                 capture("14-review");
             } catch (Exception | AssertionError failure) {
-                capture("failure");
+                try {
+                    capture("failure");
+                } catch (Exception | AssertionError screenshotError) {
+                    failure.addSuppressed(screenshotError);
+                }
                 throw failure;
             }
         }
@@ -113,7 +125,8 @@ public class PitchTableTest {
             if ("true".equals(js("Boolean(" + expression + ")"))) return;
             SystemClock.sleep(160);
         }
-        fail("Timed out waiting for " + expression + "\n" + js("document.body?.innerText.slice(0, 1500)"));
+        fail("Timed out waiting for " + expression + "\n" + js("({theme:document.documentElement.dataset.theme,"
+            + " view:document.body?.dataset.view, text:document.body?.innerText.slice(0, 1500)})"));
     }
 
     private void show(String selector, String name) throws Exception {
@@ -149,7 +162,19 @@ public class PitchTableTest {
     }
 
     private void capture(String name) throws Exception {
-        SystemClock.sleep(500);
+        if (!name.equals("failure")) {
+            // A DOM change can precede its visible frame by several hundred ms on a software GPU.
+            SystemClock.sleep(450);
+            CompletableFuture<Void> ready = new CompletableFuture<>();
+            device.runOnMainSync(() -> page.postVisualStateCallback(0, new WebView.VisualStateCallback() {
+                @Override public void onComplete(long requestId) {
+                    page.invalidate();
+                    page.postOnAnimation(() -> page.postOnAnimation(() -> ready.complete(null)));
+                }
+            }));
+            ready.get(15, TimeUnit.SECONDS);
+            SystemClock.sleep(600);
+        }
         File dir = new File(device.getTargetContext().getFilesDir(), "pitch");
         assertTrue(dir.isDirectory() || dir.mkdirs());
         Bitmap frame = device.getUiAutomation().takeScreenshot();
