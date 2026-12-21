@@ -1856,6 +1856,7 @@ body:not(.in-game), .sheet {
   outline-offset: 2px;
 }
 :where(.sheet, .door-card, .lobby, .topbar) :where(button, input, summary, select, a) { touch-action: manipulation; }
+:where(.companion-bar, .sheet, .topbar) :where(button, summary) { -webkit-user-select: none; user-select: none; }
 :is(.sheet, .door-card, .lobby, .topbar) .btn { min-height: 44px; }
 :is(.sheet, .door-card, .lobby) .btn.primary {
   background: var(--accent);

@@ -55,7 +55,9 @@ public class PitchTableTest {
                 tap("#nav-back");
                 waitFor("document.body.dataset.view === 'home'");
                 tap("#open-play");
-                waitFor("document.body.dataset.view === 'solo' && !$('#house-rules').disabled");
+                waitFor("document.body.dataset.view === 'solo' && !$('#house-rules').disabled && !$('#my-deck').disabled");
+                // A touch during the first paint of the illustrated picker can turn into a long press.
+                waitForPaint();
                 String initialTheme = js("document.documentElement.dataset.theme");
                 tap("#my-deck");
                 waitFor("$('#prefs-dialog[open] select[name=appearance]')");
@@ -246,18 +248,22 @@ public class PitchTableTest {
         }
     }
 
+    private void waitForPaint() throws Exception {
+        CompletableFuture<Void> ready = new CompletableFuture<>();
+        device.runOnMainSync(() -> page.postVisualStateCallback(0, new WebView.VisualStateCallback() {
+            @Override public void onComplete(long requestId) {
+                page.invalidate();
+                page.postOnAnimation(() -> page.postOnAnimation(() -> ready.complete(null)));
+            }
+        }));
+        ready.get(15, TimeUnit.SECONDS);
+    }
+
     private void capture(String name) throws Exception {
         if (!name.equals("failure")) {
             // A DOM change can precede its visible frame by several hundred ms on a software GPU.
             SystemClock.sleep(450);
-            CompletableFuture<Void> ready = new CompletableFuture<>();
-            device.runOnMainSync(() -> page.postVisualStateCallback(0, new WebView.VisualStateCallback() {
-                @Override public void onComplete(long requestId) {
-                    page.invalidate();
-                    page.postOnAnimation(() -> page.postOnAnimation(() -> ready.complete(null)));
-                }
-            }));
-            ready.get(15, TimeUnit.SECONDS);
+            waitForPaint();
             SystemClock.sleep(600);
         }
         File dir = new File(device.getTargetContext().getFilesDir(), "pitch");
