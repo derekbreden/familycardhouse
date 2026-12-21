@@ -55,6 +55,14 @@ public struct ParsedInviteLink: Equatable, Hashable, Sendable {
     public let destinationURL: URL
     public let sourceKind: InviteSourceKind
 
+    /// The host's “Help switch device” link carries a seat credential only in its fragment.
+    public var privateSeatToken: String? {
+        guard let fragment = seatFragment, fragment.hasPrefix("seat=") else { return nil }
+        let token = fragment.dropFirst(5)
+        guard token.count == 32, token.allSatisfy({ $0.isASCII && $0.isHexDigit }) else { return nil }
+        return String(token)
+    }
+
     public init(
         origin: HouseOrigin,
         housePath: String,
@@ -211,6 +219,16 @@ public enum InviteLinkParser {
             .map(String.init)
         let query = queryDictionary(from: components)
 
+        if segments.isEmpty, let fragment = sanitizeFragment(components.fragment) {
+            let seat = ParsedInviteLink(
+                origin: origin, housePath: "", inviteCode: "", seatFragment: fragment,
+                destinationURL: try buildDestinationURL(origin: origin, housePath: "", inviteCode: "", seatFragment: fragment),
+                sourceKind: sourceKind
+            )
+            guard seat.privateSeatToken != nil else { throw InviteLinkError.missingInviteCode }
+            return seat
+        }
+
         // Match:
         // - /join/<CODE>
         // - /join?code=<CODE>
@@ -229,7 +247,7 @@ public enum InviteLinkParser {
             throw InviteLinkError.invalidInviteCode
         }
 
-        let rawCode = trailing.first ?? query["code"] ?? ""
+        let rawCode = query["invite"] ?? trailing.first ?? query["code"] ?? ""
         let code = try validateInviteCode(rawCode)
         let fragment = sanitizeFragment(components.fragment)
         let destination = try buildDestinationURL(
@@ -315,7 +333,7 @@ public enum InviteLinkParser {
         guard var components = URLComponents(string: origin.displayString) else {
             throw InviteLinkError.invalidURL
         }
-        components.path = "\(housePath)/join/\(inviteCode)"
+        components.path = inviteCode.isEmpty ? "/" : "\(housePath)/join/\(inviteCode)"
         components.fragment = seatFragment
         guard let url = components.url, OriginPolicy.isSameOrigin(url, as: origin) else {
             throw InviteLinkError.invalidURL

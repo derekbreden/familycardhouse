@@ -179,13 +179,14 @@ public final class HouseBookmarkStore: @unchecked Sendable {
             resolvedName = defaultDisplayName(for: invite)
         }
 
+        let previous = items.first(where: { $0.id == key })
         let updated = HouseBookmark(
             id: key,
             name: resolvedName,
             origin: invite.origin,
             housePath: invite.housePath,
-            lastInviteCode: invite.inviteCode,
-            seatFragment: invite.seatFragment ?? items.first(where: { $0.id == key })?.seatFragment,
+            lastInviteCode: invite.inviteCode.isEmpty ? previous?.lastInviteCode : invite.inviteCode,
+            seatFragment: invite.privateSeatToken == nil ? (invite.seatFragment ?? previous?.seatFragment) : nil,
             lastVisitedAt: visitedAt
         )
 

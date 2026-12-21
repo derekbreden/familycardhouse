@@ -44,8 +44,10 @@ struct DoorwayContext: Equatable, Identifiable {
     enum Stage: Equatable {
         case loadingInfo
         case readyToEnter(houseName: String, requiresHostAdmission: Bool)
+        case returning(houseName: String, seatName: String, token: String)
         case submitting
-        case waitingForHost(houseName: String, admissionID: String, claimToken: String)
+        case waitingForHost(houseName: String)
+        case ended(String)
         case connecting(houseName: String)
         case failed(String)
     }
@@ -178,7 +180,7 @@ final class HouseSessionModel {
     private var skipNetworkProbing: Bool = false
     private var aiLoopTask: Task<Void, Never>?
     private var liveEventTask: Task<Void, Never>?
-    private var admissionPollTask: Task<Void, Never>?
+    private var doorwayTask: Task<Void, Never>?
 
     init(
         defaults: UserDefaults = .standard,
@@ -662,137 +664,173 @@ final class HouseSessionModel {
 
     func handleIncomingURL(_ url: URL) {
         do {
-            let parsed = try InviteLinkParser.parse(url)
-            beginJoinFlow(from: parsed)
+            beginJoinFlow(from: try InviteLinkParser.parse(url))
         } catch {
-            inviteErrorMessage = error.localizedDescription
+            cancelDoorway()
+            inviteErrorMessage = "Open the full invitation your host sent you, or scan their QR code."
             openJoinTable()
         }
     }
 
     func joinFromInput() {
-        inviteErrorMessage = nil
         do {
             let parsed = try InviteLinkParser.parse(inviteInput)
             inviteInput = ""
             beginJoinFlow(from: parsed)
         } catch {
-            inviteErrorMessage = error.localizedDescription
+            inviteErrorMessage = "Paste the full link your host sent you, or scan their QR code."
         }
     }
 
-    func beginJoinFlow(from parsed: ParsedInviteLink) {
-        inviteErrorMessage = nil
-        admissionPollTask?.cancel()
-        admissionPollTask = nil
-
-        // If we already hold a Keychain seat token for this exact house, try reconnecting directly first!
-        if let savedToken = liveClient.savedToken(for: parsed.origin, housePath: parsed.housePath),
-           !savedToken.isEmpty
-        {
-            let bookmark = bookmarkStore.recordVisit(from: parsed)
-            savedHouses = bookmarkStore.load()
-            openJoinTable()
-            doorway = DoorwayContext(invite: parsed, stage: .connecting(houseName: bookmark.name))
-            Task { [weak self] in
-                await self?.connectLiveRoom(bookmark: bookmark, token: savedToken, fallbackInvite: parsed)
+    // The first LAN read can fail while iOS is still showing its Local Network prompt.
+    // Only retry read-only requests. A second join could create a second chair.
+    private func readAtDoor<T: Sendable>(
+        _ origin: HouseOrigin, _ read: () async throws -> T
+    ) async throws -> T {
+        if origin.isLocalNetwork {
+            let deadline = ContinuousClock.now + .seconds(8)
+            for delay in [400, 900, 1500, 2200, 3000] {
+                do { return try await read() }
+                catch LiveHouseError.networkError where ContinuousClock.now < deadline {
+                    try await Task.sleep(for: .milliseconds(delay))
+                }
             }
-            return
         }
+        return try await read()
+    }
 
+    private func connectionHint(_ origin: HouseOrigin) -> String {
+        origin.isLocalNetwork
+            ? "Join the host’s Wi-Fi and allow Local Network access for Family Card House, then try again."
+            : "Check your connection and that the host has the house open, then try again."
+    }
+
+    func beginJoinFlow(from invite: ParsedInviteLink, asNewGuest: Bool = false) {
+        if doorway?.invite == invite, case .waitingForHost = doorway?.stage { return }
+        cancelDoorway()
+        inviteErrorMessage = nil
         openJoinTable()
-        doorway = DoorwayContext(invite: parsed, stage: .loadingInfo)
-        Task { [weak self] in
+        doorway = DoorwayContext(invite: invite, stage: .loadingInfo)
+        doorwayTask = Task { [weak self] in
             guard let self else { return }
             do {
-                let info = try await self.liveClient.fetchInviteInfo(
-                    origin: parsed.origin,
-                    housePath: parsed.housePath,
-                    code: parsed.inviteCode
-                )
-                guard info.usable else {
-                    self.doorway?.stage = .failed("This invite link has expired or been replaced. Ask your host for a fresh one.")
+                if !asNewGuest,
+                   let token = invite.privateSeatToken ?? liveClient.savedToken(for: invite.origin, housePath: invite.housePath) {
+                    do {
+                        let house = try await readAtDoor(invite.origin) {
+                            try await self.liveClient.fetchHouse(
+                                origin: invite.origin, housePath: invite.housePath, token: token
+                            )
+                        }
+                        try Task.checkCancellation()
+                        if let seat = house.seats.first(where: { $0.id == house.yourSeatID }) {
+                            doorway?.stage = .returning(houseName: house.houseName, seatName: seat.name, token: token)
+                            return
+                        }
+                    } catch LiveHouseError.unauthorized {
+                        try Task.checkCancellation()
+                        if invite.privateSeatToken != nil {
+                            doorway?.stage = .ended("That seat link has been replaced. Ask the host for a fresh one.")
+                            return
+                        }
+                        try? liveClient.clearToken(for: invite.origin, housePath: invite.housePath)
+                    }
+                }
+                guard !invite.inviteCode.isEmpty else {
+                    doorway?.stage = .ended("Ask your host for a fresh invitation to return to your seat.")
                     return
                 }
-                self.doorway?.stage = .readyToEnter(
-                    houseName: info.houseName,
-                    requiresHostAdmission: info.requireHostAdmission
-                )
+                let info = try await readAtDoor(invite.origin) {
+                    try await self.liveClient.fetchInviteInfo(
+                        origin: invite.origin, housePath: invite.housePath, code: invite.inviteCode
+                    )
+                }
+                try Task.checkCancellation()
+                guard info.usable else {
+                    doorway?.stage = .ended("This invitation has expired or been replaced. Ask the host for a fresh link.")
+                    return
+                }
+                doorway?.stage = .readyToEnter(houseName: info.houseName, requiresHostAdmission: info.requireHostAdmission)
             } catch {
-                self.doorway?.stage = .failed(
-                    "Could not reach that family computer right now. Make sure the host has their table open, then try again."
-                )
+                if !Task.isCancelled { doorway?.stage = .failed(connectionHint(invite.origin)) }
             }
         }
     }
 
     func confirmDoorwayJoin(guestName: String) {
         guard let ctx = doorway else { return }
-        let cleaned = PersonalPrefs.sanitizeDisplayName(guestName)
-        let finalName = cleaned.isEmpty ? "Guest" : cleaned
-        if personalPrefs.displayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            personalPrefs.displayName = finalName
-        }
-
-        let houseName: String
-        if case .readyToEnter(let name, _) = ctx.stage {
-            houseName = name
-        } else {
-            houseName = ctx.invite.origin.host
-        }
-
-        doorway?.stage = .submitting
         let invite = ctx.invite
-        Task { [weak self] in
+        let houseName: String
+        let existingToken: String?
+        switch ctx.stage {
+        case .readyToEnter(let house, _):
+            let cleaned = PersonalPrefs.sanitizeDisplayName(guestName)
+            guard !cleaned.isEmpty else { return }
+            personalPrefs.displayName = cleaned
+            houseName = house
+            existingToken = nil
+        case let .returning(house, seat, token):
+            personalPrefs.displayName = seat
+            houseName = house
+            existingToken = token
+        default:
+            return
+        }
+        doorway?.stage = .submitting
+        doorwayTask = Task { [weak self] in
             guard let self else { return }
             do {
-                let outcome = try await self.liveClient.joinHouse(
-                    origin: invite.origin,
-                    housePath: invite.housePath,
-                    code: invite.inviteCode,
-                    guestName: finalName
-                )
-                switch outcome {
-                case .seated(let creds):
-                    let bookmark = self.bookmarkStore.recordVisit(from: invite, name: houseName)
-                    self.savedHouses = self.bookmarkStore.load()
-                    self.doorway?.stage = .connecting(houseName: bookmark.name)
-                    await self.connectLiveRoom(bookmark: bookmark, token: creds.sessionToken, fallbackInvite: nil)
-                case let .pending(admissionID, claimToken):
-                    self.doorway?.stage = .waitingForHost(
-                        houseName: houseName,
-                        admissionID: admissionID,
-                        claimToken: claimToken
+                let token: String
+                if let existingToken {
+                    token = existingToken
+                } else {
+                    let outcome = try await liveClient.joinHouse(
+                        origin: invite.origin, housePath: invite.housePath,
+                        code: invite.inviteCode, guestName: personalPrefs.displayName
                     )
-                    self.startPollingAdmission(
-                        invite: invite,
-                        houseName: houseName,
-                        admissionID: admissionID,
-                        claimToken: claimToken
-                    )
+                    try Task.checkCancellation()
+                    switch outcome {
+                    case .seated(let creds):
+                        token = creds.sessionToken
+                    case let .pending(admissionID, claimToken):
+                        doorway?.stage = .waitingForHost(houseName: houseName)
+                        guard let admitted = try await waitForHost(
+                            invite: invite, admissionID: admissionID, claimToken: claimToken
+                        ) else { return }
+                        token = admitted
+                    }
+                }
+                try Task.checkCancellation()
+                let bookmark = bookmarkStore.recordVisit(from: invite, name: houseName)
+                savedHouses = bookmarkStore.load()
+                doorway?.stage = .connecting(houseName: bookmark.name)
+                await connectLiveRoom(bookmark: bookmark, token: token, fallbackInvite: invite)
+            } catch LiveHouseError.httpError(statusCode: 403, _) {
+                if !Task.isCancelled {
+                    doorway?.stage = .ended("This invitation has expired or been replaced. Ask the host for a fresh link.")
                 }
             } catch {
-                self.doorway?.stage = .failed(error.localizedDescription)
+                if !Task.isCancelled { doorway?.stage = .failed(connectionHint(invite.origin)) }
             }
         }
     }
 
     func cancelDoorway() {
-        admissionPollTask?.cancel()
-        admissionPollTask = nil
+        doorwayTask?.cancel()
+        doorwayTask = nil
         doorway = nil
     }
 
     func openSavedBookmark(_ bookmark: HouseBookmark) {
         inviteErrorMessage = nil
-        if let token = liveClient.savedToken(for: bookmark.origin, housePath: bookmark.housePath),
-           !token.isEmpty
-        {
-            Task { [weak self] in
-                await self?.connectLiveRoom(bookmark: bookmark, token: token, fallbackInvite: nil)
-            }
-        } else if let entryURL = bookmark.entryURL, let parsed = try? InviteLinkParser.parse(entryURL) {
+        if let url = bookmark.entryURL, let parsed = try? InviteLinkParser.parse(url) {
             beginJoinFlow(from: parsed)
+        } else if let url = bookmark.entryURL,
+                  liveClient.savedToken(for: bookmark.origin, housePath: bookmark.housePath) != nil {
+            beginJoinFlow(from: ParsedInviteLink(
+                origin: bookmark.origin, housePath: bookmark.housePath, inviteCode: "", seatFragment: nil,
+                destinationURL: url, sourceKind: bookmark.origin.isHTTPS ? .directHTTPS : .localNetworkHTTP
+            ))
         } else {
             inviteErrorMessage = "Ask your host for a fresh invite link to sit back down at \(bookmark.name)."
             openJoinTable()
@@ -885,56 +923,51 @@ final class HouseSessionModel {
 
     // MARK: - Private Live Room Wiring
 
-    private func startPollingAdmission(
-        invite: ParsedInviteLink,
-        houseName: String,
-        admissionID: String,
-        claimToken: String
-    ) {
-        admissionPollTask?.cancel()
-        admissionPollTask = Task { @MainActor [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(2))
-                guard !Task.isCancelled, let self else { return }
-                do {
-                    let poll = try await self.liveClient.pollAdmission(
-                        origin: invite.origin,
-                        housePath: invite.housePath,
-                        admissionID: admissionID,
-                        claimToken: claimToken
-                    )
-                    if poll.isAdmitted, let token = poll.sessionToken, !token.isEmpty {
-                        let bookmark = self.bookmarkStore.recordVisit(from: invite, name: houseName)
-                        self.savedHouses = self.bookmarkStore.load()
-                        self.doorway?.stage = .connecting(houseName: bookmark.name)
-                        await self.connectLiveRoom(bookmark: bookmark, token: token, fallbackInvite: nil)
-                        return
-                    } else if poll.isDenied {
-                        self.doorway?.stage = .failed("The host did not admit this request.")
-                        return
-                    }
-                } catch {
-                    // Keep polling softly on transient blips
+    private func waitForHost(
+        invite: ParsedInviteLink, admissionID: String, claimToken: String
+    ) async throws -> String? {
+        while !Task.isCancelled {
+            try await Task.sleep(for: .seconds(2))
+            do {
+                let poll = try await liveClient.pollAdmission(
+                    origin: invite.origin, housePath: invite.housePath,
+                    admissionID: admissionID, claimToken: claimToken
+                )
+                try Task.checkCancellation()
+                if poll.isAdmitted, let token = poll.sessionToken, !token.isEmpty { return token }
+                if poll.isDenied {
+                    doorway?.stage = .ended("The host declined this request. Check with them before trying again.")
+                    return nil
                 }
+            } catch LiveHouseError.networkError {
+                continue
+            } catch LiveHouseError.httpError(statusCode: 404, _) {
+                if !Task.isCancelled { doorway?.stage = .ended("This request has ended. Ask your host for a fresh invitation.") }
+                return nil
             }
         }
+        return nil
     }
 
     private func connectLiveRoom(
         bookmark: HouseBookmark,
         token: String,
-        fallbackInvite: ParsedInviteLink?
+        fallbackInvite: ParsedInviteLink
     ) async {
-        stopLiveRoomTasks()
-        aiLoopTask?.cancel()
-        aiLoopTask = nil
-
         do {
-            let snapshot = try await liveClient.fetchHouse(
-                origin: bookmark.origin,
-                housePath: bookmark.housePath,
-                token: token
-            )
+            let snapshot = try await readAtDoor(bookmark.origin) {
+                try await self.liveClient.fetchHouse(
+                    origin: bookmark.origin, housePath: bookmark.housePath, token: token
+                )
+            }
+            try Task.checkCancellation()
+            if fallbackInvite.privateSeatToken != nil {
+                try liveClient.saveToken(token, for: bookmark.origin, housePath: bookmark.housePath)
+            }
+            doorwayTask = nil
+            stopLiveRoomTasks()
+            aiLoopTask?.cancel()
+            aiLoopTask = nil
             let wantsExternal = personalPrefs.videoLayout == .externalCall
             let wantsAudioOnly = personalPrefs.videoLayout == .audioOnly
             let room = LiveHouseRoomState(
@@ -997,20 +1030,17 @@ final class HouseSessionModel {
                 inExternalCall: room.inExternalCall
             )
         } catch LiveHouseError.unauthorized {
-            try? liveClient.clearToken(for: bookmark.origin, housePath: bookmark.housePath)
-            if let fallbackInvite {
-                // Saved token expired; fall back cleanly to normal doorway with the invite link!
-                beginJoinFlow(from: fallbackInvite)
+            guard !Task.isCancelled else { return }
+            if fallbackInvite.privateSeatToken == nil {
+                try? liveClient.clearToken(for: bookmark.origin, housePath: bookmark.housePath)
+            }
+            if fallbackInvite.privateSeatToken == nil, !fallbackInvite.inviteCode.isEmpty {
+                beginJoinFlow(from: fallbackInvite, asNewGuest: true)
             } else {
-                inviteErrorMessage = "Your seat expired. Scan the QR code or paste a fresh invite link."
-                doorway = nil
+                doorway?.stage = .ended("Your seat link has expired. Ask the host for a fresh one.")
             }
         } catch {
-            if doorway != nil {
-                doorway?.stage = .failed(error.localizedDescription)
-            } else {
-                inviteErrorMessage = "Could not connect to \(bookmark.name). Make sure your host’s computer is open."
-            }
+            if !Task.isCancelled { doorway?.stage = .failed(connectionHint(bookmark.origin)) }
         }
     }
 
@@ -1065,13 +1095,11 @@ final class HouseSessionModel {
     }
 
     private func stopLiveRoomTasks() {
+        // Cancelling this stream disconnects only its own socket. A later connect
+        // replaces the previous socket synchronously on the connection actor.
         liveEventTask?.cancel()
         liveEventTask = nil
-        admissionPollTask?.cancel()
-        admissionPollTask = nil
         videoManager.leave()
-        let conn = liveConnection
-        Task { await conn.disconnect() }
     }
 
     private func configureCallAudioSession() {

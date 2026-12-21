@@ -224,6 +224,25 @@ final class FCHMobileCoreTests: XCTestCase {
 
     // MARK: - HouseBookmark & Persistent DataStore IDs
 
+    func testPrivateSeatLinkHasNoPublicInviteAndKeepsCredentialsOutOfBookmarks() throws {
+        let suite = "com.familycardhouse.tests.privateSeat.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = HouseBookmarkStore(defaults: defaults)
+        let token = String(repeating: "ab", count: 16)
+        let privateLink = try InviteLinkParser.parse("http://192.168.1.10:43941/#seat=\(token)")
+        XCTAssertEqual(privateLink.privateSeatToken, token)
+        XCTAssertTrue(privateLink.inviteCode.isEmpty)
+        let bookmark = store.recordVisit(from: privateLink)
+        XCTAssertNil(bookmark.lastInviteCode)
+        XCTAssertNil(bookmark.seatFragment)
+        XCTAssertEqual(store.load().first?.entryURL?.absoluteString, "http://192.168.1.10:43941/")
+        XCTAssertThrowsError(try InviteLinkParser.parse("http://192.168.1.10:43941/#seat=short"))
+        XCTAssertThrowsError(try InviteLinkParser.parse("http://example.org/#seat=\(token)"))
+        let relay = try InviteLinkParser.parse("https://relay.example.org/join/house_10?invite=keep_this")
+        XCTAssertEqual(relay.inviteCode, "keep_this")
+    }
+
     func testHouseBookmarkStoreDeduplicatesAndIsolatesDataStores() throws {
         let suiteName = "com.familycardhouse.tests.bookmarks.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
