@@ -18,11 +18,11 @@
       "Family",
       "Derek Bredensteiner"
     ],
-    "description": "Play six classic family card and tile games together with small, comfortable live video that keeps the cards at center stage. Play all six games offline solo for free. When the family gathers, one host opens the house (on a Mac or Windows laptop, or an always-on cloud house for $20/month) and everyone invited joins free.",
+    "description": "Deal five-handed Pitch, follow the call and see who won the last trick. Play all six games free on your own. For family games, one person hosts on a Mac or Windows laptop for $20 once. Guests can join on video for free. The $20 monthly house is in development.",
     "screenshots": [
       "assets/shot-01-pitch.jpg",
-      "assets/shot-02-at-your-house.jpg",
-      "assets/shot-03-always-on.jpg"
+      "assets/shot-02-sunday.jpg",
+      "assets/screen-play-solo.jpg"
     ]
   },
   "rivals_above": [
@@ -80,17 +80,17 @@
       "hotspots": [
         {
           "label": "Play — All 6 games free offline",
-          "box": [5.5, 39.8, 89, 9.0],
+          "box": [5, 39.5, 90, 9.7],
           "to": "play-solo"
         },
         {
           "label": "Always-on house ($20 / month)",
-          "box": [51.4, 54.4, 43.1, 21.2],
+          "box": [51, 55, 44, 21.5],
           "to": "always-on"
         },
         {
           "label": "Join a table",
-          "box": [22, 78.0, 56, 5.4],
+          "box": [25, 77.5, 56, 6.4],
           "to": "join-table"
         }
       ]
@@ -102,22 +102,22 @@
       "hotspots": [
         {
           "label": "Home",
-          "box": [2, 7.4, 21, 5.4],
+          "box": [1, 6, 22, 7],
           "back": true
         },
         {
           "label": "House Rules",
-          "box": [70.5, 14.6, 27, 5.6],
+          "box": [69, 13.5, 30, 7],
           "to": "house-rules"
         },
         {
           "label": "Play Pitch (5 players · 13-point to 52)",
-          "box": [4.5, 23.7, 44, 20.3],
+          "box": [4, 21, 45, 22],
           "to": "pitch-table"
         },
         {
           "label": "Host or join a table",
-          "box": [27, 88.0, 46, 5.7],
+          "box": [22, 87.5, 56, 7],
           "to": "family"
         }
       ]
@@ -191,19 +191,13 @@
       "has_status_bar": true,
       "hotspots": [
         {
-          "label": "Table Menu",
-          "box": [1, 7.3, 24, 6.0],
-          "sheet": {
-            "title": "End this solo game?",
-            "body": "The current score will be cleared.",
-            "primary": "End game",
-            "cancel": "Keep playing",
-            "confirm_to": "play-solo"
-          }
+          "label": "Menu",
+          "box": [0, 6, 26, 7],
+          "to": "pitch-menu"
         },
         {
           "label": "Pass",
-          "box": [9.6, 55.4, 44, 4.7],
+          "box": [8, 55, 45, 5.7],
           "to": "pitch-play"
         }
       ]
@@ -214,15 +208,9 @@
       "has_status_bar": true,
       "hotspots": [
         {
-          "label": "Table Menu",
-          "box": [1, 7.3, 24, 6.0],
-          "sheet": {
-            "title": "End this solo game?",
-            "body": "The current score will be cleared.",
-            "primary": "End game",
-            "cancel": "Keep playing",
-            "confirm_to": "play-solo"
-          }
+          "label": "Menu",
+          "box": [0, 6, 26, 7],
+          "to": "pitch-menu"
         }
       ]
     },
@@ -233,8 +221,35 @@
       "hotspots": [
         {
           "label": "Back",
-          "box": [3, 5.5, 21, 5.5],
+          "box": [0, 0, 25, 10],
           "back": true
+        }
+      ]
+    },
+    "pitch-menu": {
+      "title": "Pitch menu",
+      "image": "assets/screen-menu.jpg",
+      "has_status_bar": true,
+      "hotspots": [
+        {
+          "label": "Resume",
+          "box": [74, 43, 22, 8],
+          "back": true
+        },
+        {
+          "label": "House Rules",
+          "box": [6, 58, 88, 8.5],
+          "to": "pitch-rules"
+        },
+        {
+          "label": "New Pitch game",
+          "box": [6, 78, 88, 7],
+          "to": "pitch-table"
+        },
+        {
+          "label": "Choose another game",
+          "box": [6, 85, 88, 8],
+          "to": "play-solo"
         }
       ]
     }
