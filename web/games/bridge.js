@@ -14,6 +14,7 @@ import {
   openPaperPadOverlay,
   applyTrickCascadeSlot,
   escapeHtml,
+  replayOnTable,
 } from './common.js';
 
 let selectedLevel = 1;
@@ -406,6 +407,7 @@ export function renderBridge(root, view, ctx) {
       next.onclick = () => sendAction({ action: 'next_hand' });
       wrap.append(next);
     }
+    replayOnTable(wrap, view, ctx);
     centerEl.append(wrap);
   }
 

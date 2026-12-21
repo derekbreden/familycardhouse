@@ -5,3 +5,128 @@
 .pc-paper .paper.joker-lo { color: #353535; }
 [data-contrast="true"] .pc-paper .paper.diamonds { color: var(--blue-suit); }
 [data-contrast="true"] .pc-paper .paper.clubs { color: var(--green-suit); }
+
+.fch-card > :is(.paper, .back) {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  direction: ltr;
+}
+.fch-card.back { background: #fff5df; border: 0; }
+.fch-card.back:hover { transform: none; }
+.fch-card.cascade-top > .paper { inset: 21% 0 auto; height: 78%; }
+.fch-card.cascade-top .pc-art { translate: -12px 0; }
+.fch-card.cascade-top .sp .pip { display: block; width: 1em; }
+.fch-card.marked-discard .pc-art { opacity: .4; }
+.fch-card.is-trump .pc-indices > g:first-child { translate: 6px 0; }
+.fch-card.selected .pc-indices { color: inherit; }
+.fch-fan.left-handed .pc-off { left: auto; right: 3%; }
+:is(.fch-fan.left-handed, [data-handedness=left] .deck-preview) .pc-art { translate: -28px 0; }
+:is(.fch-fan.left-handed, [data-handedness=left] .deck-preview) .pc-indices > g:first-child { translate: 122px 0; }
+:is(.fch-fan.left-handed, [data-handedness=left] .deck-preview) .pc-indices > g:last-child { translate: -150px 0; }
+.fch-fan.left-handed .fch-card.is-trump .pc-indices > g:first-child { translate: 116px 0; }
+[data-contrast=true] .fch-card.diamonds .paper { color: var(--blue-suit); }
+[data-contrast=true] .fch-card.clubs .paper { color: var(--green-suit); }
+
+.deal-again:not(.btn) {
+  display: grid;
+  place-items: center;
+  gap: 12px;
+  justify-self: center;
+  padding: 9px 10px 4px;
+  background: transparent;
+  color: #ffdc91;
+  font: 680 clamp(16px, 2cqw, 20px)/1.2 var(--body-font, system-ui, sans-serif);
+  cursor: pointer;
+  border: none;
+}
+.deal-again .back {
+  width: clamp(52px, 11svh, 88px);
+  border-radius: 6% / 4%;
+  transform: rotate(5deg);
+  box-shadow: 0 1px #756953, 0 3px #f0e8d3, 0 4px #a69a80, 0 6px #eee6d2, 0 10px 13px #0005;
+}
+.deal-again:is(:hover,:focus-visible) { text-decoration: underline; text-underline-offset: 4px; }
+@container (width > 740px) {
+  .paper-summary-stack:has(.deal-again) {
+    display: grid;
+    width: min(690px, 100%);
+    grid-template-columns: minmax(0,1fr) auto;
+    column-gap: 24px;
+    justify-items: center;
+  }
+  .paper-summary-stack:has(.deal-again) > * { grid-column: 1; }
+  .paper-summary-stack:has(.deal-again) .deal-again { grid-column: 2; grid-row: 2; }
+}
+@container (max-width: 740px) {
+  .paper-summary-stack .deal-again {
+    display: flex;
+    gap: 14px;
+    min-height: 52px;
+    padding: 4px 12px 12px;
+  }
+  .paper-summary-stack .deal-again .back { width: 35px; }
+}
+
+.fch-deck-swatch {
+  display: inline-block;
+  border-radius: 2px;
+  flex: none;
+  width: 17px;
+  height: 24px;
+  border: none;
+  box-shadow: 0 1px 4px #08191b66;
+}
+.fch-deck-swatch .back { display: block; width: 100%; }
+.nerts-owner {
+  position: absolute;
+  right: 4%;
+  top: 3%;
+  width: 23%;
+  line-height: 0;
+  border-radius: 6%;
+  box-shadow: 0 1px 2px #07181755;
+  pointer-events: none;
+}
+.nerts-owner .nerts-back { width: 100%; }
+.nerts-ace-area .fch-card > .paper .pc-art { translate: -6px 14px; scale: .91; transform-origin: center; }
+.nerts-pile { position: relative; }
+.nerts-pile > .back { position: absolute; width: 100%; top: 0; translate: 0 8%; }
+.nerts-pile .fch-card { box-shadow: 0 2px 5px #071b1766; }
+.nerts-pile .fch-card.selected, .nerts-waste-fan .fch-card.selected {
+  box-shadow: 0 0 0 3px #8abfff, 0 3px 7px #061d19aa;
+}
+:is(.nerts-work-stack, .nerts-pile, .nerts-ace-area, .nerts-waste-fan) .fch-card.playable:hover {
+  transform: none;
+}
+.nerts-work-stack .fch-card.selected .cascade-strip,
+.bridge-dummy-stack .fch-card.selected .cascade-strip {
+  background: #125fc5;
+  color: white;
+}
+
+.wash-arena {
+  position: relative;
+  isolation: isolate;
+  width: min(410px, 76vw, 48svh, 100%);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  margin: 2px auto;
+}
+.wash-arena.can-wash { touch-action: none; cursor: grab; }
+.wash-arena.can-wash:active { cursor: grabbing; }
+.wash-card {
+  position: absolute;
+  width: 7%;
+  aspect-ratio: 112 / 156;
+  border-radius: 6% / 4%;
+  background: var(--wash-print) center/contain no-repeat;
+  box-shadow: 0 1px 3px #04101480;
+  translate: -50% -50%;
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .wash-card { transition: left 160ms, top 160ms, rotate 160ms; }
+}

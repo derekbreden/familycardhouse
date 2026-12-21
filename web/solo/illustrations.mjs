@@ -1,10 +1,9 @@
-import { face, deckDefs, back } from '../../docs/studies/pitch/deck.mjs';
+import { face, back, nertsBack } from '../games/pitch-deck.js';
 
 const card = (rank, suit) => face({face: {rank, suit}});
 const jack = card('jack', 'diamonds'), queen = card('queen', 'hearts');
-const ace = card('ace', 'spades'), three = card('three', 'hearts');
+const ace = card('ace', 'spades');
 const king = card('king', 'clubs');
-const aceRed = card('ace', 'hearts');
 
 function fan(cards, spread) {
   return cards.map((item, i) =>
@@ -35,17 +34,15 @@ function pegboard() {
 }
 
 const art = {
-  pitch: fan([three, jack, aceRed], 18),
   wash: Array.from({ length: 11 }, (_, i) =>
     `<span style="--tilt:${i*360/11}deg">${back}</span>`).join(''),
-  nerts: fan([aceRed, card('two', 'hearts'), three], 12),
+  nerts: fan([0, 1, 2].map(nertsBack), 18),
   bridge: fan([ace, king, queen, jack], 16),
   crib: pegboard(),
   tiles: [...'CAT'].map((c, i) => `<span><i>${c}</i><sub>${i ? 1 : 3}</sub></span>`).join(''),
 };
 
-document.body.insertAdjacentHTML('afterbegin', deckDefs);
 for (const el of document.querySelectorAll('[data-art]')) {
   el.setAttribute('aria-hidden', 'true');
-  el.innerHTML = art[el.dataset.art];
+  if (art[el.dataset.art]) el.innerHTML = art[el.dataset.art];
 }

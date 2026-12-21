@@ -11,6 +11,7 @@ import {
   renderPaperScorePad,
   openPaperPadOverlay,
   escapeHtml,
+  replayOnTable,
 } from './common.js';
 
 let selectedCribIds = new Set();
@@ -423,6 +424,7 @@ export function renderCribbage(root, view, ctx) {
       next.onclick = () => sendAction({ action: 'next_hand' });
       centerEl.append(next);
     }
+    replayOnTable(centerEl, view, ctx);
   }
 
   const turnLabel = {
@@ -482,7 +484,7 @@ export function renderCribbage(root, view, ctx) {
   if (st.dealer === me && st.crib_count > 0) {
     const crib = document.createElement('div');
     crib.className = 'fch-trick-slot';
-    crib.append(renderCardEl(null, { back: true, compact: true, deckBack: 'midnight' }));
+    crib.append(renderCardEl(null, { back: true, compact: true }));
     const lbl = document.createElement('span');
     lbl.className = 'fch-felt-label';
     lbl.textContent = `Crib (${st.crib_count})`;

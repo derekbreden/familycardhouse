@@ -7,6 +7,7 @@ import {
   renderPeekingScoreEdge,
   openPaperPadOverlay,
   escapeHtml,
+  replayOnTable,
 } from './common.js';
 
 let rackOrderIds = [];
@@ -569,6 +570,7 @@ export function renderTiles(root, view, ctx) {
 
   if (view.finished) {
     sidebar.append(buildTilesPad());
+    replayOnTable(sidebar, view, ctx);
   }
 
   layout.append(sidebar);

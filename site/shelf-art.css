@@ -10,11 +10,8 @@
   box-shadow: 0 1px 2px #a59378, -1px 2px 7px #10180940, 0 10px 15px #0017124a;
 }
 .art svg { display: block; width: 100%; }
-.paper { color: #192731; }
-.paper.hearts, .paper.diamonds { color: #be2c30; }
 
 [data-art="wash"] span { width: calc(var(--width) * .55); top: 2%; transform-origin: 50% 115%; }
-[data-art="wash"] span:nth-child(3n) { filter: hue-rotate(205deg); }
 [data-art="crib"] svg { width: calc(var(--width) * 2.85); transform: rotate(-9deg); filter: drop-shadow(0 6px 4px #00251c78); }
 [data-art="tiles"] { align-items: center; transform: rotate(-7deg); gap: 3px; }
 [data-art="tiles"] span {

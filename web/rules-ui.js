@@ -1,4 +1,5 @@
-import { face } from './games/pitch-deck.js';
+import { shortPrint } from './games/prints.js';
+import { face, pitchFan, nertsBack } from './games/pitch-deck.js';
 import { choice, element, sheet, toggle } from './settings.js';
 
 const pitchModes = {
@@ -1237,18 +1238,20 @@ export function openRules({ kind, name, rules, seatCount, solo = false, readOnly
 }
 
 // The same footprint holds a glimpse of each game's pieces on the shelf.
-export function gamePiece(kind) {
+export function gamePiece(kind, rules) {
   const piece = element('span', 'game-piece');
   piece.setAttribute('aria-hidden', 'true');
-  const cards = {
-    pitch: [['three','hearts'], ['jack','diamonds'], ['ace','hearts']],
-    nerts: [['ace','hearts'], ['two','hearts'], ['three','hearts']],
-    bridge: [['ace','spades'], ['king','spades'], ['queen','hearts'], ['jack','diamonds']],
-  };
+  if (kind === 'pitch' || kind === 'nerts') {
+    piece.classList.add('house-fan');
+    piece.innerHTML = kind === 'pitch' ? pitchFan(rules || {}) :
+      [0, 1, 2].map(i => `<span style="--tilt:${(i - 1)*18}deg">${nertsBack(i)}</span>`).join('');
+    return piece;
+  }
   let art = '';
-  if (cards[kind]) {
+  if (kind === 'bridge') {
     piece.classList.add('shelf-fan');
-    cards[kind].forEach(([rank, suit], i, fan) => {
+    const cards = [['ace','spades'], ['king','clubs'], ['queen','hearts'], ['jack','diamonds']];
+    cards.forEach(([rank, suit], i, fan) => {
       piece.insertAdjacentHTML('beforeend', face({ face: { rank, suit } }));
       const offset = i - (fan.length - 1) / 2;
       const card = piece.lastElementChild;
@@ -1267,7 +1270,7 @@ export function gamePiece(kind) {
     art += '<path d="M24 7l-2-16m-4 16L16-9" stroke="#1d4d74" stroke-width="4"/><path d="M45 18 43 2m8 16L49 2" stroke="#ae313b" stroke-width="4"/></g>';
   } else if (kind === 'rolling_green') {
     for (let i = 0; i < 10; i++) {
-      art += `<rect transform="rotate(${36*i} 38 30)" x="36" y="4" width="15" height="21" rx="2" stroke="#fff8e9" fill="${i%2 ? '#98364a' : '#335d80'}"/>`;
+      art += `<g transform="rotate(${36*i} 38 30) translate(36 4) scale(.134)">${shortPrint}</g>`;
     }
   }
   piece.innerHTML = `<svg viewBox="0 0 76 60" stroke-linecap="round" class="raised-art">${art}</svg>`;

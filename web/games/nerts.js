@@ -1,3 +1,4 @@
+import { nertsBack } from './pitch-deck.js';
 import {
   renderCardEl,
   renderSeatPod,
@@ -7,6 +8,7 @@ import {
   renderPaperScorePad,
   renderPeekingScoreEdge,
   openPaperPadOverlay,
+  replayOnTable,
 } from './common.js';
 
 const picks = new WeakMap();
@@ -15,33 +17,6 @@ function sameSource(a, b) {
   if (!a || !b) return false;
   if (a === b) return true;
   return a.work != null && a.work === b.work && (a.count ?? 1) === (b.count ?? 1);
-}
-
-const DECK_SWATCH = {
-  crimson: '#7a1e26',
-  burgundy: '#7a1e26',
-  navy: '#183462',
-  midnight: '#183462',
-  forest: '#16523e',
-  pine: '#16523e',
-  amber: '#8a4e18',
-  ochre: '#8a4e18',
-  plum: '#5a235e',
-  teal: '#145866',
-  copper: '#8c3b20',
-  slate: '#38485a',
-};
-
-function deckKey(name) {
-  const s = String(name || '').toLowerCase();
-  if (s.includes('navy') || s.includes('midnight') || s.includes('blue')) return 'midnight';
-  if (s.includes('forest') || s.includes('pine') || s.includes('green') || s.includes('emerald')) return 'pine';
-  if (s.includes('amber') || s.includes('ochre') || s.includes('gold')) return 'ochre';
-  if (s.includes('plum') || s.includes('purple')) return 'plum';
-  if (s.includes('teal') || s.includes('cyan')) return 'teal';
-  if (s.includes('copper') || s.includes('rust') || s.includes('bronze')) return 'copper';
-  if (s.includes('slate') || s.includes('steel') || s.includes('gray')) return 'slate';
-  return 'burgundy';
 }
 
 export function renderNerts(root, view, ctx) {
@@ -91,14 +66,13 @@ export function renderNerts(root, view, ctx) {
     topRow.className = 'fch-perimeter-top';
     for (const seat of opponents) {
       const p = boardBySeat.get(seat.id);
-      const dk = deckKey(p?.deck_back);
       topRow.append(renderSeatPod(seat, {
         isTurn: false,
         isOnline: onlineSet.has(seat.id),
         mediaState: video?.getSeatMediaState?.(seat.id),
         statText: `${view.scores?.[seat.id] ?? p?.score ?? 0} pts`,
         nertsCount: p?.nerts_count ?? 13,
-        deckSwatchColor: DECK_SWATCH[dk],
+        deckIndex: p?.deck_index,
         calloutText: p?.stuck_voted ? 'Stuck' : '',
         calloutKind: 'subtle',
       }));
@@ -154,6 +128,7 @@ export function renderNerts(root, view, ctx) {
       next.onclick = () => { picks.delete(root); sendAction({ action: 'next_round' }); };
       wrap.append(next);
     }
+    replayOnTable(wrap, view, ctx);
     root.append(wrap);
     return;
   }
@@ -202,6 +177,11 @@ export function renderNerts(root, view, ctx) {
       playable: Boolean(option),
       onClick: option ? () => move(option) : null,
     });
+    const owner = players.find(p => p.deck_index === top.deck_index);
+    if (owner) {
+      card.insertAdjacentHTML('beforeend', `<span class="nerts-owner">${nertsBack(top.deck_index)}</span>`);
+      card.setAttribute('aria-label', card.getAttribute('aria-label') + ', ' + seatName(seats, owner.seat_id));
+    }
     if (option) card.classList.add('accepts-card');
     if (lastPlayIdx === pile.index) card.classList.add('just-landed');
     riverRow.append(card);
@@ -210,7 +190,6 @@ export function renderNerts(root, view, ctx) {
   root.append(aceArea);
 
   if (!myBoard) return;
-  const myDeckKey = deckKey(myBoard.deck_back);
 
   // Personal Tableau: Nerts Pile + 4 Vertical `.cascade-top` Work Columns!
   const split = document.createElement('div');
@@ -221,12 +200,16 @@ export function renderNerts(root, view, ctx) {
   nertsCol.innerHTML = `<span class="muted" style="font-weight:800">NERTS · ${myBoard.nerts_count}</span>`;
   if (myBoard.nerts_top) {
     const isSel = selectedSource === 'nerts';
-    nertsCol.append(renderCardEl(myBoard.nerts_top, {
+    const nerts = document.createElement('div');
+    nerts.className = 'nerts-pile';
+    if (myBoard.nerts_count > 1) nerts.innerHTML = nertsBack(myBoard.deck_index);
+    nerts.append(renderCardEl(myBoard.nerts_top, {
       compact: true,
       playable: true,
       selected: isSel,
       onClick: () => choose('nerts'),
     }));
+    nertsCol.append(nerts);
   } else {
     const callBtn = document.createElement('button');
     callBtn.type = 'button';
@@ -297,7 +280,7 @@ export function renderNerts(root, view, ctx) {
       mediaState: video?.getSeatMediaState?.(me),
       statText: `${view.scores?.[me] ?? myBoard.score ?? 0} pts`,
       nertsCount: null,
-      deckSwatchColor: DECK_SWATCH[myDeckKey],
+      deckIndex: myBoard.deck_index,
     },
   ));
 
@@ -311,7 +294,7 @@ export function renderNerts(root, view, ctx) {
     stockWrap.append(renderCardEl(null, {
       back: true,
       compact: true,
-      deckBack: myDeckKey,
+      deckIndex: myBoard.deck_index,
       playable: legal.can_flip_stock,
       onClick: legal.can_flip_stock ? () => { picks.delete(root); sendAction({ action: 'flip_stock' }); } : null,
     }));

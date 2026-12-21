@@ -108,6 +108,7 @@ function center({ rank, suit, joker }) {
 
 export function face({ face }, { layer, color } = {}) {
   const { rank, suit, joker } = face;
+  if (!joker && (!Object.hasOwn(shapes, suit) || !Object.hasOwn(RANK_LABELS, rank))) return '';
   const label = RANK_LABELS[rank];
   const isHigh = joker === "high";
   const index = joker

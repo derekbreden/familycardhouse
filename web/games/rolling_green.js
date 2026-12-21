@@ -1,3 +1,4 @@
+import { back } from './pitch-deck.js';
 import {
   orderRollingGreenHand,
   cardName,
@@ -11,19 +12,73 @@ import {
   renderPaperScorePad,
   renderPeekingScoreEdge,
   openPaperPadOverlay,
+  replayOnTable,
 } from './common.js';
 
 let handSortMode = 'bySuit';
 let selectedCardIds = new Set();
 let confirmEndRound = false;
 let lastRoundKey = '';
-let activeWashDrag = null;
+const washes = new WeakMap();
 
-const RG_DECK_COLORS = ['#7a1e26', '#183462', '#16523e', '#8a4e18', '#5a235e', '#145866', '#8c3b20', '#38485a'];
-
-if (typeof window !== 'undefined') {
-  window.addEventListener('pointerup', () => { activeWashDrag = null; });
-  window.addEventListener('pointercancel', () => { activeWashDrag = null; });
+// Every push brings another view. Update the same cards in place to preserve
+// the overlapping pile, pointer capture and any movement still in progress.
+function washArena(signature, circle, legal, sendAction) {
+  const arena = document.createElement('div');
+  arena.className = 'wash-arena';
+  arena.setAttribute('role', 'img');
+  arena.setAttribute('aria-label', `${circle.length} cards face down`);
+  arena.style.setProperty('--wash-print', `url("data:image/svg+xml,${encodeURIComponent(back)}")`);
+  const cards = new Map();
+  const wash = {
+    signature, arena, sendAction,
+    move(next) {
+      for (const c of next) {
+        let card = cards.get(c.id);
+        if (!card) {
+          const node = document.createElement('div');
+          node.className = 'wash-card';
+          arena.append(node);
+          card = { node, angle: c.angle };
+          cards.set(c.id, card);
+        }
+        const delta = c.angle - card.angle;
+        card.angle += Math.atan2(Math.sin(delta), Math.cos(delta));
+        const style = card.node.style;
+        style.left = `${50 + c.x * 43}%`;
+        style.top = `${50 + c.y * 43}%`;
+        style.rotate = `${card.angle}rad`;
+        style.zIndex = c.z_order;
+      }
+    },
+  };
+  wash.move(circle);
+  if (legal.push_wash) {
+    arena.classList.add('can-wash');
+    const position = e => {
+      const r = arena.getBoundingClientRect();
+      return { x: ((e.clientX - r.left) / r.width - .5) / .43,
+        y: ((e.clientY - r.top) / r.height - .5) / .43 };
+    };
+    let start;
+    arena.onpointerdown = e => {
+      if (!e.isPrimary || e.button !== 0) return;
+      arena.setPointerCapture(e.pointerId);
+      start = position(e);
+    };
+    arena.onpointermove = e => {
+      if (!start || !arena.hasPointerCapture(e.pointerId)) return;
+      const pt = position(e);
+      const dx = pt.x - start.x, dy = pt.y - start.y;
+      if (Math.hypot(dx, dy) <= .06) return;
+      if (Math.hypot(start.x, start.y) <= 1.32) {
+        wash.sendAction({ action: 'push_wash', ...start, dx, dy, radius: .32 });
+      }
+      start = pt;
+    };
+    arena.onlostpointercapture = () => { start = null; };
+  }
+  return wash;
 }
 
 export function renderRollingGreen(root, view, ctx) {
@@ -54,7 +109,6 @@ export function renderRollingGreen(root, view, ctx) {
   }
 
   const playerMap = new Map(players.map((p) => [p.seat_id, p]));
-  root.replaceChildren();
 
   const history = (st.round_history && st.round_history.length)
     ? st.round_history
@@ -87,6 +141,23 @@ export function renderRollingGreen(root, view, ctx) {
   };
   const openScore = () => openPaperPadOverlay(buildRGPad());
   ctx.setScoreSheet?.(openScore);
+
+  let wash;
+  if (view.phase === 'wash') {
+    const signature = JSON.stringify([roundKey, seats, onlineSeatIds, legal, prefs, circle.length,
+      orderedSeats.map(id => [id, playerMap.get(id)?.score, video?.getSeatMediaState?.(id)])]);
+    const prior = washes.get(root);
+    if (!ctx.newGame && prior?.signature === signature && root.contains(prior.arena)) {
+      prior.sendAction = sendAction;
+      prior.move(circle);
+      return;
+    }
+    wash = washArena(signature, circle, legal, sendAction);
+    washes.set(root, wash);
+  } else {
+    washes.delete(root);
+  }
+  root.replaceChildren();
 
   // Peeking-Edge Score Sheet (hidden when full score sheet is already visible!)
   if (!scoring) {
@@ -136,42 +207,7 @@ export function renderRollingGreen(root, view, ctx) {
   centerEl.style.gap = '10px';
 
   if (view.phase === 'wash') {
-    const arena = document.createElement('div');
-    arena.className = 'wash-arena';
-    const toNorm = (e) => {
-      const r = arena.getBoundingClientRect();
-      return {
-        x: ((e.clientX - r.left) / r.width) * 2 - 1,
-        y: ((e.clientY - r.top) / r.height) * 2 - 1,
-      };
-    };
-    arena.addEventListener('pointerdown', (e) => {
-      activeWashDrag = toNorm(e);
-    });
-    arena.addEventListener('pointermove', (e) => {
-      if (!activeWashDrag) return;
-      const pt = toNorm(e);
-      const dx = pt.x - activeWashDrag.x;
-      const dy = pt.y - activeWashDrag.y;
-      if (Math.hypot(dx, dy) > 0.06) {
-        activeWashDrag = pt;
-        sendAction({ action: 'push_wash', x: pt.x, y: pt.y, dx, dy, radius: 0.32 });
-      }
-    });
-
-    const sortedCircle = [...circle].sort((a, b) => (a.z_order || 0) - (b.z_order || 0)).slice(-140);
-    for (const c of sortedCircle) {
-      const node = document.createElement('div');
-      node.className = 'wash-card';
-      const deg = Math.round(((c.angle || 0) * 180) / Math.PI);
-      node.style.left = `${((c.x + 1) / 2) * 86 + 5}%`;
-      node.style.top = `${((c.y + 1) / 2) * 82 + 6}%`;
-      node.style.transform = `rotate(${deg}deg)`;
-      node.style.background = RG_DECK_COLORS[(c.deck_index || 0) % RG_DECK_COLORS.length];
-      arena.append(node);
-    }
-    centerEl.append(arena);
-
+    centerEl.append(wash.arena);
     const washControls = document.createElement('div');
     washControls.className = 'fch-row';
     washControls.style.justifyContent = 'center';
@@ -180,14 +216,15 @@ export function renderRollingGreen(root, view, ctx) {
     quick.type = 'button';
     quick.className = 'btn';
     quick.textContent = 'Swirl Wash';
-    quick.onclick = () => sendAction({ action: 'quick_wash' });
+    quick.disabled = !legal.quick_wash;
+    quick.onclick = () => wash.sendAction({ action: 'quick_wash' });
 
     const deal = document.createElement('button');
     deal.type = 'button';
     deal.className = 'btn primary';
-    deal.disabled = legal.start_deal === false;
+    deal.disabled = !legal.start_deal;
     deal.textContent = 'Deal Hands';
-    deal.onclick = () => sendAction({ action: 'start_deal' });
+    deal.onclick = () => wash.sendAction({ action: 'start_deal' });
 
     washControls.append(quick, deal);
     centerEl.append(washControls);
@@ -204,7 +241,6 @@ export function renderRollingGreen(root, view, ctx) {
     circlePile.append(renderCardEl(null, {
       back: true,
       compact: true,
-      deckBack: 'pine',
       playable: Boolean(legal.draw_from_circle) && circle.length > 0,
       onClick: legal.draw_from_circle && circle.length > 0
         ? () => sendAction({ action: 'draw_from_circle', card_id: null })
@@ -327,6 +363,7 @@ export function renderRollingGreen(root, view, ctx) {
       next.onclick = () => sendAction({ action: 'next_wash' });
       wrap.append(next);
     }
+    replayOnTable(wrap, view, ctx);
     centerEl.append(wrap);
   }
 

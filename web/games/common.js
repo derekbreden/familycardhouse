@@ -1,4 +1,4 @@
-import { RANK_LABELS, jesterHatSvg, jokerStarSvg } from './pitch-deck.js';
+import { RANK_LABELS, jesterHatSvg, jokerStarSvg, face, pip, roadBack, nertsBack } from './pitch-deck.js';
 export { RANK_LABELS, jesterHatSvg, jokerStarSvg };
 
 export const SUIT_SYMBOLS = {
@@ -365,7 +365,22 @@ export function sortHandCards(cards, { trumpSuit = null, mode = 'trump_first', p
   return orderPitchHand(cards, { trumpSuit, pointsMode }).map((x) => x.card);
 }
 
-// MARK: - Ground-Up Bicycle/Kem Jumbo-Index Playing Card Renderer (2 Modes!)
+export function replayOnTable(parent, view, ctx) {
+  if (!view.finished || !ctx.playAgain || (ctx.video && !ctx.isAdmin)) return;
+  // Other solo games have a dedicated replay button below the table.
+  if (view.kind !== 'pitch' && !ctx.isAdmin) return;
+  const again = document.createElement('button');
+  again.type = 'button';
+  again.className = 'deal-again';
+  if (view.kind === 'tiles') {
+    again.classList.add('btn', 'primary');
+  } else {
+    again.innerHTML = roadBack;
+  }
+  again.append('Play again');
+  again.onclick = ctx.playAgain;
+  parent.append(again);
+}
 
 export function renderCardEl(
   card,
@@ -381,7 +396,7 @@ export function renderCardEl(
     dimmed = false,
     compact = false,
     back = false,
-    deckBack = 'burgundy',
+    deckIndex = null,
     equalJokers = false,
     onClick = null,
   } = {},
@@ -391,8 +406,9 @@ export function renderCardEl(
   if (tag === 'button') node.type = 'button';
 
   if (back) {
-    node.className = `fch-card back back-${deckBack}` + (compact ? ' compact' : '') + (playable ? ' playable' : '');
-    node.innerHTML = '<span class="back-emblem">♠</span>';
+    node.className = 'fch-card back' + (compact ? ' compact' : '') + (playable ? ' playable' : '');
+    node.innerHTML = deckIndex == null ? roadBack : nertsBack(deckIndex);
+    if (onClick) node.setAttribute('aria-label', deckIndex == null ? 'Draw a card' : 'Flip stock');
     if (onClick) node.onclick = onClick;
     return node;
   }
@@ -423,54 +439,23 @@ export function renderCardEl(
       : `${p.label} of ${SUIT_NAMES[p.suitKey] || p.suit}`,
   );
 
-  const isTen = p.label === '10';
-  const rankSpan = p.isJoker
-    ? `<span class="rk joker-rk">${jesterHatSvg(filledJoker)}</span>`
-    : `<span class="rk${isTen ? ' is-ten' : ''}">${escapeHtml(p.label)}</span>`;
-  const pipSpan = p.isJoker
-    ? `<span class="sp joker-sp">${jokerStarSvg(filledJoker)}</span>`
-    : `<span class="sp">${escapeHtml(p.suit)}</span>`;
-
-  if (displayMode === 'cascadeTop') {
-    const cascadeCenter = p.isJoker
-      ? `<span class="center-pip joker-emblem" aria-hidden="true">${jesterHatSvg(filledJoker)}</span>`
-      : `<span class="center-pip" aria-hidden="true">${escapeHtml(p.suit)}</span>`;
-    node.innerHTML = `
-      <span class="cascade-strip">${rankSpan}${pipSpan}</span>
-      ${cascadeCenter}
-    `;
-  } else {
-    let microHtml = '';
-    if (pitchRole?.kind === 'off_jack' && pitchRole.effectiveTrump) {
-      const sym = SUIT_SYMBOLS[pitchRole.effectiveTrump] || '';
-      const redCls = SUIT_IS_RED[pitchRole.effectiveTrump] ? ' red' : '';
-      microHtml = `<span class="micro-trump${redCls}" title="Off-Jack trump">${sym}</span>`;
-    } else if (pitchRole?.kind === 'off_three' && pitchRole.effectiveTrump) {
-      const sym = SUIT_SYMBOLS[pitchRole.effectiveTrump] || '';
-      const redCls = SUIT_IS_RED[pitchRole.effectiveTrump] ? ' red' : '';
-      microHtml = `<span class="micro-trump${redCls}" title="Off-Three trump">${sym}</span>`;
-    }
-
-    const isCourt = p.rankKey === 'king' || p.rankKey === 'queen' || p.rankKey === 'jack';
-    let centerContent;
-    if (p.isJoker) {
-      centerContent = compact
-        ? `<span class="center-joker" aria-hidden="true">${jesterHatSvg(filledJoker)}</span>`
-        : `<span class="center-pip joker-emblem" aria-hidden="true">${jesterHatSvg(filledJoker)}</span>`;
-    } else if (isCourt) {
-      const crown = p.rankKey === 'king' ? '♔' : (p.rankKey === 'queen' ? '♕' : '♗');
-      centerContent = `<span class="center-court" aria-hidden="true"><b>${crown}</b><i>${escapeHtml(p.suit)}</i></span>`;
-    } else {
-      centerContent = `<span class="center-pip" aria-hidden="true">${escapeHtml(p.suit)}</span>`;
-    }
-
-    const discardX = isMarkedDiscard ? `<span class="discard-x" aria-hidden="true">×</span>` : '';
-    node.innerHTML = `
-      <span class="jumbo-strip">${rankSpan}${pipSpan}${microHtml}</span>
-      ${centerContent}
-      ${discardX}
-    `;
+  const cascade = displayMode === 'cascadeTop';
+  const drawing = p.isJoker
+    ? { joker: filledJoker ? 'high' : 'low' }
+    : { rank: p.rankKey, suit: p.suitKey };
+  node.innerHTML = face({ face: drawing }, { layer: cascade ? 'center' : undefined });
+  if (cascade) {
+    // A vertical pile exposes only the top edge. Keep both marks in that strip.
+    const rank = p.isJoker ? jesterHatSvg(filledJoker) : escapeHtml(p.label);
+    const suit = p.isJoker ? jokerStarSvg(filledJoker) : pip(p.suitKey);
+    node.insertAdjacentHTML('beforeend', `<span class="cascade-strip">
+      <span class="rk${p.isJoker ? ' joker-rk' : p.label === '10' ? ' is-ten' : ''}">${rank}</span>
+      <span class="sp${p.isJoker ? ' joker-sp' : ''}">${suit}</span></span>`);
   }
+  if (pitchRole?.kind === 'off_jack' || pitchRole?.kind === 'off_three') {
+    node.insertAdjacentHTML('beforeend', `<span class="pc-off">${pip(pitchRole.effectiveTrump)}</span>`);
+  }
+  if (isMarkedDiscard) node.insertAdjacentHTML('beforeend', '<span class="discard-x" aria-hidden="true">×</span>');
 
   if (onClick) node.onclick = onClick;
   return node;
@@ -687,7 +672,7 @@ export function renderSeatPod(
     cardCount = null,
     pegDotColor = null,
     nertsCount = null,
-    deckSwatchColor = null,
+    deckIndex = null,
     calloutText = '',
     calloutKind = 'brass',
     calloutSide = 'below',
@@ -774,10 +759,10 @@ export function renderSeatPod(
     dot.style.background = pegDotColor;
     nameRow.append(dot);
   }
-  if (deckSwatchColor) {
+  if (deckIndex != null) {
     const sw = document.createElement('span');
     sw.className = 'fch-deck-swatch';
-    sw.style.background = deckSwatchColor;
+    sw.innerHTML = nertsBack(deckIndex);
     nameRow.append(sw);
   }
   const cleanSelfName = (seat.name || '').trim().toLowerCase() === 'you' ? 'You' : seat.name;
@@ -908,7 +893,7 @@ export function renderPlayerDock({
   calloutKind = 'brass',
   pegDotColor = null,
   nertsCount = null,
-  deckSwatchColor = null,
+  deckIndex = null,
   selfCompanionEl = null,
   fanEl = null,
   utilityEl = null,
@@ -929,7 +914,7 @@ export function renderPlayerDock({
       statText,
       pegDotColor,
       nertsCount,
-      deckSwatchColor,
+      deckIndex,
       calloutText,
       calloutKind,
       calloutSide: 'above',

@@ -20,6 +20,7 @@ import {
   jesterHatSvg,
   jokerStarSvg,
   escapeHtml,
+  replayOnTable,
 } from './common.js';
 
 let selectedDiscardIds = new Set();
@@ -750,10 +751,8 @@ export function renderPitch(root, view, ctx) {
       next.textContent = ctx.nextHandLabel || 'Deal Next Hand';
       next.onclick = () => sendAction({ action: 'next_hand' });
       summaryStack.append(next);
-    } else if (view.finished && ctx.playAgain) {
-      const again = trickButton('Play again', ctx.playAgain);
-      again.className = 'btn primary pitch-next-hand-btn';
-      summaryStack.append(again);
+    } else {
+      replayOnTable(summaryStack, view, ctx);
     }
     centerEl.append(summaryStack);
   }
