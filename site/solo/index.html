@@ -19,12 +19,6 @@
           Menu
         </button>
         <span class="game-crumb"><strong id="title"></strong></span>
-        <span class="solo-video" aria-label="Video off in solo">
-          <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M7 5h7q2 0 2 2v3l6-4v12l-5-3M15 19H4q-2 0-2-2V7q0-1 .7-1.5M2 2l20 20"/>
-          </svg>
-          <span>Video off in solo</span>
-        </span>
       </div>
       <div id="hand-controls" class="topbar-actions"></div>
     </header>
@@ -44,26 +38,6 @@
       </section>
     </main>
   </div>
-  <dialog id="pause" class="sheet" aria-labelledby="pause-title">
-    <div class="sheet-head">
-      <h2 id="pause-title"></h2>
-      <form method="dialog"><button autofocus class="btn primary">Resume</button></form>
-    </div>
-    <div class="sheet-body">
-      <p class="muted">Video off in solo</p>
-      <button class="sheet-link" id="rules">
-        <span>House Rules<span id="rule-summary" class="muted"></span></span>
-      </button>
-      <button class="sheet-link" id="score" hidden>Score Sheet</button>
-      <div class="sheet-stack" id="game-actions"></div>
-      <button class="sheet-link" id="deck">Settings</button>
-      <button class="sheet-link" id="replay" hidden>Replay this deal</button>
-      <button class="sheet-link" id="new">Start a new game</button>
-      <nav aria-label="Leave solo game">
-        <a class="plain" href="../index.html#solo">Choose another game</a>
-        <a class="plain" href="../index.html">Home</a>
-      </nav>
-    </div>
-  </dialog>
+  <dialog id="pause" class="sheet" aria-labelledby="pause-title"></dialog>
 </body>
 </html>

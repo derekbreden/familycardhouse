@@ -1065,9 +1065,8 @@ function pitchTricks(root, view, ctx) {
         const menuTricksBtn = document.createElement('button');
         menuTricksBtn.type = 'button';
         menuTricksBtn.className = 'btn subtle menu-row-btn';
-        menuTricksBtn.textContent = scoring ? 'Review Hand Points & Tricks' : `Tricks This Hand (${history.length})`;
+        menuTricksBtn.textContent = scoring ? 'Points and tricks' : 'Tricks this hand (' + history.length + ')';
         menuTricksBtn.onclick = () => {
-          ctx.closeTableMenu?.();
           openBook(last.number, null, menuTricksBtn);
         };
         ctx.setTableMenuContent('This Hand', [menuTricksBtn]);

@@ -135,31 +135,16 @@
   </div>
 
   <dialog id="table-menu-dialog" class="sheet" aria-labelledby="menu-game-title">
-    <form method="dialog" class="sheet-head">
-      <h2 id="menu-game-title" tabindex="-1" autofocus>Table Menu</h2>
-      <button type="submit" class="btn primary">Resume</button>
-    </form>
-    <div class="sheet-body">
-      <div class="sheet-row">
-        <h3>Voice &amp; camera</h3>
+    <div id="menu-call">
+      <div class="call-header">
+        <span class="call-title">Video call</span>
         <button id="menu-video-join" class="plain">Join video</button>
       </div>
-      <div id="menu-media" class="sheet-row hidden">
-        <label class="switch-row">Mic <input class="switch" id="menu-mic-toggle" type="checkbox"></label>
+      <div id="menu-media" class="hidden">
+        <label class="switch-row">Microphone <input class="switch" id="menu-mic-toggle" type="checkbox"></label>
         <label class="switch-row">Camera <input class="switch" id="menu-cam-toggle" type="checkbox"></label>
       </div>
       <p class="muted" id="menu-media-status" role="status"></p>
-      <button id="menu-open-rules" class="sheet-link" aria-haspopup="dialog">
-        <span>House Rules <small id="menu-rules" class="muted"></small></span>
-      </button>
-      <button id="menu-score" class="sheet-link">Score Sheet</button>
-      <div id="menu-game-section" class="hidden">
-        <h3 id="menu-game-section-title"></h3>
-        <div id="menu-game-actions" class="sheet-stack"></div>
-      </div>
-      <button id="menu-open-prefs" class="sheet-link" aria-haspopup="dialog">Settings</button>
-      <button id="menu-open-host" class="sheet-link hidden" aria-haspopup="dialog">The House</button>
-      <button id="btn-back-lobby" class="plain danger">Return to lobby</button>
     </div>
   </dialog>
 

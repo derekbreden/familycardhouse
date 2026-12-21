@@ -159,12 +159,13 @@ export function renderTiles(root, view, ctx) {
     form.className = 'row';
     const inp = document.createElement('input');
     inp.type = 'text';
-    inp.placeholder = 'Check dictionary word';
+    inp.placeholder = 'Enter a word';
+    inp.setAttribute('aria-label', 'Dictionary word');
     inp.style.minWidth = '140px';
     const btn = document.createElement('button');
     btn.type = 'submit';
     btn.className = 'btn subtle';
-    btn.textContent = 'Look Up';
+    btn.textContent = 'Look up';
     form.onsubmit = (e) => {
       e.preventDefault();
       const w = inp.value.trim().toUpperCase();
@@ -185,7 +186,7 @@ export function renderTiles(root, view, ctx) {
 
   // Expose Dictionary inside Table Menu instead of permanent right-hand sidebar
   if (legal.can_lookup_word && ctx.setTableMenuContent) {
-    ctx.setTableMenuContent('Dictionary', [buildDictionaryLookup()]);
+    ctx.setTableMenuContent('Check a word', [buildDictionaryLookup()]);
   }
 
   // Peeking-Edge Score Sheet (hidden when full score sheet is already visible at match end!)

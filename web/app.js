@@ -1,5 +1,5 @@
 import { resolveGameRules, summarizeRules, openRules, gamePiece } from './rules-ui.js';
-import { applyPrefs, loadPrefs, savePrefs, openDeck, confirmChoice, element } from './settings.js';
+import { applyPrefs, loadPrefs, savePrefs, openDeck, confirmChoice, element, tableMenu } from './settings.js';
 import { linkQR } from './qr.js';
 import { VideoHangout } from './video.js';
 import { roadBack } from './games/pitch-deck.js';
@@ -21,6 +21,7 @@ const el = id => document.getElementById(id);
 const show = (id, visible) => el(id).classList.toggle('hidden', !visible);
 const invoke = window.__TAURI__?.core?.invoke;
 const menu = el('table-menu-dialog');
+const tools = tableMenu(menu, { gamePiece, summarizeRules });
 const houseDialog = el('host-dialog');
 const reconnecting = 'Reconnecting…';
 
@@ -164,7 +165,7 @@ async function boot() {
   const ua = navigator.userAgent || '';
   const isAndroid = /Android/i.test(ua);
   const isIOS = !isAndroid && (/iPhone|iPad|iPod/i.test(ua) || (/Macintosh/i.test(ua) && navigator.maxTouchPoints > 1));
-  const mobileWeb = (isIOS || isAndroid) && !window.__FCH_NATIVE_PREFS__;
+  const mobileWeb = (isIOS || isAndroid) && !window.__FCH_NATIVE_PREFS__ && !/FamilyCardHouseAndroid/.test(ua);
   if (mobileWeb) {
     const appUrl = isIOS
       ? 'https://familycardhouse.com/ios-beta.html?from=table'
@@ -759,18 +760,12 @@ function renderGameView(view) {
   el('active-game-summary').textContent = (state.house.seats || []).reduce(
     (text, seat) => text.replaceAll(seat.id, seat.name), view.summary || '',
   );
-  el('menu-game-title').textContent = gameName;
-  el('menu-rules').textContent = summarizeRules(view.kind, view.state.rules, view.state.seats?.length);
   el('menu-open-rules').onclick = () => openRules({
     kind: view.kind, name: gameName, rules: view.state.rules,
-    seatCount: view.state.seats?.length, readOnly: true,
+    seatCount: view.state.seats?.length, readOnly: true, trump: view.state.trump,
   });
-  const actions = el('menu-game-actions');
-  const lookup = !newGame && actions.querySelector('.tiles-dict-box input');
-  const editingWord = document.activeElement === lookup;
-  actions.replaceChildren();
-  show('menu-game-section', false);
-  show('menu-score', false);
+  const count = view.state.seats?.length || view.state.players?.length;
+  tools.update(view, gameName, count, state.house.house_name, newGame);
   const root = el('game-root');
   renderers[view.kind](root, view, {
     newGame, seats: state.house.seats, onlineSeatIds: state.house.online_seat_ids,
@@ -778,28 +773,10 @@ function renderGameView(view) {
     video, sendAction, prefs: state.prefs,
     playAgain: state.house.is_admin && view.finished ? playAgain : undefined,
     rerender: () => { if (state.activeView === view) renderGameView(view); },
-    setScoreSheet: fn => {
-      show('menu-score', true);
-      el('menu-score').onclick = () => { menu.close(); fn(); };
-    },
-    setTableMenuContent: (title, nodes) => {
-      const items = [nodes].flat().filter(Boolean);
-      show('menu-game-section', items.length > 0);
-      el('menu-game-section-title').textContent = title;
-      actions.replaceChildren(...items);
-    },
+    setScoreSheet: tools.setScoreSheet,
+    setTableMenuContent: tools.setTableMenuContent,
     closeTableMenu: () => menu.close(),
   });
-  if (lookup) {
-    const next = actions.querySelector('.tiles-dict-box input');
-    if (next) {
-      next.value = lookup.value;
-      if (editingWord) {
-        next.focus({ preventScroll: true });
-        next.setSelectionRange(lookup.selectionStart, lookup.selectionEnd);
-      }
-    }
-  }
   video.mountStreamsIntoSeats(root);
 }
 
@@ -954,6 +931,8 @@ let previousSeats = '', previousPending = '';
 function renderStewardship() {
   const h = state.house;
   if (!h.is_admin) {
+    el('btn-table-menu').classList.remove('has-knock');
+    el('btn-table-menu').setAttribute('aria-label', 'Table menu');
     if (houseDialog.open) houseDialog.close();
     show('admissions-box', false);
     return;
@@ -977,7 +956,10 @@ function renderStewardship() {
   show('pending-knocks', pending.length);
   show('admissions-box', pending.length);
   const waiting = pending.length === 1 ? pending[0].guest_name + ' is at the door' : pending.length + ' waiting at the door';
-  el('menu-open-host').textContent = pending.length ? 'The House · ' + waiting : 'The House';
+  el('btn-table-menu').classList.toggle('has-knock', Boolean(pending.length));
+  el('btn-table-menu').setAttribute('aria-label', pending.length ? 'Table menu · ' + waiting : 'Table menu');
+  el('menu-at-door').textContent = pending.length ? waiting : 'Invitations & guests';
+  el('menu-at-door').classList.toggle('attention', !!pending.length);
   const nextPending = JSON.stringify(pending);
   if (previousPending !== nextPending) {
     previousPending = nextPending;
@@ -1173,12 +1155,11 @@ function bindControls() {
   el('btn-start-game').onclick = e => attempt(e.currentTarget, 'deal-status', deal);
   el('btn-table-menu').onclick = () => {
     syncMediaUI();
-    menu.showModal();
-    menu.querySelector('.sheet-body').scrollTop = 0;
+    tools.open();
   };
   el('btn-back-lobby').onclick = async () => {
     if (!state.activeView.finished && !await confirmChoice({
-      title: 'Return to the lobby?', action: 'Return to lobby',
+      title: 'Go to the lobby?', action: 'Go to lobby',
       message: 'Your seat and cards stay at the table. The others can keep playing.',
     })) return;
     menu.close();

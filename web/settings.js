@@ -216,3 +216,229 @@ export function openDeck({ prefs = loadPrefs(), kind, onChange, solo = false } =
   dialog.showModal();
   return dialog;
 }
+
+function guide(kind, rules, count) {
+  switch (kind) {
+    case 'pitch': {
+      const classic = rules.points_mode === 'three';
+      const call = count === 5 && rules.call_partner;
+      const low = rules.low_to_captor ? 'The trick winner gets low.' : 'Low scores for the player who held it.';
+      return [
+        ['Bid or pass', 'Bid the points you think your side can take. The highest bidder names trump.' +
+          (call ? ' Call a card to find your partner, or go alone.' : count === 4 ? ' Your partner sits opposite.' : '')],
+        ['Take tricks', classic ? 'Lead any suit. Follow the suit led if you can. The highest trump wins, or the highest card of the suit led if no one plays trump.'
+          : 'Only trump can take a trick. ' +
+            (rules.points_mode === 'thirteen' ? 'The jack and three of the other suit of the same color also count as trump. '
+              : 'The jack of the other suit of the same color also counts as trump. ') +
+            (rules.first_joker_high ? 'If both jokers appear in one trick, the first wins between them.' : 'The high joker beats the low joker.')],
+        ['Count points', (classic ? 'Count one each for high, low and the jack of trump.' +
+          (rules.award_game_point ? ' Most card points across all suits earns one more.' : '')
+          : 'Count one each for the ace, two, jack, off-jack, both jokers and ten. ' +
+            (rules.points_mode === 'thirteen' ? 'The three and off-three are worth three each.' : 'Only the trump three is worth three.')) + ' ' + low],
+        ['Make the bid', 'Fall short and lose the amount you bid. ' +
+          (rules.must_bid_to_win ? 'You must bid to win.' : 'First to ' + rules.target_score + ' wins.')],
+      ];
+    }
+    case 'bridge':
+      return [
+        ['Bid for tricks', 'Count six plus the bid. One heart promises seven tricks with hearts as trump. Three no-trump promises nine without trump.'],
+        ['Play the hand', 'After the opening lead, dummy lays down a hand. Declarer plays both hands. Follow suit whenever you can.'],
+      ];
+    case 'tiles':
+      return [
+        ['Lay a word', 'Cover the center star with the first word. Build each new word across or down, connecting to a letter already on the board.'],
+        ['Count the bonuses', '2L and 3L multiply a letter. 2W and 3W multiply the whole word. Count a bonus only when the tile first covers it.'],
+      ];
+    case 'nerts':
+      return [
+        ['Race to empty your pile', 'Everyone plays at once. Clear your Nerts pile and call Nerts to end the round.'],
+        ['Build from aces', 'Build up in suit in the center. In your own four columns, build down in alternating colors.'],
+      ];
+    case 'cribbage':
+      return [
+        ['The crib', 'Set cards aside for the dealer’s crib, then cut the starter.'],
+        ['Peg to 31', 'Take turns laying cards. Score for pairs, runs, fifteens and 31. Say Go if every card would take the count over 31.'],
+        ['Count the hands', 'Count each hand with the starter, then the crib. First to ' + rules.target_score + ' wins.'],
+      ];
+    case 'rolling_green':
+      return [
+        ['Wash the cards', 'Move the face-down cards around the green together. Deal ' + rules.hand_size + ' cards apiece when you’re ready.'],
+        ['Draw and play', 'Draw from the circle or the top of the discard pile. Lay down a group or add to a group already on the table.'],
+      ];
+  }
+}
+
+// The menu is mounted once. Incoming plays may change the tools for a hand
+// while someone is looking at the rules or using the call controls.
+const menuMarks = {
+  guide: 'M22 12a10 10 0 11-20 0 10 10 0 1120 0ZM9 9a3 3 0 116 0c0 2-3 2-3 5m0 3v.1',
+  word: 'M17 10a7 7 0 11-14 0 7 7 0 1114 0ZM15 15l6 6M8 12l2-5 2 5m-3-1h2',
+  flag: 'M5 22V3c6-4 8 4 15 0v11c-7 4-9-4-15 0',
+  scores: 'M6 3h12a2 2 0 012 2v16H4V5a2 2 0 012-2ZM8 2v3m8-3v3M8 10h8m-8 5h3m3 0h2m-4-5v8',
+  rules: 'M12 6C9 4 6 4 2 5v14c4-1 7-1 10 1 3-2 6-2 10-1V5c-4-1-7-1-10 1Zm0 0v14m5-15v6',
+  settings: 'M3 6h4m4 0h10M3 12h11m4 0h3M3 18h5m4 0h9M11 6a2 2 0 11-4 0 2 2 0 114 0ZM18 12a2 2 0 11-4 0 2 2 0 114 0ZM12 18a2 2 0 11-4 0 2 2 0 114 0Z',
+  replay: 'M4 4v6h6M4 10a8.5 8.5 0 1 1 1 7',
+  fresh: 'M5 18 2 6q0-1 1-1l9-2M9 6l12 2-2 14-12-2ZM12 14h5m-2-2.5-.8 5',
+  games: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+  home: 'M2 11 12 3l10 8m-17-2v12h5v-7h4v7h5V9',
+  lobby: 'M11 4H4v16h7m-1-8h12m-5-5 5 5-5 5',
+  cards: 'M4 17 2 6l10-3M9 6l12 2-2 14-12-2Z',
+  voice: 'M4 5h10q2 0 2 2v3l6-4v12l-6-4v3q0 2-2 2H4q-2 0-2-2V7q0-2 2-2Z',
+};
+
+function menuMark(key) {
+  const mark = element('span', 'menu-mark');
+  mark.setAttribute('aria-hidden', 'true');
+  mark.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="' + menuMarks[key] + '"/></svg>';
+  return mark;
+}
+
+export function tableMenu(dialog, { solo = false, gamePiece, summarizeRules }) {
+  const get = id => dialog.querySelector('#' + id);
+  const row = (key, id, title, hint, hintID) => {
+    const control = element('button', 'sheet-link');
+    control.id = id;
+    control.type = 'button';
+    control.setAttribute('aria-haspopup', 'dialog');
+    const label = element('span');
+    label.append(element('span', 'menu-row-title', title));
+    if (hint || hintID) {
+      const detail = element('small', 'muted', hint);
+      if (hintID) detail.id = hintID;
+      label.append(detail);
+    }
+    control.append(menuMark(key), label);
+    return control;
+  };
+  const head = element('div', 'sheet-head');
+  const heading = element('h2');
+  heading.id = dialog.getAttribute('aria-labelledby');
+  const art = element('div', 'menu-art');
+  const identity = element('div', 'menu-identity');
+  const sub = element('small');
+  identity.append(heading, sub);
+  const resume = element('button', 'btn primary', solo ? 'Resume' : 'Back to table');
+  resume.autofocus = true;
+  resume.onclick = () => dialog.close();
+  head.append(art, identity, resume);
+
+  const body = element('div', 'sheet-body');
+  const score = row('scores', solo ? 'score' : 'menu-score', 'Score sheet');
+  const rules = row('rules', solo ? 'rules' : 'menu-open-rules', 'House Rules', '', solo ? 'rule-summary' : 'menu-rules');
+  const tools = element('div', 'sheet-stack hand-tools');
+  tools.id = solo ? 'game-actions' : 'menu-game-actions';
+  const help = row('guide', 'menu-guide', 'How to play');
+  const section = (...items) => {
+    const group = element('div', 'menu-group');
+    group.append(...items);
+    body.append(group);
+  };
+  section(score, tools, rules, help);
+  if (!solo) {
+    const call = get('menu-call');
+    call.querySelector('.call-title').prepend(menuMark('voice'));
+    section(call, row('home', 'menu-open-host', 'The House', 'Invitations & guests', 'menu-at-door'));
+  }
+  section(row('settings', solo ? 'deck' : 'menu-open-prefs', 'Settings', '', 'settings-hint'));
+  if (solo) {
+    section(row('replay', 'replay', 'Replay this deal', 'Same cards, same starting score'),
+      row('fresh', 'new', 'New game', 'Choose rules and start at zero'),
+      row('games', 'choose-game', 'Choose another game'));
+  } else {
+    section(row('lobby', 'btn-back-lobby', 'Go to lobby', 'Keep your seat and cards', 'lobby-hint'));
+  }
+  dialog.classList.add('table-menu');
+  dialog.replaceChildren(head, body);
+  let illustration, expanded, lookup, editing;
+  return {
+    open() {
+      dialog.showModal();
+      body.scrollTop = 0;
+    },
+    update(view, name, count, house, newGame) {
+      const r = view.state.rules;
+      const image = view.kind + ':' + r?.points_mode;
+      if (image !== illustration) {
+        art.replaceChildren(gamePiece(view.kind, r));
+        illustration = image;
+      }
+      heading.textContent = name;
+      sub.textContent = [solo ? 'Solo' : house, count && count + ' players'].filter(Boolean).join(' · ');
+      get('settings-hint').textContent = view.kind === 'tiles' ? 'Your tiles & appearance' : 'Your cards & appearance';
+      help.onclick = () => {
+        const panel = sheet('play-guide', name);
+        for (const [title, text] of guide(view.kind, r, count)) {
+          panel.body.append(element('h3', '', title), element('p', '', text));
+        }
+        panel.dialog.showModal();
+      };
+      const summary = summarizeRules(view.kind, r, count).split(' · ');
+      if (view.kind === 'pitch' && count === 4) summary[1] = 'Fixed partners';
+      if (view.kind === 'pitch' && count === 5) summary[1] = r.call_partner ? 'Call a partner' : 'Play alone';
+      get(solo ? 'rule-summary' : 'menu-rules').textContent = summary.slice(0, 2).join(' · ');
+      if (solo) {
+        get('new').querySelector('.menu-row-title').textContent = 'New ' + (view.kind === 'rolling_green' ? 'Rolling Green' : name) + ' game';
+        get('replay').hidden = !['pitch', 'bridge'].includes(view.kind);
+        resume.textContent = view.finished ? 'Back to table' : 'Resume';
+      } else {
+        get('lobby-hint').textContent = view.finished ? 'Choose the next game' : 'Keep your seat and cards';
+      }
+      score.hidden = true;
+      expanded = !newGame && !!tools.querySelector('details[open]');
+      lookup = !newGame && tools.querySelector('.tiles-dict-box input');
+      editing = lookup && document.activeElement === lookup;
+      tools.replaceChildren();
+    },
+    setScoreSheet(open) {
+      score.hidden = false;
+      score.onclick = open;
+    },
+    setTableMenuContent(title, nodes) {
+      for (const item of [nodes].flat().filter(Boolean)) {
+        if (item.matches('button')) {
+          item.classList.add('sheet-link');
+          item.prepend(menuMark(item.matches('.danger') ? 'flag' : 'cards'));
+        } else if (item.matches('.tiles-dict-box')) {
+          const detail = element('details');
+          const summary = element('summary', '', title);
+          summary.prepend(menuMark('word'));
+          detail.open = expanded;
+          detail.append(summary, item);
+          tools.append(detail);
+          const input = item.querySelector('input');
+          if (lookup) input.value = lookup.value;
+          if (editing) {
+            input.focus({ preventScroll: true });
+            input.setSelectionRange(lookup.selectionStart, lookup.selectionEnd);
+          }
+          continue;
+        } else if (item.matches('details')) {
+          item.open = expanded;
+          item.querySelector('summary').prepend(menuMark('cards'));
+        }
+        tools.append(item);
+      }
+    },
+  };
+}
+
+if (typeof window !== 'undefined' && /FamilyCardHouseAndroid/.test(window.navigator.userAgent)) {
+  window.fchTableBack = () => {
+    const focused = document.activeElement;
+    const sheet = focused?.closest('dialog[open]')
+      || document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.closest('dialog[open]')
+      || [...document.querySelectorAll('dialog[open]')].at(-1);
+    if (!sheet) {
+      const menu = document.querySelector('#menu, #btn-table-menu');
+      if (!menu || menu.disabled || !menu.getClientRects().length) return false;
+      menu.click();
+      return true;
+    }
+    const target = sheet.contains(focused) ? focused : sheet;
+    const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    if (!target.dispatchEvent(escape) || !sheet.open) return true;
+    if (sheet.requestClose) sheet.requestClose();
+    else if (sheet.dispatchEvent(new Event('cancel', { cancelable: true }))) sheet.close();
+    return true;
+  };
+}

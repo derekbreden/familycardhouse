@@ -1,3 +1,4 @@
+import { confirmChoice } from '../settings.js';
 import { back } from './pitch-deck.js';
 import {
   orderRollingGreenHand,
@@ -17,7 +18,6 @@ import {
 
 let handSortMode = 'bySuit';
 let selectedCardIds = new Set();
-let confirmEndRound = false;
 let lastRoundKey = '';
 const washes = new WeakMap();
 
@@ -101,7 +101,6 @@ export function renderRollingGreen(root, view, ctx) {
   if (ctx.newGame || roundKey !== lastRoundKey) {
     lastRoundKey = roundKey;
     selectedCardIds.clear();
-    confirmEndRound = false;
   }
   const handIds = new Set(handRaw.map((c) => c.id));
   for (const id of [...selectedCardIds]) {
@@ -180,19 +179,15 @@ export function renderRollingGreen(root, view, ctx) {
     }));
   }
 
-  // Move End Round into Table Menu (boolean confirm survives real-time version updates!)
   if (view.phase === 'play' && legal.end_round && ctx.setTableMenuContent) {
     const endBtn = document.createElement('button');
     endBtn.type = 'button';
-    endBtn.className = confirmEndRound ? 'btn danger menu-row-btn' : 'btn subtle menu-row-btn';
-    endBtn.textContent = confirmEndRound ? 'Confirm End Round' : 'End Round';
-    endBtn.onclick = () => {
-      if (!confirmEndRound) {
-        confirmEndRound = true;
-        rerender();
-        return;
-      }
-      confirmEndRound = false;
+    endBtn.className = 'danger menu-row-btn';
+    endBtn.textContent = 'End round & score';
+    endBtn.onclick = async () => {
+      if (!await confirmChoice({ title: 'End this round?', action: 'End round & score',
+        message: 'Everyone stops playing. Cards left in hand count against each player’s score.', danger: true })) return;
+      if (!endBtn.isConnected) return;
       ctx.closeTableMenu?.();
       sendAction({ action: 'end_round' });
     };
@@ -408,7 +403,6 @@ export function renderRollingGreen(root, view, ctx) {
         playableIds: new Set(handRaw.map((c) => c.id)),
         selectedIds: selectedCardIds,
         onCardClick: (card) => {
-          confirmEndRound = false;
           if (selectedCardIds.has(card.id)) selectedCardIds.delete(card.id);
           else selectedCardIds.add(card.id);
           rerender();

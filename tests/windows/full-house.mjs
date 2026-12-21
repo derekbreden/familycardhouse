@@ -75,6 +75,12 @@ async function playPitch(pages) {
   const picked = page.locator('.pc-held.chosen');
   await picked.locator('.pc-play').waitFor();
   const id = await picked.getAttribute('data-card');
+  await page.locator('#btn-table-menu').click();
+  const menu = page.locator('#table-menu-dialog');
+  await menu.getByRole('button', { name: 'Score sheet', exact: true }).click();
+  await page.locator('.paper-done').click();
+  await menu.getByRole('button', { name: 'Back to table' }).click();
+  assert.equal(await picked.getAttribute('data-card'), id);
   await page.waitForTimeout(1700);
   assert.deepEqual(await picked.boundingBox(), original);
   await page.mouse.click(x, y);
@@ -200,12 +206,29 @@ async function main() {
       await desk.locator('#btn-start-game').click();
       if (gameName !== 'Pitch') await confirm.click();
       await desk.locator('#active-game-name', { hasText: gameName }).waitFor();
-      await mobile.locator('#active-game-name', { hasText: gameName }).waitFor();
+      // The fifth chair watches smaller games from the lobby until they join the table.
+      const active = mobile.locator('#active-game-name', { hasText: gameName });
+      const watching = mobile.locator('#return-label', { hasText: gameName + ' in progress' });
+      await active.or(watching).waitFor();
+      if (await watching.isVisible()) await mobile.locator('#btn-return-table').click();
+      await active.waitFor();
       if (gameName === 'Pitch') await playPitch([desk, ...guests.map(g => g.page)]);
       await desk.locator('#btn-table-menu').click();
-      await menu.getByRole('button', { name: 'Resume', exact: true }).waitFor();
+      await menu.getByRole('button', { name: 'Back to table', exact: true }).waitFor();
       assert.ok((await menu.locator('#menu-rules').innerText()).trim());
       if (gameName === 'Pitch') {
+        assert.ok(await menu.getByRole('button', { name: /^The House/ }).isVisible());
+        await mobile.locator('#btn-table-menu').click();
+        const guestMenu = mobile.locator('#table-menu-dialog');
+        await guestMenu.getByRole('button', { name: 'Back to table' }).waitFor();
+        assert.ok(await guestMenu.locator('#menu-open-host').isHidden());
+        for (const label of ['Score sheet', 'House Rules', 'How to play', 'Settings', 'Go to lobby']) {
+          assert.ok((await guestMenu.innerText()).includes(label), 'Missing phone menu item ' + label);
+        }
+        await guestMenu.locator('#menu-open-rules').click();
+        assert.equal(await guestRules.locator('input').count(), 0);
+        await guestRules.getByRole('button', { name: 'Done' }).click();
+        await guestMenu.getByRole('button', { name: 'Back to table' }).click();
         await menu.locator('#menu-open-prefs').click();
         const hostDeck = desk.locator('#prefs-dialog');
         const layout = hostDeck.locator('[name=video_layout]');
