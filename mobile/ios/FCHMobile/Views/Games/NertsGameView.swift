@@ -131,7 +131,7 @@ struct NertsGameView: View {
                 .padding(.top, 2)
 
             // Shared Center Ace Foundation Rivers (completed A..K piles collapsed cleanly!)
-            sharedFoundationsStrip(profile: profile)
+            sharedFoundationsStrip(profile: profile, width: size.width)
                 .padding(.vertical, profile.isCompact ? 6 : 12)
 
             // Personal Nerts Tableau: dynamically compressed cascadeStep + scroll fallback so 8-12 cards NEVER collide with dock!
@@ -200,7 +200,7 @@ struct NertsGameView: View {
             HStack(alignment: .top, spacing: 10) {
                 // Left Main Zone: Shared Foundations + 5-Column Personal Tableau
                 VStack(spacing: 6) {
-                    sharedFoundationsStrip(profile: profile)
+                    sharedFoundationsStrip(profile: profile, width: leftAreaW)
 
                     GeometryReader { tableauGeo in
                         let maxPileLen = max(1, board.workPiles.map(\.count).max() ?? 1)
@@ -340,11 +340,14 @@ struct NertsGameView: View {
         }
     }
 
-    private func sharedFoundationsStrip(profile: TableLayoutProfile) -> some View {
-        let cardW: CGFloat = profile.isPhoneLandscape ? 42 : (profile.isCompact ? 50 : (profile.isLandscape ? 66 : 60))
+    private func sharedFoundationsStrip(profile: TableLayoutProfile, width: CGFloat) -> some View {
+        let inset: CGFloat = profile.isWide ? 24 : 12
+        let gap: CGFloat = profile.isCompact ? 7 : 11
+        let target: CGFloat = profile.isPhoneLandscape ? 42 : (profile.isCompact ? 50 : (profile.isLandscape ? 66 : 60))
+        let cardW = min(target, max(42, floor((width - 2 * inset - 4 * gap) / 5)))
         let canLaunchNewAce = foundationMove(to: nil) != nil
 
-        let river = HStack(spacing: profile.isCompact ? 7 : 11) {
+        let river = HStack(spacing: gap) {
             // Dedicated "+ Ace" slot whenever an Ace can start a new river
             Button {
                 playToFoundation(nil)
@@ -371,13 +374,13 @@ struct NertsGameView: View {
             }
             .buttonStyle(.plain)
             .disabled(!canLaunchNewAce)
+            .accessibilityLabel("Start a foundation with an ace")
 
             // Active open foundation piles
             ForEach(activeFoundations) { pile in
                 let accepts = foundationMove(to: pile.index) != nil
                 if let top = pile.cards.last {
-                    let justLanded = state.lastFoundationPlay?.foundationIndex == pile.index
-                        && state.lastFoundationPlay?.cardID == top.card.id
+                    let justLanded = justPlayed(on: pile)
                     PlayingCardView(
                         card: top.card.toPitchCard(),
                         prefs: prefs,
@@ -400,15 +403,15 @@ struct NertsGameView: View {
                         radius: justLanded ? 5 : 0
                     )
                     .overlay(alignment: .topTrailing) {
-                        if justLanded {
-                            CardBackView(nerts: top.deckBack, width: min(17, cardW * 0.36))
-                                .padding(3)
-                                .allowsHitTesting(false)
-                        }
+                        CardBackView(nerts: top.deckBack, width: min(17, cardW * 0.30))
+                            .padding(3)
+                            .allowsHitTesting(false)
                     }
                     .overlay(alignment: .bottomTrailing) {
-                        if accepts { dropMark }
+                        if accepts { dropMark.accessibilityHidden(true) }
                     }
+                    .accessibilityLabel(foundationLabel(top))
+                    .accessibilityValue(justLanded ? "Just played" : "")
                 }
             }
 
@@ -417,10 +420,16 @@ struct NertsGameView: View {
                 HStack(spacing: 5) {
                     ForEach(completedFoundations) { pile in
                         let suitColor = pile.suit.feltTint(highContrast: prefs.highContrast)
+                        let justLanded = justPlayed(on: pile)
                         VStack(spacing: 2) {
-                            Image(systemName: "checkmark.circle.fill")
-                                .font(.system(size: profile.isCompact ? 10 : 11.5, weight: .bold))
-                                .foregroundStyle(CardHandTone.feltMint)
+                            HStack(spacing: 3) {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .font(.system(size: profile.isCompact ? 10 : 11.5, weight: .bold))
+                                    .foregroundStyle(CardHandTone.feltMint)
+                                if let top = pile.cards.last {
+                                    CardBackView(nerts: top.deckBack, width: profile.isCompact ? 12 : 15)
+                                }
+                            }
                             Text("K\(pile.suit.symbol)")
                                 .font(.system(size: profile.isCompact ? 11.5 : 13, weight: .black, design: .rounded))
                                 .foregroundStyle(suitColor)
@@ -429,20 +438,34 @@ struct NertsGameView: View {
                         .background(HousePalette.chromeBg, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                         .overlay(
                             RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .strokeBorder(CardHandTone.feltMint.opacity(0.45), lineWidth: 1)
+                                .strokeBorder(justLanded ? HousePalette.cardLiftRim : CardHandTone.feltMint.opacity(0.45),
+                                              lineWidth: justLanded ? 2.2 : 1)
                         )
-                        .accessibilityLabel("Completed \(pile.suit.rawValue) foundation, Ace through King")
+                        .shadow(color: justLanded ? HousePalette.cardLiftRim.opacity(0.45) : .clear, radius: 5)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("Completed foundation, " + (pile.cards.last.map(foundationLabel) ?? pile.suit.rawValue))
+                        .accessibilityValue(justLanded ? "Just played" : "")
                     }
                 }
                 .padding(.leading, 4)
             }
         }
-        .padding(.horizontal, profile.isWide ? 24 : 12)
+        .padding(.horizontal, inset)
 
         return ViewThatFits(in: .horizontal) {
             river
             ScrollView(.horizontal, showsIndicators: false) { river }
         }
+    }
+
+    private func justPlayed(on pile: NertsFoundationPileWire) -> Bool {
+        guard let last = state.lastFoundationPlay else { return false }
+        return last.foundationIndex == pile.index && last.cardID == pile.cards.last?.card.id
+    }
+
+    private func foundationLabel(_ top: NertsFoundationCardWire) -> String {
+        let owner = tableSeats.displayName(top.ownerSeat, selfSeatID: seatID)
+        return "\(top.card.accessibleName), played by \(owner)"
     }
 
     private var dropMark: some View {
