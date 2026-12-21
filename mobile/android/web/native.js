@@ -1,11 +1,36 @@
 import { installFchAndroidBridge } from './generated/bridge.js';
+import { PERSONAL_PREFS_STORAGE_KEY } from './generated/prefs.js';
 
 const { App, Preferences, PlayBilling, FchPlayBilling } = window.Capacitor?.Plugins || {};
 const table = document.getElementById('menu');
 
+// Register a listener before requesting data. Capacitor attaches its reply channel
+// to a newly navigated WebView when it handles the page's first plugin message.
+App?.addListener('backButton', () => {
+  const dialog = [...document.querySelectorAll('dialog[open]')].at(-1);
+  if (dialog) dialog.close();
+  else if (table) table.click();
+  else if (location.hash && location.hash !== '#home') document.getElementById('nav-back').click();
+  else App.minimizeApp();
+});
+
+async function readSettings() {
+  const read = async () => Preferences.get({ key: PERSONAL_PREFS_STORAGE_KEY });
+  // A reply can be delivered to the page we just left. Repeat only the read,
+  // accepting the first actual result so slow storage never turns into defaults.
+  let timer;
+  const retry = new Promise(resolve => { timer = setTimeout(() => resolve(read()), 1000); });
+  try {
+    return await Promise.race([read(), retry]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 const storage = {
   async get({ key }) {
-    const saved = await Preferences?.get({ key });
+    const saved = Preferences && key === PERSONAL_PREFS_STORAGE_KEY
+      ? await readSettings() : await Preferences?.get({ key });
     return saved?.value != null ? saved : { value: localStorage.getItem(key) };
   },
   async set({ key, value }) {
@@ -48,12 +73,4 @@ window.fchNativeReady = installFchAndroidBridge(window, {
       status.scrollIntoView({ block: 'nearest' });
     }
   },
-});
-
-App?.addListener('backButton', () => {
-  const dialog = [...document.querySelectorAll('dialog[open]')].at(-1);
-  if (dialog) dialog.close();
-  else if (table) table.click();
-  else if (location.hash && location.hash !== '#home') document.getElementById('nav-back').click();
-  else App.minimizeApp();
 });
