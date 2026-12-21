@@ -20,7 +20,8 @@ export function resolveGameRules(kind, saved, seatCount) {
   }
   if (kind === 'pitch') {
     if (seatCount != null) rules.call_partner = seatCount === 5;
-    if (!rules.first_joker_high || !rules.call_partner || rules.points_mode === 'three') rules.allow_call_joker = false;
+    rules.allow_call_joker = false;
+    rules.enable_cut_ritual = false;
   }
   return rules;
 }
@@ -37,8 +38,7 @@ export function summarizeRules(kind, saved, seats) {
       return join(pitchName(r) + ' to ' + r.target_score,
         r.low_to_captor ? 'Trick winner takes low' : 'Two takes itself',
         r.points_mode !== 'three' && (r.first_joker_high ? 'Equal jokers' : 'High & low jokers'),
-        seats === 5 && r.allow_call_joker && 'Can call a joker',
-        !r.must_bid_to_win && 'First to target wins', r.enable_cut_ritual && 'Cut before dealing');
+        r.must_bid_to_win ? 'Bid to win' : 'First to ' + r.target_score);
     case 'tiles': {
       const extra = ['q','z','x'].map(l => [l, r.extra_high_value_tiles + (r['extra_' + l] || 0)]);
       return join(r.auto_challenge_all_words ? 'Check every word' : (r.free_challenges ? 'Free challenges' : 'Miss a challenge, lose a turn'),
@@ -65,37 +65,6 @@ function vignette(label, height, art) {
   figure.setAttribute('aria-label', label);
   figure.innerHTML = `<svg viewBox="0 0 340 ${height}" aria-hidden="true" fill="none" stroke-linejoin="round" stroke-linecap="round">${art}</svg>`;
   return figure;
-}
-
-function jokers() {
-  const card = `
-    <rect x="-29" y="-41" width="58" height="82" rx="5" fill="#fffaf0" stroke="#e0d8c5"/>
-    <g fill="#813558"><path d="M-22-36l3 5-3 5-3-5zM22 36l3-5-3-5-3 5z"/></g>
-    <g stroke="#472644" stroke-width="1.1">
-      <path fill="#496584" d="M-8 13l-10 10 9-1 4 6 5-6 6 6 4-6 8 1-10-10z"/>
-      <path fill="#f1d7b0" d="M-12-4q-2 17 12 22Q12 14 12-4z"/>
-      <path fill="#b8495b" d="M-12-2q-1-14-10-7 3-14 14-8 2-11 10-12 4 3 6 14 12-7 14 6-8-5-10 7z"/>
-      <path fill="#486782" d="M-7-5q-1-20 9-24l3 24z"/>
-      <path fill="#ffedc2" d="M-13 1q11-6 26 0v-5q-10-6-26 0z"/>
-      <path d="M-6 4q2-2 4 0m4 0q2-2 4 0m-10 5q3 5 9 0"/>
-      <g fill="#e7c593"><circle cx="2" cy="-30" r="2"/><circle cx="-22" cy="-8" r="2"/><circle cx="22" cy="-8" r="2"/></g>
-    </g>`;
-  const back = `<rect x="-20" y="-27" width="40" height="54" rx="3" fill="#8d3746" stroke="#fff6e7" stroke-width="2"/>
-    <path d="M-12 0 0-18 12 0 0 18zM-6 0 0-9 6 0 0 9z" stroke="#e6aaaa"/>`;
-  return vignette('May and Jo each have an equal joker. Pat calls a joker on a bid of eight.', 176, `
-    <ellipse cx="170" cy="81" rx="138" ry="65" fill="#1b5b46" stroke="#386953"/>
-    <g class="raised-art">
-      <g transform="translate(132 33) rotate(-9) scale(.72)">${back}</g>
-      <g transform="translate(208 33) rotate(9) scale(.72)">${back}</g>
-      <g transform="translate(51 83) rotate(-13)">${card}</g>
-      <g transform="translate(289 83) rotate(13)">${card}</g>
-      <g transform="translate(170 139) rotate(-5) scale(.74)">${back}</g>
-    </g>
-    <g text-anchor="middle" font-size="14" font-weight="600">
-      <text x="170" y="77" fill="#fff7e8">Pat bids 8</text>
-      <text x="170" y="101" font-family="Georgia,serif" font-style="italic" font-size="19" fill="#fff7e8">“I call a joker.”</text>
-      <text x="47" y="151" fill="currentColor">May</text><text x="293" y="151" fill="currentColor">Jo</text>
-    </g>`);
 }
 
 function tile(ch, points, x, y, angle = 0) {
@@ -229,8 +198,11 @@ export function openRules({ kind, name, rules, seatCount, solo = false, readOnly
     } else {
       r[key] = value;
     }
-    if (kind === 'pitch' && (!r.first_joker_high || !r.call_partner)) r.allow_call_joker = false;
-    if (['seats', 'first_joker_high', 'allow_call_joker', 'auto_challenge_all_words', 'scoring_mode', 'must_bid_to_win', 'extra_high_value_tiles', 'manual_count_aloud'].includes(key)) {
+    if (kind === 'pitch') {
+      r.allow_call_joker = false;
+      r.enable_cut_ritual = false;
+    }
+    if (['seats', 'points_mode', 'first_joker_high', 'auto_challenge_all_words', 'scoring_mode', 'must_bid_to_win', 'extra_high_value_tiles', 'manual_count_aloud'].includes(key)) {
       const pos = body.scrollTop;
       draw();
       (body.querySelector(`[name="${key}"][value="${value}"]`) || body.querySelector(`[name="${key}"]`))?.focus({ preventScroll: true });
@@ -263,19 +235,20 @@ export function openRules({ kind, name, rules, seatCount, solo = false, readOnly
       case 'pitch':
         if (solo && !readOnly) everyday('seats', 'Players', [[4, '4-handed'], [5, '5-handed']]);
         everyday('target_score', 'Play to', { min: 1, max: 999 });
-        everyday('low_to_captor', 'Who keeps the two?', [[false, 'Two takes itself'], [true, 'Trick winner']]);
+        everyday('points_mode', 'Points per hand', [
+          ['thirteen', '13-point'],
+          ['ten', '10-point'],
+          ...(r.points_mode === 'three' ? [['three', r.award_game_point ? '4-point' : '3-point']] : []),
+        ]);
+        everyday('low_to_captor', 'Two of trump', [[false, 'Two takes itself'], [true, 'Trick winner']]);
         if (r.points_mode !== 'three') variation('first_joker_high', 'Jokers', [[true, 'Equal'], [false, 'High & low']],
-          r.first_joker_high ? 'Both rank between the off-jack and ten. In the same trick, the first joker beats the second.' : null);
-        if (seats === 5 && r.call_partner && r.first_joker_high && r.points_mode !== 'three') {
-          variation('allow_call_joker', 'Allow calling a joker as partner', null,
-            r.allow_call_joker
-              ? 'The first to play a joker joins Pat. May and Jo might race to join a strong bid, or both hold back to avoid getting set.'
-              : 'Off by default — two equal jokers do not name one partner.',
-            r.allow_call_joker ? jokers() : null);
-        }
-        variation('must_bid_to_win', 'Winning', [[true, 'Bid & make it'], [false, 'First to target']],
-          r.must_bid_to_win ? 'Scores keep climbing past the target until someone wins on their own bid.' : null);
-        variation('enable_cut_ritual', 'Offer the cut before dealing');
+          r.first_joker_high
+            ? 'First joker played wins. Both rank equally between the off-jack and ten.'
+            : 'High always beats low. The color joker ranks above the black-and-white joker between off-jack and ten.');
+        variation('must_bid_to_win', 'Winning', [[true, 'Bid to win'], [false, 'First to target']],
+          r.must_bid_to_win
+            ? 'You must bid to win. Scores can pass the target on defense — only a made bid ends the game.'
+            : 'First to target wins. Whoever reaches the target wins right away, even without bidding.');
         break;
       case 'tiles':
         everyday('auto_challenge_all_words', 'Look up words', [[true, 'Every play'], [false, 'On challenge']]);

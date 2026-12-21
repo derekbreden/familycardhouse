@@ -11,12 +11,17 @@ import { resolveGameRules, summarizeRules } from '../rules-ui.js';
 const wasm = await readFile(new URL('../../site/solo/solo.wasm', import.meta.url));
 const home = await readFile(new URL('../../site/index.html', import.meta.url), 'utf8');
 
-test('the Pitch readout and the play button respect equal and ranked jokers', () => {
-  const saved = { allow_call_joker: true, target_score: 62 };
+test('the Pitch readout and the play button respect equal and ranked jokers, 10/13-point, and retired options', () => {
+  const saved = { allow_call_joker: true, enable_cut_ritual: true, target_score: 62 };
   const four = resolveGameRules('pitch', saved, 4);
   const five = resolveGameRules('pitch', saved, 5);
-  assert.doesNotMatch(summarizeRules('pitch', four, 4), /call a joker/);
-  assert.match(summarizeRules('pitch', five, 5), /13-point to 62 .*Equal jokers · Can call a joker/);
+  assert.equal(four.allow_call_joker, false);
+  assert.equal(five.allow_call_joker, false);
+  assert.equal(five.enable_cut_ritual, false);
+  assert.doesNotMatch(summarizeRules('pitch', four, 4), /call a joker|Cut before dealing/);
+  assert.match(summarizeRules('pitch', five, 5), /13-point to 62 · Two takes itself · Equal jokers · Bid to win/);
+  const ten = resolveGameRules('pitch', { points_mode: 'ten', must_bid_to_win: false }, 5);
+  assert.match(summarizeRules('pitch', ten, 5), /10-point to 52 .*First to 52/);
   const ranked = resolveGameRules('pitch', { ...saved, first_joker_high: false }, 5);
   assert.equal(ranked.allow_call_joker, false);
   for (const tier of ['high', 'low']) {
@@ -61,17 +66,18 @@ function finishHand(table, words, ask) {
   assert.fail(table.view.summary);
 }
 
-test('the Pitch shelf and the table use the same seats and joker choices', async () => {
+test('the Pitch shelf and the table use the same seats, points mode, and joker choices', async () => {
   const ask = await engine(wasm);
-  const rules = { target_score: 62, allow_call_joker: true, seed: 42 };
+  const rules = { points_mode: 'ten', target_score: 62, allow_call_joker: true, enable_cut_ritual: true, seed: 42 };
   for (const seatCount of [5, 4]) {
     const setup = tableSetup('pitch', { seatCount, rules });
     assert.ok(!('seed' in setup.rules));
     const game = soloTable('pitch', ask, setup);
     assert.equal(game.seats.length, seatCount);
+    assert.equal(game.view.state.rules.points_mode, 'ten');
     assert.equal(game.view.state.rules.target_score, 62);
     assert.equal(game.view.state.rules.call_partner, seatCount === 5);
-    assert.equal(game.view.state.rules.allow_call_joker, seatCount === 5);
+    assert.equal(game.view.state.rules.allow_call_joker, false);
     finishHand(game);
   }
 });

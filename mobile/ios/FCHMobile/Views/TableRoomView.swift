@@ -704,6 +704,8 @@ struct QuickRulesContentView: View {
             var guide: [(String, String)] = []
             if rules["points_mode"] == "thirteen" {
                 guide.append(("Thirteen points", "Ace, two, jack, off-jack, both jokers and ten are each worth one. The three and off-three count three apiece. \(rules.twoRule)."))
+            } else if rules["points_mode"] == "ten" {
+                guide.append(("Ten points", "Ace, two, jack, off-jack, both jokers and ten are each worth one. Only the trump three counts three. \(rules.twoRule)."))
             }
             if rules.hasJokers {
                 guide.append((rules.jokerOrder, rules.flag("first_joker_high")
@@ -713,13 +715,10 @@ struct QuickRulesContentView: View {
             if rules.seats == 5 && rules.flag("call_partner") {
                 let reveal = rules.flag("reveal_partner_immediately") ? "" : " The partner stays hidden until the called card appears."
                 guide.append(("Call a partner", "The bidder names trump and calls a partner card, or goes alone." + reveal))
-                if rules.canCallEqualJoker && rules.flag("allow_call_joker") {
-                    guide.append(("Calling a joker", "The first person to play a joker joins the bidder."))
-                }
             } else if rules.seats == 4 && rules.hasJokers && rules.flag("trump_only") {
                 guide.append(("Partners", "You play with the person opposite. Only the bidding side takes the kitty. Look at the next card or pass the kitty back until it’s empty."))
             }
-            guide.append(("Make the bid", "Fall short and lose the amount you bid. " + (rules.flag("must_bid_to_win") ? "You need to bid and make it to win." : "First to the target wins.")))
+            guide.append(("Make the bid", "Fall short and lose the amount you bid. " + (rules.flag("must_bid_to_win") ? "You must bid to win." : "First to \(rules.target) wins.")))
             return guide
         case .rollingGreen:
             return [("Wash the cards", "Everyone can push the \(rules.count("deck_count")) face-down decks around the green together. Deal \(rules.count("hand_size")) cards apiece when you’re ready."),

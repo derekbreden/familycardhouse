@@ -131,6 +131,8 @@ struct HouseRulesSheetView: View {
             }
             number("Play to", "target_score", range: 1...999)
             RoomLine()
+            options("Points per hand", "points_mode", [("thirteen", "13-point"), ("ten", "10-point")])
+            RoomLine()
             options("Two of trump", "low_to_captor", [(false, "Two takes itself"), (true, "Trick winner")])
         case .tiles:
             options("Word lookup", "auto_challenge_all_words", [(true, "Every word"), (false, "On challenge")])
@@ -164,30 +166,18 @@ struct HouseRulesSheetView: View {
         switch rules.kind {
         case .pitch:
             if rules.hasJokers {
-                options("Jokers", "first_joker_high", [(true, "Equal"), (false, "High and low")])
-                if rules.flag("first_joker_high") {
-                    note("Both rank between the off-jack and ten. The first joker played beats the second in the same trick.")
-                }
-                if rules.canCallEqualJoker {
-                    RoomLine()
-                    toggle("Allow calling a Joker as partner", "allow_call_joker")
-                    if rules.flag("allow_call_joker") {
-                        JokerTable()
-                        note("The first to play a joker joins Pat. May and Jo might race to join a strong bid or both hold back to avoid getting set.")
-                    } else {
-                        note("Off by default — two equal jokers do not name one partner.")
-                    }
-                }
+                options("Jokers", "first_joker_high", [(true, "Equal"), (false, "High & low")])
+                note(rules.flag("first_joker_high")
+                    ? "First joker played wins. Both rank equally between the off-jack and ten."
+                    : "High always beats low. The color joker ranks above the black-and-white joker between off-jack and ten.")
                 RoomLine()
             }
-            toggle("Bid and make it to win", "must_bid_to_win")
-            if rules.flag("must_bid_to_win") {
-                note(rules.seats == 5
-                    ? "You can keep scoring past \(rules.target). Only your own successful bid can win."
-                    : "You can keep scoring past \(rules.target). Your side must make its bid to win.")
-            }
-            RoomLine()
-            toggle("Offer a cut before dealing", "enable_cut_ritual")
+            options("Winning", "must_bid_to_win", [(true, "Bid to win"), (false, "First to \(rules.target)")])
+            note(rules.flag("must_bid_to_win")
+                ? (rules.seats == 5
+                    ? "You must bid to win. Scores can pass \(rules.target) on defense — only your own made bid ends the game."
+                    : "Your side must bid to win. Scores can pass \(rules.target) on defense — only a made bid ends the game.")
+                : "First to \(rules.target) wins right away, even without bidding.")
         case .tiles:
             options("Extra Q, Z & X tiles in the bag", "extra_high_value_tiles",
                     [(0, "None"), (1, "+1 each"), (2, "+2 each")])
@@ -298,43 +288,6 @@ struct HouseRulesSheetView: View {
             .fixedSize(horizontal: false, vertical: true)
             .padding(.top, 5)
             .padding(.bottom, 14)
-    }
-}
-
-private struct JokerTable: View {
-    var body: some View {
-        ZStack {
-            Ellipse().fill(HousePalette.baizeCenter)
-                .frame(width: 240, height: 104)
-            ForEach([-1, 1], id: \.self) { side in
-                PlayingCardBackView(style: .burgundy, width: 25)
-                    .rotationEffect(.degrees(Double(side) * 16))
-                    .offset(x: CGFloat(side) * 42, y: -50)
-            }
-            VStack(spacing: 3) {
-                Text("Pat bids 8").font(.system(size: 14, weight: .medium))
-                Text("“I call a joker.”").font(.system(size: 17, weight: .semibold, design: .serif))
-            }
-            .foregroundStyle(HousePalette.textPrimary)
-            ForEach([-1, 1], id: \.self) { side in
-                PlayingCardView(card: .highJoker, prefs: .default, size: .crest, explicitWidth: 44)
-                    .rotationEffect(.degrees(Double(side) * 14))
-                    .offset(x: CGFloat(side) * 94, y: -21)
-                Text(side < 0 ? "May" : "Jo")
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(HousePalette.textPrimary)
-                    .offset(x: CGFloat(side) * 78, y: 23)
-            }
-            HStack(spacing: -9) {
-                ForEach(0...2, id: \.self) { index in
-                    PlayingCardBackView(style: .burgundy, width: 21)
-                        .rotationEffect(.degrees(Double(index - 1) * 10))
-                }
-            }
-            .offset(y: 46)
-        }
-        .frame(maxWidth: .infinity, minHeight: 160)
-        .accessibilityHidden(true)
     }
 }
 

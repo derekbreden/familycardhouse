@@ -48,13 +48,17 @@ final class FCHMobileTests: XCTestCase {
         var partners = model.soloSetup(.pitch)
         partners.seats = 4
         partners["allow_call_joker"] = true
+        partners["enable_cut_ritual"] = true
         model.startSoloGame(.pitch, seed: 42, setup: partners)
         let active = HouseRules(active: try XCTUnwrap(model.tableSnapshot))
         XCTAssertEqual(active.seats, 4)
         XCTAssertFalse(active.flag("allow_call_joker"))
+        XCTAssertFalse(active.flag("enable_cut_ritual"))
         XCTAssertFalse(active.flag("call_partner"))
         var five = HouseRules(.pitch, seats: 5)
+        five["points_mode"] = "ten"
         five["allow_call_joker"] = true
+        five["enable_cut_ritual"] = true
         five["target_score"] = 62
         model.saveSoloSetup(five)
         XCTAssertEqual(HouseRules(active: try XCTUnwrap(model.tableSnapshot)), active)
@@ -62,10 +66,12 @@ final class FCHMobileTests: XCTestCase {
         let next = HouseRules(active: try XCTUnwrap(model.tableSnapshot))
         XCTAssertEqual(next.seats, 5)
         XCTAssertEqual(next.target, 62)
-        XCTAssertTrue(next.canCallEqualJoker)
-        XCTAssertTrue(next.flag("allow_call_joker"))
+        XCTAssertEqual(next["points_mode"], "ten")
+        XCTAssertFalse(next.flag("allow_call_joker"))
+        XCTAssertFalse(next.flag("enable_cut_ritual"))
         five["first_joker_high"] = false
         XCTAssertEqual(five.payload["allow_call_joker"], false)
+        XCTAssertEqual(five.payload["enable_cut_ritual"], false)
     }
 
     func testRulesMatchAllSixLiveSeatViews() throws {

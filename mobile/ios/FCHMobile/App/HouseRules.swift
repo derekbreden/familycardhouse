@@ -11,8 +11,11 @@ struct HouseRules: Equatable, Codable {
         self.kind = kind
         self.seats = seats ?? kind.defaultSoloPlayerCount
         fields = (try? RustGameSession.defaultRules(for: kind).objectValue) ?? [:]
-        if kind == .pitch { fields["enable_cut_ritual"] = false }
         fields.merge(saved?.objectValue ?? [:]) { _, saved in saved }
+        if kind == .pitch {
+            fields["allow_call_joker"] = false
+            fields["enable_cut_ritual"] = false
+        }
     }
 
     init(active view: SeatViewSnapshot) {
@@ -31,9 +34,6 @@ struct HouseRules: Equatable, Codable {
     func count(_ key: String) -> Int { fields[key]?.intValue ?? 0 }
     var target: Int { count("target_score") }
     var hasJokers: Bool { kind == .pitch && self["points_mode"] != "three" }
-    var canCallEqualJoker: Bool {
-        hasJokers && seats == 5 && flag("call_partner") && flag("first_joker_high")
-    }
 
     var payload: JSONValue {
         var values = fields
@@ -41,7 +41,8 @@ struct HouseRules: Equatable, Codable {
         values.removeValue(forKey: "seed")
         if kind == .pitch {
             values["call_partner"] = .bool(seats == 5)
-            if !canCallEqualJoker { values["allow_call_joker"] = false }
+            values["allow_call_joker"] = false
+            values["enable_cut_ritual"] = false
         }
         return .object(values)
     }
@@ -76,9 +77,7 @@ struct HouseRules: Equatable, Codable {
         case .pitch:
             parts = [pitchMode, "To \(target)", twoRule]
             if hasJokers { parts.append(jokerOrder) }
-            if canCallEqualJoker && flag("allow_call_joker") { parts.append("Joker calls") }
-            if flag("enable_cut_ritual") { parts.append("Cut before dealing") }
-            if !flag("must_bid_to_win") { parts.append("First to target") }
+            parts.append(flag("must_bid_to_win") ? "Bid to win" : "First to \(target)")
         case .rollingGreen:
             parts = ["\(count("deck_count")) decks", "\(count("hand_size")) cards each",
                      flag("include_jokers") ? "With jokers" : "Without jokers"]
