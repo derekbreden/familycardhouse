@@ -149,7 +149,7 @@ export function renderTiles(root, view, ctx) {
     }
     return renderPaperScorePad({ columns, rows });
   };
-  const openScore = () => openPaperPadOverlay(buildTilesPad());
+  const openScore = () => openPaperPadOverlay(buildTilesPad(), ctx.previousGames);
   ctx.setScoreSheet?.(openScore);
 
   const buildDictionaryLookup = () => {

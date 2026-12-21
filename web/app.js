@@ -3,7 +3,7 @@ import { applyPrefs, loadPrefs, savePrefs, openDeck, confirmChoice, element, tab
 import { linkQR } from './qr.js';
 import { VideoHangout } from './video.js';
 import { roadBack } from './games/pitch-deck.js';
-import { renderSeatPod } from './games/common.js';
+import { renderSeatPod, openPaperPadOverlay } from './games/common.js';
 import { renderPitch } from './games/pitch.js';
 import { renderTiles } from './games/tiles.js';
 import { renderNerts } from './games/nerts.js';
@@ -105,6 +105,8 @@ function syncModeChrome() {
   show('lobby-view', !playing);
   show('table-view', playing);
   show('return-to-hand', !playing && state.activeView);
+  show('btn-previous-games', !playing && Boolean(state.house?.history?.length) &&
+    (!state.activeView?.finished || state.house.history.length > 1));
   el('btn-start-game').classList.toggle('primary', !state.activeView || state.activeView.finished);
   if (!playing) {
     const view = state.activeView;
@@ -183,7 +185,11 @@ async function boot() {
     try { state.token = localStorage.getItem(tokenKey); } catch {}
   }
   if (state.token) {
-    try { return await enterHouse(); }
+    try {
+      await enterHouse();
+      if (housePath && hash.has('admin') && state.house.is_admin) rememberSeat(state.token);
+      return;
+    }
     catch (error) {
       if (error.status !== 401 && error.status !== 403) throw error;
       rememberSeat(null);
@@ -743,6 +749,36 @@ async function playAgain() {
   catch (error) { el('table-feedback').textContent = error.message; }
 }
 
+function previousGames() {
+  if (!state.house.history?.length) return null;
+  const list = element('section', 'past-games');
+  list.append(element('h2', '', 'Previous games'));
+  const date = new Intl.DateTimeFormat(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
+  for (const match of [...state.house.history].reverse()) {
+    const entry = element('details');
+    const title = element('summary');
+    const game = state.house.catalog.find(g => g.kind === match.game)?.name || gameTitles[match.game];
+    title.append(element('strong', '', game), ' · ' + date.format(match.finished_at_ms));
+    const winners = match.results?.filter(row => row.won).map(row => row.names.join(' & ')) || [];
+    const result = winners.length > 1 ? winners.join(' and ') + ' tied'
+      : winners.length ? winners[0] + ' won' : match.participants.join(' · ');
+    title.append(element('span', '', result));
+    const scores = element('dl');
+    for (const { names, score, won } of match.results || []) {
+      scores.append(element('dt', '', names.join(' & ')), element('dd', won ? 'won' : '', String(score)));
+    }
+    if (scores.childElementCount) {
+      entry.append(title, scores);
+      list.append(entry);
+    } else {
+      const line = element('div');
+      line.append(...title.childNodes);
+      list.append(line);
+    }
+  }
+  return list;
+}
+
 function renderGameView(view) {
   const previous = state.activeView;
   if (previous?.finished && !view.finished) state.viewingLobby = false;
@@ -753,6 +789,13 @@ function renderGameView(view) {
     state.viewingLobby = true;
   }
   state.activeView = state.house.active_game = view;
+  if (view.finished && !previous?.finished) {
+    json('/api/house').then(house => {
+      if (state.house.house_id !== house.house_id || house.history?.length < state.house.history?.length) return;
+      state.house.history = house.history;
+      syncModeChrome();
+    }).catch(() => {});
+  }
   syncModeChrome();
   if (!inGame()) return renderSeats();
   const gameName = state.house.catalog.find(g => g.kind === view.kind)?.name || 'Game';
@@ -770,7 +813,7 @@ function renderGameView(view) {
   renderers[view.kind](root, view, {
     newGame, seats: state.house.seats, onlineSeatIds: state.house.online_seat_ids,
     mySeatId: view.seat || state.house.your_seat_id, isAdmin: state.house.is_admin,
-    video, sendAction, prefs: state.prefs,
+    video, sendAction, previousGames, prefs: state.prefs,
     playAgain: state.house.is_admin && view.finished ? playAgain : undefined,
     rerender: () => { if (state.activeView === view) renderGameView(view); },
     setScoreSheet: tools.setScoreSheet,
@@ -1168,6 +1211,7 @@ function bindControls() {
     renderSeats();
     el('btn-return-table').focus();
   };
+  el('btn-previous-games').onclick = () => openPaperPadOverlay(null, previousGames);
   el('btn-return-table').onclick = () => {
     state.viewingLobby = false;
     renderGameView(state.activeView);

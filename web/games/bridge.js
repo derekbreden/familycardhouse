@@ -185,7 +185,7 @@ export function renderBridge(root, view, ctx) {
 
   const openScore = () => openPaperPadOverlay(renderBridgeTPad({
     state: st, scores: view.scores || {}, seats, mySeatId: me, isFinished: Boolean(view.finished),
-  }));
+  }), ctx.previousGames);
   ctx.setScoreSheet?.(openScore);
   if (ctx.setTableMenuContent) {
     const auction = document.createElement('details');

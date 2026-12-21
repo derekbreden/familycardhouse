@@ -138,7 +138,7 @@ export function renderRollingGreen(root, view, ctx) {
     });
     return renderPaperScorePad({ columns, rows });
   };
-  const openScore = () => openPaperPadOverlay(buildRGPad());
+  const openScore = () => openPaperPadOverlay(buildRGPad(), ctx.previousGames);
   ctx.setScoreSheet?.(openScore);
 
   let wash;

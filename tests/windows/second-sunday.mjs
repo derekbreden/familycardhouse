@@ -254,6 +254,16 @@ async function secondSunday(saved) {
     assert.equal(await p.locator('.pc-held').count(), 9);
   }
   await capture(hostPage, '05-table');
+  await hostPage.locator('.pc-scores').click();
+  const previous = hostPage.locator('.past-games details').first();
+  await previous.locator('summary').click();
+  const record = saved.history.at(-1);
+  assert.equal(await previous.locator('dd').count(), 5);
+  const winner = record.results.find(row => row.won);
+  assert.ok((await previous.innerText()).includes(winner.names[0] + ' won'));
+  assert.equal(await previous.locator('.won').innerText(), String(winner.score));
+  await capture(hostPage, '05-previous');
+  await hostPage.locator('.paper-done').click();
   const cards = () => hostPage.locator('.pc-held').evaluateAll((els) => els.map((n) => n.dataset.card));
   const hand = await cards();
   const deal = (await api('GET', '/api/house')).active_game;

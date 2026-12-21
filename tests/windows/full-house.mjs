@@ -33,6 +33,7 @@ async function playPitch(pages) {
     await page.locator('.pc-turn').waitFor();
     await page.locator('.pc-held').first().waitFor();
     await page.waitForFunction(() => document.querySelector('.pc-held')?.clientHeight > 0);
+    assert.equal(await page.locator('.pc-seats > .pc-chair:last-child.pc-video-self').count(), 1);
     const geometry = await page.evaluate(() => {
       const boxes = selector => Array.from(document.querySelectorAll(selector), el => el.getBoundingClientRect())
         .filter(b => b.width > 0 && b.height > 0);
@@ -85,7 +86,18 @@ async function playPitch(pages) {
   assert.deepEqual(await picked.boundingBox(), original);
   await page.mouse.click(x, y);
   for (const guest of pages) await guest.locator(`.pt-spot[data-card="${id}"]`).waitFor();
-  console.log('Pitch auction, partner call, camera clearance and delayed second click passed.');
+  for (let i = 1; i < pages.length; i++) {
+    const next = await active('.pc-held:enabled');
+    await next.dblclick();
+    await next.waitFor({state:'detached'});
+  }
+  const pile = page.locator('.pc-open-trick');
+  await pile.click();
+  const review = page.getByRole('dialog', { name: 'Tricks this hand' });
+  await review.getByText(/won trick 1/).waitFor();
+  assert.equal(await review.locator('.pt-spot').count(), 5);
+  await review.getByRole('button', { name: 'Done' }).click();
+  console.log('Pitch auction, partner call, camera order, slow second click and trick review passed.');
 }
 
 async function main() {

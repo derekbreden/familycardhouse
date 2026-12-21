@@ -1240,7 +1240,7 @@ export function renderBridgeTPad({ state, scores, seats, mySeatId, isFinished = 
 }
 
 /// Clean tabletop modal overlay laid directly over the dimmed green felt to glance at a score sheet.
-export function openPaperPadOverlay(contentEls) {
+export function openPaperPadOverlay(contentEls, previousGames) {
   document.querySelector('.paper-pad-backdrop')?.close();
   const backdrop = document.createElement('dialog');
   backdrop.className = 'paper-pad-backdrop';
@@ -1261,6 +1261,8 @@ export function openPaperPadOverlay(contentEls) {
   for (const el of items) {
     if (el) modal.append(el);
   }
+  const previous = previousGames?.();
+  if (previous) modal.append(previous);
   backdrop.append(modal);
   document.body.append(backdrop);
   backdrop.showModal();

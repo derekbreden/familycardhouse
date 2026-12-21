@@ -2654,6 +2654,19 @@ dialog.paper-pad-backdrop::backdrop { background: transparent; }
   display: block; min-height: 44px; min-width: 44px; padding: 6px 10px; border: 0; cursor: pointer;
   font: 600 1rem system-ui; color: #146045; background: transparent; margin: auto;
 }
+.past-games {
+  width: min(100%, 480px); min-width: 0; padding: 18px 22px; border-radius: 9px;
+  background: #fff9ea; color: #132f2e; box-shadow: 0 4px 14px #05191552;
+  text-align: left; overflow-wrap: anywhere; color-scheme: light;
+}
+.past-games h2 { font: 600 1.45rem Georgia, serif; color: inherit; margin: 0 0 10px; }
+.past-games :is(details, div) { border-top: 1px solid #0b323428; }
+.past-games :is(summary, div) { padding-block: 12px; line-height: 1.35; }
+.past-games summary { cursor: pointer; }
+.past-games span { display: block; font-size: 1rem; color: #385d53; margin-top: 3px; }
+.past-games dl { margin: 0 0 10px; display: grid; gap: 6px 10px; grid-template-columns: 1fr auto; }
+.past-games dd { text-align: right; margin: 0; font-weight: 650; font-variant-numeric: tabular-nums; }
+.past-games .won { outline: 2px solid #b03324; outline-offset: 2px; border-radius: 48%; transform: rotate(-4deg); }
 .paper-done { justify-self: end; color: #fff; margin: 0; }
 .paper-write { text-decoration: underline; text-underline-offset: 4px; }
 .paper-write:disabled { cursor: default; text-decoration: none; color: #192e27; }
@@ -2820,6 +2833,12 @@ body.in-game:has(.pitch-surface) #table-feedback:empty { display: none; }
 .pitch-surface:not(.pc-row) .pc-collected .pt-spot { --edge: calc((100% - var(--trick-lane)) / 2 + 77px); }
 .pc-collected.pc-mine .pt-spot { top: calc(var(--trick-bottom) - var(--w) * .7 - 20px); }
 .pc-collected .pt-won { z-index: 8; }
+.pc-open-trick {
+  position: absolute; inset: -6px -10px -43px; display: block; pointer-events: auto; cursor: pointer;
+  border: 0; padding: 0; background: transparent; border-radius: 6px; min-width: 44px; min-height: 44px;
+}
+.pc-open-trick:focus-visible { outline: 2px solid #fff6de; }
+.pc-collected .pt-won:has(.pc-open-trick:hover) .pc-player strong { text-decoration: underline; }
 .pc-collected .pc-player { display: none; }
 .pc-collected .pt-won .pc-player {
   display: block; width: 136px; left: calc(50% - 68px); rotate: calc(-4deg * var(--delta));

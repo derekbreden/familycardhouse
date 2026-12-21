@@ -385,7 +385,7 @@ export function renderPitch(root, view, ctx) {
     }
     return renderPaperScorePad({ columns, rows });
   };
-  const openScore = () => openPaperPadOverlay(buildPitchPad());
+  const openScore = () => openPaperPadOverlay(buildPitchPad(), ctx.previousGames);
   ctx.setScoreSheet?.(openScore);
 
   const buildPitchFeltSummary = (ledger) => {
@@ -1147,6 +1147,12 @@ function pitchTricks(root, view, ctx) {
             key => `${key} ${pitchPace.sweep}ms ease-in-out`).join(',');
         }
         field.classList.add('pc-collected');
+        const review = document.createElement('button');
+        review.className = 'pc-open-trick';
+        review.type = 'button';
+        review.setAttribute('aria-label', 'Review trick ' + last.number + ', won by ' + name(last.winner));
+        review.onclick = () => openBook(last.number, null, review);
+        winner.append(review);
         const final = last.plays.at(-1);
         winner.querySelector('.pc-player').replaceChildren(
           trickNode('strong', '', name(last.winner) + ' won'),

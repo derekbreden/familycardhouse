@@ -359,7 +359,7 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     self.replaceChildren(self.querySelector('.fch-seat-video-frame'));
     self.querySelector('.fch-seat-monogram')?.remove();
     local.append(self,element('div','pc-caption','You'));
-    seats.insertBefore(local,seats.children[Math.ceil(opponents.length/2)] || null);
+    seats.append(local);
     table.classList.add('pc-live');
   }
   center.className = 'pc-center';

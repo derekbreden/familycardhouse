@@ -107,7 +107,7 @@ export function renderNerts(root, view, ctx) {
     });
     return renderPaperScorePad({ columns, rows });
   };
-  const openScore = () => openPaperPadOverlay(buildNertsPad());
+  const openScore = () => openPaperPadOverlay(buildNertsPad(), ctx.previousGames);
   ctx.setScoreSheet?.(openScore);
 
   const scoring = view.phase === 'round_summary' || view.phase === 'game_over' || Boolean(view.finished);
