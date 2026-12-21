@@ -165,7 +165,9 @@ final class TableMenuTests: XCTestCase {
             XCTAssertEqual(model.tableSnapshot, snapshots[index], games[index].title)
             model.resumeSoloAfterMenu()
         }
-        for _ in 0..<40 {
+        let longest = snapshots.map { HouseSessionModel.soloAIDelay(for: $0, after: $0.pitchState()) }.max() ?? 0
+        let deadline = ContinuousClock.now + .milliseconds(longest + 1_000)
+        while ContinuousClock.now < deadline {
             if hands.indices.allSatisfy({ hands[$0].view.version > snapshots[$0].version }) { break }
             try await Task.sleep(for: .milliseconds(100))
         }

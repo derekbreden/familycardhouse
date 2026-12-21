@@ -290,7 +290,8 @@ final class FCHMobileCoreTests: XCTestCase {
     func testOfflinePracticePitchWinningAndSplitBranches() throws {
         let start = PracticePitchState.initial
         XCTAssertEqual(start.phase, .trickOneChoice)
-        XCTAssertEqual(start.tablePlays.count, 4)
+        XCTAssertEqual(start.tablePlays.map(\.seat), [.grandpa, .may, .frank])
+        XCTAssertEqual(start.tablePlays.map(\.card.rank), [13, 10, 9])
         XCTAssertEqual(start.yourHand, [PracticePitchState.aceOfHearts, PracticePitchState.fourOfHearts])
 
         // Branch 1: Duck with 4♥ -> Grandpa's K♥ takes trick 1, then A♥ takes trick 2 (2-0 win)
@@ -298,6 +299,8 @@ final class FCHMobileCoreTests: XCTestCase {
         XCTAssertEqual(afterDuck.phase, .trickTwoAfterGrandpaWon)
         XCTAssertEqual(afterDuck.completedTricks.first?.winner, .grandpa)
         XCTAssertEqual(afterDuck.yourHand, [PracticePitchState.aceOfHearts])
+        XCTAssertEqual(afterDuck.tablePlays.map(\.seat), [.grandpa, .frank])
+        XCTAssertEqual(afterDuck.playedCard(for: .grandpa), PracticeCard(suit: .hearts, rank: 3))
         XCTAssertEqual(afterDuck.playedCard(for: .frank), PracticeCard(suit: .hearts, rank: 12))
 
         let wonBoth = try XCTUnwrap(afterDuck.playing(PracticePitchState.aceOfHearts))
@@ -319,6 +322,7 @@ final class FCHMobileCoreTests: XCTestCase {
         XCTAssertTrue(split.isFinished)
         XCTAssertFalse(split.partnershipWonBoth)
         XCTAssertEqual(split.completedTricks.map(\.winner), [.you, .frank])
+        XCTAssertEqual(split.tablePlays.map(\.card.rank), [4, 3, 12])
     }
 
     func testPracticeCardOrderingFollowsHandednessAndCardSort() {
@@ -380,32 +384,6 @@ final class FCHMobileCoreTests: XCTestCase {
         let strengths = expected.compactMap { $0.trumpStrength(for: trump) }
         XCTAssertEqual(strengths, Array((1...17).reversed()))
         XCTAssertEqual(PitchCard.full54Deck.filter { $0.isTrump(for: trump) }.count, 17)
-    }
-
-    func testPitchOpeningDealPlaysAllSixTricksToThirteenPointSummary() throws {
-        var state = PitchTableState.openingDeal
-        XCTAssertEqual(state.turnSeat, .you)
-        XCTAssertEqual(state.currentTrick.count, 3)
-        XCTAssertEqual(state.yourHand.count, 6)
-
-        var safety = 0
-        while !state.isHandFinished && safety < 80 {
-            safety += 1
-            if state.currentTrick.count == 5 {
-                state = state.collectCompletedTrick()
-            } else if state.turnSeat == .you {
-                let legal = state.legalCards(for: .you)
-                XCTAssertFalse(legal.isEmpty)
-                state = try XCTUnwrap(state.playing(legal[0]))
-            } else {
-                state = try XCTUnwrap(state.playBestAICard())
-            }
-        }
-        XCTAssertTrue(state.isHandFinished)
-        let summary = try XCTUnwrap(state.summary)
-        XCTAssertEqual(state.ourTricksWon + state.theirTricksWon, 6)
-        XCTAssertGreaterThanOrEqual(summary.ourRawPoints + summary.theirRawPoints, 10)
-        XCTAssertLessThanOrEqual(summary.ourRawPoints + summary.theirRawPoints, 13)
     }
 
     func testRollingGreenPhysicsStaysInsideCircularFeltArena() {
@@ -523,8 +501,6 @@ final class FCHMobileCoreTests: XCTestCase {
             XCTAssertTrue(seenPhases.contains("auction"))
             XCTAssertTrue(seenPhases.contains("choose_trump_and_partner"))
             XCTAssertTrue(seenPhases.contains("play"))
-            // Formulaic auto-discard skips Exchange unless a seat holds >6 protected cards;
-            // either way, exchangeLog records what each seat kept/drew/burned.
             let finalSpec = try XCTUnwrap(try session.view(for: nil).pitchState())
             XCTAssertTrue(finalSpec.rules.firstJokerHigh)
             XCTAssertFalse(finalSpec.rules.lowToCaptor)
@@ -1095,6 +1071,12 @@ final class FCHMobileCoreTests: XCTestCase {
                 XCTAssertTrue(state.rules.effectiveTrumpOnly)
 
                 if view.phase == "play", let trump = state.trump {
+                    XCTAssertEqual(state.handCounts[actor], state.yourHand.count)
+                    let hasTrump = state.yourHand.contains {
+                        CardHandOrdering.pitchTrumpStrength($0, trump: trump, pointsMode: state.rules.pointsMode) != nil
+                    }
+                    XCTAssertEqual(state.legal.canAnnounceOut, !hasTrump)
+                    XCTAssertEqual(state.legal.playableCardIDs.isEmpty, !hasTrump)
                     for cardID in state.legal.playableCardIDs {
                         let card = try XCTUnwrap(state.yourHand.first(where: { $0.id == cardID }))
                         XCTAssertNotNil(
@@ -1107,6 +1089,15 @@ final class FCHMobileCoreTests: XCTestCase {
                 _ = try session.applyAction(seatID: actor, action: action)
             }
             XCTAssertTrue(reachedSummary, "Seed \(seed) failed to complete trump-only hand")
+            let summary = try XCTUnwrap(session.view(for: nil).pitchState())
+            let ledger = try XCTUnwrap(summary.lastLedger)
+            XCTAssertEqual(ledger.biddingTeamPoints + ledger.defendingTeamPoints, ledger.totalAwardedPoints)
+            let played = summary.completedTricks.flatMap(\.plays).map(\.card)
+            let laid = summary.laidHands.flatMap(\.cards)
+            let physical = Set((played + laid).map(\.id))
+            let awarded = ledger.awards.filter { $0.wonBy != nil }.compactMap { $0.card?.id }
+            XCTAssertTrue(Set(awarded).isSubset(of: physical))
+            XCTAssertEqual(Set(awarded).count, awarded.count)
         }
     }
 

@@ -17,6 +17,8 @@ extension PitchPace {
         case "auction": return bid + (state.auction.history.isEmpty ? deal : 0)
         case "choose_trump", "choose_trump_and_partner": return declare
         case "play":
+            if let prior, prior.outHands.count < state.outHands.count,
+               prior.lastTrick?.number == state.lastTrick?.number { return 1800 }
             if let last = state.currentTrick.last {
                 let burned = state.seatExchange[last.seat]?.burnedTrumps ?? 0
                 return state.lastTrick == nil && burned > 0 ? afterBurn : 1350
@@ -80,7 +82,7 @@ struct PitchTrickLayout {
     let reserveDrawLift: Bool
 
     init(_ state: PitchSeatState, viewer: String) {
-        let closing = state.currentTrick.isEmpty ? state.lastTrick : nil
+        let closing = state.currentTrick.isEmpty && state.showingOff == nil ? state.lastTrick : nil
         let visible = closing?.plays ?? state.currentTrick
         plays = visible
         let played = Set(visible.map(\.seat))
@@ -88,7 +90,10 @@ struct PitchTrickLayout {
             guard !played.contains(seat), let count = state.handCounts[seat], count > 0 else { return nil }
             return max(0, count - state.rules.keepCards)
         } : []
-        burns = visible.map { $0.burnedCards.count } + pending
+        // A hand put down this round still had a place when the lead landed.
+        let round = closing?.number ?? state.completedTricks.count + 1
+        let outThisTrick = state.outHands.filter { $0.cards.count == state.rules.keepCards - round + 1 }
+        burns = visible.map { $0.burnedCards.count } + pending + Array(repeating: 0, count: outThisTrick.count)
 
         // Size the lane for the hand just after the lead. The last reply and
         // the completed trick use that same lane until the winner gathers it.
@@ -136,12 +141,15 @@ struct PitchSwipe {
 struct PitchPresentation {
     let position: PitchOpening.Position
     let motion: PitchOpening?
+    let release: PitchRelease?
 
     init(_ next: PitchOpening.Position, after previous: Self?, swipe: PitchSwipe? = nil, start: Date = .now) {
         if let previous, previous.position.table == next.table, previous.position.version == next.version {
             position = next.withInitialDiscard(next.initialDiscard ?? previous.position.initialDiscard)
             motion = previous.motion
+            release = previous.release
         } else {
+            release = previous.flatMap { PitchRelease(from: $0.position, to: next, swipe: swipe) }
             let opening = PitchOpening(from: previous?.position ?? next, to: next, swipe: swipe, start: start)
             let carriedDiscard: WireCard? = {
                 if let explicit = next.initialDiscard { return explicit }
@@ -156,6 +164,29 @@ struct PitchPresentation {
             position = next.withInitialDiscard(carriedDiscard)
             motion = opening
         }
+    }
+}
+
+struct PitchRelease {
+    let before: PitchOpening.Position
+    let swipe: PitchSwipe?
+
+    init?(from old: PitchOpening.Position, to new: PitchOpening.Position, swipe: PitchSwipe?) {
+        guard old.table == new.table, old.phase == "play", old.version < new.version,
+              new.outCount > old.outCount || (new.showingOff != nil && old.showingOff != new.showingOff)
+                || new.phase == "hand_summary" || new.phase == "game_over"
+        else { return nil }
+        self.before = old
+        self.swipe = swipe
+    }
+
+    func source(_ card: WireCard, seat: String, chair: CGPoint) -> (CGPoint, CGFloat) {
+        guard before.table.seat == seat, let index = before.hand.firstIndex(of: card) else {
+            return (chair, before.back)
+        }
+        var point = before.center(index)
+        if swipe?.card == card.id { point.y += swipe?.offset ?? 0 }
+        return (point, before.layout.card)
     }
 }
 
@@ -193,56 +224,14 @@ struct PitchOpening {
         let firstBid: Bool
         let firstTrick: Bool
         let exchanging: Bool
-        let initialDiscard: WireCard?
+        let outCount: Int
+        let showingOff: PitchShownCardWire?
+        private(set) var initialDiscard: WireCard?
 
         func withInitialDiscard(_ card: WireCard?) -> Position {
             var copy = self
-            copy = Position(
-                table: table, version: version, phase: phase, hand: hand, counts: counts,
-                layout: layout, discard: discard, seatCenter: seatCenter, back: back,
-                lastPlay: lastPlay, lifted: lifted, draws: draws, setAside: setAside,
-                drawOrder: drawOrder, kittyCards: kittyCards, publicBurns: publicBurns,
-                burned: burned, kitty: kitty, holder: holder, lastPass: lastPass,
-                trump: trump, firstBid: firstBid, firstTrick: firstTrick,
-                exchanging: exchanging, initialDiscard: card
-            )
+            copy.initialDiscard = card
             return copy
-        }
-
-        private init(
-            table: Table, version: UInt64, phase: String, hand: [WireCard], counts: [String: Int],
-            layout: PitchHandPlaces, discard: CGPoint?, seatCenter: CGPoint, back: CGFloat,
-            lastPlay: PitchTrickPlayWire?, lifted: Bool, draws: [UInt32], setAside: Set<UInt32>,
-            drawOrder: [UInt32], kittyCards: [WireCard], publicBurns: [String: Int],
-            burned: [UInt32], kitty: Int, holder: String?, lastPass: PitchKittyPass?,
-            trump: WireSuit?, firstBid: Bool, firstTrick: Bool, exchanging: Bool,
-            initialDiscard: WireCard?
-        ) {
-            self.table = table
-            self.version = version
-            self.phase = phase
-            self.hand = hand
-            self.counts = counts
-            self.layout = layout
-            self.discard = discard
-            self.seatCenter = seatCenter
-            self.back = back
-            self.lastPlay = lastPlay
-            self.lifted = lifted
-            self.draws = draws
-            self.setAside = setAside
-            self.drawOrder = drawOrder
-            self.kittyCards = kittyCards
-            self.publicBurns = publicBurns
-            self.burned = burned
-            self.kitty = kitty
-            self.holder = holder
-            self.lastPass = lastPass
-            self.trump = trump
-            self.firstBid = firstBid
-            self.firstTrick = firstTrick
-            self.exchanging = exchanging
-            self.initialDiscard = initialDiscard
         }
 
         func raised(_ card: WireCard) -> Bool {
@@ -287,6 +276,8 @@ struct PitchOpening {
             firstBid = snapshot.phase == "auction" && state.auction.history.isEmpty
             firstTrick = state.lastTrick == nil && state.currentTrick.isEmpty
             exchanging = state.rules.effectiveTrumpOnly && !state.exchangeLog.isEmpty
+            outCount = state.outHands.count
+            showingOff = state.showingOff
             self.initialDiscard = initialDiscard
         }
     }

@@ -166,7 +166,17 @@ final class PitchOpeningTests: XCTestCase {
             let actor = try XCTUnwrap(table.activeSeats.first)
             let view = try game.view(for: actor)
             let before = try position(view)
-            let choices = try XCTUnwrap(view.pitchState()?.legal.playableCardIDs)
+            let legal = try XCTUnwrap(view.pitchState()?.legal)
+            if legal.canAnnounceOut {
+                try act(["action": "announce_out"], at: game)
+                let next = try position(game.view(for: actor))
+                XCTAssertEqual(next.outCount, before.outCount + 1)
+                XCTAssertTrue(next.hand.isEmpty)
+                XCTAssertNotNil(PitchPresentation(next, after: PitchPresentation(before, after: nil)).release)
+                table = try game.view(for: nil)
+                continue
+            }
+            let choices = legal.playableCardIDs
             let card = try XCTUnwrap(before.hand.first { choices.contains($0.id) })
             let swipe = plays == 0 ? PitchSwipe(card: card.id, offset: -96) : nil
             try act(["action": "play_card", "card_id": .from(card.id)], at: game)
@@ -214,7 +224,95 @@ final class PitchOpeningTests: XCTestCase {
             table = try game.view(for: nil)
         }
         XCTAssertEqual(table.phase, "hand_summary")
-        XCTAssertEqual(plays, 15)
+        let last = try XCTUnwrap(table.pitchState())
+        let trumpsLeft = last.laidHands.flatMap(\.cards).filter {
+            CardHandOrdering.pitchTrumpStrength($0, trump: .diamonds, pointsMode: last.rules.pointsMode) != nil
+        }
+        XCTAssertEqual(plays + trumpsLeft.count, 15)
+    }
+
+    func testFiveChairsKeepTheOffAcePrivateUntilShownThenCountTheLaidHandsOnce() throws {
+        let players = Array(seats.prefix(5))
+        let game = try RustGameSession(kind: .pitch, seatIDs: players,
+                                       rules: HouseRules(.pitch, seats: 5).payload, seed: 7)
+        for _ in 0..<4 { try act(["action": "pass"], at: game) }
+        try act(["action": "bid", "amount": 7], at: game)
+        try act(["action": "choose_trump", "suit": "hearts", "call_partner_rank": "jack"], at: game)
+        let publicDeal = try XCTUnwrap(game.view(for: nil).pitchState())
+        XCTAssertEqual(Set(publicDeal.handCounts.values), [6])
+        let two = try XCTUnwrap(game.view(for: "May").pitchState())
+        XCTAssertEqual(two.seatExchange["May"]?.discardedOffsuit, 3)
+        XCTAssertEqual(two.yourHand.filter { $0.suit == .hearts }.count, 2)
+        var called = false
+        for _ in 0..<16 {
+            let actor = try XCTUnwrap(game.view(for: nil).activeSeats.first)
+            let state = try XCTUnwrap(game.view(for: actor).pitchState())
+            if state.legal.canAnnounceOut {
+                XCTAssertTrue(state.legal.playableCardIDs.isEmpty)
+                if actor == "May" {
+                    XCTAssertEqual(state.yourHand.count, 4)
+                    XCTAssertEqual(try game.view(for: "You").pitchState()?.handCounts["May"], 4)
+                }
+                try act(["action": "announce_out"], at: game)
+            } else {
+                if !called && actor == "Frank" {
+                    called = true
+                    let ids = state.legal.playableCardIDs
+                    XCTAssertEqual(state.yourHand.filter { ids.contains($0.id) }.map(\.shortLabel), ["J♥"])
+                }
+                let card = try XCTUnwrap(state.legal.playableCardIDs.first)
+                try act(["action": "play_card", "card_id": .from(card)], at: game)
+            }
+        }
+        XCTAssertTrue(called)
+        let offer = try game.view(for: "Jo")
+        let held = try XCTUnwrap(offer.pitchState())
+        let previous = try position(offer)
+        let ace = try XCTUnwrap(held.legal.showOffCardIDs.first)
+        XCTAssertEqual(held.legal.showOffCardIDs.count, 2)
+        XCTAssertTrue(held.legal.playableCardIDs.isEmpty)
+        XCTAssertEqual(SoloGameBot.chooseAction(for: "Jo", kind: .pitch, seatView: offer)?["action"], "announce_out")
+        for seat in players.dropLast() {
+            let peer = try XCTUnwrap(game.view(for: seat).pitchState())
+            XCTAssertTrue(peer.legal.showOffCardIDs.isEmpty)
+            XCTAssertNil(peer.showingOff)
+            XCTAssertEqual(peer.handCounts["Jo"], 3)
+        }
+        XCTAssertThrowsError(try act(["action": "play_card", "card_id": .from(ace)], at: game))
+        try act(["action": "show_off_card", "card_id": .from(ace)], at: game)
+        let shown = try position(game.view(for: "Jo"))
+        let index = try XCTUnwrap(previous.hand.firstIndex { $0.id == ace })
+        let toss = try XCTUnwrap(PitchRelease(from: previous, to: shown, swipe: PitchSwipe(card: ace, offset: -76)))
+        let source = toss.source(previous.hand[index], seat: "Jo", chair: .zero)
+        XCTAssertEqual(source.0.y, previous.center(index).y - 76)
+        XCTAssertNil(PitchPresentation(shown, after: nil).release)
+        for seat in players {
+            let view = try game.view(for: seat)
+            let state = try XCTUnwrap(view.pitchState())
+            XCTAssertEqual(view.activeSeats, ["Jo"])
+            XCTAssertEqual(state.showingOff?.seat, "Jo")
+            XCTAssertEqual(state.showingOff?.card.id, ace)
+            XCTAssertEqual(state.handCounts["Jo"], 3)
+            XCTAssertEqual(state.currentTrick, held.currentTrick)
+            XCTAssertEqual(state.legal.canAnnounceOut, seat == "Jo")
+            XCTAssertTrue(state.legal.showOffCardIDs.isEmpty)
+        }
+
+        try act(["action": "announce_out"], at: game)
+        let done = try XCTUnwrap(game.view(for: nil).pitchState())
+        XCTAssertNil(done.showingOff)
+        XCTAssertEqual(done.outHands.last?.seat, "Jo")
+        XCTAssertEqual(done.outHands.last?.cards, held.yourHand)
+        XCTAssertEqual(done.laidHands.map(\.seat), ["You", "Frank"])
+        XCTAssertEqual(done.lastTrick?.plays, held.currentTrick)
+        let ledger = try XCTUnwrap(done.lastLedger)
+        XCTAssertFalse(ledger.awards.contains { $0.card?.id == ace })
+        let group = ["You", "Frank"]
+        let tally = PitchCount(ledger.awards, members: group)
+        XCTAssertEqual(tally.ordered.count, 9)
+        XCTAssertEqual((1...3).map { tally.total(through: $0) }, [3, 6, 7])
+        XCTAssertEqual(tally.total(through: 9), ledger.biddingTeamPoints)
+        XCTAssertEqual(ledger.biddingTeamPoints, 13)
     }
 
     func testFifthPlayerBurnsWithoutMovingTheFourLandedCards() throws {

@@ -664,10 +664,27 @@ enum PitchScorePadBuilder {
 
 // MARK: - Pitch hand tally
 
+struct PitchCount {
+    let ordered: [PitchPointAwardWire]
+
+    init(_ awards: [PitchPointAwardWire], members: [String]) {
+        var seen = Set<UInt32>()
+        ordered = awards.filter { award in
+            guard let owner = award.wonBy, members.contains(owner), let id = award.card?.id else { return false }
+            return seen.insert(id).inserted
+        }.sorted { $0.points > $1.points }
+    }
+
+    func total(through count: Int) -> Int {
+        ordered.prefix(count).reduce(0) { $0 + $1.points }
+    }
+}
+
 struct PitchHandTallySlipView: View {
     @Environment(\.tableSeats) private var tableSeats
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var counted = false
+    @State private var countedThrough = 0
     @State private var review: Selection?
     let state: PitchSeatState
     let ledger: PitchHandLedgerWire
@@ -676,6 +693,13 @@ struct PitchHandTallySlipView: View {
     let prefs: PersonalPrefs
     let compact: Bool
     let tight: Bool
+    let countWidth: CGFloat
+    let arrival: ((String, WireCard) -> (CGPoint, CGFloat))?
+    @State private var handsDown = false
+
+    private var familyCount: Bool { state.seats.count == 5 && state.rules.pointsMode == "thirteen" }
+    private var followsCount: Bool { familyCount && arrival != nil && !reduceMotion }
+    private var countCardWidth: CGFloat { tight ? 40 : compact ? 46 : 58 }
 
     private struct Selection: Identifiable {
         let trick: PitchCompletedTrickWire
@@ -735,10 +759,14 @@ struct PitchHandTallySlipView: View {
             .accessibilityElement(children: .combine)
             ForEach(Array(groups.enumerated()), id: \.offset) { i, members in
                 Rectangle().fill(Color.white.opacity(0.24)).frame(height: 1)
-                side(members)
-                    .opacity(counted || reduceMotion ? 1 : 0.55)
-                    .offset(y: counted || reduceMotion ? 0 : -4)
-                    .animation(reduceMotion ? nil : .easeOut(duration: 0.36).delay(Double(i) * 0.22), value: counted)
+                if familyCount {
+                    countingSide(members)
+                } else {
+                    side(members)
+                        .opacity(counted || reduceMotion ? 1 : 0.55)
+                        .offset(y: counted || reduceMotion ? 0 : -4)
+                        .animation(reduceMotion ? nil : .easeOut(duration: 0.36).delay(Double(i) * 0.22), value: counted)
+                }
             }
             if !dead.isEmpty {
                 Text("Unclaimed · " + dead.joined(separator: ", "))
@@ -747,7 +775,21 @@ struct PitchHandTallySlipView: View {
             }
         }
         .foregroundStyle(HousePalette.textPrimary)
-        .onAppear { counted = true }
+        .onAppear {
+            counted = true
+            if followsCount {
+                withAnimation(.easeInOut(duration: 0.65)) { handsDown = true }
+            }
+        }
+        .task(id: review?.id) {
+            guard followsCount, review == nil else { return }
+            let longest = groups.map { PitchCount(ledger.awards, members: $0).ordered.count }.max() ?? 0
+            while countedThrough < longest {
+                do { try await Task.sleep(for: .milliseconds(countedThrough == 0 ? 1050 : 830)) }
+                catch { return }
+                countedThrough += 1
+            }
+        }
         .sheet(item: $review) { selected in
             PitchTrickBookView(
                 handNumber: state.handNumber,
@@ -762,6 +804,100 @@ struct PitchHandTallySlipView: View {
             )
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
+        }
+    }
+
+    private func countingSide(_ members: [String]) -> some View {
+        let steps = PitchCount(ledger.awards, members: members)
+        let progress = followsCount ? countedThrough : steps.ordered.count
+        let moved = Set(steps.ordered.prefix(progress).compactMap { $0.card?.id })
+        let complete = progress >= steps.ordered.count
+        let awards = steps.ordered
+        let hands = state.laidHands.filter { members.contains($0.seat) }
+        let inHand = Set(hands.flatMap(\.cards).map(\.id))
+        let taken = awards.compactMap(\.card).filter { !inHand.contains($0.id) }
+        let low = awards.first { $0.category == "low" && !inHand.contains($0.card?.id ?? 0) }?.wonBy
+        let caption = low.map { name($0) + (state.rules.lowToCaptor ? " took the two" : " kept the two") }
+        let hasLabels = !hands.isEmpty || caption != nil
+        let groups = hands.count + (taken.isEmpty ? 0 : 1)
+        let gaps = max(0, taken.count + hands.flatMap(\.cards).count - groups)
+        let space = countWidth - CGFloat(groups) * countCardWidth - CGFloat(max(0, groups - 1)) * 12
+        let step = min(countCardWidth + 3, floor(space / CGFloat(max(1, gaps))))
+        let separate = step < countCardWidth * 0.34
+        let layout = separate ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+                              : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
+        func pile(_ cards: [WireCard], caption: String?, seat: String?) -> some View {
+            let stride = separate ? countCardWidth + 3 : max(0, step)
+            let span = min(countWidth, countCardWidth + CGFloat(max(0, cards.count - 1)) * stride)
+            return countPile(cards, seat: seat, caption: caption, labels: hasLabels,
+                             moved: moved, complete: complete)
+                .frame(width: span)
+        }
+        return VStack(alignment: .leading, spacing: tight ? 3 : 6) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(names(members))
+                Spacer(minLength: 2)
+                Text(points(steps.total(through: progress)))
+                    .bold().monospacedDigit().fixedSize()
+            }
+            .font(.system(size: compact ? 16 : 18, weight: .semibold))
+            .accessibilityElement(children: .combine)
+            layout {
+                if !taken.isEmpty { pile(taken, caption: caption, seat: nil) }
+                ForEach(hands, id: \.seat) { hand in
+                    pile(hand.cards, caption: name(hand.seat), seat: hand.seat)
+                }
+            }
+        }
+    }
+
+    private func countPile(_ cards: [WireCard], seat: String?, caption: String?, labels: Bool,
+                           moved: Set<UInt32>, complete: Bool) -> some View {
+        let width = countCardWidth
+        let gaps = CGFloat(max(0, cards.count - 1))
+        let rise: CGFloat = tight ? 6 : 9
+        return VStack(alignment: .leading, spacing: 0) {
+            GeometryReader { box in
+                let step = min(width + 3, (box.size.width - width) / max(1, gaps))
+                let corner = box.frame(in: .named("pitchTable")).origin
+                ForEach(Array(cards.enumerated()), id: \.element.id) { i, card in
+                    let movedCard = moved.contains(card.id)
+                    let x = width / 2 + CGFloat(i) * step
+                    let y = width * 0.7 + rise
+                    let origin = handsDown ? nil : seat.flatMap { arrival?($0, card) }
+                    let award = ledger.awards.first { $0.card?.id == card.id }
+                    let face = PitchPaper(card: card, prefs: prefs, equalJokers: state.rules.firstJokerHigh,
+                                          width: width, onTable: true)
+                    let spoken = face.spokenName + (award.map { ", " + points($0.points) } ?? "")
+                    let paper = face
+                        .overlay(RoundedRectangle(cornerRadius: width * 0.08)
+                            .fill(.black.opacity(complete || movedCard ? 0 : 0.26))
+                            .transaction { $0.animation = nil })
+                        .accessibilityLabel(spoken)
+                    Group {
+                        if let trick = tricks.first(where: { $0.plays.contains(where: { $0.card.id == card.id }) }) {
+                            Button { review = Selection(trick: trick, card: card) } label: { paper }
+                                .buttonStyle(.plain)
+                                .accessibilityHint("Review trick \(trick.number)")
+                        } else {
+                            paper.accessibilityValue("In hand, " + (caption ?? ""))
+                        }
+                    }
+                    .rotationEffect(.degrees(Double((i % 3) - 1) * 2))
+                    .offset(y: movedCard ? -rise : 0)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.3), value: movedCard)
+                    .scaleEffect((origin?.1 ?? width) / width)
+                    .position(x: origin.map { $0.0.x - corner.x } ?? x,
+                              y: origin.map { $0.0.y - corner.y } ?? y)
+                }
+            }
+            .frame(height: width * 1.4 + rise + 3)
+            if labels {
+                Text(caption ?? " ")
+                    .font(.system(size: compact ? 13 : 15, weight: .medium))
+                    .lineLimit(1).minimumScaleFactor(0.75)
+                    .foregroundStyle(HousePalette.textSecondary)
+            }
         }
     }
 

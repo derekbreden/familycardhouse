@@ -358,6 +358,7 @@ public enum SoloGameBot {
             ]
 
         case "play":
+            if legal.canAnnounceOut { return ["action": "announce_out"] }
             guard !legal.playableCardIDs.isEmpty else { return nil }
             let trump = state.trump ?? .hearts
             let mode = state.rules.pointsMode

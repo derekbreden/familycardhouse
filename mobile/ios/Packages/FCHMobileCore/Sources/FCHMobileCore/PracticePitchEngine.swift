@@ -205,7 +205,7 @@ public enum PracticePitchPhase: Equatable, Sendable {
 }
 
 /// Deterministic offline 2-trick 5-handed Pitch engine matching the classic Family Card House hand.
-/// Grandpa called the Ace of Hearts — you hold A♥ and 4♥ as his partner.
+/// The called jack has already been played. You hold A♥ and 4♥ for the last two tricks.
 public struct PracticePitchState: Equatable, Sendable {
     public let phase: PracticePitchPhase
     public let tablePlays: [PracticeTrickPlay]
@@ -217,15 +217,12 @@ public struct PracticePitchState: Equatable, Sendable {
     private static let trickOneLead: [PracticeTrickPlay] = [
         PracticeTrickPlay(seat: .grandpa, card: PracticeCard(suit: .hearts, rank: 13)),
         PracticeTrickPlay(seat: .may, card: PracticeCard(suit: .hearts, rank: 10)),
-        PracticeTrickPlay(seat: .frank, card: PracticeCard(suit: .hearts, rank: 8)),
-        PracticeTrickPlay(seat: .jo, card: PracticeCard(suit: .hearts, rank: 6)),
+        PracticeTrickPlay(seat: .frank, card: PracticeCard(suit: .hearts, rank: 9)),
     ]
 
     private static let trickTwoFollowUps: [PracticeTrickPlay] = [
-        PracticeTrickPlay(seat: .grandpa, card: PracticeCard(suit: .hearts, rank: 9)),
-        PracticeTrickPlay(seat: .may, card: PracticeCard(suit: .hearts, rank: 5)),
+        PracticeTrickPlay(seat: .grandpa, card: PracticeCard(suit: .hearts, rank: 3)),
         PracticeTrickPlay(seat: .frank, card: PracticeCard(suit: .hearts, rank: 12)),
-        PracticeTrickPlay(seat: .jo, card: PracticeCard(suit: .hearts, rank: 7)),
     ]
 
     public static let aceOfHearts = PracticeCard(suit: .hearts, rank: 14)
@@ -251,11 +248,11 @@ public struct PracticePitchState: Equatable, Sendable {
     public var headline: String {
         switch phase {
         case .trickOneChoice:
-            return "Grandpa called the Ace. You're his partner."
+            return "You played the jack Grandpa called on the first trick. You’re partners."
         case .trickTwoAfterGrandpaWon:
-            return "Grandpa took the first trick."
+            return "Grandpa’s king stands."
         case .trickTwoAfterYouWon:
-            return "You took the first trick."
+            return "You took Grandpa’s king with the ace."
         case .completeWonBoth:
             return "You got both tricks!"
         case .completeSplit:
@@ -268,13 +265,13 @@ public struct PracticePitchState: Equatable, Sendable {
         case .trickOneChoice:
             return "Can you win both tricks together? Hearts are trump — highest heart wins."
         case .trickTwoAfterGrandpaWon:
-            return "Grandpa led the 9♥ and Frank's Queen is high. Your play to close it out."
+            return "Grandpa led the 3♥ and Frank’s queen is high. Your play."
         case .trickTwoAfterYouWon:
             return "You lead the last trick. Only the 4♥ is left in your hand."
         case .completeWonBoth:
-            return "You let Grandpa's King stand on trick one, and your Ace took the last trick."
+            return "You saved the ace and caught Grandpa’s three. Together you took all 13 points."
         case .completeSplit:
-            return "Your Ace beat your partner's King on trick one, so Frank's Queen took the last trick."
+            return "Frank caught Grandpa’s three with the queen. You and Grandpa took 10 points."
         }
     }
 

@@ -1215,6 +1215,16 @@ public struct PitchTrickPlayWire: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
+public struct PitchShownCardWire: Codable, Equatable, Sendable {
+    public let seat: String
+    public let card: WireCard
+}
+
+public struct PitchShownHandWire: Codable, Equatable, Sendable {
+    public let seat: String
+    public let cards: [WireCard]
+}
+
 public struct PitchCompletedTrickWire: Codable, Equatable, Sendable {
     public let number: Int
     public let ledSuit: WireSuit
@@ -1416,6 +1426,8 @@ public struct PitchLegalActions: Equatable, Sendable {
     public var discardableCardIDs: [UInt32] = []
     public var mandatoryDiscardCardIDs: [UInt32] = []
     public var playableCardIDs: [UInt32] = []
+    public var canAnnounceOut = false
+    public var showOffCardIDs: [UInt32] = []
     public var burnsByPlay: [UInt32: [UInt32]] = [:]
     public var canNextHand: Bool = false
     public var canProposeRewind: Bool = false
@@ -1471,6 +1483,10 @@ public struct PitchLegalActions: Equatable, Sendable {
                 out.stockAvailableForDiscard = item["stock_available"]?.intValue ?? 0
                 out.discardableCardIDs = (item["discardable_card_ids"]?.arrayValue ?? []).compactMap(\.uint32Value)
                 out.mandatoryDiscardCardIDs = (item["mandatory_discard_card_ids"]?.arrayValue ?? []).compactMap(\.uint32Value)
+            case "announce_out":
+                out.canAnnounceOut = true
+            case "show_off_card":
+                out.showOffCardIDs = (item["card_ids"]?.arrayValue ?? []).compactMap(\.uint32Value)
             case "play_card":
                 out.playableCardIDs = (item["playable_card_ids"]?.arrayValue ?? []).compactMap(\.uint32Value)
                 if let predictions = item["burns_by_play"]?.objectValue {
@@ -1516,6 +1532,9 @@ public struct PitchSeatState: Codable, Equatable, Sendable {
     public let yourExchange: PitchPrivateSeatExchangeWire?
     public let trickNumber: Int
     public let currentTrick: [PitchTrickPlayWire]
+    public let showingOff: PitchShownCardWire?
+    public let outHands: [PitchShownHandWire]
+    public let laidHands: [PitchShownHandWire]
     public let lastTrick: PitchCompletedTrickWire?
     public let completedTricks: [PitchCompletedTrickWire]
     public let tricksWon: [String: Int]
@@ -1578,6 +1597,9 @@ public struct PitchSeatState: Codable, Equatable, Sendable {
         case yourExchange = "your_exchange"
         case trickNumber = "trick_number"
         case currentTrick = "current_trick"
+        case showingOff = "showing_off"
+        case outHands = "out_hands"
+        case laidHands = "laid_hands"
         case lastTrick = "last_trick"
         case completedTricks = "completed_tricks"
         case tricksWon = "tricks_won"
@@ -1613,6 +1635,9 @@ public struct PitchSeatState: Codable, Equatable, Sendable {
         yourExchange = try c.decodeIfPresent(PitchPrivateSeatExchangeWire.self, forKey: .yourExchange)
         trickNumber = try c.decode(Int.self, forKey: .trickNumber)
         currentTrick = try c.decode([PitchTrickPlayWire].self, forKey: .currentTrick)
+        showingOff = try c.decodeIfPresent(PitchShownCardWire.self, forKey: .showingOff)
+        outHands = try c.decodeIfPresent([PitchShownHandWire].self, forKey: .outHands) ?? []
+        laidHands = try c.decodeIfPresent([PitchShownHandWire].self, forKey: .laidHands) ?? []
         lastTrick = try c.decodeIfPresent(PitchCompletedTrickWire.self, forKey: .lastTrick)
         completedTricks = try c.decodeIfPresent([PitchCompletedTrickWire].self, forKey: .completedTricks) ?? (lastTrick.map { [$0] } ?? [])
         tricksWon = try c.decode([String: Int].self, forKey: .tricksWon)

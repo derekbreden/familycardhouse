@@ -83,6 +83,7 @@ struct PitchHeldCard: View {
     let paper: PitchPaper
     let selected: Bool
     let tone: PitchHandTone
+    var showOnly = false
     let labelHeight: CGFloat
     let span: CGFloat
     let tracking: (Bool) -> Void
@@ -104,6 +105,7 @@ struct PitchHeldCard: View {
         let height = width * 1.4
         let radius = width * 0.08
         let playable = tone == .choice
+        let verb = showOnly ? "Show" : "Play"
         let value = paper.card.joker != nil && paper.equalJokers ? "Joker" : paper.card.shortLabel
         let isDragging = draggingUp(movement)
         let showTab = selected && playable && !isDragging
@@ -113,7 +115,7 @@ struct PitchHeldCard: View {
         Button(action: { if playable { selected ? play(0) : select() } }) {
             VStack(alignment: left ? .trailing : .leading, spacing: -2) {
                 if showTab {
-                    Text("Play \(value)")
+                    Text("\(verb) \(value)")
                         .font(.system(size: min(21, width * 0.17), weight: .bold))
                         .lineLimit(1).minimumScaleFactor(0.56)
                         .foregroundStyle(.white)
@@ -150,7 +152,7 @@ struct PitchHeldCard: View {
             )
         }
         .buttonStyle(.plain)
-        .accessibilityLabel((playable ? (selected ? "Play " : "Select ") : "") + paper.spokenName)
+        .accessibilityLabel((playable ? (selected ? verb + " " : "Select ") : "") + paper.spokenName)
         .highPriorityGesture(DragGesture(minimumDistance: 12, coordinateSpace: .global)
             .updating($movement) { drag, value, _ in if playable { value = drag.translation } }
             .onEnded { if playable && upright($0.translation) { play($0.translation.height) } })
@@ -255,5 +257,29 @@ struct PitchTurn: View {
                 .transition(.identity)
         }
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// A card can be shown without entering the trick, then leave with the rest
+/// of the same hand. A restored table already has it at its destination.
+struct PitchFaceUpCard: View {
+    let paper: PitchPaper
+    let origin: (CGPoint, CGFloat)?
+    let center: CGPoint
+    let degrees: Double
+    @State private var landed = false
+
+    var body: some View {
+        let from = landed ? nil : origin
+        paper
+            .scaleEffect((from?.1 ?? paper.width) / paper.width)
+            .rotationEffect(.degrees(from == nil ? degrees : 0))
+            .position(from?.0 ?? center)
+            .allowsHitTesting(false)
+            .onAppear {
+                if origin != nil {
+                    withAnimation(.easeInOut(duration: 0.56)) { landed = true }
+                }
+            }
     }
 }
