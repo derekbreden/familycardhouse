@@ -20,9 +20,9 @@
     ],
     "description": "Deal five-handed Pitch, follow the call and see who won the last trick. Play all six games free on your own. Host family games on a Mac or Windows laptop, or choose an Always-on house to play even when your laptop is closed. Guests join free on video.",
     "screenshots": [
-      "assets/shot-01-pitch.jpg",
-      "assets/shot-02-sunday.jpg",
-      "assets/screen-play-solo.jpg"
+      "assets/screen-welcome.jpg",
+      "assets/screen-play-solo.jpg",
+      "assets/screen-always-on-nav.jpg"
     ]
   },
   "rivals_above": [

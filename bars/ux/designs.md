@@ -25,7 +25,7 @@ Shared cross-agent record for Antigravity/Neon and Codex sessions. Keep current 
 
 The [two-trick opening](https://familycardhouse.com/#two-tricks) and the [six games](https://familycardhouse.com/#solo) use the house deck. The [store preview](arrival/index.html) shows the iPhone welcome, picker, bid and menu alongside an invitation rendered in SwiftUI. It simulates selected actions. Subscribe stops at a preview of the confirmation step.
 
-**Red · Finding the laptop app.** A first-time reader of the [store preview](arrival/index.html) tried tapping “At your house” on both Welcome and Play together, then left unsure what to open on the laptop. Can someone starting on a phone find the desktop app when they move to their computer? Keep the mobile explanation free of purchase controls.
+**Red · Finding the laptop app.** With Welcome, Play solo and Always-on house in the [store preview](arrival/index.html), a fresh reader recognized Welcome and tapped “At your house” first. They found “Host or join a table” through Play solo, tried the laptop again and left unsure how to get a link. Can someone starting on a phone find the desktop app when they move to their computer? Keep the mobile explanation free of purchase controls. The reader also tried Cribbage twice. Only Pitch opens a hand in the preview.
 
 Use the [two practice houses](../../README.md#try-both-sides-of-an-invitation-on-one-computer) to play either side of an invitation. On a live Pitch table the camera row follows the order of play and ends with the local seat. Touch the winner’s pile for the trick. While a new game is in progress, look under Scores or in the lobby for previous results. Preserve each match’s actual winner through a later name change, a new partner and a restart.
 
