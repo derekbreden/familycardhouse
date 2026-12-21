@@ -223,7 +223,7 @@ export function renderBridge(root, view, ctx) {
   const centerEl = document.createElement('div');
   centerEl.style.width = '100%';
   centerEl.style.display = 'flex';
-  centerEl.style.flexDirection = 'column';
+  if (!dummyCols.length || view.phase !== 'play') centerEl.style.flexDirection = 'column';
   centerEl.style.alignItems = 'center';
   centerEl.style.gap = '10px';
 
@@ -305,12 +305,13 @@ export function renderBridge(root, view, ctx) {
     centerEl.append(split);
   } else if (view.phase === 'play') {
     if (dummyCols.length) {
+      centerEl.className = 'bridge-play';
       const dummyWrap = document.createElement('div');
       dummyWrap.className = 'bridge-dummy-wrap' + (canPlayDummy ? ' is-active-hand' : '');
       const dLbl = document.createElement('span');
       dLbl.className = 'bridge-dummy-owner';
       const ownerName = dummySeat === me ? 'Your hand (Dummy)' : `${seatName(seats, dummySeat)} · Dummy`;
-      dLbl.textContent = canPlayDummy ? `${ownerName} · Play from Dummy` : ownerName;
+      dLbl.textContent = canPlayDummy ? `${seatName(seats, dummySeat)} · Play from dummy` : ownerName;
       dummyWrap.append(dLbl);
       dummyWrap.append(renderBridgeDummyColumns(dummyCols, {
         playableIds: playableSet,

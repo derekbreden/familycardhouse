@@ -1,8 +1,8 @@
-import { cardParts, cleanSeatLabel, pitchCardRole, renderSeatPod, seatsClockwiseFrom } from './common.js';
+import { cardName, cardParts, cleanSeatLabel, pitchCardRole, renderSeatPod, seatsClockwiseFrom } from './common.js';
 import { back, face, pip } from './pitch-deck.js';
 
 export const pitchPace = {
-  land: 1500, read: 2850, sweep: 700, linger: 6000,
+  exchange: 7200, land: 1500, read: 2850, sweep: 700, linger: 6000,
   get nextLead() { return this.land + this.read + this.sweep + this.linger; },
 };
 
@@ -49,7 +49,9 @@ function heldCards(root, view, ctx, ordered, legal, trump) {
     for (const { button, card, label } of buttons) {
       const picked = card.id === id;
       button.classList.toggle('chosen', picked);
-      button.setAttribute('aria-label', (button.disabled ? '' : picked ? 'Play ' : 'Select ') + label);
+      const drew = button.querySelector('.pc-drawn');
+      button.setAttribute('aria-label', (button.disabled ? '' : picked ? 'Play ' : 'Select ') + label +
+        (drew && !picked ? ', drawn from kitty' : ''));
       if (picked) live.textContent = label + ' selected. Activate again to play.';
     }
     if (id == null) live.textContent = 'Selection cleared';
@@ -79,6 +81,9 @@ function heldCards(root, view, ctx, ordered, legal, trump) {
     const tab = element('span', 'pc-play', 'Play ' + (p.isJoker ? (equal ? 'Joker' : p.label + ' ★') : p.label));
     if (!p.isJoker) tab.insertAdjacentHTML('beforeend', pip(p.suitKey));
     button.append(tab, pitchFace(card, equal, role));
+    if (beforeLead(view) && s.your_exchange?.drawn_card_ids?.includes(card.id)) {
+      button.append(element('span', 'pc-drawn', 'Drawn'));
+    }
     buttons.push({button, card, label});
     hand.append(button);
     if (button.disabled) {
@@ -191,6 +196,88 @@ function fitDecision(well, available) {
   }
 }
 
+// Only counts are public. Close the split before removing any burns, so
+// nobody can infer which group a burned card came from.
+const exchanges = new WeakMap();
+
+function backPose(index, n) {
+  const offset = index - (n - 1) / 2;
+  return { left: `${50 + offset * Math.min(18, 66 / Math.max(n - 1, 1))}%`,
+    rotate: `${offset * Math.min(8, 32 / n)}deg` };
+}
+
+function showDraw(cards, n, name, summary, events, id) {
+  const kept = summary?.kept_initial;
+  const drawn = summary?.drew_from_kitty;
+  const burned = summary?.burned_trumps;
+  const total = kept + drawn;
+  if ((!drawn && !burned) || total - burned !== n) return;
+  const now = performance.now();
+  const last = events.get(id);
+  const draw = last?.drawn === drawn && last.burned === burned ? last :
+    { drawn, burned, start: now, previous: last?.drawn || 0 };
+  events.set(id, draw);
+  const elapsed = now - draw.start;
+  const duration = pitchPace.exchange;
+  if (elapsed >= duration) return;
+
+  const motion = !matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const original = cards.getAttribute('aria-label');
+  const counts = `${name} kept ${kept} and drew ${drawn}`;
+  cards.setAttribute('aria-label', burned ? `${counts}, then burned ${burned}` : counts);
+  cards.insertAdjacentHTML('beforeend', back.repeat(burned));
+  [...cards.children].forEach((node, i) => {
+    const pose = backPose(i, total);
+    const dx = kept && drawn ? (i < kept ? -22 : 22) : 0;
+    const split = { ...pose, transform: `translateX(${dx}%)` };
+    const arrive = motion && i >= kept + draw.previous;
+    const before = Math.min(.3, .055 * (i - kept - draw.previous));
+    const close = burned ? .55 : .93;
+    const end = i < n ? backPose(i, n) : { ...pose, opacity: 0, transform: 'translateY(90%)' };
+    const animation = node.animate([
+      ...(arrive ? [{ ...pose, transform: `translate(${dx}%, 72%)`, opacity: .35, offset: 0 },
+        { ...pose, transform: `translate(${dx}%, 72%)`, opacity: .35, offset: before }] : []),
+      { ...split, opacity: 1, offset: arrive ? before + .075 : 0 },
+      { ...split, opacity: 1, offset: close },
+      { ...pose, transform: 'none', opacity: 1, offset: close + (motion ? .06 : 0) },
+      { ...end, offset: burned ? (motion ? .77 : .55) : 1 },
+      { ...end, offset: 1 },
+    ], { duration, delay: -elapsed });
+    animation.onfinish = () => {
+      if (i === 0) cards.setAttribute('aria-label', original);
+      if (i >= n) node.remove();
+    };
+  });
+}
+
+// Keep each face in one place: in the player's hand or on their private
+// burn pile. Only the server's seat-specific view supplies those identities.
+function beforeLead({ phase, state }) {
+  return phase === 'play' && state.trick_number === 1 && !state.current_trick?.length;
+}
+
+function privateBurns(field, s) {
+  const { drawn_card_ids: drawn = [], burned_cards: burned = [] } = s.your_exchange || {};
+  if (!burned.length) return;
+  const pile = element('div', 'pc-burn');
+  const faces = element('div', 'pc-burnt-cards');
+  const labels = [];
+  const equal = s.rules?.first_joker_high ?? true;
+  for (const card of burned) {
+    const role = pitchCardRole(card, s.trump, s.rules?.points_mode);
+    const cardEl = pitchFace(card, equal, role);
+    const fromKitty = drawn.includes(card.id);
+    if (fromKitty) cardEl.append(element('span', 'pc-drawn', 'Drawn'));
+    labels.push(cardName(card, equal) + (fromKitty ? ' from kitty' : ''));
+    faces.append(cardEl);
+  }
+  faces.style.setProperty('--burned', burned.length);
+  pile.append(faces, element('span', '', 'Burned'));
+  pile.setAttribute('role', 'img');
+  pile.setAttribute('aria-label', 'Burned ' + labels.join(', '));
+  field.append(pile);
+}
+
 export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bids, partnerStep, extra, openScore }) {
   const { state:s, phase, active_seats:active = [] } = view;
   const me = view.seat || ctx.mySeatId;
@@ -230,6 +317,9 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
   if (a.high_bidder && !['cut','auction'].includes(phase)) {
     table.dataset.bidder = String(opponents.findIndex(seat => seat.id === a.high_bidder) + 1);
   }
+  const inExchange = phase === 'kitty' || phase === 'exchange' || phase === 'play' && s.trick_number === 1;
+  if (ctx.newGame || !inExchange) exchanges.delete(root);
+  if (inExchange && !exchanges.has(root)) exchanges.set(root, new Map());
   opponents.forEach((seat, i) => {
     const chair = element('div','pc-chair');
     chair.dataset.place = i + 1;
@@ -244,13 +334,11 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     const n = phase === 'cut' ? 0 : s.hand_counts?.[seat.id] ?? 0;
     const cards = element('div', 'pc-backs');
     cards.setAttribute('role','img');
-    cards.setAttribute('aria-label', `${name} has ${n} ${n === 1 ? 'card' : 'cards'} left`);
+    const countLabel = `${name} has ${n} ${n === 1 ? 'card' : 'cards'} left`;
+    cards.setAttribute('aria-label', countLabel);
     cards.innerHTML = back.repeat(n);
-    [...cards.children].forEach((node,j) => {
-      const offset = j - (n-1)/2;
-      node.style.left = `${50 + offset * Math.min(18, 66/Math.max(n-1,1))}%`;
-      node.style.rotate = `${offset * Math.min(8, 32/n)}deg`;
-    });
+    [...cards.children].forEach((node, j) => Object.assign(node.style, backPose(j, n)));
+    if (inExchange) showDraw(cards, n, name, s.seat_exchange?.[seat.id], exchanges.get(root), seat.id);
     chair.append(cards);
     details(seat.id, chair, caption, name);
     if (chair.querySelector('.pc-slip')) chair.classList.add('pc-bidder');
@@ -282,6 +370,7 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     (bar || table).append(score);
   }
   const {hand, clear} = heldCards(root,view,ctx,ordered,legal,trump);
+  if (beforeLead(view)) privateBurns(field, s);
   if (!scoring) {
     if (extra?.classList.contains('pitch-two-tier')) table.append(extra);
     else table.append(hand);

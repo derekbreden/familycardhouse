@@ -130,3 +130,118 @@
 @media (prefers-reduced-motion: no-preference) {
   .wash-card { transition: left 160ms, top 160ms, rotate 160ms; }
 }
+
+/* Open a long score sheet at the most recent row. Older hands remain above it. */
+.paper-summary-stack > .paper-pad {
+  display: flex;
+  flex-direction: column-reverse;
+  overflow-y: auto;
+  max-height: clamp(145px, 27cqh, 360px);
+  padding-block: 0 14px;
+}
+.paper-summary-stack .paper-pad-table { flex: none; }
+.paper-summary-stack .paper-pad-table thead {
+  position: sticky;
+  top: 0;
+  background: #faf6ea;
+  z-index: 1;
+}
+.paper-summary-stack .paper-pad-table th { padding-block: 12px 6px; }
+
+.bridge-play { justify-content: center; flex-wrap: wrap; }
+.bridge-play .bridge-trick-stage { flex: 1 0 min(100%, 230px); max-width: 412px; }
+.bridge-dummy-stack {
+  display: grid;
+  grid-auto-rows: 30px;
+  height: auto;
+  padding-bottom: calc(78px * 1.4 * var(--card-scale) - 30px);
+}
+.bridge-dummy-stack .fch-card.cascade-top + .fch-card.cascade-top { margin-top: 0; }
+.bridge-dummy-stack .fch-card.cascade-top:last-child { height: auto; }
+.bridge-dummy-stack .fch-card.cascade-top:not(:last-child) .paper { visibility: hidden; }
+@media (max-width: 640px) {
+  .bridge-play .bridge-dummy-wrap { padding-block: 1px; gap: 2px; }
+  .bridge-dummy-stack { grid-auto-rows: 26px; padding-bottom: 55px; }
+  .bridge-play .pt-field.fch-trick-cascade.bridge-trick-cascade {
+    --w: min(18.1cqw, 8.1svh, 80px);
+    height: calc(var(--h) + 70px);
+  }
+  .game-root:has(.bridge-play) .fch-context-bar { margin-bottom: 0; min-height: 20px; }
+  .game-root:has(.bridge-play) { gap: 3px; }
+  .game-root:has(.bridge-play) .fch-player-dock { margin-top: -61px; }
+  .game-root:has(.bridge-play) .fch-dock-utility .fch-play-card {
+    width: min(23vw, 105px);
+    padding-inline: 2px;
+    font-size: clamp(14px, 4.2vw, 18px);
+  }
+}
+
+@media (max-width: 640px) and (max-height: 809px) {
+  .bridge-play { flex-wrap: nowrap; }
+  .bridge-play .bridge-dummy-wrap { padding-inline: 2px; }
+  .bridge-play .bridge-dummy-columns { gap: 3px; }
+  .bridge-dummy-stack {
+    --column: clamp(40px, 12vw, 58px);
+    width: var(--column);
+    grid-auto-rows: 24px;
+    padding-bottom: calc(var(--column) * 1.4 - 24px);
+  }
+  .bridge-dummy-stack .fch-card.cascade-top { width: var(--column); }
+  .bridge-dummy-col-head { gap: 0; }
+  .bridge-play .bridge-trick-stage { flex: 1 1 auto; min-width: 0; }
+  .bridge-play .pt-field.fch-trick-cascade.bridge-trick-cascade {
+    --w: min(33cqw, 8.7svh, 80px);
+  }
+  .bridge-trick-cascade .pt-spot .pt-owner { padding-inline: 2px; }
+  .game-root:has(.bridge-play) .fch-player-dock { margin-top: 8px; }
+  .game-root:has(.bridge-play) .fch-fan.count-13 { padding-top: 6px; }
+}
+@container (height < 720px) {
+  .paper-summary-stack { gap: 8px; }
+  .paper-summary-stack > .paper-pad { max-height: 133px; }
+  .paper-summary-stack .pitch-felt-summary { gap: 4px; }
+}
+
+.pc-drawn {
+  position: absolute;
+  top: -23px;
+  left: 0;
+  width: var(--exposed, 100%);
+  color: #f8eed6;
+  font: 600 clamp(12px, 3vw, 15px) / 18px system-ui, sans-serif;
+  text-align: center;
+}
+[data-handedness=left] .pc-held .pc-drawn { left: auto; right: 0; }
+.pc-hand:has(.chosen, .pulling) .pc-drawn { visibility: hidden; }
+.pc-burn {
+  position: absolute;
+  inset: var(--tray-top) 5% var(--tray-bottom);
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 8px;
+  font: 600 16px/1.2 system-ui, sans-serif;
+  pointer-events: none;
+}
+.pc-burnt-cards {
+  --burn-w: min(23cqw, 92px, max(39px, calc((100cqh - var(--tray-top) - var(--tray-bottom) - 52px) * .69)));
+  display: flex;
+  max-width: min(85cqw, var(--trick-lane));
+  gap: 4px;
+  padding-top: 23px;
+}
+.pc-burnt-cards .pc-paper {
+  flex: 0 0 var(--burn-w);
+  height: calc(var(--burn-w) * 1.4);
+  box-shadow: 0 3px 7px #04161666;
+  rotate: -4deg;
+}
+.pc-burnt-cards .pc-paper + .pc-paper {
+  rotate: 3deg;
+  margin-left: min(0px, calc((min(85cqw, var(--trick-lane)) - var(--burned) * (var(--burn-w) + 4px)) / (var(--burned) - 1)));
+}
+.pc-burnt-cards .pc-drawn { top: -24px; }
+@media (prefers-reduced-motion: no-preference) {
+  .pc-burn .pc-paper { animation: leave-hand 650ms ease-out; }
+  @keyframes leave-hand { from { transform: translateY(56%); opacity: .55; } }
+}

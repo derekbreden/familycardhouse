@@ -6,6 +6,7 @@ import { soloTable } from './session.mjs';
 import { gameCaption, tableSetup } from './setup.mjs';
 import { choose } from './opponents.mjs';
 import { cardName } from '../games/common.js';
+import { face, pitchFan, nertsBack } from '../games/pitch-deck.js';
 import { resolveGameRules, summarizeRules } from '../rules-ui.js';
 
 const wasm = await readFile(new URL('../../site/solo/solo.wasm', import.meta.url));
@@ -42,8 +43,66 @@ test('the readout follows the rules of the current deal, including dependent cho
 
 test('the home page offers every playable table', () => {
   assert.match(home, /href="#solo"[^>]*>[\s\S]*?Play solo/);
-  const links = [...home.matchAll(/href="solo\/index\.html\?game=(\w+)"/g)].map(m => m[1]);
+  const shelf = home.match(/<section id="solo"[^>]*>([\s\S]*?)<\/section>/)[1];
+  const links = [...shelf.matchAll(/href="solo\/index\.html\?game=(\w+)"/g)].map(m => m[1]);
   assert.deepEqual(links.sort(), Object.keys(games).sort());
+});
+
+test('the two-trick introduction leads to a full game or the entire shelf', () => {
+  const opening = home.match(/<section id="two-tricks"[^>]*>([\s\S]*?)<\/section>/)[1];
+  assert.match(home, /href="#two-tricks"/);
+  assert.match(opening, /id="cards"/);
+  assert.match(opening, /id="replay"/);
+  assert.match(opening, /href="solo\/index\.html\?game=pitch"/);
+  assert.match(opening, /href="#solo"/);
+});
+
+test('the invitation fan follows the scoring cards and always ends in the house ace', () => {
+  const ace = face({ face: { rank: 'ace', suit: 'hearts' } });
+  for (const [mode, ranks] of [['thirteen', '33A'], ['ten', '3JA'], ['three', '2JA']]) {
+    const fan = pitchFan(resolveGameRules('pitch', { points_mode: mode }, 5));
+    const corners = [...fan.matchAll(/<text [^>]*>([2-9JKA])<\/text>/g)].map(m => m[1]);
+    assert.equal(corners.filter((_, i) => i % 2 === 0).join(''), ranks);
+    assert.ok(fan.endsWith(ace + '</span>'));
+    assert.equal(fan.includes('paper diamonds'), mode !== 'three');
+  }
+});
+
+test('multiple Nerts hands can contain identical faces with independent prints', () => {
+  const fabrics = new Set();
+  const ids = new Set();
+  for (let index = 0; index < 8; index++) {
+    const back = nertsBack(index);
+    fabrics.add(back.replaceAll(/fch-print-\d+-/g, ''));
+    for (const print of [back, face({ face: { rank: 'jack', suit: 'hearts' } })]) {
+      const local = new Set([...print.matchAll(/id="([^"]+)"/g)].map(m => m[1]));
+      for (const id of local) {
+        assert.ok(!ids.has(id));
+        ids.add(id);
+      }
+      for (const [, ref] of print.matchAll(/(?:href="#|url\(#)([\w-]+)/g)) assert.ok(local.has(ref));
+    }
+  }
+  assert.equal(fabrics.size, 8);
+});
+
+test('a draw can burn a new card without giving away either face at another chair', async () => {
+  const ask = await engine(wasm);
+  const rules = { ...tableSetup('pitch').rules, seed: 28 };
+  let view = ask({ kind: 'pitch', seats: games.pitch.seats, rules });
+  const move = action => { view = ask({ seat: view.active_seats[0], version: view.version, action }); };
+  for (let i = 0; i < 4; i++) move({ action: 'pass' });
+  move({ action: 'bid', amount: 7 });
+  move({ action: 'choose_trump', suit: 'hearts', call_partner_rank: 'jack' });
+  const { drawn_trumps, burned_cards, drawn_card_ids } = view.state.your_exchange;
+  assert.deepEqual(drawn_trumps.map(c => cardName(c)), ['A♥', '9♥', 'J♦']);
+  assert.deepEqual(burned_cards.map(c => cardName(c)), ['6♥', '9♥']);
+  assert.deepEqual(view.state.your_hand.filter(c => drawn_card_ids.includes(c.id)).map(c => cardName(c)), ['A♥', 'J♦']);
+  const other = ask({ viewer: 'May' }).state;
+  const { kept_initial, drew_from_kitty, burned_trumps } = other.seat_exchange.You;
+  assert.deepEqual([kept_initial, drew_from_kitty, burned_trumps, other.hand_counts.You], [5, 3, 2, 6]);
+  assert.deepEqual(other.your_exchange.drawn_trumps, []);
+  assert.deepEqual(other.your_exchange.burned_cards, []);
 });
 
 test('the picker shows the actual solo seats and rules before a one-tap deal', () => {

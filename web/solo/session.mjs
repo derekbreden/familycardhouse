@@ -42,7 +42,10 @@ export function soloTable(kind, ask, { rules = {}, seatCount } = {}) {
       if (!computerSeats().length) return null;
       if (realtime) return 850;
       if (kind === 'pitch' && view.phase === 'play') {
-        return view.state.last_trick && !view.state.current_trick.length ? pitchPace.nextLead : 1350;
+        if (view.state.current_trick.length) return 1350;
+        if (view.state.last_trick) return pitchPace.nextLead;
+        const changed = Object.values(view.state.seat_exchange || {}).some(s => s.drew_from_kitty || s.burned_trumps);
+        return changed ? pitchPace.exchange : 1350;
       }
       if (view.phase === 'play' && view.state.last_trick && !view.state.current_trick.length) return 2400;
       if (view.phase === 'show') return 1850;
