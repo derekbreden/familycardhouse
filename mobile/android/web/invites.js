@@ -1,4 +1,5 @@
 import { confirmChoice } from './generated/art.js';
+import { validateHouseOrigin } from './generated/invite.js';
 
 const $ = id => document.getElementById(id);
 const bridge = await window.fchNativeReady;
@@ -16,6 +17,7 @@ function currentViewFromHash() {
 }
 
 function renderView(name) {
+  if (name !== 'join' && $('invite-scanner').open) $('invite-scanner').close();
   const active = name === 'family' ? 'home' : name;
   document.body.dataset.view = name;
   VIEWS.home.setAttribute('aria-labelledby', name === 'family' ? 'family-title' : 'home-title');
@@ -36,10 +38,17 @@ function navigateTo(view) {
   renderView(view);
 }
 
-function houseDestinationURL(house) {
+function returnTo(house) {
   const code = house.lastInviteCode;
+  const origin = validateHouseOrigin(house.origin.displayString).displayString;
+  if (!code) {
+    // A private seat link is consumed by the house. Only its origin is bookmarked.
+    location.assign(origin + '/');
+    return;
+  }
   const seat = house.seatFragment ? '#' + house.seatFragment : '';
-  return house.destinationURL || house.origin.displayString + house.housePath + '/join/' + code + seat;
+  const path = house.relayHouseID ? house.relayHouseID + '?invite=' + code : code;
+  return join(origin + house.housePath + '/join/' + path + seat, house.name);
 }
 
 async function join(url, name) {
@@ -66,7 +75,7 @@ function renderReturningHouse(houses) {
   const card = document.createElement('button');
   card.type = 'button';
   card.className = 'returning-card';
-  card.onclick = () => join(houseDestinationURL(latest), latest.name);
+  card.onclick = () => returnTo(latest);
 
   const meta = document.createElement('span');
   meta.className = 'returning-meta';
@@ -118,7 +127,7 @@ function showHouses(houses) {
     visit.type = 'button';
     visit.className = 'plain';
     visit.textContent = house.name;
-    visit.onclick = () => join(houseDestinationURL(house), house.name);
+    visit.onclick = () => returnTo(house);
 
     const remove = document.createElement('button');
     remove.type = 'button';
@@ -198,10 +207,91 @@ $('subscribe-cloud').onclick = () => void handleCloudSubscribe();
 
 $('join-form').onsubmit = event => {
   event.preventDefault();
-  join($('invite').value);
+  if (!$('invite').value.trim()) {
+    $('invite').focus();
+    $('error').textContent = 'Paste the invitation your host sent you.';
+    return;
+  }
+  void join($('invite').value);
 };
 
-$('join-form').querySelector('button').disabled = false;
+const invite = $('invite');
+function updateLinkActions() {
+  $('invite-paste').hidden = Boolean(invite.value) || !navigator.clipboard?.readText;
+  $('invite-clear').hidden = !invite.value;
+  $('open-invite').hidden = !invite.value && !$('scan-invite').hidden;
+}
+invite.oninput = () => {
+  $('error').textContent = '';
+  updateLinkActions();
+};
+$('invite-clear').onclick = () => {
+  invite.value = '';
+  invite.oninput();
+  invite.focus();
+};
+$('invite-paste').onclick = async () => {
+  try {
+    invite.value = (await navigator.clipboard.readText()).trim();
+    invite.oninput();
+    if (invite.value) return;
+  } catch {}
+  invite.focus();
+  $('error').textContent = 'Touch and hold the field to paste the link.';
+};
+updateLinkActions();
+
+const scanner = $('invite-scanner');
+const preview = scanner.querySelector('video');
+let scanning;
+function stopCamera() {
+  scanning = null;
+  preview.srcObject?.getTracks().forEach(track => track.stop());
+  preview.srcObject = null;
+}
+scanner.onclose = stopCamera;
+window.addEventListener('pagehide', stopCamera);
+$('scan-cancel').onclick = () => scanner.close();
+if (window.BarcodeDetector && navigator.mediaDevices?.getUserMedia) {
+  BarcodeDetector.getSupportedFormats().then(formats => {
+    if (!formats.includes('qr_code')) return;
+    $('scan-invite').hidden = false;
+    $('camera-hint').hidden = true;
+    $('invite-label').textContent = 'Or paste an invite link';
+    updateLinkActions();
+  }).catch(() => {});
+}
+$('scan-invite').onclick = async () => {
+  $('error').textContent = '';
+  scanner.showModal();
+  const detector = new BarcodeDetector({ formats: ['qr_code'] });
+  scanning = detector;
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+    if (scanning !== detector || !scanner.open) {
+      stream.getTracks().forEach(track => track.stop());
+      return;
+    }
+    preview.srcObject = stream;
+    await preview.play();
+    while (scanning === detector && scanner.open) {
+      const [code] = await detector.detect(preview);
+      if (scanning !== detector || !scanner.open) return;
+      if (code?.rawValue) {
+        stopCamera();
+        scanner.close();
+        await join(code.rawValue);
+        return;
+      }
+      await new Promise(resolve => setTimeout(resolve, 180));
+    }
+  } catch {
+    if (scanning !== detector || !scanner.open) return;
+    scanner.close();
+    $('error').textContent = 'Camera unavailable. Paste your host’s invitation instead.';
+    invite.focus();
+  }
+};
 
 async function applyLocalizedCloudPrice() {
   const params = new URLSearchParams(location.search);

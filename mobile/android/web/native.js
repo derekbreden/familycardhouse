@@ -69,7 +69,8 @@ window.fchNativeReady = installFchAndroidBridge(window, {
     }
     const status = document.getElementById(table ? 'table-feedback' : 'error');
     if (status) {
-      status.textContent = error.message;
+      status.textContent = error.name === 'InviteLinkError'
+        ? 'Open the full invitation your host sent you, or scan their QR code.' : error.message;
       status.scrollIntoView({ block: 'nearest' });
     }
   },

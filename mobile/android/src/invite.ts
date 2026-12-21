@@ -36,6 +36,7 @@ export interface HouseBookmark {
   origin: HouseOrigin;
   housePath: string;
   lastInviteCode: string | null;
+  relayHouseID?: string;
   seatFragment: string | null;
   lastVisitedAt: string;
 }
@@ -236,7 +237,8 @@ function buildDestinationURL(
   seatFragment: string | null,
 ): string {
   const suffix = seatFragment ? `#${seatFragment}` : "";
-  return `${origin.displayString}${housePath}/join/${inviteCode}${suffix}`;
+  const path = inviteCode ? `/join/${inviteCode}` : "/";
+  return `${origin.displayString}${housePath}${path}${suffix}`;
 }
 
 export function parseInviteLink(rawInput: string): ParsedInviteLink {
@@ -271,12 +273,7 @@ export function parseInviteLink(rawInput: string): ParsedInviteLink {
       return {
         ...inner,
         seatFragment: overrideFrag,
-        destinationURL: buildDestinationURL(
-          inner.origin,
-          inner.housePath,
-          inner.inviteCode,
-          overrideFrag,
-        ),
+        destinationURL: inner.destinationURL.split("#")[0] + (overrideFrag ? "#" + overrideFrag : ""),
         sourceKind: "custom_scheme",
       };
     }
@@ -324,6 +321,17 @@ export function parseInviteLink(rawInput: string): ParsedInviteLink {
   }
 
   const segments = parsed.pathname.split("/").filter(Boolean);
+  const seatFragment = sanitizeFragment(parsed.hash);
+  if (!segments.length && /^seat=[a-fA-F0-9]{32}$/.test(seatFragment ?? "")) {
+    return {
+      origin,
+      housePath: "",
+      inviteCode: "",
+      seatFragment,
+      destinationURL: buildDestinationURL(origin, "", "", seatFragment),
+      sourceKind,
+    };
+  }
   const joinIndex = segments.findIndex((seg) => seg.toLowerCase() === "join");
   if (joinIndex === -1) {
     throw new InviteLinkError("MISSING_INVITE_CODE", "The invite link does not include a /join path.");
@@ -336,14 +344,18 @@ export function parseInviteLink(rawInput: string): ParsedInviteLink {
     throw new InviteLinkError("INVALID_INVITE_CODE", "Unexpected path segments after /join/.");
   }
 
-  const inviteCode = validateInviteCode(trailing[0] ?? parsed.searchParams.get("code") ?? "");
-  const seatFragment = sanitizeFragment(parsed.hash);
+  const relayCode = parsed.searchParams.get("invite");
+  const inviteCode = validateInviteCode(relayCode ?? trailing[0] ?? parsed.searchParams.get("code") ?? "");
+  const destinationURL = relayCode && trailing[0]
+    ? buildDestinationURL(origin, housePath, validateInviteCode(trailing[0]), null) +
+      "?invite=" + inviteCode + (seatFragment ? "#" + seatFragment : "")
+    : buildDestinationURL(origin, housePath, inviteCode, seatFragment);
   return {
     origin,
     housePath,
     inviteCode,
     seatFragment,
-    destinationURL: buildDestinationURL(origin, housePath, inviteCode, seatFragment),
+    destinationURL,
     sourceKind,
   };
 }
@@ -400,13 +412,16 @@ export async function recordHouseVisit(
         : invite.origin.host;
   const resolvedName = options.name?.trim() || prior?.name || defaultName;
 
+  const target = new URL(invite.destinationURL);
   const updated: HouseBookmark = {
     id,
     name: resolvedName.slice(0, 64),
     origin: invite.origin,
     housePath: invite.housePath,
-    lastInviteCode: invite.inviteCode,
-    seatFragment: invite.seatFragment ?? prior?.seatFragment ?? null,
+    lastInviteCode: invite.inviteCode || prior?.lastInviteCode || null,
+    relayHouseID: target.searchParams.has("invite") ? target.pathname.split("/").pop() : undefined,
+    seatFragment: /^seat=[a-fA-F0-9]{32}$/.test(invite.seatFragment ?? "")
+      ? null : invite.seatFragment ?? prior?.seatFragment ?? null,
     lastVisitedAt: (options.visitedAt ?? new Date()).toISOString(),
   };
 

@@ -135,6 +135,30 @@ test("parseInviteLink rejects untrusted schemes, plain public HTTP, credentials,
   );
 });
 
+test("a private seat opens the right house without putting its credential in saved tables", async () => {
+  const store = createMemoryStorageAdapter();
+  const token = "ab".repeat(16);
+  const url = "http://192.168.1.10:43941/#seat=" + token;
+  const seat = parseInviteLink(url);
+  assert.equal(seat.destinationURL, url);
+  const saved = await recordHouseVisit(store, seat);
+  assert.equal(saved.seatFragment, null);
+  assert.equal(saved.lastInviteCode, null);
+  assert.ok(!JSON.stringify(saved).includes(token));
+  assert.throws(() => parseInviteLink("http://192.168.1.10:43941/#seat=short"), InviteLinkError);
+  assert.throws(() => parseInviteLink("http://example.org/#seat=" + token), InviteLinkError);
+});
+
+test("a relay invitation keeps the house address separate from the invitation code", async () => {
+  const link = "https://relay.example.org/join/house_10?invite=keep_this";
+  const invite = parseInviteLink(link);
+  assert.equal(invite.inviteCode, "keep_this");
+  assert.equal(invite.destinationURL, link);
+  const saved = await recordHouseVisit(createMemoryStorageAdapter(), invite);
+  assert.equal(saved.relayHouseID, "house_10");
+  assert.equal(saved.lastInviteCode, "keep_this");
+});
+
 test("origin confinement checks exact scheme, host, and port", () => {
   const invite = parseInviteLink("https://familycardhouse.com/join/sunday_1234");
   assert.equal(isSameHouseOrigin("https://familycardhouse.com/table/pitch", invite.origin), true);

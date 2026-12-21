@@ -156,15 +156,29 @@
 
     <section id="join" class="view view-join" aria-labelledby="family-heading" hidden>
       <div class="join-panel">
-        <h2 id="family-heading">Join a table</h2>
-        <p class="join-sub">Guests play free. Paste the invite link your host sent you.</p>
-        <div id="saved-houses" class="saved-houses"></div>
-        <form id="join-form" class="join-form-row">
-          <input id="invite" type="url" inputmode="url" autocomplete="off" required aria-label="Invite link" placeholder="Paste an invite link">
-          <button type="submit" class="join-submit" disabled>Join</button>
+        <div class="join-mark"><img src="icon.svg" width="32" height="32" alt="">Family Card House</div>
+        <h2 id="family-heading">Join a family table</h2>
+        <button type="button" class="join-submit" id="scan-invite" hidden>Scan the host’s QR code</button>
+        <form id="join-form" novalidate>
+          <label for="invite" id="invite-label">Paste an invite link</label>
+          <div class="join-form-row">
+            <input id="invite" type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" required placeholder="Invite link" aria-describedby="error">
+            <button type="button" id="invite-paste" hidden>Paste</button>
+            <button type="button" id="invite-clear" hidden aria-label="Clear link">×</button>
+          </div>
+          <button type="submit" id="open-invite" class="join-submit">Open invitation</button>
         </form>
         <p id="error" class="join-error" role="alert"></p>
+        <p id="camera-hint" class="join-sub">Or scan the host’s QR code with your camera app.</p>
+        <p class="join-sub">Guests play free. No account needed.</p>
+        <div id="saved-houses" class="saved-houses"></div>
       </div>
+      <dialog id="invite-scanner" aria-labelledby="scan-title">
+        <h2 id="scan-title">Scan invitation</h2>
+        <video muted playsinline autoplay></video>
+        <p id="scan-status" role="status">Point the camera at the host’s QR code.</p>
+        <button type="button" class="join-submit" id="scan-cancel">Use an invite link</button>
+      </dialog>
     </section>
   </main>
 </body>
