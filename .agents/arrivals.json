@@ -1,0 +1,22 @@
+{
+  "arrivals": [
+    {
+      "slug": "fch-appstore-cold-launch",
+      "title": "Family Card House — App Store Search → Get → Splash → Welcome",
+      "channel": "app-store",
+      "trigger": "Play cards with family",
+      "device": "phone",
+      "root": "bars/ux/arrival",
+      "entry": "index.html",
+      "summary": "Search the iOS App Store beside competing card apps, tap Get → Open, cross the felt launch splash, and land on Welcome where Play, Always-on house, and Join a table are live.",
+      "steps": [
+        "App Store Search",
+        "Get → Open",
+        "Launch Splash",
+        "Welcome",
+        "Play Solo"
+      ],
+      "public_safe": true
+    }
+  ]
+}
