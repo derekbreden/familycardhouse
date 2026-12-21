@@ -33,6 +33,27 @@ async function chair(name, width = 1280, height = 800) {
   const page = await browser.newPage({ viewport: { width, height }, storageState: states.get(name) });
   page.on('pageerror', (error) => errors.push(error.message));
   page.setDefaultTimeout(45000);
+  await page.addInitScript(() => {
+    const peers = new Set();
+    window.RTCPeerConnection = class extends RTCPeerConnection {
+      constructor(config) {
+        super(config);
+        peers.add(this);
+        this.addEventListener('connectionstatechange', () => {
+          if (this.connectionState === 'closed') peers.delete(this);
+        });
+      }
+    };
+    window.received = () => Promise.all([...peers].filter(pc => pc.connectionState === 'connected').map(async pc => {
+      const counts = { audio: 0, video: 0 };
+      for (const report of (await pc.getStats()).values()) {
+        if (report.type !== 'inbound-rtp') continue;
+        if (report.kind === 'audio') counts.audio += report.packetsReceived;
+        if (report.kind === 'video') counts.video += report.framesDecoded;
+      }
+      return counts;
+    }));
+  });
   return page;
 }
 
@@ -167,12 +188,19 @@ async function secondSunday(saved) {
   await hostPage.locator('#rules-summary', { hasText: '13-point to 52' }).waitFor();
   await capture(hostPage, '01-reopened');
   await returnButton.click();
+  await capture(hostPage, '01-score');
   await hostPage.locator('#btn-table-menu').click();
   await hostPage.locator('#btn-back-lobby').click();
   await hostPage.locator('#btn-invite').click();
   const invite = await hostPage.locator('#host-invite-url').inputValue();
   assert.ok(invite === saved.invite_url);
   assert.equal(await hostPage.locator('#host-require-admit').isChecked(), true);
+  await hostPage.selectOption('#invite-game', 'pitch');
+  await hostPage.selectOption('#invite-count', '5');
+  await hostPage.fill('#invite-title', 'Sunday Pitch');
+  await hostPage.click('#invite-save');
+  await hostPage.locator('#host-link-status', { hasText: 'updated' }).waitFor();
+  assert.equal(await hostPage.inputValue('#host-invite-url'), invite);
   await hostPage.locator('#host-dialog .sheet-head button').click();
   await hostPage.locator('#btn-video-toggle').click();
   const pages = [hostPage];
@@ -192,10 +220,21 @@ async function secondSunday(saved) {
   await capture(hostPage, '02-four');
   await capture(pages.at(-1), '02-phone');
   const late = await chair('Sam', 375, 812);
-  await player(late, invite, 'Sam');
+  await late.goto(invite);
+  await late.locator('#door-game', { hasText: 'Sunday Pitch' }).waitFor();
+  await late.locator('#door-rules', { hasText: '5 expected · 13-point to 52' }).waitFor();
+  assert.equal(await late.locator('#door-art .paper').count(), 3);
+  await late.locator('#guest-name').fill('Sam');
+  await capture(late, '03-invited');
+  await late.locator('#btn-sit').click();
+  await late.locator('#door-status', { hasText: 'Waiting' }).waitFor();
+  await late.reload();
+  await late.locator('#door-status', { hasText: 'Waiting' }).waitFor();
+  await capture(late, '03-waiting');
+  assert.equal((await api('GET', '/api/house')).pending_admissions.length, 1);
   await hostPage.locator('#admissions-box', { hasText: 'Sam' }).waitFor();
   await capture(hostPage, '03-knock');
-  await hostPage.locator('#admissions-box').getByRole('button', { name: 'Let in' }).click();
+  await hostPage.locator('#admissions-box').getByRole('button', { name: 'Let Sam in' }).click();
   await hostPage.locator('#rules-partners', { hasText: 'Call a partner' }).waitFor();
   assert.equal(await startButton.innerText(), 'Deal for 5');
   pages.push(late);
@@ -237,6 +276,28 @@ async function secondSunday(saved) {
   assert.equal(latest.version, deal.version + 1);
   assert.equal(deals, 1);
   await capture(hostPage, '07-after-bid');
+  const sameCards = async (p) => p.locator('.pc-held').evaluateAll((els) => els.map(n => n.dataset.card));
+  const samsHand = await sameCards(late);
+  assert.equal(samsHand.length, 9);
+  await late.click('#vc-mic');
+  await late.locator('#vc-mic[aria-pressed=false]').waitFor();
+  await stop();
+  const restarted = await start();
+  assert.deepEqual(restarted.active_game, latest);
+  await Promise.all(pages.map(async page => {
+    await page.waitForFunction(() => document.querySelectorAll('.pc-live video').length >= 5);
+    await page.waitForFunction(async () => (await window.received()).length === 4);
+    const before = await page.evaluate(() => window.received());
+    await page.waitForFunction(async ({ before, microphones }) => {
+      const after = await window.received();
+      return after.length === 4 && after.every((peer, i) => peer.video > before[i].video) &&
+        after.filter((peer, i) => peer.audio > before[i].audio).length >= microphones;
+    }, { before, microphones: page === late ? 4 : 3 }, { polling: 250 });
+  }));
+  await late.locator('#vc-mic[aria-pressed=false]').waitFor();
+  assert.deepEqual(await sameCards(late), samsHand);
+  await capture(late, '07-returned-muted');
+  console.log('Video frames and audio packets are advancing at all five seats after restarting. Sam kept the same nine cards and mute.');
   for (const p of pages) await p.close();
   await stop();
   const again = await start();

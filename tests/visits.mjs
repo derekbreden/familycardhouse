@@ -40,7 +40,7 @@ setTimeout(stop, 24 * 60 * 60 * 1000).unref();
 async function openHouse(role) {
   const host = spawn(resolve(process.argv[2]), [
     'serve', '--house', join(directory, role + '.fchhouse'), '--offline-services',
-    '--bind', '127.0.0.1', '--port', '0', '--house-name', 'Sunday House',
+    '--bind', '127.0.0.1', '--port', '0', '--house-name', role === 'guest' ? 'May’s house' : 'Grandpa’s house',
     '--host-name', role === 'guest' ? 'May' : 'Grandpa',
   ], { cwd: directory, stdio: ['ignore', 'pipe', 'inherit'] });
   hosts.push(host);
@@ -55,9 +55,9 @@ async function openHouse(role) {
 async function house(role) {
   const invited = role === 'guest';
   let { root, host } = await openHouse(role);
-  async function request(path, token, data) {
+  async function request(path, token, data, method = data ? 'POST' : 'GET') {
     const response = await fetch(root + 'api/' + path, {
-      method: data ? 'POST' : 'GET',
+      method,
       headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
       body: JSON.stringify(data),
     });
@@ -160,6 +160,9 @@ async function house(role) {
     players.set(seat.id, seat.session_token);
   }
   if (!invited) await lastSunday(players);
+  await request('admin/invitation', admin, {
+    game: 'pitch', expected_players: 5, title: 'Sunday Pitch',
+  }, 'PUT');
   for (const [id, token] of players) {
     if (invited || id !== owner) await sit(token);
   }
