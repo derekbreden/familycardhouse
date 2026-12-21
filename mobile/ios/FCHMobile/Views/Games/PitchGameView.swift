@@ -20,8 +20,8 @@ struct PitchGameView: View {
     @State private var inspectedCardID: UInt32? = nil
     @State private var submitted: UInt64?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var revealed = false
-    @State private var sweeping = false
+    @State private var revealed: Int?
+    @State private var sweeping: Int?
     @State private var collected: Int?
     private var showingTrick: PitchCompletedTrickWire? {
         guard state.currentTrick.isEmpty, let last = state.lastTrick, last.number != collected else { return nil }
@@ -103,19 +103,16 @@ struct PitchGameView: View {
             let profile = TableLayoutProfile(size: geo.size)
             activeTablePhase(size: geo.size, profile: profile)
         }
-        .onChange(of: state.currentTrick) { _, plays in
-            if !plays.isEmpty { resetTrickPresentation() }
-        }
         .onChange(of: isMyTurn) { _, _ in inspectedCardID = nil }
         .onChange(of: state.trickNumber) { _, _ in inspectedCardID = nil }
         .task(id: showingTrick?.number) {
             guard let showingTrick else { return }
             do {
                 try await Task.sleep(for: .milliseconds(PitchPace.land))
-                revealed = true
+                revealed = showingTrick.number
                 try await Task.sleep(for: .milliseconds(PitchPace.read))
                 withAnimation(reduceMotion ? nil : .easeInOut(duration: Double(PitchPace.sweep) / 1000)) {
-                    sweeping = true
+                    sweeping = showingTrick.number
                 }
                 try await Task.sleep(for: .milliseconds(PitchPace.sweep))
                 if snapshot.phase != "play" {
@@ -148,7 +145,8 @@ struct PitchGameView: View {
         }
         .onChange(of: state.handNumber) { _, _ in
             collected = nil
-            resetTrickPresentation()
+            revealed = nil
+            sweeping = nil
             submitted = nil
             previewTrump = nil
             selectedTrump = nil
@@ -169,11 +167,6 @@ struct PitchGameView: View {
                 selectedPartnerRank = nil
             }
         }
-    }
-
-    private func resetTrickPresentation() {
-        revealed = false
-        sweeping = false
     }
 
     private var turn: String {
@@ -289,8 +282,8 @@ struct PitchGameView: View {
         let previous = state.currentTrick.isEmpty ? state.lastTrick : nil
         let closing = showingTrick ?? previous
         let plays = closing?.plays ?? state.currentTrick
-        let result = closing != nil && (revealed || showingTrick == nil)
-        let gathered = result && (sweeping || showingTrick == nil)
+        let result = closing != nil && (revealed == closing?.number || showingTrick == nil)
+        let gathered = result && (sweeping == closing?.number || showingTrick == nil)
         let lane = width * (row ? 0.95 : short ? 0.59 : 0.51)
         let room = max(64, bottom - top)
         let label: CGFloat = width < 740 || short ? 22 : 27
@@ -505,7 +498,7 @@ struct PitchGameView: View {
                         let result = final.seat == closing.winner
                             ? "\(name(closing.winner)) won with \(card)"
                             : "\(lastPlay)  ·  \(name(closing.winner)) won"
-                        Text(revealed ? result : lastPlay)
+                        Text(revealed == closing.number ? result : lastPlay)
                             .font(.system(size: stacked || short ? 16 : 22, weight: .bold, design: .serif))
                             .lineLimit(1).minimumScaleFactor(0.74)
                             .frame(maxWidth: handWidth - 12)
