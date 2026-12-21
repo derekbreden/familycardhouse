@@ -10,27 +10,51 @@ private extension CGPoint {
 struct PitchPiles {
     let size: CGFloat
     let stock: CGPoint
-    let discard: CGPoint
+    private(set) var discard: CGPoint
+    private let besideStock: CGPoint
     let remaining: CGRect
 
-    init(_ area: CGRect) {
+    init(_ area: CGRect, discardCorner: CGPoint? = nil) {
         let width = max(24, min(54, area.width * 0.115, (area.height - 29) / 1.4))
         let y = area.midY - 10
         size = width
         stock = CGPoint(x: area.minX + width * 0.69, y: y)
-        discard = CGPoint(x: area.minX + width * 2.25, y: y)
+        besideStock = CGPoint(x: area.minX + width * 2.25, y: y)
+        if let corner = discardCorner {
+            discard = CGPoint(x: corner.x + width / 2, y: corner.y - width * 0.7)
+        } else {
+            discard = besideStock
+        }
         let space = width * 3.14
         remaining = CGRect(x: area.minX + space, y: area.minY, width: max(1, area.width - space), height: area.height)
     }
 
+    private var sameColumn: Bool { abs(stock.x - discard.x) < size * 1.45 }
+    private var pileHeight: CGFloat { size * 1.4 + 27 }
+
+    func drawing(_ opening: PitchOpening, now: Date) -> Self {
+        guard discard != besideStock, opening.looks > 0 else { return self }
+        let previous = opening.kind == .pickup ? opening.before.discard : nil
+        let overlapsStock = sameColumn && abs(stock.y - discard.y) < pileHeight
+        guard previous != nil || overlapsStock else { return self }
+        // Keep the stock readable until the final card has turned, then clear the trick lane.
+        let end = Double(opening.duration) / 1000
+        let slide = opening.progress(now, end - 0.37, end - 0.03)
+        var moving = self
+        moving.discard = (previous ?? besideStock).moved(to: discard, by: slide)
+        return moving
+    }
+
     // Stay below the call slip until the card reaches the clear lane by the stock.
     func route(hand: CGPoint, top: CGFloat, to end: CGPoint, distance: CGFloat) -> CGPoint {
-        let edge = CGPoint(x: stock.x, y: top + size * 0.68)
+        let passDiscard = end == stock && sameColumn && discard.y - stock.y >= pileHeight
+        let edge = CGPoint(x: passDiscard ? discard.x + size * 1.22 : stock.x, y: top + size * 0.68)
         if distance < 0.42 {
             return hand.moved(to: edge, by: distance / 0.42)
         }
         let vertical = min(1, (distance - 0.42) / 0.58)
-        let horizontal = max(0, (vertical - 0.68) / 0.32)
+        let cross: CGFloat = passDiscard ? 0.88 : 0.68
+        let horizontal = max(0, (vertical - cross) / (1 - cross))
         return CGPoint(x: edge.x + horizontal * (end.x - edge.x), y: edge.y + vertical * (end.y - edge.y))
     }
 
@@ -184,6 +208,7 @@ struct PitchOpeningCards: View {
     let current: PitchOpening.Position
     let peers: [PitchPeerExchange]
     let space: CGRect
+    let piles: PitchPiles
     let paper: (WireCard, CGFloat, Bool) -> PitchPaper
 
     private var before: PitchOpening.Position { opening.before }
@@ -236,7 +261,7 @@ struct PitchOpeningCards: View {
     }
 
     @ViewBuilder private func exchange(now: Date) -> some View {
-        let piles = PitchPiles(space)
+        let piles = self.piles.drawing(opening, now: now)
         let initial = opening.kind == .exchange
         let tossed = opening.discarded(in: current)
         let sweep = initial ? opening.progress(now, 0.03, 0.96) : CGFloat(1)
@@ -304,8 +329,9 @@ struct PitchOpeningCards: View {
             if let face {
                 let index = next.firstIndex(of: face)
                 let destination = index.map { layout.center($0, count: next.count) } ?? piles.discard
+                let lift: CGFloat = destination.x < piles.stock.x - piles.size ? -18 : 9
                 let point = index == nil
-                    ? piles.stock.moved(to: destination, by: min(1, step / 0.56), lift: 9)
+                    ? piles.stock.moved(to: destination, by: min(1, step / 0.56), lift: lift)
                     : piles.route(hand: destination, top: current.layout.top, to: piles.stock, distance: 1 - slide)
                 let width = index == nil ? piles.size : piles.size + (layout.card - piles.size) * grow
                 Group {

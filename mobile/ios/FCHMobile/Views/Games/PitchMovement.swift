@@ -86,6 +86,7 @@ struct PitchOpening {
         let hand: [WireCard]
         let counts: [String: Int]
         let layout: PitchHandPlaces
+        let discard: CGPoint?
         let draws: [UInt32]
         let drawOrder: [UInt32]
         let kittyCards: [WireCard]
@@ -102,7 +103,7 @@ struct PitchOpening {
         }
 
         init(_ snapshot: SeatViewSnapshot, _ state: PitchSeatState, viewer: String,
-             cards: [WireCard], layout: PitchHandPlaces) {
+             cards: [WireCard], layout: PitchHandPlaces, discard: CGPoint? = nil) {
             table = Table(seat: viewer, viewer: snapshot.seat, players: state.seats, hand: state.handNumber,
                           dealer: state.dealer)
             version = snapshot.version
@@ -110,6 +111,7 @@ struct PitchOpening {
             hand = cards
             counts = state.handCounts
             self.layout = layout
+            self.discard = discard
             drawOrder = state.yourHand.map(\.id)
             kittyCards = state.yourExchange?.kittyCards ?? []
             publicBurns = state.seatExchange.mapValues(\.burnedTrumps)

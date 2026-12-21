@@ -546,14 +546,16 @@ struct PitchGameView: View {
         let places = PitchHandPlaces(width: handWidth, card: card, first: first, stepY: stepY,
                                      lowCenter: CGPoint(x: w / 2, y: h - margin - visible + card * 0.7),
                                      left: prefs.handedness == .left)
-        let now = PitchOpening.Position(snapshot, state, viewer: seatID, cards: orderedHand.map(\.card), layout: places)
+        let stageWidth = row ? w - 16 : short ? handWidth - 16 : w * 0.51
+        let stage = CGRect(x: (w - stageWidth) / 2, y: controlTop, width: stageWidth, height: controlHeight)
+        let corner = CGPoint(x: short ? rail + 16 : 14, y: field - 24)
+        let piles = PitchPiles(stage, discardCorner: play && state.stockCount == 0 ? corner : nil)
+        let now = PitchOpening.Position(snapshot, state, viewer: seatID, cards: orderedHand.map(\.card),
+                                        layout: places, discard: piles.discard)
         let sequence = opening.flatMap { $0.matches(now) ? $0 : nil }
         let motion = reduceMotion || sequence?.start == openingFinished ? nil : sequence
         let burningHere = motion?.kind == .burn && motion?.before.burned != now.burned
         let showingOpening = motion != nil && motion?.kind != .burn
-        let stageWidth = row ? w - 16 : short ? handWidth - 16 : w * 0.51
-        let stage = CGRect(x: (w - stageWidth) / 2, y: controlTop, width: stageWidth, height: controlHeight)
-        let piles = PitchPiles(stage)
         let topDiscard = now.lastMiss ?? sequence?.discarded(in: now).last
         let originalTop = burningHere ? motion?.before.layout.top ?? places.top : places.top
         let actorY = min(field, originalTop - 5) - turnSpace / 2
@@ -583,7 +585,7 @@ struct PitchGameView: View {
                 }
             }
             if let motion, showingOpening || burningHere {
-                PitchOpeningCards(opening: motion, current: now, peers: peers, space: stage,
+                PitchOpeningCards(opening: motion, current: now, peers: peers, space: stage, piles: piles,
                                   paper: { paper($0, width: $1, onTable: $2) })
             }
             if showingOpening {
