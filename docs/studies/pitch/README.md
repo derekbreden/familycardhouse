@@ -13,6 +13,14 @@ local-url --open docs/studies/pitch/tricks.html
 
 Any static HTTP server rooted at the repository root also works. The build writes the Wasm module under the ignored `target/` folder here.
 
+## [Which cards can I play?](choice/index.html)
+
+Try [calling J♥](choice/index.html#call/rim/plain), [the lead after that call](choice/index.html#pickup/rim/now) and [Jo’s lead](choice/index.html#six/rim/reach/before). Both tables share one deal and one private choice. On a narrow screen use the double arrow to switch between them. Replay starts one decision earlier. Select a card, switch tables, and press the same card again. The [findings](choice/index.html#findings) include the recommendation and comparisons with other ways to show a choice.
+
+Serve from the repository root with `local-url docs/studies/pitch/choice/index.html`. This study reads the existing Solo engine in `site/solo/`. Run `node --test docs/studies/pitch/choice/deals.test.mjs` for the ten starting positions, legal replies and scoring.
+
+To repeat the movement comparison, use [one table](choice/index.html?single=1#six/rim/now/before). Size the inner table to 390 × 814 or 1024 × 768 CSS pixels. Use the right-handed spread. For each card, measure the center of the bounding rectangle of `.pc-indices > g:first-child` inside its button before Jo acts and again after her ace settles. Compare the largest straight-line distance for each treatment. These are layout measurements. The interruption test is whether someone returning mid-conversation knows where to press.
+
 ## [What’s your lead?](arena/index.html)
 
 Choose a lead from six playable cards. Watch the 4♦ and 5♦ travel under that card while five cards stay in hand. The [point-card deal](arena/index.html#points) and [partner exchanges](arena/index.html#kitty) use the Solo engine in `site/solo/` directly. Serve from the repository root with `local-url docs/studies/pitch/arena/index.html`. The source links in the study open external articles and footage.

@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Which cards can I play? · Pitch</title>
+  <link rel="icon" href="../../../../site/icon.svg">
+  <link rel="stylesheet" href="study.css">
+  <script type="module" src="study.mjs"></script>
+</head>
+<body>
+<main>
+  <section id="table" aria-label="Play the comparison">
+    <header>
+      <h1><img src="../../../../site/icon.svg" alt="" width="31" height="31">Pitch</h1>
+      <label class="chooser"><select id="scene" aria-label="Starting hand"></select></label>
+      <button id="watch" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10a8 8 0 1 1 1 7M4 4v6h6"/><path d="M8 5v14M16 5v14"/></svg> <span>Replay</span></button>
+      <a href="#findings">Findings ↓</a>
+    </header>
+    <div id="frames">
+      <div class="panel" id="base">
+        <div class="strip">
+          <label class="chooser"><select id="compare" aria-label="Compare against"></select></label>
+        </div>
+        <iframe title="Current Pitch table"></iframe>
+      </div>
+      <div class="panel">
+        <div class="strip">
+          <label class="chooser"><select id="style" aria-label="Hand treatment"></select></label>
+          <button id="baseline" type="button">Switch</button>
+          <button id="layout" type="button">One table</button>
+        </div>
+        <iframe title="Alternative Pitch table"></iframe>
+      </div>
+    </div>
+    <div class="foot">
+      <div class="beats" role="group" aria-label="Jump to a moment">
+        <button id="before">Before</button>
+        <button id="here">Your turn</button>
+        <button id="next">Next play →</button>
+      </div>
+      <button id="options" aria-haspopup="dialog">View <span aria-hidden="true">⚙</span></button>
+    </div>
+    <p role="alert" hidden></p>
+  </section>
+  <article id="findings">
+    <a href="#table" class="up">Back to the cards ↑</a>
+    <h2>Keep the shade.<br>Give the card an edge.</h2>
+    <p class="lead">Keep every rank in place. Give playable cards warm, bright paper and a fine blue edge. Let only the one you touch say <strong>Play</strong>.</p>
+    <div class="sequence">
+      <a href="#six/rim/now/before"><span></span>Jo’s lead</a>
+      <a href="#six/rim/now"><span></span>Six possible replies</a>
+      <a href="#six/rim/now/ten"><span></span>One private choice</a>
+    </div>
+    <p>Select on either table. Change your mind, touch the felt to cancel, or press the same card again to send it. An upward swipe plays in one motion. <strong>Replay</strong> starts just before the decision. The named arrows let the other players take their turns.</p>
+
+    <h3>What you can tell when you look back</h3>
+    <section class="case">
+      <a href="#one/reach/rim">Only the ace fits ↗</a>
+      <p>Jo leads 7♥. The A♥ stands out beautifully against five shaded cards. This is where the little slide from counting works best. The rest of the hand stays readable. Shading the <a href="#one/spot/reach">entire table</a> also takes the light off Jo’s seven.</p>
+    </section>
+    <section class="case">
+      <a href="#last/rim/shade">Just the ten left ↗</a>
+      <p>Now there’s no other card to compare it with. If I missed the change, bright paper might just be paper. The edge survives in a still, even in black and white. It earns its place again when <a href="#six/rim/reach">all six are legal</a>. The cost is a visible line across a very pretty hand.</p>
+    </section>
+    <section class="case">
+      <a href="#call/rim/plain">Calling J♥ ↗</a>
+      <p>I’ve bid seven. I’m picking a partner’s card from the middle, while I need all nine of my own cards for reference. The gold marker stays on me and every card in my hand stays in shade. The same holds when <a href="#kitty/rim/now">May passes me the kitty</a>.</p>
+    </section>
+    <section class="case">
+      <a href="#eight/rim/now">Eight trumps ↗</a>
+      <p>The four raised cards just came in. Two of them, 5♦ and 4♦, will go under my lead. Raising playable cards would confuse those two facts. I’d keep the heights, put the edge on the six legal leads and use <strong>Your lead</strong> on the existing gold marker. Watch the <a href="#catch/rim/now/before">same play from the next seat</a> with Replay.</p>
+    </section>
+
+    <h3>How much should move?</h3>
+    <p>Where is the corner I was watching when Jo led? These are the largest shifts of a printed rank and suit, measured from the center of each corner before and after her ace. Try the same deal with each link.</p>
+    <table>
+      <caption>Maximum movement in CSS pixels, settled views in Chrome</caption>
+      <thead><tr><th scope="col">Hand</th><th scope="col">390 × 814</th><th scope="col">1024 × 768</th></tr></thead>
+      <tbody>
+        <tr><th scope="row"><a href="#six/rim/now/before">Shade &amp; edge</a></th><td>0</td><td>0</td></tr>
+        <tr><th scope="row"><a href="#six/reach/rim/before">Shade &amp; slide</a></th><td>28</td><td>32</td></tr>
+        <tr><th scope="row"><a href="#six/fan/rim/before">Open the fan</a></th><td>27</td><td>216</td></tr>
+        <tr><th scope="row"><a href="#six/space/rim/before">Separate cards</a></th><td>69</td><td>0</td></tr>
+      </tbody>
+    </table>
+    <p>The current table also holds its corners still. On a phone, <a href="#pair/space/fan">separating the cards</a> costs picture space. On a wider screen the tucked fan can move a rank out from under a waiting finger. <a href="#eight/tabs/edge">Arrows and outlines</a> are easy to find but crowd the two rows.</p>
+    <p>The <a href="#one/shade/lift">shade and slide comparison</a> uses the counting study’s warm paper. Shade is 85.5% brightness and 94% saturation. Bright faces are at 102.8%. A nudge takes about 0.44 seconds. The slide stops during new draws so you can still see which cards arrived.</p>
+
+    <h3>What informed the choice</h3>
+    <p><a href="https://realbridge.online/player-guide.html">RealBridge</a> highlights whose turn it is and offers a second tap to confirm. <a href="https://www.trickstercards.com/help/settings/">Trickster</a> treats forced plays and card confirmation separately. I’d keep the same deliberate press even for a lone heart. <a href="https://magic.wizards.com/en/news/mtg-arena/mtg-arena-state-game-january-2021-01-21">Arena’s mobile hand</a> tucks away and fans out, a useful trade when the board needs the room.</p>
+    <p><a href="https://www2.psych.ubc.ca/~rensink/publications/abs.97.3.html">Research on missed changes</a> prompted the still tests. The <a href="https://www.w3.org/WAI/WCAG22/Understanding/use-of-color.html">W3C guidance on color</a> and <a href="https://www.w3.org/WAI/WCAG22/Understanding/dragging-movements.html">on dragging</a> informed the distinct edge and the tap alternative. These sources suggest tests. They can’t tell us how this family plays.</p>
+    <aside>
+      <p><strong>What’s still uncertain</strong> · Independent AI readers recognized the blue choices and the named Play tab. Two hesitated over whether eight cards meant they still had to discard. That’s why I tried “Your lead.” A first tap on a forced play may still feel risky. This is a design judgment pending observation at a family table.</p>
+      <p>Local study with the web table, Solo rules and illustrated players. The one-heart, two-club and last-card examples use four-point Pitch. The others use thirteen. Current shows the web hand treatment. The options in View affect only this study.</p>
+    </aside>
+    <a href="#table">Back to the cards ↑</a>
+  </article>
+</main>
+<dialog aria-labelledby="opt-title">
+  <form method="dialog">
+    <h2 id="opt-title">At the table</h2>
+    <label><input type="checkbox" id="blind">Hide the turn marker</label>
+    <label><input type="checkbox" id="mono">Black and white</label>
+    <label><input type="checkbox" id="faces" checked>Illustrated players</label>
+    <label><input type="checkbox" id="left">Left-handed spread</label>
+    <button>Done</button>
+  </form>
+</dialog>
+</body>
+</html>

@@ -1,0 +1,149 @@
+.fch-seat-video-inner > svg { display:none }
+.faces .pc-seats .fch-seat-video-inner > svg {
+  display:block; position:absolute; inset:0; width:100%; height:100%;
+  background:#192d25;
+}
+.faces .fch-seat-media-badge { visibility:hidden }
+.blind .pc-turn, .blind .pc-travel { visibility:hidden !important }
+.blind .pc-seats .pc-name:has(+.pc-turn) { display:block }
+.blind .pc-seats .pc-turn { display:none }
+.mono .app-shell { filter:grayscale(1) }
+@media(max-width:355px) {
+  .pc-field:has(> .pc-slip) .pc-self .pc-turn {
+    display:grid;grid-template-columns:auto auto;align-items:center;font-size:14px;
+  }
+  .pc-field:has(> .pc-slip) .pc-self .pc-verb {grid-column:2}
+}
+
+/* The current table is a control. All other treatments start from plain paper. */
+html:not([data-style="now"]) .pc-hand::before { content:none }
+html:is([data-style="offer"],[data-style="edge"],[data-style="fan"],[data-style="tabs"],[data-style="space"],[data-style="plain"]) .pc-hand .pc-held:disabled:not(.pc-burning,.unavailable) > .pc-paper,
+html:is([data-style="offer"],[data-style="edge"],[data-style="fan"],[data-style="tabs"],[data-style="space"],[data-style="plain"]) .pc-hand[inert] .pc-held:not(.pc-burning) > .pc-paper { filter:none }
+
+/* Full contrast reversal. */
+[data-style="spot"] .pc-hand .pc-held:disabled:not(.pc-burning,.unavailable) > .pc-paper,
+[data-style="spot"] .pc-hand[inert] .pc-held:not(.pc-burning) > .pc-paper { filter:brightness(.68) !important }
+[data-style="spot"] .pitch-surface:has(.pc-hand:not([inert]) .pc-held:enabled) {
+  background:linear-gradient(#03150fc4,#03150fa6 53%,transparent 85%);
+  .pc-seats,.pc-center,.pc-home,.pc-slip,.pc-scores { filter:brightness(.55) }
+  .pc-home .pc-slip, .pc-seats .pc-slip { filter:none }
+}
+
+
+/* Close the fan around its centre while reading, then spread the cards
+   at the player's turn. Avoid squeezing already crowded indices. */
+[data-style="fan"] .pitch-surface:not(.pc-short) .pc-hand:is([inert],:not(:has(:enabled))) .pc-held {
+  --closed: max(46px,.48 * var(--width));
+  --step: min(var(--width) * 1.16,(100cqw - 20px - var(--width)) / max(1,var(--count) - 1));
+  transform:translate(calc(-1 * var(--offset) * max(0px,var(--step) - var(--closed))),
+    calc(var(--width) * .07 + 1.6px * var(--offset) * var(--offset))) rotate(calc(var(--offset) * 3.4deg));
+  transform-origin:50% 97%;
+}
+[data-style="fan"] .pc-hand:not([inert]):has(.pc-held:enabled) .pc-held:disabled {
+  transform:translateY(calc(var(--width) * .22));
+}
+
+/* A tab above every possible play. */
+[data-style="tabs"] .pc-hand:not([inert]) .pc-held:enabled:not(.chosen)::before {
+  content:""; position:absolute; top:-18px; left:0;
+  width:var(--exposed); height:30px; border-radius:10px 10px 0 0;
+  background:#195ca8; box-shadow:inset 0 2px 0 #96c4ff,0 -2px 6px #06231a50;
+}
+[data-style="tabs"] .pc-hand:not([inert]) .pc-held:enabled:not(.chosen)::after {
+  content:""; position:absolute; top:-12px; left:calc(var(--exposed) / 2 - 6px);
+  width:9px; height:9px; border:solid white; border-width:3px 3px 0 0; transform:rotate(-45deg);
+}
+[data-style="tabs"][data-handedness="left"] .pc-held:enabled:not(.chosen)::before { left:auto; right:0 }
+[data-style="tabs"][data-handedness="left"] .pc-held:enabled:not(.chosen)::after {
+  left:auto; right:calc(var(--exposed) / 2 - 6px);
+}
+
+/* Trace the outline of the whole card. */
+[data-style="edge"] .pc-hand:not([inert]) .pc-held:enabled:not(.chosen) .pc-paper::after {
+  content:""; position:absolute; inset:-4px; border-radius:inherit;
+  box-shadow:inset 0 0 0 2px #083638, inset 0 0 0 5px #5af3d0, inset 0 0 0 6px #085648;
+}
+@media (prefers-reduced-motion:no-preference) {
+  [data-style="fan"] .pc-held:not(.pulling) { transition:transform .26s ease-out }
+}
+
+/* Separate every available card on a phone, keeping the printed rank
+   as large as it was in the resting fan. */
+[data-style="space"] .pc-hand:not([inert]):has(.pc-held:enabled) .pc-held {
+  --max: min(var(--width), (100cqw - var(--side, 0px) - 16px - (var(--count) - 1) * 6px) / var(--count));
+  --pitch: min(var(--width) * 1.16, (100cqw - var(--side, 0px) - 20px - var(--max)) / max(1,var(--count) - 1));
+  --exposed: var(--max) !important;
+  left: calc(50% - var(--max) / 2 + var(--pitch) * var(--offset)) !important;
+  width: var(--max);
+  .pc-paper { height:calc(var(--max) * 1.4) }
+}
+[data-style="space"] .pc-hand:not([inert]):has(:enabled):has(.splayed) .pc-held {
+  .pc-art,.pc-indices g:last-child { opacity:0 }
+  .pc-indices > g:first-child { translate:61px 7px; scale:1.56; }
+  .pc-paper { height:max(100%, calc(var(--max) * 1.55)) }
+  .pc-indices text[transform*="rotate(-90)"] { display:none }
+}
+[data-style="space"] .pc-hand:not([inert]):has(:enabled) .pc-held:disabled:not(.pc-burning) {
+  transform:translateY(calc(.18 * var(--width)));
+}
+[data-style="space"] .pc-short .pc-hand { --side: calc(2 * var(--cam) + 16px) }
+
+
+/* Reserve a narrow strip inside the button and keep the printed corner
+   in exactly the same place while that strip opens into Play. */
+[data-style="offer"] .pc-hand {
+  --rim: clamp(6px, calc(var(--width) * .074), 11px);
+}
+[data-style="offer"] .pc-held .pc-indices > g:first-child { transform:translateY(14px) }
+[data-style="offer"] .pc-held > .pc-paper .paper { background:linear-gradient(135deg,#eae9df,#dbd9ca) }
+[data-style="offer"] .pc-held .pc-art { opacity:.83 }
+[data-style="offer"] .pc-hand .pc-held:is(.unavailable,.pc-burning) > .pc-paper { filter:none }
+[data-style="offer"] .pc-hand .pc-held:is(.unavailable,.pc-burning) > .pc-paper .paper {
+  color:#122c31; background:linear-gradient(145deg,#c5cac2,#b6b9b1);
+}
+[data-style="offer"] .pc-hand .pc-held:is(.unavailable,.pc-burning) .paper:is(.hearts,.diamonds) { color:#801421 }
+[data-style="offer"] .pc-hand .pc-held:is(.unavailable,.pc-burning) .paper.joker { color:#482567 }
+[data-style="offer"] .pc-hand:not([inert]) .pc-held:enabled {
+  .pc-paper .paper { background:linear-gradient(130deg,#fffef8,#f6eddb) }
+  .pc-art { opacity:1 }
+  .pc-paper::before {
+    content:""; position:absolute; inset:0; border-radius:inherit; z-index:1;
+    box-shadow:inset 0 var(--rim) 0 var(--blue);
+  }
+  &:not(.chosen) .pc-paper::before {
+    box-shadow:inset 0 1.5px 0 #90bfff, inset 0 var(--rim) 0 var(--blue);
+  }
+}
+
+/* Counting uses the same warm paper on both sides of the nudge. */
+:is([data-style="shade"],[data-style="reach"],[data-style="lift"],[data-style="rim"]) .pc-hand {
+  --shade:brightness(.855) saturate(.94);
+  --lit:brightness(1.028);
+}
+[data-style="lift"] .pitch-surface .pc-hand { --shade:none; --lit:none }
+:is([data-style="shade"],[data-style="reach"],[data-style="lift"],[data-style="rim"]) .pitch-surface .pc-hand {
+  .pc-held .paper { background:#fff9e9 }
+  .pc-held:disabled > .pc-paper, &[inert] .pc-held > .pc-paper { filter:var(--shade); box-shadow:0 2px #dbc596,1px 3px 4px #091e1c70,3px 7px 12px #071d1b4d }
+  &:not([inert]) .pc-held:enabled > .pc-paper {
+    filter:var(--lit);
+    box-shadow:0 2px #dac6a4,1px 4px 5px #091e1c62,3px 7px 12px #071d1b55;
+  }
+  .pc-held.chosen > .pc-paper { box-shadow:none }
+}
+:is([data-style="reach"],[data-style="lift"]) .pitch-surface .pc-hand:not(:has(.pc-arrived)) {
+  .pc-held { --depth:clamp(12px,calc(.18 * var(--width)),25px); }
+  .pc-held:disabled, &[inert] .pc-held {
+    transform-origin:50% 53%;
+    transform:translateY(calc(var(--depth) + var(--offset) * var(--offset) * .65px)) rotate(calc(var(--offset) * 1.8deg));
+  }
+  .pc-held.pc-upper { --depth:calc(.08 * var(--width)) }
+}
+[data-style="rim"] .pc-held .pc-indices > g:first-child {transform:translateY(10px)}
+[data-style="rim"] .pc-hand:not([inert]) .pc-held:enabled:not(.chosen) .pc-paper::before {
+  content:""; position:absolute; inset:0; border-radius:inherit; z-index:1;
+  box-shadow:inset 0 1px 0 #9ac5fd, inset 0 clamp(5px,calc(.05 * var(--width)),8px) 0 var(--blue);
+}
+@media(prefers-reduced-motion:no-preference) {
+  :is([data-style="reach"],[data-style="lift"]) .pc-held:not(.pulling) {transition:transform .44s cubic-bezier(.28,.07,.15,1)}
+  :is([data-style="shade"],[data-style="reach"],[data-style="rim"]) .pc-held > .pc-paper {transition:filter .4s ease}
+}

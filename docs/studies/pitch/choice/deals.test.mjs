@@ -1,0 +1,85 @@
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {readFileSync} from 'node:fs'
+import {scenes, source, deal, legal, name} from './deals.mjs'
+
+const bytes = readFileSync(source)
+const cards = view => view.state.your_hand.map(name)
+const byId = (view, ids) => ids.map(id => name(view.state.your_hand.find(card => card.id === id)))
+const plays = view => byId(view,legal(view))
+
+test('the bid of seven and the call for J♥ do not invite a play from the nine', async () => {
+  const game = await deal(bytes)
+  const call = game.start('call')
+  assert.equal(call.state.auction.high_bid,7)
+  assert.deepEqual(cards(call).sort(),['K♥','Joker','6♥','3♥','2♥','8♠','4♠','8♦','5♦'].sort())
+  assert.equal(game.mine,true)
+  assert.deepEqual(legal(call),[])
+  const lead = game.submit({action:'choose_trump',suit:'hearts',call_partner_rank:'jack'})
+  assert.deepEqual(lead,game.start('pickup'))
+  assert.equal(lead.state.called_partner_label,'J♥')
+  assert.deepEqual(plays(lead).sort(),['A♥','K♥','J♦','Joker','3♥','2♥'].sort())
+})
+
+test('a reply changes what can be touched even when every face stays in place', async () => {
+  const game = await deal(bytes)
+  for (const [scene, lead, replies] of [
+    ['one','7♥',['A♥']], ['pair','A♣',['8♣','3♣']], ['last','4♦',['10♠']],
+    ['six','A♥',['J♦','Joker','10♥','9♥','4♥','2♥']], ['twins','A♥',['7♥','9♥','Joker','6♥','Joker']],
+  ]) {
+    const before = game.start(scene,true)
+    assert.deepEqual(before.active_seats,['Jo'])
+    assert.deepEqual(legal(before),[])
+    const after = game.step()
+    assert.equal(game.mine,true)
+    assert.equal(name(after.state.current_trick.at(-1).card),lead)
+    assert.deepEqual(before.state.your_hand,after.state.your_hand)
+    assert.deepEqual(plays(after).sort(),replies.sort())
+    assert.equal(new Set(legal(after)).size,replies.length)
+    assert.deepEqual(after,game.start(scene))
+  }
+})
+
+test('four new diamonds by role, two unavailable, and one public stack opposite', async () => {
+  const game = await deal(bytes)
+  const start = game.start('eight')
+  const exchange = start.state.your_exchange
+  assert.deepEqual(byId(start,exchange.drawn_card_ids).sort(),['7♦','5♦','4♦','J♥'].sort())
+  assert.deepEqual(byId(start,exchange.set_aside_card_ids),['4♦','5♦'])
+  assert.deepEqual(plays(start).sort(),['A♦','K♦','Q♦','J♥','7♦','6♦'].sort())
+  for (const card_id of legal(start)) {
+    game.start('eight')
+    const after = game.submit({action:'play_card',card_id})
+    assert.deepEqual(after.state.current_trick[0].burned_cards.map(name),['4♦','5♦'])
+    assert.equal(cards(after).length,5)
+    assert.deepEqual(legal(after),[])
+  }
+  const waiting = game.start('catch',true)
+  assert.deepEqual(legal(waiting),[])
+  const response = game.step()
+  assert.equal(name(response.state.current_trick[0].card),'A♦')
+  assert.deepEqual(response.state.current_trick[0].burned_cards.map(name),['4♦','5♦'])
+  assert.deepEqual(plays(response).sort(),['2♦','3♥'])
+})
+
+test('receiving the last kitty card gives a choice outside the hand', async () => {
+  const game = await deal(bytes)
+  const before = game.start('kitty',true)
+  const look = game.step()
+  assert.equal(before.state.kitty.holder,'May')
+  assert.equal(look.state.kitty.holder,'You')
+  assert.equal(look.state.kitty.remaining,1)
+  assert.deepEqual(legal(look),[])
+  assert.ok(look.legal_actions.allowed.some(a => a.action === 'kitty_draw'))
+  assert.equal(legal(game.submit({action:'kitty_draw'})).length,6)
+})
+
+test('all ten starting positions continue through scoring with the Solo players', async () => {
+  const game = await deal(bytes)
+  for (const key of Object.keys(scenes)) {
+    let view = game.start(key)
+    for (let i = 0; i < 50 && view.phase !== 'hand_summary'; i++) view = game.step()
+    assert.equal(view.phase,'hand_summary',key)
+    assert.equal(view.state.ledger_history.length,1)
+  }
+})
