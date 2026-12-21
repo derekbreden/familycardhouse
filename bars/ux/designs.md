@@ -30,7 +30,17 @@ The [two-trick opening](https://familycardhouse.com/#two-tricks) and the [six ga
 
 Use the [two practice houses](../../README.md#try-both-sides-of-an-invitation-on-one-computer) to play either side of an invitation. On a live Pitch table the camera row follows the order of play and ends with the local seat. Touch the winner’s pile for the trick. While a new game is in progress, look under Scores or in the lobby for previous results. Preserve each match’s actual winner through a later name change, a new partner and a restart.
 
-**Still to observe with a family.** Does the person who holds the only remaining trumps want to lay them down together? Keep every card, point and called partner visible in the record. Observe a full conversation across two homes, including a player changing networks while muted.
+### What is left in a Pitch hand
+
+**Family play.** Count every card still in a person’s hand, including off-suits. With two trumps and seven off-suits, discard three off-suits and keep six cards. After both trumps are played, four backs remain. The other chairs can remember the exchange and guess. Only the holder sees the faces of the cards still in hand. Keep surplus trumps until the holder commits their first play under the [burn rule](../../docs/games.md#settled-rules-of-13-point-pitch).
+
+A person can hold the cards up until play comes around to them. Then they say “I’m out” and lay the rest face up on the next dealer’s right. The deal moves clockwise, from the previous dealer’s left to the next dealer’s right. Even the last opponent may toss an off-suit ace as if it could take the trick, then wait for a reaction. The player owns the timing. The ace never enters the trick or the score.
+
+**Open across clients.** The engine sweeps every off-suit and skips hands without trump. Web and Swift draw and announce the resulting counts. Preserve exact physical counts everywhere, including accessible names. Check the exchange recap, turn order, trick layout, computer seats and rejoining for early disclosures of playable counts. Observe which off-suits stay when replenishing a hand from the kitty.
+
+**The last point and the visit.** People sometimes count aloud or read the point cards left in view by each side. Under the usual rule, the two stays with the person who played it. The room may react while the decisive trick is still in the middle and other cards remain in hand. When nobody has kept count, people may keep playing until their turns come to say they are out. Seeing the last point taken does not establish an automatic end rule. Preserve a complete scoring record and keep the conversation going through gathering the cards, starting another game or putting them away. Repeated shuffling during a lull and a small shuffling companion independent of the players’ identities are ideas to explore.
+
+**Still to observe.** Once the last opponent is out, do the remaining partners play to each other or show their hands together? What happens when just one player holds trump? Follow a conversation across two homes, including a player changing networks while muted.
 
 ## Active cross-interface obligations (open)
 
