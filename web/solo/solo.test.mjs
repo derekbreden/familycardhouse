@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { engine, games, seatRoster } from './engine.mjs';
 import { pitchDelay, soloTable } from './session.mjs';
+import { pitchActivity } from '../games/pitch-table.js';
 import { gameCaption, tableSetup } from './setup.mjs';
 import { choose } from './opponents.mjs';
 import { cardName } from '../games/common.js';
@@ -444,6 +445,11 @@ test('a partner fills, passes the remaining kitty back, and leaves all eight tru
   const back = table.bot();
   assert.equal(back.kitty.holder, 'You');
   assert.equal(back.stock_count, sent.stock_count);
+  const transfer = pitchActivity(sent, table.view);
+  assert.equal(transfer.pass.from, 'May');
+  assert.equal(transfer.pass.to, 'You');
+  assert.equal(transfer.turned, 0);
+  assert.equal(pitchDelay(table.view, sent), 2500);
   assert.deepEqual(back.your_hand, sent.your_hand);
   assert.equal(table.look().your_hand.length, 8);
   table.look();
@@ -493,7 +499,16 @@ test('receivers auto-fill too, and only the chosen teammate gets the pack', asyn
     const six = await partnerDeal(176, 'You', 6);
     const pass = six.view.legal_actions.allowed.find(a => a.action === 'kitty_pass');
     assert.deepEqual(pass.targets.map(t => t.seat), ['May', 'Jo']);
+    const before = six.view.state;
     const s = six.pass(target);
+    if (target === 'Jo') {
+      assert.equal(six.view.phase, 'play');
+      const activity = pitchActivity(before, six.view);
+      assert.equal(activity.pass.to, target);
+      assert.equal(activity.turned, before.stock_count);
+      assert.equal(activity.changes.find(c => c.seat === target).kept, 4);
+      assert.equal(pitchDelay(six.view, before), 7600);
+    }
     assert.ok(s.seat_exchange[target].kitty_cards_looked > 0);
     assert.equal(s.seat_exchange[target === 'May' ? 'Jo' : 'May'].kitty_cards_looked, 0);
     assert.deepEqual(s.your_exchange.kitty_cards, []);

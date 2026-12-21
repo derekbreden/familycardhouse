@@ -292,16 +292,37 @@ function marks(cards, equal) {
   });
 }
 
+function turnMarker(name, verb) {
+  const who = name == null ? 'Your' : name + (name.endsWith('s') ? '’' : '’s');
+  const beacon = element('span', 'pc-turn');
+  beacon.append(element('span', 'pc-actor', who), ' ', element('span', 'pc-verb', verb));
+  beacon.setAttribute('role', 'status');
+  return beacon;
+}
+
+function handAt(field, seat, s, me) {
+  const index = (s.seats.indexOf(seat) - s.seats.indexOf(me) + s.seats.length) % s.seats.length;
+  return field.querySelector('[data-place="' + index + '"] .pc-backs');
+}
+
 function placeKitty(field, deck, panel, holder, s, me) {
   deck.style.translate = '';
   const area = field.getBoundingClientRect();
-  const near = holder && holder !== me && field.querySelector(
-    '[data-place="' + (s.seats.indexOf(holder) - s.seats.indexOf(me) + s.seats.length) % s.seats.length + '"] .pc-backs'
-  );
+  const near = holder && holder !== me && handAt(field, holder, s, me);
   if (near) {
     const backs = near.getBoundingClientRect();
     const box = deck.getBoundingClientRect();
-    const room = panel?.closest('.pc-center').getBoundingClientRect() || area;
+    // A partner can empty the pack while filling. The first trick's field
+    // already spans the videos, so use the felt below the hands for that pass.
+    if (!panel) {
+      const x = backs.left + backs.width / 2 - area.left;
+      const center = Math.max(.32 * area.width, Math.min(.68 * area.width, x));
+      deck.style.left = center - box.width/2 + 'px';
+      deck.style.top = 'calc(var(--tray-top) + min(28px, 4cqh))';
+      deck.style.bottom = 'auto';
+      return deck.getBoundingClientRect();
+    }
+    const room = panel.closest('.pc-center').getBoundingClientRect();
     const left = Math.max(room.left+4, Math.min(backs.left + backs.width/2 - box.width/2,
       box.left + box.width*.20));
     const top = Math.min(box.top, room.top + 11);
@@ -361,11 +382,15 @@ function kittyTable(field, hand, view, h, ctx, me, motion, waitingForCards) {
   const receipt = element('div', 'pc-trace');
   receipt.setAttribute('role', 'status');
   const mineBurned = mine.burned_cards || [];
+  const filled = !stock && !occupied && batch?.pass &&
+    batch.changes.find(c => c.seat === batch.pass.to && c.seat !== me);
   if (mineBurned.length) {
     receipt.append('Burned', ...marks(mineBurned, equal));
+  } else if (filled && !filled.kept) {
+    receipt.append(cleanSeatLabel(ctx.seats, filled.seat, me) + ' finished the kitty');
   } else {
     const peers = Object.entries(s.seat_exchange || {}).filter(([seat]) => seat !== me);
-    const peer = peers.find(([,v]) => v.burned_trumps) || (!occupied && !look.length &&
+    const peer = filled ? [filled.seat, {drew_from_kitty:filled.kept}] : peers.find(([,v]) => v.burned_trumps) || (!occupied && !look.length &&
       peers.find(([,v]) => v.drew_from_kitty));
     if (peer) {
       const count = peer[1].burned_trumps || peer[1].drew_from_kitty;
@@ -381,7 +406,7 @@ function kittyTable(field, hand, view, h, ctx, me, motion, waitingForCards) {
     if (!batch?.burned) reveal(receipt, end);
   }
   const panel = field.querySelector('.pc-kitty');
-  const label = panel?.querySelector('.pc-remaining');
+  let label = panel?.querySelector('.pc-remaining');
   const holder = s.kitty?.holder || batch?.pass?.to;
   const deckRect = deck && placeKitty(field, deck, panel, holder, s, me);
   h.stock = stock ? deckRect : null;
@@ -407,6 +432,22 @@ function kittyTable(field, hand, view, h, ctx, me, motion, waitingForCards) {
     run(pack, [from,mid,deckRect].map((at,i) => ({visibility:'visible',
       transform:faceAt(at,deckRect) + (i === 1 ? ' rotate(-7deg)' : '')})),0,begin);
     reveal(deck,begin-60);
+  }
+  let restoreTurn;
+  if (filled && deck && elapsed < end) {
+    const next = field.querySelector('.pc-turn');
+    const caption = handAt(field, filled.seat, s, me)?.parentElement.querySelector('.pc-caption');
+    if (next && caption) {
+      const slot = document.createComment('lead');
+      next.replaceWith(slot);
+      const marker = turnMarker(cleanSeatLabel(ctx.seats, filled.seat, me), 'kitty');
+      caption.append(marker);
+      restoreTurn = () => { marker.remove(); slot.replaceWith(next); };
+    }
+    const count = element('span','pc-last-count');
+    label = element('span','pc-remaining');
+    count.append(label, ' left');
+    deck.append(count);
   }
   if (label && batch.turned) {
     for (let i=0; i<=batch.turned; i++) {
@@ -527,8 +568,7 @@ function kittyTable(field, hand, view, h, ctx, me, motion, waitingForCards) {
   // player found trump or which of their originals they burned.
   for (const change of batch.changes) {
     if (change.seat === me) continue;
-    const index = (s.seats.indexOf(change.seat) - s.seats.indexOf(me) + s.seats.length) % s.seats.length;
-    const cards = field.querySelector('[data-place="' + index + '"] .pc-backs');
+    const cards = handAt(field, change.seat, s, me);
     if (!cards) continue;
     const last = [...cards.children];
     const base = last.length - change.kept;
@@ -555,6 +595,7 @@ function kittyTable(field, hand, view, h, ctx, me, motion, waitingForCards) {
   function finish() {
     if (!field.isConnected) return;
     batch.done = true;
+    restoreTurn?.();
     for (const control of waitingForCards) control.disabled = false;
     hand.inert = false;
     if (ctx.summary && (batch.turned || outgoing.length)) ctx.summary.textContent = view.summary;
@@ -675,11 +716,7 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
   const acting = active.includes(me) ? me : active[0];
   function details(id, chair, camera, name) {
     if (!scoring && acting === id) {
-      const who = id === me ? 'Your' : name + (name.endsWith('s') ? '’' : '’s');
-      const beacon = element('span', 'pc-turn');
-      beacon.append(element('span', 'pc-actor', who), ' ', element('span', 'pc-verb', turn));
-      beacon.setAttribute('role', 'status');
-      camera.append(beacon);
+      camera.append(turnMarker(id === me ? null : name, turn));
     }
     if (phase === 'auction' && bids.has(id)) {
       const bid = bids.get(id);
