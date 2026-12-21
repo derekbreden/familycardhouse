@@ -6,6 +6,11 @@ case "$1" in
   tablet) width=1600 height=1000 density=200 light=5 dark=4 ;;
   *) exit 2 ;;
 esac
+flow=${2:-classic}
+last=14-review
+if [[ $flow == exchange ]]; then
+  last=09-lead
+fi
 out=artifacts/android-table
 app=com.familycardhouse.android
 apk=mobile/android/android/app/build/outputs/apk
@@ -59,7 +64,7 @@ play_hand() {
   fi
   sleep 2
   adb logcat -c
-  timeout 360 adb shell am instrument -w -e theme "$theme" -e players "$players" \
+  timeout 360 adb shell am instrument -w -e flow "$flow" -e theme "$theme" -e players "$players" \
     -e class "$app.PitchTableTest" "$app.test/androidx.test.runner.AndroidJUnitRunner" \
     | tee "$dest/results.txt" || instrument_failed=1
 }
@@ -83,7 +88,7 @@ for theme in light dark; do
     [[ "$name" == *.png ]] || continue
     adb exec-out run-as "$app" cat "files/pitch/$name" > "$dest/$name"
   done < <(adb shell run-as "$app" ls files/pitch | tr -d '\r')
-  if (( instrument_failed )) || ! grep -Fq 'OK (1 test)' "$dest/results.txt" || [[ ! -s "$dest/14-review.png" ]]; then
+  if (( instrument_failed )) || ! grep -Fq 'OK (1 test)' "$dest/results.txt" || [[ ! -s "$dest/$last.png" ]]; then
     adb exec-out screencap -p > "$dest/display.png"
     adb logcat -d -t 1200 > "$dest/logcat.txt"
     result=1

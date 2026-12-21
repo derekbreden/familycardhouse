@@ -67,6 +67,10 @@ public class PitchTableTest {
                     + " && document.documentElement.dataset.theme === " + theme);
                 back("!$('#prefs-dialog[open]') && document.body.dataset.view === 'solo'");
                 capture("02-shelf");
+                if (args.getString("flow", "classic").equals("exchange")) {
+                    playExchange();
+                    return;
+                }
                 tap("#house-rules");
                 waitFor("$('#solo-rules[open] .sheet-link')?.innerText.includes('Pitch')");
                 tap("#solo-rules .sheet-link");
@@ -140,6 +144,51 @@ public class PitchTableTest {
                 throw failure;
             }
         }
+    }
+
+    private void playExchange() throws Exception {
+        tap("#solo a[href$='game=pitch']");
+        waitFor("$('.pitch-surface[data-count=\"5\"]') && count('.pc-held') === 9 && $('.bid-btn')");
+        checkTableBounds();
+        capture("03-bid");
+        tap(".bid-btn[aria-label='Bid 13']");
+        waitFor("count('.pc-suit') === 4");
+        // Pick the longest dealt suit so a fresh shuffle always gives the bidder a lead.
+        String suit = js("(() => { const names = [...document.querySelectorAll('.pc-held')].map(b=>b.getAttribute('aria-label'));"
+            + " const counts = ['clubs','diamonds','hearts','spades'].map(s=>names.filter(n=>n.endsWith(s)).length);"
+            + " return 1+counts.indexOf(Math.max(...counts)); })()");
+        tap(".pc-suit:nth-child(" + suit + ")");
+        tap(".pc-commit");
+        tap(".pc-rank");
+        capture("04-call");
+        tap(".pc-commit");
+        waitFor("$('.pc-stock .back') && $('.pc-hand[inert]') && !$('.pc-held:enabled')");
+        capture("05-kitty");
+        waitFor("$('.pc-held:enabled') && !$('.pc-hand[inert]') && !$('.pc-flight')");
+        capture("06-ready");
+        int trumps = Integer.parseInt(js("count('.pc-held')"));
+        int extras = Math.max(0, trumps - 6);
+        tap(".pc-held:enabled");
+        waitFor("$('.pc-held.chosen')");
+        assertEquals("Selecting keeps the hand intact", trumps, Integer.parseInt(js("count('.pc-held')")));
+        assertEquals("Only the predicted cards are marked", extras, Integer.parseInt(js("count('.pc-burning')")));
+        capture("07-choice");
+        String chosen = js("$('.pc-held.chosen').dataset.card");
+        if ("true".equals(js("!!$('.pc-held:enabled:not(.chosen)')"))) {
+            tap(".pc-held:enabled:not(.chosen)");
+            waitFor("$('.pc-held.chosen')?.dataset.card !== " + chosen);
+            chosen = js("$('.pc-held.chosen').dataset.card");
+            assertEquals("Switching keeps the hand intact", trumps, Integer.parseInt(js("count('.pc-held')")));
+            assertEquals(extras, Integer.parseInt(js("count('.pc-burning')")));
+            capture("08-changed");
+        }
+        String burns = js("[...document.querySelectorAll('.pc-burning')].map(b=>b.dataset.card)");
+        tap(".pc-held.chosen");
+        waitFor("$('.pt-spot') && count('.pc-held') === " + (trumps - extras - 1));
+        assertEquals("The chosen card leads", chosen, js("$('.pt-spot').dataset.card"));
+        assertEquals("No predicted burn stays in hand", "true", js("[...document.querySelectorAll('.pc-held')]"
+            + ".every(b=>!" + burns + ".includes(b.dataset.card))"));
+        capture("09-lead");
     }
 
     private void back(String expected) throws Exception {
