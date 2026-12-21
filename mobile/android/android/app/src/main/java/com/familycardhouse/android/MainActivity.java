@@ -1,7 +1,11 @@
 package com.familycardhouse.android;
 
 import android.app.PictureInPictureParams;
+import android.content.res.Configuration;
 import android.graphics.Insets;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.LayerDrawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.util.Rational;
@@ -29,23 +33,35 @@ public class MainActivity extends BridgeActivity {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM && getBridge() != null) {
             WebView page = getBridge().getWebView();
             if (page != null && page.getParent() instanceof View container) {
-                container.setBackgroundResource(R.color.ic_launcher_background);
-                // The navigation strip stays dark green in both room appearances.
-                container.post(() -> {
-                    WindowInsetsController bars = container.getWindowInsetsController();
-                    if (bars != null) {
-                        bars.setSystemBarsAppearance(0, WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
-                    }
-                });
+                getWindow().setNavigationBarContrastEnforced(false);
                 container.setOnApplyWindowInsetsListener((view, insets) -> {
                     int edges = WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout();
                     Insets bars = insets.getInsets(edges);
+                    // Three-button navigation can sit below the table or along either edge.
+                    Insets nav = insets.getInsets(WindowInsets.Type.navigationBars());
+                    boolean light = !getResources().getConfiguration().isNightModeActive();
+                    int felt = getColor(R.color.ic_launcher_background);
+                    LayerDrawable surround = new LayerDrawable(new Drawable[]{
+                        new ColorDrawable(light ? 0xfffff7e6 : felt), new ColorDrawable(felt)
+                    });
+                    surround.setLayerInset(1, nav.left, nav.top, nav.right, nav.bottom);
+                    view.setBackground(surround);
+                    int flag = WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                    getWindow().getInsetsController().setSystemBarsAppearance(light ? flag : 0, flag);
                     view.setPadding(bars.left, bars.top, bars.right, bars.bottom);
                     // The WebView still needs keyboard insets. Its CSS safe area excludes this padding.
                     return new WindowInsets.Builder(insets).setInsets(edges, Insets.NONE).build();
                 });
                 container.requestApplyInsets();
             }
+        }
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration config) {
+        super.onConfigurationChanged(config);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            getWindow().getDecorView().requestApplyInsets();
         }
     }
 
