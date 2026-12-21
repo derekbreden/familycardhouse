@@ -595,7 +595,45 @@ export function renderPitch(root, view, ctx) {
     const current = st.kitty || {};
     const count = current.remaining ?? st.stock_count ?? 0;
     const label = document.createElement('span');
-    label.textContent = count + ' left in the kitty';
+    label.className = 'pc-kitty-count';
+    // The handoff describes this decision only. The next voluntary look,
+    // even a miss with no new log entry, belongs to the new holder.
+    const log = st.exchange_log || [];
+    const last = log.at(-1);
+    const end = log.length - (last?.kind === 'kitty_auto_fill' ? 2 : 1);
+    const pass = log[end];
+    if (pass?.kind === 'kitty_pass' && last.kitty_remaining === count) {
+      const { from, to } = pass;
+      const who = from === me ? 'You' : seatName(seats, from);
+      const prior = log.slice(0,end);
+      const returned = to === me && prior.some(e => e.kind === 'kitty_pass' && e.from === me);
+      const route = document.createElement('span');
+      route.className = 'pc-route';
+      route.append(who);
+      if (myTurn) {
+        const kept = prior.slice(prior.findLastIndex(e => e.kind === 'kitty_pass') + 1)
+          .reduce((n,e) => n + (e.drew_trumps || Number(e.found_trump === true)), 0);
+        if (kept && kept <= 6) {
+          const extra = document.createElement('span');
+          extra.className = 'pc-kept';
+          const fan = document.createElement('span');
+          fan.className = 'pc-tally';
+          fan.setAttribute('role','img');
+          fan.setAttribute('aria-label', kept + (kept === 1 ? ' card' : ' cards'));
+          fan.innerHTML = back.repeat(kept);
+          extra.append(' kept ', fan, ' and');
+          route.append(extra);
+        }
+      }
+      route.append(returned ? ' passed back' : ' passed to ' + (to === me ? 'you' : seatName(seats, to)));
+      label.append(route);
+    }
+    const number = document.createElement('span');
+    number.className = 'pc-remaining';
+    number.textContent = count;
+    const stock = document.createElement('span');
+    stock.append(number, label.childElementCount ? ' left' : ' left in the kitty');
+    label.append(stock);
     kit.append(label);
     if (myTurn) {
       const actions = document.createElement('div');

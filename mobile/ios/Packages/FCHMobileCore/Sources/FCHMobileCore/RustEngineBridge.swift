@@ -1312,6 +1312,14 @@ public struct PitchKittyPassTarget: Equatable, Sendable, Identifiable {
     }
 }
 
+public struct PitchKittyPass: Equatable, Sendable {
+    public let from: String
+    public let to: String
+    public let remaining: Int
+    public let kept: Int
+    public let returned: Bool
+}
+
 public struct PitchSeatExchangeSummaryWire: Codable, Equatable, Sendable {
     public let keptInitial: Int
     public let discardedOffsuit: Int
@@ -1501,6 +1509,38 @@ public struct PitchSeatState: Codable, Equatable, Sendable {
     public let canRewind: Bool
     public let chatter: [String]
     public var legal: PitchLegalActions = .empty
+
+    /// The public log starts over each hand. In three-a-side play a different
+    /// teammate may return the kitty than the one who first received it.
+    public var kittyPasses: [PitchKittyPass] {
+        var sent = Set<String>()
+        var kept = 0
+        return exchangeLog.compactMap { entry in
+            switch entry["kind"] {
+            case "kitty_auto_fill":
+                kept += entry["drew_trumps"]?.intValue ?? 0
+            case "kitty_look":
+                if entry["found_trump"] == true { kept += 1 }
+            case "kitty_pass":
+                guard let from = entry["from"]?.stringValue, let to = entry["to"]?.stringValue,
+                      let remaining = entry["kitty_remaining"]?.intValue else { return nil }
+                let pass = PitchKittyPass(from: from, to: to, remaining: remaining,
+                                          kept: kept, returned: sent.contains(to))
+                sent.insert(from)
+                kept = 0
+                return pass
+            default: break
+            }
+            return nil
+        }
+    }
+
+    /// Manual misses are grouped into the log only when a run ends.
+    public var recentKittyPass: PitchKittyPass? {
+        guard kitty.currentRunMisses == 0, let kind = exchangeLog.last?["kind"],
+              kind == "kitty_pass" || kind == "kitty_auto_fill" else { return nil }
+        return kittyPasses.last
+    }
 
     public enum CodingKeys: String, CodingKey {
         case seats, dealer, cutter, rules, auction, trump, kitty, winner, chatter

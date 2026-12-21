@@ -124,13 +124,27 @@ final class PitchOpeningTests: XCTestCase {
                 XCTAssertEqual(visible.phase, "kitty")
                 for next in ["May", "You"] {
                     let priorState = try XCTUnwrap(visible.pitchState())
+                    let before = try position(visible)
+                    let peerBefore = try position(game.view(for: "May"))
                     try act(["action": "kitty_pass", "to": .string(next)], at: game)
                     visible = try game.view(for: "You")
                     let current = try XCTUnwrap(visible.pitchState())
                     XCTAssertEqual(current.kitty.holder, next)
                     XCTAssertEqual(current.yourExchange?.kittyCards, priorState.yourExchange?.kittyCards)
                     let turns = priorState.stockCount - current.stockCount
-                    XCTAssertEqual(PitchPace.computerDelay(current, phase: "kitty", after: priorState), 1800 + turns * 850)
+                    let handoff = try XCTUnwrap(PitchOpening(from: before, to: position(visible)))
+                    let peer = try XCTUnwrap(PitchOpening(from: peerBefore, to: position(game.view(for: "May"))))
+                    XCTAssertEqual(handoff.kind, .handoff)
+                    XCTAssertEqual(peer.kind, .handoff)
+                    XCTAssertEqual(handoff.duration, 700 + turns * 850)
+                    XCTAssertEqual(peer.duration, handoff.duration)
+                    XCTAssertEqual(handoff.look(handoff.start.addingTimeInterval(0.63), index: 0), 0)
+                    XCTAssertEqual(PitchPace.computerDelay(current, phase: "kitty", after: priorState),
+                                   handoff.duration + PitchPace.lingerAfterLook)
+                    if next == "You" {
+                        XCTAssertEqual(turns, 0)
+                        XCTAssertEqual(current.recentKittyPass?.from, "May")
+                    }
                 }
                 XCTAssertEqual(visible.pitchState()?.kitty.holder, "You")
                 for _ in 0..<prior.kitty where visible.phase == "kitty" {
@@ -139,6 +153,7 @@ final class PitchOpeningTests: XCTestCase {
                     visible = try game.view(for: "You")
                     let next = try position(visible)
                     XCTAssertEqual(PitchOpening(from: last, to: next)?.kind, .pickup)
+                    XCTAssertNil(visible.pitchState()?.recentKittyPass)
                     XCTAssertEqual(last.kitty - next.kitty, 1)
                     XCTAssertEqual(next.kittyCards.count - last.kittyCards.count, 1)
                 }

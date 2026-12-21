@@ -67,6 +67,40 @@ struct PitchBids: View {
     }
 }
 
+struct PitchKittyPassNote: View {
+    let pass: PitchKittyPass
+    let viewer: String
+    let name: (String) -> String
+    let width: CGFloat
+
+    var body: some View {
+        let sender = name(pass.from)
+        let receiving = pass.to == viewer
+        let target = receiving ? "you" : name(pass.to)
+        let back = receiving && pass.returned
+        let text = back ? "\(sender) passed back" : "\(sender) passed to \(target)"
+        ViewThatFits(in: .horizontal) {
+            if back && pass.kept > 0 {
+                HStack(spacing: 5) {
+                    Text("\(sender) kept")
+                    HStack(spacing: -4) {
+                        ForEach(0..<pass.kept, id: \.self) { _ in CardBackView(width: 15) }
+                    }
+                    Text("and passed back")
+                }
+                .fixedSize()
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(sender) kept \(pass.kept) and passed back")
+            }
+            Text(text).lineLimit(1).minimumScaleFactor(0.72)
+        }
+        .font(.system(size: width < 340 ? 15 : 18, weight: .medium))
+        .foregroundStyle(.white)
+        .frame(width: width, height: 26)
+        .allowsHitTesting(false)
+    }
+}
+
 struct PitchKitty: View {
     let state: PitchSeatState
     let width: CGFloat
@@ -85,16 +119,16 @@ struct PitchKitty: View {
     var body: some View {
         let passes = state.legal.canKittyPass ? targets : []
         let options = passes.count + (state.legal.canKittyDraw ? 1 : 0)
-        let stack = options > 1 && width < CGFloat(options) * 115 && height >= CGFloat(options) * 49
+        let stack = options > 1 && width < CGFloat(options) * 115 && height >= CGFloat(options) * 51 - 5
         let row = stack ? AnyLayout(VStackLayout(spacing: 5)) : AnyLayout(HStackLayout(spacing: 5))
         row {
-            if state.legal.canKittyDraw {
-                action("Look at next", main: true) { submit(["action": "kitty_draw"]) }
-            }
             ForEach(passes) { target in
                 action("Pass to " + name(target.seat), main: false) {
                     submit(["action": "kitty_pass", "to": .string(target.seat)])
                 }
+            }
+            if state.legal.canKittyDraw {
+                action("Look at next", main: true) { submit(["action": "kitty_draw"]) }
             }
         }
         .frame(width: min(516, width))

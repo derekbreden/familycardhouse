@@ -2,7 +2,7 @@ import { cardName, cardParts, cleanSeatLabel, pitchCardRole, renderSeatPod, seat
 import { back, face, pip } from './pitch-deck.js';
 
 export const pitchPace = {
-  deal: 2400, bid: 1800, winner: 2400, drop: 1000, flip: 850, settle: 1800, land: 1500, read: 2850, sweep: 700, linger: 6000,
+  deal: 2400, bid: 1800, winner: 2400, drop: 1000, pass: 700, flip: 850, settle: 1800, land: 1500, read: 2850, sweep: 700, linger: 6000,
   get nextLead() { return this.land + this.read + this.sweep + this.linger; },
 };
 
@@ -229,7 +229,9 @@ export function pitchActivity(before, view) {
       if (turned || burned || drops) changes.push({seat, turned, kept, burned, drops});
     }
   }
-  return { initial, changes, turned: changes.reduce((n, c) => n + c.turned, 0),
+  const pass = before?.kitty?.holder && s.exchange_log?.slice(before.exchange_log?.length || 0)
+    .findLast(e => e.kind === 'kitty_pass');
+  return { initial, pass, changes, turned: changes.reduce((n, c) => n + c.turned, 0),
     burned: changes.some(c => c.burned) };
 }
 
@@ -257,7 +259,7 @@ function remember(root, view, me, reset) {
       h.discards = h.before.your_hand.filter(c => !retained.has(c.id));
     }
     h.batch = opening(view) ? {
-      ...batch, start: now, from: h.poses,
+      ...batch, start: now, from: h.poses, fromStock: h.stock,
       flips: (own?.kitty_cards || []).slice(seen?.kitty_cards?.length || 0),
       burns: (own?.burned_cards || []).slice(seen?.burned_cards?.length || 0),
     } : null;
@@ -290,6 +292,24 @@ function marks(cards, equal) {
   });
 }
 
+function placeKitty(field, deck, panel, holder, s, me) {
+  deck.style.translate = '';
+  const area = field.getBoundingClientRect();
+  const near = holder && holder !== me && field.querySelector(
+    '[data-place="' + (s.seats.indexOf(holder) - s.seats.indexOf(me) + s.seats.length) % s.seats.length + '"] .pc-backs'
+  );
+  if (near) {
+    const backs = near.getBoundingClientRect();
+    const box = deck.getBoundingClientRect();
+    const room = panel?.closest('.pc-center').getBoundingClientRect() || area;
+    const left = Math.max(room.left+4, Math.min(backs.left + backs.width/2 - box.width/2,
+      box.left + box.width*.20));
+    const top = Math.min(box.top, room.top + 11);
+    deck.style.translate = (left - box.left) + 'px ' + (top - box.top) + 'px';
+  }
+  return deck.getBoundingClientRect();
+}
+
 function kittyTable(field, hand, view, h, ctx, me, motion, waitingForCards) {
   const s = view.state, batch = h.batch;
   const mine = s.your_exchange || {};
@@ -298,7 +318,7 @@ function kittyTable(field, hand, view, h, ctx, me, motion, waitingForCards) {
   const look = mine.kitty_cards || [];
   const elapsed = batch ? performance.now() - batch.start : Infinity;
   const rolling = motion && batch && !batch.done;
-  const begin = batch?.initial ? pitchPace.drop : 0;
+  const begin = batch?.initial ? pitchPace.drop : batch?.pass ? pitchPace.pass : 0;
   const end = begin + (batch?.turned || 0) * pitchPace.flip;
   const animations = [], moving = [];
   function run(node, frames, start, duration, easing = 'ease-in-out') {
@@ -330,7 +350,7 @@ function kittyTable(field, hand, view, h, ctx, me, motion, waitingForCards) {
     const top = finalDiscards.at(-1);
     if (top) {
       waste.append(pitchFace(top, equal));
-      waste.dataset.label = 'Discard';
+      waste.dataset.label = view.phase === 'kitty' && s.kitty.holder !== me ? 'Your discard' : 'Discard';
       waste.setAttribute('role','img');
       waste.setAttribute('aria-label','Discard pile, ' + cardName(top, equal) + ' on top');
     }
@@ -356,16 +376,46 @@ function kittyTable(field, hand, view, h, ctx, me, motion, waitingForCards) {
       receipt.append(cleanSeatLabel(ctx.seats,peer[0],me) + (peer[1].burned_trumps ? ' burned' : ' drew'), backs);
     }
   }
-  if (receipt.childNodes.length) {
+  if (view.phase !== 'kitty' && receipt.childNodes.length) {
     hand.append(receipt);
     if (!batch?.burned) reveal(receipt, end);
   }
+  const panel = field.querySelector('.pc-kitty');
+  const label = panel?.querySelector('.pc-remaining');
+  const holder = s.kitty?.holder || batch?.pass?.to;
+  const deckRect = deck && placeKitty(field, deck, panel, holder, s, me);
+  h.stock = stock ? deckRect : null;
   if (!rolling) return;
 
   // Use a single small landing spot. Only the latest face is visible,
   // regardless of the number of misses or how many times a pack is passed.
   const wasteRect = waste?.getBoundingClientRect();
-  const deckRect = deck?.getBoundingClientRect();
+  const timers = [];
+  if (batch.pass && batch.fromStock && deckRect) {
+    // A transfer can leave the count unchanged. Carry the entire face-down pack,
+    // even when both hands are already full.
+    const pack = deck.cloneNode(true);
+    pack.setAttribute('aria-hidden', 'true');
+    pack.classList.add('pc-flight');
+    Object.assign(pack.style, {translate:'none', left:deckRect.left-area.left+'px',
+      top:deckRect.top-area.top+'px', width:deckRect.width+'px', visibility:'hidden'});
+    field.append(pack);
+    moving.push(pack);
+    const from = batch.fromStock;
+    const mid = { left:(from.left + deckRect.left)/2 - 18,
+      top:(from.top + deckRect.top)/2, width:deckRect.width*1.1 };
+    run(pack, [from,mid,deckRect].map((at,i) => ({visibility:'visible',
+      transform:faceAt(at,deckRect) + (i === 1 ? ' rotate(-7deg)' : '')})),0,begin);
+    reveal(deck,begin-60);
+  }
+  if (label && batch.turned) {
+    for (let i=0; i<=batch.turned; i++) {
+      const time = (i ? begin + i*pitchPace.flip - 120 : 0) - elapsed;
+      const show = () => { label.textContent = stock + batch.turned - i; };
+      if (time <= 0) show();
+      else timers.push(setTimeout(show,time));
+    }
+  }
   const targets = new Map([...hand.querySelectorAll('.pc-held')].map(b => [Number(b.dataset.card),b]));
   function flight(card, from, to, start, ms, turn = false, stays = false) {
     if (!from || !to || !from.width || !to.width || elapsed >= start + ms && !stays) return;
@@ -446,7 +496,7 @@ function kittyTable(field, hand, view, h, ctx, me, motion, waitingForCards) {
   }
   if (wasteRect) {
     const earlier = look.slice(0,seenBefore).filter(c => !drawn.has(c.id)).at(-1) || (!batch.initial && h.discards?.at(-1));
-    if (earlier) flight(earlier,wasteRect,wasteRect,-1,1,false,true);
+    if (earlier && batch.flips.length) flight(earlier,wasteRect,wasteRect,-1,1,false,true);
     outgoing.forEach((c, i) => flight(c,batch.from.get(c.id),wasteRect,50+i*55,505,false,true));
     batch.flips.forEach((card,i)=>{
       const kept = drawn.has(card.id);
@@ -455,17 +505,16 @@ function kittyTable(field, hand, view, h, ctx, me, motion, waitingForCards) {
       if (kept) reveal(btn, start+720);
       flight(card,deckRect,kept ? arrivals.get(card.id) : wasteRect,start,780,true,!kept);
     });
-    reveal(waste.firstChild, end);
+    if (batch.flips.length || outgoing.length) reveal(waste.firstChild, end);
     if (outgoing.length) run(waste, [{opacity:0},{opacity:1}],400,160);
   }
-  if (batch.turned || outgoing.length) {
-    reveal(field.querySelector('.pc-self .pc-turn'),end);
-    if (ctx.summary && elapsed < end) {
-      ctx.summary.textContent = batch.turned ? 'Going through the kitty.' : 'Discarding off-suit cards.';
+  if (batch.turned || batch.pass || batch.initial) {
+    if (batch.initial || batch.pass || !panel) {
+      reveal(field.querySelector('.pc-self .pc-turn'),end);
+      reveal(panel?.querySelector('.pc-kitty-actions'),end);
     }
-    if (view.phase === 'kitty') {
-      reveal(field.querySelector('.pc-kitty > span'),end);
-      reveal(field.querySelector('.pc-kitty-actions'),end);
+    if (ctx.summary && elapsed < end && !panel) {
+      ctx.summary.textContent = batch.turned ? 'Going through the kitty.' : 'Discarding off-suit cards.';
     }
   }
   const traceBox = receipt.getBoundingClientRect();
@@ -517,7 +566,7 @@ function kittyTable(field, hand, view, h, ctx, me, motion, waitingForCards) {
   const left = (batch.burns.length ? 1250 + batch.burns.length * 160 : end + 110) - elapsed;
   if (left <= 0) return finish();
   const timer = window.setTimeout(finish,left);
-  return () => clearTimeout(timer);
+  return () => { clearTimeout(timer); timers.forEach(clearTimeout); };
 }
 
 
@@ -696,7 +745,7 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
   // The final hand already exists in the view while the kitty is turning.
   const batch = history.batch;
   const waitingForCards = [];
-  if (motion && batch && !batch.done && (batch.initial || batch.turned)) {
+  if (motion && batch && !batch.done && (batch.initial || batch.turned || batch.pass)) {
     hand.inert = true;
     waitingForCards.push(...hand.querySelectorAll('button:enabled'),
       ...center.querySelectorAll('.pc-kitty-actions button:enabled'));
@@ -722,7 +771,7 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     const size = Math.floor(Math.min(fit, stacked ? Math.min(w < 620 ? 116 : 150, h * (h < 710 ? .14 : .165))
       : short ? Math.min(108, h * .25, w * .1) : Math.min(150, Math.max(h*.17,w*.13), h*.19)));
     const label = Math.max(44, Math.round(size * .35));
-    const first = (stacked && ordered.length > 6 || w < 990 && !short && ordered.length > 10) ?
+    const first = (stacked && ordered.length > 6 || w < 990 && !short && phase !== 'kitty' && ordered.length > 10) ?
       Math.floor(ordered.length / 2) : 0;
     table.classList.toggle('pc-short',short);
     table.classList.toggle('pc-stacked',stacked);
@@ -750,9 +799,11 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     const trace = opening(view) && Object.entries(s.seat_exchange || {})
       .some(([id,deal]) => deal.burned_trumps || (id !== me && deal.drew_from_kitty) ||
         deal.kept_initial + deal.drew_from_kitty > (s.rules?.keep_cards || 6));
-    const headroom = (phase === 'play' || phase === 'kitty') ? label + (stacked ? 13 : 6) + (trace && !short ? 26 : 0) : extra ? 48 : 8;
+    const headroom = phase === 'kitty' ? 30 : phase === 'play' ?
+      label + (stacked ? 13 : 6) + (trace && !short ? 26 : 0) : extra ? 48 : 8;
     const fullHeight = bottom + low + caption + headroom + size * (1.4 + 1.46) + 14 + Math.min(26,h*.03);
-    const crop = stacked || short || phase === 'play' && h < 950 && h < fullHeight;
+    const crop = stacked || short || phase === 'play' && h < 950 && h < fullHeight ||
+      phase === 'kitty' && h - bottom - size * 1.4 < 280;
     table.classList.toggle('pc-cropped',crop);
     // Only the part inside the hand is a target. The entire paper emerges as
     // the player pulls a card onto the felt.
@@ -763,7 +814,10 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     const space = phase === 'cut' ? 0 : extra?.classList.contains('pitch-two-tier') ? extra.offsetHeight :
       height + headroom;
     table.style.setProperty('--space', (scoring ? 0 : space)+'px');
-    const tight = threeDeep || phase === 'play' && row && slip &&
+    // Keep the next draw under the pointer as the seventh trump opens a new row.
+    const reserve = phase === 'kitty' && !first && stacked ? Math.round(size * .74) : 0;
+    const tight = threeDeep || phase === 'kitty' && row && slip && field.clientHeight - bottom - reserve < 250 ||
+      phase === 'play' && row && slip &&
       field.clientHeight - bottom < maxTrick * 1.46 + caption + low + 52;
     if (slip) {
       const host = tight ? myself : bidder;
@@ -775,11 +829,21 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     const flyout = slip && !tight;
     const captionSpace = (phase === 'auction' ? 25 : flyout && row ? (stacked ? 40 : 48) : 0);
     const centerTop = short ? (live ? 3 : 55) : bottom + captionSpace + 3;
+    const tray = phase === 'kitty' ? Math.max(low, myself.offsetHeight + 14) + reserve : low;
     const vars = {cam:cameraW, film:cameraH, name:Math.min(21,cameraW*.16), cap, back:backW,
-      'tray-top':centerTop,'tray-bottom':low};
+      'tray-top':centerTop,'tray-bottom':tray};
     for (const [key,value] of Object.entries(vars)) table.style.setProperty('--'+key,value+'px');
     table.classList.toggle('pc-row',row);
     table.classList.toggle('pc-narrow',cameraW < 102 && stacked);
+    if (phase === 'kitty') {
+      const kit = center.querySelector('.pc-kitty');
+      const room = center.clientHeight;
+      kit.classList.toggle('pc-side',room < 190);
+      kit.classList.toggle('pc-slim',room < 132);
+      kit.classList.toggle('pc-flat',room < 99);
+      const allowance = room < 99 ? 12 : room < 132 ? 62 : room < 190 ? 85 : 118;
+      kit.style.setProperty('--pack-size', Math.max(22,Math.min(50,(room-allowance)/1.4)) + 'px');
+    }
     const offers = center.querySelector('.pc-offers');
     if (offers) {
       const slots = offers.querySelectorAll('.bid-btn').length;
@@ -838,6 +902,10 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
       for (const btn of hand.querySelectorAll('.pc-held')) {
         history.poses.set(Number(btn.dataset.card), btn.getBoundingClientRect());
       }
+    }
+    if (entered && phase === 'kitty') {
+      const deck = center.querySelector('.pc-stock');
+      if (deck) history.stock = placeKitty(field,deck,center.querySelector('.pc-kitty'),s.kitty.holder,s,me);
     }
     if (!entered && w && h) {
       entered = true;

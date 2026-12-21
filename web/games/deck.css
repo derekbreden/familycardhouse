@@ -299,7 +299,35 @@
 
 .pc-waste[data-label]::after { content:attr(data-label); display:block; font:500 clamp(11px,1.45cqw,15px)/1 system-ui,sans-serif; margin:7px -8px 0; position:absolute; top:100%; left:0; right:0; text-align:center; color:#fff9e9; }
 .pc-waste { position:relative; }
-.pc-kitty .pc-pocket:has(.pc-waste[data-label]) { margin-bottom:16px; }
+.pc-kitty .pc-pocket { --pile:min(var(--pack-size),10.2cqw,52px); margin-bottom:16px; }
+.pc-kitty-count { display:flex; justify-content:center; align-items:baseline; gap:.4em; min-width:0; max-width:100%; }
+.pitch-surface[data-phase=kitty] .pc-self { bottom:4px; }
+.pc-kitty .pc-waste::after { margin-inline:-18px; }
+.pc-kept .pc-tally { display:inline-flex; font-size:13px; vertical-align:middle; }
+.pc-kitty-count { min-height:24px; }
+.pc-route { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.pc-route + span { white-space:nowrap; color:#e0ebe3; }
+.pc-route + span::before { content:'· '; }
+.pc-remaining { font-variant-numeric:tabular-nums; }
+.pc-kitty.pc-side { grid-template-columns:auto minmax(0,1fr); max-width:510px; padding-inline:5px; gap:8px 13px; }
+.pc-side .pc-kitty-actions { grid-column:1/-1; }
+.pc-side .pc-kitty-count { flex-direction:column; align-items:center; gap:1px; line-height:1.18; }
+.pc-side .pc-route { max-width:100%; }
+.pc-side .pc-route + span::before { content:none; }
+.pc-slim .pc-pocket { margin-bottom:0; }
+.pc-slim .pc-waste::after { display:none; }
+.pc-side .pc-kept { display:none; }
+.pc-flat { grid-template-columns:auto minmax(0,1fr); gap:3px 10px; }
+.pc-flat .pc-pocket { grid-row:1/3; }
+.pc-flat .pc-kitty-count { flex-direction:row; gap:.4em; min-height:19px; }
+.pc-flat .pc-route + span::before { content:'· '; }
+.pc-flat .pc-kitty-actions { grid-column:2; }
+@container (max-width:370px) {
+  .pc-kept { display:none; }
+}
+.pc-center .pc-kitty-actions .btn:disabled { opacity:.78; }
+.pc-center .pc-kitty-actions .btn { min-width:0; white-space:normal; overflow-wrap:anywhere; }
+
 @container (max-height: 358px) and (max-width: 480px) {
   .pc-stacked .pc-field:has(> .pc-pocket) .pc-self { left:calc(50% + 47px); }
 }

@@ -34,7 +34,7 @@ struct PitchPiles {
 
     func drawing(_ opening: PitchOpening, now: Date) -> Self {
         guard discard != besideStock, opening.looks > 0 else { return self }
-        let previous = opening.kind == .pickup ? opening.before.discard : nil
+        let previous = opening.kind == .pickup || opening.kind == .handoff ? opening.before.discard : nil
         let overlapsStock = sameColumn && abs(stock.y - discard.y) < pileHeight
         guard previous != nil || overlapsStock else { return self }
         // Keep the stock readable until the final card has turned, then clear the trick lane.
@@ -209,6 +209,7 @@ struct PitchOpeningCards: View {
     let peers: [PitchPeerExchange]
     let space: CGRect
     let piles: PitchPiles
+    let handPosition: (String) -> CGPoint
     let paper: (WireCard, CGFloat, Bool) -> PitchPaper
 
     private var before: PitchOpening.Position { opening.before }
@@ -219,7 +220,7 @@ struct PitchOpeningCards: View {
             ZStack(alignment: .topLeading) {
                 switch opening.kind {
                 case .deal: deal(now: tick.date)
-                case .exchange, .pickup: exchange(now: tick.date)
+                case .exchange, .handoff, .pickup: exchange(now: tick.date)
                 case .burn: burn(now: tick.date)
                 }
             }
@@ -260,6 +261,16 @@ struct PitchOpeningCards: View {
         }
     }
 
+    private func pass(_ transfer: PitchKittyPass, travel: CGFloat) -> some View {
+        let from = handPosition(transfer.from)
+        let to = handPosition(transfer.to)
+        let curve: CGFloat = abs(from.y - to.y) < 30 ? -min(75, space.height * 0.5) : 0
+        return stock(width: min(44, piles.size))
+            .position(from.moved(to: to, by: travel, lift: curve))
+            .opacity(Double(min(1, (1 - travel) * 8)))
+            .zIndex(48)
+    }
+
     @ViewBuilder private func exchange(now: Date) -> some View {
         let piles = self.piles.drawing(opening, now: now)
         let initial = opening.kind == .exchange
@@ -267,7 +278,7 @@ struct PitchOpeningCards: View {
         let sweep = initial ? opening.progress(now, 0.03, 0.96) : CGFloat(1)
         let exposed = opening.looksFinished(now)
         let turns = Array(current.kittyCards.dropFirst(before.kittyCards.count))
-        let step = opening.look(now, index: exposed)
+        let step = exposed < opening.looks ? opening.look(now, index: exposed) : 0
         let passed = turns.prefix(exposed)
         let kept = before.hand.filter { !tossed.contains($0) }
         let shown = Set(kept.map(\.id) + passed.map(\.id))
@@ -281,13 +292,17 @@ struct PitchOpeningCards: View {
         let slide = travel * travel * (3 - 2 * travel)
         let missed = passed.last { !current.draws.contains($0.id) } ?? before.lastMiss
         let remaining = current.kitty + opening.looks - exposed
+        let handoff = opening.kind == .handoff ? opening.progress(now, 0, Double(PitchPace.handoff) / 1000) : 1
+        if handoff < 1, let transfer = current.lastPass {
+            pass(transfer, travel: handoff)
+        }
         piles.deck(remaining - (step > 0.15 ? 1 : 0))
         if let missed {
             piles.pile(missed, paper: { paper($0, $1, true) })
         } else if !tossed.isEmpty {
             piles.caption("Discard", at: piles.discard).opacity(Double(opening.progress(now, 0.80, 1)))
         }
-        if exposed == opening.looks && !peers.isEmpty {
+        if handoff == 1 && exposed == opening.looks && !peers.isEmpty {
             let area = piles.remaining
             PitchBackTrace(peers: peers, width: area.width, rowHeight: min(40, area.height / CGFloat(peers.count)))
                 .position(x: area.midX, y: area.midY)

@@ -53,6 +53,12 @@ function pitch(view) {
         .filter(t => (t.hand_count ?? 0) < keep)
         .sort((a, b) => (a.hand_count ?? 0) - (b.hand_count ?? 0))[0];
       if (needy) return { action: 'kitty_pass', to: needy.seat };
+      // Offer the pack back once, after filling or taking a look. A second
+      // handoff to the computer means the player wants it to finish.
+      const passes = view.state.exchange_log.filter(e => e.kind === 'kitty_pass');
+      if (targets.some(t => t.seat === 'You') && passes.some(p => p.from === 'You') &&
+          !passes.some(p => p.to === 'You') && view.state.stock_count < passes.at(-1).kitty_remaining)
+        return { action: 'kitty_pass', to: 'You' };
       if (drawAct) return { action: 'kitty_draw' };
       return targets[0] ? { action: 'kitty_pass', to: targets[0].seat } : null;
     }

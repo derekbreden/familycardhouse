@@ -6,13 +6,10 @@ extension PitchPace {
     static let bid = 1800
     static let declare = 2400
     static let discard = 1000
+    static let handoff = 700
     static let look = 850
     static let lingerAfterLook = 1800
     static let afterBurn = 2600
-
-    static func exchangeTime(discarding: Bool, looks: Int) -> Int {
-        (discarding ? discard : 0) + max(0, looks) * look
-    }
 
     static func computerDelay(_ state: PitchSeatState, phase: String, after prior: PitchSeatState? = nil) -> Int {
         switch phase {
@@ -29,7 +26,9 @@ extension PitchPace {
             guard state.rules.effectiveTrumpOnly && !state.exchangeLog.isEmpty else { return bid }
             let looks = prior.map { $0.stockCount - state.stockCount } ??
                 state.seatExchange.values.reduce(0) { $0 + $1.kittyCardsLooked }
-            return exchangeTime(discarding: prior?.trump == nil, looks: looks) + lingerAfterLook
+            let passing = prior.map { $0.kittyPasses.last != state.kittyPasses.last } ?? false
+            let preparation = prior?.trump == nil ? discard : passing ? handoff : 0
+            return preparation + max(0, looks) * look + lingerAfterLook
         default: return 900
         }
     }
@@ -93,6 +92,8 @@ struct PitchOpening {
         let publicBurns: [String: Int]
         let burned: [UInt32]
         let kitty: Int
+        let holder: String?
+        let lastPass: PitchKittyPass?
         let trump: WireSuit?
         let firstBid: Bool
         let firstTrick: Bool
@@ -118,6 +119,8 @@ struct PitchOpening {
             draws = state.yourExchange?.drawnTrumps.map(\.id) ?? []
             burned = state.yourExchange?.burnedCards.map(\.id) ?? []
             kitty = state.stockCount
+            holder = state.kitty.holder
+            lastPass = state.kittyPasses.last
             trump = state.trump
             firstBid = snapshot.phase == "auction" && state.auction.history.isEmpty
             firstTrick = state.lastTrick == nil && state.currentTrick.isEmpty
@@ -126,7 +129,7 @@ struct PitchOpening {
     }
 
     enum Kind {
-        case deal, exchange, pickup, burn
+        case deal, exchange, handoff, pickup, burn
     }
 
     let start: Date
@@ -157,6 +160,8 @@ struct PitchOpening {
         } else if new.firstTrick && (new.phase == "kitty" || new.phase == "play") {
             if old.trump == nil && new.trump != nil {
                 kind = .exchange
+            } else if old.phase == "kitty", let pass = new.lastPass, old.lastPass != pass, old.holder == pass.from {
+                kind = .handoff
             } else if old.phase == "kitty" && looks > 0 {
                 kind = .pickup
             } else {
@@ -177,10 +182,14 @@ struct PitchOpening {
         before.table == position.table && version == position.version
     }
 
+    private var beforeFirstLook: Int {
+        kind == .exchange ? PitchPace.discard : kind == .handoff ? PitchPace.handoff : 0
+    }
+
     var duration: Int {
         switch kind {
         case .deal: return PitchPace.deal
-        case .exchange, .pickup: return PitchPace.exchangeTime(discarding: kind == .exchange, looks: looks)
+        case .exchange, .handoff, .pickup: return beforeFirstLook + looks * PitchPace.look
         case .burn: return 2150
         }
     }
@@ -203,13 +212,12 @@ struct PitchOpening {
 
     func looksFinished(_ now: Date) -> Int {
         let total = Int(now.timeIntervalSince(start) * 1000)
-        let offset = kind == .exchange ? PitchPace.discard : 0
-        return min(looks, max(0, (total - offset) / PitchPace.look))
+        return min(looks, max(0, (total - beforeFirstLook) / PitchPace.look))
     }
 
     func look(_ now: Date, index: Int) -> CGFloat {
         let span = Double(PitchPace.look) / 1000
-        let begin = Double(index) * span + (kind == .exchange ? Double(PitchPace.discard) / 1000 : 0)
+        let begin = Double(index) * span + Double(beforeFirstLook) / 1000
         return CGFloat(min(1, max(0, (now.timeIntervalSince(start) - begin) / span)))
     }
 
@@ -233,7 +241,7 @@ struct PitchBacks: View {
 
     var body: some View {
         Group {
-            if let opening {
+            if let opening, opening.kind == .deal || opening.kind == .exchange || opening.before.counts[seat] != count {
                 TimelineView(.animation(minimumInterval: 1.0 / 30)) { tick in
                     moving(opening, now: tick.date)
                 }

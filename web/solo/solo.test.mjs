@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { engine, games } from './engine.mjs';
+import { engine, games, seatRoster } from './engine.mjs';
 import { pitchDelay, soloTable } from './session.mjs';
 import { gameCaption, tableSetup } from './setup.mjs';
 import { choose } from './opponents.mjs';
@@ -400,4 +400,102 @@ test('settled 13-point Pitch defaults and 4-player kitty flow run cleanly in WAS
   assert.ok(sawKitty || view.state.exchange_log.some(e => e.kind === 'kitty_auto_fill'));
   const low = view.state.last_ledger.awards.find(a => a.category === 'low');
   if (low?.played_by) assert.equal(low.won_by, low.played_by);
+});
+
+async function partnerDeal(seed, bidder = 'You', seatCount = 4) {
+  const ask = await engine(wasm);
+  const { rules } = tableSetup('pitch', { seatCount, rules: { deal_cards: seatCount === 6 ? 8 : 9 } });
+  const seats = seatRoster('pitch', seatCount);
+  let v = ask({ kind: 'pitch', seats, rules: { ...rules, seed, allow_rewind: false } });
+  function move(action) {
+    v = ask({ seat: v.active_seats[0], version: v.version, action });
+    return v.state;
+  }
+  for (let i = 0; i < seats.length; i++)
+    move(v.active_seats[0] === bidder ? { action: 'bid', amount: 7 } : { action: 'pass' });
+  move({ action: 'choose_trump', suit: 'hearts' });
+  return {
+    get view() { return v; },
+    move, look: () => move({ action: 'kitty_draw' }),
+    pass: to => move({ action: 'kitty_pass', to }),
+    bot: () => move(choose(ask({ viewer: v.active_seats[0] }))),
+    other: name => ask({ viewer: name }),
+  };
+}
+
+test('a partner fills, passes the remaining kitty back, and leaves all eight trumps until the lead', async () => {
+  const table = await partnerDeal(3544);
+  const opening = table.view.state;
+  assert.equal(opening.seat_exchange.You.kept_initial, 4);
+  assert.equal(opening.your_exchange.drawn_trumps.length, 2);
+  assert.equal(opening.your_hand.length, 6);
+  assert.equal(opening.stock_count, 15);
+  for (const [card, size] of [['K♦', 6], ['10♦', 6], ['A♥', 7]]) {
+    const s = table.look();
+    assert.equal(cardName(s.your_exchange.kitty_cards.at(-1)), card);
+    assert.equal(s.your_hand.length, size);
+    assert.equal(s.your_exchange.burned_cards.length, 0);
+  }
+  const sent = table.pass('May');
+  assert.equal(sent.kitty.holder, 'May');
+  assert.equal(sent.hand_counts.May, 6);
+  assert.equal(sent.stock_count, 3);
+  assert.equal(sent.your_exchange.kitty_cards.length, 6);
+  const back = table.bot();
+  assert.equal(back.kitty.holder, 'You');
+  assert.equal(back.stock_count, sent.stock_count);
+  assert.deepEqual(back.your_hand, sent.your_hand);
+  assert.equal(table.look().your_hand.length, 8);
+  table.look();
+  const ready = table.look();
+  assert.equal(table.view.phase, 'play');
+  assert.equal(ready.your_hand.length, 8);
+  assert.equal(ready.your_exchange.burned_cards.length, 0);
+  const ace = ready.your_hand.find(c => cardName(c) === 'A♥');
+  const preview = table.view.legal_actions.allowed.find(a => a.action === 'play_card').burns_by_play[ace.id];
+  assert.deepEqual(preview.map(id => cardName(ready.your_hand.find(c => c.id === id))), ['5♥','6♥']);
+  const led = table.move({ action: 'play_card', card_id: ace.id });
+  assert.equal(led.your_hand.length, 5);
+  assert.deepEqual(led.your_exchange.burned_cards.map(c => c.id), preview);
+  assert.deepEqual(table.other('May').state.your_exchange.burned_cards, []);
+});
+
+test('six or seven from the deal leave the pack untouched until a choice and another pass can finish it', async () => {
+  for (const [seed, count] of [[299, 6], [11348, 7]]) {
+    const table = await partnerDeal(seed);
+    assert.equal(table.view.state.stock_count, 18);
+    assert.equal(table.view.state.your_hand.length, count);
+    assert.deepEqual(table.view.legal_actions.allowed.map(a => a.action), ['kitty_draw', 'kitty_pass']);
+    table.pass('May');
+    const back = table.bot();
+    assert.equal(back.kitty.holder, 'You');
+    assert.equal(table.look().your_hand.length, count + 1);
+    const again = table.pass('May');
+    assert.equal(again.stock_count, back.stock_count - 1);
+    for (let n = again.stock_count; n; n--) assert.equal(table.bot().stock_count, n - 1);
+    assert.equal(table.view.phase, 'play');
+    assert.equal(table.view.state.your_hand.length, count + 1);
+    assert.deepEqual(table.view.state.your_exchange.burned_cards, []);
+  }
+});
+
+test('receivers auto-fill too, and only the chosen teammate gets the pack', async () => {
+  const receiving = await partnerDeal(482, 'May');
+  assert.equal(receiving.view.state.your_hand.length, 3);
+  assert.equal(receiving.view.legal_actions.allowed.length, 0);
+  const got = receiving.bot();
+  assert.equal(got.your_hand.length, 6);
+  assert.equal(got.kitty.holder, 'You');
+  assert.equal(got.stock_count, 5);
+  receiving.pass('May');
+  assert.equal(receiving.bot().stock_count, 4);
+  for (const target of ['May', 'Jo']) {
+    const six = await partnerDeal(176, 'You', 6);
+    const pass = six.view.legal_actions.allowed.find(a => a.action === 'kitty_pass');
+    assert.deepEqual(pass.targets.map(t => t.seat), ['May', 'Jo']);
+    const s = six.pass(target);
+    assert.ok(s.seat_exchange[target].kitty_cards_looked > 0);
+    assert.equal(s.seat_exchange[target === 'May' ? 'Jo' : 'May'].kitty_cards_looked, 0);
+    assert.deepEqual(s.your_exchange.kitty_cards, []);
+  }
 });

@@ -106,12 +106,13 @@ public enum SoloGameBot {
     public static func chooseAction(
         for seatID: String,
         kind: GameKind,
-        seatView: SeatViewSnapshot
+        seatView: SeatViewSnapshot,
+        humanSeatID: String? = nil
     ) -> JSONValue? {
         guard !seatView.finished else { return nil }
         switch kind {
         case .pitch:
-            return choosePitchAction(seatID: seatID, view: seatView)
+            return choosePitchAction(seatID: seatID, view: seatView, humanSeatID: humanSeatID)
         case .rollingGreen:
             return chooseRollingGreenAction(seatID: seatID, view: seatView)
         case .nerts:
@@ -127,7 +128,7 @@ public enum SoloGameBot {
 
     // MARK: 1. Pitch AI
 
-    private static func choosePitchAction(seatID: String, view: SeatViewSnapshot) -> JSONValue? {
+    private static func choosePitchAction(seatID: String, view: SeatViewSnapshot, humanSeatID: String?) -> JSONValue? {
         guard let state = view.pitchState() else { return nil }
         let legal = state.legal
 
@@ -214,6 +215,14 @@ public enum SoloGameBot {
                 }
                 if targets.isEmpty && legal.kittyPartnerHandCount < keepTarget {
                     return ["action": "kitty_pass"]
+                }
+                if let humanSeatID, targets.contains(where: { $0.seat == humanSeatID }) {
+                    let passes = state.kittyPasses
+                    if let last = passes.last, last.to == seatID, state.stockCount < last.remaining,
+                       passes.contains(where: { $0.from == humanSeatID }),
+                       !passes.contains(where: { $0.to == humanSeatID }) {
+                        return ["action": "kitty_pass", "to": .string(humanSeatID)]
+                    }
                 }
             }
             if legal.canKittyDraw { return ["action": "kitty_draw"] }
@@ -2312,7 +2321,7 @@ public final class SoloTableSession {
 
         do {
             let aiView = try engine.view(for: aiSeat)
-            guard let action = SoloGameBot.chooseAction(for: aiSeat, kind: kind, seatView: aiView) else {
+            guard let action = SoloGameBot.chooseAction(for: aiSeat, kind: kind, seatView: aiView, humanSeatID: humanSeatID) else {
                 return false
             }
             let outcome = try engine.applyAction(seatID: aiSeat, action: action)
