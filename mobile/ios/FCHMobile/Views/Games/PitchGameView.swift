@@ -324,6 +324,26 @@ struct PitchGameView: View {
         }
     }
 
+    private func trickPaper(
+        _ play: PitchTrickPlayWire, index: Int, width: CGFloat, scale: CGFloat,
+        angle: Angle, position: CGPoint, entrance: CGSize, won: Bool, gathered: Bool
+    ) -> some View {
+        let outline: Color = won ? .mint : .clear
+        let border = RoundedRectangle(cornerRadius: width * 0.08).stroke(outline, lineWidth: 3)
+        let depth: Double = gathered && won ? 9 : Double(index)
+        let motion = AnyTransition.offset(x: entrance.width, y: entrance.height).combined(with: .opacity)
+        let transition: AnyTransition = reduceMotion ? .identity : .asymmetric(insertion: motion, removal: .identity)
+        let verb = index == 0 ? "led" : "played"
+        let spoken = "\(name(play.seat)) \(verb) \(play.card.shortLabel)"
+        let face = paper(play.card, width: width, onTable: true).overlay(border)
+        return face.scaleEffect(scale)
+            .rotationEffect(angle)
+            .position(position)
+            .zIndex(depth)
+            .transition(transition)
+            .accessibilityLabel(spoken)
+    }
+
     private func playCards(width: CGFloat, top: CGFloat, bottom: CGFloat, row: Bool, short: Bool) -> some View {
         let previous = state.currentTrick.isEmpty ? state.lastTrick : nil
         let closing = showingTrick ?? previous
@@ -351,33 +371,35 @@ struct PitchGameView: View {
             : top + small * 0.7 + 5
         let center = (top + bottom - label) / 2
         let count = CGFloat(places)
+        let scale: CGFloat = gathered ? small / card : 1
+        let rotation: Double = gathered ? 4 : 1.4
+        let rise: CGFloat = min(80, room * 0.4)
+        let size = gathered ? small : card
         return ZStack {
             ForEach(Array(plays.enumerated()), id: \.element.id) { i, play in
                 let delta = CGFloat(i) - (count - 1) / 2
                 let won = result && play.seat == winner
+                let local = play.seat == seatID
                 let from = seats.firstIndex(of: play.seat) ?? 0
-                let source = play.seat == seatID ? 0 : (CGFloat(from) + 0.5) / CGFloat(max(1, seats.count)) - 0.5
-                let paperX = gathered ? x + delta * 3 : width / 2 + delta * step
-                let size = gathered ? small : card
-                let mark = name(play.seat) + (i == 0 ? " led" : "")
-                paper(play.card, width: card, onTable: true)
-                    .overlay(RoundedRectangle(cornerRadius: card * 0.08).stroke(won ? Color.mint : .clear, lineWidth: 3))
-                    .scaleEffect(gathered ? small / card : 1)
-                    .rotationEffect(.degrees(Double(delta) * (gathered ? 4 : 1.4)))
-                    .position(x: paperX, y: gathered ? y : center)
-                    .zIndex(gathered && won ? 9 : Double(i))
-                    .transition(reduceMotion ? .identity : .asymmetric(
-                        insertion: .offset(x: source * lane, y: (play.seat == seatID ? 1 : -1) * min(80, room * 0.4)).combined(with: .opacity),
-                        removal: .identity))
-                    .accessibilityLabel("\(name(play.seat)) \(i == 0 ? "led" : "played") \(play.card.shortLabel)")
+                let source: CGFloat = local ? 0 : (CGFloat(from) + 0.5) / seatCount - 0.5
+                let entrance = CGSize(width: source * lane, height: local ? rise : -rise)
+                let paperX: CGFloat = gathered ? x + delta * 3 : width / 2 + delta * step
+                let point = CGPoint(x: paperX, y: gathered ? y : center)
+                let angle = Angle.degrees(Double(delta) * rotation)
+                trickPaper(play, index: i, width: card, scale: scale, angle: angle,
+                           position: point, entrance: entrance, won: won, gathered: gathered)
                 if !gathered {
                     let slot = i == places - 1 ? size : min(size, step)
-                    Text(won ? "✓ " + name(play.seat) : mark)
+                    let mark = name(play.seat) + (i == 0 ? " led" : "")
+                    let caption = won ? "✓ " + name(play.seat) : mark
+                    let captionX = paperX - (size - slot) / 2
+                    let captionY = center + size * 0.72 + label / 2
+                    Text(caption)
                         .font(.system(size: label * 0.69, weight: .semibold))
                         .lineLimit(1).minimumScaleFactor(0.65)
                         .foregroundStyle(won ? Color.mint : Color.white)
                         .frame(width: slot - 5)
-                        .position(x: paperX - (size - slot) / 2, y: center + size * 0.72 + label / 2)
+                        .position(x: captionX, y: captionY)
                         .accessibilityHidden(true)
                 }
             }
