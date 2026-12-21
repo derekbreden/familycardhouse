@@ -1557,6 +1557,10 @@ impl GameEngine for TilesEngine {
         self.finished
     }
 
+    fn standings(&self) -> Vec<fch_core::engine::ScoringSide<'_>> {
+        crate::individual_standings(&self.seats, &self.scores)
+    }
+
     fn apply_action(
         &mut self,
         seat: SeatId,

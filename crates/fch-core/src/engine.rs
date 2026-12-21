@@ -143,6 +143,13 @@ pub struct ActionResult {
     pub final_scores: Option<BTreeMap<String, i32>>,
 }
 
+/// A player or permanent partnership sharing one line on the final score sheet.
+pub struct ScoringSide<'a> {
+    pub seats: Vec<&'a SeatId>,
+    pub score: i32,
+    pub won: Option<bool>,
+}
+
 /// Authoritative server-side game instance.
 ///
 /// Every implementation must:
@@ -155,6 +162,11 @@ pub trait GameEngine: Send + Sync {
     fn version(&self) -> u64;
     fn seats(&self) -> &[SeatId];
     fn is_finished(&self) -> bool;
+
+    /// Only the game knows who could win. In Pitch a defender can finish ahead.
+    fn standings(&self) -> Vec<ScoringSide<'_>> {
+        Vec::new()
+    }
 
     /// Apply a player action. For real-time games (`Nerts`, `RollingGreen`),
     /// `expected_version` may be `None` so concurrent plays arbitrate cleanly.

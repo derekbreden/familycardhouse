@@ -18,14 +18,14 @@ use axum::{
 };
 use fch_core::{
     AdmissionStatus, ClientMessage, ConnectionMode, ExportBundle, GameEngine, GameKind, House,
-    HouseStore, JoinOutcome, MatchRecord, SeatId, ServerMessage, TelemetrySnapshot, house,
+    HouseStore, JoinOutcome, SeatId, ServerMessage, TelemetrySnapshot, house,
 };
 use fch_games::{catalog, create_game, default_rules, invitation::rules_for_deal, restore_game};
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
-    collections::{BTreeMap, HashMap, HashSet},
+    collections::{HashMap, HashSet},
     net::SocketAddr,
     path::PathBuf,
     sync::{Arc, Mutex},
@@ -822,32 +822,8 @@ fn apply_game_action_locked(
         .map_err(|e| e.to_string())?;
     let view = engine.view_for(Some(seat_id));
 
-    if result.finished {
-        let game = engine.kind();
-        let participants: Vec<String> = engine
-            .seats()
-            .iter()
-            .map(|sid| {
-                g.house
-                    .seats
-                    .iter()
-                    .find(|s| &s.id == sid)
-                    .map(|s| s.name.clone())
-                    .unwrap_or_else(|| sid.clone())
-            })
-            .collect();
-        let scores: BTreeMap<String, i32> = result.final_scores.unwrap_or_else(|| view.scores.clone());
-        g.house.history.push(MatchRecord {
-            id: format!("match_{}", house::random_token_hex(6)),
-            game,
-            started_at_ms: g.active_started_ms,
-            finished_at_ms: house::now_epoch_ms(),
-            participants,
-            scores,
-            summary: result.event,
-        });
-    }
-
+    g.house
+        .record_match(engine.as_ref(), g.active_started_ms, result);
     host.persist_locked(g);
     HostRuntime::broadcast_game_views(g);
     Ok(view)
@@ -1448,6 +1424,113 @@ mod tests {
             rules_for_deal(GameKind::Pitch, 6, Some(four_pt)).unwrap()["deal_cards"],
             6
         );
+    }
+
+    #[tokio::test]
+    async fn a_new_deal_and_a_renamed_seat_leave_last_sundays_scores_intact() {
+        let path = std::env::temp_dir().join(format!(
+            "fch-history-{}.fchhouse",
+            house::random_token_hex(8)
+        ));
+        let open = || {
+            HostRuntime::open(HostConfig {
+                house_path: path.clone(),
+                host_name: "Jo".into(),
+                ..HostConfig::default()
+            })
+            .unwrap()
+        };
+        let host = open();
+        let (_, _, _, token, code) = host.house_summary();
+        let auth = || {
+            let mut headers = HeaderMap::new();
+            headers.insert(
+                header::AUTHORIZATION,
+                format!("Bearer {token}").parse().unwrap(),
+            );
+            headers
+        };
+        let Json(guest) = api_join(
+            State(host.clone()),
+            Json(JoinBody {
+                code,
+                guest_name: "Sam".into(),
+            }),
+        )
+        .await
+        .unwrap();
+        let sam = guest["seat"]["id"].as_str().unwrap();
+        let jo = host
+            .inner
+            .lock()
+            .unwrap()
+            .house
+            .host_seat()
+            .unwrap()
+            .id
+            .clone();
+        let mut rules = default_rules(GameKind::RollingGreen);
+        rules["target_score"] = json!(25);
+        let _ = api_game_start(
+            State(host.clone()),
+            auth(),
+            Json(StartGameBody {
+                game: GameKind::RollingGreen,
+                seat_ids: Some(vec![sam.into(), jo.clone()]),
+                rules: Some(rules),
+            }),
+        )
+        .await
+        .unwrap();
+        for action in [
+            json!({"action": "quick_wash"}),
+            json!({"action": "start_deal"}),
+            json!({"action": "end_round", "round_scores": {(sam): -3, (jo.clone()): 26}}),
+        ] {
+            let _ = api_game_action(
+                State(host.clone()),
+                auth(),
+                Json(GameActionBody {
+                    action_id: None,
+                    expected_version: None,
+                    action,
+                }),
+            )
+            .await
+            .unwrap();
+        }
+        let _ = api_seat_name(
+            State(host.clone()),
+            auth(),
+            Json(SeatName {
+                name: "Josephine".into(),
+            }),
+        )
+        .await
+        .unwrap();
+        let _ = api_game_start(
+            State(host),
+            auth(),
+            Json(StartGameBody {
+                game: GameKind::Tiles,
+                seat_ids: None,
+                rules: None,
+            }),
+        )
+        .await
+        .unwrap();
+        let Json(next) = api_house(State(open()), auth()).await.unwrap();
+        assert_eq!(next["active_game"]["kind"], "tiles");
+        assert_eq!(next["seats"][0]["name"], "Josephine");
+        assert_eq!(next["history"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            next["history"][0]["results"],
+            json!([
+                {"names": ["Sam"], "score": -3, "won": false},
+                {"names": ["Jo"], "score": 26, "won": true},
+            ])
+        );
+        let _ = std::fs::remove_file(path);
     }
 
     #[tokio::test]

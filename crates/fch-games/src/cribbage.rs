@@ -1842,6 +1842,18 @@ impl GameEngine for CribbageEngine {
         self.finished
     }
 
+    fn standings(&self) -> Vec<fch_core::engine::ScoringSide<'_>> {
+        self.tracks
+            .iter()
+            .enumerate()
+            .map(|(i, track)| fch_core::engine::ScoringSide {
+                seats: track.members.iter().collect(),
+                score: track.front_peg,
+                won: self.winner_team.map(|winner| winner == i),
+            })
+            .collect()
+    }
+
     fn apply_action(
         &mut self,
         seat: SeatId,

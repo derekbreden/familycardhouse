@@ -1002,6 +1002,17 @@ impl GameEngine for NertsEngine {
         self.match_finished
     }
 
+    fn standings(&self) -> Vec<fch_core::engine::ScoringSide<'_>> {
+        self.seats
+            .iter()
+            .map(|seat| fch_core::engine::ScoringSide {
+                seats: vec![seat],
+                score: self.scores[seat],
+                won: Some(self.winners.contains(seat)),
+            })
+            .collect()
+    }
+
     fn apply_action(
         &mut self,
         seat: SeatId,

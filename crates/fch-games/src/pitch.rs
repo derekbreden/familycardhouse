@@ -2126,6 +2126,24 @@ impl GameEngine for PitchEngine {
         self.finished
     }
 
+    fn standings(&self) -> Vec<fch_core::engine::ScoringSide<'_>> {
+        let mut sides = Vec::new();
+        for (index, seat) in self.seats.iter().enumerate() {
+            let partners = self.teammate_indices_clockwise(index);
+            if partners.iter().any(|&other| other < index) {
+                continue;
+            }
+            let mut seats = vec![seat];
+            seats.extend(partners.into_iter().map(|i| &self.seats[i]));
+            sides.push(fch_core::engine::ScoringSide {
+                won: self.winner.as_ref().map(|winner| seats.contains(&winner)),
+                score: self.scores[seat],
+                seats,
+            });
+        }
+        sides
+    }
+
     fn apply_action(
         &mut self,
         seat: SeatId,
@@ -5335,6 +5353,8 @@ mod tests {
 
         // Case 3: Bidder at 49, bids 5, makes 5 -> reaches 54 and WINS!
         let mut e3 = PitchEngine::new(four_seats(), rules).unwrap();
+        e3.scores.insert("north".into(), 63);
+        e3.scores.insert("south".into(), 63);
         e3.scores.insert("east".into(), 49);
         e3.scores.insert("west".into(), 49);
         e3.phase = PitchPhase::Play;
@@ -5355,6 +5375,11 @@ mod tests {
         assert_eq!(e3.scores["east"], 54);
         assert!(e3.is_finished(), "bidder making bid and reaching 52 MUST win");
         assert_eq!(e3.winner.as_deref(), Some("east"));
+        let sheet = e3.standings();
+        assert_eq!(sheet.len(), 2);
+        assert_eq!((sheet[0].score, sheet[0].won), (63, Some(false)));
+        assert_eq!((sheet[1].score, sheet[1].won), (54, Some(true)));
+        assert_eq!(sheet[1].seats, ["east", "west"]);
     }
 
     #[test]
@@ -6078,6 +6103,10 @@ mod tests {
         assert_eq!(l2.score_deltas["p6"], 1);
         assert!(set_game.finished, "Pair 1 wins at 54 when must_bid_to_win=false");
         assert_eq!(set_game.winner.as_deref(), Some("p2"));
+        let sheet = set_game.standings();
+        assert_eq!(sheet.len(), 3);
+        assert_eq!(sheet[1].seats, ["p2", "p5"]);
+        assert_eq!(sheet[1].won, Some(true));
     }
 
     #[test]

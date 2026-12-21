@@ -131,6 +131,15 @@ try {
   assert.ok(host.view.finished);
   const finished = await api('house', admin_token);
   assert.equal(finished.history.length, 1);
+  const past = finished.history[0];
+  assert.ok(host.view.state.winner);
+  assert.deepEqual(past.results, seat_ids.map((id, i) => ({
+    names: [past.participants[i]],
+    score: host.view.scores[id],
+    won: id === host.view.state.winner,
+  })));
+  assert.deepEqual(past.results[4].names, ['Sam']);
+  await api('seat/name', token, { name: 'Samuel' });
   assert.equal(finished.online_seat_ids.length, 5);
   assert.equal(finished.invitation.in_progress, false);
   assert.ok((await fetch(bundle_url, { headers: headers(admin_token) })).ok);
@@ -142,7 +151,10 @@ try {
     const opening = (await info()).invitation;
     assert.equal(opening.game, game.kind);
     assert.equal(opening.title, null);
-    assert.equal((await api('house', admin_token)).active_game.kind, game.kind);
+    const today = await api('house', token);
+    assert.equal(today.active_game.kind, game.kind);
+    assert.equal(today.seats.find(s => s.id === seat_ids[4]).name, 'Samuel');
+    assert.deepEqual(today.history[0].results, past.results);
   }
   const other = await api('join', null, { code: invite_code, guest_name: 'Lou' });
   await api('admin/deny/' + other.admission_id, admin_token, {});

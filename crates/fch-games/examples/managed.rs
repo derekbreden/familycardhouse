@@ -2,7 +2,7 @@
 //! State is serialized as a string to preserve the deck's 64-bit RNG and bundle checksum.
 
 use fch_core::{
-    AdmissionStatus, GameEngine, GameKind, House, JoinOutcome, MatchRecord, SeatId,
+    AdmissionStatus, GameEngine, GameKind, House, JoinOutcome, SeatId,
     house::{self, ActiveGameSnapshot, InvitationUpdate},
 };
 use fch_games::{catalog, create_game, default_rules, invitation, restore_game};
@@ -154,29 +154,7 @@ impl Visit {
             .apply_action(id.into(), expected_version, action)
             .map_err(|err| (409, err.to_string()))?;
         let started_at_ms = h.active_game.as_ref().unwrap().started_at_ms;
-        if result.finished {
-            let participants = g
-                .seats()
-                .iter()
-                .filter_map(|seat| {
-                    h.seats
-                        .iter()
-                        .find(|s| &s.id == seat)
-                        .map(|s| s.name.clone())
-                })
-                .collect();
-            h.history.push(MatchRecord {
-                id: format!("match_{}", house::random_token_hex(6)),
-                game: g.kind(),
-                started_at_ms,
-                finished_at_ms: house::now_epoch_ms(),
-                participants,
-                scores: result
-                    .final_scores
-                    .unwrap_or_else(|| g.view_for(None).scores),
-                summary: result.event,
-            });
-        }
+        h.record_match(g.as_ref(), started_at_ms, result);
         self.save_game(started_at_ms);
         Ok(())
     }

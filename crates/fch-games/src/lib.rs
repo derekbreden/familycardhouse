@@ -12,6 +12,21 @@ pub mod tiles;
 use fch_core::{ActionError, GameEngine, GameKind, GameMetadata, SeatId};
 use serde_json::Value;
 
+fn individual_standings<'a>(
+    seats: &'a [SeatId],
+    scores: &std::collections::BTreeMap<SeatId, i32>,
+) -> Vec<fch_core::engine::ScoringSide<'a>> {
+    let top = scores.values().max();
+    seats
+        .iter()
+        .map(|seat| fch_core::engine::ScoringSide {
+            seats: vec![seat],
+            score: scores[seat],
+            won: top.map(|&score| scores[seat] == score),
+        })
+        .collect()
+}
+
 pub fn catalog() -> Vec<GameMetadata> {
     vec![
         GameMetadata {

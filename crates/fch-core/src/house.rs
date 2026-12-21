@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::engine::GameKind;
+use crate::engine::{ActionResult, GameEngine, GameKind};
 
 pub type SeatId = String;
 
@@ -124,6 +124,13 @@ pub struct AdmissionRequest {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MatchResult {
+    pub names: Vec<String>,
+    pub score: i32,
+    pub won: Option<bool>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct MatchRecord {
     pub id: String,
     pub game: GameKind,
@@ -132,6 +139,9 @@ pub struct MatchRecord {
     pub participants: Vec<String>,
     pub scores: BTreeMap<String, i32>,
     pub summary: String,
+    // Old score sheets lack a reliable seat-to-name mapping. Preserve their checksums.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub results: Vec<MatchResult>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -239,6 +249,46 @@ impl std::fmt::Display for HouseError {
 impl std::error::Error for HouseError {}
 
 impl House {
+    pub fn record_match(
+        &mut self,
+        engine: &dyn GameEngine,
+        started_at_ms: u64,
+        result: ActionResult,
+    ) {
+        if !result.finished {
+            return;
+        }
+        let name = |id: &SeatId| {
+            self.seats
+                .iter()
+                .find(|seat| &seat.id == id)
+                .map(|seat| seat.name.clone())
+                .unwrap_or_else(|| "Player".into())
+        };
+        let participants = engine.seats().iter().map(name).collect();
+        let results = engine
+            .standings()
+            .into_iter()
+            .map(|side| MatchResult {
+                names: side.seats.into_iter().map(name).collect(),
+                score: side.score,
+                won: side.won,
+            })
+            .collect();
+        self.history.push(MatchRecord {
+            id: format!("match_{}", random_token_hex(6)),
+            game: engine.kind(),
+            started_at_ms,
+            finished_at_ms: now_epoch_ms(),
+            participants,
+            scores: result
+                .final_scores
+                .unwrap_or_else(|| engine.view_for(None).scores),
+            summary: result.event,
+            results,
+        });
+    }
+
     pub const SCHEMA_VERSION: u32 = 1;
 
     pub fn new(name: impl Into<String>, host_name: impl Into<String>) -> Self {
@@ -687,6 +737,14 @@ pub fn constant_time_eq(a: &str, b: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn older_score_sheets_keep_their_checksum_without_guessing_a_winner() {
+        let previous = r#"{"id":"old","game":"pitch","started_at_ms":1,"finished_at_ms":2,"participants":["Jo","May"],"scores":{"a":64,"b":52},"summary":"hand_over"}"#;
+        let record: MatchRecord = serde_json::from_str(previous).unwrap();
+        assert!(record.results.is_empty());
+        assert_eq!(serde_json::to_string(&record).unwrap(), previous);
+    }
 
     #[test]
     fn invite_admission_revocation_and_hand_down_work() {

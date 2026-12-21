@@ -1256,6 +1256,19 @@ impl GameEngine for BridgeEngine {
         self.finished
     }
 
+    fn standings(&self) -> Vec<fch_core::engine::ScoringSide<'_>> {
+        let top = self.scores.values().max();
+        ["NS", "EW"]
+            .iter()
+            .enumerate()
+            .map(|(i, &side)| fch_core::engine::ScoringSide {
+                seats: vec![&self.seats[i], &self.seats[i + 2]],
+                score: self.scores[side],
+                won: top.map(|&score| self.scores[side] == score),
+            })
+            .collect()
+    }
+
     fn apply_action(
         &mut self,
         seat: SeatId,
