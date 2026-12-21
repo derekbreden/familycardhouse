@@ -1518,7 +1518,7 @@ test("POST /v1/stripe/webhook verifies HMAC-SHA256 signature, issues signed lice
   assert.equal((await liveMismatchRes.json()).error, "stripe_mode_mismatch");
 });
 
-test("ManagedHouseRoom: create via Stripe session entitlement + ping/game_action broadcast + host disconnect kicks all clients", async () => {
+test("ManagedHouseRoom: Stripe entitlement, ping and private action rejection. Relay host disconnect removes all clients", async () => {
   const { env } = createHarness({
     STRIPE_SECRET_KEY: "sk_test_entitlement_check",
     __TEST_FETCH: async (url) => {
@@ -1575,11 +1575,11 @@ test("ManagedHouseRoom: create via Stripe session entitlement + ping/game_action
   ws1.send(JSON.stringify({ type: "ping", ts: 12345 }));
   assert.deepEqual(JSON.parse(ws1.messages.at(-1)), { type: "pong", ts: 12345 });
 
-  // game_action broadcasts to other connected members
+  // A proposed move is never sent raw to another member, even before a deal.
+  const count = ws2.messages.length;
   ws1.send(JSON.stringify({ type: "game_action", action: { play: "AS" } }));
-  const atWs2 = JSON.parse(ws2.messages.at(-1));
-  assert.equal(atWs2.type, "game_action");
-  assert.deepEqual(atWs2.action, { play: "AS" });
+  assert.equal(JSON.parse(ws1.messages.at(-1)).type, "action_rejected");
+  assert.equal(ws2.messages.length, count);
 
   // RelayRoom host disconnect kicks all clients with 4004
   const host = (
@@ -1694,6 +1694,7 @@ test("Universal Links (/.well-known/apple-app-site-association) and Android App 
     assert.deepEqual(aasa.applinks.details[0].components, [
       { "/": "/join/*" },
       { "/": "/h/*" },
+      { "/": "/v1/managed/*/join/*" },
     ]);
   }
 
@@ -1711,6 +1712,11 @@ test("Wildcard house subdomain routes doorway cleanly without external pricing l
   const { env } = createHarness();
   const subHost = "fch-0123456789abcdef01234567.familycardhouse.com";
 
+  const mixedOrigins = await worker.fetch(
+    new Request(`https://${subHost}/v1/managed/fch_0123456789abcdef/api/status`), env,
+  );
+  assert.equal(mixedOrigins.status, 404);
+
   // Offline doorway and status
   const statusOffline = await worker.fetch(new Request(`https://${subHost}/status`), env);
   assert.equal(statusOffline.status, 200);
@@ -1719,9 +1725,12 @@ test("Wildcard house subdomain routes doorway cleanly without external pricing l
   const doorOffline = await worker.fetch(new Request(`https://${subHost}/join/sunday01`), env);
   assert.equal(doorOffline.status, 200);
   const offlineHtml = await doorOffline.text();
-  assert.ok(offlineHtml.includes("Host laptop is currently offline"));
-  assert.ok(offlineHtml.includes(subHost));
-  assert.equal(offlineHtml.includes("https://familycardhouse.com/"), false);
+  assert.ok(offlineHtml.includes("The house is closed"));
+  assert.ok(offlineHtml.includes("Check again"));
+  assert.ok(offlineHtml.includes('property="og:image" content="https://familycardhouse.com/sunday.png"'));
+  assert.equal(doorOffline.headers.get("Referrer-Policy"), "no-referrer");
+  assert.equal(offlineHtml.includes(subHost), false);
+  assert.equal(offlineHtml.includes("sunday01"), false);
   assert.equal(offlineHtml.toLowerCase().includes("stripe"), false);
 
   // Non-upgrade /ws returns 426
@@ -1740,7 +1749,7 @@ test("Wildcard house subdomain routes doorway cleanly without external pricing l
   assert.deepEqual(await statusOnline.json(), { online: true });
 
   const doorOnline = await worker.fetch(new Request(`https://${subHost}/join/sunday01`), env);
-  assert.ok((await doorOnline.text()).includes("House is open right now"));
+  assert.ok((await doorOnline.text()).includes("The house is opening"));
 
   const clientRes = await worker.fetch(
     new Request(`https://${subHost}/ws`, { headers: { Upgrade: "websocket" } }),
@@ -2004,6 +2013,12 @@ test("RelayRoom: KIND_HTTP_REQ/RES tunnels guest REST + rich /status + web asset
   assert.equal(jsRes.status, 200);
   assert.match(jsRes.headers.get("Content-Type") || "", /javascript/i);
   assert.equal(await jsRes.text(), "console.log('fch');");
+
+  for (const asset of ["/games/prints.js", "/games/deck.css", "/games/pitch-deck.js",
+    "/valley.svg", "/sunday.css", "/apple-touch-icon.png"]) {
+    await worker.fetch(new Request(`https://${subHost}${asset}`), env);
+    assert.equal(seenTunnelReqs.at(-1).path, asset);
+  }
 
   // 4. Forbidden admin / bootstrap routes rejected at edge (never reach host!)
   const countBeforeBlocked = seenTunnelReqs.length;

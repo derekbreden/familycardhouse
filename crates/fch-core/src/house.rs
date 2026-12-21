@@ -8,12 +8,24 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+#[cfg(not(target_arch = "wasm32"))]
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::engine::GameKind;
 
 pub type SeatId = String;
 
+#[cfg(target_arch = "wasm32")]
+pub fn now_epoch_ms() -> u64 {
+    #[link(wasm_import_module = "env")]
+    unsafe extern "C" {
+        fn clock_ms() -> f64;
+    }
+    // The Worker supplies the time synchronously and receives no pointers.
+    unsafe { clock_ms() as u64 }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub fn now_epoch_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)

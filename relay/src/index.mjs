@@ -7,6 +7,7 @@
 //   - ManagedHouseRoom: SQLite-backed $20/month managed cloud house with lossless .fchhouse
 //                       bundle import/export and hibernatable room messaging & WebRTC signaling.
 
+import { runTable, tableAsset, waitingForLaptop } from "./table.mjs";
 import { renderLiveDemoHtml } from "./demo_table.mjs";
 
 const HOUSE_ID_RE = /^[A-Za-z0-9_-]{16,64}$/;
@@ -139,8 +140,13 @@ const GUEST_API_METHODS = new Map([
   ["/api/game/action", new Set(["POST"])],
 ]);
 
-const STATIC_WEB_ASSETS = new Set([
+export const STATIC_WEB_ASSETS = new Set([
   "/app.css",
+  "/sunday.css",
+  "/valley.svg",
+  "/apple-touch-icon.png",
+  "/games/prints.js",
+  "/games/deck.css",
   "/app.js",
   "/rules-ui.js",
   "/settings.js",
@@ -376,12 +382,21 @@ async function readBoundedText(request, maxBytes) {
   return { text: textDecoder.decode(buf) };
 }
 
+function keepHouseNumbers(_key, value, context) {
+  // A deck's shuffle state may be a full 64-bit unsigned integer.
+  if (typeof value === "number" && !Number.isSafeInteger(value) &&
+      /^-?\d+$/.test(context?.source) && typeof JSON.rawJSON === "function") {
+    return JSON.rawJSON(context.source);
+  }
+  return value;
+}
+
 async function readJsonBody(request, maxBytes = 64 * 1024) {
   const res = await readBoundedText(request, maxBytes);
   if (res.error) return { error: res.error, status: 413 };
   if (!res.text.trim()) return { data: {} };
   try {
-    const parsed = JSON.parse(res.text);
+    const parsed = JSON.parse(res.text, maxBytes === MAX_BUNDLE_BYTES ? keepHouseNumbers : undefined);
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
       return { error: "invalid_json_object", status: 400 };
     }
@@ -1134,6 +1149,12 @@ async function authorizeManagedProvision(request, body, env) {
   return { ok: false, status: 401, error: "unauthorized" };
 }
 
+function currentInvitation(house) {
+  return house?.invites?.findLast(i => i && i.code && !i.revoked &&
+    (i.expires_at_ms == null || Date.now() < i.expires_at_ms) &&
+    (i.max_uses == null || i.uses < i.max_uses));
+}
+
 async function provisionManagedHouse(env, origin, opts) {
   const houseId = opts.houseId;
   const houseName = sanitizeLabel(
@@ -1144,7 +1165,7 @@ async function provisionManagedHouse(env, origin, opts) {
   const hostName = sanitizeLabel(opts.hostName, "Host", 32);
   const adminToken = opts.adminToken || randomHex(24);
   const adminTokenHash = await sha256Hex(adminToken);
-  const inviteCode = randomHex(10);
+  const inviteCode = opts.bundle ? currentInvitation(opts.bundle.house)?.code || "" : randomHex(10);
   const nowMs = Date.now();
 
   let bundlePayload;
@@ -1199,7 +1220,7 @@ async function provisionManagedHouse(env, origin, opts) {
   }
 
   const wsOrigin = origin.replace(/^http/i, "ws");
-  const effectiveInviteCode = initData.invite_code || inviteCode;
+  const effectiveInviteCode = initData.invite_code ?? inviteCode;
   const includeCredentials = !initData.already_existed || Boolean(initData.admin_rotated);
   return {
     ok: true,
@@ -1213,7 +1234,7 @@ async function provisionManagedHouse(env, origin, opts) {
         ? {
             admin_token: adminToken,
             invite_code: effectiveInviteCode,
-            invite_link: `${origin}/v1/managed/${houseId}/ws?invite=${effectiveInviteCode}`,
+            invite_link: effectiveInviteCode ? `${origin}/v1/managed/${houseId}/join/${effectiveInviteCode}` : null,
           }
         : {}),
       ws_url: `${wsOrigin}/v1/managed/${houseId}/ws`,
@@ -2904,6 +2925,7 @@ export default {
               components: [
                 { "/": "/join/*" },
                 { "/": "/h/*" },
+                { "/": "/v1/managed/*/join/*" },
               ],
             },
           ],
@@ -3006,6 +3028,11 @@ export default {
     // and clean human invite links while preserving all /v1/* relay API routes.
     const subMatch = hostLower.match(/^([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)\.familycardhouse\.com$/);
     const RESERVED_SUBS = new Set(["www", "relay", "api", "status", "mail", "docs", "cdn", "demo", "downloads"]);
+    // A desktop controls the JavaScript on its own subdomain. Keep managed
+    // credentials on the Worker origin, away from any tunneled browser client.
+    if (subMatch && !RESERVED_SUBS.has(subMatch[1]) && url.pathname.startsWith("/v1/managed/")) {
+      return jsonResponse({ ok: false, error: "not_found" }, 404);
+    }
     if (subMatch && !RESERVED_SUBS.has(subMatch[1]) && !url.pathname.startsWith("/v1/")) {
       const rawLabel = subMatch[1];
       const normalizedHouseId = rawLabel.startsWith("fch-")
@@ -3116,17 +3143,13 @@ export default {
           );
           const statusData = await statusRes.json().catch(() => ({ online: false }));
           const online = Boolean(statusData.online);
-          const safeHost = hostLower.replace(/[^a-z0-9.-]/g, "");
-          const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Family Card House · Invitation</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0d493f;color:#f7f0e2;font:16px/1.5 -apple-system,BlinkMacSystemFont,sans-serif;padding:24px}.card{max-width:440px;width:100%;background:#f8f2e4;color:#102a24;border-radius:18px;padding:26px;border:2px solid #c99d4e;box-shadow:0 16px 40px #0005}h1{font:700 24px/1.2 Georgia,serif;margin:0 0 10px}p{margin:0 0 14px;color:#384b45}.pill{display:inline-block;padding:4px 10px;border-radius:999px;font-size:13px;font-weight:700;background:${online ? "#daf5e6;color:#12603b" : "#f5e8cc;color:#6e4b12"};margin-bottom:14px}button.btn{display:inline-block;padding:11px 18px;border:0;border-radius:10px;background:#0d493f;color:#f8f2e4;font:inherit;font-weight:700;cursor:pointer}</style></head><body><main class="card"><span class="pill">${online ? "House is open right now" : "Host laptop is currently offline"}</span><h1>Family Card House</h1><p>You’ve been invited to <strong>${safeHost}</strong>. No account is needed — guests join right in the browser or with the free iPhone or Android companion app.</p><p>${online ? "Your host’s table is open. Refresh if the card table does not finish loading in a moment." : "Ask your host to open Family Card House on their laptop, then tap Check Again below."}</p><button type="button" class="btn" onclick="location.reload()">Check Again</button></main></body></html>`;
-          return new Response(request.method === "HEAD" ? null : html, {
-            status: 200,
-            headers: {
-              "Content-Type": "text/html; charset=utf-8",
-              "Cache-Control": "no-store",
-            },
-          });
+          return waitingForLaptop(request.method, online);
         }
       }
+    }
+
+    if (STATIC_WEB_ASSETS.has(url.pathname)) {
+      return tableAsset(request.method, url.pathname);
     }
 
     if (url.pathname === "/v1/health") {
@@ -3245,23 +3268,20 @@ export default {
       return stub.fetch(request);
     }
 
-    // Managed house bundle & WebSocket: /v1/managed/:house_id/(bundle|ws)
-    const managedMatch = url.pathname.match(/^\/v1\/managed\/([^/]+)\/(bundle|ws)$/);
-    if (managedMatch) {
-      const [, houseId, subroute] = managedMatch;
+    const managed = url.pathname.match(/^\/v1\/managed\/([^/]+)(\/.*)?$/);
+    if (managed) {
+      const [, houseId, path = "/"] = managed;
       if (!HOUSE_ID_RE.test(houseId)) {
         return jsonResponse({ ok: false, error: "invalid_house_id" }, 400);
       }
-      if (subroute === "ws") {
-        const upgrade = request.headers.get("Upgrade");
-        if (!upgrade || upgrade.toLowerCase() !== "websocket") {
-          return jsonResponse({ ok: false, error: "upgrade_required" }, 426);
-        }
-      } else if (request.method !== "GET" && request.method !== "PUT") {
-        return jsonResponse({ ok: false, error: "method_not_allowed" }, 405);
+      if (path === "/" || JOIN_PATH_RE.test(path) ||
+          (path === "/ws" && !request.headers.get("Upgrade") && url.searchParams.has("invite"))) {
+        return tableAsset(request.method, "/index.html");
       }
-      const doId = env.MANAGED_HOUSE.idFromName(houseId);
-      const stub = env.MANAGED_HOUSE.get(doId);
+      if (path === "/ws" && request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
+        return jsonResponse({ ok: false, error: "upgrade_required" }, 426);
+      }
+      const stub = env.MANAGED_HOUSE.get(env.MANAGED_HOUSE.idFromName(houseId));
       return stub.fetch(request);
     }
 
@@ -3867,6 +3887,16 @@ export class RelayRoom {
 // Durable Object 2: ManagedHouseRoom (SQLite-backed $20/mo managed cloud house)
 // ---------------------------------------------------------------------------
 
+function managedSeat(house, meta, token, hash) {
+  if (!token) return null;
+  const owner = constantTimeEqual(hash, meta.admin_token_hash);
+  return house?.seats?.find(s => {
+    if (!s.active) return false;
+    if (!owner) return constantTimeEqual(s.session_token, token);
+    return meta.admin_seat_id === null ? s.role === "host" : s.id === meta.admin_seat_id;
+  });
+}
+
 export class ManagedHouseRoom {
   constructor(state, env) {
     this.state = state;
@@ -3883,6 +3913,7 @@ export class ManagedHouseRoom {
         house_id TEXT NOT NULL,
         name TEXT NOT NULL,
         admin_token_hash TEXT NOT NULL,
+        admin_seat_id TEXT,
         invite_code TEXT NOT NULL,
         status TEXT NOT NULL DEFAULT 'active',
         stripe_customer_id TEXT,
@@ -3899,6 +3930,9 @@ export class ManagedHouseRoom {
         .toArray()
         .map((r) => r.name),
     );
+    if (!metaCols.has("admin_seat_id")) {
+      sql.exec("ALTER TABLE house_meta ADD COLUMN admin_seat_id TEXT");
+    }
     if (!metaCols.has("billing_provider")) {
       try {
         sql.exec("ALTER TABLE house_meta ADD COLUMN billing_provider TEXT DEFAULT 'stripe'");
@@ -4052,8 +4086,13 @@ export class ManagedHouseRoom {
     const token = extractBearerToken(request);
     if (!token) return { ok: false, status: 401, error: "missing_auth" };
     const hash = await sha256Hex(token);
-    if (!constantTimeEqual(hash, meta.admin_token_hash)) {
-      return { ok: false, status: 403, error: "forbidden" };
+    const current = this._getMeta();
+    if (!constantTimeEqual(hash, current.admin_token_hash)) {
+      const web = new URL(request.url).pathname.includes("/api/admin/");
+      const active = !["canceled", "expired", "revoked"].includes(current.status);
+      const adminSeat = web && active && JSON.parse(this._getBundleRow().house_json).seats.some(s =>
+        s.active && ["host", "co_host"].includes(s.role) && constantTimeEqual(s.session_token, token));
+      if (!adminSeat) return { ok: false, status: 403, error: "forbidden" };
     }
     return { ok: true };
   }
@@ -4087,6 +4126,12 @@ export class ManagedHouseRoom {
       return this._handleInternalBetaMarkAdded(request, "ios_beta_requests");
     }
 
+    const api = url.pathname.match(/^\/v1\/managed\/[^/]+\/api\/(.+)$/);
+    if (api) {
+      if (api[1] === "admin/export" && request.method === "GET") return this._handleExportBundle(request);
+      if (api[1] === "admin/import" && request.method === "POST") return this._handleImportBundle(request);
+      return this._handleTable(request, url, api[1]);
+    }
     const match = url.pathname.match(/^\/v1\/managed\/([^/]+)\/(bundle|ws)$/);
     if (!match) {
       return jsonResponse({ ok: false, error: "not_found" }, 404);
@@ -4136,6 +4181,9 @@ export class ManagedHouseRoom {
             body.admin_token_hash,
             nowMs,
           );
+          for (const { ws, att } of this._getOpenMembers()) {
+            if (att.owner) safeClose(ws, CLOSE_REVOKED, "admin_restored");
+          }
           return jsonResponse({
             ok: true,
             already_existed: true,
@@ -4324,12 +4372,9 @@ export class ManagedHouseRoom {
       return jsonResponse({ ok: false, error: "bundle_not_found" }, 404);
     }
 
-    const house = JSON.parse(row.house_json);
-    return jsonResponse({
-      format: row.format,
-      exported_at_ms: row.exported_at_ms,
-      sha256: row.sha256,
-      house,
+    const header = JSON.stringify({ format: row.format, exported_at_ms: row.exported_at_ms, sha256: row.sha256 });
+    return new Response(`${header.slice(0, -1)},"house":${row.house_json}}`, {
+      headers: { ...CORS_HEADERS, "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" },
     });
   }
 
@@ -4374,18 +4419,11 @@ export class ManagedHouseRoom {
     );
 
     sql.exec(
-      `UPDATE house_meta SET name = ?, updated_at_ms = ? WHERE id = 1`,
-      houseName,
-      nowMs,
+      `UPDATE house_meta SET name = ?, invite_code = ?, updated_at_ms = ?, admin_seat_id = NULL WHERE id = 1`,
+      houseName, currentInvitation(parsed.data.house)?.code || "", nowMs,
     );
-
-    this._broadcastJson({
-      type: "house_updated",
-      house_id: meta.house_id,
-      name: houseName,
-      sha256: check.sha256,
-      updated_at_ms: nowMs,
-    });
+    // The new bundle may contain the same seat IDs with different credentials.
+    for (const { ws } of this._getOpenMembers()) safeClose(ws, CLOSE_REVOKED, "house_restored");
 
     return jsonResponse({
       ok: true,
@@ -4397,12 +4435,79 @@ export class ManagedHouseRoom {
     });
   }
 
+  async _handleTable(request, url, operation) {
+    const method = ["status", "house", "invite-info", "admission"].includes(operation) ? "GET"
+      : operation === "admin/admission" || operation === "admin/invitation" || operation.startsWith("admin/rules/")
+        ? "PUT" : "POST";
+    if (request.method !== method) return jsonResponse({ error: "method_not_allowed" }, 405);
+    const payload = method === "GET" ? { data: Object.fromEntries(url.searchParams) } : await readJsonBody(request);
+    if (payload.error) return jsonResponse({ error: payload.error }, payload.status);
+    const token = extractBearerToken(request);
+    const hash = token ? await sha256Hex(token) : null;
+    // Resolve credentials after the last await. No other turn may land between reading
+    // this house, applying the player's move and saving the updated hand.
+    const meta = this._getMeta();
+    if (!meta) return jsonResponse({ error: "house_not_found" }, 404);
+    if (["canceled", "expired", "revoked"].includes(meta.status)) {
+      return jsonResponse({ error: "house_inactive" }, 403);
+    }
+    if (operation === "status") return jsonResponse({ online: true });
+    const row = this._getBundleRow();
+    if (!row) return jsonResponse({ error: "house_not_found" }, 404);
+    const seat = token && managedSeat(JSON.parse(row.house_json), meta, token, hash);
+    const result = this._tableTurn(meta, url.origin, row, operation, seat?.id, payload.data);
+    return jsonResponse(result.body, result.status || 200, { "Referrer-Policy": "no-referrer" });
+  }
+
+  _tableTurn(meta, origin, row, operation, actor, input) {
+    const result = runTable({
+      house_url: `${origin}/v1/managed/${meta.house_id}`,
+      house_json: row.house_json, operation, actor, input,
+      online: this._collectPresence().online_seat_ids,
+    });
+    if (!result.house_json) return result;
+    if (textEncoder.encode(result.house_json).length > MAX_BUNDLE_BYTES) {
+      return { status: 413, body: { message: "The house is too large to save." } };
+    }
+    const now = Date.now();
+    const sql = this.state.storage.sql;
+    // The subscriber keeps their own hand when they give another player hosting duties.
+    if (meta.admin_seat_id === null && operation.startsWith("admin/hand-down/")) {
+      const priorHost = JSON.parse(row.house_json).seats.find(s => s.active && s.role === "host");
+      sql.exec("UPDATE house_meta SET admin_seat_id = ? WHERE id = 1", priorHost?.id ?? "");
+    }
+    sql.exec(
+      "UPDATE house_bundle SET house_json = ?, sha256 = ?, exported_at_ms = ?, updated_at_ms = ? WHERE id = 1",
+      result.house_json, result.sha256, now, now,
+    );
+    const code = result.invite_code ?? "";
+    if (code !== meta.invite_code) {
+      sql.exec("UPDATE house_meta SET invite_code = ?, updated_at_ms = ? WHERE id = 1", code, now);
+    }
+    const moved = operation.match(/^admin\/(?:kick|takeover)\/(.+)$/)?.[1];
+    if (moved && moved === meta.admin_seat_id) {
+      sql.exec("UPDATE house_meta SET admin_seat_id = '' WHERE id = 1");
+    }
+    for (const { ws, att } of this._getOpenMembers()) {
+      if (att.seat_id === moved) {
+        safeClose(ws, CLOSE_REVOKED, "seat_moved");
+        continue;
+      }
+      const msg = result.messages[att.seat_id];
+      if (msg) this._safeSendJson(ws, msg);
+    }
+    return result;
+  }
+
   async _handleWsConnect(request, url) {
     const upgrade = request.headers.get("Upgrade");
     if (!upgrade || upgrade.toLowerCase() !== "websocket") {
       return jsonResponse({ ok: false, error: "upgrade_required" }, 426);
     }
 
+    const supplied = extractRoomAuth(request, url) || url.searchParams.get("token");
+    const token = supplied && supplied.length <= MAX_AUTH_LEN ? supplied : null;
+    const hash = token ? await sha256Hex(token) : null;
     const meta = this._getMeta();
     if (!meta) {
       return jsonResponse({ ok: false, error: "house_not_found" }, 404);
@@ -4414,73 +4519,19 @@ export class ManagedHouseRoom {
     const bundleRow = this._getBundleRow();
     const house = bundleRow ? JSON.parse(bundleRow.house_json) : null;
 
-    let identity = null;
-
-    // 1) Admin Bearer or ?auth= token
-    const roomAuth = extractRoomAuth(request, url);
-    if (roomAuth) {
-      const hash = await sha256Hex(roomAuth);
-      if (constantTimeEqual(hash, meta.admin_token_hash)) {
-        const hostSeat =
-          house?.seats?.find((s) => s.active && s.role === "host") || house?.seats?.[0] || null;
-        identity = {
-          seat_id: url.searchParams.get("seat_id") || hostSeat?.id || "seat_host",
-          name: sanitizeLabel(url.searchParams.get("name"), hostSeat?.name || "Host", 32),
-          role: "host",
-        };
-      }
-    }
-
-    // 2) Active seat session token (Bearer or ?token=)
-    if (!identity && house && Array.isArray(house.seats)) {
-      const seatToken = roomAuth || url.searchParams.get("token");
-      if (seatToken && seatToken.length <= MAX_AUTH_LEN) {
-        const seat = house.seats.find(
-          (s) =>
-            s &&
-            s.active &&
-            typeof s.session_token === "string" &&
-            constantTimeEqual(s.session_token, seatToken),
-        );
-        if (seat) {
-          identity = {
-            seat_id: seat.id,
-            name: sanitizeLabel(seat.name, "Player", 32),
-            role: seat.role || "player",
-          };
-        }
-      }
-    }
-
-    // 3) Invite code (?invite=...)
-    if (!identity) {
-      const invite = url.searchParams.get("invite");
-      if (invite && invite.length <= MAX_AUTH_LEN) {
-        let validInvite = constantTimeEqual(invite, meta.invite_code);
-        if (!validInvite && house && Array.isArray(house.invites)) {
-          const nowMs = Date.now();
-          validInvite = house.invites.some(
-            (inv) =>
-              inv &&
-              !inv.revoked &&
-              typeof inv.code === "string" &&
-              constantTimeEqual(inv.code, invite) &&
-              (inv.expires_at_ms === null ||
-                inv.expires_at_ms === undefined ||
-                nowMs < inv.expires_at_ms) &&
-              (inv.max_uses === null ||
-                inv.max_uses === undefined ||
-                (inv.uses || 0) < inv.max_uses),
-          );
-        }
-        if (validInvite) {
-          identity = {
-            seat_id: `guest_${randomHex(6)}`,
-            name: sanitizeLabel(url.searchParams.get("name"), "Guest", 32),
-            role: "player",
-          };
-        }
-      }
+    const seat = managedSeat(house, meta, token, hash);
+    let identity = seat && { seat_id: seat.id, name: seat.name, role: seat.role };
+    // An unseated signal-only visitor cannot bypass admission, consume a limited
+    // invitation or receive a game view. The table uses POST /api/join first.
+    const code = url.searchParams.get("invite");
+    if (!identity && !supplied && code && code.length <= MAX_AUTH_LEN && house?.invites?.some(i =>
+      !i.revoked && !i.require_host_admission && i.max_uses == null && constantTimeEqual(i.code, code) &&
+      (i.expires_at_ms == null || Date.now() < i.expires_at_ms))) {
+      identity = {
+        seat_id: `guest_${randomHex(6)}`,
+        name: sanitizeLabel(url.searchParams.get("name"), "Guest", 32),
+        role: "spectator",
+      };
     }
 
     if (!identity) {
@@ -4493,6 +4544,8 @@ export class ManagedHouseRoom {
 
     this.state.acceptWebSocket(server, ["member", `seat:${identity.seat_id}`]);
     this._writeAttachment(server, {
+      origin: url.origin,
+      owner: !!token && constantTimeEqual(hash, meta.admin_token_hash),
       house_id: meta.house_id,
       seat_id: identity.seat_id,
       name: identity.name,
@@ -4508,6 +4561,10 @@ export class ManagedHouseRoom {
       peers,
     });
 
+    if (seat) {
+      const initial = this._tableTurn(meta, url.origin, bundleRow, "house", seat.id, {});
+      if (!initial.status) this._safeSendJson(server, initial.body);
+    }
     this._broadcastPresence(meta.house_id, server);
 
     return new Response(null, { status: 101, webSocket: client });
@@ -4592,18 +4649,33 @@ export class ManagedHouseRoom {
         break;
       }
 
-      case "house_message":
-      case "game_action":
+      case "start_game":
+      case "game_action": {
+        const meta = this._getMeta();
+        if (!meta || ["canceled", "expired", "revoked"].includes(meta.status)) {
+          safeClose(ws, CLOSE_REVOKED, "house_inactive");
+          return;
+        }
+        const op = msg.type === "start_game" ? "game/start" : "game/action";
+        const result = this._tableTurn(meta, att.origin, this._getBundleRow(), op, att.seat_id, msg);
+        if (result.status) {
+          this._safeSendJson(ws, { type: "action_rejected", code: "illegal_move", message: result.body.message });
+        }
+        break;
+      }
+
       case "update_media_state": {
-        this._broadcastJson(
-          {
-            ...msg,
-            from_seat: att.seat_id,
-            from_name: att.name,
-            ts,
-          },
-          ws,
-        );
+        this._broadcastJson({
+          type: "signal", from_seat: att.seat_id,
+          payload: { signal: "media_state", audio_enabled: !!msg.audio_enabled,
+            video_enabled: !!msg.video_enabled, in_external_call: !!msg.in_external_call,
+            sharing_moment: !!msg.sharing_moment },
+        }, ws);
+        break;
+      }
+
+      case "house_message": {
+        this._broadcastJson({ ...msg, from_seat: att.seat_id, from_name: att.name, ts }, ws);
         break;
       }
 

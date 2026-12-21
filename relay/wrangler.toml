@@ -1,5 +1,5 @@
 name = "fch-relay"
-main = "src/index.mjs"
+main = "src/worker.mjs"
 compatibility_date = "2026-01-01"
 workers_dev = true
 
@@ -7,6 +7,9 @@ workers_dev = true
 # routes = [
 #   { pattern = "relay.familycardhouse.com", custom_domain = true }
 # ]
+
+[build]
+command = "node build.mjs"
 
 [durable_objects]
 bindings = [

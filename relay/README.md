@@ -1,6 +1,6 @@
 # Family Card House Relay & Managed Service (`fch-relay`)
 
-Zero-dependency Cloudflare Worker + SQLite Durable Objects service powering:
+Cloudflare Worker and SQLite Durable Objects service powered by the same Rust games and browser client as a desktop house.
 
 1. **Blind desktop relay (`RelayRoom`, zero storage, WebSocket Hibernation)** — fallback outbound tunnel for `$20` desktop hosts when direct HTTPS is unavailable:
    - `WS /v1/host/:house_id` (`Authorization: Bearer <auth>` or `?auth=`)
@@ -16,7 +16,9 @@ Zero-dependency Cloudflare Worker + SQLite Durable Objects service powering:
    - `POST /v1/google/rtdn` (Google Play Real-Time Developer Notifications Pub/Sub lifecycle sync)
    - `GET /v1/managed/:house_id/bundle` (admin Bearer auth)
    - `PUT /v1/managed/:house_id/bundle` (admin Bearer auth, validates format + SHA-256)
-   - `WS /v1/managed/:house_id/ws` (hibernatable presence, WebRTC signaling, and house messaging)
+   - `GET /v1/managed/:house_id/join/:code` (generic link preview, then verified invitation details)
+   - `/v1/managed/:house_id/api/*` (house, join, admission, game and host operations)
+   - `WS /v1/managed/:house_id/ws?token=<session>` (presence, private hands, game actions and WebRTC signaling)
 5. **Stripe commerce & licensing** (`POST /v1/checkout`, `POST /v1/portal`, `POST /v1/stripe/webhook`) — `$20` once (`desktop_once`) and `$20/month` (`managed_monthly`), mode-matched Stripe keys, idempotency keys, constant-time HMAC-SHA256 webhook verification, signed offline-verifiable desktop license receipts, and automatic managed-house provisioning.
 6. **Mobile beta request queues** (`POST /v1/android-beta/request` and `POST /v1/ios-beta/request`, plus Bearer-authenticated `GET /v1/<platform>-beta/requests` and `POST /v1/<platform>-beta/mark-added`) — collects Google Play and Apple TestFlight invite requests from `familycardhouse.com/android-beta` and `familycardhouse.com/ios-beta`.
 
@@ -34,10 +36,21 @@ Zero-dependency Cloudflare Worker + SQLite Durable Objects service powering:
 node --test relay/test/relay.test.mjs
 ```
 
+Wrangler runs `node build.mjs` to package the browser assets and compile the Rust table. Make Cargo and rustup available on your path. To play through a local managed house with five seats, start the Worker with a local-only provisioning key.
+
+```sh
+rustup target add wasm32-unknown-unknown
+cd relay
+npx --yes wrangler dev --local --port 8964 --var PROVISION_SECRET:fch-local-practice-only
+```
+
+In a second terminal at the repository root, run `node relay/test/sunday.mjs`. It creates disposable local houses, tests admission and dismissal, exports and restores a live hand, reconnects to the same seat, plays Pitch to a final score and opens each of the other five games.
+
 ## Deploy to Cloudflare
 
 ```sh
 cd relay
+npx --yes wrangler deploy --dry-run
 lockbox run -e cloudflare -- npx --yes wrangler deploy
 ```
 

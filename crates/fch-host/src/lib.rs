@@ -1451,6 +1451,146 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_invitation_follows_the_saved_plan_then_the_actual_deal() {
+        let path = std::env::temp_dir().join(format!(
+            "fch-invitation-{}.fchhouse",
+            house::random_token_hex(8)
+        ));
+        let open = || {
+            HostRuntime::open(HostConfig {
+                house_path: path.clone(),
+                house_name: "A private house".into(),
+                ..HostConfig::default()
+            })
+            .unwrap()
+        };
+        let host = open();
+        let (_, _, _, token, code) = host.house_summary();
+        let check = || {
+            Query(CodeQuery {
+                code: Some(code.clone()),
+            })
+        };
+        let auth = || {
+            let mut h = HeaderMap::new();
+            h.insert(
+                header::AUTHORIZATION,
+                format!("Bearer {token}").parse().unwrap(),
+            );
+            h
+        };
+        let Json(first) = api_invite_info(State(host.clone()), check()).await;
+        assert!(first["invitation"].is_null());
+        let plan = |count| {
+            Json(house::InvitationUpdate {
+                game: Some(GameKind::Pitch),
+                expected_players: Some(count),
+                title: Some("  Sunday Pitch  ".into()),
+            })
+        };
+        assert_eq!(
+            api_admin_invitation(State(host.clone()), HeaderMap::new(), plan(5))
+                .await
+                .unwrap_err(),
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            api_admin_invitation(State(host.clone()), auth(), plan(9))
+                .await
+                .unwrap_err(),
+            StatusCode::BAD_REQUEST
+        );
+        let Json(saved) = api_admin_invitation(State(host.clone()), auth(), plan(5))
+            .await
+            .unwrap();
+        assert_eq!(saved["invitation"]["title"], "Sunday Pitch");
+        assert_eq!(saved["invitation"]["expected_players"], 5);
+        assert_eq!(saved["invitation"]["rules"]["call_partner"], true);
+        assert_eq!(saved["invitation"]["in_progress"], false);
+        let _ = api_admin_save_rules(
+            State(host.clone()),
+            auth(),
+            Path(GameKind::Pitch),
+            Json(json!({"target_score": 42, "seed": 7, "extra": "private"})),
+        )
+        .await
+        .unwrap();
+        let host = open();
+        let Json(details) = api_invite_info(State(host.clone()), check()).await;
+        let planned = &details["invitation"];
+        assert_eq!(planned["rules"]["target_score"], 42);
+        assert!(planned["rules"].get("seed").is_none());
+        assert!(planned["rules"].get("extra").is_none());
+        assert_eq!(host.inner.lock().unwrap().house.invites[0].uses, 0);
+
+        for name in ["Jo", "May", "Frank"] {
+            let _ = api_join(
+                State(host.clone()),
+                Json(JoinBody {
+                    code: code.clone(),
+                    guest_name: name.into(),
+                }),
+            )
+            .await
+            .unwrap();
+        }
+        let _ = api_game_start(
+            State(host.clone()),
+            auth(),
+            Json(StartGameBody {
+                game: GameKind::Pitch,
+                rules: None,
+                seat_ids: None,
+            }),
+        )
+        .await
+        .unwrap();
+        let _ = api_admin_save_rules(
+            State(host.clone()),
+            auth(),
+            Path(GameKind::Pitch),
+            Json(json!({"target_score": 52})),
+        )
+        .await
+        .unwrap();
+        let Json(live) = api_invite_info(State(open()), check()).await;
+        assert_eq!(live["invitation"]["in_progress"], true);
+        assert_eq!(live["invitation"]["expected_players"], 4);
+        assert_eq!(live["invitation"]["rules"]["call_partner"], false);
+        assert_eq!(live["invitation"]["rules"]["target_score"], 42);
+        for secret in [&token, &code, "seed", "seat_", "Frank", "scores", "hand\":"] {
+            assert!(!live.to_string().contains(secret));
+        }
+        let _ = api_game_start(
+            State(host.clone()),
+            auth(),
+            Json(StartGameBody {
+                game: GameKind::Tiles,
+                rules: Some(json!({"allow_custom_house_words":["private"]})),
+                seat_ids: None,
+            }),
+        )
+        .await
+        .unwrap();
+        let Json(switched) = api_invite_info(State(open()), check()).await;
+        assert_eq!(switched["invitation"]["game"], "tiles");
+        assert!(switched["invitation"]["title"].is_null());
+        assert!(
+            switched["invitation"]["rules"]
+                .get("allow_custom_house_words")
+                .is_none()
+        );
+        let _ = api_admin_reset_invites(State(host.clone()), auth())
+            .await
+            .unwrap();
+        let Json(replaced) = api_invite_info(State(host), check()).await;
+        assert_eq!(replaced["usable"], false);
+        assert_eq!(replaced["house_name"], "");
+        assert!(replaced["invitation"].is_null());
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[tokio::test]
     async fn setting_the_door_guard_preserves_links_and_transfers_private_seats() {
         fn auth(token: &str) -> HeaderMap {
             let mut headers = HeaderMap::new();
