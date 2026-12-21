@@ -263,7 +263,7 @@ export async function installFchAndroidBridge(
         return {
           status: "unavailable",
           message:
-            "Google Play subscriptions open once Always-on house is active in Google Play. Play all six games offline right now, or join a family invite link for free.",
+            "Google Play can’t start a subscription here. You can still join a family table for free.",
         };
       }
 

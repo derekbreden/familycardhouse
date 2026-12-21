@@ -18,7 +18,7 @@
       "Family",
       "Derek Bredensteiner"
     ],
-    "description": "Deal five-handed Pitch, follow the call and see who won the last trick. Play all six games free on your own. For family games, one person hosts on a Mac or Windows laptop for $20 once. Guests can join on video for free. The $20 monthly house is in development.",
+    "description": "Deal five-handed Pitch, follow the call and see who won the last trick. Play all six games free on your own. Host family games on a Mac or Windows laptop, or choose an Always-on house to play even when your laptop is closed. Guests join free on video.",
     "screenshots": [
       "assets/shot-01-pitch.jpg",
       "assets/shot-02-sunday.jpg",
@@ -236,8 +236,17 @@
       "hotspots": [
         {
           "label": "Back",
-          "box": [0, 0, 25, 10],
+          "box": [3, 5.8, 19, 5.4],
           "back": true
+        },
+        {
+          "label": "Subscribe · $20 / month",
+          "box": [9.5, 67.1, 81, 5.7],
+          "sheet": {
+            "title": "Always-on house",
+            "body": "The App Store would ask you to confirm $20 a month here. This preview won’t start a subscription.",
+            "primary": "Done"
+          }
         }
       ]
     },

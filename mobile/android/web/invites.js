@@ -160,12 +160,7 @@ async function handleCloudSubscribe() {
   status.replaceChildren();
 
   try {
-    const result = await window.fchNative?.subscribeCloudHouse?.({ productId });
-    if (!result) {
-      status.textContent =
-        'Google Play subscriptions open once Always-on house is active in Google Play. Play all six games offline right now, or join a family invite link for free.';
-      return;
-    }
+    const result = await bridge.subscribeCloudHouse({ productId });
 
     if (result.status === 'error') {
       status.classList.add('is-error');

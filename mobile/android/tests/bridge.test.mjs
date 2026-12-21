@@ -297,8 +297,12 @@ test("bundled web/index.html matches the 4-path cold launch and Google Play revi
   // 4-path cold launch copy & structural parity
   assert.ok(html.includes("All 6 games · Free offline"));
   assert.ok(html.includes("One host opens it · Everyone else plays free"));
-  assert.match(html, /<div class="host-local">[\s\S]*?At your house[\s\S]*?Mac or Windows[\s\S]*?<\/div>/);
-  assert.match(html, /<button[^>]*id="open-cloud"[^>]*>[\s\S]*?Always-on house[\s\S]*?\$20 \/ month[\s\S]*?<\/button>/);
+  const words = (markup) => markup?.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+  const laptop = html.match(/<div class="host-local">[\s\S]*?<\/div>/)?.[0];
+  const cloud = html.match(/<button[^>]*id="open-cloud"[^>]*>[\s\S]*?<\/button>/)?.[0];
+  assert.equal(words(laptop), "At your house Mac or Windows Laptop is the server Keep it awake");
+  assert.equal(words(cloud), "Always-on house $20 / month Play even when your laptop is closed");
+  assert.doesNotMatch(cloud, /\bdisabled\b/);
   assert.ok(html.includes("Already invited?"));
   assert.ok(html.includes("Join a table"));
   assert.ok(html.includes("Cancel anytime in Google Play Subscriptions"));
