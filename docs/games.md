@@ -6,7 +6,7 @@ An invitation, a chair, a relative's voice and a place to keep the score can be 
 
 The starting family plays 13-point Pitch with 54 cards: “13 point 54 card deck pitch is 95% of what we play.” Most of the rest is Nerts, a multiplayer solitaire with a deck per player, and Rolling Green Shuffle. Five-handed setup is a recurring favor. A related physical game-table study drew a **four**-player game and a particular rule variation. Use that as a list of questions. A scripted four-player demonstration cannot settle the rules for five.
 
-[Play solo](https://familycardhouse.com/#solo) on the website defaults to five-handed Pitch with four computer players. Each chooses from its own seat view. To try another decision on the same deal, open Menu and choose Replay this deal. The score resets to the start of that deal.
+[Play solo](https://familycardhouse.com/#solo) on the website defaults to five-handed Pitch with four computer players. Each chooses from its own seat view. Pick rules and player count before the game. After the final score, **Replay this deal** in Pitch and Bridge restores those cards and the starting score of the last deal.
 
 ### Pitch at this table
 

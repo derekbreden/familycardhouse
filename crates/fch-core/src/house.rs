@@ -121,6 +121,8 @@ pub struct AdmissionRequest {
     pub status: AdmissionStatus,
     pub seat_id: Option<SeatId>,
     pub created_at_ms: u64,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub playing: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -153,7 +155,7 @@ pub struct ActiveGameSnapshot {
     pub state: Value,
 }
 
-/// The guests a host expects are not reserved seats. The deal follows the people present.
+/// The expected count helps explain the rules. Only people who join this game play.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InvitationPlan {
     pub game: GameKind,
@@ -223,6 +225,13 @@ pub struct House {
     // Omitting an unset plan preserves checksums of existing portable bundles.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub invitation_plan: Option<InvitationPlan>,
+    /// Stable through every hand and reconnect, independent of replaceable share links.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub game_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub playing_seat_ids: Vec<SeatId>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    require_host_admission: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -287,6 +296,7 @@ impl House {
             summary: result.event,
             results,
         });
+        self.close_game();
     }
 
     pub const SCHEMA_VERSION: u32 = 1;
@@ -309,7 +319,7 @@ impl House {
             joined_at_ms: now,
         };
 
-        let mut house = Self {
+        Self {
             schema_version: Self::SCHEMA_VERSION,
             id: house_id,
             name: name.into(),
@@ -326,9 +336,184 @@ impl House {
             active_game: None,
             recent_action_ids: Vec::new(),
             invitation_plan: None,
+            game_id: None,
+            playing_seat_ids: Vec::new(),
+            require_host_admission: false,
+        }
+    }
+
+    /// Open before inviting. Changing the game requires a fresh yes from each guest.
+    pub fn open_game(&mut self, by: &str, plan: InvitationPlan) -> Result<(), &'static str> {
+        if !self
+            .seats
+            .iter()
+            .any(|s| s.id == by && s.active && s.role.can_manage_house())
+        {
+            return Err("Only the host can open a game.");
+        }
+        if self.active_game.is_some() && self.game_id.is_some() {
+            return Err("Finish or end this game first.");
+        }
+        if self.game_id.is_none()
+            || self.invitation_plan.as_ref().map(|p| p.game) != Some(plan.game)
+        {
+            self.close_game();
+            self.active_game = None;
+            self.game_id = Some(format!("game_{}", random_token_hex(12)));
+            self.playing_seat_ids.push(by.into());
+            self.create_invite(
+                plan.game.display_name(),
+                self.require_host_admission,
+                None,
+                None,
+            );
+        }
+        self.default_game = plan.game;
+        self.invitation_plan = Some(plan);
+        self.updated_at_ms = now_epoch_ms();
+        Ok(())
+    }
+
+    /// An interrupted game saved before game-scoped invitations keeps its actual players.
+    pub fn restore_game_scope(&mut self, finished: bool) -> bool {
+        if finished {
+            if self.game_id.is_some() || self.invitation_plan.is_some() || !self.invites.is_empty()
+            {
+                self.close_game();
+                return true;
+            }
+            return false;
+        }
+        if self.game_id.is_some() {
+            return false;
+        }
+        let Some(active) = &self.active_game else {
+            if self.invitation_plan.is_some() || !self.invites.is_empty() {
+                self.close_game();
+                return true;
+            }
+            return false;
         };
-        house.create_invite("Family invite", false, None, None);
-        house
+        self.game_id = Some(format!("game_{}_{}", self.id, active.started_at_ms));
+        self.playing_seat_ids = active.seat_ids.clone();
+        self.invitation_plan = Some(InvitationPlan {
+            game: active.game,
+            title: self
+                .invitation_plan
+                .take()
+                .filter(|p| p.game == active.game)
+                .and_then(|p| p.title),
+            expected_players: Some(active.seat_ids.len()),
+        });
+        true
+    }
+
+    pub fn check_game(&self, game_id: &str) -> Result<(), &'static str> {
+        if self.game_id.as_deref() != Some(game_id) {
+            return Err("That game has ended.");
+        }
+        Ok(())
+    }
+
+    fn close_game(&mut self) {
+        self.require_host_admission = self.admission_required();
+        self.invites.clear();
+        self.pending_admissions.clear();
+        self.playing_seat_ids.clear();
+        self.recent_action_ids.clear();
+        self.invitation_plan = None;
+        self.game_id = None;
+        self.updated_at_ms = now_epoch_ms();
+    }
+
+    pub fn end_game(&mut self, game_id: &str) -> Result<(), &'static str> {
+        self.check_game(game_id)?;
+        self.close_game();
+        self.active_game = None;
+        Ok(())
+    }
+
+    pub fn has_open_seat(&self) -> bool {
+        self.game_id.is_some()
+            && self.active_game.is_none()
+            && self.playing_seat_ids.len() < self.default_game.max_players()
+    }
+
+    pub fn set_playing(
+        &mut self,
+        by: &str,
+        game_id: &str,
+        playing: bool,
+    ) -> Result<(), &'static str> {
+        self.check_game(game_id)?;
+        if self.active_game.is_some() {
+            return Err("This game has already started.");
+        }
+        if !self
+            .seats
+            .iter()
+            .any(|s| s.id == by && s.active && s.role.can_play())
+        {
+            return Err("This seat cannot join the game.");
+        }
+        if !playing {
+            self.playing_seat_ids.retain(|s| s != by);
+        } else if !self.playing_seat_ids.iter().any(|s| s == by) {
+            if !self.has_open_seat() {
+                return Err("This game is full.");
+            }
+            self.playing_seat_ids.push(by.into());
+        }
+        self.updated_at_ms = now_epoch_ms();
+        Ok(())
+    }
+
+    /// A submitted seating order must include exactly those present who opted in.
+    /// Standalone HTTP clients can also play without a live media connection.
+    pub fn deal_seats(
+        &self,
+        game_id: &str,
+        game: GameKind,
+        requested: Option<Vec<SeatId>>,
+        online: &[SeatId],
+    ) -> Result<Vec<SeatId>, &'static str> {
+        self.check_game(game_id)?;
+        if self.active_game.is_some() {
+            return Err("A game is already in progress.");
+        }
+        if self.invitation_plan.as_ref().map(|p| p.game) != Some(game) {
+            return Err("Open this game before dealing.");
+        }
+        let willing: Vec<_> = self
+            .seats
+            .iter()
+            .filter(|s| s.active && s.role.can_play() && self.playing_seat_ids.contains(&s.id))
+            .filter(|s| online.is_empty() || online.contains(&s.id))
+            .map(|s| s.id.clone())
+            .collect();
+        let Some(order) = requested else {
+            return Ok(willing);
+        };
+        if order.len() != willing.len() || !willing.iter().all(|id| order.contains(id)) {
+            return Err("The players changed. Check who has joined before dealing.");
+        }
+        Ok(order)
+    }
+
+    pub fn admission_required(&self) -> bool {
+        self.invites
+            .iter()
+            .rev()
+            .find(|i| !i.revoked)
+            .map_or(self.require_host_admission, |i| i.require_host_admission)
+    }
+
+    pub fn set_admission_required(&mut self, guarded: bool) {
+        self.require_host_admission = guarded;
+        for invite in self.invites.iter_mut().filter(|i| !i.revoked) {
+            invite.require_host_admission = guarded;
+        }
+        self.updated_at_ms = now_epoch_ms();
     }
 
     pub fn host_seat(&self) -> Option<&Seat> {
@@ -382,10 +567,14 @@ impl House {
     }
 
     pub fn reset_all_invites(&mut self) -> InviteLink {
-        for inv in &mut self.invites {
-            inv.revoked = true;
+        let guarded = self.admission_required();
+        self.invites.clear();
+        for req in &mut self.pending_admissions {
+            if req.status == AdmissionStatus::Pending {
+                req.status = AdmissionStatus::Denied;
+            }
         }
-        self.create_invite("Fresh family invite", false, None, None)
+        self.create_invite(self.default_game.display_name(), guarded, None, None)
     }
 
     /// Join via an invite code (MUST be called from an explicit user POST,
@@ -394,7 +583,11 @@ impl House {
         &mut self,
         code: &str,
         guest_name: impl Into<String>,
+        playing: bool,
     ) -> Result<JoinOutcome, HouseError> {
+        if self.game_id.is_none() {
+            return Err(HouseError::InvalidInvite);
+        }
         let now = now_epoch_ms();
         let guest_name = sanitize_name(&guest_name.into());
         let idx = self
@@ -409,6 +602,7 @@ impl House {
             r => r,
         };
 
+        let playing = playing && self.has_open_seat();
         if require_admission {
             let req = AdmissionRequest {
                 id: format!("adm_{}", random_token_hex(6)),
@@ -418,6 +612,7 @@ impl House {
                 status: AdmissionStatus::Pending,
                 seat_id: None,
                 created_at_ms: now,
+                playing,
             };
             self.pending_admissions.push(req.clone());
             self.updated_at_ms = now;
@@ -425,13 +620,16 @@ impl House {
         }
 
         self.invites[idx].uses += 1;
-        let seat = self.add_or_reclaim_seat(guest_name, default_role, now);
+        let seat = self.add_seat(guest_name, default_role, now, playing);
         self.updated_at_ms = now;
         Ok(JoinOutcome::Seated(seat))
     }
 
     /// Host admits a pending guest and seats them cleanly.
     pub fn admit_guest(&mut self, admission_id: &str) -> Result<Seat, HouseError> {
+        if self.game_id.is_none() {
+            return Err(HouseError::InvalidInvite);
+        }
         let now = now_epoch_ms();
         let pos = self
             .pending_admissions
@@ -450,7 +648,7 @@ impl House {
             HouseRole::Spectator => HouseRole::Spectator,
             _ => HouseRole::Player,
         };
-        let seat = self.add_or_reclaim_seat(guest_name, role, now);
+        let seat = self.add_seat(guest_name, role, now, self.pending_admissions[pos].playing);
         self.pending_admissions[pos].status = AdmissionStatus::Admitted;
         self.pending_admissions[pos].seat_id = Some(seat.id.clone());
         self.updated_at_ms = now;
@@ -504,6 +702,9 @@ impl House {
         }
         seat.active = false;
         seat.session_token = random_token_hex(16);
+        if self.active_game.is_none() {
+            self.playing_seat_ids.retain(|s| s != seat_id);
+        }
         self.updated_at_ms = now_epoch_ms();
         Ok(())
     }
@@ -518,6 +719,9 @@ impl House {
             return Err(HouseError::Unauthorized);
         }
         seat.role = role;
+        if !role.can_play() && self.active_game.is_none() {
+            self.playing_seat_ids.retain(|s| s != seat_id);
+        }
         self.updated_at_ms = now_epoch_ms();
         Ok(())
     }
@@ -560,7 +764,7 @@ impl House {
         true
     }
 
-    fn add_or_reclaim_seat(&mut self, name: String, role: HouseRole, now: u64) -> Seat {
+    fn add_seat(&mut self, name: String, role: HouseRole, now: u64, playing: bool) -> Seat {
         let seat = Seat {
             id: format!("seat_{}", random_token_hex(6)),
             name,
@@ -571,6 +775,10 @@ impl House {
             joined_at_ms: now,
         };
         self.seats.push(seat.clone());
+        // A late arrival can visit on video without changing anyone's hand.
+        if playing && role.can_play() && self.has_open_seat() {
+            self.playing_seat_ids.push(seat.id.clone());
+        }
         seat
     }
 
@@ -618,8 +826,8 @@ impl House {
         // Deduplicate seat IDs defensively.
         let mut seen = HashSet::new();
         house.seats.retain(|s| seen.insert(s.id.clone()));
-        if house.invites.iter().all(|i| i.revoked) {
-            house.create_invite("Family invite", false, None, None);
+        if house.game_id.is_some() && house.invites.iter().all(|i| i.revoked) {
+            house.reset_all_invites();
         }
         Ok(house)
     }
@@ -738,6 +946,184 @@ pub fn constant_time_eq(a: &str, b: &str) -> bool {
 mod tests {
     use super::*;
 
+    fn open(house: &mut House, game: GameKind) -> String {
+        let by = house.host_seat().unwrap().id.clone();
+        house
+            .open_game(
+                &by,
+                InvitationPlan {
+                    game,
+                    expected_players: None,
+                    title: None,
+                },
+            )
+            .unwrap();
+        house.game_id.clone().unwrap()
+    }
+
+    fn join(house: &mut House, name: &str) -> Seat {
+        let code = house.invites.last().unwrap().code.clone();
+        let JoinOutcome::Seated(seat) = house.join_with_invite(&code, name, true).unwrap() else {
+            panic!("expected an open invitation");
+        };
+        seat
+    }
+
+    #[test]
+    fn people_can_stay_on_the_call_without_being_dealt_into_the_next_game() {
+        let mut house = House::new("Sunday", "Host");
+        assert!(house.game_id.is_none());
+        assert!(house.invites.is_empty());
+        let pitch = open(&mut house, GameKind::Pitch);
+        let code = house.invites[0].code.clone();
+        let host = house.host_seat().unwrap().id.clone();
+        let guests = ["May", "Frank", "Jo", "Sam"].map(|name| join(&mut house, name));
+        let everyone = house.playing_seat_ids.clone();
+        assert_eq!(everyone.len(), 5);
+        assert_eq!(open(&mut house, GameKind::Pitch), pitch);
+        assert_eq!(house.invites[0].code, code);
+        assert_eq!(house.playing_seat_ids, everyone);
+        let tiles = open(&mut house, GameKind::Tiles);
+        assert_ne!(tiles, pitch);
+        assert_eq!(house.playing_seat_ids, [host.clone()]);
+        assert!(house.join_with_invite(&code, "Late", true).is_err());
+        assert!(house.set_playing(&guests[0].id, &pitch, true).is_err());
+        assert!(house.end_game(&pitch).is_err());
+        assert!(
+            house
+                .deal_seats(&pitch, GameKind::Tiles, None, &everyone)
+                .is_err()
+        );
+        assert!(
+            house
+                .deal_seats(&tiles, GameKind::Pitch, None, &everyone)
+                .is_err()
+        );
+        let sam = &guests[3];
+        house.set_playing(&sam.id, &tiles, true).unwrap();
+        house.set_playing(&sam.id, &tiles, true).unwrap();
+        assert_eq!(house.playing_seat_ids, [host.clone(), sam.id.clone()]);
+        for bad in [
+            vec![host.clone(), guests[0].id.clone()],
+            vec![host.clone(), host.clone()],
+            vec![host.clone(), sam.id.clone(), guests[0].id.clone()],
+        ] {
+            assert!(
+                house
+                    .deal_seats(&tiles, GameKind::Tiles, Some(bad), &everyone)
+                    .is_err()
+            );
+        }
+        let mut reopened = House::import_bundle(house.export_bundle(false).unwrap()).unwrap();
+        assert_eq!(
+            reopened
+                .deal_seats(&tiles, GameKind::Tiles, None, &everyone)
+                .unwrap(),
+            [host.clone(), sam.id.clone()]
+        );
+        reopened.set_playing(&host, &tiles, false).unwrap();
+        assert_eq!(reopened.playing_seat_ids, [sam.id.clone()]);
+        reopened.end_game(&tiles).unwrap();
+        assert!(reopened.playing_seat_ids.is_empty());
+        assert!(reopened.invites.is_empty());
+        assert_eq!(reopened.default_game, GameKind::Tiles);
+        for guest in guests {
+            assert_eq!(reopened.seat_by_token(&guest.session_token), Some(&guest));
+        }
+        assert_ne!(open(&mut reopened, GameKind::Tiles), tiles);
+        assert_eq!(reopened.playing_seat_ids, [host]);
+    }
+
+    #[test]
+    fn full_tables_visitors_and_disconnected_players_have_distinct_seats() {
+        let mut house = House::new("Sunday", "Host");
+        let game = open(&mut house, GameKind::Bridge);
+        let participants = ["May", "Frank", "Jo"].map(|name| join(&mut house, name));
+        let visitor = join(&mut house, "Sam");
+        assert!(!house.playing_seat_ids.contains(&visitor.id));
+        assert!(house.set_playing(&visitor.id, &game, true).is_err());
+        let mut online = house.playing_seat_ids.clone();
+        let disconnected = online.pop().unwrap();
+        online.push(visitor.id.clone());
+        assert!(
+            house
+                .deal_seats(
+                    &game,
+                    GameKind::Bridge,
+                    Some(house.playing_seat_ids.clone()),
+                    &online
+                )
+                .is_err()
+        );
+        assert!(house.playing_seat_ids.contains(&disconnected));
+        online.push(disconnected);
+        assert_eq!(
+            house
+                .deal_seats(&game, GameKind::Bridge, None, &online)
+                .unwrap(),
+            house.playing_seat_ids
+        );
+        house
+            .set_playing(&participants[1].id, &game, false)
+            .unwrap();
+        house.set_playing(&visitor.id, &game, true).unwrap();
+        house.kick_seat(&visitor.id).unwrap();
+        assert!(!house.playing_seat_ids.contains(&visitor.id));
+    }
+
+    #[test]
+    fn an_opening_while_a_visitor_waits_does_not_change_their_choice() {
+        let mut house = House::new("Sunday", "Host");
+        let game = open(&mut house, GameKind::Bridge);
+        join(&mut house, "May");
+        join(&mut house, "Jo");
+        let sam = join(&mut house, "Sam");
+        let code = house.invites[0].code.clone();
+        house.set_admission_required(true);
+        assert!(!house.has_open_seat());
+        let JoinOutcome::Pending(visitor) = house.join_with_invite(&code, "Frank", true).unwrap()
+        else {
+            panic!("expected a knock")
+        };
+        house.set_playing(&sam.id, &game, false).unwrap();
+        let JoinOutcome::Pending(call_only) = house.join_with_invite(&code, "Jean", false).unwrap()
+        else {
+            panic!("expected a knock")
+        };
+        let mut reopened = House::import_bundle(house.export_bundle(false).unwrap()).unwrap();
+        for request in [visitor, call_only] {
+            let guest = reopened.admit_guest(&request.id).unwrap();
+            assert!(!reopened.playing_seat_ids.contains(&guest.id));
+        }
+        assert!(reopened.has_open_seat());
+    }
+
+    #[test]
+    fn outstanding_requests_cannot_follow_the_house_to_another_game() {
+        let mut house = House::new("Sunday", "Host");
+        house.set_admission_required(true);
+        let id = open(&mut house, GameKind::Pitch);
+        let knock = |house: &mut House| {
+            let code = house.invites[0].code.clone();
+            let JoinOutcome::Pending(req) = house.join_with_invite(&code, "Sam", true).unwrap()
+            else {
+                panic!("expected a pending request");
+            };
+            req
+        };
+        let first = knock(&mut house);
+        house.reset_all_invites();
+        assert_eq!(house.game_id.as_deref(), Some(id.as_str()));
+        assert!(house.admit_guest(&first.id).is_err());
+        let second = knock(&mut house);
+        house.end_game(&id).unwrap();
+        open(&mut house, GameKind::Pitch);
+        assert!(house.admit_guest(&second.id).is_err());
+        let third = knock(&mut house);
+        let seat = house.admit_guest(&third.id).unwrap();
+        assert!(house.playing_seat_ids.contains(&seat.id));
+    }
+
     #[test]
     fn older_score_sheets_keep_their_checksum_without_guessing_a_winner() {
         let previous = r#"{"id":"old","game":"pitch","started_at_ms":1,"finished_at_ms":2,"participants":["Jo","May"],"scores":{"a":64,"b":52},"summary":"hand_over"}"#;
@@ -749,8 +1135,10 @@ mod tests {
     #[test]
     fn invite_admission_revocation_and_hand_down_work() {
         let mut house = House::new("Sunday House", "Grandpa");
+        open(&mut house, GameKind::Pitch);
         let invite = house.create_invite("Guarded", true, None, Some(2));
-        let JoinOutcome::Pending(req) = house.join_with_invite(&invite.code, "Sam").unwrap() else {
+        let JoinOutcome::Pending(req) = house.join_with_invite(&invite.code, "Sam", true).unwrap()
+        else {
             panic!("expected pending admission");
         };
         let sam = house.admit_guest(&req.id).unwrap();
@@ -759,7 +1147,7 @@ mod tests {
 
         // Revoking prevents new joins without erasing Sam's seat.
         assert!(house.revoke_invite(&invite.code));
-        assert!(house.join_with_invite(&invite.code, "Late").is_err());
+        assert!(house.join_with_invite(&invite.code, "Late", true).is_err());
         assert!(house.seat_by_token(&sam.session_token).is_some());
 
         // Device takeover rotates token and invalidates old phone.

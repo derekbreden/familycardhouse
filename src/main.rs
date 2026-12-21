@@ -272,13 +272,15 @@ async fn run_full_house(args: &[String]) -> std::io::Result<()> {
     println!("Local: http://127.0.0.1:{}/", local_addr.port());
     if let Some(ref mgr) = ingress {
         let st = mgr.status();
-        println!("LAN: {}/join/{invite_code}", st.lan_url.trim_end_matches('/'));
-        if let Some(pub_url) = &st.public_url {
-            let trimmed = pub_url.trim_end_matches('/');
-            if trimmed.contains("/join/") {
-                println!("Invite: {trimmed}?invite={invite_code}");
-            } else {
-                println!("Invite: {trimmed}/join/{invite_code}");
+        if !invite_code.is_empty() {
+            println!("LAN: {}/join/{invite_code}", st.lan_url.trim_end_matches('/'));
+            if let Some(pub_url) = &st.public_url {
+                let trimmed = pub_url.trim_end_matches('/');
+                if trimmed.contains("/join/") {
+                    println!("Invite: {trimmed}?invite={invite_code}");
+                } else {
+                    println!("Invite: {trimmed}/join/{invite_code}");
+                }
             }
         }
         println!("Mode: {:?} ({})", st.mode, st.direct_attempt_summary);

@@ -87,7 +87,9 @@
         invite_url: 'https://familycardhouse.com/#solo', require_host_admission: true,
         online_seat_ids: [...guests], pending_admissions: [{ id: '1', guest_name: 'Lee' }],
         seats: guests.map(id => ({ id, name: id === 'You' ? equipment.display_name || 'Pat' : id, role: id === steward ? 'host' : 'player' })),
-        saved_rules: saved, active_game: null,
+        saved_rules: saved, active_game: null, game_id: 'demo', playing_seat_ids: [...guests],
+        invitation: { game, game_id: 'demo', rules: saved[game], in_progress: false },
+        invitation_plan: { game, title: null, expected_players: null },
       };
       const deckKey = 'fch_personal_prefs_v1';
       Object.defineProperty(frame, 'localStorage', { value: {
@@ -100,6 +102,7 @@
       const deal = async (kind, seats, rules) => {
         if (!ask) ask = await engine(await (await fetch('../../site/solo/solo.wasm')).arrayBuffer());
         house.active_game = ask({ kind, seats, rules: resolveGameRules(kind, rules, seats.length) });
+        Object.assign(house.invitation, { in_progress: true, expected_players: seats.length });
         return house.active_game;
       };
       frame.fetch = async (path, init = {}) => {
@@ -107,6 +110,21 @@
         const id = path.split('/').pop();
         if (path === '/api/bootstrap') return send({ seat_token: 'sample' });
         if (path === '/api/house') return send(house);
+        if (path === '/api/admin/invitation') {
+          if (!house.game_id) {
+            house.game_id = 'demo';
+            house.playing_seat_ids = guests.slice(0, catalog.find(g => g.kind === data.game).max_players);
+          }
+          house.invitation_plan = data;
+          house.invitation = { ...data, game_id: house.game_id, in_progress: false, rules: saved[data.game] };
+        }
+        if (path === '/api/game/join') {
+          house.playing_seat_ids = house.playing_seat_ids.filter(id => id !== 'You');
+          if (data.playing) house.playing_seat_ids.unshift('You');
+        }
+        if (path === '/api/game/end') Object.assign(house, {
+          active_game: null, game_id: null, invitation: null, invitation_plan: null, playing_seat_ids: [],
+        });
         if (path === '/api/game/start') return send({ view: await deal(data.game, data.seat_ids, data.rules) });
         if (path === '/api/game/action') {
           house.active_game = ask({ seat: 'You', action: data.action, version: house.active_game.version });

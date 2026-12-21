@@ -14,6 +14,7 @@ import {
   parseInviteLink,
   recordHouseVisit,
   removeSavedHouse,
+  validateHouseOrigin,
 } from "./invite.js";
 import {
   type KeyValueStorageAdapter,
@@ -69,8 +70,6 @@ export interface CloudHouseSubscribeResult {
   status: "provisioned" | "cancelled" | "unavailable" | "error";
   message: string;
   houseId?: string;
-  inviteUrl?: string;
-  adminToken?: string;
 }
 
 export interface PlatformInfo {
@@ -170,11 +169,10 @@ export async function installFchAndroidBridge(
   const initialPrefs = await loadPersonalPrefs(deps.storage);
   applyPrefsToWindow(targetWindow, initialPrefs);
 
-  async function handleIncomingInvite(
-    rawUrl: string,
+  async function visit(
+    invite: ParsedInviteLink,
     name?: string,
   ): Promise<{ invite: ParsedInviteLink; bookmark: HouseBookmark }> {
-    const invite = parseInviteLink(rawUrl);
     const bookmark = await recordHouseVisit(deps.storage, invite, {
       name,
       visitedAt: now(),
@@ -189,6 +187,10 @@ export async function installFchAndroidBridge(
       }
     }
     return { invite, bookmark };
+  }
+
+  async function handleIncomingInvite(rawUrl: string, name?: string) {
+    return visit(parseInviteLink(rawUrl), name);
   }
 
   const bridge: FchNativeBridge = Object.freeze({
@@ -322,36 +324,26 @@ export async function installFchAndroidBridge(
         });
         const data = (await res.json().catch(() => ({}))) as {
           house_id?: string;
-          invite_url?: string;
-          invite_link?: string;
-          invite_code?: string;
           admin_token?: string;
           name?: string;
           message?: string;
         };
-        if (res.ok && data.house_id) {
-          const inviteUrl =
-            typeof data.invite_url === "string"
-              ? data.invite_url
-              : typeof data.invite_link === "string"
-                ? data.invite_link
-                : undefined;
-          if (inviteUrl) {
-            try {
-              const invite = parseInviteLink(inviteUrl);
-              await recordHouseVisit(deps.storage, invite, {
-                name: typeof data.name === "string" ? data.name : "Always-on house",
-                visitedAt: now(),
-              });
-            } catch {
-              // Provision succeeded even if the returned invite URL cannot be bookmarked locally.
-            }
+        if (res.ok) {
+          if (!data.house_id || !/^[A-Za-z0-9_-]{16,64}$/.test(data.house_id) ||
+              !data.admin_token || !/^[a-f0-9]{48}$/.test(data.admin_token)) {
+            return { status: "error", message: "Couldn’t open your house. Check Google Play Subscriptions before trying again." };
           }
+          // Open the owner's seat on the provisioner's origin. The table consumes
+          // the fragment privately, and the shortcut keeps only the house address.
+          const origin = validateHouseOrigin(provisionUrl);
+          const housePath = `/v1/managed/${data.house_id}`;
+          await visit({
+            origin, housePath, inviteCode: "", seatFragment: null, sourceKind: "app_link",
+            destinationURL: `${origin.displayString}${housePath}/#admin=${data.admin_token}`,
+          }, typeof data.name === "string" ? data.name : "Always-on house");
           return {
             status: "provisioned",
-            houseId: String(data.house_id),
-            inviteUrl,
-            adminToken: typeof data.admin_token === "string" ? data.admin_token : undefined,
+            houseId: data.house_id,
             message: "Your Always-on house is ready.",
           };
         }

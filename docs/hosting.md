@@ -54,7 +54,9 @@ Assistance comes with every desktop purchase: “a minimal cheap for us service 
 
 The desktop app serves the game from the family’s laptop. Leave it awake while anyone is playing. A direct invitation and a relayed invitation both reach this laptop. An offline laptop cannot take a new guest through either route. The relay carries the connection and leaves the house file on the laptop.
 
-The invitation belongs to the house. A host may include a game, a short title and an expected number. Guests see the saved rules before the deal and the current game's rules once play starts. Changing the plan leaves the invitation valid. Replace the link in the house controls to stop people from using the old one. A private seat link is separate and should only go to the person taking that chair.
+Each game has its own invitation. The host opens a game, optionally adds a short title and estimated player count, then shares the link. Changing the title or count keeps the invitation. Finishing, ending or canceling closes it and any pending requests. Opening another game, even the same kind, starts with a fresh link. Saved chairs, house rules, score history and the call survive. A private seat link is separate and should only go to the person taking that chair.
+
+People on the call choose whether to play. A guest can join the call alone or sit out before the deal. Only present players who joined this game receive a hand. A late arrival can visit. Invitations, joins, the deal, moves and an explicit end belong to the current game. An interrupted player can resume the same hand from their device. An old invitation cannot put them into a different one.
 
 A managed house serves the same web table and runs the shared game engines on the Worker. Its owner link opens the house controls. The owner's link, individual seat links and the house file are private. The guest link is the one to share with family. A successful local managed game verifies play and recovery, but says nothing about availability of subscriptions or automatic backups.
 

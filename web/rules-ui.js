@@ -1113,8 +1113,8 @@ function pitchSettings({ body, head, done, hasChanges, rules, readOnly, solo, se
 }
 
 export function openRules(options) {
-  const { kind, name, rules, seatCount, solo = false, readOnly = false, newGame = false, saveLabel, onSave } = options;
-  const title = newGame ? (kind === 'rolling_green' ? 'New game' : `New ${name} game`) : 'House Rules';
+  const { kind, name, rules, seatCount, solo = false, readOnly = false, saveLabel, onSave } = options;
+  const title = 'House Rules';
   const { dialog, head, heading, done, body } = sheet('rules-dialog', title);
   const sub = element('small', 'muted');
   heading.append(sub);
@@ -1143,13 +1143,13 @@ export function openRules(options) {
   }
 
   function refresh() {
-    const game = newGame && kind !== 'rolling_green' ? '' : name;
+    const game = name;
     sub.textContent = [kind === 'pitch' ? [pitchName(r), game].filter(Boolean).join(' ') : game,
       seats > 1 ? seats + ' players' : null].filter(Boolean).join(' · ');
-    const canSave = newGame || hasChanges();
+    const canSave = hasChanges();
     cancel.hidden = !canSave;
     done.className = canSave ? 'btn primary' : 'plain';
-    done.textContent = !canSave ? 'Done' : saveLabel || (newGame ? 'Start' : solo ? (kind === 'tiles' ? 'Start again' : 'Deal again') : 'Save');
+    done.textContent = !canSave ? 'Done' : saveLabel || 'Save';
   }
   done.onclick = async () => {
     const invalid = body.querySelector('input:invalid');
@@ -1243,7 +1243,7 @@ export function openRules(options) {
     more.remove();
     updateExample = pitchSettings({
       body, head, done, hasChanges, rules: r, readOnly, solo, seats,
-      trump: !newGame && Object.hasOwn(options, 'trump') ? options.trump ?? null : undefined,
+      trump: Object.hasOwn(options, 'trump') ? options.trump ?? null : undefined,
       onChange(count) { seats = count; refresh(); },
     });
   } else draw();

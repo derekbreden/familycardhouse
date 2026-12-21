@@ -52,7 +52,7 @@ async function start() {
       summary.textContent = winner === 'You' ? 'You won the bid. Choose trump.' : winner + ' won the bid and is choosing trump.';
     } else summary.textContent = view.summary;
     $('again').hidden = !view.finished || kind === 'pitch';
-    tools.update(view, name, seats.length, null, newGame);
+    tools.update(view, name, seats.length, null, newGame, prefs);
     renderers[kind](root, view, {
       newGame, summary, seats: players, mySeatId: 'You', onlineSeatIds: seats, video: null, prefs,
       playAgain: () => restart(false),
@@ -87,12 +87,8 @@ async function start() {
       console.error(error);
     }
   }
-  function confirmEnd(title, action, message) {
-    return game.view.finished || confirmChoice({ title, action, message, danger: true });
-  }
-  async function restart(replay) {
-    if (replay && !await confirmEnd('Replay this deal?', 'Replay',
-      'Play the same cards again from the score at the start of this deal.')) return;
+  function restart(replay) {
+    if (!game.view.finished) return;
     menu.close();
     update(() => game.deal(replay), true);
   }
@@ -107,29 +103,18 @@ async function start() {
   $('rules').onclick = () => openRules({
     ...current(), readOnly: true, trump: game.view.state.trump,
   });
-  $('new').onclick = () => openRules({
-    ...current(), solo: true, newGame: true, saveLabel: ['tiles', 'rolling_green'].includes(kind) ? 'Start' : 'Deal',
-    onSave: async (rules, seatCount) => {
-      if (!await confirmEnd('Start a new game?', 'Start game',
-        'This ends your current game of ' + name + ' and clears the score.')) return false;
-      const next = tableSetup(kind, { rules, seatCount });
-      game = soloTable(kind, ask, next);
-      saveSetup(kind, next);
-      menu.close();
-      draw(true);
-      schedule();
-    },
-  });
   $('again').onclick = () => restart(false);
   $('replay').onclick = () => restart(true);
   async function leaveFor(url) {
-    if (!await confirmEnd('End this solo game?', 'End game',
-      'Your ' + name + ' score and current game will be cleared.')) return;
+    if (!game.view.finished && !await confirmChoice({
+      title: 'End this game of ' + name + '?', action: 'End game', cancel: 'Keep playing', danger: true,
+      message: 'Your current game and score will be cleared.',
+    })) return;
     leaving = true;
-    location.assign(url);
+    location.replace(url);
   }
   if (window.fchNative) window.addEventListener('fch:join', event => leaveFor(event.detail));
-  $('choose-game').onclick = () => leaveFor('../index.html#solo');
+  $('menu-exit').onclick = () => leaveFor('../index.html#solo');
   window.addEventListener('beforeunload', event => {
     if (!leaving && !game.view.finished) {
       event.preventDefault();

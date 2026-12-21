@@ -384,6 +384,15 @@ export function isAllowedNavigationURL(candidateURL: string, allowedOrigin: Hous
   return isSameHouseOrigin(candidateURL, allowedOrigin);
 }
 
+/** A saved table reopens this device's seat. Its last game link is only a fallback. */
+export function savedHouseURL(house: HouseBookmark): string {
+  const origin = validateHouseOrigin(house.origin.displayString).displayString;
+  const path = validateHousePath(house.housePath);
+  const relay = house.relayHouseID ? "join/" + validateInviteCode(house.relayHouseID) : "";
+  const fallback = house.lastInviteCode ? "#return=" + validateInviteCode(house.lastInviteCode) : "";
+  return `${origin}${path}/${relay}${fallback}`;
+}
+
 export async function loadSavedHouses(storage: KeyValueStorageAdapter): Promise<HouseBookmark[]> {
   const { value } = await storage.get({ key: SAVED_HOUSES_STORAGE_KEY });
   if (!value) return [];
@@ -420,10 +429,10 @@ export async function recordHouseVisit(
     name: resolvedName.slice(0, 64),
     origin: invite.origin,
     housePath: invite.housePath,
-    lastInviteCode: invite.inviteCode || prior?.lastInviteCode || null,
+    lastInviteCode: invite.inviteCode || null,
     relayHouseID: target.searchParams.has("invite") ? target.pathname.split("/").pop() : undefined,
-    seatFragment: /^seat=[a-fA-F0-9]{32}$/.test(invite.seatFragment ?? "")
-      ? null : invite.seatFragment ?? prior?.seatFragment ?? null,
+    seatFragment: /^seat=(north|east|south|west)$/.test(invite.seatFragment ?? "")
+      ? invite.seatFragment : null,
     lastVisitedAt: (options.visitedAt ?? new Date()).toISOString(),
   };
 

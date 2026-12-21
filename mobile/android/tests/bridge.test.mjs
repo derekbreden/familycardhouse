@@ -14,6 +14,7 @@ import {
   normalizePersonalPrefs,
   parseInviteLink,
   recordHouseVisit,
+  savedHouseURL,
   savePersonalPrefs,
 } from "../dist/index.js";
 
@@ -157,6 +158,7 @@ test("a relay invitation keeps the house address separate from the invitation co
   const saved = await recordHouseVisit(createMemoryStorageAdapter(), invite);
   assert.equal(saved.relayHouseID, "house_10");
   assert.equal(saved.lastInviteCode, "keep_this");
+  assert.equal(savedHouseURL(saved), "https://relay.example.org/join/house_10#return=keep_this");
 });
 
 test("origin confinement checks exact scheme, host, and port", () => {
@@ -361,11 +363,22 @@ test("subscribeCloudHouse handles unavailable preview, cancellation, and Google 
 
   // Successful Play Billing token posts to /v1/managed/google/provision and bookmarks the new house.
   const calls = [];
+  const managedId = "fch_gp_9922334455667788";
+  const house = "https://relay.familycardhouse.com/v1/managed/" + managedId;
+  const owner = "a7".repeat(24);
+  const navigations = [];
+  const response = {
+    house_id: managedId,
+    admin_token: owner,
+    invite_link: null,
+    name: "Sunday Table",
+  };
   const liveBridge = await installFchAndroidBridge(
     { ...baseWindow },
     {
       storage,
       now: () => new Date("2026-12-20T22:00:00.000Z"),
+      onNavigateToHouse: (invite) => navigations.push(invite.destinationURL),
       billing: {
         async purchaseSubscription({ productId }) {
           assert.equal(productId, CLOUD_HOUSE_PRODUCT_ID);
@@ -380,11 +393,7 @@ test("subscribeCloudHouse handles unavailable preview, cancellation, and Google 
       async fetchImpl(url, init) {
         calls.push({ url, init });
         return new Response(
-          JSON.stringify({
-            house_id: "fch_cloud_42",
-            invite_url: "https://familycardhouse.com/h/fch_cloud_42/join/sunday1234",
-            name: "Sunday Table",
-          }),
+          JSON.stringify(response),
           { status: 200, headers: { "Content-Type": "application/json" } },
         );
       },
@@ -393,7 +402,9 @@ test("subscribeCloudHouse handles unavailable preview, cancellation, and Google 
 
   const provisioned = await liveBridge.subscribeCloudHouse();
   assert.equal(provisioned.status, "provisioned");
-  assert.equal(provisioned.houseId, "fch_cloud_42");
+  assert.equal(provisioned.houseId, managedId);
+  assert.deepEqual(navigations, [house + "/#admin=" + owner]);
+  assert.ok(!JSON.stringify(provisioned).includes(owner));
   assert.equal(calls.length, 1);
   assert.match(String(calls[0].url), /\/v1\/managed\/google\/provision$/);
   const payload = JSON.parse(String(calls[0].init.body));
@@ -404,6 +415,24 @@ test("subscribeCloudHouse handles unavailable preview, cancellation, and Google 
   const saved = await liveBridge.listSavedHouses();
   assert.equal(saved.length, 1);
   assert.equal(saved[0].name, "Sunday Table");
+  assert.equal(savedHouseURL(saved[0]), house + "/");
+  assert.ok(!JSON.stringify(saved).includes(owner));
+
+  // A purchase restore during play gets a fresh owner token, even if
+  // this Android device opened an earlier game as a guest.
+  const guest = await recordHouseVisit(storage, parseInviteLink(house + "/join/past_game"));
+  assert.equal(savedHouseURL(guest), house + "/#return=past_game");
+  response.invite_link = house + "/join/current_game";
+  response.admin_token = "b1".repeat(24);
+  assert.equal((await liveBridge.subscribeCloudHouse()).status, "provisioned");
+  assert.equal(navigations.at(-1), house + "/#admin=" + response.admin_token);
+  const [restored] = await liveBridge.listSavedHouses();
+  assert.equal(savedHouseURL(restored), house + "/");
+  assert.ok(!JSON.stringify(restored).includes(response.admin_token));
+
+  response.admin_token = null;
+  assert.equal((await liveBridge.subscribeCloudHouse()).status, "error");
+  assert.equal(navigations.length, 2);
 });
 
 test("managed invitations and private returns keep houses on the same server separate", async () => {

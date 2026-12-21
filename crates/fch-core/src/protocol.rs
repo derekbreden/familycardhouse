@@ -47,6 +47,8 @@ pub struct TelemetrySnapshot {
 pub enum ClientMessage {
     Ping { ts: u64 },
     StartGame {
+        #[serde(default)]
+        game_id: String,
         game: GameKind,
         #[serde(default)]
         rules: Option<Value>,
@@ -54,6 +56,8 @@ pub enum ClientMessage {
         seat_ids: Option<Vec<SeatId>>,
     },
     GameAction {
+        #[serde(default)]
+        game_id: String,
         action_id: Option<String>,
         expected_version: Option<u64>,
         action: Value,
@@ -83,6 +87,8 @@ pub enum ServerMessage {
         seats: Vec<PublicSeat>,
         online_seat_ids: Vec<SeatId>,
         default_game: GameKind,
+        game_id: Option<String>,
+        playing_seat_ids: Vec<SeatId>,
         invitation_plan: Option<InvitationPlan>,
         invitation: Option<Value>,
         saved_rules: std::collections::BTreeMap<GameKind, Value>,

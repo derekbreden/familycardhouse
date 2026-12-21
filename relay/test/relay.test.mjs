@@ -893,7 +893,8 @@ test("ManagedHouseRoom: create, lossless .fchhouse bundle export/import, tamper 
   assert.equal(created.ok, true);
   assert.match(created.house_id, /^fch_[0-9a-f]{24}$/);
   assert.ok(created.admin_token.length >= 32);
-  assert.ok(created.invite_link.includes(created.invite_code));
+  assert.equal(created.invite_link, null);
+  assert.equal(created.invite_code, null);
 
   // Duplicate create on same house_id -> 409
   const dup = await worker.fetch(
@@ -933,6 +934,7 @@ test("ManagedHouseRoom: create, lossless .fchhouse bundle export/import, tamper 
   assert.equal(bundle1.format, "family-card-house-bundle-v1");
   assert.equal(bundle1.house.name, "Sunday House");
   assert.equal(bundle1.sha256, await computeBundleSha256(bundle1.house));
+  assert.deepEqual(bundle1.house.invites, []);
 
   // Build a desktop .fchhouse bundle for lossless desktop -> managed migration
   const desktopHouse = {
@@ -992,6 +994,8 @@ test("ManagedHouseRoom: create, lossless .fchhouse bundle export/import, tamper 
     ],
     active_game: { game: "cribbage", started_at_ms: 1700000095000, seat_ids: ["seat_grandpa", "seat_sam"], rules: {}, state: { hand: 3 } },
     recent_action_ids: ["act_1"],
+    game_id: "cribbage_afternoon",
+    playing_seat_ids: ["seat_grandpa", "seat_sam"],
   };
   const desktopSha = await computeBundleSha256(desktopHouse);
   const desktopBundle = {
@@ -1096,6 +1100,12 @@ test("ManagedHouseRoom: create, lossless .fchhouse bundle export/import, tamper 
   assert.equal(samWelcome.your_seat_id, "seat_sam");
   assert.ok(samWelcome.online_seat_ids.includes("seat_grandpa"));
   assert.ok(samWelcome.online_seat_ids.includes("seat_sam"));
+
+  // A proposed move is never sent raw to another member.
+  const count = wsSam.messages.length;
+  wsHost.send(JSON.stringify({ type: "game_action", action: { play: "AS" } }));
+  assert.equal(JSON.parse(wsHost.messages.at(-1)).type, "action_rejected");
+  assert.equal(wsSam.messages.length, count);
 
   // Simulate hibernation mid-session on ManagedHouseRoom
   harness.simulateManagedHibernation(created.house_id);
@@ -1564,22 +1574,13 @@ test("ManagedHouseRoom: Stripe entitlement, ping and private action rejection. R
       env,
     )
   ).webSocket;
-  const ws2 = (
-    await worker.fetch(
-      wsRequest(`/v1/managed/${created.house_id}/ws?invite=${created.invite_code}&name=Pat`),
-      env,
-    )
-  ).webSocket;
 
   // Ping -> Pong directly to sender
   ws1.send(JSON.stringify({ type: "ping", ts: 12345 }));
   assert.deepEqual(JSON.parse(ws1.messages.at(-1)), { type: "pong", ts: 12345 });
 
-  // A proposed move is never sent raw to another member, even before a deal.
-  const count = ws2.messages.length;
   ws1.send(JSON.stringify({ type: "game_action", action: { play: "AS" } }));
   assert.equal(JSON.parse(ws1.messages.at(-1)).type, "action_rejected");
-  assert.equal(ws2.messages.length, count);
 
   // RelayRoom host disconnect kicks all clients with 4004
   const host = (
@@ -1897,6 +1898,12 @@ test("RelayRoom: KIND_HTTP_REQ/RES tunnels guest REST + rich /status + web asset
         headers: { "content-type": "application/json; charset=utf-8" },
         body: JSON.stringify({ house_name: "Sunday Table", your_seat_id: "seat_may" }),
       };
+    } else if (req.method === "POST" && ["/api/game/join", "/api/game/end"].includes(req.path)) {
+      reply = {
+        status: req.headers.authorization === "Bearer tok_may_1" ? 200 : 401,
+        headers: { "content-type": "application/json; charset=utf-8" },
+        body: JSON.stringify({ ok: true }),
+      };
     } else if (req.method === "POST" && req.path === "/api/game/start") {
       reply = {
         status: 200,
@@ -1982,11 +1989,29 @@ test("RelayRoom: KIND_HTTP_REQ/RES tunnels guest REST + rich /status + web asset
   assert.equal(houseRes.status, 200);
   assert.equal((await houseRes.json()).your_seat_id, "seat_may");
 
+  for (const [path, body] of [
+    ["/api/game/join", { game_id: "sunday_pitch", playing: false }],
+    ["/api/game/end", { game_id: "sunday_pitch" }],
+  ]) {
+    const res = await worker.fetch(
+      new Request(`https://${subHost}${path}`, {
+        method: "POST",
+        headers: { Authorization: "Bearer tok_may_1", "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+      env,
+    );
+    assert.equal(res.status, 200);
+    assert.equal(seenTunnelReqs.at(-1).path, path);
+    assert.deepEqual(JSON.parse(seenTunnelReqs.at(-1).body), body);
+    assert.equal((await worker.fetch(new Request(`https://${subHost}${path}`), env)).status, 405);
+  }
+
   const startRes = await worker.fetch(
     new Request(`https://${subHost}/api/game/start`, {
       method: "POST",
       headers: { Authorization: "Bearer tok_may_1", "Content-Type": "application/json" },
-      body: JSON.stringify({ game: "pitch" }),
+      body: JSON.stringify({ game: "pitch", game_id: "sunday_pitch" }),
     }),
     env,
   );
@@ -1997,7 +2022,7 @@ test("RelayRoom: KIND_HTTP_REQ/RES tunnels guest REST + rich /status + web asset
     new Request(`https://${subHost}/api/game/action`, {
       method: "POST",
       headers: { Authorization: "Bearer tok_may_1", "Content-Type": "application/json" },
-      body: JSON.stringify({ action: { bid: 4 } }),
+      body: JSON.stringify({ action: { bid: 4 }, game_id: "sunday_pitch" }),
     }),
     env,
   );
@@ -2717,8 +2742,8 @@ test("Apple StoreKit 2: real ES256 JWS + X.509 P-384/P-256 cert chain verificati
   assert.equal(provBody.name, "Grandpa's iPad Table");
   assert.equal(provBody.already_existed, false);
   assert.ok(provBody.admin_token.length >= 32);
-  assert.ok(provBody.invite_code.length >= 16);
-  assert.ok(provBody.invite_link.includes(provBody.invite_code));
+  assert.equal(provBody.invite_code, null);
+  assert.equal(provBody.invite_link, null);
   assert.equal(provBody.ws_url, `wss://relay.familycardhouse.com/v1/managed/${expectedHouseId}/ws`);
   assert.equal(
     provBody.bundle_url,

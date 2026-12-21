@@ -18,9 +18,13 @@ use axum::{
 };
 use fch_core::{
     AdmissionStatus, ClientMessage, ConnectionMode, ExportBundle, GameEngine, GameKind, House,
-    HouseStore, JoinOutcome, SeatId, ServerMessage, TelemetrySnapshot, house,
+    HouseStore, JoinOutcome, SeatId, SeatView, ServerMessage, TelemetrySnapshot, house,
 };
-use fch_games::{catalog, create_game, default_rules, invitation::rules_for_deal, restore_game};
+use fch_games::{
+    catalog, create_game, default_rules,
+    invitation::{player_view, public_saved_rules, rules_for_deal},
+    restore_game,
+};
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -103,13 +107,17 @@ impl HostRuntime {
                 changed = true;
             }
         }
+        let active_engine = house
+            .active_game
+            .as_ref()
+            .map(|snap| restore_game(snap.game, snap.state.clone()))
+            .transpose()
+            .map_err(|_| "Could not restore the saved hand.".to_string())?;
+        changed |=
+            house.restore_game_scope(active_engine.as_ref().is_some_and(|g| g.is_finished()));
         if changed {
             store.save(&house).map_err(|e| e.to_string())?;
         }
-
-        let active_engine = house.active_game.as_ref().and_then(|snap| {
-            restore_game(snap.game, snap.state.clone()).ok()
-        });
         let active_started_ms = house
             .active_game
             .as_ref()
@@ -163,7 +171,7 @@ impl HostRuntime {
             .invites
             .iter()
             .rev()
-            .find(|i| !i.revoked)
+            .find(|i| g.house.game_id.is_some() && i.is_usable(house::now_epoch_ms()))
             .map(|i| i.code.clone())
             .unwrap_or_default();
         let host_token = g
@@ -220,12 +228,18 @@ impl HostRuntime {
             .collect()
     }
 
+    fn player_view(inner: &RuntimeInner, id: &str) -> Option<SeatView> {
+        inner
+            .active_engine
+            .as_deref()
+            .and_then(|engine| player_view(engine, id))
+    }
+
     fn broadcast_game_views(inner: &RuntimeInner) {
-        let Some(engine) = &inner.active_engine else {
-            return;
-        };
         for peer in inner.peers.values() {
-            let view = engine.view_for(Some(peer.seat_id.clone()));
+            let Some(view) = Self::player_view(inner, &peer.seat_id) else {
+                continue;
+            };
             if let Ok(text) = serde_json::to_string(&ServerMessage::GameView(view)) {
                 let _ = peer.tx.send(text);
             }
@@ -243,31 +257,31 @@ impl HostRuntime {
         }
     }
 
+    fn send_house_state(inner: &RuntimeInner, peer: &PeerHandle) {
+        let msg = ServerMessage::HouseState {
+            house_id: inner.house.id.clone(),
+            house_name: inner.house.name.clone(),
+            your_seat_id: Some(peer.seat_id.clone()),
+            connection_mode: inner.connection_mode,
+            seats: inner.house.public_seats(),
+            online_seat_ids: Self::online_seats(inner),
+            default_game: inner.house.default_game,
+            game_id: inner.house.game_id.clone(),
+            playing_seat_ids: inner.house.playing_seat_ids.clone(),
+            invitation_plan: inner.house.invitation_plan.clone(),
+            invitation: invitation(inner),
+            saved_rules: public_saved_rules(&inner.house),
+            active_game: Self::player_view(inner, &peer.seat_id),
+            ice_servers: inner.ice_servers.clone(),
+        };
+        if let Ok(text) = serde_json::to_string(&msg) {
+            let _ = peer.tx.send(text);
+        }
+    }
+
     fn broadcast_house_state(inner: &RuntimeInner) {
-        let public_seats = inner.house.public_seats();
-        let online = Self::online_seats(inner);
         for peer in inner.peers.values() {
-            let active_game = inner
-                .active_engine
-                .as_ref()
-                .map(|e| e.view_for(Some(peer.seat_id.clone())));
-            let msg = ServerMessage::HouseState {
-                house_id: inner.house.id.clone(),
-                house_name: inner.house.name.clone(),
-                your_seat_id: Some(peer.seat_id.clone()),
-                connection_mode: inner.connection_mode,
-                seats: public_seats.clone(),
-                online_seat_ids: online.clone(),
-                default_game: inner.house.default_game,
-                invitation_plan: inner.house.invitation_plan.clone(),
-                invitation: invitation(inner),
-                saved_rules: inner.house.saved_rules.clone(),
-                active_game,
-                ice_servers: inner.ice_servers.clone(),
-            };
-            if let Ok(text) = serde_json::to_string(&msg) {
-                let _ = peer.tx.send(text);
-            }
+            Self::send_house_state(inner, peer);
         }
     }
 
@@ -363,6 +377,8 @@ pub fn router(host: SharedHost) -> Router {
         .route("/api/seat/name", post(api_seat_name))
         .route("/api/admin/admission", put(api_admin_admission))
         .route("/api/admin/invitation", put(api_admin_invitation))
+        .route("/api/game/join", post(api_game_join))
+        .route("/api/game/end", post(api_game_end))
         .route("/api/game/start", post(api_game_start))
         .route("/api/game/action", post(api_game_action))
         .route("/api/admin/rules/{game}", put(api_admin_save_rules))
@@ -410,7 +426,11 @@ async fn handle_probe(
 
 async fn api_status(State(host): State<SharedHost>) -> Json<Value> {
     let g = host.inner.lock().unwrap();
-    let active_game = g.active_engine.as_ref().map(|e| e.kind());
+    let active_game = g
+        .active_engine
+        .as_ref()
+        .filter(|e| !e.is_finished())
+        .map(|e| e.kind());
     let seated_names = HostRuntime::online_seat_names(&g);
     Json(json!({
         "ok": true,
@@ -492,11 +512,9 @@ async fn api_invite_info(
     let g = host.inner.lock().unwrap();
     let now = house::now_epoch_ms();
     let code = q.code.unwrap_or_default();
-    let inv = g
-        .house
-        .invites
-        .iter()
-        .find(|i| house::constant_time_eq(&i.code, &code) && i.is_usable(now));
+    let inv = g.house.invites.iter().find(|i| {
+        g.house.game_id.is_some() && house::constant_time_eq(&i.code, &code) && i.is_usable(now)
+    });
     Json(json!({
         "house_name": if inv.is_some() { &g.house.name } else { "" },
         "usable": inv.is_some(),
@@ -516,16 +534,22 @@ async fn api_admin_invitation(
     Json(body): Json<house::InvitationUpdate>,
 ) -> Result<Json<Value>, StatusCode> {
     let mut g = host.inner.lock().unwrap();
-    require_admin(&g, &headers)?;
-    let plan = body.plan().map_err(|_| StatusCode::BAD_REQUEST)?;
-    if let Some(ref plan) = plan {
-        g.house.default_game = plan.game;
-    }
-    g.house.invitation_plan = plan;
-    g.house.updated_at_ms = house::now_epoch_ms();
+    let id = require_admin(&g, &headers)?;
+    let plan = body
+        .plan()
+        .map_err(|_| StatusCode::BAD_REQUEST)?
+        .ok_or(StatusCode::BAD_REQUEST)?;
+    g.house
+        .open_game(&id, plan)
+        .map_err(|_| StatusCode::CONFLICT)?;
+    g.active_engine = None;
+    g.active_started_ms = 0;
     host.persist_locked(&mut g);
     HostRuntime::broadcast_house_state(&g);
+    HostRuntime::notify_admins(&g);
     Ok(Json(json!({
+        "game_id": g.house.game_id,
+        "playing_seat_ids": g.house.playing_seat_ids,
         "invitation_plan": g.house.invitation_plan,
         "invitation": invitation(&g),
     })))
@@ -534,6 +558,7 @@ async fn api_admin_invitation(
 #[derive(Deserialize)]
 struct JoinBody {
     code: String,
+    playing: Option<bool>,
     guest_name: String,
 }
 
@@ -542,7 +567,10 @@ async fn api_join(
     Json(body): Json<JoinBody>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let mut g = host.inner.lock().unwrap();
-    match g.house.join_with_invite(&body.code, body.guest_name) {
+    match g
+        .house
+        .join_with_invite(&body.code, body.guest_name, body.playing.unwrap_or(true))
+    {
         Ok(JoinOutcome::Seated(seat)) => {
             host.persist_locked(&mut g);
             HostRuntime::broadcast_house_state(&g);
@@ -605,13 +633,17 @@ async fn api_house(
     let token = HostRuntime::extract_bearer(&headers).ok_or(StatusCode::UNAUTHORIZED)?;
     let g = host.inner.lock().unwrap();
     let (seat_id, is_admin) = HostRuntime::resolve_seat_or_admin(&g, &token)?;
-    let active_game = g
-        .active_engine
+    let active_game = seat_id
         .as_ref()
-        .map(|e| e.view_for(seat_id.clone()));
+        .and_then(|id| HostRuntime::player_view(&g, id));
 
     let now = house::now_epoch_ms();
-    let invite = g.house.invites.iter().rev().find(|i| is_admin && i.is_usable(now));
+    let invite = g
+        .house
+        .invites
+        .iter()
+        .rev()
+        .find(|i| is_admin && g.house.game_id.is_some() && i.is_usable(now));
     let invite_url = invite.map(|i| {
         let code = &i.code;
         let base = g
@@ -651,14 +683,16 @@ async fn api_house(
         "connection_mode": g.connection_mode,
         "network_detail": g.network_detail,
         "invite_url": invite_url,
+        "game_id": g.house.game_id,
+        "playing_seat_ids": g.house.playing_seat_ids,
         "invitation": invitation(&g),
         "invitation_plan": g.house.invitation_plan,
-        "require_host_admission": invite.is_some_and(|i| i.require_host_admission),
+        "require_host_admission": g.house.admission_required(),
         "seats": g.house.public_seats(),
         "online_seat_ids": HostRuntime::online_seats(&g),
         "pending_admissions": pending_admissions,
         "default_game": g.house.default_game,
-        "saved_rules": g.house.saved_rules,
+        "saved_rules": public_saved_rules(&g.house),
         "catalog": catalog(),
         "active_game": active_game,
         "ice_servers": g.ice_servers,
@@ -708,10 +742,7 @@ async fn api_admin_admission(
 ) -> Result<Json<Value>, StatusCode> {
     let mut g = host.inner.lock().unwrap();
     require_admin(&g, &headers)?;
-    for invite in g.house.invites.iter_mut().filter(|i| !i.revoked) {
-        invite.require_host_admission = body.require_host_admission;
-    }
-    g.house.updated_at_ms = house::now_epoch_ms();
+    g.house.set_admission_required(body.require_host_admission);
     host.persist_locked(&mut g);
     HostRuntime::notify_admins(&g);
     Ok(Json(
@@ -719,12 +750,81 @@ async fn api_admin_admission(
     ))
 }
 
+type GameError = (StatusCode, String);
+
+fn api_error((status, message): GameError) -> (StatusCode, Json<Value>) {
+    (status, Json(json!({ "message": message })))
+}
+
+fn conflict(message: impl ToString) -> GameError {
+    (StatusCode::CONFLICT, message.to_string())
+}
+
+fn actor(g: &RuntimeInner, headers: &HeaderMap) -> Result<(SeatId, bool), StatusCode> {
+    let token = HostRuntime::extract_bearer(headers).ok_or(StatusCode::UNAUTHORIZED)?;
+    let (id, is_admin) = HostRuntime::resolve_seat_or_admin(g, &token)?;
+    Ok((id.ok_or(StatusCode::UNAUTHORIZED)?, is_admin))
+}
+
+fn require_admin(g: &RuntimeInner, headers: &HeaderMap) -> Result<SeatId, StatusCode> {
+    let (id, is_admin) = actor(g, headers)?;
+    if !is_admin {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    Ok(id)
+}
+
+#[derive(Deserialize)]
+struct GameJoinBody {
+    game_id: String,
+    playing: bool,
+}
+
+async fn api_game_join(
+    State(host): State<SharedHost>,
+    headers: HeaderMap,
+    Json(body): Json<GameJoinBody>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let mut g = host.inner.lock().unwrap();
+    let (id, _) = actor(&g, &headers)
+        .map_err(|status| api_error((status, "Return to your chair first.".into())))?;
+    g.house
+        .set_playing(&id, &body.game_id, body.playing)
+        .map_err(|message| api_error(conflict(message)))?;
+    host.persist_locked(&mut g);
+    HostRuntime::broadcast_house_state(&g);
+    Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+struct EndGameBody {
+    game_id: String,
+}
+
+async fn api_game_end(
+    State(host): State<SharedHost>,
+    headers: HeaderMap,
+    Json(body): Json<EndGameBody>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let mut g = host.inner.lock().unwrap();
+    require_admin(&g, &headers)
+        .map_err(|status| api_error((status, "Only the host can end a game.".into())))?;
+    g.house
+        .end_game(&body.game_id)
+        .map_err(|message| api_error(conflict(message)))?;
+    g.active_engine = None;
+    g.active_started_ms = 0;
+    host.persist_locked(&mut g);
+    HostRuntime::broadcast_house_state(&g);
+    HostRuntime::notify_admins(&g);
+    Ok(Json(json!({ "ok": true })))
+}
+
 #[derive(Deserialize)]
 struct StartGameBody {
+    game_id: String,
     game: GameKind,
-    #[serde(default)]
     rules: Option<Value>,
-    #[serde(default)]
     seat_ids: Option<Vec<SeatId>>,
 }
 
@@ -733,48 +833,45 @@ async fn api_game_start(
     headers: HeaderMap,
     Json(body): Json<StartGameBody>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let token = HostRuntime::extract_bearer(&headers)
-        .ok_or((StatusCode::UNAUTHORIZED, Json(json!({"error": "missing auth"}))))?;
     let mut g = host.inner.lock().unwrap();
-    let (seat_id, admin) = HostRuntime::resolve_seat_or_admin(&g, &token)
-        .map_err(|s| (s, Json(json!({"error": "unauthorized"}))))?;
-    if !admin {
-        return Err((StatusCode::FORBIDDEN, Json(json!({"error": "Only the host can deal."}))));
-    }
+    let by = require_admin(&g, &headers)
+        .map_err(|status| api_error((status, "Only the host can deal.".into())))?;
+    start_game_locked(&host, &mut g, body).map_err(api_error)?;
+    Ok(Json(json!({ "view": HostRuntime::player_view(&g, &by) })))
+}
 
-    let seats = body.seat_ids.unwrap_or_else(|| {
-        g.house
-            .seats
-            .iter()
-            .filter(|s| s.active && s.role.can_play())
-            .take(body.game.max_players())
-            .map(|s| s.id.clone())
-            .collect()
-    });
+fn start_game_locked(
+    host: &SharedHost,
+    g: &mut RuntimeInner,
+    body: StartGameBody,
+) -> Result<(), GameError> {
+    let online = HostRuntime::online_seats(g);
+    let seats = g
+        .house
+        .deal_seats(&body.game_id, body.game, body.seat_ids, &online)
+        .map_err(conflict)?;
     let rules = body
         .rules
         .or_else(|| g.house.saved_rules.get(&body.game).cloned());
     let deal_rules = rules_for_deal(body.game, seats.len(), rules.clone());
     let engine = create_game(body.game, seats, deal_rules)
-        .map_err(|e| (StatusCode::BAD_REQUEST, Json(json!({"error": e.to_string()}))))?;
+        .map_err(|e| (StatusCode::BAD_REQUEST, e.to_string()))?;
 
     if let Some(r) = rules {
         g.house.save_rules(body.game, r);
     }
-    g.house.default_game = body.game;
-    let view = engine.view_for(seat_id);
+    g.house.playing_seat_ids = engine.seats().to_vec();
     g.active_engine = Some(engine);
     g.active_started_ms = house::now_epoch_ms();
-    host.persist_locked(&mut g);
-    HostRuntime::broadcast_game_views(&g);
-    Ok(Json(json!({ "view": view })))
+    host.persist_locked(g);
+    HostRuntime::broadcast_house_state(g);
+    Ok(())
 }
 
 #[derive(Deserialize)]
 struct GameActionBody {
-    #[serde(default)]
+    game_id: String,
     action_id: Option<String>,
-    #[serde(default)]
     expected_version: Option<u64>,
     action: Value,
 }
@@ -784,58 +881,57 @@ async fn api_game_action(
     headers: HeaderMap,
     Json(body): Json<GameActionBody>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let token = HostRuntime::extract_bearer(&headers)
-        .ok_or((StatusCode::UNAUTHORIZED, Json(json!({"error": "missing auth"}))))?;
     let mut g = host.inner.lock().unwrap();
-    let (Some(seat_id), _) = HostRuntime::resolve_seat_or_admin(&g, &token)
-        .map_err(|s| (s, Json(json!({"error": "unauthorized"}))))?
-    else {
-        return Err((StatusCode::FORBIDDEN, Json(json!({"error": "spectators cannot play"}))));
-    };
-
-    match apply_game_action_locked(&host, &mut g, seat_id.clone(), body.action_id, body.expected_version, body.action) {
-        Ok(view) => Ok(Json(json!({ "view": view }))),
-        Err(err) => Err((StatusCode::CONFLICT, Json(json!({ "message": err })))),
-    }
+    let (id, _) = actor(&g, &headers)
+        .map_err(|status| api_error((status, "Return to your chair first.".into())))?;
+    let view = apply_game_action_locked(&host, &mut g, id, body).map_err(api_error)?;
+    Ok(Json(json!({ "view": view })))
 }
 
 fn apply_game_action_locked(
     host: &SharedHost,
     g: &mut RuntimeInner,
     seat_id: SeatId,
-    action_id: Option<String>,
-    expected_version: Option<u64>,
-    action: Value,
-) -> Result<fch_core::SeatView, String> {
-    if let Some(ref aid) = action_id {
-        if !g.house.record_action_id(aid) {
-            if let Some(engine) = &g.active_engine {
-                return Ok(engine.view_for(Some(seat_id)));
-            }
-        }
-    }
-    let Some(engine) = g.active_engine.as_mut() else {
-        return Err("No active game at the table.".to_string());
+    body: GameActionBody,
+) -> Result<SeatView, GameError> {
+    g.house.check_game(&body.game_id).map_err(conflict)?;
+    let engine = g
+        .active_engine
+        .as_mut()
+        .ok_or_else(|| conflict("The game hasn't started."))?;
+    let forbidden = || {
+        (
+            StatusCode::FORBIDDEN,
+            "Wait for the next game to play.".into(),
+        )
     };
+    if !engine.seats().contains(&seat_id) {
+        return Err(forbidden());
+    }
+    if body
+        .action_id
+        .as_ref()
+        .is_some_and(|key| g.house.recent_action_ids.contains(key))
+    {
+        return player_view(engine.as_ref(), &seat_id).ok_or_else(forbidden);
+    }
     let result = engine
-        .apply_action(seat_id.clone(), expected_version, action)
-        .map_err(|e| e.to_string())?;
-    let view = engine.view_for(Some(seat_id));
-
+        .apply_action(seat_id.clone(), body.expected_version, body.action)
+        .map_err(conflict)?;
+    if let Some(key) = body.action_id {
+        g.house.record_action_id(&key);
+    }
+    let view = player_view(engine.as_ref(), &seat_id).ok_or_else(forbidden)?;
     g.house
         .record_match(engine.as_ref(), g.active_started_ms, result);
     host.persist_locked(g);
-    HostRuntime::broadcast_game_views(g);
-    Ok(view)
-}
-
-fn require_admin(g: &RuntimeInner, headers: &HeaderMap) -> Result<(), StatusCode> {
-    let token = HostRuntime::extract_bearer(headers).ok_or(StatusCode::UNAUTHORIZED)?;
-    let (_, is_admin) = HostRuntime::resolve_seat_or_admin(g, &token)?;
-    if !is_admin {
-        return Err(StatusCode::FORBIDDEN);
+    if view.finished {
+        HostRuntime::broadcast_house_state(g);
+        HostRuntime::notify_admins(g);
+    } else {
+        HostRuntime::broadcast_game_views(g);
     }
-    Ok(())
+    Ok(view)
 }
 
 async fn api_admin_save_rules(
@@ -871,6 +967,9 @@ async fn api_admin_create_invite(
 ) -> Result<Json<Value>, StatusCode> {
     let mut g = host.inner.lock().unwrap();
     require_admin(&g, &headers)?;
+    if g.house.game_id.is_none() {
+        return Err(StatusCode::CONFLICT);
+    }
     let invite = g.house.create_invite(
         body.label.unwrap_or_else(|| "Family invite".to_string()),
         body.require_host_admission,
@@ -888,23 +987,10 @@ async fn api_admin_reset_invites(
 ) -> Result<Json<Value>, StatusCode> {
     let mut g = host.inner.lock().unwrap();
     require_admin(&g, &headers)?;
-    let guarded = g
-        .house
-        .invites
-        .iter()
-        .rev()
-        .find(|i| i.is_usable(house::now_epoch_ms()))
-        .is_some_and(|i| i.require_host_admission);
-    let mut invite = g.house.reset_all_invites();
-    invite.require_host_admission = guarded;
-    if let Some(fresh) = g.house.invites.last_mut() {
-        fresh.require_host_admission = guarded;
+    if g.house.game_id.is_none() {
+        return Err(StatusCode::CONFLICT);
     }
-    for request in &mut g.house.pending_admissions {
-        if request.status == AdmissionStatus::Pending {
-            request.status = AdmissionStatus::Denied;
-        }
-    }
+    let invite = g.house.reset_all_invites();
     host.persist_locked(&mut g);
     HostRuntime::notify_admins(&g);
     Ok(Json(json!({ "invite": invite })))
@@ -1025,7 +1111,7 @@ async fn api_admin_import(
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let mut g = host.inner.lock().unwrap();
     require_admin(&g, &headers).map_err(|s| (s, Json(json!({"error": "unauthorized"}))))?;
-    let imported = House::import_bundle(bundle).map_err(|e| {
+    let mut imported = House::import_bundle(bundle).map_err(|e| {
         (
             StatusCode::BAD_REQUEST,
             Json(json!({"error": e.to_string()})),
@@ -1042,6 +1128,7 @@ async fn api_admin_import(
                 Json(json!({"error": "Could not restore the saved hand."})),
             )
         })?;
+    imported.restore_game_scope(engine.as_ref().is_some_and(|e| e.is_finished()));
     if imported.host_seat().is_none() {
         return Err((
             StatusCode::BAD_REQUEST,
@@ -1106,26 +1193,7 @@ async fn handle_ws(host: SharedHost, token: String, socket: WebSocket) {
                 _disconnect: disconnect,
             },
         );
-        let init = ServerMessage::HouseState {
-            house_id: g.house.id.clone(),
-            house_name: g.house.name.clone(),
-            your_seat_id: Some(seat_id.clone()),
-            connection_mode: g.connection_mode,
-            seats: g.house.public_seats(),
-            online_seat_ids: HostRuntime::online_seats(&g),
-            default_game: g.house.default_game,
-            invitation: invitation(&g),
-            invitation_plan: g.house.invitation_plan.clone(),
-            saved_rules: g.house.saved_rules.clone(),
-            active_game: g
-                .active_engine
-                .as_ref()
-                .map(|e| e.view_for(Some(seat_id.clone()))),
-            ice_servers: g.ice_servers.clone(),
-        };
-        if let Ok(text) = serde_json::to_string(&init) {
-            let _ = tx.send(text);
-        }
+        HostRuntime::send_house_state(&g, &g.peers[&cid]);
         HostRuntime::broadcast_presence(&g);
         (cid, seat_id)
     };
@@ -1166,6 +1234,7 @@ async fn handle_ws(host: SharedHost, token: String, socket: WebSocket) {
                 }
             }
             ClientMessage::StartGame {
+                game_id,
                 game,
                 rules,
                 seat_ids,
@@ -1178,60 +1247,45 @@ async fn handle_ws(host: SharedHost, token: String, socket: WebSocket) {
                     }).to_string());
                     continue;
                 }
-                let seats = seat_ids.unwrap_or_else(|| {
-                    g.house
-                        .seats
-                        .iter()
-                        .filter(|s| s.active && s.role.can_play())
-                        .take(game.max_players())
-                        .map(|s| s.id.clone())
-                        .collect()
-                });
-                let chosen_rules = rules.or_else(|| g.house.saved_rules.get(&game).cloned());
-                let deal_rules = rules_for_deal(game, seats.len(), chosen_rules.clone());
-                match create_game(game, seats, deal_rules) {
-                    Ok(engine) => {
-                        if let Some(r) = chosen_rules {
-                            g.house.save_rules(game, r);
-                        }
-                        g.house.default_game = game;
-                        g.active_engine = Some(engine);
-                        g.active_started_ms = house::now_epoch_ms();
-                        host.persist_locked(&mut g);
-                        HostRuntime::broadcast_game_views(&g);
-                    }
-                    Err(e) => {
-                        let _ = tx.send(
-                            serde_json::to_string(&ServerMessage::ActionRejected {
-                                code: "start_failed".into(),
-                                message: e.to_string(),
-                            })
-                            .unwrap_or_default(),
-                        );
-                    }
+                let body = StartGameBody {
+                    game_id,
+                    game,
+                    rules,
+                    seat_ids,
+                };
+                if let Err((_, message)) = start_game_locked(&host, &mut g, body) {
+                    let _ = tx.send(
+                        json!({
+                            "type": "action_rejected", "code": "start_failed", "message": message
+                        })
+                        .to_string(),
+                    );
                 }
             }
             ClientMessage::GameAction {
+                game_id,
                 action_id,
                 expected_version,
                 action,
             } => {
                 let mut g = host.inner.lock().unwrap();
-                if !g.peers.contains_key(&conn_id) { break; }
-                if let Err(err) = apply_game_action_locked(
-                    &host,
-                    &mut g,
-                    seat_id.clone(),
+                if !g.peers.contains_key(&conn_id) {
+                    break;
+                }
+                let body = GameActionBody {
+                    game_id,
                     action_id,
                     expected_version,
                     action,
-                ) {
+                };
+                if let Err((_, message)) =
+                    apply_game_action_locked(&host, &mut g, seat_id.clone(), body)
+                {
                     let _ = tx.send(
-                        serde_json::to_string(&ServerMessage::ActionRejected {
-                            code: "illegal_move".into(),
-                            message: err,
+                        json!({
+                            "type": "action_rejected", "code": "illegal_move", "message": message
                         })
-                        .unwrap_or_default(),
+                        .to_string(),
                     );
                 }
             }
@@ -1426,6 +1480,30 @@ mod tests {
         );
     }
 
+    fn auth(token: &str) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            header::AUTHORIZATION,
+            format!("Bearer {token}").parse().unwrap(),
+        );
+        headers
+    }
+
+    async fn open_game(host: &SharedHost, token: &str, game: GameKind) -> String {
+        let Json(result) = api_admin_invitation(
+            State(host.clone()),
+            auth(token),
+            Json(house::InvitationUpdate {
+                game: Some(game),
+                expected_players: None,
+                title: None,
+            }),
+        )
+        .await
+        .unwrap();
+        result["game_id"].as_str().unwrap().to_string()
+    }
+
     #[tokio::test]
     async fn a_new_deal_and_a_renamed_seat_leave_last_sundays_scores_intact() {
         let path = std::env::temp_dir().join(format!(
@@ -1441,18 +1519,13 @@ mod tests {
             .unwrap()
         };
         let host = open();
-        let (_, _, _, token, code) = host.house_summary();
-        let auth = || {
-            let mut headers = HeaderMap::new();
-            headers.insert(
-                header::AUTHORIZATION,
-                format!("Bearer {token}").parse().unwrap(),
-            );
-            headers
-        };
+        let token = host.house_summary().3;
+        let game_id = open_game(&host, &token, GameKind::RollingGreen).await;
+        let code = host.house_summary().4;
         let Json(guest) = api_join(
             State(host.clone()),
             Json(JoinBody {
+                playing: Some(true),
                 code,
                 guest_name: "Sam".into(),
             }),
@@ -1473,8 +1546,9 @@ mod tests {
         rules["target_score"] = json!(25);
         let _ = api_game_start(
             State(host.clone()),
-            auth(),
+            auth(&token),
             Json(StartGameBody {
+                game_id: game_id.clone(),
                 game: GameKind::RollingGreen,
                 seat_ids: Some(vec![sam.into(), jo.clone()]),
                 rules: Some(rules),
@@ -1489,8 +1563,9 @@ mod tests {
         ] {
             let _ = api_game_action(
                 State(host.clone()),
-                auth(),
+                auth(&token),
                 Json(GameActionBody {
+                    game_id: game_id.clone(),
                     action_id: None,
                     expected_version: None,
                     action,
@@ -1499,19 +1574,42 @@ mod tests {
             .await
             .unwrap();
         }
+        let host = open();
+        let Json(final_state) = api_house(State(host.clone()), auth(&token)).await.unwrap();
+        assert!(final_state["game_id"].is_null());
+        assert!(final_state["invite_url"].is_null());
+        assert!(final_state["invitation"].is_null());
+        assert_eq!(final_state["active_game"]["finished"], true);
+        assert_eq!(final_state["playing_seat_ids"], json!([]));
+
         let _ = api_seat_name(
             State(host.clone()),
-            auth(),
+            auth(&token),
             Json(SeatName {
                 name: "Josephine".into(),
             }),
         )
         .await
         .unwrap();
+        let id = open_game(&host, &token, GameKind::Tiles).await;
+        let Json(forming) = api_house(State(host.clone()), auth(&token)).await.unwrap();
+        assert!(forming["active_game"].is_null());
+        assert_eq!(forming["playing_seat_ids"], json!([jo]));
+        let _ = api_game_join(
+            State(host.clone()),
+            auth(guest["seat"]["session_token"].as_str().unwrap()),
+            Json(GameJoinBody {
+                game_id: id.clone(),
+                playing: true,
+            }),
+        )
+        .await
+        .unwrap();
         let _ = api_game_start(
             State(host),
-            auth(),
+            auth(&token),
             Json(StartGameBody {
+                game_id: id,
                 game: GameKind::Tiles,
                 seat_ids: None,
                 rules: None,
@@ -1519,7 +1617,7 @@ mod tests {
         )
         .await
         .unwrap();
-        let Json(next) = api_house(State(open()), auth()).await.unwrap();
+        let Json(next) = api_house(State(open()), auth(&token)).await.unwrap();
         assert_eq!(next["active_game"]["kind"], "tiles");
         assert_eq!(next["seats"][0]["name"], "Josephine");
         assert_eq!(next["history"].as_array().unwrap().len(), 1);
@@ -1548,21 +1646,10 @@ mod tests {
             .unwrap()
         };
         let host = open();
-        let (_, _, _, token, code) = host.house_summary();
-        let check = || {
-            Query(CodeQuery {
-                code: Some(code.clone()),
-            })
-        };
-        let auth = || {
-            let mut h = HeaderMap::new();
-            h.insert(
-                header::AUTHORIZATION,
-                format!("Bearer {token}").parse().unwrap(),
-            );
-            h
-        };
-        let Json(first) = api_invite_info(State(host.clone()), check()).await;
+        let token = host.house_summary().3;
+        let Json(first) = api_house(State(host.clone()), auth(&token)).await.unwrap();
+        assert!(first["game_id"].is_null());
+        assert!(first["invite_url"].is_null());
         assert!(first["invitation"].is_null());
         let plan = |count| {
             Json(house::InvitationUpdate {
@@ -1578,21 +1665,28 @@ mod tests {
             StatusCode::UNAUTHORIZED
         );
         assert_eq!(
-            api_admin_invitation(State(host.clone()), auth(), plan(9))
+            api_admin_invitation(State(host.clone()), auth(&token), plan(9))
                 .await
                 .unwrap_err(),
             StatusCode::BAD_REQUEST
         );
-        let Json(saved) = api_admin_invitation(State(host.clone()), auth(), plan(5))
+        let Json(saved) = api_admin_invitation(State(host.clone()), auth(&token), plan(5))
             .await
             .unwrap();
+        let code = host.house_summary().4;
+        let check = || {
+            Query(CodeQuery {
+                code: Some(code.clone()),
+            })
+        };
+        assert_eq!(saved["invitation"]["game_id"], saved["game_id"]);
         assert_eq!(saved["invitation"]["title"], "Sunday Pitch");
         assert_eq!(saved["invitation"]["expected_players"], 5);
         assert_eq!(saved["invitation"]["rules"]["call_partner"], true);
         assert_eq!(saved["invitation"]["in_progress"], false);
         let _ = api_admin_save_rules(
             State(host.clone()),
-            auth(),
+            auth(&token),
             Path(GameKind::Pitch),
             Json(json!({"target_score": 42, "seed": 7, "extra": "private"})),
         )
@@ -1606,21 +1700,26 @@ mod tests {
         assert!(planned["rules"].get("extra").is_none());
         assert_eq!(host.inner.lock().unwrap().house.invites[0].uses, 0);
 
+        let mut last = None;
         for name in ["Jo", "May", "Frank"] {
-            let _ = api_join(
+            let Json(arrival) = api_join(
                 State(host.clone()),
                 Json(JoinBody {
+                    playing: Some(true),
                     code: code.clone(),
                     guest_name: name.into(),
                 }),
             )
             .await
             .unwrap();
+            last = arrival["seat"]["session_token"].as_str().map(String::from);
         }
+        let id = saved["game_id"].as_str().unwrap();
         let _ = api_game_start(
             State(host.clone()),
-            auth(),
+            auth(&token),
             Json(StartGameBody {
+                game_id: id.into(),
                 game: GameKind::Pitch,
                 rules: None,
                 seat_ids: None,
@@ -1630,7 +1729,7 @@ mod tests {
         .unwrap();
         let _ = api_admin_save_rules(
             State(host.clone()),
-            auth(),
+            auth(&token),
             Path(GameKind::Pitch),
             Json(json!({"target_score": 52})),
         )
@@ -1644,10 +1743,55 @@ mod tests {
         for secret in [&token, &code, "seed", "seat_", "Frank", "scores", "hand\":"] {
             assert!(!live.to_string().contains(secret));
         }
+        let err = api_game_start(
+            State(host.clone()),
+            auth(&token),
+            Json(StartGameBody {
+                game_id: id.into(),
+                game: GameKind::Tiles,
+                rules: None,
+                seat_ids: None,
+            }),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(err.0, StatusCode::CONFLICT);
+        assert_eq!(
+            api_admin_invitation(State(host.clone()), auth(&token), plan(5))
+                .await
+                .unwrap_err(),
+            StatusCode::CONFLICT
+        );
+        let _ = api_game_end(
+            State(host.clone()),
+            auth(&token),
+            Json(EndGameBody { game_id: id.into() }),
+        )
+        .await
+        .unwrap();
+        let Json(ended) = api_house(State(open()), auth(&token)).await.unwrap();
+        assert!(ended["active_game"].is_null());
+        assert!(ended["game_id"].is_null());
+        assert_eq!(ended["history"], json!([]));
+
+        let new_id = open_game(&host, &token, GameKind::Tiles).await;
+        let Json(old_link) = api_invite_info(State(open()), check()).await;
+        assert_eq!(old_link["usable"], false);
+        let _ = api_game_join(
+            State(host.clone()),
+            auth(&last.unwrap()),
+            Json(GameJoinBody {
+                game_id: new_id.clone(),
+                playing: true,
+            }),
+        )
+        .await
+        .unwrap();
         let _ = api_game_start(
             State(host.clone()),
-            auth(),
+            auth(&token),
             Json(StartGameBody {
+                game_id: new_id,
                 game: GameKind::Tiles,
                 rules: Some(json!({"allow_custom_house_words":["private"]})),
                 seat_ids: None,
@@ -1655,7 +1799,13 @@ mod tests {
         )
         .await
         .unwrap();
-        let Json(switched) = api_invite_info(State(open()), check()).await;
+        let current = host.house_summary().4;
+        let check_tiles = || {
+            Query(CodeQuery {
+                code: Some(current.clone()),
+            })
+        };
+        let Json(switched) = api_invite_info(State(open()), check_tiles()).await;
         assert_eq!(switched["invitation"]["game"], "tiles");
         assert!(switched["invitation"]["title"].is_null());
         assert!(
@@ -1663,10 +1813,10 @@ mod tests {
                 .get("allow_custom_house_words")
                 .is_none()
         );
-        let _ = api_admin_reset_invites(State(host.clone()), auth())
+        let _ = api_admin_reset_invites(State(host.clone()), auth(&token))
             .await
             .unwrap();
-        let Json(replaced) = api_invite_info(State(host), check()).await;
+        let Json(replaced) = api_invite_info(State(host), check_tiles()).await;
         assert_eq!(replaced["usable"], false);
         assert_eq!(replaced["house_name"], "");
         assert!(replaced["invitation"].is_null());
@@ -1675,15 +1825,6 @@ mod tests {
 
     #[tokio::test]
     async fn setting_the_door_guard_preserves_links_and_transfers_private_seats() {
-        fn auth(token: &str) -> HeaderMap {
-            let mut headers = HeaderMap::new();
-            headers.insert(
-                header::AUTHORIZATION,
-                format!("Bearer {token}").parse().unwrap(),
-            );
-            headers
-        }
-
         let path =
             std::env::temp_dir().join(format!("fch-door-{}.fchhouse", house::random_token_hex(8)));
         let host = HostRuntime::open(HostConfig {
@@ -1691,7 +1832,9 @@ mod tests {
             ..HostConfig::default()
         })
         .unwrap();
-        let (_, _, _, token, code) = host.house_summary();
+        let token = host.house_summary().3;
+        let game_id = open_game(&host, &token, GameKind::Cribbage).await;
+        let code = host.house_summary().4;
         let _ = api_admin_admission(
             State(host.clone()),
             auth(&token),
@@ -1704,6 +1847,7 @@ mod tests {
         let Json(knock) = api_join(
             State(host.clone()),
             Json(JoinBody {
+                playing: Some(true),
                 code,
                 guest_name: "Jo".into(),
             }),
@@ -1737,6 +1881,7 @@ mod tests {
             State(host.clone()),
             guest.clone(),
             Json(StartGameBody {
+                game_id,
                 game: GameKind::Cribbage,
                 seat_ids: None,
                 rules: None,
@@ -1784,7 +1929,9 @@ mod tests {
             ..HostConfig::default()
         })
         .unwrap();
-        let (house_id, _, _, host_token, invite_code) = runtime.house_summary();
+        let (house_id, _, _, host_token, _) = runtime.house_summary();
+        let game_id = open_game(&runtime, &host_token, GameKind::Cribbage).await;
+        let invite_code = runtime.house_summary().4;
 
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -1872,7 +2019,7 @@ mod tests {
             "POST",
             "/api/game/start",
             &[("Authorization", &format!("Bearer {host_token}"))],
-            Some(&json!({"game": "cribbage"}).to_string()),
+            Some(&json!({"game": "cribbage", "game_id": game_id}).to_string()),
         )
         .await;
         assert_eq!(gst, 200);

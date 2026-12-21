@@ -617,22 +617,6 @@ body:not([data-view="family"]) .family-heading,
   color: #7d1f1d;
 }
 
-.cloud-open-house {
-  margin-top: 10px;
-  width: 100%;
-  min-height: 44px;
-  padding: 10px 16px;
-  border: 0;
-  border-radius: 10px;
-  background: var(--felt-gold);
-  color: var(--felt-ink);
-  font-family: inherit;
-  font-weight: 700;
-  font-size: 0.94rem;
-  line-height: 1.2;
-  cursor: pointer;
-}
-
 /* ── View 4: Join a table ── */
 
 .view-join {

@@ -44,7 +44,15 @@ cd relay
 npx --yes wrangler dev --local --port 8964 --var PROVISION_SECRET:fch-local-practice-only
 ```
 
-In a second terminal at the repository root, run `node relay/test/sunday.mjs`. It creates disposable local houses, tests admission and dismissal, exports and restores a live hand, reconnects to the same seat, plays Pitch to a final score and opens each of the other five games.
+In a second terminal at the repository root, run `node relay/test/sunday.mjs`. It creates disposable local houses, tests admission, exports and restores a live hand, reconnects to the same seat and plays Pitch to a final score. Two people join Tiles while three stay on the call. The exercise checks that the same connections can still signal, that the visitors receive no racks or moves, and that the old Pitch invitation is closed. It also opens each other game, including one where the host sits out.
+
+## From one game to the next
+
+The owner opens a game with `PUT /api/admin/invitation`. A new house has no guest link until then. The checked link names this game. Editing the title or expected count keeps the invitation open. Opening another game starts a fresh list of players.
+
+New guests send `playing` with their name and code to `POST /api/join`. Guests who already have a seat use `POST /api/game/join` with `game_id` and `playing` before the deal. The call can stay connected while anyone sits out. The host can also sit out and deal for the others.
+
+The house snapshot carries `game_id` and `playing_seat_ids`. Include that game ID when starting, playing or ending a game over HTTP or when sending a start or move over WebSocket. Only the players receive private views. A final score closes the invitation and preserves the result. A host can also cancel or stop the game with `POST /api/game/end`. Both leave the call connected.
 
 ## Deploy to Cloudflare
 

@@ -377,7 +377,7 @@ export function replayOnTable(parent, view, ctx) {
   } else {
     again.innerHTML = roadBack;
   }
-  again.append('Play again');
+  again.append(ctx.video ? 'Next game' : 'Play again');
   again.onclick = ctx.playAgain;
   parent.append(again);
 }

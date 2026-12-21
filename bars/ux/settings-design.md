@@ -12,7 +12,7 @@ On Sunday the host can deal Pitch from the first view. A player can make the ind
 | **Settings** | The player chooses cards, playing hand, room appearance, display name, and call preferences. | Saved on this device. Reset needs confirmation. | From the game shelf, lobby, or Table Menu — **never on the cold-launch welcome screen or join-a-table screen**. Plain **Settings** (never cute costumes like "My Deck"). Changes appear on the same hand. |
 | **Table Menu** | Each person can check the score, inspect the current rules, use the tools for this hand or step away. | Until Resume. Live play can continue while the menu is open. Solo waits. | One Menu control at the edge of play. |
 
-A visit to Settings or The House from play leaves the hand in place. Closing the sheet goes back to the menu. The top action resumes the current game. Leaving is separate, last and confirmed while a hand is live. Returning to the lobby keeps the live seat, advances its saved view with other plays and puts **Return to table** above the next deal. Starting a different game over a live hand asks separately because that affects everyone.
+A visit to Settings or The House leaves the hand in place. Closing the sheet goes back to the menu. The top action returns to play. Keep starting a game outside the active Table Menu. The last action asks before leaving. **End game** in Solo clears just that game. The host’s **End game** ends play for everyone and keeps the call. **Leave table** disconnects the guest, who can return to the same chair while the game lasts.
 
 ## One sheet
 
@@ -38,7 +38,7 @@ Use the system sans for controls and a book serif for the game and section names
 ## Deal, everyday choices, variations
 
 1. Put a short summary of the saved setup beside the one deal action, above the other games. Guests see the host's choices without disabled copies of all the controls.
-2. Open House Rules on the everyday choices. Keep edits local until Save. A failed save leaves the choices on the sheet. Keep the current deal separate from next Sunday's setup. In Solo, changing a game in progress requires a confirmed new deal.
+2. Open House Rules on the everyday choices. Keep edits local until Save. A failed save leaves the choices on the sheet. Keep the current deal separate from next Sunday's setup. In Solo, pick the setup on the game shelf. The rules at the table describe the current deal.
 3. Fold unusual choices into **House variations**. Only offer a variation where it makes sense. Show its physical consequence beside it. A hidden or unavailable option cannot secretly change the hand.
 
 | Game | Everyday | When someone reaches further |

@@ -73,7 +73,7 @@ const video = new VideoHangout({
   sendMediaState: ms => sendWs({ type: 'update_media_state', ...ms }),
   onStateChange: () => {
     syncMediaUI();
-    if (inGame()) video.mountStreamsIntoSeats(el('game-root'));
+    if (inGame()) showTableVideo();
     else renderSeats();
   },
 });
@@ -107,7 +107,7 @@ function syncModeChrome() {
   show('return-to-hand', !playing && state.activeView);
   show('btn-previous-games', !playing && Boolean(state.house?.history?.length) &&
     (!state.activeView?.finished || state.house.history.length > 1));
-  el('btn-start-game').classList.toggle('primary', !state.activeView || state.activeView.finished);
+
   if (!playing) {
     const view = state.activeView;
     const game = state.house.catalog.find(g => g.kind === view?.kind);
@@ -125,10 +125,10 @@ function sendWs(message) {
   return true;
 }
 
-async function sendAction(action) {
-  const view = state.activeView;
+async function sendAction(view, game_id, action) {
+  if (!game_id || state.house.game_id !== game_id || state.activeView !== view) return;
   const payload = {
-    action, action_id: Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8),
+    game_id, action, action_id: Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8),
     expected_version: ['nerts', 'rolling_green'].includes(view.kind) ? null : view.version,
   };
   el('table-feedback').textContent = '';
@@ -152,10 +152,10 @@ function rememberSeat(token) {
 async function boot() {
   const hash = new URLSearchParams(location.hash.slice(1));
   const query = new URLSearchParams(location.search);
-  const invite = query.get('invite') ?? hash.get('invite') ?? location.pathname.slice(housePath.length).match(/^\/join\/([^/]*)/)?.[1];
+  const invite = hash.has('return') ? null : query.get('invite') ?? hash.get('invite') ?? location.pathname.slice(housePath.length).match(/^\/join\/([^/]*)/)?.[1];
   const seat = hash.get('seat') || hash.get('token') || query.get('token');
   let desktop = hash.get('desktop_token');
-  if (desktop || seat || hash.has('admin')) history.replaceState(null, '', housePath + '/');
+  if (desktop || seat || hash.has('admin') || hash.has('return')) history.replaceState(null, '', housePath + '/');
   applyPrefs(state.prefs);
   bindControls();
   if (invoke) {
@@ -195,6 +195,7 @@ async function boot() {
       rememberSeat(null);
     }
   }
+  if (hash.get('return') && !desktop) return showDoorway(hash.get('return'));
   const credentials = await json('/api/bootstrap', 'GET', null,
     desktop ? { 'X-Desktop-Token': desktop } : {}).catch(() => null);
   if (!credentials) return showDoorway(null, 'Open the invitation from your host to sit down.');
@@ -202,7 +203,7 @@ async function boot() {
   return enterHouse();
 }
 
-const expired = 'This invitation has expired or been replaced. Ask the host for a fresh link.';
+const expired = 'This invitation has ended. Ask the host for a link to the next game.';
 const moved = 'That seat link has been replaced. Ask the host for a fresh one.';
 const claimKey = 'fch_pending_admission_v1' + housePath;
 
@@ -230,47 +231,35 @@ function drawInvitation(house, plan) {
 }
 
 function invitationForm() {
-  const house = state.house;
-  const plan = house.invitation_plan;
-  el('invite-game').replaceChildren(new Option('Just the house', ''),
-    ...house.catalog.map(g => new Option(g.name, g.kind)));
-  el('invite-game').value = plan?.game || '';
-  el('invite-title').value = plan?.title || '';
-  expectedPlayers(plan?.expected_players);
+  const { invitation_plan: plan, invitation } = state.house;
+  show('game-invite', Boolean(plan));
+  if (!plan) return;
+  const game = state.house.catalog.find(g => g.kind === plan.game);
+  el('invite-heading').textContent = invitation?.in_progress ? game.name + ' in progress' : 'Invite to ' + game.name;
+  show('invite-options', !invitation?.in_progress);
+  const title = el('invite-title');
+  title.placeholder = game.name;
+  title.value = plan.title || '';
+  show('invite-details', true);
+  const count = el('invite-count');
+  count.replaceChildren(new Option('Leave open', ''));
+  for (let n = game.min_players; n <= game.max_players; ++n) count.append(new Option(String(n), String(n)));
+  count.value = plan.expected_players || '';
   describeInvitation();
 }
 
-function expectedPlayers(count) {
-  const kind = el('invite-game').value;
-  const g = state.house.catalog.find(g => g.kind === kind);
-  show('invite-details', Boolean(g));
-  const field = el('invite-count');
-  field.replaceChildren();
-  if (!g) return;
-  field.append(new Option('Leave open', ''));
-  for (let n = g.min_players; n <= g.max_players; ++n) field.append(new Option(String(n), String(n)));
-  field.value = count ? String(count) : '';
-  el('invite-title').placeholder = g.name;
-}
-
 function invitationDraft() {
-  const game = el('invite-game').value || null;
   return {
-    game, title: game && el('invite-title').value.trim() || null,
-    expected_players: game && Number(el('invite-count').value) || null,
+    game: state.house.invitation_plan.game, title: el('invite-title').value.trim() || null,
+    expected_players: Number(el('invite-count').value) || null,
   };
 }
 
 function describeInvitation() {
   const draft = invitationDraft();
   const plan = state.house.invitation_plan;
-  const changed = Object.entries(draft).some(([key, value]) => value !== (plan?.[key] ?? null));
-  const live = state.activeView && !state.activeView.finished;
-  const rules = state.house.saved_rules?.[draft.game];
-  const summary = invitationSummary({ ...draft, rules });
-  el('invite-summary').textContent = live
-    ? 'Guests see the game in progress. For the next visit, ' + (summary || 'show just the house') + '.'
-    : summary;
+  const changed = Object.entries(draft).some(([key, value]) => value !== (plan[key] ?? null));
+  el('invite-summary').textContent = invitationSummary({ ...draft, rules: state.house.saved_rules?.[draft.game] });
   show('invite-save', changed);
   el('host-copy-invite').disabled = el('host-share-invite').disabled = changed || !state.house.invite_url;
   el('host-qr').hidden = changed;
@@ -279,20 +268,18 @@ function describeInvitation() {
 }
 
 async function saveInvitation() {
-  const draft = invitationDraft();
-  const updated = await json('/api/admin/invitation', 'PUT', draft);
-  Object.assign(state.house, updated);
-  if (draft.game && (!state.activeView || state.activeView.finished)) state.selectedGame = draft.game;
+  await json('/api/admin/invitation', 'PUT', invitationDraft());
+  await fetchHouse();
+  if (!state.house.invitation_plan) return;
   invitationForm();
-  renderSeats();
-  el('host-link-status').textContent = 'Invitation updated. The same link still works.';
+  el('host-link-status').textContent = 'Invitation updated.';
 }
-
 
 function notice(message, retry) {
   show('join-form', false);
   el('door-status').textContent = message;
   show('door-retry', Boolean(retry));
+  el('door-retry').textContent = 'Try again';
   el('door-retry').onclick = retry || null;
 }
 
@@ -343,6 +330,8 @@ async function showDoorway(code, note = '', privateSeat = null) {
   }
 
   try {
+    const info = privateSeat ? null : await json('/api/invite-info?code=' + encodeURIComponent(code));
+    if (info && !info.usable) return notice(expired);
     if (!state.token) {
       try { state.token = localStorage.getItem(tokenKey); } catch {}
     }
@@ -351,6 +340,7 @@ async function showDoorway(code, note = '', privateSeat = null) {
         // An invitation reopened on the same device must never claim another chair.
         const house = await json('/api/house');
         const seat = house.seats.find(s => s.id === house.your_seat_id);
+        if (info && info.invitation?.game_id !== house.game_id) return notice(expired);
         if (seat) return prepareEntry(code, house, seat, Boolean(privateSeat));
       } catch (error) {
         if (error.status !== 401 && error.status !== 403) throw error;
@@ -358,7 +348,7 @@ async function showDoorway(code, note = '', privateSeat = null) {
       if (privateSeat) return notice(moved);
       rememberSeat(null);
     }
-    await openInvitation(code);
+    prepareEntry(code, info);
   } catch {
     notice('Can’t reach the table. Check your connection and that the host has the house open.',
       () => showDoorway(code, '', privateSeat));
@@ -390,7 +380,14 @@ function prepareEntry(code, info, seat = null, isPrivate = false) {
   name.value = seat?.name || state.prefs.display_name;
   mic.checked = !external && state.prefs.auto_join_audio;
   cam.checked = !external && state.prefs.auto_join_camera && state.prefs.video_layout !== 'audio_only';
-  button.textContent = seat ? 'Return as ' + seat.name : info.require_host_admission ? 'Knock to join' : 'Sit down';
+  const plan = info.invitation;
+  const seated = seat && info.playing_seat_ids?.includes(seat.id);
+  const canJoin = plan && !plan.in_progress && !plan.full && !seated && seat?.role !== 'spectator';
+  show('door-call', canJoin);
+  const action = canJoin ? 'Join ' + gameTitles[plan.game] : 'Join call';
+  button.textContent = seat ? (canJoin ? action : 'Return') + ' as ' + seat.name
+    : info.require_host_admission ? 'Knock to join' + (canJoin ? ' ' + gameTitles[plan.game] : ' call') : action;
+  if (!seated && plan?.full && !plan.in_progress) el('door-status').textContent = 'All seats are taken. You can still join the call.';
   el('door-other').onclick = e => attempt(e.currentTarget, 'door-status', async () => {
     await openInvitation(code);
     name.value = '';
@@ -403,6 +400,7 @@ function prepareEntry(code, info, seat = null, isPrivate = false) {
       el('door-status').textContent = 'Enter your name so the table knows who’s joining.';
       return name.focus();
     }
+    const playing = Boolean(canJoin && e.submitter !== el('door-call'));
     attempt(button, 'door-status', async () => {
       const audio = mic.checked;
       const camera = cam.checked;
@@ -410,10 +408,17 @@ function prepareEntry(code, info, seat = null, isPrivate = false) {
       if (!external || audio) prefs.auto_join_audio = audio;
       if ((!external && state.prefs.video_layout !== 'audio_only') || camera) prefs.auto_join_camera = camera;
       let token = state.token;
+      if (seat && code && !isPrivate) {
+        const current = await json('/api/invite-info?code=' + encodeURIComponent(code));
+        if (!current.usable || current.invitation?.game_id !== info.game_id) return notice(expired);
+      }
+      if (seat && playing) {
+        await json('/api/game/join', 'POST', { game_id: info.game_id, playing: true });
+      }
       if (!seat) {
         let result;
         try {
-          result = await json('/api/join', 'POST', { code, guest_name });
+          result = await json('/api/join', 'POST', { code, guest_name, playing });
         } catch (error) {
           if (error.status === 403) return notice(expired);
           throw error;
@@ -537,15 +542,41 @@ function connectWs() {
   };
 }
 
+let revision = 0;
+async function fetchHouse() {
+  const before = revision;
+  const house = await json('/api/house');
+  if (before === revision) renderHouse(house);
+}
+
 function renderHouse(house) {
-  const changedCatalog = state.house?.catalog !== house.catalog ||
-    state.house?.saved_rules?.pitch?.points_mode !== house.saved_rules?.pitch?.points_mode;
-  if (house.invitation?.game && house.invitation.game !== state.house?.invitation?.game) {
-    state.selectedGame = house.invitation.game;
+  ++revision;
+  const previous = state.house;
+  const changedCatalog = previous?.catalog !== house.catalog ||
+    previous?.saved_rules?.pitch?.points_mode !== house.saved_rules?.pitch?.points_mode;
+  const changed = previous && previous.game_id !== house.game_id;
+  if (changed) {
+    state.joining.clear();
+    if (!house.active_game?.finished) {
+      for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
+    }
+    if (previous.invite_url === house.invite_url) house.invite_url = null;
+  }
+  if (house.invitation?.game) state.selectedGame = house.invitation.game;
+  if (!house.active_game) {
+    if (state.activeView) {
+      el('game-root').replaceChildren();
+      el('visitors').replaceChildren();
+      el('visitors').signature = null;
+      el('table-feedback').textContent = '';
+    }
+    state.activeView = null;
+    state.viewingLobby = false;
+  } else if (!house.active_game.finished) {
+    state.viewingLobby = false;
   }
   state.house = house;
   el('house-title').textContent = house.house_name;
-  show('btn-invite', house.is_admin);
   show('btn-host-drawer', house.is_admin);
   show('menu-open-host', house.is_admin);
   video.configure({
@@ -554,10 +585,12 @@ function renderHouse(house) {
   });
   if (state.ws?.readyState === WebSocket.OPEN) video.syncOnlinePeers(house.online_seat_ids || []);
   if (changedCatalog) renderGameCatalog();
-  renderSeats();
-  renderStewardship();
   if (house.active_game) renderGameView(house.active_game);
   else syncModeChrome();
+  if (!inGame()) renderSeats();
+  renderStewardship();
+  if (houseDialog.open && (changed || !house.game_id || house.invitation?.in_progress)) invitationForm();
+  if (changed && house.is_admin) refreshAdmin();
 }
 
 function presentSeats() {
@@ -567,7 +600,22 @@ function presentSeats() {
 }
 
 function playingSeats() {
-  return presentSeats().filter(s => s.role !== 'spectator').slice(0, selected()?.max_players);
+  const ids = state.house.playing_seat_ids;
+  return presentSeats().filter(s => ids.includes(s.id));
+}
+
+function showTableVideo() {
+  const visitors = el('visitors');
+  const players = state.activeView.state.seats || state.house.playing_seat_ids;
+  const others = video.joined && video.layout === 'around_table'
+    ? presentSeats().filter(s => !players.includes(s.id)) : [];
+  const people = others.map(s => [s, video.getSeatMediaState(s.id)]);
+  const signature = JSON.stringify(people);
+  if (visitors.signature !== signature) {
+    visitors.signature = signature;
+    visitors.replaceChildren(...people.map(([seat, mediaState]) => renderSeatPod(seat, { mediaState })));
+  }
+  video.mountStreamsIntoSeats(el('table-view'));
 }
 
 function renderSeats() {
@@ -580,16 +628,11 @@ function renderSeats() {
   for (const id of state.joining.keys()) {
     if (seats.some(s => s.id === id) || !h.seats.some(s => s.id === id)) state.joining.delete(id);
   }
-  // Only an unfinished hand reserves a particular person's place.
-  const previous = h.active_game?.kind === game.kind && !h.active_game.finished ? h.active_game.state?.seats || [] : [];
-  const away = h.seats.filter(s => previous.includes(s.id) && !seats.includes(s))
-    .slice(0, Math.max(0, previous.length - playing.length));
-  const places = h.seats.filter(s => seats.includes(s) || away.includes(s));
+  const places = h.seats.filter(s => seats.includes(s) || h.playing_seat_ids.includes(s.id));
   const me = Math.max(0, places.findIndex(s => s.id === h.your_seat_id));
   const clockwise = [...places.slice(me), ...places.slice(0, me)];
-  const expected = h.invitation?.game === game.kind && !h.invitation.in_progress
-    ? h.invitation.expected_players : null;
-  const count = Math.max(clockwise.length, clockwise.length > 1 ? 0 : expected || game.min_players);
+  const expected = !h.invitation?.in_progress ? h.invitation?.expected_players : null;
+  const count = h.game_id && clockwise.length === 1 ? Math.max(1, expected || game.min_players) : clockwise.length;
   list.dataset.count = count;
   const existing = new Map([...list.children].map(node => [node.dataset.place, node]));
   for (let i = 0; i < count; ++i) {
@@ -605,7 +648,7 @@ function renderSeats() {
       const online = seats.includes(seat);
       const options = {
         isSelf: self, isOnline: online, mediaState: video.getSeatMediaState(seat.id),
-        statText: !online ? 'Away' : playing.includes(seat) ? role : 'Watching',
+        statText: !online ? 'Away' : role,
       };
       const presentation = JSON.stringify([seat.name, options]);
       if (item.presentation !== presentation) {
@@ -616,8 +659,13 @@ function renderSeats() {
     if (list.children[i] !== item) list.insertBefore(item, list.children[i] || null);
   }
   for (const item of existing.values()) item.remove();
-  el('lobby-seats-line').textContent = seats.length + ' at the table' +
-    (expected > playing.length ? ' · ' + expected + ' expected' : '');
+  const visiting = seats.filter(s => !h.playing_seat_ids.includes(s.id)).length;
+  el('lobby-seats-line').textContent = h.game_id
+    ? (visiting ? (h.invitation?.in_progress ? h.playing_seat_ids.length : playing.length) + ' playing · ' + visiting + ' visiting' : seats.length + ' at the table') +
+      (expected > playing.length ? ' · ' + expected + ' expected' : '')
+    : seats.length > 1 ? seats.length + ' together' : '';
+  show('lobby-seats-line', Boolean(el('lobby-seats-line').textContent));
+  show('seats-list', Boolean(h.game_id || seats.length > 1 || video.joined));
   if (!inGame()) video.mountStreamsIntoSeats(list);
   refreshDealBar();
 }
@@ -630,6 +678,7 @@ function renderGameCatalog() {
     btn.dataset.game = g.kind;
     btn.append(gamePiece(g.kind, state.house.saved_rules?.[g.kind]), element('strong', '', g.name), element('span', 'muted', playerRange(g)));
     btn.onclick = () => {
+      if (state.house.game_id || !state.house.is_admin) return;
       state.selectedGame = g.kind;
       renderSeats();
       el('rules-panel').scrollIntoView({ block: 'center' });
@@ -650,35 +699,60 @@ function refreshDealBar() {
     const picked = button.dataset.game === g.kind;
     button.setAttribute('aria-pressed', String(picked));
   }
-  const plan = state.house.invitation_plan;
-  const title = plan?.game === g.kind && plan.title;
-  el('rules-game-title').textContent = title || g.name;
+  const h = state.house;
+  const open = Boolean(h.game_id);
+  const live = h.invitation?.in_progress;
+  const host = h.is_admin;
+  const optedIn = h.playing_seat_ids.includes(h.your_seat_id);
   const count = playingSeats().length;
-  const rules = state.house.saved_rules?.[g.kind];
+  const full = h.invitation?.full;
+  const title = h.invitation_plan?.title;
+  const rules = live ? h.invitation.rules : h.saved_rules?.[g.kind];
+  show('game-grid', host && !open);
+  show('game-offer', open || host);
+  show('btn-toggle-rules', open || host);
+  show('btn-invite', host && open && !live);
+  show('btn-leave', !host);
+  show('btn-open-game', host && !open);
+  show('btn-join-game', open && !live && myself()?.role !== 'spectator' && (optedIn || !full));
+  show('btn-cancel-game', host && open);
+  el('btn-open-game').textContent = 'Open ' + g.name;
+  const join = el('btn-join-game');
+  join.classList.toggle('plain', optedIn);
+  join.classList.toggle('btn', !optedIn);
+  join.classList.toggle('primary', !optedIn);
+  el('btn-join-game').textContent = optedIn ? 'Sit out' : 'Join ' + g.name;
+  el('btn-cancel-game').textContent = live ? 'End game' : 'Cancel game';
+  el('rules-game-title').textContent = title || g.name;
   const art = el('lobby-pieces');
   const artKey = g.kind + ':' + (rules?.points_mode || '');
   if (art.dataset.piece !== artKey) {
     art.dataset.piece = artKey;
     art.replaceChildren(gamePiece(g.kind, rules));
   }
-  if (!inGame() && state.lobbyRules?.open) state.lobbyRules.updateSeatCount?.(count);
-  const detail = summarizeRules(g.kind, rules, count).split(' · ')[0];
+  const players = live ? h.invitation.expected_players : count;
+  const visiting = open && presentSeats().some(s => !h.playing_seat_ids.includes(s.id));
+  const names = h.seats.filter(s => h.playing_seat_ids.includes(s.id) && (live || h.online_seat_ids.includes(s.id)))
+    .map(s => s.id === h.your_seat_id ? 'You' : s.name);
+  el('who-plays').textContent = visiting && names.length ? new Intl.ListFormat('en').format(names) : '';
+  if (!inGame() && state.lobbyRules?.open) state.lobbyRules.updateSeatCount?.(players);
+  const detail = summarizeRules(g.kind, rules, players).split(' · ')[0];
   el('rules-summary').textContent = title && !title.toLowerCase().includes(g.name.toLowerCase())
     ? g.name + ' · ' + detail : detail;
   const need = g.min_players - count;
-  const host = state.house.is_admin;
   const verb = ['tiles', 'rolling_green'].includes(g.kind) ? 'Start' : 'Deal';
   const arrangement = { 4: 'Fixed partners', 5: 'Call a partner', 6: rules?.six_player_teams === '2v2v2' ? 'Three teams of two' : 'Two teams of three' };
-  el('rules-partners').textContent = g.kind === 'pitch' ? arrangement[count] || playerRange(g) : '';
-  show('btn-start-game', host && need <= 0);
+  el('rules-partners').textContent = g.kind === 'pitch' && arrangement[players] || (live ? '' : playerRange(g));
+  show('btn-start-game', host && open && !live && need <= 0);
   el('btn-start-game').textContent = verb + ' for ' + count;
   updateDealAvailability();
-  let status = host ? '' : 'Waiting for the host to ' + verb.toLowerCase() + '.';
-  if (need > 0) status = need + ' more to ' + verb.toLowerCase() + '.';
-  if (state.joining.size) status = joiningNotice();
-  if (state.activeView && !state.activeView.finished && !host) {
-    status = state.activeView.state.seats?.includes(state.house.your_seat_id)
-      ? 'Your hand is still at the table.' : 'You can join the next deal.';
+  let status = '';
+  if (live) status = 'In progress';
+  else if (open) {
+    if (state.joining.size) status = joiningNotice();
+    else if (!optedIn && full) status = 'All seats taken';
+    else if (need > 0) status = need + ' more to ' + verb.toLowerCase() + '.';
+    else if (!host && optedIn) status = 'Waiting for the host to ' + verb.toLowerCase() + '.';
   }
   if (el('deal-status').textContent !== status) el('deal-status').textContent = status;
 }
@@ -695,8 +769,9 @@ function updateDealAvailability() {
 function editRules() {
   const { kind, name } = selected();
   state.lobbyRules = openRules({
-    kind, name, seatCount: playingSeats().length, readOnly: !state.house.is_admin,
-    rules: state.house.saved_rules?.[kind],
+    kind, name, seatCount: state.house.invitation?.in_progress ? state.house.invitation.expected_players : playingSeats().length,
+    readOnly: !state.house.is_admin || Boolean(state.house.invitation?.in_progress),
+    rules: state.house.invitation?.in_progress ? state.house.invitation.rules : state.house.saved_rules?.[kind],
     onSave: async rules => {
       await request('/api/admin/rules/' + kind, 'PUT', rules);
       state.house.saved_rules[kind] = rules;
@@ -706,47 +781,92 @@ function editRules() {
   });
 }
 
+async function openGame() {
+  if (state.house.game_id) return;
+  await json('/api/admin/invitation', 'PUT', { game: selected().kind });
+  await fetchHouse();
+  if (state.house.game_id) el('btn-invite').focus({ preventScroll: true });
+}
+
+async function changeSeat() {
+  const { game_id, playing_seat_ids, your_seat_id } = state.house;
+  const playing = !playing_seat_ids.includes(your_seat_id);
+  await json('/api/game/join', 'POST', { game_id, playing });
+  await fetchHouse();
+}
+
+async function endGame() {
+  const { game_id, invitation } = state.house;
+  const name = selected().name;
+  const live = invitation?.in_progress;
+  if (!game_id || !await confirmChoice({
+    title: live ? 'End ' + name + ' for everyone?' : 'Cancel ' + name + '?',
+    message: live ? 'The current game and score will be cleared. Everyone can stay on the call.'
+      : 'The invitation will close. Everyone can stay on the call.',
+    action: live ? 'End game' : 'Cancel game', cancel: live ? 'Keep playing' : 'Keep open', danger: true,
+  })) return;
+  await json('/api/game/end', 'POST', { game_id });
+  await fetchHouse();
+}
+
+async function leaveTable() {
+  const h = state.house;
+  const onCall = video.joined && !video.inExternalCall;
+  const live = state.activeView && !state.activeView.finished;
+  if (!await confirmChoice({
+    title: onCall ? 'Leave the table and call?' : 'Leave the table?',
+    message: live ? 'Your cards and seat will be here when you return.' : 'Everyone else can stay.',
+    action: 'Leave table', cancel: 'Stay', danger: true,
+  })) return;
+  if (h.game_id && !h.invitation?.in_progress && h.playing_seat_ids.includes(h.your_seat_id)) {
+    await json('/api/game/join', 'POST', { game_id: h.game_id, playing: false });
+  }
+  clearTimeout(state.reconnectTimer);
+  video.leave();
+  state.ws?.close();
+  state.ws = null;
+  for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
+  el('game-root').replaceChildren();
+  state.activeView = null;
+  show('app-shell', false);
+  show('doorway', true);
+  document.body.classList.remove('in-game');
+  drawInvitation(h.house_name);
+  notice('You left the table.', () => showDoorway(null, '', state.token));
+  el('door-retry').textContent = 'Return to table';
+}
+
 async function deal() {
   const { kind, name } = selected();
+  const { game_id, invitation } = state.house;
+  if (!game_id || invitation?.in_progress) return;
   state.dealing = true;
   try {
     const seats = playingSeats().map(s => s.id);
-    const live = state.activeView && !state.activeView.finished;
-    if (live || state.joining.size) {
-      const warnings = [];
-      if (live) warnings.push('This ends the hand in progress for everyone at the table.');
-      if (state.joining.size) warnings.push(joiningNotice() + ' They won’t be in this deal.');
+    if (state.joining.size) {
       if (!await confirmChoice({
         title: 'Start ' + name + ' for ' + seats.length + '?',
-        action: el('btn-start-game').textContent, danger: Boolean(live), message: warnings.join(' '),
+        action: el('btn-start-game').textContent, message: joiningNotice() + ' They won’t be in this deal.',
       })) return refreshDealBar();
       const current = playingSeats();
-      if (current.length !== seats.length || current.some((s, i) => s.id !== seats[i])) return refreshDealBar();
+      if (game_id !== state.house.game_id || current.length !== seats.length ||
+          current.some((s, i) => s.id !== seats[i])) return refreshDealBar();
     }
     if (seats.length < selected().min_players) return refreshDealBar();
     const rules = resolveGameRules(kind, state.house.saved_rules?.[kind], seats.length);
-    const data = await json('/api/game/start', 'POST', { game: kind, rules, seat_ids: seats });
+    await json('/api/game/start', 'POST', { game_id, game: kind, rules, seat_ids: seats });
     state.joining.clear();
-    state.viewingLobby = false;
-    renderGameView(data.view);
+    if (game_id === state.house.game_id && !state.house.invitation?.in_progress) await fetchHouse();
   } finally { state.dealing = false; }
 }
 
-async function playAgain() {
-  const view = state.activeView;
-  if (!view?.finished || !state.house.is_admin || state.dealing) return;
-  state.selectedGame = view.kind;
-  const here = playingSeats();
-  const previous = view.state.seats;
-  if (here.length < selected().min_players || state.joining.size ||
-      (previous && (previous.length !== here.length || here.some(s => !previous.includes(s.id))))) {
-    state.viewingLobby = true;
-    syncModeChrome();
-    renderSeats();
-    return;
-  }
-  try { await deal(); }
-  catch (error) { el('table-feedback').textContent = error.message; }
+function afterGame() {
+  if (!state.activeView?.finished) return;
+  menu.close();
+  state.viewingLobby = true;
+  syncModeChrome();
+  renderSeats();
+  if (state.house.is_admin) el('btn-open-game').focus({ preventScroll: true });
 }
 
 function previousGames() {
@@ -808,19 +928,20 @@ function renderGameView(view) {
     seatCount: view.state.seats?.length, readOnly: true, trump: view.state.trump,
   });
   const count = view.state.seats?.length || view.state.players?.length;
-  tools.update(view, gameName, count, state.house.house_name, newGame);
+  const gameId = state.house.game_id;
+  tools.update(view, gameName, count, state.house.house_name, newGame, state.prefs, state.house.is_admin);
   const root = el('game-root');
   renderers[view.kind](root, view, {
     newGame, seats: state.house.seats, onlineSeatIds: state.house.online_seat_ids,
     mySeatId: view.seat || state.house.your_seat_id, isAdmin: state.house.is_admin,
-    video, sendAction, previousGames, prefs: state.prefs,
-    playAgain: state.house.is_admin && view.finished ? playAgain : undefined,
+    video, sendAction: action => sendAction(view, gameId, action), previousGames, prefs: state.prefs,
+    playAgain: state.house.is_admin && view.finished ? afterGame : undefined,
     rerender: () => { if (state.activeView === view) renderGameView(view); },
     setScoreSheet: tools.setScoreSheet,
     setTableMenuContent: tools.setTableMenuContent,
     closeTableMenu: () => menu.close(),
   });
-  video.mountStreamsIntoSeats(root);
+  showTableVideo();
 }
 
 let adminVersion = 0;
@@ -829,10 +950,10 @@ async function refreshAdmin() {
   try {
     const updated = await json('/api/house');
     if (version !== adminVersion || updated.house_id !== state.house.house_id) return;
+    if (updated.game_id !== state.house.game_id) return;
     for (const key of ['is_admin', 'pending_admissions', 'invite_url', 'require_host_admission', 'seats']) {
       state.house[key] = updated[key];
     }
-    show('btn-invite', updated.is_admin);
     show('btn-host-drawer', updated.is_admin);
     show('menu-open-host', updated.is_admin);
     renderSeats();
@@ -1076,16 +1197,15 @@ async function checkForUpdates() {
 
 function bindHouse() {
   el('btn-host-drawer').onclick = el('btn-invite').onclick = el('menu-open-host').onclick = openHouse;
-  el('invite-game').onchange = () => {
-    el('invite-title').value = '';
-    expectedPlayers();
-    describeInvitation();
-  };
   el('invite-title').oninput = el('invite-count').onchange = describeInvitation;
   el('invite-save').onclick = e => attempt(e.currentTarget, 'invite-summary', saveInvitation);
   el('host-copy-invite').onclick = () => copyLink('host');
   el('host-share-invite').onclick = e => attempt(e.currentTarget, 'host-link-status', async () => {
-    try { await navigator.share({ title: 'Family Card House', url: state.house.invite_url }); }
+    const plan = state.house.invitation;
+    const game = gameTitles[plan.game];
+    const text = plan.in_progress ? 'Join the call at ' + state.house.house_name
+      : 'Join ' + game + ' at ' + state.house.house_name;
+    try { await navigator.share({ title: plan.title || game, text, url: state.house.invite_url }); }
     catch (error) { if (error.name !== 'AbortError') await copyLink('host'); }
   });
   el('device-copy').onclick = () => copyLink('device');
@@ -1200,16 +1320,13 @@ function bindControls() {
     syncMediaUI();
     tools.open();
   };
-  el('btn-back-lobby').onclick = async () => {
-    if (!state.activeView.finished && !await confirmChoice({
-      title: 'Go to the lobby?', action: 'Go to lobby',
-      message: 'Your seat and cards stay at the table. The others can keep playing.',
-    })) return;
-    menu.close();
-    state.viewingLobby = true;
-    syncModeChrome();
-    renderSeats();
-    el('btn-return-table').focus();
+  el('btn-open-game').onclick = e => attempt(e.currentTarget, 'deal-status', openGame);
+  el('btn-join-game').onclick = e => attempt(e.currentTarget, 'deal-status', changeSeat);
+  el('btn-cancel-game').onclick = e => attempt(e.currentTarget, 'deal-status', endGame);
+  el('btn-leave').onclick = e => attempt(e.currentTarget, 'deal-status', leaveTable);
+  el('menu-exit').onclick = e => {
+    if (state.activeView?.finished) return afterGame();
+    return attempt(e.currentTarget, 'menu-media-status', state.house.is_admin ? endGame : leaveTable);
   };
   el('btn-previous-games').onclick = () => openPaperPadOverlay(null, previousGames);
   el('btn-return-table').onclick = () => {

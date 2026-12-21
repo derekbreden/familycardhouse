@@ -136,6 +136,8 @@ const GUEST_API_METHODS = new Map([
   ["/api/admission", new Set(["GET"])],
   ["/api/house", new Set(["GET"])],
   ["/api/seat/name", new Set(["POST"])],
+  ["/api/game/join", new Set(["POST"])],
+  ["/api/game/end", new Set(["POST"])],
   ["/api/game/start", new Set(["POST"])],
   ["/api/game/action", new Set(["POST"])],
 ]);
@@ -590,7 +592,7 @@ export async function validateBundle(bundle) {
   };
 }
 
-function buildDefaultHouse(houseId, houseName, hostName, adminToken, inviteCode, nowMs) {
+function buildDefaultHouse(houseId, houseName, hostName, adminToken, nowMs) {
   // Exact field order matching crates/fch-core/src/house.rs for byte-compatible SHA-256.
   return {
     schema_version: 1,
@@ -613,19 +615,7 @@ function buildDefaultHouse(houseId, houseName, hostName, adminToken, inviteCode,
         joined_at_ms: nowMs,
       },
     ],
-    invites: [
-      {
-        code: inviteCode,
-        label: "Family invite",
-        default_role: "player",
-        require_host_admission: false,
-        created_at_ms: nowMs,
-        expires_at_ms: null,
-        revoked: false,
-        max_uses: null,
-        uses: 0,
-      },
-    ],
+    invites: [],
     pending_admissions: [],
     history: [],
     active_game: null,
@@ -1150,6 +1140,7 @@ async function authorizeManagedProvision(request, body, env) {
 }
 
 function currentInvitation(house) {
+  if (!house?.game_id) return null;
   return house?.invites?.findLast(i => i && i.code && !i.revoked &&
     (i.expires_at_ms == null || Date.now() < i.expires_at_ms) &&
     (i.max_uses == null || i.uses < i.max_uses));
@@ -1165,7 +1156,7 @@ async function provisionManagedHouse(env, origin, opts) {
   const hostName = sanitizeLabel(opts.hostName, "Host", 32);
   const adminToken = opts.adminToken || randomHex(24);
   const adminTokenHash = await sha256Hex(adminToken);
-  const inviteCode = opts.bundle ? currentInvitation(opts.bundle.house)?.code || "" : randomHex(10);
+  const inviteCode = currentInvitation(opts.bundle?.house)?.code || "";
   const nowMs = Date.now();
 
   let bundlePayload;
@@ -1181,7 +1172,7 @@ async function provisionManagedHouse(env, origin, opts) {
       exportedAtMs: check.exportedAtMs,
     };
   } else {
-    const house = buildDefaultHouse(houseId, houseName, hostName, adminToken, inviteCode, nowMs);
+    const house = buildDefaultHouse(houseId, houseName, hostName, adminToken, nowMs);
     const houseJson = JSON.stringify(house);
     const sha256 = await sha256Hex(houseJson);
     bundlePayload = {
@@ -1233,7 +1224,7 @@ async function provisionManagedHouse(env, origin, opts) {
       ...(includeCredentials
         ? {
             admin_token: adminToken,
-            invite_code: effectiveInviteCode,
+            invite_code: effectiveInviteCode || null,
             invite_link: effectiveInviteCode ? `${origin}/v1/managed/${houseId}/join/${effectiveInviteCode}` : null,
           }
         : {}),
@@ -4524,7 +4515,7 @@ export class ManagedHouseRoom {
     // An unseated signal-only visitor cannot bypass admission, consume a limited
     // invitation or receive a game view. The table uses POST /api/join first.
     const code = url.searchParams.get("invite");
-    if (!identity && !supplied && code && code.length <= MAX_AUTH_LEN && house?.invites?.some(i =>
+    if (!identity && !supplied && code && code.length <= MAX_AUTH_LEN && house?.game_id && house.invites?.some(i =>
       !i.revoked && !i.require_host_admission && i.max_uses == null && constantTimeEqual(i.code, code) &&
       (i.expires_at_ms == null || Date.now() < i.expires_at_ms))) {
       identity = {

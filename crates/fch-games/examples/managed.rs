@@ -2,7 +2,7 @@
 //! State is serialized as a string to preserve the deck's 64-bit RNG and bundle checksum.
 
 use fch_core::{
-    AdmissionStatus, GameEngine, GameKind, House, JoinOutcome, SeatId,
+    AdmissionStatus, GameEngine, GameKind, House, JoinOutcome, SeatId, SeatView,
     house::{self, ActiveGameSnapshot, InvitationUpdate},
 };
 use fch_games::{catalog, create_game, default_rules, invitation, restore_game};
@@ -49,6 +49,9 @@ type ResultBody = Result<Value, (u16, String)>;
 fn invalid(reason: impl ToString) -> (u16, String) {
     (400, reason.to_string())
 }
+fn conflict(reason: impl ToString) -> (u16, String) {
+    (409, reason.to_string())
+}
 
 impl Visit {
     fn invitation(&self) -> Option<Value> {
@@ -58,6 +61,23 @@ impl Visit {
         )
     }
 
+    fn view(&self, id: &str) -> Option<SeatView> {
+        self.game
+            .as_deref()
+            .and_then(|game| invitation::player_view(game, id))
+    }
+
+    fn invite_code(&self) -> Option<&str> {
+        self.house.game_id.as_ref()?;
+        let now = house::now_epoch_ms();
+        self.house
+            .invites
+            .iter()
+            .rev()
+            .find(|i| i.is_usable(now))
+            .map(|i| i.code.as_str())
+    }
+
     fn snapshot(&self, id: &str) -> Value {
         let h = &self.house;
         let now = house::now_epoch_ms();
@@ -65,7 +85,7 @@ impl Visit {
             .seats
             .iter()
             .any(|s| s.active && s.id == id && s.role.can_manage_house());
-        let invite = h.invites.iter().rev().find(|i| admin && i.is_usable(now));
+        let invite = self.invite_code().filter(|_| admin);
         let waiting: Vec<_> = h
             .pending_admissions
             .iter()
@@ -75,13 +95,14 @@ impl Visit {
         json!({
             "type": "house_state", "house_id": h.id, "house_name": h.name,
             "your_seat_id": id, "is_admin": admin, "connection_mode": "managed_cloud",
-            "invite_url": invite.map(|i| format!("{}/join/{}", self.url, i.code)),
-            "require_host_admission": invite.is_some_and(|i| i.require_host_admission),
+            "invite_url": invite.map(|code| format!("{}/join/{code}", self.url)),
+            "require_host_admission": h.admission_required(),
             "invitation": self.invitation(), "invitation_plan": h.invitation_plan,
+            "game_id": h.game_id, "playing_seat_ids": h.playing_seat_ids,
             "seats": h.public_seats(), "online_seat_ids": self.online,
-            "pending_admissions": waiting, "saved_rules": h.saved_rules, "default_game": h.default_game,
+            "pending_admissions": waiting, "saved_rules": invitation::public_saved_rules(h), "default_game": h.default_game,
             "catalog": catalog(), "history": h.history,
-            "active_game": self.game.as_ref().map(|g| g.view_for(Some(id.into()))),
+            "active_game": self.view(id),
             "ice_servers": [{"urls": ["stun:stun.cloudflare.com:3478", "stun:stun.l.google.com:19302"]}]
         })
     }
@@ -89,34 +110,26 @@ impl Visit {
     fn deal(&mut self, input: Value) -> Result<(), (u16, String)> {
         #[derive(Deserialize)]
         struct Deal {
+            game_id: String,
             game: GameKind,
             rules: Option<Value>,
             seat_ids: Option<Vec<String>>,
         }
         let Deal {
+            game_id,
             game,
             rules,
             seat_ids,
         } = serde_json::from_value(input).map_err(invalid)?;
         let h = &mut self.house;
-        let available = |s: &fch_core::Seat| s.active && s.role.can_play();
-        let seats = seat_ids.unwrap_or_else(|| {
-            h.seats
-                .iter()
-                .filter(|s| available(s) && self.online.contains(&s.id))
-                .take(game.max_players())
-                .map(|s| s.id.clone())
-                .collect()
-        });
-        if seats
-            .iter()
-            .any(|id| !h.seats.iter().any(|s| available(s) && &s.id == id))
-        {
-            return Err(invalid("Check who is sitting down before you deal."));
-        }
+        let seats = h
+            .deal_seats(&game_id, game, seat_ids, &self.online)
+            .map_err(conflict)?;
         let saved = rules.or_else(|| h.saved_rules.get(&game).cloned());
         let rules = invitation::rules_for_deal(game, seats.len(), saved.clone());
-        self.game = Some(create_game(game, seats, rules).map_err(invalid)?);
+        let engine = create_game(game, seats, rules).map_err(invalid)?;
+        h.playing_seat_ids = engine.seats().to_vec();
+        self.game = Some(engine);
         if let Some(rules) = saved {
             h.save_rules(game, rules);
         }
@@ -128,19 +141,22 @@ impl Visit {
     fn play(&mut self, id: &str, input: Value) -> Result<(), (u16, String)> {
         #[derive(Deserialize)]
         struct Play {
+            game_id: String,
             action_id: Option<String>,
             expected_version: Option<u64>,
             action: Value,
         }
         let Play {
+            game_id,
             action_id,
             expected_version,
             action,
         } = serde_json::from_value(input).map_err(invalid)?;
+        self.house.check_game(&game_id).map_err(conflict)?;
         let g = self
             .game
             .as_mut()
-            .ok_or_else(|| invalid("No active game at the table."))?;
+            .ok_or_else(|| conflict("The game hasn't started."))?;
         let h = &mut self.house;
         if !g.seats().iter().any(|s| s == id) {
             return Err((403, "Wait for the next game to play.".into()));
@@ -152,7 +168,7 @@ impl Visit {
         }
         let result = g
             .apply_action(id.into(), expected_version, action)
-            .map_err(|err| (409, err.to_string()))?;
+            .map_err(conflict)?;
         let started_at_ms = h.active_game.as_ref().unwrap().started_at_ms;
         h.record_match(g.as_ref(), started_at_ms, result);
         self.save_game(started_at_ms);
@@ -184,9 +200,10 @@ impl Visit {
                 continue;
             };
             let msg = match update {
-                "game" => json!(fch_core::ServerMessage::GameView(
-                    self.game.as_ref().unwrap().view_for(Some(id.clone()))
-                )),
+                "game" => {
+                    let Some(view) = self.view(id) else { continue };
+                    json!(fch_core::ServerMessage::GameView(view))
+                }
                 "admin" if seat.role.can_manage_house() => json!({"type":"admin_changed"}),
                 "admin" => continue,
                 _ => self.snapshot(id),
@@ -194,15 +211,8 @@ impl Visit {
             messages.insert(id, msg);
         }
         let raw = serde_json::to_string(&self.house).unwrap();
-        let code = self
-            .house
-            .invites
-            .iter()
-            .rev()
-            .find(|i| i.is_usable(house::now_epoch_ms()))
-            .map(|i| &i.code);
         json!({"body": body, "messages": messages, "house_json": raw,
-            "sha256": house::sha256_hex(raw.as_bytes()), "invite_code": code})
+            "sha256": house::sha256_hex(raw.as_bytes()), "invite_code": self.invite_code()})
     }
 
     fn dispatch(&mut self, operation: &str, actor: Option<String>, input: Value) -> ResultBody {
@@ -213,10 +223,11 @@ impl Visit {
         let mut update = "";
         let body = match operation {
             "invite-info" => {
-                let invite = h
-                    .invites
-                    .iter()
-                    .find(|i| house::constant_time_eq(&i.code, text("code")) && i.is_usable(now));
+                let invite = h.invites.iter().find(|i| {
+                    h.game_id.is_some()
+                        && house::constant_time_eq(&i.code, text("code"))
+                        && i.is_usable(now)
+                });
                 json!({
                     "house_name": if invite.is_some() { &h.name } else { "" },
                     "usable": invite.is_some(),
@@ -224,7 +235,11 @@ impl Visit {
                     "invitation": if invite.is_some() { self.invitation() } else { None }
                 })
             }
-            "join" => match h.join_with_invite(text("code"), text("guest_name")) {
+            "join" => match h.join_with_invite(
+                text("code"),
+                text("guest_name"),
+                input["playing"].as_bool().unwrap_or(true),
+            ) {
                 Ok(JoinOutcome::Seated(seat)) => {
                     update = "house";
                     json!({"outcome": "seated", "seat": seat})
@@ -261,7 +276,8 @@ impl Visit {
                     .iter_mut()
                     .find(|s| s.active && s.id == id)
                     .ok_or_else(|| (401, "Your seat has moved.".to_string()))?;
-                if (operation.starts_with("admin/") || operation == "game/start")
+                if (operation.starts_with("admin/")
+                    || matches!(operation, "game/start" | "game/end"))
                     && !seat.role.can_manage_house()
                 {
                     return Err((403, "Only the host can do that.".into()));
@@ -277,50 +293,75 @@ impl Visit {
                         seat.name = name;
                         json!({"name": seat.name})
                     }
-                    "game/start" | "game/action" => {
-                        if operation == "game/start" {
-                            self.deal(input)?;
-                        } else {
-                            self.play(&id, input)?;
+                    "game/join" => {
+                        let playing = input["playing"]
+                            .as_bool()
+                            .ok_or_else(|| invalid("Choose whether to play."))?;
+                        h.set_playing(&id, text("game_id"), playing)
+                            .map_err(conflict)?;
+                        json!({"ok":true})
+                    }
+                    "game/end" => {
+                        h.end_game(text("game_id")).map_err(conflict)?;
+                        self.game = None;
+                        json!({"ok":true})
+                    }
+                    "game/start" => {
+                        self.deal(input)?;
+                        json!({"view": self.view(&id)})
+                    }
+                    "game/action" => {
+                        self.play(&id, input)?;
+                        if self.house.game_id.is_some() {
+                            update = "game";
                         }
-                        update = "game";
-                        json!({"view": self.game.as_ref().unwrap().view_for(Some(id))})
+                        json!({"view": self.view(&id)})
                     }
                     "admin/invitation" => {
                         let choice: InvitationUpdate =
                             serde_json::from_value(input).map_err(invalid)?;
-                        h.invitation_plan = choice.plan().map_err(invalid)?;
-                        if let Some(p) = &h.invitation_plan {
-                            h.default_game = p.game;
-                        }
-                        json!({"invitation_plan": h.invitation_plan, "invitation": self.invitation()})
+                        let plan = choice
+                            .plan()
+                            .map_err(invalid)?
+                            .ok_or_else(|| invalid("Choose a game."))?;
+                        h.open_game(&id, plan).map_err(conflict)?;
+                        self.game = None;
+                        json!({"invitation_plan": self.house.invitation_plan, "invitation": self.invitation(),
+                            "game_id": self.house.game_id, "playing_seat_ids": self.house.playing_seat_ids})
                     }
                     "admin/admission" => {
                         let guarded = input["require_host_admission"]
                             .as_bool()
                             .ok_or_else(|| invalid("Choose how people join."))?;
-                        for i in h.invites.iter_mut().filter(|i| !i.revoked) {
-                            i.require_host_admission = guarded;
-                        }
+                        h.set_admission_required(guarded);
                         update = "admin";
                         json!({"require_host_admission":guarded})
                     }
-                    "admin/invites/reset" => {
-                        let guarded = h
-                            .invites
-                            .iter()
-                            .rev()
-                            .find(|i| i.is_usable(now))
-                            .is_some_and(|i| i.require_host_admission);
-                        h.reset_all_invites();
-                        h.invites.last_mut().unwrap().require_host_admission = guarded;
-                        for r in &mut h.pending_admissions {
-                            if r.status == AdmissionStatus::Pending {
-                                r.status = AdmissionStatus::Denied;
-                            }
+                    "admin/invite" | "admin/invites/reset" => {
+                        if h.game_id.is_none() {
+                            return Err(conflict("Open a game to invite people."));
                         }
+                        let invite = if operation == "admin/invites/reset" {
+                            h.reset_all_invites()
+                        } else {
+                            #[derive(Deserialize)]
+                            struct Link {
+                                label: Option<String>,
+                                #[serde(default)]
+                                require_host_admission: bool,
+                                expires_in_ms: Option<u64>,
+                                max_uses: Option<u32>,
+                            }
+                            let link: Link = serde_json::from_value(input).map_err(invalid)?;
+                            h.create_invite(
+                                link.label.unwrap_or_else(|| "Family invite".to_string()),
+                                link.require_host_admission,
+                                link.expires_in_ms,
+                                link.max_uses,
+                            )
+                        };
                         update = "admin";
-                        json!({"ok": true})
+                        json!({"invite": invite})
                     }
                     _ => {
                         let (prefix, key) = operation.rsplit_once('/').ok_or_else(missing)?;
@@ -385,6 +426,7 @@ fn answer(bytes: &[u8]) -> ResultBody {
         .map(|a| restore_game(a.game, a.state.clone()))
         .transpose()
         .map_err(|_| (409, "This hand could not be reopened.".into()))?;
+    house.restore_game_scope(game.as_ref().is_some_and(|g| g.is_finished()));
     let mut visit = Visit {
         house,
         game,

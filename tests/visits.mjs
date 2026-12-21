@@ -66,6 +66,10 @@ async function house(role) {
   }
   const { seat_token: admin, seat_id: owner } = await request('bootstrap');
   const info = () => request('house', admin);
+  const openPitch = () => request('admin/invitation', admin, {
+    game: 'pitch', expected_players: 5, title: 'Sunday Pitch',
+  }, 'PUT');
+  let { game_id } = await openPitch();
   const initial = await info();
   const code = initial.invite_url.split('/join/').at(-1);
   // Repeatable practice shuffles give either visitor cards to play even
@@ -97,7 +101,7 @@ async function house(role) {
       const snapshot = await info();
       if (snapshot.online_seat_ids.length !== 5) { started = false; return; }
       if (!snapshot.active_game) {
-        await request('game/start', admin, { game: 'pitch', rules, seat_ids: snapshot.seats.map(s => s.id) });
+        await request('game/start', admin, { game_id, game: 'pitch', rules, seat_ids: snapshot.seats.map(s => s.id) });
       }
     } else if (!invited && !knocking && participants.includes(owner) && participants.length === 4) {
       knocking = true;
@@ -128,7 +132,7 @@ async function house(role) {
         if (socket.readyState !== WebSocket.OPEN) return;
         const action = choose(view);
         if (action) socket.send(JSON.stringify({
-          type: 'game_action', expected_version: view.version, action,
+          type: 'game_action', game_id, expected_version: view.version, action,
         }));
       }, 1100);
     });
@@ -138,13 +142,13 @@ async function house(role) {
   // Give the returning host real scores to look back at. No fixtures or
   // edits to the save file. Each player sees only their own hand.
   async function lastSunday(players) {
-    let { view } = await request('game/start', admin, { game: 'pitch', rules });
+    let { view } = await request('game/start', admin, { game_id, game: 'pitch', rules });
     for (let turn = 0; !view.finished && turn < 2000; turn++) {
       const token = players.get(view.active_seats[0]) ?? admin;
       const { active_game } = await request('house', token);
       const action = view.phase === 'hand_summary' ? { action: 'next_hand' } : choose(active_game);
       if (!action) throw Error('No Pitch move during ' + view.phase);
-      ({ view } = await request('game/action', token, { action, expected_version: view.version }));
+      ({ view } = await request('game/action', token, { action, game_id, expected_version: view.version }));
     }
     if (!view.finished) throw Error('First match did not finish.');
     const exited = once(host, 'exit');
@@ -159,10 +163,13 @@ async function house(role) {
     const { seat } = await request('join', null, { code, guest_name });
     players.set(seat.id, seat.session_token);
   }
-  if (!invited) await lastSunday(players);
-  await request('admin/invitation', admin, {
-    game: 'pitch', expected_players: 5, title: 'Sunday Pitch',
-  }, 'PUT');
+  if (!invited) {
+    await lastSunday(players);
+    ({ game_id } = await openPitch());
+    for (const [id, token] of players) {
+      if (id !== owner) await request('game/join', token, { game_id, playing: true });
+    }
+  }
   for (const [id, token] of players) {
     if (invited || id !== owner) await sit(token);
   }

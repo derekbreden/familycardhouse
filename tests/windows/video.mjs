@@ -105,7 +105,9 @@ try {
   const tablet = await seat(1024, 'delay');
   const phone = await seat(390);
   await desk.goto(base);
-  await desk.locator('#btn-host-drawer').click();
+  await desk.locator('#btn-open-game').click();
+  await desk.locator('#btn-invite').click();
+  await desk.locator('#host-qr svg').waitFor();
   const invite = await desk.locator('#host-invite-url').inputValue();
   await desk.locator('#host-dialog').getByRole('button', { name: 'Done' }).click();
   await desk.locator('#btn-video-toggle').click();

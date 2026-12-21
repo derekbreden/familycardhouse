@@ -87,9 +87,9 @@ export function sheet(id, title, action = 'Done') {
   return { dialog, head, heading, done, body };
 }
 
-export function confirmChoice({ title, message, action, danger = false }) {
+export function confirmChoice({ title, message, action, danger = false, cancel = 'Cancel' }) {
   return new Promise(resolve => {
-    const { dialog, done, body } = sheet('confirm-choice', title, 'Cancel');
+    const { dialog, done, body } = sheet('confirm-choice', title, cancel);
     const ok = element('button', 'btn primary' + (danger ? ' destructive' : ''), action);
     ok.onclick = () => dialog.close('yes');
     body.append(element('p', '', message), ok);
@@ -274,17 +274,12 @@ function guide(kind, rules, count) {
 // The menu is mounted once. Incoming plays may change the tools for a hand
 // while someone is looking at the rules or using the call controls.
 const menuMarks = {
-  guide: 'M22 12a10 10 0 11-20 0 10 10 0 1120 0ZM9 9a3 3 0 116 0c0 2-3 2-3 5m0 3v.1',
+  guide: 'M12 6C9 4 6 4 2 5v14c4-1 7-1 10 1 3-2 6-2 10-1V5c-4-1-7-1-10 1Zm0 0v14m5-15v6',
   word: 'M17 10a7 7 0 11-14 0 7 7 0 1114 0ZM15 15l6 6M8 12l2-5 2 5m-3-1h2',
   flag: 'M5 22V3c6-4 8 4 15 0v11c-7 4-9-4-15 0',
   scores: 'M6 3h12a2 2 0 012 2v16H4V5a2 2 0 012-2ZM8 2v3m8-3v3M8 10h8m-8 5h3m3 0h2m-4-5v8',
-  rules: 'M12 6C9 4 6 4 2 5v14c4-1 7-1 10 1 3-2 6-2 10-1V5c-4-1-7-1-10 1Zm0 0v14m5-15v6',
-  settings: 'M3 6h4m4 0h10M3 12h11m4 0h3M3 18h5m4 0h9M11 6a2 2 0 11-4 0 2 2 0 114 0ZM18 12a2 2 0 11-4 0 2 2 0 114 0ZM12 18a2 2 0 11-4 0 2 2 0 114 0Z',
-  replay: 'M4 4v6h6M4 10a8.5 8.5 0 1 1 1 7',
-  fresh: 'M5 18 2 6q0-1 1-1l9-2M9 6l12 2-2 14-12-2ZM12 14h5m-2-2.5-.8 5',
-  games: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
   home: 'M2 11 12 3l10 8m-17-2v12h5v-7h4v7h5V9',
-  lobby: 'M11 4H4v16h7m-1-8h12m-5-5 5 5-5 5',
+  exit: 'M11 4H4v16h7m-1-8h12m-5-5 5 5-5 5',
   cards: 'M4 17 2 6l10-3M9 6l12 2-2 14-12-2Z',
   voice: 'M4 5h10q2 0 2 2v3l6-4v12l-6-4v3q0 2-2 2H4q-2 0-2-2V7q0-2 2-2Z',
 };
@@ -310,7 +305,8 @@ export function tableMenu(dialog, { solo = false, gamePiece, summarizeRules }) {
       if (hintID) detail.id = hintID;
       label.append(detail);
     }
-    control.append(menuMark(key), label);
+    if (key) control.append(menuMark(key));
+    control.append(label);
     return control;
   };
   const head = element('div', 'sheet-head');
@@ -319,37 +315,36 @@ export function tableMenu(dialog, { solo = false, gamePiece, summarizeRules }) {
   const art = element('div', 'menu-art');
   const identity = element('div', 'menu-identity');
   const sub = element('small');
-  identity.append(heading, sub);
-  const resume = element('button', 'btn primary', solo ? 'Resume' : 'Back to table');
+  const teams = element('small', 'menu-teams');
+  identity.append(heading, sub, teams);
+  const resume = element('button', 'btn primary', 'Back to table');
   resume.autofocus = true;
   resume.onclick = () => dialog.close();
   head.append(art, identity, resume);
 
   const body = element('div', 'sheet-body');
   const score = row('scores', solo ? 'score' : 'menu-score', 'Score sheet');
-  const rules = row('rules', solo ? 'rules' : 'menu-open-rules', 'House Rules', '', solo ? 'rule-summary' : 'menu-rules');
+  const rules = row(null, solo ? 'rules' : 'menu-open-rules', 'House Rules', '', solo ? 'rule-summary' : 'menu-rules');
   const tools = element('div', 'sheet-stack hand-tools');
   tools.id = solo ? 'game-actions' : 'menu-game-actions';
   const help = row('guide', 'menu-guide', 'How to play');
-  const section = (...items) => {
-    const group = element('div', 'menu-group');
-    group.append(...items);
-    body.append(group);
+  const group = (name, ...items) => {
+    const wrapper = element('div', name);
+    wrapper.append(...items);
+    return wrapper;
   };
-  section(score, tools, rules, help);
-  if (!solo) {
+  const settings = row(null, solo ? 'deck' : 'menu-open-prefs', 'Settings', '', 'settings-hint');
+  body.append(group('menu-group', group('menu-quick', score, help), tools),
+    group('menu-group menu-values', rules, settings));
+  if (solo) {
+    body.append(row('cards', 'replay', 'Replay this deal', 'Same cards'));
+  } else {
     const call = get('menu-call');
     call.querySelector('.call-title').prepend(menuMark('voice'));
-    section(call, row('home', 'menu-open-host', 'The House', 'Invitations & guests', 'menu-at-door'));
+    body.append(group('menu-group', call, row('home', 'menu-open-host', 'The House', 'Invitations & guests', 'menu-at-door')));
   }
-  section(row('settings', solo ? 'deck' : 'menu-open-prefs', 'Settings', '', 'settings-hint'));
-  if (solo) {
-    section(row('replay', 'replay', 'Replay this deal', 'Same cards, same starting score'),
-      row('fresh', 'new', 'New game', 'Choose rules and start at zero'),
-      row('games', 'choose-game', 'Choose another game'));
-  } else {
-    section(row('lobby', 'btn-back-lobby', 'Go to lobby', 'Keep your seat and cards', 'lobby-hint'));
-  }
+  const exit = row('exit', 'menu-exit', '');
+  body.append(exit);
   dialog.classList.add('table-menu');
   dialog.replaceChildren(head, body);
   let illustration, expanded, lookup, editing;
@@ -358,7 +353,7 @@ export function tableMenu(dialog, { solo = false, gamePiece, summarizeRules }) {
       dialog.showModal();
       body.scrollTop = 0;
     },
-    update(view, name, count, house, newGame) {
+    update(view, name, count, house, newGame, prefs, host = false) {
       const r = view.state.rules;
       const image = view.kind + ':' + r?.points_mode;
       if (image !== illustration) {
@@ -368,7 +363,14 @@ export function tableMenu(dialog, { solo = false, gamePiece, summarizeRules }) {
       heading.textContent = name;
       sub.textContent = solo ? 'Solo' : house || '';
       if (count) sub.append(element('span', '', count + '\u00a0players'));
-      get('settings-hint').textContent = view.kind === 'tiles' ? 'Your tiles & appearance' : 'Your cards & appearance';
+      teams.hidden = view.kind !== 'pitch';
+      if (!teams.hidden) {
+        if (count === 6) teams.textContent = r.six_player_teams === '2v2v2' ? 'Three teams of 2' : 'Two teams of 3';
+        else if (count === 4) teams.textContent = 'Fixed partners';
+        else teams.textContent = r.call_partner ? 'Call a partner' : 'Play alone';
+      }
+      const size = prefs.index_size === 'extra_large' ? 'Extra large' : prefs.index_size === 'standard' ? 'Standard' : 'Large';
+      get('settings-hint').textContent = size + (view.kind === 'tiles' ? ' tiles' : ' cards');
       help.onclick = () => {
         const panel = sheet('play-guide', name);
         for (const [title, text] of guide(view.kind, r, count)) {
@@ -377,16 +379,19 @@ export function tableMenu(dialog, { solo = false, gamePiece, summarizeRules }) {
         panel.dialog.showModal();
       };
       const summary = summarizeRules(view.kind, r, count).split(' · ');
-      if (view.kind === 'pitch' && count === 4) summary[1] = 'Fixed partners';
-      if (view.kind === 'pitch' && count === 5) summary[1] = r.call_partner ? 'Call a partner' : 'Play alone';
-      get(solo ? 'rule-summary' : 'menu-rules').textContent = summary.slice(0, 2).join(' · ');
-      if (solo) {
-        get('new').querySelector('.menu-row-title').textContent = 'New ' + (view.kind === 'rolling_green' ? 'Rolling Green' : name) + ' game';
-        get('replay').hidden = !['pitch', 'bridge'].includes(view.kind);
-        resume.textContent = view.finished ? 'Back to table' : 'Resume';
-      } else {
-        get('lobby-hint').textContent = view.finished ? 'Choose the next game' : 'Keep your seat and cards';
+      if (view.kind === 'pitch') {
+        const classic = r.points_mode === 'three';
+        summary[1] = r.low_to_captor ? (classic ? 'Trick winner gets low' : 'Trick winner gets the two')
+          : (classic ? 'Low takes itself' : 'Two takes itself');
       }
+      get(solo ? 'rule-summary' : 'menu-rules').textContent = summary.slice(0, 2).join('\n');
+      if (solo) get('replay').hidden = !view.finished || !['pitch', 'bridge'].includes(view.kind);
+      exit.querySelector('.menu-row-title').textContent = view.finished
+        ? (solo ? 'Done' : host ? 'Next game' : 'Back to everyone')
+        : (solo || host ? 'End game' : 'Leave table');
+      exit.classList.toggle('end-game', !view.finished && (solo || host));
+      if (view.finished) exit.removeAttribute('aria-haspopup');
+      else exit.setAttribute('aria-haspopup', 'dialog');
       score.hidden = true;
       expanded = !newGame && !!tools.querySelector('details[open]');
       lookup = !newGame && tools.querySelector('.tiles-dict-box input');

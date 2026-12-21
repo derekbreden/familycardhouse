@@ -151,7 +151,8 @@ async function main() {
     const hostSeat = await openContextPage({ width: 1280, height: 860 });
     await hostSeat.page.goto(baseUrl);
     await hostSeat.page.locator('#house-title', { hasText: 'Sunday Windows House' }).waitFor();
-    await hostSeat.page.locator('#btn-host-drawer').click();
+    await hostSeat.page.locator('#btn-open-game').click();
+    await hostSeat.page.locator('#btn-invite').click();
     await hostSeat.page.locator('#server-role-note', { hasText: 'host computer awake' }).waitFor();
     await hostSeat.page.locator('#host-qr svg').waitFor();
     const inviteUrl = await hostSeat.page.locator('#host-invite-url').inputValue();
@@ -169,7 +170,7 @@ async function main() {
       await g.page.locator('#guest-name').fill(guestNames[i]);
       await g.page.locator('#door-auto-audio').uncheck();
       await g.page.locator('#door-auto-video').uncheck();
-      await g.page.locator('#join-form button[type="submit"]').click();
+      await g.page.locator('#btn-sit').click();
       await g.page.locator('#app-shell').waitFor();
       guests.push(g);
     }
@@ -203,17 +204,31 @@ async function main() {
       await desk.locator('#rules-summary', { hasText: `${expected}-point to ${target}` }).waitFor();
     }
     const confirm = desk.locator('#confirm-choice .primary');
-    async function stepOut() {
-      await menu.locator('#btn-back-lobby').click();
+    async function endGame() {
+      await menu.locator('#menu-exit').click();
       await confirm.click();
-      await desk.locator('#btn-return-table').waitFor();
+      await desk.locator('#btn-open-game').waitFor();
+      for (const { page } of guests) {
+        await page.locator('#lobby-view').waitFor();
+        assert.equal(await page.locator('#game-root > *').count(), 0);
+      }
     }
     const games = ['Pitch', 'Tiles', 'Nerts', 'Rolling Green Shuffle', 'Cribbage', 'Bridge'];
     for (const gameName of games) {
-      await desk.locator('.game-card', { hasText: gameName }).click();
+      if (gameName !== 'Pitch') {
+        await desk.locator('.game-card', { hasText: gameName }).click();
+        await desk.locator('#btn-open-game').click();
+        assert.ok(await desk.locator('#btn-start-game').isHidden());
+        const count = gameName === 'Bridge' ? 4 : gameName === 'Nerts' ? 5 : 2;
+        for (const { page } of guests.slice(0, count - 1)) {
+          await page.locator('#btn-join-game', { hasText: 'Join ' + gameName }).click();
+          await page.locator('#btn-join-game', { hasText: 'Sit out' }).waitFor();
+        }
+        await desk.locator('#btn-start-game', { hasText: 'for ' + count }).waitFor();
+      }
       if (gameName === 'Pitch') {
         await setPitchRules('three', 4, 11);
-        await mobile.locator('.game-card', { hasText: 'Pitch' }).click();
+        assert.ok(await mobile.locator('#game-grid').isHidden());
         await mobile.locator('#rules-summary', { hasText: '4-point to 11' }).waitFor();
         await mobile.locator('#btn-toggle-rules').click();
         await guestRules.locator('.pitch-settings[data-mode="4"] .classic').waitFor();
@@ -222,14 +237,14 @@ async function main() {
         await setPitchRules('ten', 10, 52);
       }
       await desk.locator('#btn-start-game').click();
-      if (gameName !== 'Pitch') await confirm.click();
       await desk.locator('#active-game-name', { hasText: gameName }).waitFor();
-      // The fifth chair watches smaller games from the lobby until they join the table.
-      const active = mobile.locator('#active-game-name', { hasText: gameName });
-      const watching = mobile.locator('#return-label', { hasText: gameName + ' in progress' });
-      await active.or(watching).waitFor();
-      if (await watching.isVisible()) await mobile.locator('#btn-return-table').click();
-      await active.waitFor();
+      if (gameName === 'Pitch' || gameName === 'Nerts') {
+        await mobile.locator('#active-game-name', { hasText: gameName }).waitFor();
+      } else {
+        await mobile.locator('#deal-status', { hasText: 'In progress' }).waitFor();
+        assert.ok(await mobile.locator('#table-view').isHidden());
+        assert.equal(await mobile.locator('#game-root > *').count(), 0);
+      }
       if (gameName === 'Pitch') await playPitch([desk, ...guests.map(g => g.page)]);
       await desk.locator('#btn-table-menu').click();
       await menu.getByRole('button', { name: 'Back to table', exact: true }).waitFor();
@@ -240,7 +255,7 @@ async function main() {
         const guestMenu = mobile.locator('#table-menu-dialog');
         await guestMenu.getByRole('button', { name: 'Back to table' }).waitFor();
         assert.ok(await guestMenu.locator('#menu-open-host').isHidden());
-        for (const label of ['Score sheet', 'House Rules', 'How to play', 'Settings', 'Go to lobby']) {
+        for (const label of ['Score sheet', 'House Rules', 'How to play', 'Settings', 'Leave table']) {
           assert.ok((await guestMenu.innerText()).includes(label), 'Missing phone menu item ' + label);
         }
         await guestMenu.locator('#menu-open-rules').click();
@@ -256,12 +271,11 @@ async function main() {
         await layout.selectOption('around_table');
         assert.equal(await desk.locator('#btn-video-toggle').innerText(), 'Join video');
         await hostDeck.getByRole('button', { name: 'Done' }).click();
-        await stepOut();
-        await desk.locator('#btn-return-table').click();
-        await desk.locator('#btn-table-menu').click();
+        await menu.locator('#menu-exit').click();
+        await desk.getByRole('button', {name:'Keep playing'}).click();
         await menu.locator('#menu-game-title', { hasText: 'Pitch' }).waitFor();
       }
-      await stepOut();
+      await endGame();
       console.log('Verified the live table and return path for', gameName);
     }
 

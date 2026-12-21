@@ -848,7 +848,11 @@ fn is_allowed_tunnel_http_route(method: &str, path_only: &str) -> bool {
     match (method, path_only) {
         ("GET" | "HEAD", "/status" | "/api/status") => true,
         ("GET", "/api/invite-info" | "/api/admission" | "/api/house") => true,
-        ("POST", "/api/join" | "/api/seat/name" | "/api/game/start" | "/api/game/action") => true,
+        (
+            "POST",
+            "/api/join" | "/api/seat/name" | "/api/game/join" | "/api/game/end"
+            | "/api/game/start" | "/api/game/action",
+        ) => true,
         (
             "GET" | "HEAD",
             "/"
@@ -1491,6 +1495,15 @@ mod tests {
 
         handle.shutdown().await;
         server.abort();
+    }
+
+    #[test]
+    fn a_relayed_seat_can_answer_a_game_invitation_without_opening_admin_routes() {
+        for path in ["/api/game/join", "/api/game/end"] {
+            assert!(is_allowed_tunnel_http_route("POST", path));
+            assert!(!is_allowed_tunnel_http_route("GET", path));
+        }
+        assert!(!is_allowed_tunnel_http_route("PUT", "/api/admin/invitation"));
     }
 
     #[test]

@@ -1,9 +1,29 @@
 //! Private details for a checked invitation or a returning seat.
 //! Never send the snapshot, custom word lists or shuffle seeds to the doorway.
 
-use fch_core::{GameKind, House};
+use fch_core::{GameEngine, GameKind, House, SeatView};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
+
+fn redact_rules(rules: &mut Value) {
+    if let Some(fields) = rules.as_object_mut() {
+        fields.remove("seed");
+        fields.remove("allow_custom_house_words");
+    }
+}
+
+/// Video visitors have no seat in the engine. Private deal settings stay in the snapshot.
+pub fn player_view(game: &dyn GameEngine, id: &str) -> Option<SeatView> {
+    if !game.seats().iter().any(|seat| seat == id) {
+        return None;
+    }
+    let mut view = game.view_for(Some(id.into()));
+    if let Some(rules) = view.state.get_mut("rules") {
+        redact_rules(rules);
+    }
+    Some(view)
+}
 
 fn public_rules(game: GameKind, rules: Value) -> Value {
     fn typed<T: DeserializeOwned + Default + Serialize>(rules: Value) -> Value {
@@ -17,14 +37,20 @@ fn public_rules(game: GameKind, rules: Value) -> Value {
         GameKind::RollingGreen => typed::<crate::rolling_green::RollingGreenRules>(rules),
         GameKind::Tiles => typed::<crate::tiles::TilesRules>(rules),
     };
-    if let Some(fields) = values.as_object_mut() {
-        fields.remove("seed");
-        fields.remove("allow_custom_house_words");
-    }
+    redact_rules(&mut values);
     values
 }
 
+pub fn public_saved_rules(house: &House) -> BTreeMap<GameKind, Value> {
+    house
+        .saved_rules
+        .iter()
+        .map(|(&kind, rules)| (kind, public_rules(kind, rules.clone())))
+        .collect()
+}
+
 pub fn details(house: &House, in_progress: bool) -> Option<Value> {
+    let game_id = house.game_id.as_ref()?;
     let plan = house.invitation_plan.as_ref();
     let (game, expected_players, rules) = if in_progress {
         let active = house.active_game.as_ref()?;
@@ -46,7 +72,9 @@ pub fn details(house: &House, in_progress: bool) -> Option<Value> {
         .filter(|p| p.game == game)
         .and_then(|p| p.title.as_deref());
     Some(json!({
+        "game_id": game_id,
         "game": game,
+        "full": !house.has_open_seat(),
         "expected_players": expected_players,
         "title": title,
         "rules": public_rules(game, rules),

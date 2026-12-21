@@ -79,7 +79,7 @@ async function chair(name, width = 1280, height = 800) {
 
 async function player(page, link, name, call = true) {
   await page.goto(link);
-  if (states.has(name)) await page.locator('#btn-sit', { hasText: 'Return as ' + name }).waitFor();
+  if (states.has(name)) await page.locator('#btn-sit', { hasText: 'Join Pitch as ' + name }).waitFor();
   else await page.locator('#guest-name').fill(name);
   await page.locator('#door-auto-audio').setChecked(call);
   await page.locator('#door-auto-video').setChecked(call);
@@ -142,7 +142,9 @@ async function stop() {
 }
 
 async function firstSunday() {
-  const opened = await start();
+  await start();
+  await api('PUT', '/api/admin/invitation', { game: 'pitch' });
+  const opened = await api('GET', '/api/house');
   const credentials = new Map([[opened.your_seat_id, key]]);
   for (const name of ['May', 'Frank', 'Jo', 'Pat']) {
     const p = await chair(name);
@@ -154,10 +156,11 @@ async function firstSunday() {
     states.set(name, await p.context().storageState());
     await p.close();
   }
+  for (let i = 0; i < 100 && (await api('GET', '/api/house')).online_seat_ids.length; i++) await wait(25);
   // Play the first match through the host with a repeatable shuffle. Leave the next
   // shuffle unseeded and save an explicit variation so a reset to defaults fails.
   const rules = { ...opened.saved_rules.pitch, enable_cut_ritual: false, allow_rewind: false };
-  let { view } = await api('POST', '/api/game/start', { game: 'pitch', rules: { ...rules, seed: 8 } });
+  let { view } = await api('POST', '/api/game/start', { game_id: opened.game_id, game: 'pitch', rules: { ...rules, seed: 8 } });
   for (let n = 0; !view.finished && n < 300; n++) {
     const token = credentials.get(view.active_seats[0]) || key;
     const { legal_actions, state } = (await api('GET', '/api/house', null, token)).active_game;
@@ -174,7 +177,7 @@ async function firstSunday() {
     else if (moves.play_card) action = { action: 'play_card', card_id: moves.play_card.playable_card_ids[0] };
     else if (moves.next_hand) action = { action: 'next_hand' };
     else throw new Error('Cannot finish the first match in phase ' + view.phase);
-    ({ view } = await api('POST', '/api/game/action', { action }, token));
+    ({ view } = await api('POST', '/api/game/action', { action, game_id: opened.game_id }, token));
   }
   assert.ok(view.finished);
   console.log('Finished a five-handed Pitch game in', view.version, 'moves.');
@@ -185,7 +188,13 @@ async function firstSunday() {
   assert.equal(reopened.active_game.finished, true);
   assert.deepEqual(reopened.saved_rules.pitch, rules);
   console.log('House, players, rules and final scores survived process restart.');
-  assert.ok(opened.invite_url === reopened.invite_url);
+  assert.ok(!reopened.invite_url);
+  const stale = await chair('Jo', 390, 844);
+  await stale.goto(opened.invite_url);
+  await stale.locator('#door-status', {hasText: 'invitation has ended'}).waitFor();
+  assert.ok(await stale.locator('#btn-sit').isHidden());
+  await capture(stale, '00-old-link');
+  await stale.close();
   return reopened;
 }
 
@@ -201,7 +210,8 @@ async function liveCameras(page, count) {
 
 async function checkCall(pages, muted) {
   await Promise.all(pages.map(async (page, index) => {
-    await page.waitForFunction(() => document.querySelectorAll('.pc-live video').length >= 5);
+    await page.waitForFunction(() => [...document.querySelectorAll('.workspace video')].filter(
+      v => !v.paused && v.videoWidth && v.getBoundingClientRect().width).length === 5);
     const microphones = page === muted ? 4 : 3;
     const deadline = Date.now() + 45000;
     // This Playwright version treats a pending Promise as a successful predicate.
@@ -231,7 +241,7 @@ async function finishTogether(pages, muted, house) {
     const own = (await api('GET', '/api/house', null, token)).active_game;
     const action = own.phase === 'hand_summary' ? { action: 'next_hand' } : choose(own);
     assert.ok(action, 'Missing move in ' + own.phase);
-    ({ view } = await api('POST', '/api/game/action', { action, expected_version: own.version }, token));
+    ({ view } = await api('POST', '/api/game/action', { action, game_id: house.game_id, expected_version: own.version }, token));
     // Keep the five video renderers caught up with the accelerated game.
     await wait(70);
   }
@@ -248,23 +258,52 @@ async function finishTogether(pages, muted, house) {
   await checkCall(pages, muted);
   await capture(hostPage, '09-finish');
   await capture(muted, '09-phone');
+  for (const p of pages) await p.evaluate(() => {
+    window.connections = [...document.querySelectorAll('.workspace video')].map(v => v.srcObject);
+  });
   await again.click();
-  for (const p of pages) {
-    await p.locator('.pc-turn').waitFor();
-    assert.equal(await p.locator('.pc-held').count(), 9);
+  await hostPage.locator('.game-card[data-game=tiles]').click();
+  await hostPage.locator('#btn-open-game').click();
+  await muted.locator('#btn-join-game', { hasText: 'Join Tiles' }).waitFor();
+  assert.equal((await api('GET', '/api/house')).playing_seat_ids.length, 1);
+  await capture(muted, '10-offer');
+  await pages[1].locator('#btn-join-game').click();
+  await hostPage.locator('#btn-start-game', {hasText:'Start for 2'}).click();
+  for (const p of pages.slice(0, 2)) {
+    await p.locator('.tile-rack .tile-piece').first().waitFor();
+    assert.equal(await p.locator('.tile-rack .tile-piece').count(), 7);
+    assert.equal(await p.locator('#visitors video').count(), 3);
   }
+  for (const p of pages.slice(2)) {
+    await p.locator('#deal-status', {hasText:'In progress'}).waitFor();
+    const token = await p.evaluate(() => localStorage.getItem('fch_seat_token_v1'));
+    assert.equal((await api('GET', '/api/house', null, token)).active_game, null);
+    assert.equal(await p.locator('.tile-rack, .pc-held').count(), 0);
+  }
+  await checkCall(pages, muted);
+  for (const p of pages) assert.ok(await p.evaluate(() => {
+    const current = [...document.querySelectorAll('.workspace video')].map(v => v.srcObject);
+    return window.connections.length === 5 && window.connections.every(stream => stream && current.includes(stream));
+  }));
   await muted.locator('#vc-mic[aria-pressed=false]').waitFor();
-  await capture(hostPage, '10-again');
-  await hostPage.locator('.pc-scores').click();
+  await capture(hostPage, '11-tiles');
+  await capture(pages[1], '11-may');
+  await capture(muted, '11-visitor');
+  await hostPage.locator('#btn-table-menu').click();
+  await hostPage.locator('#menu-score').click();
   const history = hostPage.locator('.past-games details');
   await history.nth(1).waitFor();
   assert.equal(await history.count(), ended.history.length);
   await history.first().locator('summary').click();
   const winner = ended.history.at(-1).results.find(row => row.won);
   assert.equal(await history.first().locator('.won').innerText(), String(winner.score));
-  await capture(hostPage, '11-two-scores');
+  await capture(hostPage, '12-two-scores');
+  await hostPage.locator('.paper-done').click();
+  await hostPage.locator('#menu-exit').click();
+  await hostPage.locator('#confirm-choice .btn').click();
+  await hostPage.locator('#btn-open-game').waitFor();
   await checkCall(pages, muted);
-  console.log('Five calls stayed live at the final score and the next deal. Both results remain available.');
+  console.log('Pitch finished. Two opted into Tiles. Three kept talking without racks. All five kept the same streams and both scores.');
 }
 
 async function secondSunday(saved) {
@@ -278,12 +317,13 @@ async function secondSunday(saved) {
   await returnButton.click();
   await capture(hostPage, '01-score');
   await hostPage.locator('#btn-table-menu').click();
-  await hostPage.locator('#btn-back-lobby').click();
+  await hostPage.locator('#menu-exit').click();
+  await hostPage.locator('#btn-open-game').click();
   await hostPage.locator('#btn-invite').click();
+  await hostPage.locator('#host-qr svg').waitFor();
   const invite = await hostPage.locator('#host-invite-url').inputValue();
-  assert.ok(invite === saved.invite_url);
+  assert.ok(invite && invite !== saved.invite_url);
   assert.equal(await hostPage.locator('#host-require-admit').isChecked(), true);
-  await hostPage.selectOption('#invite-game', 'pitch');
   await hostPage.selectOption('#invite-count', '5');
   await hostPage.fill('#invite-title', 'Sunday Pitch');
   await hostPage.click('#invite-save');
@@ -355,19 +395,22 @@ async function secondSunday(saved) {
   const cards = () => hostPage.locator('.pc-held').evaluateAll((els) => els.map((n) => n.dataset.card));
   const hand = await cards();
   const deal = (await api('GET', '/api/house')).active_game;
-  assert.deepEqual(deal.state.rules, saved.saved_rules.pitch);
+  const { seed, ...dealRules } = deal.state.rules;
+  assert.ok(seed == null);
+  assert.deepEqual(dealRules, saved.saved_rules.pitch);
   assert.equal(deal.state.rules.points_mode, 'thirteen');
   assert.equal(deal.state.rules.target_score, 52);
   assert.equal(deal.state.rules.call_partner, true);
   assert.equal(deal.state.seats.length, 5);
   assert.equal(deals, 1);
   await hostPage.locator('#btn-table-menu').click();
-  await hostPage.locator('#btn-back-lobby').click();
-  await hostPage.locator('#confirm-choice .btn').click();
-  await returnButton.waitFor();
-  await capture(hostPage, '06-return');
+  await capture(hostPage, '06-menu');
+  await hostPage.locator('#menu-exit').click();
+  await hostPage.locator('#confirm-choice').waitFor();
+  await capture(hostPage, '06-end');
   await pages[1].locator('.bid-btn').first().click();
-  await returnButton.click();
+  await hostPage.getByRole('button', { name: 'Keep playing' }).click();
+  await hostPage.getByRole('button', { name: 'Back to table' }).click();
   await hostPage.locator('.pc-bid').first().waitFor();
   assert.deepEqual(await cards(), hand);
   const latest = (await api('GET', '/api/house')).active_game;

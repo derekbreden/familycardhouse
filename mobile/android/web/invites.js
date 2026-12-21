@@ -1,5 +1,5 @@
 import { confirmChoice } from './generated/art.js';
-import { validateHouseOrigin } from './generated/invite.js';
+import { savedHouseURL } from './generated/invite.js';
 
 const $ = id => document.getElementById(id);
 const bridge = await window.fchNativeReady;
@@ -39,16 +39,7 @@ function navigateTo(view) {
 }
 
 function returnTo(house) {
-  const code = house.lastInviteCode;
-  const origin = validateHouseOrigin(house.origin.displayString).displayString;
-  if (!code) {
-    // A private seat link is consumed by the house. Only its origin is bookmarked.
-    location.assign(origin + house.housePath + '/');
-    return;
-  }
-  const seat = house.seatFragment ? '#' + house.seatFragment : '';
-  const path = house.relayHouseID ? house.relayHouseID + '?invite=' + code : code;
-  return join(origin + house.housePath + '/join/' + path + seat, house.name);
+  location.assign(savedHouseURL(house));
 }
 
 async function join(url, name) {
@@ -172,14 +163,6 @@ async function handleCloudSubscribe() {
 
     if (result.status === 'provisioned') {
       showHouses(await bridge.listSavedHouses());
-      if (result.inviteUrl) {
-        const openBtn = document.createElement('button');
-        openBtn.type = 'button';
-        openBtn.className = 'cloud-open-house';
-        openBtn.textContent = 'Open your house';
-        openBtn.onclick = () => join(result.inviteUrl, 'Always-on house');
-        status.append(openBtn);
-      }
     }
   } catch (error) {
     status.classList.add('is-error');

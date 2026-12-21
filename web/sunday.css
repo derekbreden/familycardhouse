@@ -75,7 +75,7 @@
 .door-media b { color: var(--accent); }
 .door-media input:checked ~ b, .door-media input:not(:checked) ~ span { display: none; }
 .door-card .join-form .btn.primary { margin: 0; }
-.door-card #door-other { color: var(--text); text-decoration: underline; text-underline-offset: 4px; margin-top: -7px; }
+.door-card :is(#door-call, #door-other) { color: var(--text); text-decoration: underline; text-underline-offset: 4px; margin-top: -7px; }
 .door-card #door-guest-note { margin-top: 3px; }
 .door-card .join-form + #door-status { color: #ffe0a6; }
 .door-card .btn.primary:enabled, .lobby-table-rim .btn.primary:enabled {
@@ -105,7 +105,10 @@
 #door-name label { font-weight: 540; }
 .door-card #guest-name { font-size: 1.125rem; width: 100%; display: block; }
 .door-card .btn.primary { margin-top: 20px; min-height: 52px; width: 100%; font-size: 1.13rem; overflow-wrap: anywhere; }
-#door-other { margin: 0 auto; }
+#door-other, #door-call { margin: 0 auto; }
+#join-form:has(#btn-sit:disabled) :is(#door-call,#door-other) { pointer-events: none; opacity: .5; }
+#who-plays { margin: 6px 0 0; font-size: 1.04rem; font-weight: 600; text-wrap: balance; overflow-wrap: anywhere; }
+#who-plays:empty { display: none; }
 #door-guest-note { margin: 0; text-align: center; color: var(--dim); font-size: .92rem; }
 #door-status { margin: 18px 0 0; color: var(--dim); }
 @media (max-width: 345px), (max-height: 585px) {
@@ -174,7 +177,6 @@
 #rules-summary, #rules-partners { display: inline; color: var(--dim); margin: 0; font-size: 1rem; font-weight: 530; }
 #rules-partners:not(:empty)::before { content: ' · '; }
 .deal-controls, .lobby-knock { text-align: center; max-width: 100%; }
-.deal-controls:has(.hidden):has(#deal-status:empty) { display: none; }
 #btn-start-game { min-width: 144px; font-size: 1.15rem; min-height: 50px; }
 #deal-status { margin: 4px auto; color: var(--dim); font-size: 1rem; }
 .lobby-knock { gap: 6px 15px; }
@@ -224,3 +226,21 @@
   .house-heading { margin-bottom: 13px; }
   #lobby-pieces { width: 122px; }
 }
+
+#visitors:not(:empty) {
+  display: flex; justify-content: safe center; flex: none; overflow-x: auto;
+  gap: 14px; margin: 5px auto; max-width: 92vw;
+}
+#visitors .fch-seat-pod { width: clamp(55px, 8vmin, 83px); min-width: 0; flex: none; }
+#visitors .fch-seat-identity { width: 100%; gap: 2px; }
+#visitors .fch-seat-video-frame { width: 100%; height: auto; aspect-ratio: 4/3; }
+#visitors .fch-seat-name { font-size: .85rem; }
+#visitors .fch-seat-video-inner { position: absolute; inset: 0; }
+#visitors .has-video .fch-seat-media-badge { display: none; }
+#visitors .video-tile { position: absolute; inset: 0; }
+#btn-open-game, #btn-join-game.primary { min-height: 50px; min-width: 150px; font-size: 1.15rem; }
+#btn-open-game { max-width: 100%; text-wrap: balance; }
+#btn-join-game.plain { text-decoration: underline; text-underline-offset: 4px; }
+.lobby-table .deal-controls:not(:has(button:not(.hidden))):has(#deal-status:empty) { display: none; }
+.lobby-table .rules-panel:not(:has(#game-offer:not(.hidden))):has(#deal-status:empty) { display: none; }
+.lobby-table .lobby-table-head { justify-content: center; gap: 0 clamp(16px, 5cqw, 48px); }
