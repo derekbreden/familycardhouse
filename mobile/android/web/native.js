@@ -7,10 +7,8 @@ const table = document.getElementById('menu');
 // Register a listener before requesting data. Capacitor attaches its reply channel
 // to a newly navigated WebView when it handles the page's first plugin message.
 App?.addListener('backButton', () => {
-  const dialog = [...document.querySelectorAll('dialog[open]')].at(-1);
-  if (dialog) dialog.close();
-  else if (table) table.click();
-  else if (location.hash && location.hash !== '#home') document.getElementById('nav-back').click();
+  if (window.fchTableBack?.() || table) return;
+  if (location.hash && location.hash !== '#home') document.getElementById('nav-back').click();
   else App.minimizeApp();
 });
 

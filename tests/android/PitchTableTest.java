@@ -8,6 +8,7 @@ import android.graphics.Insets;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.view.InputDevice;
+import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowInsets;
@@ -47,8 +48,7 @@ public class PitchTableTest {
                 tap("#scan-invite");
                 waitFor("typeof window.jsQR === 'function' && !$('#invite-scanner').open && $('#error').textContent");
                 js("delete navigator.mediaDevices.getUserMedia");
-                tap("#nav-back");
-                waitFor("document.body.dataset.view === 'home'");
+                back("document.body.dataset.view === 'home'");
                 tap("#open-play");
                 waitFor("document.body.dataset.view === 'solo' && !$('#house-rules').disabled");
                 String initialTheme = js("document.documentElement.dataset.theme");
@@ -58,8 +58,7 @@ public class PitchTableTest {
                     + " picker.value = " + theme + "; picker.dispatchEvent(new Event('change', {bubbles:true})); })()");
                 waitFor("document.documentElement.dataset.appearance === " + theme
                     + " && document.documentElement.dataset.theme === " + theme);
-                tap("#prefs-dialog .sheet-head button");
-                waitFor("!$('#prefs-dialog[open]')");
+                back("!$('#prefs-dialog[open]') && document.body.dataset.view === 'solo'");
                 capture("02-shelf");
                 tap("#house-rules");
                 waitFor("$('#solo-rules[open] .sheet-link')?.innerText.includes('Pitch')");
@@ -91,6 +90,7 @@ public class PitchTableTest {
                     + " && count('.pc-held') === 6 && $('.bid-pass-btn')");
                 capture("10-auction");
                 checkTableBounds();
+                checkTableMenu();
                 // A unanimous pass rotates the dealer and deals a fresh hand.
                 for (int deal = 0; deal < 5; deal++) {
                     tap(".bid-pass-btn");
@@ -103,7 +103,13 @@ public class PitchTableTest {
                     if (cards == 6) capture("11-play");
                     tap(".pc-held:enabled");
                     waitFor("$('.pc-held.chosen')");
-                    if (cards == 6) capture("12-selected");
+                    if (cards == 6) {
+                        capture("12-selected");
+                        String selected = js("$('.pc-held.chosen').dataset.card");
+                        back("$('#pause[open]')");
+                        back("!$('dialog[open]')");
+                        assertEquals("Keep the primed card", selected, js("$('.pc-held.chosen')?.dataset.card"));
+                    }
                     tap(".pc-held.chosen");
                     waitFor("count('.pc-held') < " + cards);
                 }
@@ -115,6 +121,8 @@ public class PitchTableTest {
                 waitFor("$('.pt-book[open]') && count('.pt-pages button') === 6"
                     + " && count('.pt-award') === 4 && $('.pt-tally').textContent.includes('Game')");
                 capture("14-review");
+                backToMenu();
+                back("!$('dialog[open]') && $('.pitch-next-hand-btn')");
                 assertEquals("A fresh install should match the device", theme, initialTheme);
             } catch (Exception | AssertionError failure) {
                 try {
@@ -125,6 +133,46 @@ public class PitchTableTest {
                 throw failure;
             }
         }
+    }
+
+    private void back(String expected) throws Exception {
+        device.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);
+        waitFor(expected);
+    }
+
+    private void backToMenu() throws Exception {
+        back("$('#pause[open]') && count('dialog[open]') === 1");
+    }
+
+    private void checkTableMenu() throws Exception {
+        String hand = "Array.from(document.querySelectorAll('.pc-held'), card => card.dataset.card)";
+        String dealt = js(hand);
+        back("$('#pause[open]')");
+        capture("10-menu");
+        tap("#score");
+        waitFor("$('.paper-pad-backdrop[open]')");
+        backToMenu();
+        tap("#deck");
+        waitFor("$('#prefs-dialog[open]')");
+        backToMenu();
+        tap("#rules");
+        waitFor("$('#rules-dialog[open]')");
+        backToMenu();
+        tap("#new");
+        waitFor("$('#rules-dialog[open] .pitch-settings')?.dataset.mode === '4'");
+        tap("input[name=points_mode][value=ten]");
+        waitFor("$('.pitch-settings').dataset.mode === '10'");
+        back("$('#rules-dialog[open] .pitch-settings')?.dataset.mode === '4'");
+        tap("#rules-dialog .sheet-actions button.primary");
+        waitFor("$('#confirm-choice[open]')");
+        capture("10-start-confirmation");
+        back("!$('#confirm-choice[open]') && $('#rules-dialog[open] .sheet-actions button.primary:enabled')");
+        backToMenu();
+        tap("#choose-game");
+        waitFor("$('#confirm-choice[open]')");
+        backToMenu();
+        back("!$('dialog[open]') && $('.bid-pass-btn')");
+        assertEquals("Back must not redeal or leave the game", dealt, js(hand));
     }
 
     private void checkTableBounds() {

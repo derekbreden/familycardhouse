@@ -6,6 +6,7 @@ import android.graphics.Insets;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.LayerDrawable;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.util.Rational;
@@ -16,7 +17,9 @@ import android.webkit.PermissionRequest;
 import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
+import androidx.activity.OnBackPressedCallback;
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.WebViewListener;
 
 /**
  * Family Card House Android Capacitor entry point.
@@ -30,6 +33,7 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         configureTableWebView();
+        installHouseBackHandler();
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM && getBridge() != null) {
             WebView page = getBridge().getWebView();
             if (page != null && page.getParent() instanceof View container) {
@@ -55,6 +59,32 @@ public class MainActivity extends BridgeActivity {
                 container.requestApplyInsets();
             }
         }
+    }
+
+    private void installHouseBackHandler() {
+        if (getBridge() == null || getBridge().getWebView() == null) return;
+        WebView page = getBridge().getWebView();
+        // A live house serves its own page without the bundled Capacitor listener.
+        // Ask only the visible page to handle Back. Navigation must not end a hand.
+        OnBackPressedCallback houseBack = new OnBackPressedCallback(false) {
+            @Override public void handleOnBackPressed() {
+                String url = page.getUrl();
+                page.evaluateJavascript(
+                    "window.fchTableBack?.() || !!document.querySelector('dialog[open], body.in-game')",
+                    handled -> {
+                        if (!"false".equals(handled) || !isEnabled() || url == null || !url.equals(page.getUrl())) return;
+                        if (page.canGoBack()) page.goBack();
+                        else moveTaskToBack(true);
+                    });
+            }
+        };
+        getOnBackPressedDispatcher().addCallback(this, houseBack);
+        getBridge().addWebViewListener(new WebViewListener() {
+            @Override public void onPageLoaded(WebView view) {
+                String url = view.getUrl();
+                houseBack.setEnabled(url != null && !getBridge().getHost().equals(Uri.parse(url).getHost()));
+            }
+        });
     }
 
     @Override
