@@ -4,14 +4,16 @@ import FCHMobileCore
 struct PitchRulesView: View {
     @Binding var rules: HouseRules
     let editable: Bool
+    let trump: WireSuit?
     @Binding var invalidTarget: Bool
     @State private var editedTarget = false
     @State private var draft: String?
     @FocusState private var typing: Bool
 
-    init(rules: Binding<HouseRules>, editable: Bool, invalidTarget: Binding<Bool>) {
+    init(rules: Binding<HouseRules>, editable: Bool, invalidTarget: Binding<Bool>, trump: WireSuit?) {
         _rules = rules
         self.editable = editable
+        self.trump = trump
         _invalidTarget = invalidTarget
         let initial = rules.wrappedValue
         _editedTarget = State(initialValue: initial.target != initial.pitchDefaultTarget)
@@ -92,7 +94,7 @@ struct PitchRulesView: View {
             draft = nil
             rules.choosePitchPoints(choices[index], keepTarget: editedTarget)
         } content: {
-            ScoringSpread(rules: rules)
+            ScoringSpread(rules: rules, trump: trump)
         }
         if rules.isSixHanded {
             RuleFolder(title: "Teams",
@@ -125,7 +127,7 @@ struct PitchRulesView: View {
             typing = false
             rules["low_to_captor"] = .bool(index == 1)
         } content: {
-            LowExample(classic: !rules.hasJokers, toCaptor: rules.flag("low_to_captor"))
+            LowExample(classic: !rules.hasJokers, toCaptor: rules.flag("low_to_captor"), suit: trump ?? .hearts)
         }
         .padding(.bottom, 18)
     }
@@ -239,10 +241,12 @@ private func paper(_ face: WireCardFace, _ width: CGFloat, equal: Bool = true) -
                trump: nil, pointsMode: "thirteen", width: width)
 }
 
-private func heart(_ rank: WireRank) -> WireCardFace { .standard(suit: .hearts, rank: rank) }
-
 private struct ScoringSpread: View {
     let rules: HouseRules
+    let trump: WireSuit?
+    private var suit: WireSuit { trump ?? .hearts }
+    private var off: WireSuit { suit.sameColorPartner }
+    private func card(_ rank: WireRank) -> WireCardFace { .standard(suit: suit, rank: rank) }
     private var points: Int { rules.pitchPoints }
     private var title: String {
         switch points {
@@ -280,13 +284,16 @@ private struct ScoringSpread: View {
     }
 
     private var legend: some View {
-        Text(rules.hasJokers ? "♥ Hearts trump  ·  54 cards  ·  Trump only" : "♥ Hearts trump  ·  52 cards  ·  All four suits")
+        let label = trump == nil ? "Hearts example" : "\(suit.rawValue.capitalized) trump"
+        let deck = rules.hasJokers ? "54 cards  ·  Trump only" : "52 cards  ·  All four suits"
+        return Text("\(suit.symbol) \(label)  ·  \(deck)")
             .font(.footnote.weight(.medium)).foregroundStyle(.white.opacity(0.92))
+            .accessibilityLabel("\(label). \(deck)")
     }
 
     private var footnote: some View {
-        let note = points == 13 ? "The off-jack (J♦) and off-three (3♦) are trump."
-            : points == 10 ? "J♦ stays trump. 3♦ plays as a plain diamond (0)."
+        let note = points == 13 ? "The off-jack (J\(off.symbol)) and off-three (3\(off.symbol)) are trump."
+            : points == 10 ? "J\(off.symbol) stays trump. 3\(off.symbol) plays as a plain \(off.rawValue.dropLast()) (0)."
             : "High and Low are the highest and lowest trump dealt. No jokers, off-jack or scoring threes."
         return Text(note).font(.footnote).foregroundStyle(.white.opacity(0.94)).fixedSize(horizontal: false, vertical: true)
     }
@@ -301,9 +308,9 @@ private struct ScoringSpread: View {
     }
 
     private func scoringLine(_ indices: Range<Int>) -> some View {
-        let faces: [WireCardFace] = [heart(.ace), heart(.jack), .standard(suit: .diamonds, rank: .jack),
-                                     .joker(.high), .joker(.low), heart(.ten), heart(.three),
-                                     .standard(suit: .diamonds, rank: .three), heart(.two)]
+        let faces: [WireCardFace] = [card(.ace), card(.jack), .standard(suit: off, rank: .jack),
+                                     .joker(.high), .joker(.low), card(.ten), card(.three),
+                                     .standard(suit: off, rank: .three), card(.two)]
         return HStack(spacing: 7) {
             ForEach(indices, id: \.self) { index in
                 let ghost = points == 10 && index == 7
@@ -313,7 +320,7 @@ private struct ScoringSpread: View {
                         .overlay {
                             GeometryReader { proxy in
                                 if ghost {
-                                    GhostThree(width: proxy.size.width)
+                                    GhostThree(width: proxy.size.width, suit: off)
                                 } else {
                                     paper(faces[index], proxy.size.width, equal: rules.flag("first_joker_high"))
                                 }
@@ -354,7 +361,7 @@ private struct ScoringSpread: View {
         HStack(spacing: 10) {
             ForEach(Array(["High", "Jack", "Low"].enumerated()), id: \.offset) { i, name in
                 VStack(spacing: 5) {
-                    paper(heart([.ace, .jack, .two][i]), 51)
+                    paper(card([.ace, .jack, .two][i]), 51)
                     Text("\(name) +1").font(.subheadline.weight(.semibold))
                 }.accessibilityElement(children: .combine)
             }
@@ -367,7 +374,7 @@ private struct ScoringSpread: View {
                 Text("Game +1").font(.subheadline.bold()).foregroundStyle(mint)
                 Text("Most pips taken across all suits").font(.footnote)
             }
-            let faces: [WireCardFace] = [.standard(suit: .spades, rank: .ten), heart(.ace),
+            let faces: [WireCardFace] = [.standard(suit: .spades, rank: .ten), .standard(suit: .hearts, rank: .ace),
                                          .standard(suit: .clubs, rank: .king), .standard(suit: .diamonds, rank: .queen),
                                          .standard(suit: .spades, rank: .jack)]
             HStack(spacing: 6) {
@@ -386,19 +393,20 @@ private struct ScoringSpread: View {
 
 private struct GhostThree: View {
     let width: CGFloat
+    let suit: WireSuit
     var body: some View {
         let outline = RoundedRectangle(cornerRadius: width * 0.08)
         ZStack(alignment: .topLeading) {
             outline.fill(.black.opacity(0.32))
             outline.strokeBorder(mint, style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
-            Text("3\n♦").font(.system(size: width * 0.24, weight: .bold)).lineSpacing(-2).padding(3)
+            Text("3\n\(suit.symbol)").font(.system(size: width * 0.24, weight: .bold)).lineSpacing(-2).padding(3)
             VStack(spacing: 0) {
-                ForEach(0..<3, id: \.self) { _ in Text("♦").font(.system(size: width * 0.33)) }
+                ForEach(0..<3, id: \.self) { _ in Text(suit.symbol).font(.system(size: width * 0.33)) }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .foregroundStyle(mint.opacity(0.84))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Three of diamonds")
+        .accessibilityLabel("Three of \(suit.rawValue)")
     }
 }
 
@@ -433,6 +441,7 @@ private struct Lesson<Illustration: View>: View {
 private struct LowExample: View {
     let classic: Bool
     let toCaptor: Bool
+    let suit: WireSuit
 
     var body: some View {
         let low = classic ? "the lowest trump" : "the two"
@@ -441,10 +450,10 @@ private struct LowExample: View {
                   ? "May plays \(low). Pat wins the trick and gets the low point."
                   : "Pat’s ace wins the trick, but May gets the low point for playing \(low).") {
             HStack(spacing: 6) {
-                player("May", classic ? "plays low" : "plays 2♥", scores: !toCaptor)
+                player("May", classic ? "plays low" : "plays 2\(suit.symbol)", scores: !toCaptor)
                 HStack(spacing: 6) {
-                    paper(heart(.two), 44)
-                    paper(heart(.ace), 44)
+                    paper(.standard(suit: suit, rank: .two), 44)
+                    paper(.standard(suit: suit, rank: .ace), 44)
                 }
                 .padding(.bottom, 14)
                 .overlay(alignment: .bottom) {
@@ -488,6 +497,7 @@ private struct LowExample: View {
 struct PitchVariationsView: View {
     @Binding var rules: HouseRules
     let editable: Bool
+    let suit: WireSuit
     private var equal: Bool { rules.flag("first_joker_high") }
     private var bid: Bool { rules.flag("must_bid_to_win") }
 
@@ -508,7 +518,7 @@ struct PitchVariationsView: View {
             RuleFolder(title: "Jokers", choices: ["Standard 52-card deck"], selected: 0,
                        editable: false, choose: { _ in }) {
                 Lesson(title: "Four suits, no jokers.",
-                       detail: "The ten of hearts sits right below the jack of hearts. Each jack stays in its own suit.") {
+                       detail: "The ten of \(suit.rawValue) sits right below the jack of \(suit.rawValue). Each jack stays in its own suit.") {
                     HStack(spacing: -10) {
                         ForEach(Array(WireSuit.allCases.enumerated()), id: \.offset) { i, suit in
                             let angle = Double(i) * 16 - 24
@@ -550,10 +560,10 @@ struct PitchVariationsView: View {
     private var jokerLine: some View {
         VStack(spacing: 6) {
             HStack(spacing: 6) {
-                paper(.standard(suit: .diamonds, rank: .jack), 52)
+                paper(.standard(suit: suit.sameColorPartner, rank: .jack), 52)
                 paper(.joker(.high), 52).offset(y: equal ? 0 : -5)
                 paper(.joker(.low), 52, equal: equal)
-                paper(heart(.ten), 52)
+                paper(.standard(suit: suit, rank: .ten), 52)
             }
             HStack(spacing: 6) {
                 Text("Off-jack").frame(width: 52)

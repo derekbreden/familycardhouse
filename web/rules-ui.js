@@ -1,5 +1,6 @@
 import { shortPrint } from './games/prints.js';
 import { face, pitchFan, nertsBack } from './games/pitch-deck.js';
+import { sameColorSuit, SUIT_NAMES, SUIT_SYMBOLS } from './games/common.js';
 import { choice, element, sheet, toggle } from './settings.js';
 
 const pitchModes = {
@@ -195,11 +196,20 @@ function stepper(key, title, value, min, max, change) {
   return row;
 }
 
-function pitchSettings({ body, head, done, cancel, rules, readOnly, solo, seats, onChange }) {
+function pitchSettings({ body, head, done, hasChanges, rules, readOnly, solo, seats, trump, onChange }) {
+  const declared = typeof trump === 'string' && Object.hasOwn(SUIT_NAMES, trump);
+  const suit = declared ? trump : 'hearts';
+  const off = sameColorSuit(suit);
+  const symbol = SUIT_SYMBOLS[suit], offSymbol = SUIT_SYMBOLS[off];
+  const legend = declared || trump === undefined ? SUIT_NAMES[suit] + ' trump' : 'Hearts example';
+  function card(rank, cardSuit = suit, second = false) {
+    const key = rank === 'joker' ? rank : rank + SUIT_NAMES[cardSuit][0];
+    return `<span class="pr-card${second ? ' second' : ''}" data-card="${key}" aria-hidden="true"><svg viewBox="0 0 100 140"><use href="#pr-face-${key}"/></svg></span>`;
+  }
   head.insertAdjacentHTML('afterbegin', `<svg class="fan" viewBox="0 0 134 126" aria-hidden="true">
           <use href="#pr-back" transform="translate(2 31) rotate(-24 35 40) scale(.64)"/>
-          <use href="#pr-face-JD" transform="translate(32 8) rotate(-6 32 43) scale(.66)"/>
-          <use href="#pr-face-AS" transform="translate(57 15) rotate(15 36 45) scale(.69)"/>
+          <use href="#pr-face-J${SUIT_NAMES[off][0]}" transform="translate(32 8) rotate(-6 32 43) scale(.66)"/>
+          <use href="#pr-face-A${declared ? SUIT_NAMES[suit][0] : 'S'}" transform="translate(57 15) rotate(15 36 45) scale(.69)"/>
         </svg>`);
   const root = element('div', 'pitch-settings');
   const $ = selector => root.querySelector(selector);
@@ -313,27 +323,27 @@ function pitchSettings({ body, head, done, cancel, rules, readOnly, solo, seats,
         <div class="intro">
           <h3 id="pr-counter" aria-live="polite"></h3>
           <div class="deck">
-            <span><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#pr-heart"/></svg>Hearts trump</span>
+            <span><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#pr-${suit.slice(0, -1)}"/></svg>${legend}</span>
             <span id="pr-size"></span><span id="pr-suits"></span>
           </div>
         </div>
         <div class="stage">
           <figure class="pane lineup" role="img">
-            <div class="pr-place"><span class="pr-card" data-card="AH" aria-hidden="true"><svg viewBox="0 0 100 140"><use href="#pr-face-AH"/></svg></span><span class="val">+1</span></div>
-            <div class="pr-place"><span class="pr-card" data-card="JH" aria-hidden="true"><svg viewBox="0 0 100 140"><use href="#pr-face-JH"/></svg></span><span class="val">+1</span></div>
-            <div class="pr-place"><span class="pr-card" data-card="JD" aria-hidden="true"><svg viewBox="0 0 100 140"><use href="#pr-face-JD"/></svg></span><span class="val">+1</span></div>
-            <div class="pr-place"><span class="pr-card" data-card="joker" aria-hidden="true"><svg viewBox="0 0 100 140"><use href="#pr-face-joker"/></svg></span><span class="val">+1</span></div>
-            <div class="pr-place"><span class="pr-card second" data-card="joker" aria-hidden="true"><svg viewBox="0 0 100 140"><use href="#pr-face-joker"/></svg></span><span class="val">+1</span></div>
-            <div class="pr-place"><span class="pr-card" data-card="10H" aria-hidden="true"><svg viewBox="0 0 100 140"><use href="#pr-face-10H"/></svg></span><span class="val">+1</span></div>
-            <div class="pr-place treble"><span class="pr-card" data-card="3H" aria-hidden="true"><svg viewBox="0 0 100 140"><use href="#pr-face-3H"/></svg></span><span class="val">+3</span></div>
-            <div class="pr-place treble off3"><span class="pr-card" data-card="3D" aria-hidden="true"><svg viewBox="0 0 100 140"><use href="#pr-face-3D"/></svg></span><span class="val">+3</span></div>
-            <div class="pr-place"><span class="pr-card" data-card="2H" aria-hidden="true"><svg viewBox="0 0 100 140"><use href="#pr-face-2H"/></svg></span><span class="val">+1</span></div>
+            <div class="pr-place">${card('A')}<span class="val">+1</span></div>
+            <div class="pr-place">${card('J')}<span class="val">+1</span></div>
+            <div class="pr-place">${card('J', off)}<span class="val">+1</span></div>
+            <div class="pr-place">${card('joker')}<span class="val">+1</span></div>
+            <div class="pr-place">${card('joker', suit, true)}<span class="val">+1</span></div>
+            <div class="pr-place">${card('10')}<span class="val">+1</span></div>
+            <div class="pr-place treble">${card('3')}<span class="val">+3</span></div>
+            <div class="pr-place treble off3">${card('3', off)}<span class="val">+3</span></div>
+            <div class="pr-place">${card('2')}<span class="val">+1</span></div>
           </figure>
           <div class="pane classic" inert>
-            <figure class="trumps" role="img" aria-label="High, the highest trump dealt, shown by the ace of hearts. Jack of hearts. Low, the lowest trump dealt, shown by the two of hearts. One point each.">
-              <div class="pr-place"><span class="pr-card" data-card="AH" aria-hidden="true"><svg viewBox="0 0 100 140"><use href="#pr-face-AH"/></svg></span><span class="val">High <b>+1</b></span></div>
-              <div class="pr-place"><span class="pr-card" data-card="JH" aria-hidden="true"><svg viewBox="0 0 100 140"><use href="#pr-face-JH"/></svg></span><span class="val">Jack <b>+1</b></span></div>
-              <div class="pr-place"><span class="pr-card" data-card="2H" aria-hidden="true"><svg viewBox="0 0 100 140"><use href="#pr-face-2H"/></svg></span><span class="val">Low <b>+1</b></span></div>
+            <figure class="trumps" role="img" aria-label="High, the highest trump dealt, shown by the ace of ${suit}. Jack of ${suit}. Low, the lowest trump dealt, shown by the two of ${suit}. One point each.">
+              <div class="pr-place">${card('A')}<span class="val">High <b>+1</b></span></div>
+              <div class="pr-place">${card('J')}<span class="val">Jack <b>+1</b></span></div>
+              <div class="pr-place">${card('2')}<span class="val">Low <b>+1</b></span></div>
             </figure>
             <div class="game">
               <div class="game-title"><strong>Game <b>+1</b></strong><span>Most pips taken across all suits</span></div>
@@ -349,8 +359,8 @@ function pitchSettings({ body, head, done, cancel, rules, readOnly, solo, seats,
         </div>
         <div class="tally">
           <div class="eq-note stack">
-            <p class="pane" data-points-pane="13">The off-jack (J♦) and off-three (3♦) are trump.</p>
-            <p class="pane" data-points-pane="10">J♦ stays trump. 3♦ plays as a plain diamond (0).</p>
+            <p class="pane" data-points-pane="13">The off-jack (J${offSymbol}) and off-three (3${offSymbol}) are trump.</p>
+            <p class="pane" data-points-pane="10">J${offSymbol} stays trump. 3${offSymbol} plays as a plain ${off.slice(0, -1)} (0).</p>
             <p class="pane" data-points-pane="4">Highest &amp; lowest trump dealt <span class="break">· </span><span>no jokers, off-jack or scoring threes.</span></p>
           </div>
           <div class="equation stack"></div>
@@ -501,8 +511,8 @@ function pitchSettings({ body, head, done, cancel, rules, readOnly, solo, seats,
       </div>
       <div class="lesson">
         <figure class="trick" role="img">
-          <div class="seat">May<small>plays 2♥</small></div>
-          <div class="pr-played"><span class="pr-card" data-card="2H" aria-hidden="true"><svg viewBox="0 0 100 140"><use href="#pr-face-2H"/></svg></span><span class="pr-card" data-card="AH" aria-hidden="true"><svg viewBox="0 0 100 140"><use href="#pr-face-AH"/></svg></span></div>
+          <div class="seat">May<small>plays 2${symbol}</small></div>
+          <div class="pr-played">${card('2')}${card('A')}</div>
           <div class="seat">Pat<small>wins trick</small></div>
           <svg class="trail" viewBox="0 0 186 36" aria-hidden="true" preserveAspectRatio="none">
             <path class="to-may" d="M60 8Q50 24 25 18m9-6-10 6 7 9"/>
@@ -550,7 +560,7 @@ function pitchSettings({ body, head, done, cancel, rules, readOnly, solo, seats,
           <div class="lesson">
             <div class="stack">
               <figure class="pane jack-row" role="img">
-                <span class="pr-card" data-card="JD" aria-hidden="true"><svg viewBox="0 0 100 140"><use href="#pr-face-JD"/></svg></span><span class="pr-card" data-card="joker" aria-hidden="true"><svg viewBox="0 0 100 140"><use href="#pr-face-joker"/></svg></span><span class="pr-card second" data-card="joker" aria-hidden="true"><svg viewBox="0 0 100 140"><use href="#pr-face-joker"/></svg></span><span class="pr-card" data-card="10H" aria-hidden="true"><svg viewBox="0 0 100 140"><use href="#pr-face-10H"/></svg></span>
+                ${card('J', off)}${card('joker')}${card('joker', suit, true)}${card('10')}
                 <div class="rank-names">
                   <span>Off-jack</span><span class="tied">Equal</span><strong>High</strong><strong>Low</strong><span>Ten</span>
                 </div>
@@ -570,7 +580,7 @@ function pitchSettings({ body, head, done, cancel, rules, readOnly, solo, seats,
               </div>
               <div class="pane" data-when="none">
                 <h3>Four suits, no jokers.</h3>
-                <p>The ten of hearts sits right below the jack of hearts. Each jack stays in its own suit.</p>
+                <p>The ten of ${suit} sits right below the jack of ${suit}. Each jack stays in its own suit.</p>
               </div>
             </div>
           </div>
@@ -748,7 +758,7 @@ function pitchSettings({ body, head, done, cancel, rules, readOnly, solo, seats,
       if (key==='joker'||key==='low') return '<use href="#pr-motley"'+(key==='low'?' filter="url(#pr-mono)"':'')+'/>';
       const small = key.startsWith('pip-');
       const rank = key.slice(small?4:0,-1), suit = key.at(-1);
-      const color = 'HD'.includes(suit)?'var(--pr-card-ink,#c12e3e)':'#172e28';
+      const color = 'HD'.includes(suit) ? 'var(--pr-card-ink,#c12e3e)' : 'var(--pr-card-ink,#172e28)';
       function pip(x,y,w) {
         return '<use fill="'+color+'" x="'+(x-w/2)+'" y="'+(y-w/2)+'" width="'+w+'" height="'+w+'" href="#pr-'+suits[suit]+'"/>';
       }
@@ -884,21 +894,23 @@ function pitchSettings({ body, head, done, cancel, rules, readOnly, solo, seats,
     visibility($('.classic'),classic);
     visibility($('.lineup'),!classic);
     const jokers = high?'high joker, low joker':'two equal jokers';
-    $('.lineup').setAttribute('aria-label',(full?'Nine':'Eight')+' scoring cards. Ace of hearts, jack of hearts, off-jack of diamonds, '+jokers+', ten of hearts, one point each. Three of hearts, three points. Three of diamonds, '+(full?'three points.':'not trump, zero.')+' Two of hearts, one point.');
+    $('.lineup').setAttribute('aria-label',
+      `${full ? 'Nine' : 'Eight'} scoring cards. Ace of ${suit}, jack of ${suit}, off-jack of ${off}, ${jokers}, ten of ${suit}, one point each. ` +
+      `Three of ${suit}, three points. Three of ${off}, ${full ? 'three points.' : 'not trump, zero.'} Two of ${suit}, one point.`);
     for (const second of all('.second')) {
       second.querySelector('use').setAttribute('href',high?'#pr-face-low':'#pr-face-joker');
     }
     const low = lowRule(mode);
     setText('#pr-two-title',low.title);
     setText('.low .choice:first-child span',low.self);
-    const played = classic?'the two of hearts, the lowest trump dealt':'the two of hearts';
-    $('.trick').setAttribute('aria-label','May plays '+played+'. Pat wins with the ace. '+(two==='self'?'May keeps':'Pat takes')+' the low point.');
+    const played = `the two of ${suit}${classic ? ', the lowest trump dealt' : ''}`;
+    $('.trick').setAttribute('aria-label', `May plays ${played}. Pat wins with the ace of ${suit}. ${two === 'self' ? 'May keeps' : 'Pat takes'} the low point.`);
     visibility($('.joker-controls .options-grid'),!classic);
     for (const control of all('input[name=first_joker_high]')) control.disabled = classic;
     visibility($('.no-jokers'),classic);
     visibility($('.jack-row'),!classic);
     visibility($('.pack'),classic);
-    $('.jack-row').setAttribute('aria-label','Off-jack of diamonds, '+jokers+', ten of hearts in descending order.');
+    $('.jack-row').setAttribute('aria-label', `Off-jack of ${off}, ${jokers}, ten of ${suit} in descending order.`);
 
     // Six-handed previews
     for (const n of all('.pr-fan-n')) n.textContent = deal;
@@ -1075,7 +1087,7 @@ function pitchSettings({ body, head, done, cancel, rules, readOnly, solo, seats,
     const variations = $('details');
     if (event.repeat || done.disabled) {
       event.preventDefault();
-    } else if (!cancel.hidden) {
+    } else if (hasChanges()) {
       event.preventDefault();
       restore();
     } else if (variations.open) {
@@ -1100,8 +1112,10 @@ function pitchSettings({ body, head, done, cancel, rules, readOnly, solo, seats,
   };
 }
 
-export function openRules({ kind, name, rules, seatCount, solo = false, readOnly = false, saveLabel, onSave }) {
-  const { dialog, head, heading, done, body } = sheet('rules-dialog', 'House Rules');
+export function openRules(options) {
+  const { kind, name, rules, seatCount, solo = false, readOnly = false, newGame = false, saveLabel, onSave } = options;
+  const title = newGame ? (kind === 'rolling_green' ? 'New game' : `New ${name} game`) : 'House Rules';
+  const { dialog, head, heading, done, body } = sheet('rules-dialog', title);
   const sub = element('small', 'muted');
   heading.append(sub);
   const cancel = element('button', 'plain', 'Cancel');
@@ -1124,13 +1138,18 @@ export function openRules({ kind, name, rules, seatCount, solo = false, readOnly
   body.addEventListener('input', refresh);
   const opened = JSON.stringify(original);
 
+  function hasChanges() {
+    return !readOnly && (opened !== JSON.stringify(r) || (solo && seats !== seatCount) || !!body.querySelector('input:invalid'));
+  }
+
   function refresh() {
-    sub.textContent = [kind === 'pitch' ? pitchName(r) + ' ' + name : name,
+    const game = newGame && kind !== 'rolling_green' ? '' : name;
+    sub.textContent = [kind === 'pitch' ? [pitchName(r), game].filter(Boolean).join(' ') : game,
       seats > 1 ? seats + ' players' : null].filter(Boolean).join(' · ');
-    const dirty = !readOnly && (opened !== JSON.stringify(r) || (solo && seats !== seatCount) || body.querySelector('input:invalid'));
-    cancel.hidden = !dirty;
-    done.className = dirty ? 'btn primary' : 'plain';
-    done.textContent = !dirty ? 'Done' : saveLabel || (solo ? (kind === 'tiles' ? 'Start again' : 'Deal again') : 'Save');
+    const canSave = newGame || hasChanges();
+    cancel.hidden = !canSave;
+    done.className = canSave ? 'btn primary' : 'plain';
+    done.textContent = !canSave ? 'Done' : saveLabel || (newGame ? 'Start' : solo ? (kind === 'tiles' ? 'Start again' : 'Deal again') : 'Save');
   }
   done.onclick = async () => {
     const invalid = body.querySelector('input:invalid');
@@ -1223,7 +1242,8 @@ export function openRules({ kind, name, rules, seatCount, solo = false, readOnly
     common.remove();
     more.remove();
     updateExample = pitchSettings({
-      body, head, done, cancel, rules: r, readOnly, solo, seats,
+      body, head, done, hasChanges, rules: r, readOnly, solo, seats,
+      trump: !newGame && Object.hasOwn(options, 'trump') ? options.trump ?? null : undefined,
       onChange(count) { seats = count; refresh(); },
     });
   } else draw();

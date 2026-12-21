@@ -11,6 +11,8 @@ struct HouseRulesSheetView: View {
     let use: Use
     let onSave: ((HouseRules) async throws -> Void)?
     private let original: HouseRules
+    private let exampleTrump: WireSuit?
+    private let replacingGame: Bool
     @Environment(\.dismiss) private var dismiss
     @State private var rules: HouseRules
     @State private var expanded: Bool
@@ -19,12 +21,14 @@ struct HouseRulesSheetView: View {
     @State private var saving = false
     @State private var error: String?
 
-    init(_ rules: HouseRules, use: Use, expanded: Bool = false,
+    init(_ rules: HouseRules, use: Use, trump: WireSuit? = nil, replacingGame: Bool = true, expanded: Bool = false,
          onSave: ((HouseRules) async throws -> Void)? = nil) {
         _rules = State(initialValue: rules)
         _expanded = State(initialValue: expanded)
         self.original = rules
         self.use = use
+        self.exampleTrump = use == .inPlay ? trump : .hearts
+        self.replacingGame = replacingGame
         self.onSave = onSave
     }
 
@@ -32,7 +36,11 @@ struct HouseRulesSheetView: View {
         use.editable && (rules.kind != .pitch || use == .newSoloGame || invalidTarget || rules != original)
     }
 
-    private var pitchSubtitle: String? {
+    private var subtitle: String? {
+        if use == .newSoloGame {
+            let players = "\(rules.seats) players"
+            return rules.kind == .pitch ? "\(rules.pitchMode) · \(players)" : players
+        }
         guard rules.kind == .pitch else { return nil }
         let context = switch use {
         case .guest: "\(rules.seats) seated"
@@ -46,20 +54,20 @@ struct HouseRulesSheetView: View {
     private var action: String {
         if !editing { return "Done" }
         if saving { return "Saving…" }
-        return use == .newSoloGame ? "New game" : "Save"
+        return use == .newSoloGame ? "Start game" : "Save"
     }
 
     var body: some View {
         RoomSheet(
-            title: "House Rules",
-            subtitle: pitchSubtitle,
+            title: use == .newSoloGame ? "New \(rules.kind.shortTitle) game" : "House Rules",
+            subtitle: subtitle,
             action: action,
             canFinish: !saving && !invalidTarget,
             onFinish: finish,
             secondaryAction: editing ? "Cancel" : nil,
             onSecondary: { dismiss() }
         ) {
-            if rules.kind != .pitch {
+            if rules.kind != .pitch && use != .newSoloGame {
                 HStack(alignment: .firstTextBaseline) {
                     Text(rules.kind.title)
                         .font(.system(.title2, design: .serif, weight: .semibold))
@@ -120,7 +128,7 @@ struct HouseRulesSheetView: View {
 
     private func finish() {
         if !editing { dismiss() }
-        else if use == .newSoloGame { confirmDeal = true }
+        else if use == .newSoloGame && replacingGame { confirmDeal = true }
         else { save() }
     }
 
@@ -154,7 +162,7 @@ struct HouseRulesSheetView: View {
                 }
                 RoomLine()
             }
-            PitchRulesView(rules: $rules, editable: use.editable, invalidTarget: $invalidTarget)
+            PitchRulesView(rules: $rules, editable: use.editable, invalidTarget: $invalidTarget, trump: exampleTrump)
         case .tiles:
             options("Word lookup", "auto_challenge_all_words", [(true, "Every word"), (false, "On challenge")])
             if !rules.flag("auto_challenge_all_words") {
@@ -186,7 +194,7 @@ struct HouseRulesSheetView: View {
     private var variations: some View {
         switch rules.kind {
         case .pitch:
-            PitchVariationsView(rules: $rules, editable: use.editable)
+            PitchVariationsView(rules: $rules, editable: use.editable, suit: exampleTrump ?? .hearts)
         case .tiles:
             options("Extra Q, Z & X tiles in the bag", "extra_high_value_tiles",
                     [(0, "None"), (1, "+1 each"), (2, "+2 each")])
