@@ -20,6 +20,14 @@ Shared cross-agent record for Antigravity/Neon and Codex sessions. Keep current 
 
 ---
 
+## Sunday visits across devices
+
+The [two-trick opening](https://familycardhouse.com/#two-tricks) and the [six games](https://familycardhouse.com/#solo) use the house deck. The [store preview](arrival/index.html) shows the physical iPhone welcome, picker, bid and menu alongside an invitation rendered in SwiftUI. It simulates selected actions. No store submission is involved.
+
+Use the [two practice houses](../../README.md#try-both-sides-of-an-invitation-on-one-computer) to play either side of an invitation. On a live Pitch table the camera row follows the order of play and ends with the local seat. Touch the winner’s pile for the trick. While a new game is in progress, look under Scores or in the lobby for previous results. Preserve each match’s actual winner through a later name change, a new partner and a restart.
+
+**Still to observe with a family.** Does the person who holds the only remaining trumps want to lay them down together? Keep every card, point and called partner visible in the record. Observe a full conversation across two homes, including a player changing networks while muted.
+
 ## Active cross-interface obligations (open)
 
 1. **13-point Pitch play (iOS, Android, Desktop).** SwiftUI and the shared web table carry the equal-joker choice into the artwork, spoken labels and partner call. Four-player kitty controls belong to the bidding side. Check a complete exchange on devices, including whether a player who looks away can recover the kept, drawn, passed and burned cards.

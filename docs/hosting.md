@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | Public website (`site/`) | Solo play for all six games, hosting options, terms, desktop release links and checkout through the relay (live Stripe secret keys pending activation) | Loading a game downloads the table and rules. The open tab deals, runs the computer players and scores locally. A refresh starts a new game. |
 | Full House host server (`crates/fch-host`, `crates/fch-net`, `web/`) & desktop app (`desktop/tauri/`) | All six authoritative game engines (`Pitch`, `Rolling Green Shuffle`, `Nerts`, `Cribbage`, `Bridge`, `Tiles`) with durable `.fchhouse` bundles, embedded WebRTC voice/video in the same window (audio-only/external-call modes, PiP, draggable/pinch-zoom tiles), preview-crawler-safe `/join/<code>` links, host admission/revocation, direct-first UPnP IGD / NAT-PMP / PCP + Let's Encrypt 160-hour IP-address ACME v2 TLS + outside HTTPS probe, automatic Cloudflare relay fallback, and `--offline-services` for strictly local/direct play | Closing the laptop or app pauses remote play; saved house state and rules persist in the `.fchhouse` bundle. |
-| Mobile companion apps (`mobile/ios/`, `mobile/android/`) | Free iOS app (Swift 6 + XcodeGen, with native offline Pitch and Rolling Green Shuffle play, QR invite scanning, and live table WebView) and Android app (Capacitor 6); App Store / Play Store submissions pending | Native offline play continues without a network; live tables depend on the active host or managed house. |
+| Mobile companion apps (`mobile/ios/`, `mobile/android/`) | Free iOS app (Swift 6 + XcodeGen, with six offline games, QR invite scanning and native live tables) and Android app (Capacitor 6); App Store / Play Store submissions pending | Native offline play continues without a network; live tables depend on the active host or managed house. |
 | Cloudflare relay, ICE broker, managed cloud house & commerce worker (`relay/`, live at `fch-relay.derekbreden.workers.dev`) | Zero-storage hibernatable blind binary relay (`RelayRoom`) for `$20` desktop fallback, strict caller-IP HTTPS reachability probe (`POST /v1/probe`), WebRTC STUN/ICE broker (`GET /v1/ice`; appends 4-hour Cloudflare Realtime TURN credentials once `CF_TURN_*` secrets are configured), `$20/month` always-on managed cloud house (`ManagedHouseRoom` SQLite Durable Object with lossless two-way `.fchhouse` migration and WebRTC signaling), live demo table, and Stripe checkout/portal/webhook endpoints ready for live keys | If the worker is unreachable, direct-hosted and `--offline-services` laptop games still work directly; assisted fallback, managed houses, and web checkout wait for the worker. |
 | Loopback two-trick rehearsal (`cargo run --locked`) | Single native process, one table, five seat links, two tricks, state held in memory on an ephemeral IPv4 loopback port for quick seat-isolation verification | Closing it ends the rehearsal. Links only work on the same computer. |
 
@@ -49,6 +49,16 @@ Assistance comes with every desktop purchase: “a minimal cheap for us service 
        +--- direct media where possible
        +--- relay for paths that need it
 ```
+
+### Sharing a house
+
+The desktop app serves the game from the family’s laptop. Leave it awake while anyone is playing. A direct invitation and a relayed invitation both reach this laptop. An offline laptop cannot take a new guest through either route. The relay carries the connection and leaves the house file on the laptop.
+
+The invitation belongs to the house. A host may include a game, a short title and an expected number. Guests see the saved rules before the deal and the current game's rules once play starts. Changing the plan leaves the invitation valid. Replace the link in the house controls to stop people from using the old one. A private seat link is separate and should only go to the person taking that chair.
+
+A managed house serves the same web table and runs the shared game engines on the Worker. Its owner link opens the house controls. The owner's link, individual seat links and the house file are private. The guest link is the one to share with family. A successful local managed game verifies play and recovery, but says nothing about availability of subscriptions or automatic backups.
+
+A public link preview contains no roster, camera image, score, card, token or personalized game title. Opening it does not take a seat. The signed-in house response contains the score history. Each new result keeps the names and scoring sides as they were at the finish. Older records without that pairing can still identify the game, date and participants.
 
 ### First connection experiment
 

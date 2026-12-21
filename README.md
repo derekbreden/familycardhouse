@@ -10,11 +10,21 @@
 | --- | --- |
 | **This app makes your laptop the server.** Windows first, Mac too. | Hosted storage is available. Play with the laptop closed and automatic backups are in development. |
 
+## From the invitation to the next game
+
+[Would you play the ace?](https://familycardhouse.com/#two-tricks) Try both endings of a five-handed Pitch deal with Grandpa. [Play solo](https://familycardhouse.com/#solo) opens any of the six games without an account or an installation.
+
+1. **Invite family.** Open the house on a laptop. Invite people to the house itself or pick a game, a title and the number you expect. Save the invitation, then share the link or show the QR code. Changing the plan keeps the same link. A public preview shows only the house artwork. The game details come from the host after the invitation is checked.
+2. **Sit down.** Guests enter a name, choose their microphone and camera, and sit down or knock. A refresh while waiting keeps the same request. Reopening the invitation on that device offers the same chair. On a shared device, use **Join as someone else**. A private seat link belongs only to that player.
+3. **Deal for the people there.** The expected count helps guests plan. The actual chairs determine the deal and the rules in play. A late guest can wait without seeing anyone’s hand. If a call fails, the cards still work.
+4. **Look back.** Tap the gathered Pitch trick to see each play in order. Once the next trick starts, use the table menu to look back. On the score sheet, **Previous games** keeps each result with the names and partners at the time. In five-handed Pitch, the person who won on their bid can have fewer points than someone defending.
+5. **Stay and talk.** Finishing the game leaves the call open. The host can start the next game. Open the same house next Sunday for the saved rules and scores.
+
 ## What works today
 
 - [Play solo](https://familycardhouse.com/#solo) deals all six games with computer players in the browser. In Pitch, choose 13, 10 or 4 points in House Rules. Click or tap a card once to select it. Play it by pressing the same card again, pressing its Play tab, or swiping up. In Bridge and Cribbage, tap a card to raise it or lower it. The Play button names the card that will leave your hand. Opening Menu pauses the computer players. **Replay this deal** in Pitch and Bridge restores the cards and scores at the start of the current deal. Closing or refreshing the page ends solo play.
 
-- **Six authoritative game engines (`crates/fch-games`)** on a shared Rust House core (`crates/fch-core`) with saved house rules, durable `.fchhouse` portable backups/hand-down bundles, seat isolation, and reconnect snapshots: **Pitch** (5-handed 13-point 54-card Pitch + 10/3-pt variants), **Tiles** (crossword tile game with bundled public-domain ENABLE1 word list, zero live pre-check, free challenges with shared lookup, and optional extra Q/Z/X tiles), **Nerts** (real-time simultaneous multi-deck solitaire), **Rolling Green Shuffle** (4+ decks communal face-down wash circle), **Cribbage** (121-hole track, manual count-aloud/Muggins or verified auto-count), and **Bridge** (auction, exposed dummy with strict visibility vs. play separation, Rubber & Chicago scoring).
+- **Six authoritative game engines (`crates/fch-games`)** on a shared Rust House core (`crates/fch-core`) with saved house rules, durable `.fchhouse` portable backups/hand-down bundles, seat isolation, and reconnect snapshots: **Pitch** (13-point Pitch with 54 cards, plus 10- and 4-point variants), **Tiles** (crossword tile game with bundled public-domain ENABLE1 word list, zero live pre-check, free challenges with shared lookup, and optional extra Q/Z/X tiles), **Nerts** (real-time simultaneous multi-deck solitaire), **Rolling Green Shuffle** (4+ decks communal face-down wash circle), **Cribbage** (121-hole track, manual count-aloud/Muggins or verified auto-count), and **Bridge** (auction, exposed dummy with strict visibility vs. play separation, Rubber & Chicago scoring).
 - **Full House host server (`crates/fch-host`, `web/`)** with embedded WebRTC voice/video in the same window, pinch-zoom & draggable video tiles, Picture-in-Picture, audio-only/external-call modes, per-device personal setup preferences, preview-crawler-safe `/join/<code>` links, host admission/revocation, and one-click `.fchhouse` export/restore.
 - **Direct-first networking & automatic Cloudflare fallback (`crates/fch-net`, `relay/`)**: UPnP IGD, NAT-PMP/PCP, Let’s Encrypt IP-address ACME v2 (160-hour auto-renewal), anti-SSRF outside HTTPS probe, blind WebSocket Hibernation relay deployed live on Cloudflare Workers (`fch-relay.derekbreden.workers.dev`), managed cloud house Durable Object with two-way `.fchhouse` migration, Stripe checkout/webhook worker ready for live keys, and `--offline-services` mode proving local/direct operation with company services unreachable.
 - **Desktop & mobile shells**: Tauri v2 Windows/Mac desktop app (`desktop/tauri/`), free iOS companion app (`mobile/ios/`, Swift 6 + XcodeGen), free Android companion app (`mobile/android/`, Capacitor 6), and multi-platform release workflow (`.github/workflows/release.yml`).
@@ -22,15 +32,15 @@
 
 ## The house mark
 
-[The ace of hearts](site/icon.svg) and [the lettering](site/wordmark.svg) are the shared artwork. The [two court cards](site/illustrations/) face each other on the home page and the [link preview](site/sunday.png). Keep the ace on the way into the house and leave the playing surface to the players.
+[The ace of hearts](site/icon.svg) and [the lettering](site/wordmark.svg) are the shared artwork. The [two court cards](site/illustrations/) face each other on the home page and the [link preview](site/sunday.png). The [sunset and road](site/illustrations/valley.svg) carry through to the invitation. The browser and Apple apps draw the deck from the [same faces and backs](web/games/pitch-deck.js). The eight Nerts backs use different prints so players can distinguish them in grayscale.
 
-After changing the artwork, run `node tools/export-icons.mjs` with Node 22+, npm and librsvg (`rsvg-convert`) to regenerate the platform icons, embedded marks and preview. Use `node tools/export-icons.mjs --check` to compare the outputs without writing them.
+After changing the artwork, run `node tools/export-icons.mjs` with Node 22+, npm and librsvg (`rsvg-convert`) to regenerate the platform icons, embedded marks and preview. Use `node tools/export-icons.mjs --check` to compare the outputs without writing them. Generate the native deck with `node mobile/ios/export-pitch-deck.mjs`.
 
 ## How we verify the desktop
 
 Windows is the priority throughout development. Use cloud Windows for the executable, Edge/WebView2, and installer checks. Use the physical Mac and home network for real device and residential networking trials. The only physical Windows laptop will be a family member’s, after they’ve bought it, so it comes last — requiring a lot of rigor in everything else we do. [What each environment can prove](docs/plan.md#where-the-evidence-comes-from).
 
-## What we want to see next Sunday
+## The next Sunday on video
 
 The relative who usually sets up five-handed 13-point Pitch is running late. Someone else opens the familiar house. The rules are still there. Four people can talk. The fifth taps the link and sits down. Nobody needs a paid account to visit.
 
