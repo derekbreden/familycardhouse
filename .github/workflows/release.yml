@@ -800,6 +800,14 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Set up Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim,aarch64-apple-darwin
+
+      - name: Build the game engine for SwiftPM and the iOS simulator
+        run: mobile/ios/scripts/build_xcframework.sh
+
       - name: Run FCHMobileCore SwiftPM unit tests
         run: swift test -j 1 --package-path mobile/ios/Packages/FCHMobileCore
 
