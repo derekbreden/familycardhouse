@@ -202,6 +202,17 @@ fn parse_serve_args(args: &[String]) -> Result<ServeArgs, String> {
     Ok(out)
 }
 
+fn lan_invite_base(listener: SocketAddr, detected: &str) -> Option<String> {
+    let ip = listener.ip();
+    if ip.is_loopback() {
+        None
+    } else if ip.is_unspecified() {
+        Some(detected.trim_end_matches('/').to_owned())
+    } else {
+        Some(format!("http://{listener}"))
+    }
+}
+
 async fn run_full_house(args: &[String]) -> std::io::Result<()> {
     let opts = match parse_serve_args(args) {
         Ok(o) => o,
@@ -251,7 +262,9 @@ async fn run_full_house(args: &[String]) -> std::io::Result<()> {
             let st = mgr.status().clone();
             runtime.set_network_state(
                 st.mode,
-                st.public_url.clone(),
+                st.public_url
+                    .clone()
+                    .or_else(|| lan_invite_base(local_addr, &st.lan_url)),
                 st.direct_attempt_summary.clone(),
                 Some(st.ice_servers.clone()),
             );
@@ -273,7 +286,9 @@ async fn run_full_house(args: &[String]) -> std::io::Result<()> {
     if let Some(ref mgr) = ingress {
         let st = mgr.status();
         if !invite_code.is_empty() {
-            println!("LAN: {}/join/{invite_code}", st.lan_url.trim_end_matches('/'));
+            if let Some(base) = lan_invite_base(local_addr, &st.lan_url) {
+                println!("LAN: {base}/join/{invite_code}");
+            }
             if let Some(pub_url) = &st.public_url {
                 let trimmed = pub_url.trim_end_matches('/');
                 if trimmed.contains("/join/") {
@@ -325,4 +340,21 @@ async fn main() -> std::io::Result<()> {
     }
     println!("Open one link per tab. Keep these seat keys private. Ctrl+C closes the table.");
     axum::serve(listener, rehearsal_app(house)).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invitations_follow_the_actual_listener() {
+        let lan = "http://192.0.2.3:8100";
+        let base = |addr: &str| lan_invite_base(addr.parse().unwrap(), lan);
+        assert_eq!(base("127.0.0.1:8100"), None);
+        assert_eq!(base("0.0.0.0:8100").as_deref(), Some(lan));
+        assert_eq!(
+            base("192.0.2.4:8100").as_deref(),
+            Some("http://192.0.2.4:8100")
+        );
+    }
 }
