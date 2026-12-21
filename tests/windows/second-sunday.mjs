@@ -45,15 +45,34 @@ async function chair(name, width = 1280, height = 800) {
         });
       }
     };
-    window.received = () => Promise.all([...peers].filter(pc => pc.connectionState === 'connected').map(async pc => {
+    async function received(pc) {
       const counts = { audio: 0, video: 0 };
       for (const report of (await pc.getStats()).values()) {
         if (report.type !== 'inbound-rtp') continue;
         if (report.kind === 'audio') counts.audio += report.packetsReceived;
         if (report.kind === 'video') counts.video += report.framesDecoded;
       }
-      return counts;
-    }));
+      return [pc, counts];
+    }
+    let baseline;
+    window.mediaAdvancing = async (microphones) => {
+      const connected = [...peers].filter(pc => pc.connectionState === 'connected');
+      if (connected.length !== 4) {
+        baseline = null;
+        return false;
+      }
+      const current = new Map(await Promise.all(connected.map(received)));
+      // Restarting can replace a connection even if the peer count stays at four.
+      if (!baseline || connected.some(pc => !baseline.has(pc))) {
+        baseline = current;
+        return false;
+      }
+      if (!connected.every(pc => pc.connectionState === 'connected' &&
+        current.get(pc).video > baseline.get(pc).video)) return false;
+      if (connected.filter(pc => current.get(pc).audio > baseline.get(pc).audio).length < microphones) return false;
+      baseline = null;
+      return true;
+    };
   });
   return page;
 }
@@ -183,13 +202,11 @@ async function liveCameras(page, count) {
 async function checkCall(pages, muted) {
   await Promise.all(pages.map(async page => {
     await page.waitForFunction(() => document.querySelectorAll('.pc-live video').length >= 5);
-    await page.waitForFunction(async () => (await window.received()).length === 4);
-    const before = await page.evaluate(() => window.received());
-    await page.waitForFunction(async ({ before, microphones }) => {
-      const after = await window.received();
-      return after.length === 4 && after.every((peer, i) => peer.video > before[i].video) &&
-        after.filter((peer, i) => peer.audio > before[i].audio).length >= microphones;
-    }, { before, microphones: page === muted ? 4 : 3 }, { polling: 250 });
+    await page.waitForFunction(
+      microphones => window.mediaAdvancing(microphones),
+      page === muted ? 4 : 3,
+      { polling: 250 },
+    );
   }));
 }
 
