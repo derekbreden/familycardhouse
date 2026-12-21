@@ -10,9 +10,11 @@ struct HouseRulesSheetView: View {
 
     let use: Use
     let onSave: ((HouseRules) async throws -> Void)?
+    private let original: HouseRules
     @Environment(\.dismiss) private var dismiss
     @State private var rules: HouseRules
     @State private var expanded: Bool
+    @State private var invalidTarget = false
     @State private var confirmDeal = false
     @State private var saving = false
     @State private var error: String?
@@ -21,12 +23,28 @@ struct HouseRulesSheetView: View {
          onSave: ((HouseRules) async throws -> Void)? = nil) {
         _rules = State(initialValue: rules)
         _expanded = State(initialValue: expanded)
+        self.original = rules
         self.use = use
         self.onSave = onSave
     }
 
+    private var editing: Bool {
+        use.editable && (rules.kind != .pitch || use == .newSoloGame || invalidTarget || rules != original)
+    }
+
+    private var pitchSubtitle: String? {
+        guard rules.kind == .pitch else { return nil }
+        let context = switch use {
+        case .guest: "\(rules.seats) seated"
+        case .host: "Next game"
+        case .inPlay: "In play"
+        case .solo, .newSoloGame: "Solo"
+        }
+        return "\(rules.pitchMode) Pitch · \(context)"
+    }
+
     private var action: String {
-        if !use.editable { return "Done" }
+        if !editing { return "Done" }
         if saving { return "Saving…" }
         return use == .newSoloGame ? "New game" : "Save"
     }
@@ -34,30 +52,31 @@ struct HouseRulesSheetView: View {
     var body: some View {
         RoomSheet(
             title: "House Rules",
+            subtitle: pitchSubtitle,
             action: action,
-            canFinish: !saving,
+            canFinish: !saving && !invalidTarget,
             onFinish: finish,
-            secondaryAction: use.editable ? "Cancel" : nil,
+            secondaryAction: editing ? "Cancel" : nil,
             onSecondary: { dismiss() }
         ) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(rules.kind == .pitch ? "\(rules.pitchMode) Pitch" : rules.kind.title)
-                    .font(.system(.title2, design: .serif, weight: .semibold))
-                Spacer()
-                if rules.seats > 0 && !use.isSolo {
-                    Text("\(rules.seats) seated").font(.subheadline).foregroundStyle(Room.muted)
+            if rules.kind != .pitch {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(rules.kind.title)
+                        .font(.system(.title2, design: .serif, weight: .semibold))
+                    Spacer()
+                    if rules.seats > 0 && !use.isSolo {
+                        Text("\(rules.seats) seated").font(.subheadline).foregroundStyle(Room.muted)
+                    }
                 }
+                .padding(.top, 20)
+                .padding(.bottom, use == .guest ? 16 : 0)
+                if use == .inPlay { note("In play") }
+                else if use.isSolo { note("Solo") }
+                else if use == .host { note("For the next game") }
+                RoomLine()
+            } else if rules.seats > 0 && !use.isSolo && use != .guest {
+                note("\(rules.seats) seated")
             }
-            .padding(.top, 20)
-            .padding(.bottom, use == .guest ? 16 : 0)
-            if use == .inPlay {
-                note("In play")
-            } else if use.isSolo {
-                note("Solo")
-            } else if use == .host {
-                note("For the next game")
-            }
-            RoomLine()
             common
             if !(use.isSolo && rules.kind == .bridge) {
                 RoomLine()
@@ -100,7 +119,7 @@ struct HouseRulesSheetView: View {
     }
 
     private func finish() {
-        if !use.editable { dismiss() }
+        if !editing { dismiss() }
         else if use == .newSoloGame { confirmDeal = true }
         else { save() }
     }
@@ -129,11 +148,7 @@ struct HouseRulesSheetView: View {
                 )) { $0 == 4 ? "4 · Partners" : "5 · Call a partner" }
                 RoomLine()
             }
-            number("Play to", "target_score", range: 1...999)
-            RoomLine()
-            options("Points per hand", "points_mode", [("thirteen", "13-point"), ("ten", "10-point")])
-            RoomLine()
-            options("Two of trump", "low_to_captor", [(false, "Two takes itself"), (true, "Trick winner")])
+            PitchRulesView(rules: $rules, editable: use.editable, invalidTarget: $invalidTarget)
         case .tiles:
             options("Word lookup", "auto_challenge_all_words", [(true, "Every word"), (false, "On challenge")])
             if !rules.flag("auto_challenge_all_words") {
@@ -165,19 +180,7 @@ struct HouseRulesSheetView: View {
     private var variations: some View {
         switch rules.kind {
         case .pitch:
-            if rules.hasJokers {
-                options("Jokers", "first_joker_high", [(true, "Equal"), (false, "High & low")])
-                note(rules.flag("first_joker_high")
-                    ? "First joker played wins. Both rank equally between the off-jack and ten."
-                    : "High always beats low. The color joker ranks above the black-and-white joker between off-jack and ten.")
-                RoomLine()
-            }
-            options("Winning", "must_bid_to_win", [(true, "Bid to win"), (false, "First to \(rules.target)")])
-            note(rules.flag("must_bid_to_win")
-                ? (rules.seats == 5
-                    ? "You must bid to win. Scores can pass \(rules.target) on defense — only your own made bid ends the game."
-                    : "Your side must bid to win. Scores can pass \(rules.target) on defense — only a made bid ends the game.")
-                : "First to \(rules.target) wins right away, even without bidding.")
+            PitchVariationsView(rules: $rules, editable: use.editable)
         case .tiles:
             options("Extra Q, Z & X tiles in the bag", "extra_high_value_tiles",
                     [(0, "None"), (1, "+1 each"), (2, "+2 each")])

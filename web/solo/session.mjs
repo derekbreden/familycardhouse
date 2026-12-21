@@ -1,5 +1,6 @@
 import { games } from './engine.mjs';
 import { choose } from './opponents.mjs';
+import { pitchPace } from '../games/pitch-table.js';
 
 export function soloTable(kind, ask, { rules = {}, seatCount } = {}) {
   // Computer seats cannot consent to a takeback.
@@ -41,6 +42,9 @@ export function soloTable(kind, ask, { rules = {}, seatCount } = {}) {
     get delay() {
       if (!computerSeats().length) return null;
       if (realtime) return 850;
+      if (kind === 'pitch' && view.phase === 'play') {
+        return view.state.last_trick && !view.state.current_trick.length ? pitchPace.nextLead : 1350;
+      }
       if (view.phase === 'play' && view.state.last_trick && !view.state.current_trick.length) return 2400;
       if (view.phase === 'show') return 1850;
       if (view.phase === 'exchange' || view.phase === 'kitty') return 550;

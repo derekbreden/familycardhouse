@@ -92,6 +92,7 @@ struct RoomButton: ButtonStyle {
 
 struct RoomSheet<Content: View>: View {
     let title: String
+    var subtitle: String? = nil
     var action = "Done"
     var canFinish = true
     var scrollable = true
@@ -101,31 +102,52 @@ struct RoomSheet<Content: View>: View {
     @ViewBuilder var content: () -> Content
     @Environment(\.dismiss) private var dismiss
 
+    @ViewBuilder private var actions: some View {
+        if let secondaryAction {
+            Button(role: .cancel) {
+                if let onSecondary { onSecondary() } else { dismiss() }
+            } label: {
+                Text(secondaryAction)
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(Room.muted)
+                    .padding(.horizontal, 6)
+                    .frame(minHeight: 44)
+            }
+            .buttonStyle(.plain)
+        }
+        Button(action) {
+            if let onFinish { onFinish() } else { dismiss() }
+        }
+        .buttonStyle(RoomButton())
+        .disabled(!canFinish)
+    }
+
+    @ViewBuilder private var header: some View {
+        let heading = Text(title).accessibilityAddTraits(.isHeader)
+        if let subtitle {
+            let stack = VStack(alignment: .leading, spacing: 3) {
+                heading.font(.system(.title2, design: .serif, weight: .bold))
+                Text(subtitle).font(.subheadline.weight(.medium)).foregroundStyle(Room.muted)
+            }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { stack; Spacer(minLength: 0); actions }
+                VStack(alignment: .leading, spacing: 3) {
+                    stack
+                    HStack { Spacer(minLength: 0); actions }
+                }
+            }
+        } else {
+            HStack(spacing: 12) {
+                heading.font(.system(.title, design: .serif, weight: .semibold))
+                Spacer(minLength: 10)
+                actions
+            }
+        }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                Text(title)
-                    .font(.system(.title, design: .serif, weight: .semibold))
-                    .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 10)
-                if let secondaryAction {
-                    Button(role: .cancel) {
-                        if let onSecondary { onSecondary() } else { dismiss() }
-                    } label: {
-                        Text(secondaryAction)
-                            .font(.body.weight(.medium))
-                            .foregroundStyle(Room.muted)
-                            .padding(.horizontal, 6)
-                            .frame(minHeight: 44)
-                    }
-                    .buttonStyle(.plain)
-                }
-                Button(action) {
-                    if let onFinish { onFinish() } else { dismiss() }
-                }
-                .buttonStyle(RoomButton())
-                .disabled(!canFinish)
-            }
+            header
             .padding(.vertical, 15)
             .padding(.horizontal, 22)
             .frame(maxWidth: 600)

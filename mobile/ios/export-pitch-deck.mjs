@@ -18,7 +18,7 @@ try {
   const pages = [...cards,...cards].map((card, index) => {
     const alternate = index % cards.length >= 54;
     const color = alternate ? (card.suit === 'clubs' ? '#146c3e' : '#1a53a6')
-      : card.joker ? '#50236f' : ['diamonds','hearts'].includes(card.suit) ? '#ad1729' : '#172027';
+      : card.joker ? (card.joker === 'high' ? '#50236f' : '#353535') : ['diamonds','hearts'].includes(card.suit) ? '#ad1729' : '#172027';
     const whole = face({face:card});
     const start = whole.lastIndexOf('<g fill="currentColor" text-anchor="middle"');
     if (start === -1) throw Error('Missing corner');

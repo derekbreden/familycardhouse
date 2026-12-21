@@ -14,6 +14,7 @@ function pitch(view) {
   const { your_hand: hand, current_trick: trick, trump, auction, partner_seat, you_are_partner, rules } = view.state;
   const firstJokerHigh = rules?.first_joker_high ?? true;
   const lowToCaptor = rules?.low_to_captor ?? false;
+  const classic = rules?.points_mode === 'three';
   const strength = (c, suit = trump) => pitchTrumpStrength(c, suit, rules?.points_mode, firstJokerHigh) || 0;
   const points = c => pitchPointValue(c, trump, rules?.points_mode);
   const suitValue = s => total(hand, c =>
@@ -25,7 +26,9 @@ function pitch(view) {
     case 'auction': {
       const bid = allowed(view, 'bid');
       if (!bid) return pass;
-      const target = Math.min(10, Math.floor(2.3 + suitValue(suit) / 1.65));
+      const value = suitValue(suit);
+      const target = classic ? (value >= 8 ? 4 : value >= 6 ? 3 : value >= 3 ? 2 : 0)
+        : Math.min(10, Math.floor(2.3 + value / 1.65));
       if (target < bid.min_amount && allowed(view, 'pass')) return pass;
       return { action: 'bid', amount: Math.max(bid.min_amount, Math.min(bid.max_amount, target)) };
     }
@@ -53,8 +56,11 @@ function pitch(view) {
     }
     case 'play': {
       const ids = allowed(view, 'play_card').playable_card_ids;
-      const legal = hand.filter(c => ids.includes(c.id)).sort(by(c => strength(c)));
-      const best = trick.reduce((win, p) => (!win || strength(p.card) > strength(win.card) ? p : win), null);
+      const led = trick[0]?.card.face.suit;
+      const power = c => !classic ? strength(c) : c.face.suit === trump ? 20 + rank(c)
+        : !led || c.face.suit === led ? rank(c) : 0;
+      const legal = hand.filter(c => ids.includes(c.id)).sort(by(power));
+      const best = trick.reduce((win, p) => (!win || power(p.card) > power(win.card) ? p : win), null);
       const bidding = seat => seat === auction.high_bidder || seat === partner_seat ||
         (seat === view.seat && you_are_partner);
       const partnerWinning = best && (partner_seat || you_are_partner) && bidding(best.seat) === bidding(view.seat);
@@ -66,7 +72,7 @@ function pitch(view) {
       const feedScore = c => (!lowToCaptor && c.face.rank === 'two' && c.face.suit === trump) ? 0.5 : points(c);
       const card = !best ? legal.at(-1)
         : partnerWinning ? [...legal].sort(by(feedScore)).at(-1)
-        : legal.find(c => strength(c) > strength(best.card)) || cheap();
+        : legal.find(c => power(c) > power(best.card)) || cheap();
       return { action: 'play_card', card_id: card.id };
     }
   }

@@ -224,7 +224,7 @@ impl CalledPartnerSpec {
             "off_jack" | "off-jack" => {
                 if mode == PointsMode::Three {
                     Err(ActionError::IllegalMove(
-                        "Off-Jack is not a trump card in 3-point Pitch.".into(),
+                        "Off-Jack is not a trump card in 52-card Pitch.".into(),
                     ))
                 } else {
                     Ok(Self::OffJack)
@@ -242,7 +242,7 @@ impl CalledPartnerSpec {
             "joker" => {
                 if mode == PointsMode::Three {
                     Err(ActionError::IllegalMove(
-                        "Jokers are not used in 3-point Pitch.".into(),
+                        "Jokers are not used in 52-card Pitch.".into(),
                     ))
                 } else if first_joker_high && !allow_call_joker {
                     Err(ActionError::IllegalMove(
@@ -255,7 +255,7 @@ impl CalledPartnerSpec {
             "high_joker" | "hi_joker" | "big_joker" => {
                 if mode == PointsMode::Three {
                     Err(ActionError::IllegalMove(
-                        "Jokers are not used in 3-point Pitch.".into(),
+                        "Jokers are not used in 52-card Pitch.".into(),
                     ))
                 } else if first_joker_high {
                     if allow_call_joker {
@@ -272,7 +272,7 @@ impl CalledPartnerSpec {
             "low_joker" | "lo_joker" | "little_joker" => {
                 if mode == PointsMode::Three {
                     Err(ActionError::IllegalMove(
-                        "Jokers are not used in 3-point Pitch.".into(),
+                        "Jokers are not used in 52-card Pitch.".into(),
                     ))
                 } else if first_joker_high {
                     if allow_call_joker {
@@ -2392,10 +2392,14 @@ impl GameEngine for PitchEngine {
                         "trump_chosen_kitty".to_string()
                     }
                 } else {
-                    // Snapshot bidder's pre-kitty hand length before stock pickup.
+                    // In six-card, four-point Pitch the undealt cards stay face down.
+                    let play_as_dealt = mode == PointsMode::Three
+                        && self.rules.award_game_point
+                        && self.rules.deal_cards == 6
+                        && self.rules.keep_cards == 6;
                     let pre_kitty_len = self.hands[seat_idx].len();
                     let mut picked_cards: Vec<Card> = Vec::new();
-                    if !self.stock.is_empty() {
+                    if !play_as_dealt && !self.stock.is_empty() {
                         let take = self.stock.len().min(9);
                         let split_at = self.stock.len() - take;
                         picked_cards = self.stock.drain(split_at..).collect();
@@ -2424,9 +2428,11 @@ impl GameEngine for PitchEngine {
                         self.push_chatter(format!("{seat} named {} trump.", suit.symbol()));
                     }
 
-                    self.exchanged = vec![false; self.seats.len()];
+                    self.exchanged = vec![play_as_dealt; self.seats.len()];
 
-                    if self.rules.auto_discard && self.rules.effective_trump_only() {
+                    if play_as_dealt {
+                        self.enter_play_or_score("trump_chosen_ready")
+                    } else if self.rules.auto_discard && self.rules.effective_trump_only() {
                         // Formulaic discard: sweep all off-suit cards and burn lowest non-point
                         // trumps automatically; only pause in Exchange if a seat holds > keep_cards
                         // protected (point/called) trumps and genuinely must choose which to drop.
@@ -2757,8 +2763,7 @@ impl GameEngine for PitchEngine {
                         ));
                     }
                     return Err(ActionError::IllegalMove(
-                        "You must follow the led suit (including trump/jokers/off-jack/off-three when trump is led)."
-                            .into(),
+                        "You must follow the suit that was led.".into(),
                     ));
                 }
 
@@ -2915,11 +2920,11 @@ impl GameEngine for PitchEngine {
             None
         };
         let you_are_partner = viewer_idx.is_some() && viewer_idx == self.partner_idx;
-        let visible_going_alone = if self.partner_revealed || viewer_idx == self.high_bidder {
-            self.going_alone
-        } else {
-            false
-        };
+        // Even the bidder cannot see whether the called card went undealt.
+        let visible_going_alone = self.going_alone
+            && (self.partner_revealed
+                || (viewer_idx == self.high_bidder
+                    && !self.stock.iter().any(|c| Some(c.id) == self.called_partner_card_id)));
 
         let called_partner_label = match (self.called_partner_spec, self.trump) {
             (Some(spec), Some(t)) => Some(spec.display_label(t)),
@@ -4060,6 +4065,133 @@ mod tests {
         let e3 = PitchEngine::new(four_seats(), rules3).unwrap();
         assert_eq!(e3.rules.effective_max_bid(), 3);
         assert_card_conservation(&e3);
+    }
+
+    #[test]
+    fn four_point_pitch_plays_all_six_cards_and_keeps_the_stock_private() {
+        for (seats, call_from_stock) in [
+            (four_seats(), false),
+            (five_seats(), false),
+            (five_seats(), true),
+        ] {
+            let players = seats.len();
+            let mut game = create(
+                seats.clone(),
+                json!({
+                    "points_mode": "three", "award_game_point": true, "target_score": 11,
+                    "deal_cards": 6, "keep_cards": 6, "trump_only": false,
+                    "min_bid": 2, "max_bid": 4, "allow_moon": false,
+                    "call_partner": players == 5, "enable_cut_ritual": false, "seed": 42
+                }),
+            )
+            .unwrap();
+            let deal = game.snapshot();
+            let stock = &deal["stock"];
+            assert_eq!(stock.as_array().unwrap().len(), 52 - 6 * players);
+            let bidder = &seats[1];
+            let opening = game.view_for(Some(bidder.clone()));
+            assert_eq!(opening.phase, "auction");
+            assert_eq!(opening.state["your_hand"].as_array().unwrap().len(), 6);
+            assert!(opening.legal_actions["allowed"].as_array().unwrap().contains(
+                &json!({"action": "bid", "min_amount": 2, "max_amount": 4})
+            ));
+            game.apply_action(bidder.clone(), None, json!({"action": "bid", "amount": 2}))
+                .unwrap();
+            for seat in seats.iter().cycle().skip(2).take(players - 1) {
+                game.apply_action(seat.clone(), None, json!({"action":"pass"})).unwrap();
+            }
+            let called = if call_from_stock { &stock[0] } else { &deal["hands"][3][0] };
+            let mut choice = json!({"action": "choose_trump", "suit": called["face"]["suit"]});
+            if players == 5 {
+                choice["call_partner_rank"] = called["face"]["rank"].clone();
+            }
+            game.apply_action(bidder.clone(), None, choice).unwrap();
+            let play = game.view_for(Some(bidder.clone()));
+            assert_eq!(play.phase, "play");
+            assert_eq!(play.active_seats, vec![bidder.clone()]);
+            assert_eq!(play.state["going_alone"], false);
+            assert_eq!(play.state["exchange_log"], json!([]));
+            assert_eq!(game.snapshot()["hands"], deal["hands"]);
+            assert_eq!(game.snapshot()["stock"], *stock);
+            if players == 5 {
+                assert!(play.state["partner_seat"].is_null());
+                assert_eq!(game.view_for(Some(seats[3].clone())).state["you_are_partner"], !call_from_stock);
+            } else {
+                assert_eq!(play.state["partner_seat"], seats[3]);
+            }
+            game = restore(game.snapshot()).unwrap();
+            for _ in 0..6 * players {
+                let seat = game.view_for(None).active_seats[0].clone();
+                let view = game.view_for(Some(seat.clone()));
+                let card = &view.legal_actions["allowed"][0]["playable_card_ids"][0];
+                game.apply_action(seat, Some(view.version), json!({"action":"play_card","card_id":card})).unwrap();
+            }
+            let summary = game.view_for(None);
+            assert_eq!(summary.phase, "hand_summary");
+            assert_eq!(summary.state["completed_tricks"].as_array().unwrap().len(), 6);
+            assert_eq!(summary.state["going_alone"], call_from_stock);
+            let ledger = &summary.state["last_ledger"];
+            let partner = (!call_from_stock).then_some(&seats[3]);
+            assert_eq!(ledger["partner"], json!(partner));
+            assert_eq!(ledger["awards"].as_array().unwrap().len(), 4);
+            assert_eq!(game.snapshot()["stock"], *stock);
+            assert_eq!(game.snapshot()["discards"], json!([]));
+        }
+    }
+
+    #[test]
+    fn four_point_low_and_game_decide_the_race_to_eleven() {
+        // East takes High and Jack in the first trick. South plays Low.
+        // The defenders win Game on pips captured in the other three suits.
+        let hands = [
+            ["J♥", "A♣", "7♦", "6♠", "4♣", "2♦"],
+            ["K♥", "2♣", "10♦", "Q♠", "5♣", "3♦"],
+            ["4♥", "10♣", "K♦", "A♠", "J♣", "A♦"],
+            ["9♥", "3♣", "Q♦", "10♠", "6♣", "J♦"],
+        ];
+        for (low_to_captor, must_bid_to_win) in [(false, true), (false, false), (true, true)] {
+            let rules = PitchRules {
+                points_mode: PointsMode::Three,
+                award_game_point: true,
+                target_score: 11,
+                deal_cards: 6,
+                min_bid: 2,
+                enable_cut_ritual: false,
+                low_to_captor,
+                must_bid_to_win,
+                ..PitchRules::default()
+            };
+            let mut game = PitchEngine::new(four_seats(), rules).unwrap();
+            game.stock = DeckSpec::STANDARD_52.build();
+            for (i, labels) in hands.iter().enumerate() {
+                game.scores.insert(game.seats[i].clone(), if i % 2 == 1 { 7 } else { 10 });
+                game.hands[i] = labels.iter().map(|label| {
+                    let pos = game.stock.iter().position(|c| c.short_label() == *label).unwrap();
+                    game.stock.swap_remove(pos)
+                }).collect();
+            }
+            game.apply_action("east".into(), None, json!({"action": "bid", "amount": 2})).unwrap();
+            for seat in ["south", "west", "north"] {
+                game.apply_action(seat.into(), None, json!({"action":"pass"})).unwrap();
+            }
+            game.apply_action("east".into(), None, json!({"action":"choose_trump", "suit":"hearts"})).unwrap();
+            for _ in 0..24 {
+                let seat = game.seats[game.turn_idx].clone();
+                let card = game.hands[game.turn_idx][0];
+                game.apply_action(seat, None, json!({"action":"play_card", "card_id":card.id})).unwrap();
+            }
+            let ledger = game.last_ledger.as_ref().unwrap();
+            let award = |key: &str| ledger.awards.iter().find(|a| a.category == key).unwrap();
+            assert_eq!(award("high").card.unwrap().short_label(), "K♥");
+            assert_eq!(award("low").card.unwrap().short_label(), "4♥");
+            assert_eq!(award("low").won_by.as_deref(), Some(if low_to_captor { "east" } else { "south" }));
+            assert_eq!(award("jack").team.as_deref(), Some("bidding"));
+            assert_eq!(award("game").team.as_deref(), Some("defending"));
+            assert_eq!(ledger.total_awarded_points, 4);
+            assert_eq!(game.scores["east"], if low_to_captor { 10 } else { 9 });
+            assert_eq!(game.scores["north"], if low_to_captor { 11 } else { 12 });
+            assert_eq!(game.is_finished(), !must_bid_to_win);
+        }
     }
 
     #[test]

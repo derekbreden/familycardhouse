@@ -1,6 +1,14 @@
 import SwiftUI
 import FCHMobileCore
 
+enum PitchPace {
+    static let land = 1100
+    static let read = 2450
+    static let sweep = 600
+    static let linger = 1700
+    static let nextLead = land + read + sweep + linger
+}
+
 struct PitchPaper: View {
     let card: WireCard
     let prefs: PersonalPrefs
@@ -8,6 +16,7 @@ struct PitchPaper: View {
     let trump: WireSuit?
     let pointsMode: String
     let width: CGFloat
+    var onTable = false
     private static let deck = Bundle.main.url(forResource: "PitchDeck", withExtension: "pdf").flatMap { CGPDFDocument($0 as CFURL) }
 
     private var page: Int {
@@ -22,12 +31,12 @@ struct PitchPaper: View {
     var body: some View {
         let sheet = RoundedRectangle(cornerRadius: width * 0.08, style: .continuous)
         let role = CardHandOrdering.pitchRole(card, trump: trump, pointsMode: pointsMode)
-        ZStack(alignment: prefs.handedness == .left ? .trailing : .leading) {
+        let left = !onTable && prefs.handedness == .left
+        ZStack(alignment: left ? .trailing : .leading) {
             sheet.fill(LinearGradient(colors: [Color(red: 1, green: 0.996, blue: 0.969),
                                                 Color(red: 0.965, green: 0.93, blue: 0.86)],
                                       startPoint: .topLeading, endPoint: .bottomTrailing))
             if let source = Self.deck?.page(at: page) {
-                let left = prefs.handedness == .left
                 let indexScale = prefs.indexSize == .extraLarge ? 1.10 : prefs.indexSize == .standard ? 0.94 : 1.0
                 Canvas { context, size in
                     context.withCGContext { cg in

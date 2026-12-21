@@ -1,4 +1,4 @@
-import { mountPitch, pitchFace } from './pitch-table.js';
+import { mountPitch, pitchFace, pitchPace } from './pitch-table.js';
 import {
   SUIT_SYMBOLS,
   SUIT_NAMES,
@@ -390,7 +390,7 @@ export function renderPitch(root, view, ctx) {
       stub.append(renderCardEl(null, { back: true, compact: true }));
       const lbl = document.createElement('span');
       lbl.className = 'muted';
-      lbl.textContent = `${st.stock_count ?? 0} in kitty`;
+      lbl.textContent = `${st.stock_count ?? 0} ${st.rules?.points_mode === "three" ? "undealt" : "in kitty"}`;
       stub.append(lbl);
       centerEl.append(stub);
     }
@@ -685,6 +685,13 @@ export function renderPitch(root, view, ctx) {
     const ledger = st.last_ledger;
     const summaryStack = document.createElement('div');
     summaryStack.className = 'paper-summary-stack';
+    if (st.winner) {
+      const winningSeats = isFixedTeams
+        ? seatList.filter((_, i) => i % 2 === seatList.indexOf(st.winner) % 2)
+        : [st.winner];
+      const names = winningSeats.map(sid => cleanSeatLabel(seats, sid, me)).join(' & ');
+      summaryStack.append(trickNode('h2', 'pc-victory', names + ' won the game'));
+    }
     summaryStack.append(buildPitchPad());
 
     const feltSummary = buildPitchFeltSummary(ledger);
@@ -697,6 +704,10 @@ export function renderPitch(root, view, ctx) {
       next.textContent = ctx.nextHandLabel || 'Deal Next Hand';
       next.onclick = () => sendAction({ action: 'next_hand' });
       summaryStack.append(next);
+    } else if (view.finished && ctx.playAgain) {
+      const again = trickButton('Play again', ctx.playAgain);
+      again.className = 'btn primary pitch-next-hand-btn';
+      summaryStack.append(again);
     }
     centerEl.append(summaryStack);
   }
@@ -828,8 +839,10 @@ function pitchTricks(root, view, ctx) {
   const fresh = previous && last && last.number > previous.number && !current.length;
   const arriving = (fresh ? last.plays : current).at(-1);
   const handSource = arriving?.seat === me && previous?.hand.get(arriving.card.id)?.getBoundingClientRect();
+  const collecting = pitchPace.land + pitchPace.read;
+  const duration = collecting + pitchPace.sweep + (scoring ? pitchPace.linger : 0);
   let holdUntil = 0;
-  if (fresh || (previous?.paused && !ctx.holdResult && !current.length)) holdUntil = now + 1900;
+  if (fresh || (previous?.paused && !ctx.holdResult && !current.length)) holdUntil = now + duration;
   else if (last && !current.length && previous?.key === key) holdUntil = previous.holdUntil;
   const snapshot = {
     handKey, key, number: last?.number || 0, holdUntil, paused: ctx.holdResult,
@@ -872,7 +885,7 @@ function pitchTricks(root, view, ctx) {
     if (i === 0) el.classList.add('pt-led');
     el.append(paper);
     if (review) el.append(tag);
-    if (!review && i === 0) el.append(trickNode('span','pc-lead','Led'));
+    if (!review) el.append(trickNode('span','pc-player',who + (i === 0 ? ' led' : '')));
     if (review) {
       const earned = awards.filter(a => a.card?.id === play.card.id && a.won_by);
       for (const a of earned) {
@@ -976,7 +989,7 @@ function pitchTricks(root, view, ctx) {
     const target = source || (pod?.querySelector('.fch-seat-video-frame') || pod || root).getBoundingClientRect();
     const box = el.getBoundingClientRect();
     const x = target.left + target.width / 2 - box.left - box.width / 2;
-    const y = target.top + target.height / 2 - box.top - box.height / 2;
+    const y = source ? target.top + target.height / 2 - box.top - box.height / 2 : -Math.min(70, box.height * .42);
     return `translate(${x}px, ${y}px)`;
   }
 
@@ -1003,48 +1016,80 @@ function pitchTricks(root, view, ctx) {
     function show(plays, won, entering) {
       center.closest('.pitch-surface').classList.toggle('pc-holding', won);
       const field = trickNode('div', 'pc-trick');
-      field.dataset.count = order.length;
+      field.style.setProperty('--steps', Math.max(1, plays.length - 1));
+      if (won) {
+        const i = order.indexOf(last.winner);
+        field.classList.toggle('pc-mine', i === 0);
+        field.style.setProperty('--toward', i === 0 ? 0 : (i - .5) / (order.length - 1) - .5);
+      }
       const number = won ? last.number : s.trick_number;
       field.setAttribute('aria-label', 'Trick ' + number);
       field.setAttribute('role', 'group');
       plays.forEach((p, i) => {
-        const el = spot(p, i, won ? last.winner : null, false);
+        const el = spot(p, i, null, false);
+        el.style.setProperty('--delta', i - (plays.length - 1) / 2);
         el.dataset.place = order.indexOf(p.seat);
         field.append(el);
       });
       stage.replaceChildren(field);
       if (won) {
-        const win = trickNode('strong', 'pt-result', `${name(last.winner)} won the trick`);
+        const final = plays.at(-1);
+        const win = trickNode('strong', 'pt-result', `${name(final.seat)} played ${describe(final.card)}`);
         stage.append(win);
       }
       center.replaceChildren(stage);
       if (entering && plays.length) {
         const el = field.lastElementChild;
         ctx.onCardLand?.();
-        if (motion) el.animate([
+        if (motion) requestAnimationFrame(() => requestAnimationFrame(() => el.isConnected && el.animate([
           { transform: seatOffset(el, plays.at(-1).seat, handSource) + (handSource ? '' : ' scale(.48)') + ' rotate(-12deg)', opacity: .3 },
           { transform: 'none', opacity: 1 },
-        ], { duration: 270, easing: 'cubic-bezier(.18,.75,.29,1)' });
+        ], { duration: 320, easing: 'cubic-bezier(.18,.75,.29,1)' })));
       }
     }
-    function resume() {
-      if (!stage.isConnected || pitchTables.get(root) !== snapshot) return;
-      snapshot.holdUntil = 0;
-      center.closest('.pitch-surface').classList.remove('pc-holding');
-      if (inPlay) show(current, false, current.length > 0);
-      else center.replaceChildren(...content);
-    }
-    if (last && (ctx.holdResult || holdUntil > now)) {
+    if (last && !current.length && (ctx.holdResult || holdUntil > now || inPlay)) {
       show(last.plays, true, fresh);
-      if (ctx.holdResult) return;
-      snapshot.timer = setTimeout(() => {
-        if (!stage.isConnected || !motion) return resume();
-        stage.querySelectorAll('.pt-spot').forEach(el => {
-          el.animate([{transform: 'none'}, {transform: seatOffset(el, last.winner) + ' scale(.35)', opacity: 0}],
-            {duration: 320, easing: 'ease-in', fill: 'forwards'});
-        });
-        snapshot.timer = setTimeout(resume, 320);
-      }, holdUntil - now);
+      const field = stage.querySelector('.pc-trick');
+      const cards = [...field.children];
+      const winner = cards.find(el => el.dataset.player === last.winner);
+      const caption = stage.querySelector('.pt-result');
+      const started = holdUntil - duration;
+      function after(offset, next) {
+        const remaining = started + offset - performance.now();
+        if (remaining <= 0) next();
+        else snapshot.timer = setTimeout(() => {
+          if (stage.isConnected && pitchTables.get(root) === snapshot) next();
+        }, remaining);
+      }
+      function reveal() {
+        const tag = winner.querySelector('.pc-player');
+        winner.classList.add('pt-won');
+        tag.textContent = name(last.winner);
+        winner.setAttribute('aria-label',winner.getAttribute('aria-label') + ', won');
+        const final = last.plays.at(-1);
+        caption.textContent = final.seat === last.winner
+          ? name(last.winner) + ' won with ' + describe(final.card)
+          : caption.textContent + '  ·  ' + name(last.winner) + ' won';
+        if (!ctx.holdResult) after(collecting, gather);
+      }
+      function gather() {
+        if (motion && performance.now() - started < collecting + 80) {
+          for (const el of cards) el.style.transition = ['top','left','width','rotate'].map(
+            key => `${key} ${pitchPace.sweep}ms ease-in-out`).join(',');
+        }
+        field.classList.add('pc-collected');
+        winner.querySelector('.pc-player').textContent = name(last.winner) + ' won';
+        after(duration, resume);
+      }
+      function resume() {
+        snapshot.holdUntil = 0;
+        center.closest('.pitch-surface').classList.remove('pc-holding');
+        for (const el of cards) el.style.transition = '';
+        caption.remove();
+        if (!inPlay) center.replaceChildren(...content);
+      }
+      if (ctx.holdResult) reveal();
+      else after(pitchPace.land, reveal);
     } else if (inPlay) {
       show(current, false, previous && !previous.current.includes(playKey(current.at(-1))));
     }

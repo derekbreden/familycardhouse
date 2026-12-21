@@ -24,6 +24,7 @@ async function playPitch(pages) {
   }));
   for (const page of pages) {
     await page.locator('.pc-turn').waitFor();
+    await page.locator('.pc-held').first().waitFor();
     await page.waitForFunction(() => document.querySelector('.pc-held')?.clientHeight > 0);
     const geometry = await page.evaluate(() => {
       const boxes = selector => Array.from(document.querySelectorAll(selector), el => el.getBoundingClientRect())
@@ -150,6 +151,16 @@ async function main() {
 
     const desk = hostSeat.page;
     const menu = desk.locator('#table-menu-dialog');
+    async function setPitchRules(mode, expected, target) {
+      await desk.locator('#btn-toggle-rules').click();
+      const sheet = desk.locator('#rules-dialog');
+      await sheet.locator('label.choice', { has: desk.locator(`input[name=points_mode][value=${mode}]`) }).click();
+      assert.equal(await sheet.locator('#pr-points').inputValue(), String(target));
+      assert.equal(await sheet.locator('.pitch-settings').getAttribute('data-mode'), String(expected));
+      await sheet.getByRole('button', { name: 'Save', exact: true }).click();
+      await sheet.waitFor({ state: 'hidden' });
+      await desk.locator('#rules-summary', { hasText: `${expected}-point to ${target}` }).waitFor();
+    }
     const confirm = desk.locator('#confirm-choice .primary');
     async function stepOut() {
       await menu.locator('#btn-back-lobby').click();
@@ -159,6 +170,16 @@ async function main() {
     const games = ['Pitch', 'Tiles', 'Nerts', 'Rolling Green Shuffle', 'Cribbage', 'Bridge'];
     for (const gameName of games) {
       await desk.locator('.game-card', { hasText: gameName }).click();
+      if (gameName === 'Pitch') {
+        await setPitchRules('three', 4, 11);
+        await mobile.locator('.game-card', { hasText: 'Pitch' }).click();
+        await mobile.locator('#rules-summary', { hasText: '4-point to 11' }).waitFor();
+        await mobile.locator('#btn-toggle-rules').click();
+        await guestRules.locator('.pitch-settings[data-mode="4"] .classic').waitFor();
+        assert.equal(await guestRules.locator('input').count(), 0);
+        await guestRules.getByRole('button', { name: 'Done' }).click();
+        await setPitchRules('ten', 10, 52);
+      }
       await desk.locator('#btn-start-game').click();
       if (gameName !== 'Pitch') await confirm.click();
       await desk.locator('#active-game-name', { hasText: gameName }).waitFor();

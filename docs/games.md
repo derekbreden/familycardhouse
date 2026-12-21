@@ -6,7 +6,19 @@ An invitation, a chair, a relative's voice and a place to keep the score can be 
 
 The starting family plays 13-point Pitch with 54 cards: “13 point 54 card deck pitch is 95% of what we play.” Most of the rest is Nerts, a multiplayer solitaire with a deck per player, and Rolling Green Shuffle. Five-handed setup is a recurring favor. A related physical game-table study drew a **four**-player game and a particular rule variation. Use that as a list of questions. A scripted four-player demonstration cannot settle the rules for five.
 
-[Play solo](https://familycardhouse.com/#solo) on the website deals five-handed Pitch with four computer players. Each chooses from its own seat view. To try another decision on the same deal, open Menu and choose Replay this deal. The score resets to the start of that deal.
+[Play solo](https://familycardhouse.com/#solo) on the website defaults to five-handed Pitch with four computer players. Each chooses from its own seat view. To try another decision on the same deal, open Menu and choose Replay this deal. The score resets to the start of that deal.
+
+### Pitch at this table
+
+Choose **House Rules → Pitch** before dealing. With four players, partners sit opposite each other. With five, the bidder calls a card. Guests can see the rules, while the host chooses the rules for the next game.
+
+| Points per hand | Deal and scoring | Default goal |
+| --- | --- | --- |
+| 13 | Nine cards each, 54-card deck. Both the trump three and the other three of the same color count three points each. | 52 |
+| 10 | Same deal. Only the trump three scores three. The off-jack remains trump. | 52 |
+| 4 | Six cards each, 52-card deck, no pickup. Bid 2–4 and play all suits. High and Low are the highest and lowest trump dealt. Jack and Game can each add one more. | 11 |
+
+In four-point Pitch, Game goes to the side that collects the most pips across all suits. Tens count 10, aces 4, kings 3, queens 2 and jacks 1. A tie leaves that point unclaimed. The called card can be undealt, in which case the bidder plays alone.
 
 ### Settled rules of 13-point Pitch
 
@@ -73,7 +85,7 @@ With the four first, Grandpa wins and leads the nine. The ace takes the queen. W
 | Score | Walk a made bid, a set, a tie, the game-ending bid and a rescue after a bad connection all the way to the family's score sheet. Check whether low belongs to its holder or its captor. |
 | Next deal | Dealer change, score carryover, a guest taking over, a rewind agreed at the table and a different lineup next Sunday. |
 
-**Remaining rules to verify live.** Confirm stick-the-dealer preference and any rare dispute details at the Sunday table. Keep ten-point and three-point family traditions in the notes without quietly adding them to launch scope.
+**Remaining rules to verify live.** Confirm stick-the-dealer preference and any rare dispute details at the Sunday table. The three-point family tradition remains in the notes.
 
 ### Write the examples so the software can follow
 

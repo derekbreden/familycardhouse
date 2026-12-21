@@ -1,5 +1,21 @@
 import { choice, element, sheet, toggle } from './settings.js';
 
+const pitchModes = {
+  thirteen: { total: '13', target: 52, title: 'Both threes score 3.', math: [7, 3, 3], bid: 8 },
+  ten: { total: '10', target: 52, title: 'Only the trump three scores 3.', math: [7, 3], bid: 6 },
+  three: { total: '4', target: 11, title: 'Four ways to score 1.', math: [1, 1, 1, 1], bid: 2 },
+};
+
+function applyPitchMode(rules, mode) {
+  const classic = mode === 'three';
+  Object.assign(rules, {
+    points_mode: mode, award_game_point: classic, trump_only: !classic,
+    deal_cards: classic ? 6 : 9, keep_cards: 6,
+    min_bid: classic ? 2 : 5, max_bid: Number(pitchModes[mode].total),
+    allow_moon: !classic, allow_call_joker: false, enable_cut_ritual: false,
+  });
+}
+
 const defaults = {
   pitch: {
     points_mode: 'thirteen', target_score: 52, call_partner: true, trump_only: true,
@@ -20,14 +36,17 @@ export function resolveGameRules(kind, saved, seatCount) {
   }
   if (kind === 'pitch') {
     if (seatCount != null) rules.call_partner = seatCount === 5;
-    rules.allow_call_joker = false;
-    rules.enable_cut_ritual = false;
+    const mode = Object.hasOwn(pitchModes, rules.points_mode) ? rules.points_mode : 'thirteen';
+    if (!Number.isInteger(saved?.target_score) || saved.target_score < 1 || saved.target_score > 999) {
+      rules.target_score = pitchModes[mode].target;
+    }
+    applyPitchMode(rules, mode);
   }
   return rules;
 }
 
-function pitchName(r) {
-  return ({ ten: '10-point', three: r.award_game_point ? '4-point' : '3-point' })[r.points_mode] || '13-point';
+export function pitchName(r) {
+  return pitchModes[r.points_mode].total + '-point';
 }
 
 export function summarizeRules(kind, saved, seats) {
@@ -36,7 +55,7 @@ export function summarizeRules(kind, saved, seats) {
   switch (kind) {
     case 'pitch':
       return join(pitchName(r) + ' to ' + r.target_score,
-        r.low_to_captor ? 'Trick winner takes low' : 'Two takes itself',
+        r.low_to_captor ? 'Trick winner takes low' : r.points_mode === 'three' ? 'Low takes itself' : 'Two takes itself',
         r.points_mode !== 'three' && (r.first_joker_high ? 'Equal jokers' : 'High & low jokers'),
         r.must_bid_to_win ? 'Bid to win' : 'First to ' + r.target_score);
     case 'tiles': {
@@ -144,6 +163,523 @@ function stepper(key, title, value, min, max, change) {
   return row;
 }
 
+function pitchSettings({ body, head, done, cancel, rules, readOnly, solo, seats, onChange }) {
+  head.insertAdjacentHTML('afterbegin', `<svg class="fan" viewBox="0 0 134 126" aria-hidden="true">
+          <use href="#pr-back" transform="translate(2 31) rotate(-24 35 40) scale(.64)"/>
+          <use href="#pr-face-JD" transform="translate(32 8) rotate(-6 32 43) scale(.66)"/>
+          <use href="#pr-face-AS" transform="translate(57 15) rotate(15 36 45) scale(.69)"/>
+        </svg>`);
+  const root = element('div', 'pitch-settings');
+  const $ = selector => root.querySelector(selector);
+  const all = selector => [...root.querySelectorAll(selector)];
+  const saved = { ...rules };
+  const savedSeats = seats;
+  let customTarget = saved.target_score !== pitchModes[saved.points_mode].target;
+  root.innerHTML = String.raw`
+    <svg class="defs" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+      <symbol id="pr-down" viewBox="0 0 24 24"><path d="m5 9 7 7 7-7"/></symbol>
+
+      <symbol id="pr-heart" viewBox="0 0 24 24"><path d="M12 22.6C10 19.3.6 13.4.6 7.7.6.9 8.2-1 12 5.2 15.8-1 23.4.9 23.4 7.7c0 5.7-9.4 11.6-11.4 14.9Z"/></symbol>
+      <symbol id="pr-diamond" viewBox="0 0 24 24"><path d="M12 .2Q16 6.9 21.2 12L12 23.8 2.8 12Q8 6.3 12 .2Z"/></symbol>
+      <symbol id="pr-spade" viewBox="0 0 24 24"><path d="M12 .3C10.1 3.7 1 8.7 1 14a5.6 5.6 0 0 0 10 3.3c-.2 3.1-1.8 4.8-4.1 5.9h10.2c-2.3-1.1-3.9-2.8-4.1-5.9A5.6 5.6 0 0 0 23 14C23 8.7 13.9 3.7 12 .3Z"/></symbol>
+      <symbol id="pr-club" viewBox="0 0 24 24"><path d="M12 .6C6.5.6 4 7.4 8.9 10.6 3.5 8 .4 11.2.4 15c0 5.6 7.2 7.5 10.5 2.5-.1 2.3-1 4.4-3.8 5.8H17c-2.8-1.4-3.7-3.5-3.8-5.8 3.3 5 10.4 3.1 10.4-2.5 0-3.8-3.1-7-8.5-4.4C20 7.4 17.5.6 12 .6Z"/></symbol>
+      <pattern id="pr-lattice" width="16" height="16" patternUnits="userSpaceOnUse">
+        <path fill="#1a5942" d="M0 0h16v16H0z"/><path stroke="#f2ebcf" stroke-width="1" fill="none" d="M0 0l16 16M0 16 16 0"/><circle cx="8" cy="8" r="2.7" fill="#f2ebcf"/>
+      </pattern>
+      <g id="pr-back">
+        <rect x="1" y="1" width="98" height="138" rx="8" fill="#fffdf5" stroke="#c2c5b9" stroke-width="2"/>
+        <rect x="7" y="7" width="86" height="126" rx="4" fill="url(#pr-lattice)" stroke="#134330" stroke-width="3"/>
+        <path fill="#ffffe9" stroke="#1a5942" stroke-width="3" d="M50 30 78 70 50 110 22 70Z"/>
+        <use href="#pr-club" x="35" y="55" width="30" height="30" fill="#1a5942"/>
+      </g>
+
+      <!-- A two-way court portrait, engraved in four inks. -->
+      <g id="pr-knave-head" stroke="#182c3a" stroke-linejoin="round" stroke-linecap="round" stroke-width="1.7">
+        <path fill="#ffe0b1" d="M37 20l18-2 3 9-4 11 3 6-10 6-6-4 1-6-5-1v-5l-4-2 4-5Z"/>
+        <path fill="#102c3d" d="M37 21q-7 4-6 11l-2 7 6 3-2-9 4-5m16-10c8-1 9 7 7 12 0 7 6 7 2 13-7 4-11-3-11-7l1-8-4 2v-8Z"/>
+        <path d="M54 24c4 2-2 14 6 15m-3-15c3 3 0 8 3 11M32 36v2" fill="none" stroke="#fff9dd" stroke-width="1.3"/>
+        <path d="M37.5 25l5-1 3 2m-7 2h3m-3 7h4" fill="none" stroke-width="1.45"/>
+        <circle cx="40" cy="28" r="1.3" fill="#152e39"/>
+        <path fill="var(--cap,#c43340)" d="M32 22Q24 10 38 10l20 1 3 9-13-3Z"/>
+        <path fill="#f6cb6d" d="M32 20q16-8 27-3l-1 5-9-1-17 4Z"/>
+      </g>
+      <g id="pr-court-frame" fill="#fffaf0" stroke="#182c3a" stroke-width="2.4" stroke-linejoin="round">
+        <path d="M26 6H95V87H74V134H5V53H26Z"/>
+      </g>
+      <g id="pr-doublet" stroke="#182c3a" stroke-width="1.9" stroke-linejoin="round">
+        <path fill="#235475" d="M6 70V54H26L39 43H56L65 49H94V70Z"/>
+        <path fill="#c63140" d="M6 70V54H29L48 70ZM55 47L65 48 84 70H72Z"/>
+        <path fill="#f6cc77" d="M34 44L72 64 68 70 27 51ZM78 60L87 44 93 47 83 66Z"/>
+        <path fill="#fffbeb" d="M36 43L40 39 47 44 56 39 60 43 51 52Z"/>
+        <path stroke="#fff2c8" fill="none" d="M9 58L22 67M18 57L31 67M63 55L73 66"/>
+        <path stroke-width="1.5" fill="none" d="M34 49L63 65M94 52H91"/>
+        <path fill="#f2c25d" d="M67 69Q68 55 79 56L86 69Z"/>
+      </g>
+      <g id="pr-clasp" stroke="#172f42" stroke-width="2">
+        <circle cx="50" cy="70" r="8" fill="#f6c870"/>
+        <circle cx="50" cy="70" r="3.5" fill="#af293b"/>
+      </g>
+      <g id="pr-motley" stroke="#1b3445" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.35">
+        <path fill="#244d79" d="M29 43Q7 23 13 12C15 8 31 7 43 26Q53-1 72 11L58 40Z"/>
+        <path fill="#cc3143" d="M15 36q1-26 25-12 1-9 16-13l-5 15q29-21 34 12L67 48 29 50Z"/>
+        <path fill="#266b7f" d="M41 39Q68 4 81 24 65 23 66 51L40 43Z"/>
+        <path fill="#e4b55f" d="M28 74L9 69l9 23 18-3 14 20 15-18 17 2 9-25-21 6-20-9Z"/>
+        <path fill="#c42b3e" d="m18 80 21-12h21l22 12-19 4-13 18-15-18Z"/>
+        <path fill="#275582" d="M34 75l16 26 16-26-16 9Z"/>
+        <path fill="#fff7d8" d="m22 66 18 6 21-2 16-4-7 16-10-2-10 9-9-9-11 2Z"/>
+        <path fill="#1d435c" d="M27 43C15 62 23 72 42 68l23 1q22-2 8-25Z"/>
+        <path fill="#ffe4bc" d="M30 41q-8 9 0 19c1 9 17 20 20 20s19-11 20-20q9-10 0-19Z"/>
+        <path fill="#ffe4bc" d="M18 35l8-3 16 5 10-13 7 13 15-6 8 4-10 13q-23-9-44 0Z"/>
+        <path fill="#e7b964" d="M27 40q24-7 46 0l-1 8q-22-8-44 0Z"/>
+        <path fill="#b5293f" stroke-width="1.6" d="m50 31 5 8-5 7-5-7Z"/>
+        <path fill="none" d="M33 53q5-6 11 0m12 0q5-6 11 0M39 63q12 15 22 0"/>
+        <circle cx="50" cy="58" r="4.4" stroke-width="1.6" fill="#ca3243"/>
+        <path d="m33 57 4 4m30-4-4 4" stroke="#d85946" stroke-width="3.5"/>
+        <g fill="#f7cf78">
+          <circle cx="13" cy="34" r="5"/><circle cx="84" cy="35" r="5"/><circle cx="54" cy="10" r="5"/>
+          <circle cx="19" cy="93" r="4"/><circle cx="81" cy="93" r="4"/>
+        </g>
+        <text x="50" y="131" fill="#213545" text-anchor="middle" stroke="none" font-family="Georgia,serif" font-size="22" font-weight="bold" textLength="88" lengthAdjust="spacingAndGlyphs">JOKER</text>
+      </g>
+      <filter id="pr-mono" color-interpolation-filters="sRGB"><feColorMatrix type="saturate" values="0"/></filter>
+      <g id="pr-faces"></g>
+    </defs>
+    </svg>
+    <div class="play">
+      <h2><label for="pr-points">Play to</label></h2>
+      <span id="pr-message" role="alert"></span>
+      <label class="target">
+        <input id="pr-points" type="text" name="target_score" autocomplete="off" inputmode="numeric" enterkeyhint="done"
+          required pattern="\s*0*[1-9][0-9]{0,2}\s*" aria-label="Play to" aria-describedby="pr-message" spellcheck="false" value="52">
+        <span>points</span>
+      </label>
+    </div>
+
+    <section class="rule-block scoring" aria-labelledby="pr-mode-title">
+      <div class="heading">
+        <h2 id="pr-mode-title">Points per hand</h2>
+        <div class="options-grid" role="radiogroup" aria-labelledby="pr-mode-title">
+        <label class="choice"><input type="radio" name="points_mode" value="thirteen" checked><span>13-point</span></label>
+        <label class="choice"><input type="radio" name="points_mode" value="ten" ><span>10-point</span></label>
+        <label class="choice"><input type="radio" name="points_mode" value="three" ><span>4-point</span></label>
+        <i class="joins" aria-hidden="true"></i>
+      </div>
+      </div>
+      <div class="pr-felt">
+        <div class="intro">
+          <h3 id="pr-counter" aria-live="polite"></h3>
+          <div class="deck">
+            <span><svg aria-hidden="true" viewBox="0 0 24 24"><use href="#pr-heart"/></svg>Hearts trump</span>
+            <span id="pr-size"></span><span id="pr-suits"></span>
+          </div>
+        </div>
+        <div class="stage">
+          <figure class="pane lineup" role="img">
+            <div class="pr-place"><span class="pr-card" data-card="AH" aria-hidden="true"><svg viewBox="0 0 100 140"><use href="#pr-face-AH"/></svg></span><span class="val">+1</span></div>
+            <div class="pr-place"><span class="pr-card" data-card="JH" aria-hidden="true"><svg viewBox="0 0 100 140"><use href="#pr-face-JH"/></svg></span><span class="val">+1</span></div>
+            <div class="pr-place"><span class="pr-card" data-card="JD" aria-hidden="true"><svg viewBox="0 0 100 140"><use href="#pr-face-JD"/></svg></span><span class="val">+1</span></div>
+            <div class="pr-place"><span class="pr-card" data-card="joker" aria-hidden="true"><svg viewBox="0 0 100 140"><use href="#pr-face-joker"/></svg></span><span class="val">+1</span></div>
+            <div class="pr-place"><span class="pr-card second" data-card="joker" aria-hidden="true"><svg viewBox="0 0 100 140"><use href="#pr-face-joker"/></svg></span><span class="val">+1</span></div>
+            <div class="pr-place"><span class="pr-card" data-card="10H" aria-hidden="true"><svg viewBox="0 0 100 140"><use href="#pr-face-10H"/></svg></span><span class="val">+1</span></div>
+            <div class="pr-place treble"><span class="pr-card" data-card="3H" aria-hidden="true"><svg viewBox="0 0 100 140"><use href="#pr-face-3H"/></svg></span><span class="val">+3</span></div>
+            <div class="pr-place treble off3"><span class="pr-card" data-card="3D" aria-hidden="true"><svg viewBox="0 0 100 140"><use href="#pr-face-3D"/></svg></span><span class="val">+3</span></div>
+            <div class="pr-place"><span class="pr-card" data-card="2H" aria-hidden="true"><svg viewBox="0 0 100 140"><use href="#pr-face-2H"/></svg></span><span class="val">+1</span></div>
+          </figure>
+          <div class="pane classic" inert>
+            <figure class="trumps" role="img" aria-label="High, the highest trump dealt, shown by the ace of hearts. Jack of hearts. Low, the lowest trump dealt, shown by the two of hearts. One point each.">
+              <div class="pr-place"><span class="pr-card" data-card="AH" aria-hidden="true"><svg viewBox="0 0 100 140"><use href="#pr-face-AH"/></svg></span><span class="val">High <b>+1</b></span></div>
+              <div class="pr-place"><span class="pr-card" data-card="JH" aria-hidden="true"><svg viewBox="0 0 100 140"><use href="#pr-face-JH"/></svg></span><span class="val">Jack <b>+1</b></span></div>
+              <div class="pr-place"><span class="pr-card" data-card="2H" aria-hidden="true"><svg viewBox="0 0 100 140"><use href="#pr-face-2H"/></svg></span><span class="val">Low <b>+1</b></span></div>
+            </figure>
+            <div class="game">
+              <div class="game-title"><strong>Game <b>+1</b></strong><span>Most pips taken across all suits</span></div>
+              <figure class="pips" role="img" aria-label="In every suit a ten counts 10 pips, ace 4, king 3, queen 2, jack 1.">
+                <div class="pr-place"><span class="pr-card" data-card="pip-10S" aria-hidden="true"><svg viewBox="0 0 100 140"><use href="#pr-face-pip-10S"/></svg></span><span class="worth">10 pips</span></div>
+                <div class="pr-place"><span class="pr-card" data-card="pip-AH" aria-hidden="true"><svg viewBox="0 0 100 140"><use href="#pr-face-pip-AH"/></svg></span><span class="worth">4 pips</span></div>
+                <div class="pr-place"><span class="pr-card" data-card="pip-KC" aria-hidden="true"><svg viewBox="0 0 100 140"><use href="#pr-face-pip-KC"/></svg></span><span class="worth">3 pips</span></div>
+                <div class="pr-place"><span class="pr-card" data-card="pip-QD" aria-hidden="true"><svg viewBox="0 0 100 140"><use href="#pr-face-pip-QD"/></svg></span><span class="worth">2 pips</span></div>
+                <div class="pr-place"><span class="pr-card" data-card="pip-JS" aria-hidden="true"><svg viewBox="0 0 100 140"><use href="#pr-face-pip-JS"/></svg></span><span class="worth">1 pip</span></div>
+              </figure>
+            </div>
+          </div>
+        </div>
+        <div class="tally">
+          <div class="eq-note stack">
+            <p class="pane" data-deal="13">The off-jack (J♦) and off-three (3♦) are trump.</p>
+            <p class="pane" data-deal="10">J♦ stays trump. 3♦ plays as a plain diamond (0).</p>
+            <p class="pane" data-deal="4">Highest &amp; lowest trump dealt <span class="break">· </span><span>no jokers, off-jack or scoring threes.</span></p>
+          </div>
+          <div class="equation stack"></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="rule-block low" aria-labelledby="pr-two-title">
+      <div class="heading">
+        <h2 id="pr-two-title">Two of trump</h2>
+        <div class="options-grid" role="radiogroup" aria-labelledby="pr-two-title">
+        <label class="choice"><input type="radio" name="low_to_captor" value="false" checked><span>Two takes itself</span></label>
+        <label class="choice"><input type="radio" name="low_to_captor" value="true" ><span>Trick winner</span></label>
+        <i class="joins" aria-hidden="true"></i>
+      </div>
+      </div>
+      <div class="lesson">
+        <figure class="trick" role="img">
+          <div class="seat">May<small>plays 2♥</small></div>
+          <div class="pr-played"><span class="pr-card" data-card="2H" aria-hidden="true"><svg viewBox="0 0 100 140"><use href="#pr-face-2H"/></svg></span><span class="pr-card" data-card="AH" aria-hidden="true"><svg viewBox="0 0 100 140"><use href="#pr-face-AH"/></svg></span></div>
+          <div class="seat">Pat<small>wins trick</small></div>
+          <svg class="trail" viewBox="0 0 186 36" aria-hidden="true" preserveAspectRatio="none">
+            <path class="to-may" d="M60 8Q50 24 25 18m9-6-10 6 7 9"/>
+            <path class="to-pat" d="M62 8C79 36 131 35 160 18m-11-3 12 3-5 11"/>
+          </svg>
+          <span class="award">+1</span>
+        </figure>
+        <div class="stack">
+          <div class="pane" data-when="self">
+            <h3>May keeps the point.</h3>
+            <p>Pat’s ace wins the trick, but May gets the low point for playing the two.</p>
+          </div>
+          <div class="pane" data-when="trick">
+            <h3>Pat takes the point.</h3>
+            <p>Pat’s ace beats May’s two. The low point goes to whoever wins the trick.</p>
+          </div>
+          <div class="pane" data-when="low-self" inert>
+            <h3>May keeps the point.</h3>
+            <p>Pat’s ace wins the trick. May scores for playing the lowest trump.</p>
+          </div>
+          <div class="pane" data-when="low-trick" inert>
+            <h3>Pat takes the point.</h3>
+            <p>May plays the lowest trump. Pat wins the trick and gets the low point.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+    <details><summary class="more">
+      <span>House variations</span><svg class="icon caret" aria-hidden="true"><use href="#pr-down"/></svg>
+    </summary>
+    <div class="fold">
+      <div class="fold-inner">
+        <section class="rule-block jokers" aria-labelledby="pr-rank-title">
+          <div class="heading">
+            <h2 id="pr-rank-title">Jokers</h2>
+            <div class="joker-controls">
+              <div class="options-grid pane" role="radiogroup" aria-labelledby="pr-rank-title">
+        <label class="choice"><input type="radio" name="first_joker_high" value="true" checked><span>Equal</span></label>
+        <label class="choice"><input type="radio" name="first_joker_high" value="false" ><span>High &amp; low</span></label>
+        <i class="joins" aria-hidden="true"></i>
+      </div>
+              <span class="no-jokers pane" inert>Standard 52-card deck</span>
+            </div>
+          </div>
+          <div class="lesson">
+            <div class="stack">
+              <figure class="pane jack-row" role="img">
+                <span class="pr-card" data-card="JD" aria-hidden="true"><svg viewBox="0 0 100 140"><use href="#pr-face-JD"/></svg></span><span class="pr-card" data-card="joker" aria-hidden="true"><svg viewBox="0 0 100 140"><use href="#pr-face-joker"/></svg></span><span class="pr-card second" data-card="joker" aria-hidden="true"><svg viewBox="0 0 100 140"><use href="#pr-face-joker"/></svg></span><span class="pr-card" data-card="10H" aria-hidden="true"><svg viewBox="0 0 100 140"><use href="#pr-face-10H"/></svg></span>
+                <div class="rank-names">
+                  <span>Off-jack</span><span class="tied">Equal</span><strong>High</strong><strong>Low</strong><span>Ten</span>
+                </div>
+              </figure>
+              <figure class="pack pane" inert role="img" aria-label="The four suits of a standard 52-card deck.">
+                <span class="pr-card" style="--tilt:-24deg" data-card="AS" aria-hidden="true"><svg viewBox="0 0 100 140"><use href="#pr-face-AS"/></svg></span><span class="pr-card" style="--tilt:-8deg" data-card="AH" aria-hidden="true"><svg viewBox="0 0 100 140"><use href="#pr-face-AH"/></svg></span><span class="pr-card" style="--tilt:8deg" data-card="AC" aria-hidden="true"><svg viewBox="0 0 100 140"><use href="#pr-face-AC"/></svg></span><span class="pr-card" style="--tilt:24deg" data-card="AD" aria-hidden="true"><svg viewBox="0 0 100 140"><use href="#pr-face-AD"/></svg></span>
+              </figure>
+            </div>
+            <div class="stack">
+              <div class="pane" data-when="equal">
+                <h3>First joker played wins.</h3>
+                <p>Both rank just below the off‑jack. If both land in one trick, the first beats the second.</p>
+              </div>
+              <div class="pane" data-when="high">
+                <h3>High always beats low.</h3>
+                <p>The color joker beats the gray one, even if the gray joker hits the table first.</p>
+              </div>
+              <div class="pane" data-when="none">
+                <h3>Four suits, no jokers.</h3>
+                <p>The ten of hearts sits right below the jack of hearts. Each jack stays in its own suit.</p>
+              </div>
+            </div>
+          </div>
+        </section>
+        <section class="rule-block winning" aria-labelledby="pr-win-title">
+          <div class="heading">
+            <h2 id="pr-win-title">Winning</h2>
+            <div class="options-grid" role="radiogroup" aria-labelledby="pr-win-title">
+        <label class="choice"><input type="radio" name="must_bid_to_win" value="true" checked><span>Bid to win</span></label>
+        <label class="choice"><input type="radio" name="must_bid_to_win" value="false" ><span>First to 52</span></label>
+        <i class="joins" aria-hidden="true"></i>
+      </div>
+          </div>
+          <div class="lesson">
+            <figure class="scorebook" role="img">
+              <svg class="book" viewBox="0 0 280 182" aria-hidden="true">
+                <defs>
+                  <g id="pr-spiral">
+                    <circle cx="0" cy="15" r="3.8" fill="#998c73"/>
+                    <path stroke="#3c524e" fill="none" stroke-linecap="round" stroke-width="4.5" d="M0 15C-5-3 5-3 5 6"/>
+                    <path stroke="#d4d8c8" fill="none" stroke-linecap="round" stroke-width="1.3" d="M-.6 12Q-3 .4 3.6 3.5"/>
+                  </g>
+                </defs>
+                <rect x="2" y="10" width="276" height="171" rx="6" fill="#ded7c5"/>
+                <rect x="2" y="7.5" width="276" height="171" rx="6" fill="#fff9e9" stroke="#c5bcaa"/>
+                <rect x="2" y="6" width="276" height="169" rx="5" fill="#fffdf4" stroke="#d6cdbc"/>
+                <use href="#pr-spiral" x="18"/><use href="#pr-spiral" x="39.7"/><use href="#pr-spiral" x="61.4"/><use href="#pr-spiral" x="83.1"/><use href="#pr-spiral" x="104.8"/><use href="#pr-spiral" x="126.5"/><use href="#pr-spiral" x="148.2"/><use href="#pr-spiral" x="169.9"/><use href="#pr-spiral" x="191.6"/><use href="#pr-spiral" x="213.3"/><use href="#pr-spiral" x="235"/><use href="#pr-spiral" x="256.7"/>
+                <g fill="currentColor" text-anchor="middle">
+                  <g class="handwriting" font-size="23">
+                    <text id="pr-bidder" x="70" y="42" transform="rotate(-3 70 45)">Pat</text>
+                    <text id="pr-defender" x="210" y="42" transform="rotate(2 210 45)">May</text>
+                  </g>
+                  <g font-size="13.5" fill="#526475" font-weight="550">
+                    <text id="pr-bid-label" x="70" y="64"></text>
+                    <text x="210" y="64">Defense</text>
+                  </g>
+                  <g class="handwriting" font-size="22" fill="#53697a">
+                    <text id="pr-bs" x="70" y="91"></text><text id="pr-ds" x="210" y="91"></text>
+                  </g>
+                  <g class="handwriting" font-size="29">
+                    <text id="pr-be" x="70" y="125"></text><text id="pr-de" x="210" y="125"></text>
+                  </g>
+                  <text class="keepPlaying handwriting" id="pr-play-on" x="140" y="160" font-size="20" transform="rotate(-1 140 160)"></text>
+                  <g class="winMark">
+                    <path d="M237 97c-41-9-69 5-66 21 3 22 76 21 79-3 2-14-23-23-53-16" stroke="#b6353e" stroke-width="2.8" stroke-linecap="round" fill="none"/>
+                    <text id="pr-won" class="handwriting" fill="#126048" x="140" y="160" font-size="22" transform="rotate(-2 140 160)"></text>
+                  </g>
+                </g>
+              </svg>
+            </figure>
+            <div class="stack">
+              <div class="pane" data-when="bid"><h3>Win on your own bid.</h3><p id="pr-bid-story"></p></div>
+              <div class="pane" data-when="first"><h3 id="pr-first-title"></h3><p id="pr-first-story"></p></div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+    </details>`;
+  const target = $('#pr-points');
+  const values = () => ({
+    mode: pitchModes[rules.points_mode].total, score: rules.target_score,
+    two: rules.low_to_captor ? 'trick' : 'self',
+    rank: rules.first_joker_high ? 'equal' : 'high',
+    win: rules.must_bid_to_win ? 'bid' : 'first',
+  });
+
+  function faces() {
+    const suits = {H:'heart',D:'diamond',S:'spade',C:'club'};
+    const spots = {
+      A:[[50,70,55]],
+      2:[[50,31,42],[50,109,42]],
+      3:[[50,28,36],[50,70,36],[50,112,36]],
+      10:[...[21,54,86,119].flatMap(y=>[[36.8,y,20],[63.2,y,20]]),[50,37,21],[50,103,21]]
+    };
+    const stock = '<rect x=".8" y=".8" width="98.4" height="138.4" rx="7.4" fill="var(--paper-stock,#fffdf6)" stroke="var(--edge-stock,#cec9b8)" stroke-width="1.6"/>';
+    const turn = svg => '<g transform="rotate(180 50 70)">'+svg+'</g>';
+    function draw(key) {
+      if (key==='joker'||key==='low') return '<use href="#pr-motley"'+(key==='low'?' filter="url(#pr-mono)"':'')+'/>';
+      const small = key.startsWith('pip-');
+      const rank = key.slice(small?4:0,-1), suit = key.at(-1);
+      const color = 'HD'.includes(suit)?'var(--pr-card-ink,#c12e3e)':'#172e28';
+      function pip(x,y,w) {
+        return '<use fill="'+color+'" x="'+(x-w/2)+'" y="'+(y-w/2)+'" width="'+w+'" height="'+w+'" href="#pr-'+suits[suit]+'"/>';
+      }
+      function index(x,y,size,width) {
+        return '<text x="'+x+'" y="'+y+'" font-size="'+size+'" fill="'+color+'" font-family="Arial,sans-serif" font-weight="bold" text-anchor="middle" textLength="'+width+'" lengthAdjust="spacingAndGlyphs">'+rank+'</text>';
+      }
+      if (small) return index(50,62,68,rank==='10'?78:52)+pip(50,102,52);
+      const corner = rank==='10' ? index(15.25,25,28,26)+pip(14,37.5,20) : index(13.5,26.5,31,19)+pip(13.5,39,21);
+      if (rank==='J') {
+        const head = suit==='H'
+          ? '<use href="#pr-knave-head" transform="translate(90 0) scale(-1 1)"/>'
+          : '<use href="#pr-knave-head" style="--cap:#285678"/>';
+        const portrait = head+pip(78,26,suit==='H'?30:34)+'<use href="#pr-doublet"/>';
+        return corner+turn(corner)+'<use href="#pr-court-frame"/>'+portrait+turn(portrait)+'<use href="#pr-clasp"/>';
+      }
+      return corner+turn(corner)+spots[rank].map(([x,y,w]) => y>70?turn(pip(100-x,140-y,w)):pip(x,y,w)).join('');
+    }
+    const keys = new Set(all('[data-card]').map(el=>el.dataset.card).concat(['low']));
+    $('#pr-faces').innerHTML = [...keys].map(key=>'<g id="pr-face-'+key+'">'+stock+draw(key)+'</g>').join('');
+  }
+  faces();
+
+  for (const {total: points, math} of Object.values(pitchModes)) {
+    const sum=document.createElement('div');
+    sum.dataset.deal=points;
+    sum.className='pane';
+    sum.innerHTML=math.join('<i>+</i>')+'<i>=</i><b>'+points+' points</b>';
+    $('.equation').append(sum);
+  }
+  const scoreValid = str => /^[1-9][0-9]{0,2}$/.test(str);
+  const normalizedScore = str => str.trim().replace(/^0+(?=[0-9])/, '');
+  function lowRule(mode) {
+    return mode==='4'
+      ? {title:'Low trump', self:'Low takes itself', trick:'Trick winner takes low'}
+      : {title:'Two of trump', self:'Two takes itself', trick:'Trick winner takes 2'};
+  }
+  function setText(selector, str) {
+    const element = $(selector);
+    if (element.textContent!==String(str)) element.textContent = str;
+  }
+  function visibility(node,show) {
+    node.inert = !show;
+  }
+  function scorebook({mode,score,win}) {
+    const teams = seats === 4;
+    const [bidder,defender] = teams?['We','They']:['Pat','May'];
+    const bid = pitchModes[rules.points_mode].bid;
+    // For short games a made bid would end the game before the example works.
+    const set = score <= bid;
+    const startBid = Math.max(0,score-bid-2), endBid = set?'Set':startBid+bid;
+    const taken = Number(mode)-(set?0:bid);
+    const startDef = Math.max(0,score-Math.ceil(taken/2)), endDef = startDef+taken;
+    const winner = defender+(teams?' win':' wins')+'!';
+    setText('.winning .choice:nth-child(2) span','First to '+score);
+    setText('#pr-bidder',bidder);
+    setText('#pr-defender',defender);
+    setText('#pr-bid-label','Bid '+bid);
+    setText('#pr-bs',startBid); setText('#pr-be',endBid);
+    setText('#pr-ds',startDef); setText('#pr-de',endDef);
+    setText('#pr-play-on','past '+score+' · play on ↓');
+    setText('#pr-won','✓ '+winner);
+    setText('#pr-bid-story',defender+(teams?' pass ':' passes ')+score+' on defense. To win, '+(teams?'they still have to make their':'she still has to make her')+' own bid and finish with at least '+score+'.');
+    setText('#pr-first-title','First to '+score+' wins.');
+    setText('#pr-first-story',defender+(teams?' reach ':' reaches ')+endDef+' on defense. That’s enough to win, even though '+(teams?'we':'Pat')+' won the bid.');
+    const bidding = set ? (teams?' and are set':' and is set') : ', '+startBid+' to '+endBid;
+    $('.scorebook').setAttribute('aria-label',bidder+(teams?' bid ':' bids ')+bid+bidding+'. '+defender+' on defense, '+startDef+' to '+endDef+'. '+(win==='bid'?'Play on.':winner));
+  }
+  function preview(state) {
+    const {mode,rank,two,win} = state;
+    const classic = mode==='4', high = rank==='high', full = mode==='13';
+    const info = pitchModes[rules.points_mode];
+    Object.assign(root.dataset,{mode,rank,two,win});
+    setText('#pr-counter',info.title);
+    setText('#pr-size',classic ? '52 cards' : '54 cards');
+    setText('#pr-suits',classic?'All four suits':'Trump only');
+    for (const pane of all('[data-deal]')) visibility(pane,mode===pane.dataset.deal);
+    setText('.off3 .val',full?'+3':'0');
+    visibility($('.classic'),classic);
+    visibility($('.lineup'),!classic);
+    const jokers = high?'high joker, low joker':'two equal jokers';
+    $('.lineup').setAttribute('aria-label',(full?'Nine':'Eight')+' scoring cards. Ace of hearts, jack of hearts, off-jack of diamonds, '+jokers+', ten of hearts, one point each. Three of hearts, three points. Three of diamonds, '+(full?'three points.':'not trump, zero.')+' Two of hearts, one point.');
+    for (const second of all('.second')) {
+      second.querySelector('use').setAttribute('href',high?'#pr-face-low':'#pr-face-joker');
+    }
+    const low = lowRule(mode);
+    setText('#pr-two-title',low.title);
+    setText('.low .choice:first-child span',low.self);
+    const played = classic?'the two of hearts, the lowest trump dealt':'the two of hearts';
+    $('.trick').setAttribute('aria-label','May plays '+played+'. Pat wins with the ace. '+(two==='self'?'May keeps':'Pat takes')+' the low point.');
+    visibility($('.joker-controls .options-grid'),!classic);
+    for (const control of all('input[name=first_joker_high]')) control.disabled = classic;
+    visibility($('.no-jokers'),classic);
+    visibility($('.jack-row'),!classic);
+    visibility($('.pack'),classic);
+    $('.jack-row').setAttribute('aria-label','Off-jack of diamonds, '+jokers+', ten of hearts in descending order.');
+    const active = [classic?'low-'+two:two,classic?'none':rank,win];
+    for (const pane of all('[data-when]')) visibility(pane,active.includes(pane.dataset.when));
+    scorebook(state);
+  }
+
+  function update() {
+    const clean = normalizedScore(target.value);
+    const valid = scoreValid(clean);
+    target.classList.toggle('long', target.value.length > 3);
+    target.style.setProperty('--digits', Math.max(1, Math.min(4, target.value.length)));
+    setText('.target span', clean === '1' ? 'point' : 'points');
+    setText('#pr-message', valid ? '' : 'Enter 1 to 999.');
+    target.setAttribute('aria-invalid', String(!valid));
+    target.setCustomValidity(valid ? '' : 'Enter 1 to 999.');
+    preview(values());
+    onChange(seats);
+  }
+
+  function restore() {
+    Object.assign(rules, saved);
+    if (solo) seats = savedSeats;
+    customTarget = saved.target_score !== pitchModes[saved.points_mode].target;
+    target.value = String(saved.target_score);
+    for (const input of body.querySelectorAll('input[type=radio]')) {
+      input.checked = input.value === String(input.name === 'seats' ? seats : rules[input.name]);
+    }
+    update();
+  }
+
+  body.prepend(root);
+  restore();
+  if (readOnly) {
+    for (const input of all('input[type=radio]')) {
+      input.parentElement.hidden = !input.checked;
+      input.remove();
+    }
+    root.classList.add('read-only');
+    target.replaceWith(element('strong', '', String(rules.target_score)));
+    for (const group of all('.options-grid')) group.removeAttribute('role');
+    $('.play h2').textContent = 'Play to';
+  } else {
+    target.onfocus = () => target.select();
+    target.oninput = () => {
+      const value = normalizedScore(target.value);
+      if (scoreValid(value)) {
+        rules.target_score = Number(value);
+        customTarget = true;
+      }
+      update();
+    };
+    target.onblur = () => {
+      target.value = normalizedScore(target.value) || String(rules.target_score);
+      update();
+    };
+    target.onkeydown = event => {
+      if (event.key === 'Enter' && !event.isComposing) {
+        event.preventDefault();
+        done.click();
+      }
+    };
+    root.onchange = event => {
+      const { type, name, value } = event.target;
+      if (type !== 'radio') return;
+      if (name === 'points_mode') {
+        applyPitchMode(rules, value);
+        if (!customTarget && scoreValid(target.value)) {
+          rules.target_score = pitchModes[value].target;
+          target.value = String(rules.target_score);
+        }
+      } else {
+        rules[name] = value === 'true';
+      }
+      update();
+    };
+    if (solo) {
+      body.prepend(choice('seats', 'Players', [[4, '4-handed'], [5, '5-handed']], seats, (_, count) => {
+        seats = count;
+        rules.call_partner = count === 5;
+        update();
+      }));
+    }
+  }
+  // After clicking a diagram, Escape can be addressed to the page instead of the dialog.
+  const dialog = body.closest('dialog');
+  function escape(event) {
+    if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented || !dialog.open) return;
+    if (!dialog.contains(event.target) && event.target !== document.body) return;
+    const variations = $('details');
+    if (event.repeat || done.disabled) {
+      event.preventDefault();
+    } else if (!cancel.hidden) {
+      event.preventDefault();
+      restore();
+    } else if (variations.open) {
+      event.preventDefault();
+      variations.open = false;
+      $('summary').focus();
+    }
+  }
+  document.addEventListener('keydown', escape);
+  dialog.addEventListener('close', () => document.removeEventListener('keydown', escape), { once: true });
+  return count => {
+    seats = count;
+    preview(values());
+  };
+}
+
 export function openRules({ kind, name, rules, seatCount, solo = false, readOnly = false, saveLabel, onSave }) {
   const { dialog, head, heading, done, body } = sheet('rules-dialog', 'House Rules');
   const sub = element('small', 'muted');
@@ -157,7 +693,7 @@ export function openRules({ kind, name, rules, seatCount, solo = false, readOnly
   error.setAttribute('role', 'alert');
   const original = resolveGameRules(kind, rules);
   if (kind === 'pitch' && !readOnly && !solo) original.call_partner = true;
-  let r = { ...original };
+  const r = { ...original };
   let seats = seatCount;
   const common = element('div');
   const more = element('details', 'variations');
@@ -192,17 +728,8 @@ export function openRules({ kind, name, rules, seatCount, solo = false, readOnly
   };
 
   function change(key, value) {
-    if (key === 'seats') {
-      seats = value;
-      r.call_partner = seats === 5;
-    } else {
-      r[key] = value;
-    }
-    if (kind === 'pitch') {
-      r.allow_call_joker = false;
-      r.enable_cut_ritual = false;
-    }
-    if (['seats', 'points_mode', 'first_joker_high', 'auto_challenge_all_words', 'scoring_mode', 'must_bid_to_win', 'extra_high_value_tiles', 'manual_count_aloud'].includes(key)) {
+    r[key] = value;
+    if (['auto_challenge_all_words', 'scoring_mode', 'extra_high_value_tiles', 'manual_count_aloud'].includes(key)) {
       const pos = body.scrollTop;
       draw();
       (body.querySelector(`[name="${key}"][value="${value}"]`) || body.querySelector(`[name="${key}"]`))?.focus({ preventScroll: true });
@@ -211,7 +738,7 @@ export function openRules({ kind, name, rules, seatCount, solo = false, readOnly
     refresh();
   }
   function field(parent, key, label, options, detail, illustration) {
-    const current = key === 'seats' ? seats : r[key];
+    const current = r[key];
     const group = element('div', 'rule');
     if (readOnly) {
       const row = element('div', 'sheet-row');
@@ -232,24 +759,6 @@ export function openRules({ kind, name, rules, seatCount, solo = false, readOnly
     const everyday = (...args) => field(common, ...args);
     const variation = (...args) => field(variations, ...args);
     switch (kind) {
-      case 'pitch':
-        if (solo && !readOnly) everyday('seats', 'Players', [[4, '4-handed'], [5, '5-handed']]);
-        everyday('target_score', 'Play to', { min: 1, max: 999 });
-        everyday('points_mode', 'Points per hand', [
-          ['thirteen', '13-point'],
-          ['ten', '10-point'],
-          ...(r.points_mode === 'three' ? [['three', r.award_game_point ? '4-point' : '3-point']] : []),
-        ]);
-        everyday('low_to_captor', 'Two of trump', [[false, 'Two takes itself'], [true, 'Trick winner']]);
-        if (r.points_mode !== 'three') variation('first_joker_high', 'Jokers', [[true, 'Equal'], [false, 'High & low']],
-          r.first_joker_high
-            ? 'First joker played wins. Both rank equally between the off-jack and ten.'
-            : 'High always beats low. The color joker ranks above the black-and-white joker between off-jack and ten.');
-        variation('must_bid_to_win', 'Winning', [[true, 'Bid to win'], [false, 'First to target']],
-          r.must_bid_to_win
-            ? 'You must bid to win. Scores can pass the target on defense — only a made bid ends the game.'
-            : 'First to target wins. Whoever reaches the target wins right away, even without bidding.');
-        break;
       case 'tiles':
         everyday('auto_challenge_all_words', 'Look up words', [[true, 'Every play'], [false, 'On challenge']]);
         if (!r.auto_challenge_all_words) everyday('free_challenges', 'Failed challenge', [[true, 'No penalty'], [false, 'Lose a turn']]);
@@ -288,12 +797,22 @@ export function openRules({ kind, name, rules, seatCount, solo = false, readOnly
     more.hidden = !variations.childElementCount;
     refresh();
   }
+  let updateExample;
+  if (kind === 'pitch') {
+    dialog.classList.add('pitch-rules');
+    common.remove();
+    more.remove();
+    updateExample = pitchSettings({
+      body, head, done, cancel, rules: r, readOnly, solo, seats,
+      onChange(count) { seats = count; refresh(); },
+    });
+  } else draw();
   dialog.updateSeatCount = count => {
     if (count === seats || solo) return;
     seats = count;
-    draw();
+    updateExample?.(count);
+    refresh();
   };
-  draw();
   dialog.showModal();
   return dialog;
 }

@@ -589,6 +589,7 @@ enum PitchScorePadBuilder {
 /// Calm, open-baize summary of the point cards captured in the just-completed Pitch hand.
 /// Rests directly on the green felt beside the plain cream notebook page (never shown on mid-hand score peeks!).
 struct PitchHandTallySlipView: View {
+    @Environment(\.equalPitchJokers) private var equalJokers
     let ledger: PitchHandLedgerWire
     let seatID: String
     var compact: Bool = false
@@ -681,20 +682,16 @@ struct PitchHandTallySlipView: View {
         HStack(spacing: 2.5) {
             if let card = award.card {
                 switch card.face {
-                case .joker(.high):
+                case .joker(let kind):
+                    let filled = equalJokers || kind == .high
                     HStack(spacing: 1.5) {
-                        JesterHatIcon(isHigh: true, size: compact ? 13 : 14.5)
-                        Image(systemName: "star.fill")
+                        JesterHatIcon(isHigh: filled, size: compact ? 13 : 14.5)
+                        Image(systemName: filled ? "star.fill" : "star")
                             .font(.system(size: compact ? 9 : 10, weight: .bold))
                     }
-                    .foregroundStyle(Color(red: 214.0 / 255.0, green: 180.0 / 255.0, blue: 252.0 / 255.0))
-                case .joker(.low):
-                    HStack(spacing: 1.5) {
-                        JesterHatIcon(isHigh: false, size: compact ? 13 : 14.5)
-                        Image(systemName: "star")
-                            .font(.system(size: compact ? 9 : 10, weight: .bold))
-                    }
-                    .foregroundStyle(Color(red: 140.0 / 255.0, green: 224.0 / 255.0, blue: 236.0 / 255.0))
+                    .foregroundStyle(filled
+                        ? Color(red: 0.84, green: 0.71, blue: 0.99)
+                        : Color(white: 0.9))
                 case let .standard(suit, _):
                     Text(card.shortLabel)
                         .font(.system(size: compact ? 12.5 : 13.5, weight: .bold))
@@ -716,7 +713,12 @@ struct PitchHandTallySlipView: View {
                     .foregroundStyle(HousePalette.textMuted)
             }
         }
-        .accessibilityLabel(award.card.map { "\($0.accessibleName), \(award.points) points" } ?? "\(award.label), \(award.points) points")
+        .accessibilityLabel(tallyLabel(award))
+    }
+
+    private func tallyLabel(_ award: PitchPointAwardWire) -> String {
+        let label = equalJokers && award.card?.joker != nil ? "Joker" : (award.card?.accessibleName ?? award.label)
+        return "\(label), \(award.points) \(award.points == 1 ? "point" : "points")"
     }
 }
 

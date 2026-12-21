@@ -1,0 +1,163 @@
+package com.familycardhouse.android;
+
+import static org.junit.Assert.*;
+
+import android.app.Instrumentation;
+import android.graphics.Bitmap;
+import android.os.Bundle;
+import android.os.SystemClock;
+import android.view.InputDevice;
+import android.view.MotionEvent;
+import android.webkit.WebView;
+import androidx.test.core.app.ActivityScenario;
+import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.platform.app.InstrumentationRegistry;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+import org.json.JSONArray;
+import org.json.JSONObject;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+
+@RunWith(AndroidJUnit4.class)
+public class PitchTableTest {
+    private final Instrumentation device = InstrumentationRegistry.getInstrumentation();
+    private WebView page;
+
+    @Test public void playPitch() throws Exception {
+        Bundle args = InstrumentationRegistry.getArguments();
+        int players = Integer.parseInt(args.getString("players", "4"));
+        String theme = JSONObject.quote(args.getString("theme", "light"));
+        try (ActivityScenario<MainActivity> scenario = ActivityScenario.launch(MainActivity.class)) {
+            scenario.onActivity(activity -> page = activity.getBridge().getWebView());
+            try {
+                waitFor("window.fchNative?.platform === 'android' && $('#open-play')?.onclick");
+                capture("01-home");
+                tap("#open-play");
+                waitFor("document.body.dataset.view === 'solo' && !$('#house-rules').disabled"
+                    + " && document.documentElement.dataset.theme === " + theme);
+                capture("02-shelf");
+                tap("#house-rules");
+                waitFor("$('#solo-rules[open] .sheet-link')?.innerText.includes('Pitch')");
+                tap("#solo-rules .sheet-link");
+                waitFor("$('.pitch-settings')?.dataset.mode === '13' && $('#pr-points').value === '52'");
+                tap("input[name=seats][value='" + players + "']");
+                capture("03-thirteen");
+                tap("input[name=points_mode][value=ten]");
+                waitFor("$('.pitch-settings').dataset.mode === '10'");
+                capture("04-ten");
+                tap("input[name=points_mode][value=three]");
+                waitFor("$('.pitch-settings').dataset.mode === '4' && $('#pr-points').value === '11'"
+                    + " && $('#pr-size').textContent === '52 cards' && $('#pr-two-title').textContent === 'Low trump'");
+                capture("05-four");
+                show(".pitch-settings .classic", "06-game");
+                show(".pitch-settings .low", "07-low");
+                tap(".pitch-settings summary.more");
+                waitFor("$('.pitch-settings details').open && $('#pr-be').textContent === '9'"
+                    + " && $('#pr-de').textContent === '12'");
+                show(".pitch-settings .winning", "08-winning");
+                tap("#rules-dialog .sheet-actions button.primary");
+                waitFor("!$('#rules-dialog[open]') && $('#solo-rules .sheet-link').innerText.includes('4-point to 11')");
+                capture("09-saved");
+                tap("#solo-rules .sheet-head button");
+                tap("#solo a[href$='game=pitch']");
+                waitFor("$('#rule-summary')?.textContent.includes('4-point to 11')"
+                    + " && document.documentElement.dataset.theme === " + theme
+                    + " && $('.pitch-surface')?.dataset.count === '" + players + "'"
+                    + " && count('.pc-held') === 6 && $('.bid-pass-btn')");
+                capture("10-auction");
+                // A unanimous pass rotates the dealer and deals a fresh hand.
+                for (int deal = 0; deal < 5; deal++) {
+                    tap(".bid-pass-btn");
+                    waitFor("$('.pitch-surface[data-phase=play], .bid-pass-btn')");
+                    if ("true".equals(js("!!$('.pitch-surface[data-phase=play]')"))) break;
+                }
+                for (int cards = 6; cards > 0; cards--) {
+                    waitFor("$('.pitch-surface[data-phase=play]:not(.pc-holding) .pc-held:enabled')"
+                        + " && count('.pc-held') === " + cards);
+                    if (cards == 6) capture("11-play");
+                    tap(".pc-held:enabled");
+                    waitFor("$('.pc-held.chosen')");
+                    if (cards == 6) capture("12-selected");
+                    tap(".pc-held.chosen");
+                    waitFor("count('.pc-held') < " + cards);
+                }
+                waitFor("$('.pitch-surface[data-phase=score]:not(.pc-holding) .pitch-next-hand-btn')"
+                    + " && $('.pitch-felt-summary') && !$('#table-feedback').textContent");
+                capture("13-score");
+                tap("#menu");
+                tap("#game-actions button");
+                waitFor("$('.pt-book[open]') && count('.pt-pages button') === 6"
+                    + " && count('.pt-award') === 4 && $('.pt-tally').textContent.includes('Game')");
+                capture("14-review");
+            } catch (Exception | AssertionError failure) {
+                capture("failure");
+                throw failure;
+            }
+        }
+    }
+
+    private String js(String expression) throws Exception {
+        CompletableFuture<String> value = new CompletableFuture<>();
+        String script = "(() => { const $ = s => document.querySelector(s),"
+            + " count = s => document.querySelectorAll(s).length; return (" + expression + "); })()";
+        device.runOnMainSync(() -> page.evaluateJavascript(script, value::complete));
+        return value.get(8, TimeUnit.SECONDS);
+    }
+
+    private void waitFor(String expression) throws Exception {
+        long limit = SystemClock.uptimeMillis() + 35_000;
+        while (SystemClock.uptimeMillis() < limit) {
+            if ("true".equals(js("Boolean(" + expression + ")"))) return;
+            SystemClock.sleep(160);
+        }
+        fail("Timed out waiting for " + expression + "\n" + js("document.body?.innerText.slice(0, 1500)"));
+    }
+
+    private void show(String selector, String name) throws Exception {
+        js("$(" + JSONObject.quote(selector) + ").scrollIntoView({block:'center',behavior:'instant'})");
+        capture(name);
+    }
+
+    // Use the WebView for locating controls. All moves enter via Android touchscreen events.
+    private void tap(String selector) throws Exception {
+        String query = "$(" + JSONObject.quote(selector) + ")";
+        waitFor(query + " && !" + query + ".disabled");
+        String target = "(" + query + ".closest('label') || " + query + ")";
+        js(target + ".scrollIntoView({block:'nearest',behavior:'instant'})");
+        SystemClock.sleep(300);
+        String point = js("(() => {const e=" + target + ", b=e.getBoundingClientRect();"
+            + "for (const dx of [.5,.2,.8]) for (const dy of [.5,.2,.8]) {"
+            + "const x=b.left+b.width*dx,y=b.top+b.height*dy;"
+            + "if (e.contains(document.elementFromPoint(x,y))) return [x*devicePixelRatio,y*devicePixelRatio];"
+            + "} return null;})()");
+        assertNotEquals("No visible tap target for " + selector, "null", point);
+        JSONArray xy = new JSONArray(point);
+        int[] origin = new int[2];
+        device.runOnMainSync(() -> page.getLocationOnScreen(origin));
+        float x = origin[0] + (float) xy.getDouble(0), y = origin[1] + (float) xy.getDouble(1);
+        long down = SystemClock.uptimeMillis();
+        for (int action : new int[]{MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP}) {
+            MotionEvent event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, y, 0);
+            event.setSource(InputDevice.SOURCE_TOUCHSCREEN);
+            device.sendPointerSync(event);
+            event.recycle();
+            SystemClock.sleep(80);
+        }
+    }
+
+    private void capture(String name) throws Exception {
+        SystemClock.sleep(500);
+        File dir = new File(device.getTargetContext().getFilesDir(), "pitch");
+        assertTrue(dir.isDirectory() || dir.mkdirs());
+        Bitmap frame = device.getUiAutomation().takeScreenshot();
+        assertNotNull(frame);
+        try (FileOutputStream file = new FileOutputStream(new File(dir, name + ".png"))) {
+            assertTrue(frame.compress(Bitmap.CompressFormat.PNG, 100, file));
+        } finally {
+            frame.recycle();
+        }
+    }
+}

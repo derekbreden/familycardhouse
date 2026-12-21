@@ -1,0 +1,67 @@
+name: Android Pitch table
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  android-table:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        screen: [phone, tablet]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Prepare Android SDK and a hardware-accelerated emulator
+        run: |
+          set -euo pipefail
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          manager="$(find "$sdk/cmdline-tools" -name sdkmanager -type f | sort | tail -n 1)"
+          image="system-images;android-35;google_apis;x86_64"
+          yes | "$manager" --licenses >/dev/null || true
+          "$manager" "platforms;android-36" "build-tools;36.0.0" platform-tools emulator "$image"
+          echo no | "$(dirname "$manager")/avdmanager" create avd --force --name fch --package "$image" --device pixel
+          echo "ANDROID_HOME=$sdk" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$sdk" >> "$GITHUB_ENV"
+
+      - name: Test and sync the companion
+        working-directory: mobile/android
+        run: |
+          npm ci
+          npm test
+          npx cap sync android
+
+      - name: Build the app and its separate instrumentation APK
+        run: |
+          install -D tests/android/PitchTableTest.java mobile/android/android/app/src/androidTest/java/com/familycardhouse/android/PitchTableTest.java
+          cd mobile/android/android
+          gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
+
+      - name: Play four-point Pitch in Light and Dark
+        run: bash tests/android/run.sh ${{ matrix.screen }}
+
+      - name: Collect APK, screenshots and results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-table-${{ matrix.screen }}
+          path: artifacts/android-table/
+          if-no-files-found: warn

@@ -1,6 +1,6 @@
 import './illustrations.mjs';
 import { applyPrefs, element, loadPrefs, openDeck, sheet } from '../settings.js';
-import { openRules, summarizeRules } from '../rules-ui.js';
+import { openRules, pitchName, summarizeRules } from '../rules-ui.js';
 import { games } from './engine.mjs';
 import { loadSetup, saveSetup } from './setup.mjs';
 export { confirmChoice } from '../settings.js';
@@ -11,7 +11,7 @@ const choices = [...document.querySelectorAll('#solo a[href*="?game="]')];
 
 function caption(kind, { rules: r, seatCount }) {
   switch (kind) {
-    case 'pitch': return `${seatCount} players · To ${r.target_score}`;
+    case 'pitch': return `${seatCount} players · ${pitchName(r)} to ${r.target_score}`;
     case 'nerts': return `${r.nerts_pile_size}-card pile · To ${r.target_score}`;
     case 'rolling_green': return `${r.deck_count} decks · ${r.hand_size} cards each`;
     case 'cribbage': return `${r.target_score} holes · ${r.scoring_mode === 'count_aloud' ? 'Count aloud' : 'Automatic'}`;

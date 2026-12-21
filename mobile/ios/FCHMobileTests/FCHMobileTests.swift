@@ -74,6 +74,50 @@ final class FCHMobileTests: XCTestCase {
         XCTAssertEqual(five.payload["enable_cut_ritual"], false)
     }
 
+    func testPitchScoringChoicesReachTheDealAndSurviveStorage() throws {
+        let model = HouseSessionModel.snapshotFixture()
+        for seats in [4, 5] {
+            var rules = HouseRules(.pitch, seats: seats)
+            rules["first_joker_high"] = false
+            rules["low_to_captor"] = true
+            rules["must_bid_to_win"] = false
+            for points in [4, 10, 4, 13] {
+                let classic = points == 4
+                rules.choosePitchPoints(points)
+                model.saveSoloSetup(rules)
+                model.startSoloGame(.pitch, seed: 32)
+                let snapshot = try XCTUnwrap(model.tableSnapshot)
+                let actual = HouseRules(active: snapshot)
+                XCTAssertEqual(actual.summary, rules.summary)
+                XCTAssertEqual(actual.pitchPoints, points)
+                XCTAssertEqual(actual.target, classic ? 11 : 52)
+                XCTAssertEqual(actual.flag("call_partner"), seats == 5)
+                XCTAssertEqual(actual.flag("award_game_point"), classic)
+                XCTAssertEqual(actual.flag("trump_only"), !classic)
+                XCTAssertEqual(actual.flag("allow_moon"), !classic)
+                XCTAssertEqual(actual.count("min_bid"), classic ? 2 : 5)
+                XCTAssertEqual(actual.count("max_bid"), points)
+                XCTAssertEqual(actual.count("keep_cards"), 6)
+                XCTAssertEqual(try XCTUnwrap(snapshot.pitchState()).yourHand.count, classic ? 6 : 9)
+                XCTAssertEqual(actual.flag("low_to_captor"), true)
+                XCTAssertFalse(actual.flag("first_joker_high"))
+                XCTAssertFalse(actual.flag("must_bid_to_win"))
+            }
+        }
+    }
+
+    func testPitchTargetsFollowTheModeUntilEdited() {
+        var rules = HouseRules(.pitch)
+        rules.choosePitchPoints(4)
+        XCTAssertEqual(rules.target, 11)
+        rules.choosePitchPoints(13, keepTarget: true)
+        XCTAssertEqual(rules.target, 11)
+        rules["target_score"] = 73
+        rules.choosePitchPoints(4)
+        rules.choosePitchPoints(10)
+        XCTAssertEqual(rules.target, 73)
+    }
+
     func testRulesMatchAllSixLiveSeatViews() throws {
         let model = HouseSessionModel.snapshotFixture()
         for kind in GameKind.allCases {

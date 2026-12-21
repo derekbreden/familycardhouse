@@ -603,7 +603,7 @@ final class HouseSessionModel {
 
                     let pitch = solo.view.pitchState()
                     let collecting = pitch?.lastTrick != nil && pitch?.currentTrick.isEmpty == true
-                    let delay = collecting ? 2200 : pitch == nil ? 460 : 900
+                    let delay = collecting ? PitchPace.nextLead : pitch == nil ? 460 : solo.view.phase == "play" ? 1350 : 900
                     try? await Task.sleep(for: .milliseconds(delay))
                     guard !Task.isCancelled else { return }
                     let progressed = solo.stepSingleAIAction(preferredSeatID: activeAI[0])

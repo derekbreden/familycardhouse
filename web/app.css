@@ -1447,6 +1447,7 @@ body.in-game .workspace { width: 100%; max-width: 1240px; margin: 0 auto; paddin
   align-items: center;
   gap: 14px;
 }
+.pc-victory { margin: 0; text-align: center; color: inherit; font: bold clamp(20px, 4.7vw, 26px) Georgia, serif; }
 .pitch-felt-summary {
   width: 100%;
   display: flex;
@@ -2215,6 +2216,359 @@ input.switch {
 }
 .stepper input::-webkit-inner-spin-button { appearance: none; }
 
+
+/* Pitch examples use the full table width. The sheet head stays outside its scroller. */
+dialog.sheet.pitch-rules {
+  width: min(920px, calc(100% - 32px));
+  --gutter: clamp(10px, 3.6vw, 34px);
+  --serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+}
+.pitch-rules .sheet-head h2 { flex: 1; font-family: var(--serif); }
+.pitch-rules .sheet-head .fan { width: 64px; height: 60px; filter: drop-shadow(0 2px 1.2px #0a221b3b); }
+.pitch-rules .sheet-body { container-type: inline-size; padding: 0; }
+.pitch-rules .sheet-body > .status-note { margin-inline: var(--gutter); }
+#rules-dialog.pitch-rules .sheet-body > .choice-row { margin: 0 var(--gutter); width: auto; border-bottom: 1px solid var(--line); }
+.pitch-settings {
+  --muted: var(--dim); --rule: var(--line); --error: var(--alert);
+  --border: #98b1a5; --field: #0b281f; --hover: #c5ffde10; --focus: #96dbb7;
+  --felt: #205c48; --baize: #144735; --felt-edge: #61927e;
+  --cream: #fffdf3; --mint: #adf0c9; --light-ink: #daede3;
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --writing: "Bradley Hand", "Segoe Print", "Comic Sans MS", Georgia, cursive;
+  --ease: cubic-bezier(.2,.68,.23,1);
+  padding: 0 var(--gutter) max(12px, env(safe-area-inset-bottom));
+  font: 16px/1.4 var(--sans); color: var(--ink);
+}
+[data-theme="light"] .pitch-settings {
+  --border: #75857a; --field: #fffef9; --hover: #1e513a0e; --focus: #075d40;
+  --felt: #194f3e; --baize: #1e5846;
+}
+@media (max-width:690px) {
+  .pitch-rules .sheet-head .fan { width: 40px; height: 46px; }
+  .pitch-rules .sheet-head h2 { font-size: clamp(20px, 6vw, 27px); }
+  .pitch-rules .sheet-head h2 small { font-size: 13px; }
+}
+@media (max-width:475px) {
+  .pitch-rules .sheet-head .fan { display: none; }
+  .pitch-rules .sheet-head, .pitch-rules .sheet-actions { gap: 6px; }
+  .pitch-rules .sheet-head .plain, .pitch-rules .sheet-head .btn.primary { padding-inline: 7px; font-size: 15px; }
+}
+.pitch-settings h2, .pitch-settings h3, .pitch-settings p, .pitch-settings figure { margin:0 }
+.pitch-settings h2, .pitch-settings h3 { font:700 23px/1.18 var(--serif); letter-spacing:-.025em; text-wrap:balance }
+
+.pitch-settings input[type] { margin:0; padding:0; background:transparent; border:none; min-height:0; border-radius:0 }
+.pitch-settings summary { cursor:pointer; list-style:none }
+.pitch-settings summary:focus-visible { outline:3px solid var(--focus); outline-offset:-3px; border-radius:9px }
+.pitch-settings .choice input { position:absolute; inset:0; height:100%; width:100%; opacity:0; z-index:2; cursor:pointer }
+.pitch-settings .choice { cursor:pointer; touch-action:manipulation }
+.pitch-settings.read-only .target { border:0; background:none; cursor:default; width:auto }
+.pitch-settings.read-only .heading .options-grid { display:flex; justify-content:flex-end; width:auto; margin:0 }
+.pitch-settings.read-only .options-grid::before, .pitch-settings.read-only .joins, .pitch-settings.read-only .choice span::before { display:none }
+.pitch-settings.read-only .choice { color:var(--accent); cursor:default; height:auto; font-weight:650 }
+.pitch-settings.read-only .heading { flex-flow:row wrap; align-items:center; padding:0 2px 10px; gap:4px 12px }
+.pitch-settings.read-only .joker-controls { height:auto; width:auto }
+.pitch-settings .target strong { font:700 26px/1.12 var(--serif); color:var(--accent) }
+.pitch-settings svg { display:block; flex:none; pointer-events:none }
+.pitch-settings .defs { position:absolute; width:0; height:0; overflow:hidden }
+.pitch-settings .icon { width:19px; height:19px; fill:none; stroke:currentColor; stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round }
+.pitch-settings .caret { width:14px; height:14px; stroke-width:2.4 }
+.pitch-settings .play { display:flex; gap:14px; align-items:center; height:78px; border-bottom:1px solid var(--rule); position:relative }
+.pitch-settings .play label[for] { cursor:text }
+.pitch-settings #pr-message { margin-left:auto; font-size:15px; font-weight:550; color:var(--error) }
+.pitch-settings .target {
+  display:flex; align-items:center; justify-content:center; gap:9px; height:48px; width:144px; padding-inline-end:3px; cursor:text;
+  background:var(--field); border:2px solid var(--border); border-radius:8px; transition:border-color 120ms linear
+}
+.pitch-settings .target input { font:700 26px/1.12 var(--serif); color:var(--accent); width:calc(var(--digits,2) * 1ch + 2px); min-width:1ch; max-width:56px; height:38px; text-align:right; font-variant-numeric:tabular-nums; outline:0; box-shadow:none; appearance:none; caret-color:var(--accent) }
+.pitch-settings .target span { font-size:16px; color:var(--muted); font-weight:550 }
+.pitch-settings .target:focus-within { border:3px solid var(--focus) }
+.pitch-settings .target:has([aria-invalid=true]) { border-color:var(--error) }
+.pitch-settings .target:has([aria-invalid=true]) input { color:var(--error) }
+.pitch-settings .target input.long { font-size:20px }
+
+.pitch-settings .rule-block { --join:var(--wash); --active:var(--accent); --count:2; margin-top:21px }
+.pitch-settings .scoring { --join:var(--felt); --active:var(--cream); --count:3 }
+.pitch-settings .scoring .options-grid::before, .pitch-settings .scoring .options-grid .joins { transition:none }
+.pitch-settings .heading { display:flex; align-items:center; justify-content:space-between; padding:0 4% 0 3px }
+.pitch-settings .options-grid { position:relative; display:grid; grid-template-columns:repeat(var(--count),1fr); width:61%; isolation:isolate }
+.pitch-settings .scoring .options-grid { width:64% }
+.pitch-settings .options-grid::before {
+  content:""; position:absolute; width:calc(100% / var(--count)); inset:0 auto -1px 0;
+  transform:translateX(calc(var(--index,0)*100%)); border-radius:16px 16px 0 0; background:var(--join);
+  transition:transform .22s var(--ease);
+}
+.pitch-settings .options-grid:has(.choice:nth-child(2) input:checked) { --index:1 }
+.pitch-settings .options-grid:has(.choice:nth-child(3) input:checked) { --index:2 }
+.pitch-settings .joins {
+  pointer-events:none; position:absolute; bottom:0; left:0; width:calc(100% / var(--count)); height:14px;
+  transform:translateX(calc(var(--index,0)*100%)); transition:transform .22s var(--ease)
+}
+.pitch-settings .joins::before, .pitch-settings .joins::after { content:""; position:absolute; width:14px; height:14px; background:radial-gradient(circle at top left, transparent 13.2px, var(--join) 13.9px) }
+.pitch-settings .joins::before { left:-13px }
+.pitch-settings .joins::after { right:-13px; transform:scaleX(-1) }
+.pitch-settings .choice {
+  position:relative; height:48px; display:flex; gap:8px; justify-content:center; align-items:center;
+  font-size:16px; font-weight:580; color:var(--muted); border-radius:14px 14px 0 0; white-space:nowrap
+}
+.pitch-settings .choice span { position:relative; display:inline-flex; align-items:center; gap:inherit }
+.pitch-settings .choice span::before {
+  content:""; display:block; width:18px; height:18px; border-radius:50%; border:2px solid var(--border); box-sizing:border-box
+}
+.pitch-settings .choice:has(:checked) { color:var(--active); font-weight:670 }
+.pitch-settings .choice input:checked + span::before { border-color:currentColor; background:radial-gradient(circle,currentColor 4.1px,transparent 4.85px) }
+.pitch-settings .choice input:focus-visible + span::after {
+  content:""; position:absolute; pointer-events:none; inset:-6px var(--cue-inset,-12px);
+  border:2px solid var(--focus); border-radius:12px
+}
+.pitch-settings .scoring .choice input:checked:focus-visible + span::after { border-color:var(--mint) }
+@media (hover:hover) {
+  .pitch-settings .target:not(:focus-within):not(:has([aria-invalid=true])):hover { border-color:var(--ink) }
+}
+.pitch-settings .pr-card { display:block; width:100%; aspect-ratio:5/7; border-radius:8% / 5.7%; overflow:hidden; background:#fffdf6; box-shadow:0 .9px 1.6px #031d1680,0 3px 4px #06231730 }
+.pitch-settings .pr-card svg { width:100%; height:100% }
+/* The two long games share nine places on the felt. The four-point deal sits on the same grid track. */
+.pitch-settings .pr-felt {
+  --card:min(8.05cqw,74px); position:relative; padding:20px 2.8cqw 17px;
+  color:var(--cream); border-radius:16px; background:var(--felt);
+}
+.pitch-settings .pr-felt::before, .pitch-settings .pr-felt::after {
+  content:""; pointer-events:none; position:absolute; inset:0; border-radius:inherit;
+  mask-image:linear-gradient(transparent 6px, black 38px)
+}
+.pitch-settings .pr-felt::before { background-image:radial-gradient(ellipse at 50% 54%,#68b79222,transparent 86%) }
+.pitch-settings .pr-felt::after {
+  opacity:.14;
+  background-image:url("data:image/svg+xml,%3Csvg viewBox='0 0 130 130' xmlns='http://www.w3.org/2000/svg' width='130' height='130'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.76' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' opacity='.4' filter='url(%23g)'/%3E%3C/svg%3E")
+}
+.pitch-settings .pr-felt>* { position:relative; z-index:1 }
+.pitch-settings .intro, .pitch-settings .tally { display:flex; justify-content:space-between; align-items:center; column-gap:8px }
+.pitch-settings .intro h3 { font-size:clamp(21px,2.8cqw,26px); letter-spacing:-.018em; color:var(--cream) }
+.pitch-settings .deck { display:flex; align-items:center; gap:11px; color:var(--light-ink); font-size:15px; font-weight:500; white-space:nowrap }
+.pitch-settings .deck span { display:inline-flex; align-items:center; gap:6px }
+.pitch-settings .deck span+span::before { content:"·"; margin-right:5px; color:var(--mint) }
+.pitch-settings .deck svg { height:15px; width:15px; fill:var(--mint) }
+.pitch-settings .stage { display:grid; margin:17px 0 13px }
+.pitch-settings .stage>*, .pitch-settings .stack>* { grid-area:1/1; min-width:0 }
+.pitch-settings .stack { display:grid; align-items:center }
+@keyframes pitch-rule-arrive { from { opacity:.76 } to { opacity:1 } }
+.pitch-settings .pane:not([inert]) { animation:pitch-rule-arrive .16s var(--ease) }
+.pitch-settings .pane[inert] { opacity:0; visibility:hidden; pointer-events:none; user-select:none }
+.pitch-settings .lineup { display:grid; grid-template-columns:repeat(9,var(--card)); justify-content:space-between; align-items:center }
+.pitch-settings .pr-place { display:flex; align-items:center; flex-direction:column; gap:9px; position:relative }
+.pitch-settings .val {
+  height:26px; min-width:42px; display:inline-flex; align-items:center; justify-content:center; line-height:1;
+  font-size:18px; font-weight:670; font-variant-numeric:tabular-nums; letter-spacing:.015em; font-family:var(--sans)
+}
+.pitch-settings .treble .val { background:var(--mint); color:#0c3e2d; font-weight:770; border-radius:7px; min-width:48px }
+.pitch-settings .lineup .pr-card { width:var(--card) }
+.pitch-settings[data-mode="10"] .off3 .pr-card { --paper-stock:#123e32; --edge-stock:#123e32; --pr-card-ink:#a1cbbb; background:none; box-shadow:none }
+.pitch-settings[data-mode="10"] .off3::before { content:""; position:absolute; inset:0 0 auto; aspect-ratio:5/7; border:1.6px dashed #d2eadcc7; box-sizing:border-box; border-radius:8% / 5.7% }
+.pitch-settings[data-mode="10"] .off3 .val { font-size:17px; font-weight:630; color:var(--light-ink); background:none; white-space:nowrap }
+.pitch-settings .classic { display:grid; grid-template-columns:40% 1fr; align-items:stretch; gap:3.1cqw }
+.pitch-settings .trumps { display:flex; justify-content:space-between; align-items:center }
+.pitch-settings .trumps .pr-place { width:min(10.2cqw,95px) }
+.pitch-settings .trumps .pr-card { width:var(--card) }
+.pitch-settings .trumps .val { font-size:16px; font-weight:650; gap:6px; vertical-align:middle; white-space:nowrap; letter-spacing:0 }
+.pitch-settings .trumps b, .pitch-settings .game-title b { color:var(--mint); font-size:18px; font-weight:720 }
+.pitch-settings .game { border-left:1px solid #c4eddb62; padding-left:3.1cqw; display:flex; flex-direction:column; justify-content:space-between; gap:9px }
+.pitch-settings .game-title { display:flex; gap:14px; align-items:baseline; font-size:15px; color:var(--light-ink) }
+.pitch-settings .game-title strong { font-size:20px; color:var(--cream); font-family:var(--serif); white-space:nowrap }
+.pitch-settings .game-title b { font-family:var(--sans); margin-left:3px }
+.pitch-settings .pips { display:flex; align-items:flex-end; justify-content:space-between }
+.pitch-settings .pips .pr-place { width:6.7cqw; gap:5px }
+.pitch-settings .pips .pr-card { width:clamp(40px,5.8cqw,54px) }
+.pitch-settings .pips .worth { font-weight:610; font-size:14px; line-height:21px; white-space:nowrap; letter-spacing:-.01em }
+.pitch-settings .tally { border-top:1px solid #ccf2db55; padding-top:13px; font-size:15.5px; color:var(--light-ink) }
+.pitch-settings .eq-note p { text-wrap:balance }
+.pitch-settings .eq-note [data-deal="4"] span:last-child { white-space:nowrap }
+@container (max-width:850px) {
+  .pitch-settings .eq-note .break { display:none }
+  .pitch-settings .eq-note [data-deal="4"] span:last-child { display:block }
+}
+.pitch-settings .equation { flex:none }
+.pitch-settings .equation .pane { display:flex; align-items:baseline; justify-content:flex-end; gap:10px; white-space:nowrap; font-size:17px; color:var(--cream); font-variant-numeric:tabular-nums; font-weight:580 }
+.pitch-settings .equation b { color:var(--mint); font-weight:710; font-size:20px }
+.pitch-settings .equation i { font-weight:400; font-style:normal; color:var(--light-ink) }
+
+/* Low, the joker comparison and the scorebook use the same tab seam. */
+.pitch-settings .lesson {
+  background:var(--wash); border-radius:16px; padding:18px 24px 18px 20px;
+  display:grid; grid-template-columns:minmax(270px,37%) 1fr; align-items:center; gap:clamp(20px,3.4cqw,32px)
+}
+.pitch-settings .lesson h3 { color:var(--accent); font-size:clamp(20px,2.5cqw,23px); margin-bottom:7px }
+.pitch-settings .lesson p { font-size:16.5px; max-width:44ch; line-height:1.45; text-wrap:pretty }
+.pitch-settings .trick {
+  height:146px; background:var(--baize); color:var(--cream); border-radius:100px; position:relative;
+  box-shadow:inset 0 0 0 1px #143e31; display:grid; grid-template-columns:1fr 38% 1fr; align-items:center
+}
+.pitch-settings .trick::before { content:""; position:absolute; inset:7px; border-radius:inherit; border:1px solid #c4e9d669 }
+[data-theme="dark"] .pitch-settings .trick { box-shadow:inset 0 0 0 1px var(--felt-edge) }
+.pitch-settings .seat { text-align:center; align-self:start; margin-top:39px; font-weight:670; font-size:16px; z-index:1 }
+.pitch-settings .seat small { display:block; font-size:13px; font-weight:500; color:var(--light-ink) }
+.pitch-settings .seat:first-child { padding-left:10px }
+.pitch-settings .seat:last-of-type { padding-right:10px }
+.pitch-settings .pr-played { display:flex; align-items:center; justify-content:center; gap:7px; margin-top:-21px }
+.pitch-settings .pr-played .pr-card { width:min(47%,56px) }
+.pitch-settings .trail { position:absolute; bottom:17px; left:19%; width:62%; height:36px; color:var(--mint); overflow:visible }
+.pitch-settings .trail path { fill:none; stroke:currentColor; stroke-width:2.8; stroke-linecap:round; stroke-linejoin:round }
+.pitch-settings .award {
+  position:absolute; bottom:22px; left:17.2%; transform:translateX(-50%); border-radius:24px; padding:2px 9px;
+  background:var(--mint); color:#0c3e2d; font-size:17px; font-weight:780; transition:left .24s var(--ease)
+}
+.pitch-settings[data-two=trick] .award { left:82.8% }
+.pitch-settings[data-two=self] .to-pat, .pitch-settings[data-two=trick] .to-may { display:none }
+.pitch-settings summary.more {
+  width:100%; display:flex; align-items:center; justify-content:center; gap:12px; border:0;
+  color:var(--accent); font-weight:650; font-size:16px; margin-top:16px; min-height:48px; border-radius:9px
+}
+.pitch-settings .more::before, .pitch-settings .more::after { content:""; display:block; border:none; transform:none; flex:1; width:auto; height:1px; background:var(--rule); margin:0 8px }
+.pitch-settings .more::before { margin-left:0 }
+.pitch-settings details[open] > .more::after, .pitch-settings .more::after { margin-right:0; transform:none; }
+.pitch-settings .more .caret { width:17px; height:17px; transition:transform .24s var(--ease) }
+.pitch-settings details[open] .more .caret { transform:rotate(180deg) }
+.pitch-settings .more:hover span { text-decoration:underline; text-underline-offset:4px }
+.pitch-settings .fold-inner { min-height:0; overflow:hidden }
+.pitch-settings .fold-inner .rule-block:first-child { margin-top:10px }
+.pitch-settings .fold-inner .rule-block:last-child { margin-bottom:14px }
+.pitch-settings .joker-controls { width:61%; display:grid; align-items:center }
+.pitch-settings .joker-controls .options-grid { width:100%; grid-area:1/1 }
+.pitch-settings .no-jokers { grid-area:1/1; text-align:right; font-weight:560; color:var(--muted) }
+.pitch-settings .jack-row { width:100%; min-width:0; display:grid; grid-template-columns:repeat(4,1fr); gap:6px; align-items:center; text-align:center; position:relative }
+.pitch-settings .jack-row .pr-card { width:min(100%,65px); justify-self:center }
+.pitch-settings .rank-names { grid-column:1/-1; display:grid; grid-template-columns:repeat(4,1fr); gap:6px; font-weight:630; color:var(--muted); font-size:14px; align-items:center; height:27px }
+.pitch-settings .rank-names strong { color:var(--accent); font-size:15px }
+.pitch-settings .tied { grid-column:2/4; color:var(--accent); position:relative; white-space:nowrap; font-weight:670; font-size:15px }
+.pitch-settings .tied::before, .pitch-settings .tied::after { content:""; width:13%; height:10px; border-bottom:1.5px solid; position:absolute; top:2px }
+.pitch-settings .tied::before { left:5%; border-left:1.5px solid; border-radius:0 0 0 4px }
+.pitch-settings .tied::after { right:5%; border-right:1.5px solid; border-radius:0 0 4px 0 }
+.pitch-settings[data-rank=equal] .rank-names strong, .pitch-settings[data-rank=high] .tied { display:none }
+.pitch-settings .pack { display:flex; justify-content:center; align-items:center; isolation:isolate }
+.pitch-settings .pack .pr-card { width:23%; max-width:68px; transform-origin:bottom center; margin-left:-10%; transform:translateY(8%) rotate(var(--tilt)) }
+.pitch-settings .pack .pr-card:first-child { margin:0 }
+.pitch-settings .pack .pr-card:nth-child(2), .pitch-settings .pack .pr-card:nth-child(3) { transform:rotate(var(--tilt)) }
+.pitch-settings .book {
+  color:#243e59; display:block; width:min(100% - 12px,264px); margin:auto; overflow:visible;
+  filter:drop-shadow(0 2px 1px #0e261d2b); font-weight:600
+}
+.pitch-settings .handwriting { font-family:var(--writing); font-weight:700 }
+.pitch-settings[data-win=bid] .winMark, .pitch-settings[data-win=first] .keepPlaying { display:none }
+@container (max-width:810px) {
+  .pitch-settings .heading { padding-right:3% }
+  .pitch-settings .intro h3 { font-size:21px }
+  .pitch-settings .deck { font-size:14px; gap:8px }
+  .pitch-settings .trumps .val { font-size:14px; gap:4px }
+  .pitch-settings .trumps b, .pitch-settings .game-title b { font-size:16px }
+  .pitch-settings .game-title { font-size:14px; gap:10px }
+  .pitch-settings .game-title strong { font-size:17px }
+  .pitch-settings .pips .worth { font-size:13px }
+  .pitch-settings .tally { font-size:14px }
+  .pitch-settings .equation .pane { gap:7px; font-size:16px }
+  .pitch-settings .equation b { font-size:18px }
+}
+@container (max-width:690px) {
+  .pitch-settings h2 { font-size:21px }
+  .pitch-settings .play { height:72px; gap:6px }
+  .pitch-settings .target { height:45px; width:130px; gap:8px }
+  .pitch-settings .target input { font-size:25px }
+  .pitch-settings .target span { font-size:15px }
+  .pitch-settings #pr-message { position:absolute; left:0; top:40px; font-size:13.5px }
+  .pitch-settings .play h2:has(~ #pr-message:not(:empty)) { transform:translateY(-9px) }
+  .pitch-settings .target { margin-left:auto }
+  .pitch-settings .rule-block { margin-top:19px }
+  .pitch-settings .heading { flex-direction:column; align-items:stretch; padding:0; gap:10px }
+  .pitch-settings .heading h2 { padding-left:2px }
+  .pitch-settings .options-grid, .pitch-settings .scoring .options-grid, .pitch-settings .joker-controls { width:calc(100% - 58px); margin:auto }
+  .pitch-settings .choice { --cue-inset:-7px; gap:7px; font-size:15px; height:45px }
+  .pitch-settings .choice span::before { width:17px; height:17px }
+  .pitch-settings .options-grid::before { border-radius:13px 13px 0 0 }
+  .pitch-settings .pr-felt {
+    --card:min(14.5cqw,71px); --space:min(2.4cqw,16px); border-radius:14px; padding:15px 10px 14px
+  }
+  .pitch-settings .intro, .pitch-settings .tally { flex-direction:column; text-align:center; justify-content:center; row-gap:6px }
+  .pitch-settings .intro h3 { font-size:clamp(19px,5.4cqw,24px) }
+  .pitch-settings .deck { font-size:14px; gap:8px }
+  .pitch-settings .deck span { gap:4px }
+  .pitch-settings .deck span+span::before { margin-right:4px }
+  .pitch-settings .deck svg { width:13px; height:13px }
+  .pitch-settings .stage { margin:15px 0 12px }
+  .pitch-settings .lineup { display:flex; justify-content:center; align-content:space-between; flex-wrap:wrap; max-width:calc(5 * var(--card) + 4 * var(--space) + 3px); gap:14px var(--space); margin:auto; height:100% }
+  .pitch-settings .pr-place { gap:6px }
+  .pitch-settings .val { height:24px; min-width:38px; font-size:17px }
+  .pitch-settings .treble .val { min-width:42px }
+  .pitch-settings .classic { grid-template-columns:auto; grid-template-rows:1fr auto; gap:11px; min-height:calc(2.8 * var(--card) + 74px) }
+  .pitch-settings .trumps { justify-content:space-evenly; max-width:390px; width:100%; margin:auto }
+  .pitch-settings .trumps .pr-place { width:27% }
+  .pitch-settings .trumps .val { font-size:15px; gap:5px }
+  .pitch-settings .trumps b, .pitch-settings .game-title b { font-size:17px }
+  .pitch-settings .game { padding:10px 0 0; border:0; border-top:1px solid #ccf2db55; gap:8px }
+  .pitch-settings .game-title { justify-content:center; font-size:14px; gap:12px }
+  .pitch-settings .game-title strong { font-size:18px }
+  .pitch-settings .pips { width:100%; max-width:402px; margin:auto; justify-content:space-evenly }
+  .pitch-settings .pips .pr-place { width:19%; gap:3px }
+  .pitch-settings .pips .pr-card { width:min(11cqw,53px) }
+  .pitch-settings .pips .worth { font-size:13px; line-height:19px }
+  .pitch-settings .tally { padding-top:11px; font-size:14.5px; row-gap:5px }
+  .pitch-settings .equation .pane { font-size:16px; gap:9px; justify-content:center }
+  .pitch-settings .equation b { font-size:18px }
+  .pitch-settings .lesson { grid-template-columns:auto; gap:16px; padding:17px clamp(15px,5cqw,28px) 20px; text-align:center; border-radius:14px }
+  .pitch-settings .lesson .stack { width:100%; min-width:0 }
+  .pitch-settings .lesson>figure, .pitch-settings .lesson>.stack:first-child { width:100%; max-width:309px; margin:auto }
+  .pitch-settings .lesson h3 { font-size:21px; margin-bottom:5px }
+  .pitch-settings .lesson p { font-size:16px; text-wrap:balance; margin-inline:auto }
+  .pitch-settings summary.more { font-size:15.5px; gap:7px; margin-top:9px }
+  .pitch-settings .more::before, .pitch-settings .more::after { margin-inline:0 6px }
+  .pitch-settings .more::after { margin-inline:6px 0 }
+  .pitch-settings .joker-controls { height:45px }
+  .pitch-settings .no-jokers { text-align:center; font-size:15px }
+  .pitch-settings .fold-inner .rule-block:first-child { margin-top:8px }
+}
+@container (max-width:470px) {
+  .pitch-settings .winning .stack { min-height:calc(30px + 3 * 1.45em) }
+}
+@container (max-width:415px) {
+  .pitch-settings .choice { --cue-inset:-5px }
+  .pitch-settings .scoring .choice, .pitch-settings .low .choice { font-size:14.5px; gap:5px }
+  .pitch-settings .deck { font-size:13.5px; gap:6px }
+  .pitch-settings .eq-note { font-size:14px; min-height:20px }
+}
+@container (max-width:380px) {
+  .pitch-settings .choice { --cue-inset:-4px }
+  .pitch-settings .low .choice { letter-spacing:-.014em }
+}
+@container (max-width:370px) {
+  .pitch-settings .choice, .pitch-settings .scoring .choice { font-size:14px; gap:4px }
+  .pitch-settings .choice span::before { height:15px; width:15px }
+  .pitch-settings .options-grid, .pitch-settings .scoring .options-grid, .pitch-settings .joker-controls { width:calc(100% - 46px) }
+  .pitch-settings .pr-felt, .pitch-settings .lesson { border-top-left-radius:10px; border-top-right-radius:10px }
+  .pitch-settings .deck { font-size:12.5px }
+  .pitch-settings .game-title { font-size:13px; gap:7px }
+  .pitch-settings .pips .worth { font-size:12px }
+  .pitch-settings .lesson { padding-inline:11px }
+  .pitch-settings .rank-names { font-size:12px }
+  .pitch-settings .tied { font-size:14px }
+  .pitch-settings .eq-note { font-size:13px }
+}
+@container (max-width:345px) {
+  .pitch-settings .pr-felt { --space:1.9cqw }
+  .pitch-settings .choice { --cue-inset:-3.5px }
+  .pitch-settings .low .choice { gap:3px; letter-spacing:-.022em }
+  .pitch-settings .scoring .choice { font-size:13.5px }
+  .pitch-settings .intro h3 { font-size:17.5px }
+  .pitch-settings .options-grid .choice { font-size:13px }
+  .pitch-settings .trumps .val { font-size:14px }
+  .pitch-settings .trumps b { font-size:15px }
+  .pitch-settings .game-title { font-size:12px; gap:6px }
+  .pitch-settings .game-title strong, .pitch-settings .game-title b { font-size:15px }
+  .pitch-settings .deck { font-size:12px; gap:4px }
+  .pitch-settings .seat { font-size:15px }
+  .pitch-settings .seat small { font-size:12px }
+  .pitch-settings .seat:first-child { padding-left:6px }
+  .pitch-settings .seat:last-of-type { padding-right:6px }
+}
+@media (prefers-reduced-motion:reduce) {
+  .pitch-settings *, .pitch-settings *::before, .pitch-settings *::after { transition:none!important; animation:none!important }
+}
+
 #rules-dialog .rule { border-bottom: 1px solid var(--line); }
 #rules-dialog .sheet-row { border: 0; min-height: 70px; }
 .variations > summary { font-weight: 600; color: var(--accent); border-bottom: none; min-height: 64px; }
@@ -2539,27 +2893,43 @@ body.in-game:has(.pitch-surface) #table-feedback:empty { display: none; }
 .pitch-surface[data-phase="score"]:not(.pc-holding) .pc-center { bottom: 0; padding: 6px 4px; }
 .pitch-surface[data-phase="score"]:not(.pc-holding) .pc-backs { visibility: hidden; }
 .pc-center .pt-stage,.pc-trick { position: absolute; inset: 0; padding: 0; container-type: size; }
-.pc-trick .pt-spot {
-  --w: var(--trick-w);
-  position: absolute; translate: -50% -50%; display: block; aspect-ratio: 5/7; width: var(--w);
-  top: var(--trick-top); border-radius: 8% / 6%; box-shadow: 0 4px 8px #021a1866;
+.pc-trick {
+  --stride: min(calc(1.12 * var(--trick-w)), calc((var(--trick-lane) - var(--trick-w)) / var(--steps)));
+  pointer-events: none;
 }
-.pc-trick [data-place="0"] { left: 50%; top: var(--trick-low); rotate: 1deg; }
-.pc-trick [data-place="1"] { left: 29.7%; top: var(--trick-mid); rotate: -6deg; }
-.pc-trick [data-place="2"] { left: 39.9%; rotate: -3deg; }
-.pc-trick [data-place="3"] { left: 60.1%; rotate: 3deg; }
-.pc-trick [data-place="4"] { left: 70.3%; top: var(--trick-mid); rotate: 6deg; }
-.pc-trick[data-count="4"] [data-place="2"] { left: 44%; }
-.pc-trick[data-count="4"] [data-place="3"] { left: 67%; top: var(--trick-mid); rotate: 6deg; }
-.pc-trick[data-count="4"] [data-place="0"] { left: 56%; }
-.pc-row .pc-trick [data-place="1"] { left: 12%; }
-.pc-row .pc-trick [data-place="2"] { left: 31%; }
-.pc-row .pc-trick [data-place="3"] { left: 69%; }
-.pc-row .pc-trick [data-place="4"],.pc-row .pc-trick[data-count="4"] [data-place="3"] { left: 88%; }
-.pc-row .pc-trick[data-count="4"] [data-place="2"] { left: 38%; }
-.pc-row .pc-trick[data-count="4"] [data-place="0"] { left: 62%; }
-.pc-trick .pt-won { outline: 3px solid #a5ecc0; }
-.pc-lead { position: absolute; right: 3%; top: 3%; color: white; background: #264739; border-radius: 4px; padding: 1px 4px; font: 650 clamp(10px,1.2cqw,16px)/1.36 system-ui; }
+.pc-trick .pt-spot {
+  --w: var(--trick-w); --visible: min(var(--w),var(--stride));
+  position: absolute; translate: -50% -50%; display: block; aspect-ratio: 5/7; width: var(--w);
+  top: var(--trick-y); left: calc(50% + var(--delta) * var(--stride));
+  rotate: calc(1.4deg * var(--delta)); border-radius: 8% / 6%; box-shadow: 0 4px 8px #021a1866;
+}
+.pc-trick .pt-spot:last-child { --visible: var(--w); }
+.pc-trick .pc-player {
+  position: absolute; left: 0; top: calc(100% + 4px); width: var(--visible);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font: 650 clamp(12px, 1.45vw, 18px)/1.22 system-ui,sans-serif; color: white;
+}
+.pc-trick .pt-won .pc-player { color: #bdfad1; font-weight: 800; }
+.pc-trick:not(.pc-collected) .pt-won .pc-player::before { content: '✓ '; }
+@container (max-width: 430px) {
+  .pc-trick:not(.pc-collected) .pt-won .pc-player::before { content: ''; }
+  .pc-trick:not(.pc-collected) .pt-won .pc-player { background: #c4f6d4; color: #13312c; border-radius: 4px; }
+}
+.pc-trick.pc-collected .pt-spot {
+  --w: var(--trick-mini);
+  top: calc(var(--trick-top) + .7 * var(--w));
+  left: calc(50% + var(--toward) * (var(--trick-lane) - 40px) + var(--delta) * 3px);
+  rotate: calc(var(--delta) * 4deg);
+}
+.pc-collected.pc-mine .pt-spot { top: calc(var(--trick-bottom) - var(--w) * .7); }
+.pc-collected .pt-won { z-index: 8; }
+.pc-collected .pc-player { display: none; }
+.pc-collected .pt-won .pc-player {
+  display: block; width: 112px; left: calc(50% - 56px); rotate: calc(-4deg * var(--delta));
+  top: calc(100% + 6px); color: white;
+}
+.pc-holding .pc-collected .pc-player { display: none; }
+.pc-stacked .pc-center .pt-result { font-size: 16px; }
 .pc-center .pt-result { position: absolute; inset: auto 0 1%; font: 700 clamp(16px,2.2cqw,25px) Georgia,serif; color: #fff9ed; }
 .pc-hand { position: absolute; width: 100%; bottom: var(--foot); }
 .pc-held {
@@ -2574,6 +2944,7 @@ body.in-game:has(.pitch-surface) #table-feedback:empty { display: none; }
 .pc-paper .paper { color: #172027; background: linear-gradient(130deg,#fffef8,#f6eddb); }
 .pc-paper :is(.hearts,.diamonds) { color: var(--red); }
 .pc-paper .joker { color: #50236f; }
+.pc-paper .joker-lo { color: #353535; }
 .pc-off { position: absolute; top: 44%; left: 3%; width: 25%; border: 1px solid #a58d69; background: #f0e4c6; border-radius: 40%; }
 .pc-off svg { width: 100%; display: block; }
 .pc-play {
@@ -2584,6 +2955,8 @@ body.in-game:has(.pitch-surface) #table-feedback:empty { display: none; }
 }
 .pc-play .pip { width: .88em; height: .88em; }
 .pc-held.chosen,.pc-held.ready { z-index: 2; box-shadow: 0 0 0 3px var(--blue),0 4px 12px #03191577; }
+.pc-held.pc-upper { z-index: 0; }
+.pc-held:not(.pc-upper) { z-index: 1; }
 .pc-held.chosen .pc-play { display: flex; pointer-events: auto; }
 .pc-held:focus-visible { outline: 3px solid white; outline-offset: 5px; }
 .pc-announce { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
@@ -2613,7 +2986,7 @@ body.in-game:has(.pitch-surface) #table-feedback:empty { display: none; }
 .pc-short .pc-center .btn { min-height: 38px; padding: 4px; }
 .pc-short .pc-self { bottom: 0; }
 .pc-short .pc-turn { font-size: 13px; padding: 3px 6px; }
-.pc-short .pc-center .pt-result { font-size: 14px; bottom: -12px; }
+.pc-short .pc-center .pt-result { font-size: 14px; bottom: 1px; }
 .pc-short .pc-scores { min-height: 38px; }
 [data-contrast="true"] .pc-paper .diamonds { color: var(--blue-suit); }
 [data-contrast="true"] .pc-paper .clubs { color: var(--green-suit); }
@@ -2633,6 +3006,7 @@ body.in-game:has(.pc-rails) .topbar:has(#hand-controls) { left: 22%; }
 .pc-live .pc-chair.pc-video-self { opacity: .94; }
 .pc-live.pc-stacked .pc-slip { font-size: 10px; }
 .pc-live .pc-chair.pc-video-self .pc-caption { font-weight: 610; }
+.pc-stacked .pc-seats .pc-turn { font-size: min(12px,calc(var(--cam) * .125)); }
 .pc-narrow .pc-seats .pc-turn { font-size: 11px; line-height: 1.1; text-wrap: balance; white-space: normal; padding: 2px 4px; }
 .pc-center .fch-trick-slot .fch-card { width: 53px; }
 .pc-center .bid-well { padding-block: 6px; }

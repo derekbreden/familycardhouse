@@ -35,26 +35,26 @@ export function jokerStarSvg(high) {
 const ink = "#182b44",
   red = "#bb302d",
   plum = "#5a2d82",
-  teal = "#1b5e6b",
   gold = "#e5a636",
   cream = "#fff7e1";
 function jester(high) {
-  const a = high ? plum : teal,
-    b = high ? gold : ink;
+  const outline = high ? ink : "#272727";
+  const trim = high ? gold : "#ababab";
+  const a = high ? plum : "#686868", b = high ? gold : outline;
   return `<g transform="translate(58 36) scale(.85)">
-  <g stroke="${gold}" fill="none">
+  <g stroke="${trim}" fill="none">
    <circle cx="66" cy="104" r="62" stroke-width="2"/><circle cx="66" cy="104" r="57"/>
    ${Array.from({ length: 30 }, (_, n) => `<path d="M66 48v5" transform="rotate(${n * 12} 66 104)"/>`).join("")}
   </g>
-  <g stroke="${ink}" stroke-linejoin="round" stroke-width="2.6">
+  <g stroke="${outline}" stroke-linejoin="round" stroke-width="2.6">
     <path fill="${a}" d="M35 75Q23 37 1 53Q4 19 50 26Q77 1 107 12Q91 12 91 53Q131 29 129 85Q109 60 87 84L66 102Z"/>
     <path fill="${b}" d="M53 69Q78 66 93 72C92 14 118 25 121 40C109 3 60 6 53 69ZM35 76Q31 27 5 46Q34 22 49 69Z"/>
     <path fill="${a}" d="M47 106L8 122L29 133L16 159L51 149L65 184L80 150L107 161L100 127L119 108L77 109Z"/>
     <path fill="${b}" d="M47 104L29 133L48 127L65 184L80 129L96 138L84 92Z"/>
-    <path fill="${gold}" d="M37 79Q11 91 31 99Q16 113 35 112Q28 127 53 114L69 103L69 81Z"/>
-    <path fill="${cream}" d="M43 78L88 68Q96 76 93 87L102 96L93 98Q93 117 74 122Q52 121 47 99Q30 91 43 78Z"/>
-    <path fill="${gold}" d="M32 75Q61 50 98 63L99 73Q62 63 35 84Z"/>
-    <path fill="${ink}" d="M74 85Q79 78 87 83L84 86Q79 83 74 85ZM69 101Q76 111 87 99Q79 116 69 101Z"/>
+    <path fill="${trim}" d="M37 79Q11 91 31 99Q16 113 35 112Q28 127 53 114L69 103L69 81Z"/>
+    <path fill="${high ? cream : "#fafafa"}" d="M43 78L88 68Q96 76 93 87L102 96L93 98Q93 117 74 122Q52 121 47 99Q30 91 43 78Z"/>
+    <path fill="${trim}" d="M32 75Q61 50 98 63L99 73Q62 63 35 84Z"/>
+    <path fill="${outline}" d="M74 85Q79 78 87 83L84 86Q79 83 74 85ZM69 101Q76 111 87 99Q79 116 69 101Z"/>
     <path d="M81 89h1m-29-12 1 14m18-23-2-9M43 79q12 0 10 12" fill="none"/>
     ${[
       [4, 53],
@@ -66,18 +66,20 @@ function jester(high) {
       [107, 161],
       [119, 108],
     ]
-      .map(([x, y]) => `<circle cx="${x}" cy="${y}" r="5.2" fill="${gold}"/>`)
+      .map(([x, y]) => `<circle cx="${x}" cy="${y}" r="5.2" fill="${trim}"/>`)
       .join("")}
   </g>
-  <path fill="${gold}" d="M67 129l7 11-7 11-7-11zM30 2l3 9 9 3-9 3-3 9-3-9-9-3 9-3z"/>
+  <path fill="${trim}" d="M67 129l7 11-7 11-7-11zM30 2l3 9 9 3-9 3-3 9-3-9-9-3 9-3z"/>
  </g>`;
 }
 
 function court(rank, suit) {
   const mantle = suit === "spades" || suit === "clubs" ? ink : red;
+  const mirror = suit === "hearts" || suit === "spades";
+  const cap = mirror ? red : "#27577c";
   const hat =
     rank === "jack"
-      ? `<path fill="${red}" d="M18 35Q-4 16 26 14Q43-2 71 19L68 35Z"/>
+      ? `<path fill="${cap}" d="M18 35Q-4 16 26 14Q43-2 71 19L68 35Z"/>
    <path fill="${gold}" d="M31 28Q34 9 9 3Q10 15 31 28Z"/>`
       : `<path fill="${gold}" d="M18 32L9 7L30 21L41 3L53 20L72 8L66 32Z"/><path fill="${red}" d="M41 11l5 9-5 6-5-6Z"/>`;
   const half = `<g stroke="${ink}" stroke-width="2.2" stroke-linejoin="round">
@@ -93,7 +95,10 @@ function court(rank, suit) {
    <path d="M82 26l4 70M79 51h12" stroke-width="4"/>
    ${rank === "queen" ? `<circle fill="${red}" cx="82" cy="31" r="10"/><circle fill="${gold}" cx="82" cy="31" r="4"/>` : `<path fill="${gold}" d="M82 12L76 32L82 47L88 32Z"/>`}
  </g>`;
-  return `<g transform="translate(55 20)"><rect x=".5" y=".5" width="96" height="210" fill="none" stroke="${ink}"/>${half}<g transform="rotate(180 48.5 105)">${half}</g>${spot(suit, 83, 11, 15)}</g>`;
+  const portrait = `<g transform="${mirror ? 'translate(97 0) scale(-1 1)' : 'translate(0 0)'}">
+    ${half}<path fill="${cream}" d="M61 2H96V41L79 48L61 36Z"/>
+    ${spot(suit, 79, 21, suit === 'diamonds' ? 38 : 33)}</g>`;
+  return `<g transform="translate(55 20)"><rect x=".5" y=".5" width="96" height="210" fill="none" stroke="${ink}"/>${portrait}<g transform="rotate(180 48.5 105)">${portrait}</g></g>`;
 }
 
 function center({ rank, suit, joker }) {

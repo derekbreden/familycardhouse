@@ -714,6 +714,14 @@ struct QuickRulesContentView: View {
                 guide.append(("Thirteen points", "Ace, two, jack, off-jack, both jokers and ten are each worth one. The three and off-three count three apiece. \(rules.twoRule)."))
             } else if rules["points_mode"] == "ten" {
                 guide.append(("Ten points", "Ace, two, jack, off-jack, both jokers and ten are each worth one. Only the trump three counts three. \(rules.twoRule)."))
+            } else if !rules.hasJokers {
+                guide.append(("High, Jack and Low", "The highest and lowest trump dealt and the jack of trump are each worth one. \(rules.twoRule)."))
+                if rules.flag("award_game_point") {
+                    guide.append(("Game", "Take the most pips across all suits for one more point. Tens count 10, aces 4, kings 3, queens 2 and jacks 1."))
+                }
+                if rules.seats == 4 {
+                    guide.append(("Partners", "Play with the person opposite. All four suits stay in play."))
+                }
             }
             if rules.hasJokers {
                 guide.append((rules.jokerOrder, rules.flag("first_joker_high")

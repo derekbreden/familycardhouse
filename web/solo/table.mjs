@@ -47,12 +47,13 @@ async function start() {
     $('summary').textContent = view.summary;
     const seating = kind === 'pitch' ? `${seats.length}-handed · ` : '';
     $('rule-summary').textContent = seating + summarizeRules(kind, view.state.rules, seats.length);
-    $('again').hidden = !view.finished;
+    $('again').hidden = !view.finished || kind === 'pitch';
     $('new').hidden = view.finished;
     $('score').hidden = true;
     actions.replaceChildren();
     renderers[kind](root, view, {
       newGame, seats: players, mySeatId: 'You', onlineSeatIds: seats, video: null, prefs,
+      playAgain: () => restart(false),
       rerender: () => { if (game.view === view) draw(); },
       sendAction: action => {
         if (game.view !== view) return;

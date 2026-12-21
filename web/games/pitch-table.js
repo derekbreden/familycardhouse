@@ -1,6 +1,11 @@
 import { cardParts, cleanSeatLabel, pitchCardRole, renderSeatPod, seatsClockwiseFrom } from './common.js';
 import { back, deckDefs, face, pip } from './pitch-deck.js';
 
+export const pitchPace = {
+  land: 1100, read: 2450, sweep: 600, linger: 1700,
+  get nextLead() { return this.land + this.read + this.sweep + this.linger; },
+};
+
 function element(tag, cls, text) {
   const node = document.createElement(tag);
   node.className = cls;
@@ -231,6 +236,8 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     table.onclick = e => { if (!e.target.closest('button, .pc-chair')) clear(); };
   }
   root.append(table);
+  const bidder = seats.querySelector('.pc-bidder');
+  const slip = bidder?.querySelector('.pc-slip');
   const observer = new ResizeObserver(() => {
     if (!table.isConnected) return;
     const w = table.clientWidth, h = table.clientHeight;
@@ -241,11 +248,14 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     const size = Math.floor(Math.min(fit, stacked ? Math.min(w < 620 ? 116 : 150, h * (h < 710 ? .14 : .165))
       : short ? Math.min(108, h * .25, w * .1) : Math.min(150, Math.max(h*.17,w*.13), h*.19)));
     const label = Math.max(44, Math.round(size * .35));
-    const rowGap = phase === 'play' ? label + 11 : 9;
+    const rowGap = 9;
     const first = stacked ? (ordered.length > 6 ? Math.floor(ordered.length/2) : Math.max(0, ordered.length - 3)) : 0;
     const height = size * 1.4 + (first ? size * 1.4 + rowGap : 0);
     const headroom = phase === 'play' ? label + 6 : extra ? 48 : 8;
-    const overlap = first && phase !== 'play' ? Math.max(0, Math.min(size * .76, (live ? 393 : 442) - (h - height - headroom))) : 0;
+    // Layer the two rows from the bottom up without moving a selected card.
+    const overlap = !first ? 0 : phase === 'play'
+      ? Math.max(0, Math.min(rowGap + size * .36, (live ? 353 : 410) - (h - height - headroom)))
+      : Math.max(0, Math.min(size * .76, (live ? 393 : 442) - (h - height - headroom)));
     const space = phase === 'cut' ? 0 : extra?.classList.contains('pitch-two-tier') ? extra.offsetHeight :
       height - overlap + headroom;
     table.classList.toggle('pc-short',short);
@@ -261,7 +271,7 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     const cameraW = Math.floor(short ? Math.min(w * .17,h * .35) : row ? Math.min((w - (count + 1)*6)/count, h*.31, 340)
       : Math.min(w*.222,h*.308,352));
     const head = row && !live ? 52 : 6;
-    const cap = stacked && cameraW < 89 ? 34 : stacked || short ? 25 : Math.min(36, Math.max(28,cameraW*.14));
+    const cap = stacked && cameraW < 102 ? 34 : stacked || short ? 25 : Math.min(36, Math.max(28,cameraW*.14));
     const backW = Math.min(cameraW*.235, h*(stacked ? .026 : short ? .043 : .044),46);
     const railFilm = Math.max(28, h/2 - cap - backW*1.55 - 40);
     const cameraH = Math.round(stacked ? Math.min(cameraW*(live ? 1.3 : .98),h*.12)
@@ -269,14 +279,22 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     const bottom = head + cameraH + cap + backW*1.55;
     const area = field.clientHeight;
     const low = short ? 34 : stacked ? 43 : phase === 'auction' ? 41 : 54;
-    const flyout = Boolean(seats.querySelector('.pc-slip'));
+    const tight = phase === 'play' && stacked && first && slip && area - bottom < 244;
+    if (slip) {
+      const host = tight ? myself : bidder;
+      if (host !== slip.parentElement) {
+        host.append(slip);
+        slip.firstChild.firstChild.nodeValue = tight ? bidder.querySelector('.pc-name').textContent + '’s bid' : 'Bid';
+      }
+    }
+    const flyout = slip && !tight;
     const captionSpace = (phase === 'auction' ? 25 : flyout && row ? (stacked ? 40 : 48) : 0);
     const centerTop = short ? (live ? 3 : 55) : bottom + captionSpace + 3;
     const vars = {cam:cameraW, film:cameraH, name:Math.min(21,cameraW*.16), cap, back:backW,
       'tray-top':centerTop,'tray-bottom':low};
     for (const [key,value] of Object.entries(vars)) table.style.setProperty('--'+key,value+'px');
     table.classList.toggle('pc-row',row);
-    table.classList.toggle('pc-narrow',cameraW < 89 && stacked);
+    table.classList.toggle('pc-narrow',cameraW < 102 && stacked);
     [...seats.children].forEach((chair,i) => {
       const edge = i === 0 || i === count-1;
       const place = Number(chair.dataset.place);
@@ -295,12 +313,16 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
       }
     });
     const top = short ? centerTop : bottom + (row && flyout ? captionSpace : 0) + 5;
-    const available = Math.max(50,area-top-low);
-    const trickW = Math.min(w*(stacked ? .167 : row ? .12 : .094),available*(stacked ? .59 : .53),148);
-    table.style.setProperty('--trick-w',trickW+'px');
-    table.style.setProperty('--trick-top',top + trickW*.74+'px');
-    table.style.setProperty('--trick-low',top + available - trickW*.74+'px');
-    table.style.setProperty('--trick-mid',top + available*.53+'px');
+    const available = Math.max(64, area-top-low);
+    const lane = w * (row ? .95 : short ? .59 : .51);
+    const caption = w < 740 || short ? 23 : 28;
+    const trickW = Math.floor(Math.min(lane*.285, (available-caption-5)/1.46, 160));
+    const geometry = {
+      'trick-w':trickW, 'trick-lane':lane, 'trick-y':top + (available-caption)/2,
+      'trick-top':top+6, 'trick-bottom':top+available-caption-5,
+      'trick-mini': Math.min(trickW * .62, w < 740 ? 47 : 63),
+    };
+    for (const [key,value] of Object.entries(geometry)) table.style.setProperty('--'+key,value+'px');
     hand.style.height = height-overlap+'px';
     const handWidth = short ? w - 2*cameraW - 16 : w;
     hand.querySelectorAll('.pc-held').forEach((btn,i) => {
@@ -308,6 +330,7 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
       const step = Math.min(size*1.16,(handWidth - 20 - size)/Math.max(total-1,1));
       const offset = i - (top ? 0 : first);
       const index = ctx.prefs?.handedness === 'left' ? total - 1 - offset : offset;
+      btn.classList.toggle('pc-upper',top);
       btn.style.left = (w-size)/2 + (index - (total-1)/2)*step + 'px';
       btn.style.bottom = top ? size*1.4 + rowGap - overlap+'px' : '0';
     });

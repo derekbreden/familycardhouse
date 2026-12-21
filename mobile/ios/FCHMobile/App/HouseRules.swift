@@ -47,16 +47,37 @@ struct HouseRules: Equatable, Codable {
         return .object(values)
     }
 
-    var pitchMode: String {
+    var pitchPoints: Int {
         switch self["points_mode"].stringValue {
-        case "ten": "10-point"
-        case "three": flag("award_game_point") ? "4-point" : "3-point"
-        default: "13-point"
+        case "ten": 10
+        case "three": flag("award_game_point") ? 4 : 3
+        default: 13
         }
     }
 
+    var pitchMode: String { "\(pitchPoints)-point" }
+    var pitchDefaultTarget: Int { hasJokers ? 52 : 11 }
+
+    mutating func choosePitchPoints(_ points: Int, keepTarget: Bool = false) {
+        guard kind == .pitch, [13, 10, 4].contains(points) else { return }
+        let useDefault = !keepTarget && target == pitchDefaultTarget
+        let classic = points == 4
+        self["points_mode"] = classic ? "three" : (points == 10 ? "ten" : "thirteen")
+        self["award_game_point"] = .bool(classic)
+        self["trump_only"] = .bool(!classic)
+        self["deal_cards"] = classic ? 6 : 9
+        self["keep_cards"] = 6
+        self["min_bid"] = classic ? 2 : 5
+        self["max_bid"] = .from(points)
+        self["allow_moon"] = .bool(!classic)
+        if useDefault { self["target_score"] = .from(pitchDefaultTarget) }
+    }
+
     var jokerOrder: String { flag("first_joker_high") ? "Equal jokers" : "High and low jokers" }
-    var twoRule: String { flag("low_to_captor") ? "Trick winner gets the two" : "Two takes itself" }
+    var twoRule: String {
+        if hasJokers { return flag("low_to_captor") ? "Trick winner gets the two" : "Two takes itself" }
+        return flag("low_to_captor") ? "Trick winner gets low" : "Low takes itself"
+    }
     var boardCount: String { self["scoring_mode"] == "count_aloud" ? "Count aloud with Muggins" : "Automatic count" }
     var bridgeScore: String { self["scoring_mode"] == "rubber" ? "Rubber" : "Chicago" }
     var wordCheck: String {

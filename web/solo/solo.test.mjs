@@ -82,6 +82,43 @@ test('the Pitch shelf and the table use the same seats, points mode, and joker c
   }
 });
 
+test('4-point Pitch deals six, bids 2–4 and plays all suits with Game in both seating arrangements', async () => {
+  const ask = await engine(wasm);
+  for (const seatCount of [4, 5]) {
+    const setup = tableSetup('pitch', { seatCount, rules: {
+      points_mode: 'three', deal_cards: 9, max_bid: 13, min_bid: 5, allow_moon: true,
+      trump_only: true, award_game_point: false, enable_cut_ritual: true, allow_call_joker: true,
+    } });
+    assert.equal(summarizeRules('pitch', setup.rules), '4-point to 11 · Low takes itself · Bid to win');
+    assert.deepEqual(tableSetup('pitch', JSON.parse(JSON.stringify(setup))), setup);
+    const game = soloTable('pitch', ask, setup);
+    const state = game.view.state;
+    assert.equal(state.your_hand.length, 6);
+    assert.equal(state.rules.target_score, 11);
+    assert.equal(state.rules.call_partner, seatCount === 5);
+    assert.equal(state.rules.award_game_point, true);
+    assert.equal(state.rules.trump_only, false);
+    assert.equal(state.rules.allow_moon, false);
+    assert.equal(state.rules.allow_call_joker, false);
+    assert.equal(state.rules.enable_cut_ritual, false);
+    assert.deepEqual([state.rules.min_bid, state.rules.max_bid], [2, 4]);
+    finishHand(game);
+  }
+});
+
+test('switching back to a trump-only deal retains the chosen target and clears classic settings', () => {
+  const classic = resolveGameRules('pitch', { points_mode: 'three', target_score: 21, first_joker_high: false });
+  for (const [mode, cap] of [['thirteen', 13], ['ten', 10]]) {
+    const { rules } = tableSetup('pitch', { rules: { ...classic, points_mode: mode } });
+    assert.equal(rules.target_score, 21);
+    assert.equal(rules.award_game_point, false);
+    assert.equal(rules.trump_only, true);
+    assert.equal(rules.first_joker_high, false);
+    assert.equal(rules.allow_moon, true);
+    assert.deepEqual([rules.deal_cards, rules.keep_cards, rules.min_bid, rules.max_bid], [9, 6, 5, cap]);
+  }
+});
+
 test('a short Cribbage game with Muggins lets each side count and check the show', async () => {
   const ask = await engine(wasm);
   const rules = { target_score: 61, scoring_mode: 'count_aloud' };

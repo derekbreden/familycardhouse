@@ -684,9 +684,8 @@ fn rules_for_deal(kind: GameKind, seats: usize, mut rules: Option<Value>) -> Opt
         let pitch = rules.get_or_insert_with(|| default_rules(kind));
         if let Some(values) = pitch.as_object_mut() {
             values.insert("call_partner".into(), json!(seats == 5));
-            if seats != 5 {
-                values.insert("allow_call_joker".into(), json!(false));
-            }
+            values.insert("allow_call_joker".into(), json!(false));
+            values.insert("enable_cut_ritual".into(), json!(false));
         }
     }
     rules
@@ -1386,13 +1385,17 @@ mod tests {
     }
 
     #[test]
-    fn four_player_deal_keeps_the_five_player_house_choice() {
+    fn pitch_deals_follow_the_seats_without_restoring_retired_options() {
         let mut saved = default_rules(GameKind::Pitch);
         saved["allow_call_joker"] = json!(true);
+        saved["enable_cut_ritual"] = json!(true);
         for players in [5, 4, 5] {
-            let rules = rules_for_deal(GameKind::Pitch, players, Some(saved.clone())).unwrap();
-            assert_eq!(rules["call_partner"], players == 5);
-            assert_eq!(rules["allow_call_joker"], players == 5);
+            for setup in [None, Some(saved.clone())] {
+                let rules = rules_for_deal(GameKind::Pitch, players, setup).unwrap();
+                assert_eq!(rules["call_partner"], players == 5);
+                assert_eq!(rules["allow_call_joker"], false);
+                assert_eq!(rules["enable_cut_ritual"], false);
+            }
         }
     }
 
