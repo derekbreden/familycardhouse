@@ -4060,16 +4060,10 @@ export class ManagedHouseRoom {
     }
   }
 
-  _broadcastPresence(houseId, excludeWs = null) {
-    const { online_seat_ids, peers } = this._collectPresence(excludeWs);
+  _broadcastPresence(houseId, presence, skipRecipient) {
     this._broadcastJson(
-      {
-        type: "peer_presence",
-        house_id: houseId,
-        online_seat_ids,
-        peers,
-      },
-      excludeWs,
+      { type: "peer_presence", house_id: houseId, ...presence },
+      skipRecipient,
     );
   }
 
@@ -4543,20 +4537,19 @@ export class ManagedHouseRoom {
       role: identity.role,
     });
 
-    const { online_seat_ids, peers } = this._collectPresence();
+    const presence = this._collectPresence();
     this._safeSendJson(server, {
       type: "peer_presence",
       house_id: meta.house_id,
       your_seat_id: identity.seat_id,
-      online_seat_ids,
-      peers,
+      ...presence,
     });
 
     if (seat) {
       const initial = this._tableTurn(meta, url.origin, bundleRow, "house", seat.id, {});
       if (!initial.status) this._safeSendJson(server, initial.body);
     }
-    this._broadcastPresence(meta.house_id, server);
+    this._broadcastPresence(meta.house_id, presence, server);
 
     return new Response(null, { status: 101, webSocket: client });
   }
@@ -4688,6 +4681,6 @@ export class ManagedHouseRoom {
   _handleMemberEnd(ws) {
     const att = this._readAttachment(ws);
     if (!att || !att.house_id) return;
-    this._broadcastPresence(att.house_id, ws);
+    this._broadcastPresence(att.house_id, this._collectPresence(ws), ws);
   }
 }

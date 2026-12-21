@@ -1088,6 +1088,9 @@ test("ManagedHouseRoom: create, lossless .fchhouse bundle export/import, tamper 
       env,
     )
   ).webSocket;
+  const samArrives = JSON.parse(wsHost.messages.at(-1));
+  assert.equal(samArrives.type, "peer_presence");
+  assert.deepEqual(samArrives.online_seat_ids, ["seat_grandpa", "seat_sam"]);
   const wsGuest = (
     await worker.fetch(
       wsRequest(`/v1/managed/${created.house_id}/ws?invite=family_invite_code_99&name=Aunt+Sue`),
@@ -1100,6 +1103,12 @@ test("ManagedHouseRoom: create, lossless .fchhouse bundle export/import, tamper 
   assert.equal(samWelcome.your_seat_id, "seat_sam");
   assert.ok(samWelcome.online_seat_ids.includes("seat_grandpa"));
   assert.ok(samWelcome.online_seat_ids.includes("seat_sam"));
+  const guestArrives = JSON.parse(wsGuest.messages[0]);
+  for (const ws of [wsHost, wsSam]) {
+    const presence = JSON.parse(ws.messages.at(-1));
+    assert.deepEqual(presence.online_seat_ids, guestArrives.online_seat_ids);
+    assert.deepEqual(presence.peers, guestArrives.peers);
+  }
 
   // A proposed move is never sent raw to another member.
   const count = wsSam.messages.length;

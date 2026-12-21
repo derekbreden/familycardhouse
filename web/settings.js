@@ -344,6 +344,9 @@ export function tableMenu(dialog, { solo = false, gamePiece, summarizeRules }) {
     body.append(group('menu-group', call, row('home', 'menu-open-host', 'The House', 'Invitations & guests', 'menu-at-door')));
   }
   const exit = row('exit', 'menu-exit', '');
+  function setExitLabel(label) {
+    exit.querySelector('.menu-row-title').textContent = label;
+  }
   body.append(exit);
   dialog.classList.add('table-menu');
   dialog.replaceChildren(head, body);
@@ -353,7 +356,8 @@ export function tableMenu(dialog, { solo = false, gamePiece, summarizeRules }) {
       dialog.showModal();
       body.scrollTop = 0;
     },
-    update(view, name, count, house, newGame, prefs, host = false) {
+    setExitLabel,
+    update(view, name, count, house, newGame, prefs, host = false, leaveLabel) {
       const r = view.state.rules;
       const image = view.kind + ':' + r?.points_mode;
       if (image !== illustration) {
@@ -386,9 +390,9 @@ export function tableMenu(dialog, { solo = false, gamePiece, summarizeRules }) {
       }
       get(solo ? 'rule-summary' : 'menu-rules').textContent = summary.slice(0, 2).join('\n');
       if (solo) get('replay').hidden = !view.finished || !['pitch', 'bridge'].includes(view.kind);
-      exit.querySelector('.menu-row-title').textContent = view.finished
+      setExitLabel(view.finished
         ? (solo ? 'Done' : host ? 'Next game' : 'Back to everyone')
-        : (solo || host ? 'End game' : 'Leave table');
+        : (solo || host ? 'End game' : leaveLabel));
       exit.classList.toggle('end-game', !view.finished && (solo || host));
       if (view.finished) exit.removeAttribute('aria-haspopup');
       else exit.setAttribute('aria-haspopup', 'dialog');

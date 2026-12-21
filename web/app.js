@@ -78,6 +78,10 @@ const video = new VideoHangout({
   },
 });
 
+function leaveLabel() {
+  return video.joined && !video.inExternalCall ? 'Leave table and call' : 'Leave table';
+}
+
 function syncMediaUI() {
   const joined = video.joined && !video.inExternalCall;
   show('btn-video-toggle', !joined);
@@ -95,6 +99,10 @@ function syncMediaUI() {
   el('menu-mic-toggle').checked = joined && video.audioEnabled;
   el('menu-cam-toggle').checked = joined && video.videoEnabled;
   el('menu-video-join').textContent = joined ? 'Leave call' : 'Join video';
+  el('btn-leave').textContent = leaveLabel();
+  if (state.activeView && !state.activeView.finished && !state.house.is_admin) {
+    tools.setExitLabel(leaveLabel());
+  }
 }
 
 function syncModeChrome() {
@@ -816,7 +824,7 @@ async function leaveTable() {
   if (!await confirmChoice({
     title: onCall ? 'Leave the table and call?' : 'Leave the table?',
     message: live ? 'Your cards and seat will be here when you return.' : 'Everyone else can stay.',
-    action: 'Leave table', cancel: 'Stay', danger: true,
+    action: leaveLabel(), cancel: 'Stay', danger: true,
   })) return;
   if (h.game_id && !h.invitation?.in_progress && h.playing_seat_ids.includes(h.your_seat_id)) {
     await json('/api/game/join', 'POST', { game_id: h.game_id, playing: false });
@@ -929,7 +937,7 @@ function renderGameView(view) {
   });
   const count = view.state.seats?.length || view.state.players?.length;
   const gameId = state.house.game_id;
-  tools.update(view, gameName, count, state.house.house_name, newGame, state.prefs, state.house.is_admin);
+  tools.update(view, gameName, count, state.house.house_name, newGame, state.prefs, state.house.is_admin, leaveLabel());
   const root = el('game-root');
   renderers[view.kind](root, view, {
     newGame, seats: state.house.seats, onlineSeatIds: state.house.online_seat_ids,

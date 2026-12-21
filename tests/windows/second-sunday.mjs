@@ -289,6 +289,9 @@ async function finishTogether(pages, muted, house) {
   await capture(hostPage, '11-tiles');
   await capture(pages[1], '11-may');
   await capture(muted, '11-visitor');
+  await muted.getByRole('button', { name: 'Leave table and call' }).click();
+  await muted.getByRole('button', { name: 'Stay', exact: true }).click();
+  await muted.locator('#vc-mic[aria-pressed=false]').waitFor();
   await hostPage.locator('#btn-table-menu').click();
   await hostPage.locator('#menu-score').click();
   const history = hostPage.locator('.past-games details');

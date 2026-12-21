@@ -39,6 +39,7 @@ async function connect(token) {
   const current = { ws, token, moves: 0, rejections: [], signals: [] };
   ws.addEventListener('message', ({ data }) => {
     const msg = JSON.parse(data);
+    if (msg.type === 'peer_presence') current.online = msg.online_seat_ids;
     if (msg.type === 'house_state') {
       current.house = msg;
       current.view = msg.active_game;
@@ -112,6 +113,7 @@ try {
   await api('game/start', token, {game:'pitch'}, 'POST', 403);
   await api('game/end', token, {game_id: pitch.game_id}, 'POST', 403);
   const seat_ids = [...clients.keys()];
+  await until(() => all(c => seat_ids.every(id => c.online?.includes(id))));
   const rules = { ...before.saved_rules.pitch, seed: 8 };
   const pitchStart = { game_id: pitch.game_id, game:'pitch', rules, seat_ids };
   assert.deepEqual(sam.house.playing_seat_ids, seat_ids);
@@ -147,7 +149,9 @@ try {
   const samHand = sam.view.state.your_hand;
   sam.ws.close();
   await once(sam.ws, 'close');
+  await until(() => !host.online.includes(sam.house.your_seat_id));
   const returned = await connect(token);
+  await until(() => all(c => seat_ids.every(id => c.online?.includes(id))));
   assert.equal(returned.house.game_id, pitch.game_id);
   assert.deepEqual(returned.house.playing_seat_ids, seat_ids);
   assert.equal(returned.view.seat, sam.view.seat);
@@ -188,7 +192,7 @@ try {
   console.log('Recovered the same hand, played', turns, 'moves and kept all five seats after scoring.');
   assert.ok(all(c => c.rejections.length === 0));
   const observer = clients.get(seat_ids[1]);
-  const onCall = c => c.ws.readyState === WebSocket.OPEN && c.house.online_seat_ids.length === 5;
+  const onCall = c => c.ws.readyState === WebSocket.OPEN && c.online.length === 5 && c.house.online_seat_ids.length === 5;
   for (const game of before.catalog.filter(g => g.kind !== 'pitch')) {
     const { game_id, code } = await openGame({ game: game.kind });
     assert.ok(game_id !== pitch.game_id && code !== pitch.code);
