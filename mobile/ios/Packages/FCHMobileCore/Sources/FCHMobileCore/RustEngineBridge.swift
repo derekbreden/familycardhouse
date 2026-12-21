@@ -2880,6 +2880,18 @@ public struct TilesPlacedTileWire: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
+public struct TilesReturnedTileWire: Codable, Equatable, Sendable {
+    public let row: Int
+    public let col: Int
+    public let letter: String
+    public let isBlank: Bool
+
+    enum CodingKeys: String, CodingKey {
+        case row, col, letter
+        case isBlank = "is_blank"
+    }
+}
+
 public struct TilesBoardCellWire: Codable, Equatable, Identifiable, Sendable {
     public let row: Int
     public let col: Int
@@ -3036,6 +3048,7 @@ public struct TilesSeatState: Codable, Equatable, Sendable {
     public let myRack: [TilesRackTileWire]
     public let pendingChallenge: TilesPendingChallengeWire?
     public let lastChallengeLookup: TilesChallengeLookupWire?
+    public let returnedTiles: [TilesReturnedTileWire]
     public let challengeHistory: [TilesChallengeLookupWire]
     public let lastDictionaryCheck: TilesDictionaryCheckWire?
     public let endgameAdjustments: [TilesEndgameAdjustmentWire]
@@ -3053,6 +3066,7 @@ public struct TilesSeatState: Codable, Equatable, Sendable {
         case myRack = "my_rack"
         case pendingChallenge = "pending_challenge"
         case lastChallengeLookup = "last_challenge_lookup"
+        case returnedTiles = "returned_tiles"
         case challengeHistory = "challenge_history"
         case lastDictionaryCheck = "last_dictionary_check"
         case endgameAdjustments = "endgame_adjustments"
@@ -3073,6 +3087,7 @@ public struct TilesSeatState: Codable, Equatable, Sendable {
         myRack = try c.decodeIfPresent([TilesRackTileWire].self, forKey: .myRack) ?? []
         pendingChallenge = try c.decodeIfPresent(TilesPendingChallengeWire.self, forKey: .pendingChallenge)
         lastChallengeLookup = try c.decodeIfPresent(TilesChallengeLookupWire.self, forKey: .lastChallengeLookup)
+        returnedTiles = try c.decodeIfPresent([TilesReturnedTileWire].self, forKey: .returnedTiles) ?? []
         challengeHistory = try c.decode([TilesChallengeLookupWire].self, forKey: .challengeHistory)
         lastDictionaryCheck = try c.decodeIfPresent(TilesDictionaryCheckWire.self, forKey: .lastDictionaryCheck)
         endgameAdjustments = try c.decode([TilesEndgameAdjustmentWire].self, forKey: .endgameAdjustments)

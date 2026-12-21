@@ -328,6 +328,27 @@ struct PendingPlacementRecord {
     assigned_letter: char,
 }
 
+/// The submitted letters can still be seen on the table. The actual tiles,
+/// including their IDs, have returned to the player's private rack.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct ReturnedTile {
+    row: usize,
+    col: usize,
+    letter: char,
+    is_blank: bool,
+}
+
+impl From<&PendingPlacementRecord> for ReturnedTile {
+    fn from(record: &PendingPlacementRecord) -> Self {
+        Self {
+            row: record.row,
+            col: record.col,
+            letter: record.assigned_letter,
+            is_blank: record.original_tile.letter.is_none(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct PendingWordScore {
     word: String,
@@ -410,6 +431,8 @@ pub struct TilesEngine {
     consecutive_passes: u8,
     pending_challenge: Option<PendingChallenge>,
     last_challenge_lookup: Option<LastChallengeLookup>,
+    #[serde(default)]
+    returned_tiles: Vec<ReturnedTile>,
     challenge_history: Vec<LastChallengeLookup>,
     last_dictionary_check: Option<DictionaryLookupEntry>,
     endgame_adjustments: Vec<EndgameRackAdjustment>,
@@ -487,6 +510,7 @@ impl TilesEngine {
             consecutive_passes: 0,
             pending_challenge: None,
             last_challenge_lookup: None,
+            returned_tiles: Vec::new(),
             challenge_history: Vec::new(),
             last_dictionary_check: None,
             endgame_adjustments: Vec::new(),
@@ -564,7 +588,9 @@ impl TilesEngine {
         }
     }
 
-    fn lock_in_pending(&mut self) {
+    fn begin_move(&mut self) {
+        self.returned_tiles.clear();
+        self.last_challenge_lookup = None;
         if let Some(pending) = self.pending_challenge.take() {
             if pending.would_end_game {
                 self.finish_game(Some(&pending.played_by));
@@ -663,8 +689,7 @@ impl TilesEngine {
         // so an invalid payload leaves game state 100% untouched.
         let validated = self.validate_and_score_placements(&seat, &placements)?;
 
-        // Any prior non-final pending challenge is now implicitly accepted by the next player moving.
-        self.lock_in_pending();
+        self.begin_move();
 
         let next_move_number = self.move_number + 1;
 
@@ -704,6 +729,7 @@ impl TilesEngine {
                     bingo_bonus: 0,
                     outcome: ChallengeOutcome::InvalidPlayReturned,
                 };
+                self.returned_tiles = validated.records.iter().map(ReturnedTile::from).collect();
                 self.last_challenge_lookup = Some(lookup.clone());
                 self.challenge_history.push(lookup);
                 self.advance_turn();
@@ -930,6 +956,7 @@ impl TilesEngine {
                 bingo_bonus: 0,
                 outcome: ChallengeOutcome::InvalidPlayReturned,
             };
+            self.returned_tiles = pending.placements.iter().map(ReturnedTile::from).collect();
             self.last_challenge_lookup = Some(lookup.clone());
             self.challenge_history.push(lookup);
             self.version += 1;
@@ -1077,8 +1104,7 @@ impl TilesEngine {
             }
         }
 
-        // Lock in any prior non-final pending challenge before mutating.
-        self.lock_in_pending();
+        self.begin_move();
 
         // Remove chosen tiles from rack, draw replacements FIRST, then return exchanged tiles & shuffle.
         let mut returned = Vec::with_capacity(tile_ids.len());
@@ -1134,7 +1160,7 @@ impl TilesEngine {
             )));
         }
 
-        self.lock_in_pending();
+        self.begin_move();
 
         self.move_number += 1;
         self.consecutive_passes += 1;
@@ -1726,6 +1752,7 @@ impl GameEngine for TilesEngine {
             "my_rack": my_rack,
             "pending_challenge": pending_view,
             "last_challenge_lookup": self.last_challenge_lookup,
+            "returned_tiles": self.returned_tiles,
             "challenge_history": self.challenge_history,
             "last_dictionary_check": self.last_dictionary_check,
             "endgame_adjustments": self.endgame_adjustments,
@@ -1967,6 +1994,53 @@ mod tests {
             assert_eq!(lookup["outcome"], "invalid_play_returned");
             assert_eq!(lookup["words"][0]["word"], "QZX");
             assert_eq!(lookup["words"][0]["valid"], false);
+        }
+    }
+
+    #[test]
+    fn both_players_can_locate_the_returned_tiles_until_the_next_move() {
+        for automatic in [true, false] {
+            let mut game = TilesEngine::new(seat_ids(&["may", "sam"]), TilesRules {
+                auto_challenge_all_words: automatic,
+                manual_count_aloud: true,
+                ..TilesRules::default()
+            }).unwrap();
+            let eve = rig_rack(&mut game, "may", &[Some('E'), Some('V'), Some('E')]);
+            game.apply_action("may".into(), None, json!({"action":"play_tiles","placements":[
+                {"tile_id": eve[0].id, "row": 7, "col": 6},
+                {"tile_id": eve[1].id, "row": 7, "col": 7},
+                {"tile_id": eve[2].id, "row": 7, "col": 8}
+            ]})).unwrap();
+            if !automatic {
+                game.apply_action("sam".into(), None, json!({"action":"accept"})).unwrap();
+            }
+            let rack = rig_rack(&mut game, "sam", &[Some('Q'), None]);
+            for col in [6, 8] {
+                let mut play = game.clone();
+                play.apply_action("sam".into(), None, json!({"action":"play_tiles","placements":[
+                    {"tile_id": rack[0].id, "row": 6, "col": col},
+                    {"tile_id": rack[1].id, "row": 8, "col": col, "assigned_letter":"Z"}
+                ]})).unwrap();
+                if !automatic {
+                    assert_eq!(play.view_for(None).state["returned_tiles"], json!([]));
+                    play.apply_action("may".into(), None, json!({"action":"challenge"})).unwrap();
+                }
+                assert_eq!(play.board, game.board);
+                assert_eq!(play.scores, game.scores);
+                assert!(play.racks["sam"].contains(&rack[1]));
+                let mut restored = restore(play.snapshot()).unwrap();
+                for seat in [Some("may".into()), Some("sam".into()), None] {
+                    let view = restored.view_for(seat);
+                    assert_eq!(view.active_seats, ["may"]);
+                    assert_eq!(view.state["last_challenge_lookup"]["words"][0]["word"], "QEZ");
+                    assert_eq!(view.state["returned_tiles"], json!([
+                        {"row": 6, "col": col, "letter": "Q", "is_blank": false},
+                        {"row": 8, "col": col, "letter": "Z", "is_blank": true}
+                    ]));
+                }
+                restored.apply_action("may".into(), None, json!({"action":"pass"})).unwrap();
+                assert_eq!(restored.view_for(None).state["returned_tiles"], json!([]));
+            }
         }
     }
 
