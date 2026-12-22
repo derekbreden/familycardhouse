@@ -89,14 +89,14 @@ struct CribbageWoodBoardView: View {
         let count = max(2, tracks.count)
         let hasPartners = tracks.contains { $0.members.count > 1 }
         if count <= 2 {
-            if landscapeCompact { return hasPartners ? 86 : 76 }
-            return compact ? (hasPartners ? 112 : 98) : (hasPartners ? 156 : 138)
+            if landscapeCompact { return hasPartners ? 104 : 84 }
+            return compact ? (hasPartners ? 126 : 98) : (hasPartners ? 164 : 138)
         } else if count == 3 {
-            if landscapeCompact { return 102 }
-            return compact ? 130 : 178
+            if landscapeCompact { return 112 }
+            return compact ? 136 : 178
         } else {
-            if landscapeCompact { return 122 }
-            return compact ? 156 : 216
+            if landscapeCompact { return 126 }
+            return compact ? 160 : 216
         }
     }
 
@@ -574,7 +574,11 @@ struct CribbageWoodBoardView: View {
                             .overlay(Circle().strokeBorder(Color(red: 54.0 / 255.0, green: 30.0 / 255.0, blue: 19.0 / 255.0).opacity(0.65), lineWidth: 0.7))
                         VStack(spacing: 0.5) {
                             ForEach(Array(memberNames.enumerated()), id: \.offset) { _, memberName in
-                                let nameSize = CGFloat(PlayerName.displayFontSize(for: memberName, preferred: Double(preferredNameSize)))
+                                let baseSize = CGFloat(PlayerName.displayFontSize(for: memberName, preferred: Double(preferredNameSize)))
+                                let maxNameSize: CGFloat = (memberNames.count > 1 && landscapeCompact)
+                                    ? 12
+                                    : ((memberNames.count > 1 && compact) ? 13.5 : (landscapeCompact ? 13.5 : baseSize))
+                                let nameSize = min(baseSize, maxNameSize)
                                 let nameMinScale = CGFloat(PlayerName.minimumScaleFactor(for: memberName, nominalSize: Double(nameSize)))
                                 Text(memberName)
                                     .font(.system(size: nameSize, weight: .semibold, design: .serif))

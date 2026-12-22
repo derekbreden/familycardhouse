@@ -218,6 +218,8 @@ final class FCHMobileTests: XCTestCase {
     func testCloudSubscriptionConstantsAndKeychainStoreRoundTrip() throws {
         XCTAssertEqual(CloudSubscriptionManager.productID, "com.familycardhouse.ios.cloud_house.monthly")
         XCTAssertEqual(CloudSubscriptionManager.fallbackDisplayPrice, "$20 / month")
+        XCTAssertEqual(CloudSubscriptionManager.termsURL.absoluteString, "https://familycardhouse.com/app-terms.html")
+        XCTAssertEqual(CloudSubscriptionManager.privacyURL.absoluteString, "https://familycardhouse.com/privacy.html")
 
         let memory = InMemoryTokenStore()
         let store = HostedHouseKeychainStore(tokenStore: memory)
@@ -295,7 +297,25 @@ final class FCHMobileTests: XCTestCase {
         XCTAssertEqual(record.adminToken, "tok_live_99")
         XCTAssertEqual(record.inviteLink, "https://familycardhouse.com/h/fch_apple99/join/invite99")
         XCTAssertTrue(manager.isSubscribed)
+        XCTAssertFalse(manager.hasExpiredHostedHouse)
         XCTAssertEqual(store.load(), record)
+
+        // Simulate Sandbox expiry / server 403 house_inactive: user is no longer locked out
+        // and still retains the Keychain record for .fchhouse backup export or re-subscription.
+        manager.markSubscriptionInactiveFromServer()
+        XCTAssertFalse(manager.isSubscribed)
+        XCTAssertTrue(manager.hasExpiredHostedHouse)
+        XCTAssertEqual(manager.activeHostedHouse, record)
+        XCTAssertNotNil(manager.statusMessage)
+
+        let backupURL = try await manager.exportBackupFileURL(for: record.houseName, fallbackHouseID: record.houseID)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: backupURL.path))
+
+        manager.clearStoredHouse()
+        XCTAssertFalse(manager.isSubscribed)
+        XCTAssertFalse(manager.hasExpiredHostedHouse)
+        XCTAssertNil(manager.activeHostedHouse)
+        XCTAssertNil(store.load())
     }
 
     func testSnapshotFixturesCoverAllFiveFirstSightAndAdminStates() throws {

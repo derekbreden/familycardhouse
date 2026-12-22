@@ -6,6 +6,8 @@ struct SettingsSheetView: View {
     var isSolo: Bool = false
     @AppStorage(RoomAppearance.key) private var appearance = RoomAppearance.device
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.openURL) private var openURL
+    @Environment(\.dismiss) private var dismiss
     @State private var originalName: String?
     @State private var confirmingReset = false
     @State private var wallTock = false
@@ -190,6 +192,39 @@ struct SettingsSheetView: View {
                          ? "Clear your name and restore the original card and appearance settings on this device?"
                          : "Clear your name and restore the original card, appearance, and video settings on this device?")
                 }
+
+            Text("Subscription & legal")
+                .font(.system(.title3, design: .serif, weight: .semibold))
+                .padding(.top, 22).padding(.bottom, 4)
+
+            if session.cloudSubscriptions.isSubscribed {
+                RoomRow(
+                    title: "Manage subscription",
+                    detail: "Manage or cancel in App Store Account Settings",
+                    symbol: "creditcard"
+                ) {
+                    Task { await session.cloudSubscriptions.showManageSubscriptions() }
+                }
+            } else {
+                RoomRow(
+                    title: "Always-on house",
+                    detail: session.cloudSubscriptions.hasExpiredHostedHouse
+                        ? "Subscription ended · Re-subscribe or save backup"
+                        : "Details or restore purchases",
+                    symbol: "cloud"
+                ) {
+                    dismiss()
+                    session.openAlwaysOnDetail()
+                }
+            }
+            RoomLine()
+            RoomRow(title: "Privacy Policy", symbol: "hand.raised") {
+                openURL(CloudSubscriptionManager.privacyURL)
+            }
+            RoomLine()
+            RoomRow(title: "Terms of Use", symbol: "doc.text") {
+                openURL(CloudSubscriptionManager.termsURL)
+            }
         }
         .onAppear { originalName = session.personalPrefs.displayName }
         .onDisappear {

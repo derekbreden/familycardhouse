@@ -102,7 +102,6 @@ final class LiveVideoManager {
 
         // Presence can arrive during either permission sheet. A connection created
         // here would negotiate without our senders for the entire call.
-        if !inExternalCall { configureAudioSession() }
         if localAudioEnabled {
             let granted = await requestMicPermission()
             guard generation == joinGeneration else { return }
@@ -112,6 +111,11 @@ final class LiveVideoManager {
             let granted = await requestCameraPermission()
             guard generation == joinGeneration else { return }
             if !granted { localVideoEnabled = false }
+        }
+        if !inExternalCall && (localAudioEnabled || localVideoEnabled) {
+            configureAudioSession()
+        } else if inExternalCall {
+            deactivateAudioSession()
         }
 
         if localAudioTrack == nil {
@@ -187,6 +191,12 @@ final class LiveVideoManager {
             stopCameraCapture()
         }
 
+        if inExternalCall {
+            deactivateAudioSession()
+        } else if self.localAudioEnabled || self.localVideoEnabled {
+            configureAudioSession()
+        }
+
         hasLocalVideoTrack = localVideoTrack != nil && self.localVideoEnabled && !inExternalCall
         trackRevision &+= 1
         #endif
@@ -208,8 +218,9 @@ final class LiveVideoManager {
         for peerID in onlineSeatIDs where peerID != mySeatID {
             if peers[peerID] == nil {
                 let polite = mySeatID < peerID
-                let entry = ensurePeer(peerID: peerID, polite: polite)
-                if peerMediaStates[peerID] != nil { offerIfReady(entry) }
+                if let entry = ensurePeer(peerID: peerID, polite: polite), peerMediaStates[peerID] != nil {
+                    offerIfReady(entry)
+                }
             }
         }
         #endif
@@ -235,7 +246,7 @@ final class LiveVideoManager {
         #if canImport(WebRTC) && canImport(UIKit)
         guard isJoined, !mySeatID.isEmpty, fromSeat != mySeatID else { return }
         let polite = mySeatID < fromSeat
-        let entry = ensurePeer(peerID: fromSeat, polite: polite)
+        guard let entry = ensurePeer(peerID: fromSeat, polite: polite) else { return }
         let pc = entry.connection
 
         switch payload {
@@ -280,6 +291,7 @@ final class LiveVideoManager {
         localVideoTrack = nil
         localVideoSource = nil
         cameraCapturer = nil
+        deactivateAudioSession()
         #endif
 
         trackRevision &+= 1
@@ -294,7 +306,7 @@ final class LiveVideoManager {
         (localVideoEnabled && !inExternalCall) ? localVideoTrack : nil
     }
 
-    private func ensurePeer(peerID: String, polite: Bool) -> PeerEntry {
+    private func ensurePeer(peerID: String, polite: Bool) -> PeerEntry? {
         if let existing = peers[peerID] { return existing }
         let config = RTCConfiguration()
         config.iceServers = iceServers
@@ -304,7 +316,7 @@ final class LiveVideoManager {
 
         let constraints = RTCMediaConstraints(mandatoryConstraints: nil, optionalConstraints: nil)
         guard let factory, let pc = factory.peerConnection(with: config, constraints: constraints, delegate: nil) else {
-            fatalError("Failed to create RTCPeerConnection")
+            return nil
         }
 
         let streamIDs = ["fch-stream-\(mySeatID)"]
@@ -407,13 +419,21 @@ final class LiveVideoManager {
             #endif
             try rtcAudio.setCategory(
                 AVAudioSession.Category.playAndRecord,
-                with: [.defaultToSpeaker, bt, .allowBluetoothA2DP, .mixWithOthers]
+                with: [.defaultToSpeaker, bt, .allowBluetoothA2DP]
             )
             try rtcAudio.setMode(AVAudioSession.Mode.videoChat)
             try rtcAudio.setActive(true)
         } catch {
             // Defer gracefully if audio session cannot activate yet.
         }
+    }
+
+    private func deactivateAudioSession() {
+        let rtcAudio = RTCAudioSession.sharedInstance()
+        rtcAudio.lockForConfiguration()
+        defer { rtcAudio.unlockForConfiguration() }
+        try? rtcAudio.setActive(false)
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 
     private func requestCameraPermission() async -> Bool {

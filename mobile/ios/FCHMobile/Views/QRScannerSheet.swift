@@ -15,6 +15,7 @@ struct QRScannerSheet: View {
     @State private var torchOn = false
     @State private var scanError: String?
     @State private var cameraAuthorized: Bool?
+    @State private var cameraUnavailable = false
 
     var body: some View {
         NavigationStack {
@@ -22,11 +23,14 @@ struct QRScannerSheet: View {
                 Color.black.ignoresSafeArea()
 
                 #if canImport(UIKit) && canImport(AVFoundation)
-                if cameraAuthorized == true {
+                if cameraAuthorized == true && !cameraUnavailable {
                     CameraQRPreviewView(
                         torchOn: torchOn,
                         onScannedCode: { code in
                             handleScanned(code)
+                        },
+                        onCameraUnavailable: {
+                            cameraUnavailable = true
                         }
                     )
                     .ignoresSafeArea()
@@ -34,7 +38,9 @@ struct QRScannerSheet: View {
                 #endif
 
                 // Subtle darkened vignette outside the reticle
-                if cameraAuthorized != false {
+                if cameraUnavailable {
+                    cameraUnavailableFallback
+                } else if cameraAuthorized != false {
                     viewfinderOverlay
                 } else {
                     cameraPermissionFallback
@@ -52,7 +58,7 @@ struct QRScannerSheet: View {
                         .foregroundStyle(Room.accent)
                 }
                 #if canImport(UIKit) && canImport(AVFoundation)
-                if cameraAuthorized == true {
+                if cameraAuthorized == true && !cameraUnavailable {
                     ToolbarItem(placement: .primaryAction) {
                         Button {
                             HouseHaptics.light()
@@ -177,6 +183,40 @@ struct QRScannerSheet: View {
         }
     }
 
+    private var cameraUnavailableFallback: some View {
+        ZStack {
+            Room.sheet.ignoresSafeArea()
+            VStack(spacing: 18) {
+                Image(systemName: "camera.slash")
+                    .font(.system(size: 42, weight: .light))
+                    .foregroundStyle(Room.ink)
+
+                Text("No camera available")
+                    .font(.system(.title3, design: .serif, weight: .bold))
+                    .foregroundStyle(Room.ink)
+
+                Text("This device doesn’t have a camera available for scanning. Paste your host’s invitation link instead.")
+                    .font(.subheadline)
+                    .foregroundStyle(Room.muted)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 300)
+
+                Button {
+                    dismiss()
+                } label: {
+                    Text("Use an invite link")
+                        .font(.body.weight(.semibold))
+                        .frame(maxWidth: .infinity, minHeight: 48)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(RoomButton(expanded: true))
+                .frame(maxWidth: 280)
+                .padding(.top, 6)
+            }
+            .padding(24)
+        }
+    }
+
     private func handleScanned(_ payload: String) {
         do {
             let parsed = try InviteLinkParser.parse(payload)
@@ -244,10 +284,12 @@ private struct ScannerReticleCorners: Shape {
 private struct CameraQRPreviewView: UIViewControllerRepresentable {
     var torchOn: Bool
     var onScannedCode: (String) -> Void
+    var onCameraUnavailable: () -> Void
 
     func makeUIViewController(context: Context) -> ScannerVC {
         let vc = ScannerVC()
         vc.onScannedCode = onScannedCode
+        vc.onCameraUnavailable = onCameraUnavailable
         return vc
     }
 
@@ -257,9 +299,12 @@ private struct CameraQRPreviewView: UIViewControllerRepresentable {
 
     final class ScannerVC: UIViewController, @preconcurrency AVCaptureMetadataOutputObjectsDelegate {
         var onScannedCode: ((String) -> Void)?
+        var onCameraUnavailable: (() -> Void)?
         private let captureSession = AVCaptureSession()
         private let cameraQueue = DispatchQueue(label: "com.familycardhouse.scanner", qos: .userInitiated)
         private var previewLayer: AVCaptureVideoPreviewLayer?
+        private var rotationCoordinator: AVCaptureDevice.RotationCoordinator?
+        private var rotationObservation: NSKeyValueObservation?
         private var lastHandledAt: Date = .distantPast
 
         override func viewDidLoad() {
@@ -269,6 +314,9 @@ private struct CameraQRPreviewView: UIViewControllerRepresentable {
             guard let device = AVCaptureDevice.default(for: .video),
                   let input = try? AVCaptureDeviceInput(device: device),
                   captureSession.canAddInput(input) else {
+                DispatchQueue.main.async { [weak self] in
+                    self?.onCameraUnavailable?()
+                }
                 return
             }
             captureSession.addInput(input)
@@ -285,11 +333,24 @@ private struct CameraQRPreviewView: UIViewControllerRepresentable {
             layer.frame = view.bounds
             view.layer.addSublayer(layer)
             previewLayer = layer
+
+            let coordinator = AVCaptureDevice.RotationCoordinator(device: device, previewLayer: layer)
+            rotationCoordinator = coordinator
+            applyRotationAngle(coordinator.videoRotationAngleForHorizonLevelPreview)
+            rotationObservation = coordinator.observe(\.videoRotationAngleForHorizonLevelPreview, options: [.new]) { [weak self] _, change in
+                guard let angle = change.newValue else { return }
+                DispatchQueue.main.async {
+                    self?.applyRotationAngle(angle)
+                }
+            }
         }
 
         override func viewWillAppear(_ animated: Bool) {
             super.viewWillAppear(animated)
             guard previewLayer != nil else { return }
+            if let angle = rotationCoordinator?.videoRotationAngleForHorizonLevelPreview {
+                applyRotationAngle(angle)
+            }
             cameraQueue.async { [captureSession] in
                 if !captureSession.isRunning { captureSession.startRunning() }
             }
@@ -298,6 +359,20 @@ private struct CameraQRPreviewView: UIViewControllerRepresentable {
         override func viewDidLayoutSubviews() {
             super.viewDidLayoutSubviews()
             previewLayer?.frame = view.bounds
+            if let angle = rotationCoordinator?.videoRotationAngleForHorizonLevelPreview {
+                applyRotationAngle(angle)
+            }
+        }
+
+        override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
+            super.viewWillTransition(to: size, with: coordinator)
+            coordinator.animate(alongsideTransition: { [weak self] _ in
+                guard let self else { return }
+                self.previewLayer?.frame = self.view.bounds
+                if let angle = self.rotationCoordinator?.videoRotationAngleForHorizonLevelPreview {
+                    self.applyRotationAngle(angle)
+                }
+            })
         }
 
         override func viewWillDisappear(_ animated: Bool) {
@@ -306,6 +381,14 @@ private struct CameraQRPreviewView: UIViewControllerRepresentable {
             cameraQueue.async { [captureSession] in
                 if captureSession.isRunning { captureSession.stopRunning() }
             }
+        }
+
+        private func applyRotationAngle(_ angle: CGFloat) {
+            guard let connection = previewLayer?.connection,
+                  connection.isVideoRotationAngleSupported(angle) else {
+                return
+            }
+            connection.videoRotationAngle = angle
         }
 
         func setTorch(_ on: Bool) {

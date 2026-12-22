@@ -1,11 +1,11 @@
 {
   "appPolicies" : {
-    "eula" : "",
+    "eula" : "https://familycardhouse.com/app-terms.html",
     "policies" : [
       {
         "locale" : "en_US",
         "policyText" : "",
-        "policyURL" : "https://familycardhouse.com/-/privacy"
+        "policyURL" : "https://familycardhouse.com/privacy.html"
       }
     ]
   },

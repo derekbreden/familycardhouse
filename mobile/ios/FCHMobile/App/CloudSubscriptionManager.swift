@@ -216,18 +216,20 @@ final class CloudSubscriptionManager {
     static let productID = "com.familycardhouse.ios.cloud_house.monthly"
     static let fallbackDisplayPrice = "$20 / month"
     static let defaultProvisionBaseURL = URL(string: "https://relay.familycardhouse.com")!
-    static let termsURL = URL(string: "https://familycardhouse.com/terms.html")!
-    static let privacyURL = URL(string: "https://familycardhouse.com/-/privacy")!
+    static let termsURL = URL(string: "https://familycardhouse.com/app-terms.html")!
+    static let privacyURL = URL(string: "https://familycardhouse.com/privacy.html")!
 
     private let keychainStore: HostedHouseKeychainStore
     private let provisionBaseURL: URL
     private let urlSession: URLSession
     private let skipStoreKit: Bool
     private let updatesTaskBox = SubscriptionTaskBox()
+    private var inFlightProvisionTask: Task<HostedHouseRecord, Error>?
 
     private(set) var product: Product?
     private(set) var state: CloudSubscriptionState = .idle
     private(set) var activeHostedHouse: HostedHouseRecord?
+    private(set) var isEntitlementExpired: Bool = false
     var displayPriceOverride: String?
     var statusMessage: String?
 
@@ -252,7 +254,22 @@ final class CloudSubscriptionManager {
     }
 
     var isSubscribed: Bool {
-        activeHostedHouse != nil
+        activeHostedHouse != nil && !isEntitlementExpired
+    }
+
+    var hasExpiredHostedHouse: Bool {
+        activeHostedHouse != nil && isEntitlementExpired
+    }
+
+    var hasLoadedProduct: Bool {
+        skipStoreKit || displayPriceOverride != nil || product != nil
+    }
+
+    var isProductLoading: Bool {
+        if case .loadingProduct = state {
+            return true
+        }
+        return false
     }
 
     var isBusy: Bool {
@@ -264,12 +281,30 @@ final class CloudSubscriptionManager {
         }
     }
 
-    /// Localized StoreKit 2 monthly price (e.g. `"$20.00 / month"`, `"€22.00 / month"`, `"¥3,000 / month"`),
+    /// Localized StoreKit 2 recurring price (e.g. `"$20.00 / month"`, `"€22.00 / month"`, `"¥3,000 / month"`),
     /// with optional snapshot override for deterministic localized Store screenshot rendering.
     var displayPrice: String {
         if let displayPriceOverride { return displayPriceOverride }
         guard let product else { return Self.fallbackDisplayPrice }
-        return "\(product.displayPrice) / month"
+        return "\(product.displayPrice) / \(Self.periodUnitLabel(for: product))"
+    }
+
+    /// Price text shown on cards in live mode: avoids presenting hardcoded USD before StoreKit loads.
+    var cardPriceText: String {
+        if hasLoadedProduct { return displayPrice }
+        return isProductLoading ? "Loading…" : "Monthly subscription"
+    }
+
+    private static func periodUnitLabel(for product: Product) -> String {
+        guard let period = product.subscription?.subscriptionPeriod else { return "month" }
+        let unit: String = switch period.unit {
+        case .day: period.value == 1 ? "day" : "\(period.value) days"
+        case .week: period.value == 1 ? "week" : "\(period.value) weeks"
+        case .month: period.value == 1 ? "month" : "\(period.value) months"
+        case .year: period.value == 1 ? "year" : "\(period.value) years"
+        @unknown default: "month"
+        }
+        return unit
     }
 
     var errorMessage: String? {
@@ -288,6 +323,21 @@ final class CloudSubscriptionManager {
         }
     }
 
+    func refreshEntitlementsOnForeground() {
+        guard !skipStoreKit else { return }
+        Task { [weak self] in
+            await self?.syncCurrentEntitlementsSilently()
+        }
+    }
+
+    func markSubscriptionInactiveFromServer(message: String? = nil) {
+        if activeHostedHouse != nil {
+            isEntitlementExpired = true
+        }
+        state = .idle
+        statusMessage = message ?? "Your Always-on house subscription is no longer active. Re-subscribe, restore purchases, or save a backup copy."
+    }
+
     func loadProduct() async {
         guard !skipStoreKit else { return }
         if product != nil { return }
@@ -298,11 +348,11 @@ final class CloudSubscriptionManager {
             let products = try await Product.products(for: [Self.productID])
             product = products.first(where: { $0.id == Self.productID })
             if case .loadingProduct = state {
-                state = activeHostedHouse.map(CloudSubscriptionState.active) ?? .idle
+                state = (isSubscribed ? activeHostedHouse.map(CloudSubscriptionState.active) : nil) ?? .idle
             }
         } catch {
             if case .loadingProduct = state {
-                state = activeHostedHouse.map(CloudSubscriptionState.active) ?? .idle
+                state = (isSubscribed ? activeHostedHouse.map(CloudSubscriptionState.active) : nil) ?? .idle
             }
         }
     }
@@ -328,7 +378,7 @@ final class CloudSubscriptionManager {
             case .success(let verification):
                 let transaction = try verifyTransaction(verification)
                 let jws = verification.jwsRepresentation
-                let record = try await provisionHouse(
+                let record = try await provisionHouseCoalesced(
                     jwsRepresentation: jws,
                     originalTransactionID: String(transaction.originalID),
                     houseName: houseName,
@@ -337,14 +387,14 @@ final class CloudSubscriptionManager {
                 await transaction.finish()
                 return record
             case .userCancelled:
-                state = activeHostedHouse.map(CloudSubscriptionState.active) ?? .idle
+                state = (isSubscribed ? activeHostedHouse.map(CloudSubscriptionState.active) : nil) ?? .idle
                 return nil
             case .pending:
                 state = .pendingApproval
                 statusMessage = "Waiting for Apple approval. Your Always-on house will open as soon as it completes."
                 return nil
             @unknown default:
-                state = activeHostedHouse.map(CloudSubscriptionState.active) ?? .idle
+                state = (isSubscribed ? activeHostedHouse.map(CloudSubscriptionState.active) : nil) ?? .idle
                 return nil
             }
         } catch {
@@ -362,21 +412,15 @@ final class CloudSubscriptionManager {
         state = .restoring
         do {
             try await AppStore.sync()
+            let now = Date()
             for await verification in Transaction.currentEntitlements {
                 guard case .verified(let transaction) = verification,
                       transaction.productID == Self.productID,
-                      transaction.revocationDate == nil
+                      transaction.revocationDate == nil,
+                      transaction.expirationDate.map({ $0 > now }) ?? true
                 else { continue }
 
-                if let existing = activeHostedHouse,
-                   existing.originalTransactionID == String(transaction.originalID)
-                {
-                    state = .active(existing)
-                    statusMessage = "Your Always-on house is ready."
-                    return existing
-                }
-
-                let record = try await provisionHouse(
+                let record = try await provisionHouseCoalesced(
                     jwsRepresentation: verification.jwsRepresentation,
                     originalTransactionID: String(transaction.originalID),
                     houseName: houseName,
@@ -386,11 +430,13 @@ final class CloudSubscriptionManager {
                 return record
             }
 
-            if let existing = activeHostedHouse {
-                state = .active(existing)
-                return existing
+            if activeHostedHouse != nil {
+                isEntitlementExpired = true
             }
             state = .failed("No active Always-on house subscription was found for this Apple Account.")
+            return nil
+        } catch StoreKitError.userCancelled {
+            state = (isSubscribed ? activeHostedHouse.map(CloudSubscriptionState.active) : nil) ?? .idle
             return nil
         } catch {
             state = .failed(error.localizedDescription)
@@ -408,14 +454,37 @@ final class CloudSubscriptionManager {
         guard let scene else { return }
         do {
             try await AppStore.showManageSubscriptions(in: scene)
+            await syncCurrentEntitlementsSilently()
         } catch {
-            statusMessage = "Open Apple Settings → Subscriptions to manage or cancel anytime."
+            statusMessage = "Open Settings → Apple Account → Subscriptions to manage or cancel anytime."
         }
         #elseif canImport(AppKit)
         if let url = URL(string: "https://apps.apple.com/account/subscriptions") {
             NSWorkspace.shared.open(url)
         }
         #endif
+    }
+
+    private func provisionHouseCoalesced(
+        jwsRepresentation: String,
+        originalTransactionID: String?,
+        houseName: String? = nil,
+        hostName: String? = nil
+    ) async throws -> HostedHouseRecord {
+        if let existingTask = inFlightProvisionTask {
+            return try await existingTask.value
+        }
+        let task = Task<HostedHouseRecord, Error> { @MainActor in
+            try await self.provisionHouse(
+                jwsRepresentation: jwsRepresentation,
+                originalTransactionID: originalTransactionID,
+                houseName: houseName,
+                hostName: hostName
+            )
+        }
+        inFlightProvisionTask = task
+        defer { inFlightProvisionTask = nil }
+        return try await task.value
     }
 
     /// Calls `POST <provisionBaseURL>/v1/managed/apple/provision` with the StoreKit 2 JWS
@@ -454,7 +523,7 @@ final class CloudSubscriptionManager {
         do {
             (data, response) = try await urlSession.data(for: request)
         } catch {
-            throw CloudSubscriptionError.provisioningFailed(error.localizedDescription)
+            throw CloudSubscriptionError.provisioningFailed("Couldn’t reach the card house server. Check your connection and try again.")
         }
 
         guard let http = response as? HTTPURLResponse else {
@@ -465,8 +534,8 @@ final class CloudSubscriptionManager {
         guard (200..<300).contains(http.statusCode),
               let provisioned = envelope?.extractPayload()
         else {
-            let reason = envelope?.error ?? "HTTP \(http.statusCode)"
-            throw CloudSubscriptionError.provisioningFailed(reason)
+            let rawCode = envelope?.error ?? "HTTP \(http.statusCode)"
+            throw CloudSubscriptionError.provisioningFailed(Self.friendlyRelayError(rawCode))
         }
 
         let existing = keychainStore.load()
@@ -504,9 +573,24 @@ final class CloudSubscriptionManager {
 
         try keychainStore.save(record)
         activeHostedHouse = record
+        isEntitlementExpired = false
         state = .active(record)
         onHouseProvisioned?(record)
         return record
+    }
+
+    private static func friendlyRelayError(_ raw: String) -> String {
+        switch raw {
+        case "subscription_expired", "house_inactive":
+            return "This Always-on house subscription has expired. Re-subscribe or check Apple Account Subscriptions."
+        case "sandbox_not_allowed":
+            return "Sandbox subscription verification isn’t enabled on this server."
+        case "invalid_signed_transaction", "untrusted_root_certificate", "expired_certificate",
+             "bundle_id_mismatch", "product_id_mismatch":
+            return "Couldn’t verify your App Store receipt right now. Tap Restore Purchases to try again."
+        default:
+            return "Couldn’t open your Always-on house right now. Tap Restore Purchases to try again."
+        }
     }
 
     /// Downloads the live `.fchhouse` backup bundle from `bundle_url` using the stored admin token.
@@ -557,6 +641,8 @@ final class CloudSubscriptionManager {
     func clearStoredHouse() {
         try? keychainStore.clear()
         activeHostedHouse = nil
+        isEntitlementExpired = false
+        statusMessage = nil
         state = .idle
     }
 
@@ -576,27 +662,67 @@ final class CloudSubscriptionManager {
         guard case .verified(let transaction) = verification,
               transaction.productID == Self.productID
         else { return }
-        if transaction.revocationDate == nil, activeHostedHouse == nil {
-            _ = try? await provisionHouse(
-                jwsRepresentation: verification.jwsRepresentation,
-                originalTransactionID: String(transaction.originalID)
-            )
+
+        let now = Date()
+        let isRevokedOrExpired = transaction.revocationDate != nil
+            || (transaction.expirationDate.map { $0 <= now } ?? false)
+        if isRevokedOrExpired {
+            if let existing = activeHostedHouse,
+               existing.originalTransactionID == nil || existing.originalTransactionID == String(transaction.originalID)
+            {
+                isEntitlementExpired = true
+                state = .idle
+            }
+            await transaction.finish()
+            return
         }
-        await transaction.finish()
+
+        if activeHostedHouse == nil || isEntitlementExpired {
+            do {
+                _ = try await provisionHouseCoalesced(
+                    jwsRepresentation: verification.jwsRepresentation,
+                    originalTransactionID: String(transaction.originalID)
+                )
+                await transaction.finish()
+            } catch {
+                // Keep transaction unfinished on transient network errors so StoreKit retries.
+            }
+        } else {
+            await transaction.finish()
+        }
     }
 
     private func syncCurrentEntitlementsSilently() async {
-        guard activeHostedHouse == nil else { return }
+        guard !skipStoreKit else { return }
+        let now = Date()
+        var foundActive = false
         for await verification in Transaction.currentEntitlements {
             guard case .verified(let transaction) = verification,
                   transaction.productID == Self.productID,
-                  transaction.revocationDate == nil
+                  transaction.revocationDate == nil,
+                  transaction.expirationDate.map({ $0 > now }) ?? true
             else { continue }
-            _ = try? await provisionHouse(
-                jwsRepresentation: verification.jwsRepresentation,
-                originalTransactionID: String(transaction.originalID)
-            )
+
+            foundActive = true
+            isEntitlementExpired = false
+            if let existing = activeHostedHouse,
+               existing.originalTransactionID == String(transaction.originalID)
+            {
+                if !isBusy {
+                    state = .active(existing)
+                }
+            } else {
+                _ = try? await provisionHouseCoalesced(
+                    jwsRepresentation: verification.jwsRepresentation,
+                    originalTransactionID: String(transaction.originalID)
+                )
+            }
             break
+        }
+
+        if !foundActive && activeHostedHouse != nil && !isBusy {
+            isEntitlementExpired = true
+            state = .idle
         }
     }
 

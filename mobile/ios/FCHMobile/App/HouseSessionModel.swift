@@ -506,7 +506,7 @@ final class HouseSessionModel {
     }
 
     func openHostedCloudHouse() {
-        guard let record = cloudSubscriptions.activeHostedHouse else {
+        guard cloudSubscriptions.isSubscribed, let record = cloudSubscriptions.activeHostedHouse else {
             openAlwaysOnDetail()
             return
         }
@@ -559,6 +559,14 @@ final class HouseSessionModel {
             guard case .live(let current) = activeTable, current === room else { return }
             guard snapshot.isAdmin, snapshot.yourSeatID != nil else { throw LiveHouseError.unauthorized }
             await joinTable(room, snapshot: snapshot, token: record.adminToken)
+        } catch LiveHouseError.unauthorized, LiveHouseError.httpError(statusCode: 403, _) {
+            guard case .live(let current) = activeTable, current === room else { return }
+            cloudSubscriptions.markSubscriptionInactiveFromServer()
+            activeTable = nil
+            if navigationPath.last == .table {
+                navigationPath.removeLast()
+            }
+            openAlwaysOnDetail()
         } catch {
             room.connectionState = .disconnected
             room.lastError = "Couldn’t reach your house. Go back and open it again."
@@ -1421,8 +1429,18 @@ final class HouseSessionModel {
                     } catch LiveHouseError.unauthorized, LiveHouseError.httpError(statusCode: 403, _) {
                         guard !Task.isCancelled else { return }
                         try? client.clearToken(for: bookmark.origin, housePath: bookmark.housePath)
-                        self?.leaveTableAndOpenJoin()
-                        self?.inviteErrorMessage = "This seat is no longer on this device. Ask the host for a fresh invitation."
+                        if room.isCloudHosted {
+                            self?.cloudSubscriptions.markSubscriptionInactiveFromServer()
+                            self?.stopLiveRoomTasks()
+                            self?.activeTable = nil
+                            if self?.navigationPath.last == .table {
+                                self?.navigationPath.removeLast()
+                            }
+                            self?.openAlwaysOnDetail()
+                        } else {
+                            self?.leaveTableAndOpenJoin()
+                            self?.inviteErrorMessage = "This seat is no longer on this device. Ask the host for a fresh invitation."
+                        }
                         return
                     } catch {
                         delay = min(delay * 2, 10)
