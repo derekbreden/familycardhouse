@@ -7,10 +7,6 @@
   .game-root:has(.tiles-layout) .tiles-layout { max-width: 1080px; width: 100%; margin: 0 auto; }
 }
 
-@media (min-width: 921px), (max-height: 470px) and (orientation: landscape) {
-  .fch-score-peek ~ .tiles-layout .tiles-chairs-grid { padding-right: 72px; }
-}
-
 @media (min-width: 900px) {
   .pt-book[open]:has(.pt-tally) {
     width: min(1060px, 96vw);
@@ -194,10 +190,10 @@
   /* Tiles phone portrait */
   .tiles-layout { grid-template-columns: minmax(0, 1fr); gap: 8px; }
   .tiles-board-wrap { padding: 0; }
-  .tiles-board-wrap > .fch-row:first-child { padding-right: 82px; min-height: 44px; }
-  .tiles-board-wrap .fch-row, .tiles-rack-actions { gap: 5px; }
-  .tiles-board-wrap .pill, .tiles-rack-area .btn { padding: 7px 10px; font-size: 13px; min-height: 40px; }
-  .tiles-board-wrap .muted { font-size: 13px; }
+  .tiles-top { width: min(100%, 370px); }
+  .tiles-board-head, .tiles-rack-actions { gap: 5px; }
+  .tiles-board-head .pill, .tiles-rack-area .btn { padding: 7px 10px; font-size: 13px; min-height: 40px; }
+  .tiles-board-head .muted { font-size: 13px; }
   .tiles-sidebar { gap: 8px; }
   .tiles-board:not(.zoomed) { width: min(100%, 370px); grid-template-columns: repeat(15, minmax(0, 1fr)); }
   .tiles-board:not(.zoomed) .tiles-cell.has-tile { font-size: 12.5px; padding: 0 3px 3px 0; }
@@ -213,7 +209,6 @@
     font-size: clamp(15px, 4.8vw, calc(20px * var(--card-scale)));
   }
   .tiles-recall-btn { padding: 6px 9px; font-size: 12.5px; }
-  .tiles-chairs-grid { display: flex; justify-content: space-around; flex-wrap: nowrap; gap: 6px; padding-top: 6px; }
 }
 
 /* Short Phone Portrait Bridge (<= 640px wide & <= 809px tall) */
@@ -362,11 +357,23 @@
   .nerts-board-split { gap: 8px; }
 
   /* Tiles landscape */
-  .game-root:has(.tiles-layout):has(.fch-score-peek) { padding-top: 0; }
-  .tiles-layout { grid-template-columns: minmax(0, 1fr) 260px; gap: 8px; }
-  .tiles-board-wrap > .tiles-board-head:first-child { min-height: 0; padding-right: 4px; margin-bottom: 3px; }
+  .tiles-layout {
+    grid-template-columns: minmax(0, 1fr) minmax(260px, 1fr);
+    grid-template-rows: auto 1fr;
+    gap: 5px 12px;
+    max-width: 830px;
+    margin: 0 auto;
+  }
+  .tiles-tabletop { display: contents; }
+  .tiles-board-wrap { grid-row: 1 / 3; grid-column: 1; }
+  .tiles-top { width: 100%; }
+  .tiles-top .tiles-board-head { margin-bottom: 4px; }
+  .tiles-scores, .tiles-board-head { width: 100%; margin-bottom: 0; }
+  .tiles-scores { column-gap: 12px; }
+  .tiles-place .fch-seat-identity { gap: 6px; }
+  .tiles-score { font-size: 18px; min-height: 34px; padding-bottom: 2px; }
   .tiles-board:not(.zoomed) {
-    width: min(100%, clamp(222px, 100dvh - 98px, 327px));
+    width: min(100%, calc(100dvh - 65px));
     grid-template-columns: repeat(15, minmax(0, 1fr));
     padding: 3px;
   }

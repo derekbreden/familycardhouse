@@ -16,6 +16,38 @@ async function waitForUrl(host) {
   throw new Error('House server exited before printing its local URL');
 }
 
+async function playTiles(pages) {
+  for (const page of pages) await page.locator('.tiles-score.is-self').waitFor();
+  const pass = page => page.locator('.tiles-rack-actions button[aria-pressed]');
+  const first = (await pass(pages[0]).count()) ? 0 : 1;
+  for (const player of [first, 1 - first]) {
+    await pass(pages[player]).waitFor();
+    const active = await pages[player].locator('.tiles-score.is-self').getAttribute('data-seat');
+    for (const page of pages) {
+      await page.locator(`.tiles-score[data-seat="${active}"] .tiles-turn`).waitFor();
+      assert.equal(await page.locator('.tiles-turn:visible').count(), 1);
+      const inks = await page.locator('.tiles-score').evaluateAll(buttons => buttons.map(button => ({
+        active: button.getAttribute('aria-current') === 'true',
+        line: getComputedStyle(button).borderBottomColor,
+        name: getComputedStyle(button.querySelector('.tiles-score-name')).color,
+        score: getComputedStyle(button.querySelector('.tiles-score-total')).color,
+      })));
+      const waiting = inks.find(s => !s.active);
+      assert.equal(waiting.name, waiting.line);
+      assert.equal(waiting.score, waiting.line);
+      assert.notEqual(inks.find(s => s.active).score, waiting.score);
+    }
+    if (player === first) {
+      await pass(pages[player]).click();
+      await pages[player].getByRole('button', { name: 'Confirm Pass' }).click();
+    }
+  }
+  for (const page of pages) {
+    await page.locator('.tiles-score.is-self').click();
+    await page.locator('.paper-pad-backdrop .paper-done').click();
+  }
+}
+
 async function playPitch(pages) {
   const readyHands = () => Promise.all(pages.map(p => p.evaluate(() => {
     const hand = document.querySelector('.pc-hand');
@@ -269,6 +301,7 @@ async function main() {
         assert.ok(await mobile.locator('#table-view').isHidden());
         assert.equal(await mobile.locator('#game-root > *').count(), 0);
       }
+      if (gameName === 'Tiles') await playTiles([desk, guests[0].page]);
       if (gameName === 'Pitch') await playPitch([desk, ...guests.map(g => g.page)]);
       await desk.locator('#btn-table-menu').click();
       await menu.getByRole('button', { name: 'Back to table', exact: true }).waitFor();

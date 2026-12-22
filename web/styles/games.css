@@ -562,6 +562,93 @@
    TILES — 15×15 BOARD, ZOOM, RETURNED TILES & WALNUT RACK
    ---------------------------------------------------------------------------- */
 .tiles-layout { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 18px; align-items: start; }
+.tiles-tabletop { min-width: 0; }
+.tiles-top { container-type: inline-size; max-width: 541px; margin: 0 auto; }
+.tiles-scores, .tiles-board-head { width: min(100%, 541px); margin-inline: auto; }
+.tiles-scores {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px clamp(10px, 5cqi, 18px);
+  margin-bottom: 9px;
+}
+.tiles-place { display: flex; flex-direction: column; justify-content: end; gap: 2px; min-width: 0; }
+.tiles-place .fch-seat-pod { min-width: 0; }
+.tiles-place .fch-seat-identity { flex-direction: row; gap: 9px; }
+.tiles-place .fch-seat-name { display: none; }
+.tiles-score {
+  container-type: inline-size;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 2px 4px 0;
+  min-height: 44px;
+  font: 600 clamp(18px, 6.22cqi, 28px)/1.1 Georgia, serif;
+  letter-spacing: -.035em;
+  color: #f1e5bb40;
+  border: none;
+  border-radius: 0;
+  border-bottom: 2px solid currentColor;
+  background: none;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.tiles-score[aria-current="true"], .tiles-scores.is-finished .tiles-score { color: #fff8e5; border-color: #fff0c7; }
+.tiles-score-name {
+  text-align: left;
+  min-width: 0;
+  margin-left: 1.39em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tiles-score[aria-current="true"] .tiles-score-name { color: #ffdf98; }
+.tiles-score-total, .tiles-score-prior { font-style: italic; font-weight: 400; font-variant-numeric: lining-nums tabular-nums; }
+.tiles-score-total { font-size: 1.1em; }
+.tiles-score-space { container: tally / inline-size; display: flex; justify-content: end; flex: 1 1 0; min-width: 0; }
+.tiles-score-prior { font-size: min(.82em, 45cqi); text-decoration: none; position: relative; margin-right: .18em; }
+.tiles-score-prior::before {
+  content: "";
+  position: absolute;
+  width: 132%;
+  left: -16%;
+  top: 56%;
+  height: 2px;
+  background: currentColor;
+  transform: rotate(-41deg);
+}
+.tiles-score:focus-visible { outline: 2px dotted #fff8e5; outline-offset: 2px; }
+.tiles-turn { position: absolute; width: 1.04em; height: .9em; pointer-events: none; color: #ffd181; z-index: 1; }
+.tiles-turn svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  fill: currentColor;
+  filter: drop-shadow(0 1.4px #aa6927) drop-shadow(0 2px 2px #081e1866);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .tiles-turn svg { animation: tiles-point 3.4s ease-in-out infinite; }
+  @keyframes tiles-point { 50% { transform: translateX(17%); } }
+}
+@media (prefers-contrast: more) { .tiles-score { color: #d4cfb5; } }
+@media (forced-colors: active) { .tiles-turn svg { fill: ButtonText; filter: none; } }
+@media (hover: hover) and (pointer: fine) {
+  .tiles-score:enabled:not([aria-disabled="true"]):hover { background: #fff8e50a; }
+}
+@container (min-width: 440px) {
+  .tiles-scores:has(> :nth-child(3):last-child) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@container (min-width: 535px) {
+  .tiles-scores:has(> :nth-child(4)) { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+  .tiles-scores:has(> :nth-child(4)) .fch-seat-identity { gap: 4px; }
+  .tiles-scores:has(> :nth-child(4)) .fch-seat-video-frame { width: 76px; height: 57px; }
+}
+@container (max-width: 215px) {
+  .tiles-score-name { font-size: min(1em, 12cqi); }
+  .tiles-score-total { font-size: min(1.1em, 13.5cqi); }
+  .tiles-turn { font-size: min(1em, 12cqi); }
+}
+@container tally (max-width: 31px) { .tiles-score-prior { display: none; } }
 .tiles-board-wrap { padding: 0; background: transparent; border: none; overflow-x: auto; }
 .tiles-board-head { justify-content: space-between; margin-bottom: 8px; padding: 0 4px; }
 .tiles-rack-area { display: flex; flex-direction: column; align-items: center; gap: 10px; }
@@ -698,7 +785,6 @@
 .tiles-endgame-row { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: .86rem; font-variant-numeric: tabular-nums; }
 
 .tiles-sidebar { display: flex; flex-direction: column; gap: 10px; }
-.tiles-chairs-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; justify-items: center; }
 
 .tile-rack {
   display: flex;

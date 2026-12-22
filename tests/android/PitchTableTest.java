@@ -67,7 +67,12 @@ public class PitchTableTest {
                     + " && document.documentElement.dataset.theme === " + theme);
                 back("!$('#prefs-dialog[open]') && document.body.dataset.view === 'solo'");
                 capture("02-shelf");
-                if (args.getString("flow", "classic").equals("exchange")) {
+                String flow = args.getString("flow", "classic");
+                if (flow.equals("tiles")) {
+                    playTiles(theme);
+                    return;
+                }
+                if (flow.equals("exchange")) {
                     playExchange();
                     return;
                 }
@@ -147,6 +152,47 @@ public class PitchTableTest {
                 throw failure;
             }
         }
+    }
+
+    private void playTiles(String theme) throws Exception {
+        tap("#solo a[href$='game=tiles']");
+        waitFor("document.documentElement.dataset.theme === " + theme
+            + " && count('.tiles-scores button.tiles-score') === 2 && count('.tile-piece:enabled') === 7");
+        checkTableBounds();
+        checkTilesTurn("You");
+        capture("03-rack");
+        for (int turn = 0; turn < 2; turn++) {
+            tap(".tiles-rack-actions:not([data-pending]) button[aria-pressed=false]");
+            tap(".tiles-rack-actions button[aria-pressed=true]");
+            checkTilesTurn("Grandpa");
+            if (turn == 1) {
+                // The computer replies before the usual screenshot delay.
+                waitFor("!$('.tiles-turn:not([hidden])').getAnimations().length");
+                waitForPaint();
+                saveFrame("04-waiting");
+            }
+            checkTilesTurn("You");
+        }
+        capture("05-reply");
+        tap(".tiles-score:not(.is-self)");
+        waitFor("count('.paper-pad-backdrop[open] .paper-col-name') === 2");
+        capture("06-sheet");
+        back("!$('dialog[open]') && count('.tile-piece:enabled') === 7");
+        checkTilesTurn("You");
+    }
+
+    private void checkTilesTurn(String seat) throws Exception {
+        waitFor("(() => { const active = $('.tiles-score[aria-current=true][data-seat=" + seat + "]'),"
+            + " waiting = $('.tiles-score:not([aria-current=true])');"
+            + " const [arrow, extra] = [...document.querySelectorAll('.tiles-turn')].filter(el => el.getClientRects().length);"
+            + " if (!waiting || !arrow || extra || !active?.contains(arrow)) return false;"
+            + " const inks = el => [getComputedStyle(el).borderBottomColor,"
+            + " ...['name','total'].map(part => getComputedStyle(el.querySelector('.tiles-score-'+part)).color)];"
+            + " const brightness = css => { const [r,g,b,a=1] = css.match(/[0-9.]+/g).map(Number); return a*(r+g+b); };"
+            + " const dim = inks(waiting);"
+            + " return getComputedStyle(arrow.querySelector('path')).fill === 'rgb(255, 209, 129)'"
+            + " && dim.every(color => color === dim[0])"
+            + " && inks(active).every(color => brightness(color) > brightness(dim[0])); })()");
     }
 
     private void checkHandCues(boolean choosing) throws Exception {
@@ -340,6 +386,10 @@ public class PitchTableTest {
             waitForPaint();
             SystemClock.sleep(600);
         }
+        saveFrame(name);
+    }
+
+    private void saveFrame(String name) throws Exception {
         File dir = new File(device.getTargetContext().getFilesDir(), "pitch");
         assertTrue(dir.isDirectory() || dir.mkdirs());
         Bitmap frame = device.getUiAutomation().takeScreenshot();

@@ -1,15 +1,16 @@
-name: Android Pitch table
+name: Android table
 
 on:
   workflow_dispatch:
     inputs:
       flow:
-        description: Play a four-point hand or follow a five-player kitty to the first lead
+        description: Play four-point Pitch, follow the five-player kitty, or check turns and scores in Tiles
         type: choice
         default: classic
         options:
           - classic
           - exchange
+          - tiles
 
 permissions:
   contents: read
@@ -85,7 +86,7 @@ jobs:
           unzip -q emulator.zip -d "$ANDROID_HOME"
           "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx fch
 
-      - name: Play ${{ inputs.flow }} Pitch in Light and Dark
+      - name: Play ${{ inputs.flow }} in Light and Dark
         run: bash tests/android/run.sh ${{ matrix.screen }} ${{ inputs.flow }}
 
       - name: Collect APK, screenshots and results

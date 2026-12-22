@@ -1,12 +1,11 @@
-import { bindRootClear } from './hand.js';
+import { bindRootClear, prefersReducedMotion } from './hand.js';
 import {
   renderPaperScorePad,
-  renderPeekingScoreEdge,
   openPaperPadOverlay,
   replayOnTable,
 } from './scorepad.js';
 import {
-  seatsClockwiseFrom,
+  element,
   seatName,
   cleanSeatLabel,
   escapeHtml,
@@ -24,6 +23,73 @@ const BONUS_NAMES = {
   dw: 'Double word',
   tw: 'Triple word',
 };
+
+// Seats stay in board order, including when the other end of the call is looking.
+function makeScoreRow(ids, me, makePod) {
+  const row = element('div', 'tiles-scores');
+  row.setAttribute('role', 'group');
+  row.setAttribute('aria-label', 'Scores');
+  const entries = new Map();
+  for (const id of ids) {
+    const place = element('div', 'tiles-place');
+    const fallback = id === me ? 'You' : `Player ${ids.indexOf(id) + 1}`;
+    const button = element('button', 'tiles-score');
+    button.type = 'button';
+    button.dataset.seat = id;
+    button.classList.toggle('is-self', id === me);
+    button.setAttribute('aria-haspopup', 'dialog');
+    const arrow = element('span', 'tiles-turn');
+    arrow.setAttribute('aria-hidden', 'true');
+    arrow.hidden = true;
+    arrow.innerHTML = '<svg viewBox="0 0 32 26"><path d="M4 8h10V4q0-2 2-.8l13 8.5q2 1.3 0 2.6l-13 8.5q-2 1.2-2-.8v-4H4q-3 0-3-3v-4q0-3 3-3Z"/></svg>';
+    const name = element('span', 'tiles-score-name');
+    const prior = element('s', 'tiles-score-prior');
+    const total = element('span', 'tiles-score-total');
+    const space = element('span', 'tiles-score-space');
+    space.append(prior);
+    button.append(arrow, name, space, total);
+    entries.set(id, { button, arrow, name, prior, total, fallback });
+    place.append(makePod(id), button);
+    row.append(place);
+  }
+  return { row, entries };
+}
+
+function moveTurn(from, to) {
+  if (!from || !to || from === to || prefersReducedMotion()) return;
+  const x = from.offsetLeft - to.offsetLeft;
+  const y = from.offsetTop - to.offsetTop;
+  const dip = to.offsetHeight * .48;
+  // Tuck the pointer just under the names as it moves to the next chair.
+  const step = (left, top, scale) => ({ transform: `translate(${left}px, ${top}px) scale(${scale})` });
+  to.querySelector('.tiles-turn').animate([
+    step(x, y, 1), step(x, y + dip, .44), step(0, dip, .44), step(0, 0, 1),
+  ], { duration: 490, easing: 'ease-in-out' });
+}
+
+function updateScores({ row, entries }, view, seats, perSeat, counting, openScore) {
+  const active = view.finished ? [] : view.active_seats || [];
+  const previous = row.querySelectorAll('[aria-current="true"]');
+  row.classList.toggle('is-finished', Boolean(view.finished));
+  for (const [id, { button, arrow, name, prior, total, fallback }] of entries) {
+    const turn = active.includes(id);
+    const label = seats.find(seat => seat.id === id)?.name || fallback;
+    const score = view.scores?.[id] ?? 0;
+    const history = perSeat.get(id);
+    const before = counting ? history.filter(e => e.written_total != null).at(-2)?.written_total
+      : history.at(-2)?.cumulative_score;
+    name.textContent = label;
+    total.textContent = score;
+    prior.hidden = before == null || before === score;
+    prior.textContent = before ?? '';
+    arrow.hidden = !turn;
+    const action = turn ? (view.state.pending_challenge ? ', reviewing' : ', current turn') : '';
+    button.setAttribute('aria-label', `${label}, ${score} ${score === 1 ? 'point' : 'points'}${action}. Open score sheet`);
+    button.setAttribute('aria-current', String(turn));
+    button.onclick = openScore;
+  }
+  if (previous.length === 1 && active.length === 1) moveTurn(previous[0], entries.get(active[0])?.button);
+}
 
 function tilesStateFor(root) {
   return getRootState(root, () => ({
@@ -130,7 +196,8 @@ export function renderTiles(root, view, ctx) {
     .filter(Boolean);
 
   const sendLocked = (container, payload) => {
-    lockActionButtons(container);
+    const unlock = lockActionButtons(container);
+    if (container === sc.actRow) sc.rackLock = { version: view.version, unlock };
     sendAction(payload);
   };
 
@@ -267,7 +334,7 @@ export function renderTiles(root, view, ctx) {
   }
 
   // Mount persistent keyed scaffold so .tiles-board-wrap keeps zoomed scroll naturally
-  // and live WebRTC <video> tiles inside .tiles-chairs-grid NEVER detach on server ticks!
+  // and each player’s camera stays attached when the turn moves.
   const rosterKey = JSON.stringify([me, orderedIds]);
   const sc = mountTableScaffold(root, 'tiles', ({ seatPod }) => {
     const layout = document.createElement('div');
@@ -285,7 +352,11 @@ export function renderTiles(root, view, ctx) {
     zoomBtn.type = 'button';
     zoomBtn.className = 'pill tiles-zoom-btn';
     boardHead.append(bagLabel, zoomBtn);
-    boardWrap.append(boardHead);
+    const scores = makeScoreRow(orderedIds, me, (id) => seatPod({ id }, { isSelf: id === me }));
+    const tabletop = element('div', 'tiles-tabletop');
+    const top = element('div', 'tiles-top');
+    top.append(boardHead, scores.row);
+    tabletop.append(top, boardWrap);
 
     const boardEl = document.createElement('div');
     boardEl.className = 'tiles-board';
@@ -295,6 +366,7 @@ export function renderTiles(root, view, ctx) {
       anchor: layout,
       layout,
       boardWrap,
+      scores,
       bagLabel,
       zoomBtn,
       boardEl,
@@ -320,23 +392,11 @@ export function renderTiles(root, view, ctx) {
       }
     }
     boardWrap.append(boardEl);
-    layout.append(boardWrap);
+    layout.append(tabletop);
 
-    // Right Area: persistent bare-baize 4:3 Chairs + dynamic status + Walnut Rack + endgame
+    // Status, rack and endgame
     const sidebar = document.createElement('div');
     sidebar.className = 'tiles-sidebar';
-
-    const chairsRow = document.createElement('div');
-    chairsRow.className = 'tiles-chairs-grid';
-    for (const sid of orderedIds) {
-      const seat = (seats || []).find((s) => s.id === sid) || { id: sid, name: sid };
-      chairsRow.append(seatPod(seat, {
-        isSelf: sid === me,
-        isOnline: onlineSet.has(sid),
-        mediaState: video?.getSeatMediaState?.(sid) ?? null,
-      }));
-    }
-    sidebar.append(chairsRow);
 
     const statusBox = document.createElement('div');
     statusBox.style.display = 'none';
@@ -366,29 +426,11 @@ export function renderTiles(root, view, ctx) {
     return shell;
   }, { key: rosterKey, reset: Boolean(ctx.newGame) });
 
-  // Peeking-Edge Score Sheet (hidden when full score sheet is already visible at match end)
-  if (!view.finished) {
-    const priorsFor = (sid) => (perSeat.get(sid) || [])
-      .filter((e) => !counting || e.written_total != null)
-      .map((e) => (counting ? e.written_total : e.cumulative_score))
-      .filter((v) => v != null)
-      .slice(0, -1)
-      .slice(-2);
-    const { opponents } = seatsClockwiseFrom(seats, orderedIds, me);
-    const nextOpp = opponents[0];
-    sc.syncSlot('scorePeek', renderPeekingScoreEdge({
-      mode: 'individual',
-      myLabel: cleanSeatLabel(seats, me, me),
-      myScore: view.scores?.[me] ?? 0,
-      myPriorScores: priorsFor(me),
-      nextLabel: nextOpp ? cleanSeatLabel(seats, nextOpp.id, me) : '',
-      nextScore: nextOpp ? (view.scores?.[nextOpp.id] ?? 0) : null,
-      nextPriorScores: nextOpp ? priorsFor(nextOpp.id) : [],
-      onClick: openScore,
-    }), sc.layout);
-  } else {
-    sc.syncSlot('scorePeek', null, sc.layout);
+  if (sc.rackLock && sc.rackLock.version !== view.version) {
+    sc.rackLock.unlock();
+    sc.rackLock = null;
   }
+  updateScores(sc.scores, view, seats, perSeat, counting, openScore);
 
   // Update latest click handlers for persistent board cells and zoom control
   sc.latest = {
@@ -553,17 +595,13 @@ export function renderTiles(root, view, ctx) {
   // Patch ALL seat pods IN PLACE so live <video> elements NEVER detach
   for (const sid of orderedIds) {
     const seat = (seats || []).find((s) => s.id === sid) || { id: sid, name: sid };
-    // Light up EVERY active seat (including all opponents in 3–4P pending_final_challenge)
-    const isTurn = activeSeats.includes(sid) && !view.finished;
     const tileCount = rackCounts[sid] ?? 0;
     sc.patchSeat(sid, {
       seat,
       isSelf: sid === me,
-      isTurn,
-      turnLabel: st.pending_challenge ? 'REVIEW' : sid === me ? 'YOUR TURN' : 'PLAYING',
       isOnline: onlineSet.has(sid),
       mediaState: video?.getSeatMediaState?.(sid) ?? null,
-      statText: `${view.scores?.[sid] ?? 0} pts · ${tileCount === 1 ? '1 tile' : `${tileCount} tiles`}`,
+      statText: tileCount === 1 ? '1 tile' : `${tileCount} tiles`,
     });
   }
 
@@ -768,7 +806,8 @@ export function renderTiles(root, view, ctx) {
     rackEl.append(piece);
   }
 
-  const rackRowNodes = [rackEl];
+  sc.rackRow.replaceChildren(rackEl);
+  const actNodes = [];
   if (tState.pendingPlacements.length) {
     const recallBtn = document.createElement('button');
     recallBtn.type = 'button';
@@ -780,11 +819,8 @@ export function renderTiles(root, view, ctx) {
       tState.pendingPlacements = [];
       rerender();
     };
-    rackRowNodes.push(recallBtn);
+    actNodes.push(recallBtn);
   }
-  sc.rackRow.replaceChildren(...rackRowNodes);
-
-  const actNodes = [];
   if (tState.swapMode) {
     const swapConfirmBtn = document.createElement('button');
     swapConfirmBtn.type = 'button';

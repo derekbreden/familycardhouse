@@ -10,6 +10,8 @@ flow=${2:-classic}
 last=14-review
 if [[ $flow == exchange ]]; then
   last=09-lead
+elif [[ $flow == tiles ]]; then
+  last=06-sheet
 fi
 out=artifacts/android-table
 app=com.familycardhouse.android
