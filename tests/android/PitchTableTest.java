@@ -108,11 +108,19 @@ public class PitchTableTest {
                 capture("10-auction");
                 checkTableBounds();
                 checkTableMenu();
-                // A unanimous pass rotates the dealer and deals a fresh hand.
-                for (int deal = 0; deal < 5; deal++) {
+                tap(".bid-pass-btn");
+                waitFor("$('.pitch-surface[data-phase=play], .bid-pass-btn:enabled, .bid-btn:enabled')");
+                // After an all-pass redeal, guarantee a bidder even if every opponent passes again.
+                if ("true".equals(js("!!$('.bid-btn:enabled')"))) {
+                    tap(".bid-btn[aria-label='Bid 4']");
+                    tap(".pc-suit");
+                    tap(".pc-commit");
+                    if (players == 5) {
+                        tap(".pc-rank");
+                        tap(".pc-commit");
+                    }
+                } else if ("true".equals(js("!!$('.bid-pass-btn:enabled')"))) {
                     tap(".bid-pass-btn");
-                    waitFor("$('.pitch-surface[data-phase=play], .bid-pass-btn')");
-                    if ("true".equals(js("!!$('.pitch-surface[data-phase=play]')"))) break;
                 }
                 for (int cards = 6; cards > 0; cards--) {
                     waitFor("$('.pitch-surface[data-phase=play]:not(.pc-holding) .pc-held:enabled')"
