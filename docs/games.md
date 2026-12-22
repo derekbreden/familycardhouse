@@ -105,7 +105,28 @@ For each observed case, keep an invented deal with the same decisions, rules ver
 
 ## Five other games that shape the design
 
-**Rolling Green Shuffle.** The family described four or more decks face down in a rough circle, pushed around by hand between hands. That push is the shuffle, and it is part of the game: “shuffling by hand in an easier way is already part of that game.” Nobody has described the play itself yet. Ask to watch the actual game, then decide whether the table lets people push the pile around together or shuffles for them. How much of the pile can each person reach? Can two people move cards together? Are locations meaningful? Can a card stay in place between rounds? Two identical faces must have distinct identities. Do not assume every game uses a single ordered pack or enforces one active player. Do not substitute a similarly named game.
+### Rolling Green Shuffle
+
+**The ring.** Several decks lie face down in a rough ring. Four or more is a familiar example. The table judges how many to use. People push the cards around together between hands. This leaves the middle open for play and puts face-down cards within reach of every chair. A player can take **any** face-down card. Keep identical faces distinct and preserve the position of each back.
+
+**Eleven hands.** Deal three to each player, then four the next hand, continuing through thirteen. The matching rank is wild. Threes start wild, queens are wild with twelve cards and kings with thirteen. Jokers are always wild. The dealer turns one card face up in the middle. The player clockwise from the dealer starts.
+
+| Moment | What a player can do |
+| --- | --- |
+| Start of an ordinary turn | Lay down groups of at least three of one rank or at least three consecutive cards of **one suit**. Aces run low only. Drawing ends this opportunity. |
+| Draw and discard | Take the top face-up card or any face-down card in the ring. Discard one face up in the middle. A group completed by the draw waits. |
+| Out before drawing | Knock on the table. Decide before the game whether knocking leaves the middle untouched or the knocker draws and discards. That choice can change the next player's draw. |
+| After the first knock | Everyone else gets one last turn in order. They can lay down before drawing **and again after drawing**, then discard one. |
+
+**Two aces on sevens.** A♠ 2♠ 3♠ can go down. Q♠ K♠ A♠ cannot. After a knock, play the low run, pick up J♠ and lay J♠ Q♠ K♠. Discard 9♦. A♥ still in hand costs one.
+
+**Count the cards still held.** Aces cost one, number cards their face value, court cards ten and wild cards fifty each, including jokers. Apply the wild value first. Double the whole hand's penalty on queens and triple it on kings. A queen left on queens costs 100. A king left on kings costs 150. Add each hand to the running score. Lowest total after kings wins.
+
+**Still to observe.** On fives, a player lays three queens and has two hearts left. Can either heart join a run already down, and whose run? Can a player rearrange groups or replace a wild? Check how many natural cards a group needs, whether a just-drawn face-up card can go straight back, and what happens if a final play leaves nothing to discard. Watch how people gather groups and take cards to deal. Cards sorted together may stay together through a light wash. How closely to reproduce that effect online remains open.
+
+The [practice deal](../bars/ux/game-audits.md#1-rolling-green-shuffle) has separate mechanics. Use the family description above when evaluating a table.
+
+### The other four
 
 **Nerts.** Multiplayer solitaire where each player (typically four, scaling across 2–8) shuffles their own 52-card deck with a distinct back, builds a personal Nerts pile and four-column tableau, flips three-card waste stacks, and races simultaneously to build shared Ace-up foundation piles in the center. There is no turn lock: the server arbitrates overlapping foundation plays atomically so fast clicks never duplicate or drop a card, stops the round when a player clears their Nerts pile, and totals round and cumulative scores.
 

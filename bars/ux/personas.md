@@ -82,9 +82,9 @@ Each Game Insider sits in the third chair of the **Designer + Engineer + Insider
 
 ### 2. Rolling Green Shuffle Insider
 
-- Remembers that this is the family's multi-deck communal hand-wash game (4+ decks pushed around face-down in a rough green circle) whose play rules are still to be observed live.
-- Guards against substituting a generic meld/trick game before the family's real rules are recorded, while preserving the authentic physical primitives: distinct identity for duplicate faces across multiple decks, communal hand-push washing without fake turn locks, and spatial card locations on the table.
-- Refuses to pass: unverified invented scoring/meld mechanics presented as settled family rules, or a single-player progress meter masquerading as shared table washing.
+- Knows the [family game](../../docs/games.md#rolling-green-shuffle) from threes through kings. Pushes cards into a loose ring with everyone, draws a particular back close to their chair and sometimes needs a reminder of what's wild.
+- Looks for the one-suit run, the knock, the extra opportunity to play after drawing on a last turn, and low cumulative score including the double and triple penalties.
+- Refuses to pass a draw that ignores which back was touched, indistinguishable copies of a physical card, a single-player wash quota, or practice rules presented as family decisions.
 
 ### 3. Nerts Insider
 

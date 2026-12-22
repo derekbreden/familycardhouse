@@ -15,7 +15,7 @@ Four recurring classes of failure appear across nearly all five games (independe
    - **Bridge:** Card 4 of every trick (including Trick 13) clears in 0 ms on Web and iOS (`bridge.rs:1609-1625`, `bridge.js:293-310`, `BridgeGameView.swift:678-721`).
    - **Cribbage:** `CutForDealer`, `His Heels`, pegging `31`, `Go`, and `Last Card` wipe the pile in 0 ms — while `VerifiedAuto` Show halts for 3–5 pointless tap-to-advance clicks and throws away `ScoreItem.card_ids` combo highlights.
    - **Tiles:** Neither Web nor iOS renders `last_challenge_lookup`, `challenge_history`, or `endgame_adjustments` (and iOS never renders `snapshot.summary`), so invalid words vanish silently back to the rack in default auto-challenge mode.
-   - **Nerts & Rolling Green:** Full DOM teardown (`root.replaceChildren()`) on every real-time opponent update breaks live clicks and kills continuous wash dragging mid-gesture.
+   - **Nerts & Rolling Green:** Keep the original target under the pointer through updates from other chairs. Test a contested pile and a continuous drag through the wash.
 2. **Multi-generation input gaps across all 5 games:** Clicking a primed card a second time **deselects** it instead of committing on Nerts, Rolling Green, Cribbage, and Bridge (`common.js:535-539`, `PlayingCardArtwork.swift:576-632`), and none of the five games yet implement desktop double-click, desktop click-and-swipe-up, or tablet swipe-up card play.
 3. **Critical safety & playability bugs ready for immediate fix (no rule ambiguity):**
    - **Tiles Solo AI profanity/slur blocker (App Store + family trust):** `SoloTableDriver.swift:1732-2104` hardcodes racial slurs and profanity into `curatedTilesWords` (plus 77 words not even in ENABLE1), and Web Solo (`crates/fch-games/examples/solo.rs:91-94`) feeds raw unfiltered ENABLE1 straight to the `Grandpa` bot.
@@ -30,24 +30,16 @@ Four recurring classes of failure appear across nearly all five games (independe
 
 ## 1. Rolling Green Shuffle
 
-**Files audited:** `crates/fch-games/src/rolling_green.rs`, `web/games/rolling_green.js`, `mobile/ios/FCHMobile/Views/Games/RollingGreenGameView.swift`, `mobile/ios/Packages/FCHMobileCore/Sources/FCHMobileCore/RollingGreenEngine.swift`.
+### The family game and the practice deal
 
-### Proposed underlying principles
-1. **The communal wash is part of the game, not a chore meter.** Everyone can push and swirl the 4+ face-down decks simultaneously with no turn lock and no fake "wash energy" quota.
-2. **Physical conservation, multi-deck identity, and strict secrecy.** Every card across 4–8 decks keeps a distinct `CardId`, persistent deck back, and continuous spatial pose `(x, y, angle, z_order)` with zero hidden face leaks.
-3. **Hold unobserved play rules honestly open.** Never present invented rummy/trick gameplay or authoritative "Quick Rules" as settled family rules until the real game is observed.
+Compare the [family rules](../../docs/games.md#rolling-green-shuffle) with these parts of the working practice deal.
 
-### Verified bugs, invented rules & platform divergences
-- **Invented gameplay contradicting [docs/games.md](../../docs/games.md#five-other-games-that-shape-the-design):** `rolling_green.rs` invents a 3-phase rummy/center-claim game (`PlayMeld`, `PlayToCenter`, `ClaimCenter`, `wash_energy_target: 100`, and an invented scoring formula `melded + captured + 5_out - hand_left`), while `TableRoomView.swift:1221-1226` prints authoritative Quick Rules teaching *"3-of-a-kind sets or runs"* even though `handle_play_meld` (`578-668`) performs zero set/run validation and accepts any `>= 1` cards!
-- **4-way divergence:** `RollingGreenEngine.swift` is dead orphaned code (44 cards, continuous physics, plaintext faces) unused by `RollingGreenGameView.swift`. Web (`rolling_green.js:151`) caps rendering at 110 cards and passes **radians into CSS `rotate(...deg)`** (`line 156`), leaving every card upright at `-3°..+3°`. Both Web (`:nth-child(4n+k)`) and iOS (`idx % 4`) flicker deck-back colors because `CircleCardView` omits `deck_index`.
-- **Broken continuous wash & race-prone `End Round`:** `rolling_green.js:49,131-149` destroys `.wash-arena` on every `push_wash` update, killing continuous drag-washing after one `0.06` step; both Web Solo and iOS Solo freeze AI tablemates during `wash`. Web `Confirm End Round` is keyed to `view.version`, so concurrent real-time plays silently cancel the confirm button under your cursor.
-- **Unwired engine actions & missing manual scoring:** `end_round.round_scores`, `finish_session`, `revealed_hands`, and `draw_from_circle.card_id` are completely unwired in both Web and iOS (sessions with `target_score: None` can never end). Once `play` starts, both UIs throw away the spatial felt circle and replace it with a generic stacked draw pile.
+- [Rust](../../crates/fch-games/src/rolling_green.rs) keeps per-card positions and pack identities and deals by depth. Its fixed hand size defaults to seven. Starting play does not turn up a middle card. The turn, independent center claims, unrestricted groups and bonuses for going out do not model the eleven hands or the knock. The automatic score rewards cards laid down and captured and subtracts the number left.
+- [Web](../../web/games/rolling_green.js) updates the same backs as people push them. When play begins, the draw pile sends a null card ID. [Apple](../../mobile/ios/FCHMobile/Views/Games/RollingGreenGameView.swift) also draws without specifying the chosen back. The Rust draw action can take an individual ID.
+- Follow an actual card from the wash to a hand, into a group and back to the ring. Keep its identity distinct from duplicates. A shared view must reveal no face until the card is exposed. Check interruptions and two people moving the same group.
+- Compare the [same six-card hand before and after a knock](designs.md#the-shared-shuffle-in-rolling-green), including a reconnect after the draw. Count only cards left. Check a queen and a joker held on queens for 200, and the same pair on kings for 180.
 
-### Open family questions for Derek
-1. **What actually happens after the wash?** Once 4+ decks are swirled face-down in the green circle, how do players get cards, is play turn-based or simultaneous, what is a legal play (sets/runs, matching, tricks, shedding, or something else), and what ends a hand?
-2. **Circle persistence & reach:** During play, do players draw directly from specific locations in the open circle (and can everyone reach the whole circle or just their side)? Between hands, do untouched cards stay put while played cards toss back in?
-3. **Decks & jokers:** How many decks are standard (4+, or scaling by player count), are jokers in or out (and if in, equal or wild), and do deck backs matter?
-4. **Scoring:** Do you keep running scores on the plain crossed-out paper pad (high wins, low wins, card point values), count hands won, or play hand-to-hand without a running score?
+Questions about extending groups, natural cards and the last discard remain with the [game notes](../../docs/games.md#rolling-green-shuffle).
 
 ---
 
