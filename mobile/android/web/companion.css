@@ -184,9 +184,9 @@ body.companion:is([data-view="family"], [data-view="cloud"]) .companion-bar {
 
 body.companion[data-view="solo"] .companion-bar {
   position: fixed;
-  top: max(8px, env(safe-area-inset-top));
-  left: max(12px, env(safe-area-inset-left));
-  right: max(12px, env(safe-area-inset-right));
+  top: max(6px, env(safe-area-inset-top));
+  left: max(18px, env(safe-area-inset-left));
+  right: max(18px, env(safe-area-inset-right));
   width: auto;
   max-width: none;
   margin: 0;
@@ -194,10 +194,9 @@ body.companion[data-view="solo"] .companion-bar {
   min-height: 0;
 }
 
-body.companion:is([data-view="family"], [data-view="cloud"], [data-view="solo"]) .nav-back,
-body.companion[data-view="solo"] #settings {
+body.companion:is([data-view="family"], [data-view="cloud"]) .nav-back {
   margin-inline: 0;
-  padding: 0 13px;
+  padding: 0 13px 0 9px;
   min-height: 40px;
   border-radius: 999px;
   background: rgba(10, 65, 65, 0.88);
@@ -206,8 +205,9 @@ body.companion[data-view="solo"] #settings {
   box-shadow: 0 3px 10px rgba(2, 18, 17, 0.34);
 }
 
-body.companion:is([data-view="family"], [data-view="cloud"], [data-view="solo"]) .nav-back {
-  padding-inline-start: 9px;
+body.companion[data-view="solo"] .nav-back,
+body.companion[data-view="solo"] #settings {
+  color: var(--felt-cream);
 }
 
 .solo-landscape {
@@ -217,7 +217,7 @@ body.companion:is([data-view="family"], [data-view="cloud"], [data-view="solo"])
   padding-top: env(safe-area-inset-top);
   background:
     url('generated/game-shelf.svg') center top / cover no-repeat content-box,
-    linear-gradient(180deg, #0e4042 0%, #0e4042 env(safe-area-inset-top), #0a4141 env(safe-area-inset-top));
+    linear-gradient(180deg, #083032 0%, #083032 env(safe-area-inset-top), #0a4141 env(safe-area-inset-top));
 }
 
 .solo-inner {

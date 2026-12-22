@@ -649,9 +649,9 @@ enum HouseScene: String, CaseIterable, Sendable {
         case .houseClosed:
             Color(red: 10.0 / 255.0, green: 28.0 / 255.0, blue: 43.0 / 255.0)   // #0A1C2B
         case .parlorLamp:
-            Color(red: 14.0 / 255.0, green: 63.0 / 255.0, blue: 65.0 / 255.0)   // #0E3F41
+            Color(red: 7.0 / 255.0, green: 44.0 / 255.0, blue: 46.0 / 255.0)    // #072C2E
         case .gameShelf:
-            Color(red: 14.0 / 255.0, green: 64.0 / 255.0, blue: 66.0 / 255.0)   // #0E4042
+            Color(red: 8.0 / 255.0, green: 48.0 / 255.0, blue: 50.0 / 255.0)    // #083032
         }
     }
 

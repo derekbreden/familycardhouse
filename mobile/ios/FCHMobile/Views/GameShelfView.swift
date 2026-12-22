@@ -75,41 +75,27 @@ struct GameShelfView: View {
                             dismiss()
                         } label: {
                             Label("Home", systemImage: "chevron.backward")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(HousePalette.brandCreamText)
-                                .padding(.horizontal, 12)
-                                .frame(minHeight: 36)
-                                .background(HousePalette.brandFelt.opacity(0.88), in: Capsule(style: .circular))
-                                .overlay(
-                                    Capsule(style: .circular)
-                                        .strokeBorder(HousePalette.brandCreamText.opacity(0.22), lineWidth: 1)
-                                )
+                                .padding(.horizontal, 8)
                                 .frame(minHeight: 44)
                                 .contentShape(Rectangle())
                         }
-                        .buttonStyle(FeltChromePressStyle(cornerRadius: 22))
+                        .buttonStyle(FeltChromePressStyle())
                         Spacer()
                         Button {
                             HouseHaptics.light()
                             session.showPrefsSheet = true
                         } label: {
                             Text("Settings")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(HousePalette.brandCreamText)
-                                .padding(.horizontal, 13)
-                                .frame(minHeight: 36)
-                                .background(HousePalette.brandFelt.opacity(0.88), in: Capsule(style: .circular))
-                                .overlay(
-                                    Capsule(style: .circular)
-                                        .strokeBorder(HousePalette.brandCreamText.opacity(0.22), lineWidth: 1)
-                                )
+                                .padding(.horizontal, 8)
                                 .frame(minHeight: 44)
                                 .contentShape(Rectangle())
                         }
-                        .buttonStyle(FeltChromePressStyle(cornerRadius: 22))
+                        .buttonStyle(FeltChromePressStyle())
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.top, topInset + 4)
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(HousePalette.brandCreamText)
+                    .padding(.horizontal, fullSize.width < 360 ? 6 : 10)
+                    .padding(.top, topInset + 2)
                 }
 
             VStack(alignment: .leading, spacing: 0) {

@@ -116,20 +116,15 @@ body:has(#solo:target) { --ink: inherit; --red: inherit; }
   color: #fff5df; background: none; border: 0; border-radius: 10px;
 }
 #solo .shelf-tools > * {
-  min-height: 40px;
-  padding: 0 14px;
-  border-radius: 999px;
-  background: rgba(10, 65, 65, 0.88);
-  border: 1px solid rgba(255, 245, 223, 0.22);
-  box-shadow: 0 3px 10px rgba(2, 18, 17, 0.34);
+  min-height: 44px;
+  padding-inline: 10px;
+  margin-inline: -10px;
 }
-#solo .shelf-tools .back-home { padding-inline-start: 10px; }
 #solo .nav-action { padding-inline: 10px; margin-inline: -10px; }
 #solo .back-home { gap: 5px; }
 #solo button:disabled { opacity: .55; cursor: default; }
 @media (hover: hover) and (pointer: fine) {
   #solo .back-home:hover, #solo button:hover:not(:disabled) { background: #ffffff14; }
-  #solo .shelf-tools > *:hover:not(:disabled) { background: rgba(16, 86, 82, 0.94); }
 }
 #solo .back-home:active, #solo button:active:not(:disabled) { background: #ffffff22; }
 #solo button:focus-visible { outline: 3px solid #ffc95a; }
