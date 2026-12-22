@@ -645,7 +645,7 @@ body.in-game:has(.tiles-layout) .workspace { padding: 0 6px; }
   container-type: inline-size;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 0;
   padding: 0 2px 4px 0;
   min-height: 44px;
   font: 600 clamp(18px, 6.36cqi, 23px)/1.1 Georgia, serif;
@@ -670,7 +670,7 @@ body.in-game:has(.tiles-layout) .workspace { padding: 0 6px; }
 .tiles-score[aria-current="true"] .tiles-score-name { color: #ffdf98; }
 .tiles-score-total, .tiles-score-prior { font-style: italic; font-weight: 400; font-variant-numeric: lining-nums tabular-nums; }
 .tiles-score-total { font-size: 1.1em; }
-.tiles-score-space { container: tally / inline-size; display: flex; justify-content: end; flex: 1 1 0; min-width: 0; }
+.tiles-score-space { container: tally / inline-size; margin-inline: 6px; display: flex; justify-content: end; flex: 1 1 0; min-width: 0; }
 .tiles-score-prior { font-size: min(.82em, 45cqi); text-decoration: none; position: relative; margin-right: .18em; }
 .tiles-score-prior::before {
   content: "";
@@ -709,10 +709,11 @@ body.in-game:has(.tiles-layout) .workspace { padding: 0 6px; }
   .tiles-scores:has(> :nth-child(4)) .fch-seat-video-frame { width: 76px; height: 57px; }
 }
 @container (max-width: 215px) {
-  .tiles-score-name { font-size: min(1em, 13cqi); }
+  .tiles-score-name { font-size: min(1em, 12.25cqi); }
   .tiles-score-total { font-size: min(1.1em, 14cqi); }
   .tiles-turn { font-size: min(1em, 13cqi); }
 }
+@container (max-width: 165px) { .tiles-score-space { margin-inline: 2px; } }
 @container tally (max-width: 31px) { .tiles-score-prior { display: none; } }
 .tiles-board-wrap {
   width: fit-content;
