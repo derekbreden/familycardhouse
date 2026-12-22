@@ -125,9 +125,19 @@ public class PitchTableTest {
                     if (cards == 6) {
                         capture("12-selected");
                         String selected = js("$('.pc-held.chosen').dataset.card");
-                        back("$('#pause[open]')");
+                        String hand = js("[...document.querySelectorAll('.pc-held')].map(b => b.dataset.card)");
+                        tap("#menu");
+                        waitFor("$('#pause[open]')");
                         back("!$('dialog[open]')");
                         assertEquals("Keep the primed card", selected, js("$('.pc-held.chosen')?.dataset.card"));
+                        back("!$('.pc-held.chosen') && !$('dialog[open]')");
+                        back("$('#pause[open]')");
+                        back("!$('dialog[open]')");
+                        assertEquals("Back must not play a card", hand,
+                            js("[...document.querySelectorAll('.pc-held')].map(b => b.dataset.card)"));
+                        tap(".pc-held:enabled");
+                        waitFor("$('.pc-held.chosen')");
+                        assertEquals(selected, js("$('.pc-held.chosen').dataset.card"));
                     }
                     tap(".pc-held.chosen");
                     waitFor("count('.pc-held') < " + cards);
@@ -347,15 +357,23 @@ public class PitchTableTest {
     // Use the WebView for locating controls. All moves enter via Android touchscreen events.
     private void tap(String selector) throws Exception {
         String query = "$(" + JSONObject.quote(selector) + ")";
-        waitFor(query + " && !" + query + ".disabled");
+        waitFor(query + " && !" + query + ".disabled && !" + query + ".closest('[inert], [data-pending=true]')");
         String target = "(" + query + ".closest('label') || " + query + ")";
         js(target + ".scrollIntoView({block:'nearest',behavior:'instant'})");
-        SystemClock.sleep(300);
-        String point = js("(() => {const e=" + target + ", b=e.getBoundingClientRect();"
+        waitForPaint();
+        String hitTest = "(() => {const el=" + query + ";"
+            + "if(!el || el.disabled || el.closest('[inert], [data-pending=true]')) return null;"
+            + "const e=el.closest('label') || el, b=e.getBoundingClientRect();"
             + "for (const dx of [.5,.2,.8]) for (const dy of [.5,.2,.8]) {"
             + "const x=b.left+b.width*dx,y=b.top+b.height*dy;"
             + "if (e.contains(document.elementFromPoint(x,y))) return [x*devicePixelRatio,y*devicePixelRatio];"
-            + "} return null;})()");
+            + "} return null;})()";
+        long deadline = SystemClock.uptimeMillis() + 5000;
+        String point = js(hitTest);
+        while ("null".equals(point) && SystemClock.uptimeMillis() < deadline) {
+            SystemClock.sleep(100);
+            point = js(hitTest);
+        }
         assertNotEquals("No visible tap target for " + selector, "null", point);
         JSONArray xy = new JSONArray(point);
         int[] origin = new int[2];
