@@ -1,13 +1,37 @@
-// On-demand local managed room exercise. Every connection goes through a real local Worker.
+// On-demand managed room exercise. Local by default, with an explicit isolated staging target.
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import { setTimeout as wait } from 'node:timers/promises';
 import { choose } from '../../web/solo/opponents.mjs';
 
-const origin = 'http://127.0.0.1:' + Number(process.argv[2] || 8964);
+const staging = process.argv[2] === '--staging';
+const origin = staging ? 'https://fch-relay-staging.derekbreden.workers.dev'
+  : 'http://127.0.0.1:' + Number(process.argv[2] || 8964);
+const provision = staging ? process.env.FCH_STAGING_ACCESS_KEY : 'fch-local-practice-only';
+if (!provision) throw Error('Staging requires FCH_STAGING_ACCESS_KEY.');
+const access = staging ? { 'X-FCH-Staging': provision } : {};
 const headers = token => ({ 'Content-Type': 'application/json', ...(token && { Authorization: 'Bearer ' + token }) });
-const open = await fetch(origin + '/v1/managed/create', {
-  method: 'POST', headers: headers('fch-local-practice-only'),
+
+function request(url, options = {}) {
+  if (new URL(url).origin !== origin) throw Error('Unexpected destination for a test request.');
+  return fetch(url, { ...options, redirect: 'error', headers: { ...options.headers, ...access } });
+}
+
+if (staging) {
+  const health = origin + '/v1/health';
+  assert.equal((await fetch(health)).status, 404);
+  assert.equal((await fetch(health, { headers: { 'X-FCH-Staging': 'wrong' } })).status, 404);
+  assert.equal((await (await request(health)).json()).service, 'fch-relay-staging');
+  assert.equal((await request(origin + '/v1/checkout', { method: 'POST' })).status, 404);
+  const ice = await (await request(origin + '/v1/ice')).json();
+  assert.ok(ice.ok && ice.turn_enabled && ice.iceServers.some(server =>
+    server.username && server.credential && [server.urls].flat().some(url => /^turns?:/.test(url))),
+  'The staging relay needs its own working TURN credentials.');
+  console.log('Staging access, checkout isolation and TURN credentials verified.');
+}
+
+const open = await request(origin + '/v1/managed/create', {
+  method: 'POST', headers: headers(provision),
   body: JSON.stringify({ name: 'Sunday House', host_name: 'Grandpa' }),
 });
 assert.equal(open.status, 201);
@@ -18,7 +42,7 @@ assert.equal(invite_code, null);
 const clients = new Map();
 
 async function api(path, token = null, data = null, method = data ? 'POST' : 'GET', status = 200) {
-  const response = await fetch(base + '/api/' + path, {
+  const response = await request(base + '/api/' + path, {
     method, headers: headers(token), body: data === null ? null : JSON.stringify(data),
   });
   const reply = await response.json();
@@ -35,7 +59,8 @@ async function until(ready) {
 }
 
 async function connect(token) {
-  const ws = new WebSocket(base.replace('http:', 'ws:') + '/ws?token=' + encodeURIComponent(token));
+  const ws = new WebSocket(base.replace(/^http/, 'ws') + '/ws?token=' + encodeURIComponent(token),
+    { headers: access });
   const current = { ws, token, moves: 0, rejections: [], signals: [] };
   ws.addEventListener('message', ({ data }) => {
     const msg = JSON.parse(data);
@@ -88,7 +113,7 @@ try {
   assert.equal(host.house.invite_url, base + '/join/' + pitch.code);
   assert.equal(host.house.invitation.title, 'Sunday Pitch');
 
-  const page = await (await fetch(host.house.invite_url)).text();
+  const page = await (await request(host.house.invite_url)).text();
   assert.match(page, /property="og:image" content="https:\/\/familycardhouse.com\/sunday.png"/);
   for (const privateValue of [pitch.code, admin_token, 'Sunday House', 'Sunday Pitch']) {
     assert.ok(!page.includes(privateValue));
@@ -129,20 +154,20 @@ try {
   assert.equal(live.in_progress, true);
   assert.equal(live.expected_players, 5);
   assert.ok(!('seed' in live.rules));
-  const backup = await (await fetch(bundle_url, { headers: headers(admin_token) })).text();
-  const copy = await fetch(origin + '/v1/managed/create', {
-    method: 'POST', headers: headers('fch-local-practice-only'), body: '{"bundle":' + backup + '}',
+  const backup = await (await request(bundle_url, { headers: headers(admin_token) })).text();
+  const copy = await request(origin + '/v1/managed/create', {
+    method: 'POST', headers: headers(provision), body: '{"bundle":' + backup + '}',
   });
   assert.equal(copy.status, 201, 'Preserve 64-bit deck state and bundle checksum');
   const migrated = await copy.json();
-  const previous = await fetch(migrated.bundle_url, {
+  const previous = await request(migrated.bundle_url, {
     method: 'PUT', headers: headers(migrated.admin_token), body: backup,
   });
   assert.equal(previous.status, 200);
-  const restored = await fetch(migrated.bundle_url, { headers: headers(migrated.admin_token) });
+  const restored = await request(migrated.bundle_url, { headers: headers(migrated.admin_token) });
   const original = JSON.parse(backup);
   assert.equal((await restored.json()).sha256, original.sha256);
-  const originalSeat = await fetch(origin + '/v1/managed/' + migrated.house_id + '/api/house', {
+  const originalSeat = await request(origin + '/v1/managed/' + migrated.house_id + '/api/house', {
     headers: headers(token),
   });
   assert.deepEqual((await originalSeat.json()).active_game.state.your_hand, sam.view.state.your_hand);
@@ -188,7 +213,7 @@ try {
   assert.equal(finished.invite_url, null);
   assert.equal((await info(pitch.code)).usable, false);
   await api('join', null, { code: pitch.code, guest_name: 'Lou' }, 'POST', 403);
-  assert.ok((await fetch(bundle_url, { headers: headers(admin_token) })).ok);
+  assert.ok((await request(bundle_url, { headers: headers(admin_token) })).ok);
   console.log('Recovered the same hand, played', turns, 'moves and kept all five seats after scoring.');
   assert.ok(all(c => c.rejections.length === 0));
   const observer = clients.get(seat_ids[1]);

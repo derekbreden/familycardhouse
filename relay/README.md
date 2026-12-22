@@ -46,6 +46,24 @@ npx --yes wrangler dev --local --port 8964 --var PROVISION_SECRET:fch-local-prac
 
 In a second terminal at the repository root, run `node relay/test/sunday.mjs`. It creates disposable local houses, tests admission, exports and restores a live hand, reconnects to the same seat and plays Pitch to a final score. Two people join Tiles while three stay on the call. The exercise checks that the same connections can still signal, that the visitors receive no racks or moves, and that the old Pitch invitation is closed. It also opens each other game, including one where the host sits out.
 
+## Run the same exercise against staging
+
+From the repository root on the Mac, use Node 22.16 or newer and the staging access key in Lockbox.
+
+```sh
+lockbox run -e fch-staging-access -- node relay/test/sunday.mjs --staging
+```
+
+The test checks access control, verifies that checkout is blocked, and requests short-lived TURN credentials before seating five simulated players. It connects only to the staging Worker. The local run above needs no account credentials.
+
+The staging Worker has its own Durable Objects and TURN server. Every HTTP request and WebSocket upgrade requires the `X-FCH-Staging` header. Use synthetic seats only. Keep `STAGING_ACCESS_KEY`, `CF_TURN_TOKEN_ID` and `CF_TURN_API_TOKEN` in staging Worker secrets. Payment, store and release credentials stay out of staging.
+
+To update just this Worker, run the following from `relay/` with a clean build tree.
+
+```sh
+lockbox run -e cloudflare -- npx --yes wrangler deploy --config wrangler.staging.toml --name fch-relay-staging
+```
+
 ## From one game to the next
 
 The owner opens a game with `PUT /api/admin/invitation`. A new house has no guest link until then. The checked link names this game. Editing the title or expected count keeps the invitation open. Opening another game starts a fresh list of players.
