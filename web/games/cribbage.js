@@ -6,6 +6,7 @@ import {
 import {
   renderHeldFan,
   createCardChoice,
+  bindRootClear,
   captureCardPositions,
   animateCardFlight,
   animateHandReflow,
@@ -39,6 +40,7 @@ function cribStateFor(root) {
     claimedPoints: 0,
     lastPhaseKey: '',
     activeComboKey: null,
+    comboClearers: [],
     lastVersion: -1,
   }), 'cribbage');
 }
@@ -185,6 +187,11 @@ function attachComboChips(parent, cardsRow, items, showKey, cState) {
 
   let pinnedKey = cState.activeComboKey?.startsWith(`${showKey}:`) ? cState.activeComboKey : null;
   let pinnedIds = null;
+  const fineHover = typeof window !== 'undefined'
+    && typeof window.matchMedia === 'function'
+    && window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+  let suppressNextFocus = false;
+  let unpinnedChip = null;
 
   items.forEach((item, idx) => {
     const chipKey = `${showKey}:${idx}`;
@@ -199,19 +206,43 @@ function attachComboChips(parent, cardsRow, items, showKey, cState) {
       pinnedIds = ids;
     }
     chip.setAttribute('aria-pressed', String(isPinned));
-    chip.onmouseenter = () => applyHighlight(ids);
-    chip.onmouseleave = () => applyHighlight(pinnedIds);
-    chip.onfocus = () => applyHighlight(ids);
-    chip.onblur = () => applyHighlight(pinnedIds);
-    chip.onclick = () => {
+    chip.onpointerdown = () => {
+      suppressNextFocus = true;
+    };
+    if (fineHover) {
+      chip.onmouseenter = () => {
+        if (unpinnedChip === chip) return;
+        applyHighlight(ids);
+      };
+      chip.onmouseleave = () => {
+        if (unpinnedChip === chip) unpinnedChip = null;
+        applyHighlight(pinnedIds);
+      };
+    }
+    chip.onfocus = () => {
+      if (suppressNextFocus) return;
+      applyHighlight(ids);
+    };
+    chip.onblur = () => {
+      suppressNextFocus = false;
+      applyHighlight(pinnedIds);
+    };
+    chip.onclick = (e) => {
+      const wasPointer = Boolean(suppressNextFocus || e.detail);
+      suppressNextFocus = false;
       if (pinnedKey === chipKey) {
         pinnedKey = null;
         pinnedIds = null;
         cState.activeComboKey = null;
+        if (wasPointer) {
+          unpinnedChip = chip;
+          chip.blur();
+        }
       } else {
         pinnedKey = chipKey;
         pinnedIds = ids;
         cState.activeComboKey = chipKey;
+        unpinnedChip = null;
       }
       for (const b of wrap.querySelectorAll('.crib-combo-chip')) {
         const active = b === chip && pinnedKey === chipKey;
@@ -221,6 +252,19 @@ function attachComboChips(parent, cardsRow, items, showKey, cState) {
       applyHighlight(pinnedIds);
     };
     wrap.append(chip);
+  });
+
+  cState.comboClearers.push(() => {
+    if (!pinnedKey) return false;
+    pinnedKey = null;
+    pinnedIds = null;
+    unpinnedChip = null;
+    for (const b of wrap.querySelectorAll('.crib-combo-chip')) {
+      b.classList.remove('active');
+      b.setAttribute('aria-pressed', 'false');
+    }
+    applyHighlight(null);
+    return true;
   });
 
   if (pinnedIds) applyHighlight(pinnedIds);
@@ -243,6 +287,7 @@ export function renderCribbage(root, view, ctx) {
   const orderedSeats = st.seats || seats.map((s) => s.id);
   const handCounts = st.hand_counts || {};
   const cState = cribStateFor(root);
+  cState.comboClearers = [];
 
   const phaseKey = `${me}:${st.hand_number || 0}:${view.phase}:${st.current_show?.owner || ''}:${st.current_show?.is_crib ? 'c' : 'h'}:${st.current_show?.claimed_points ?? ''}`;
   const versionChanged = cState.lastVersion !== view.version;
@@ -415,6 +460,10 @@ export function renderCribbage(root, view, ctx) {
   centerEl.style.flexDirection = 'column';
   centerEl.style.alignItems = 'center';
   centerEl.style.gap = '10px';
+  let discardCountEl = null;
+  let discardBtnEl = null;
+  let discardCribOwner = '';
+  const discardNeed = legal.required_discards || (orderedSeats.length === 2 ? 2 : 1);
 
   if (view.phase === 'cut_for_dealer') {
     const well = document.createElement('div');
@@ -470,12 +519,23 @@ export function renderCribbage(root, view, ctx) {
       centerEl.append(cutStrip);
     }
 
-    const need = legal.required_discards || (orderedSeats.length === 2 ? 2 : 1);
+    const need = discardNeed;
     const well = document.createElement('div');
     well.className = 'fch-panel bid-well';
     const cribOwner = st.dealer === me ? 'Your Crib' : `${seatName(seats, st.dealer)}'s Crib`;
+    discardCribOwner = cribOwner;
     if (myTurn) {
-      well.innerHTML = `<div class="bid-well-head"><h3>Build ${escapeHtml(cribOwner)}</h3><span class="muted">${cState.selectedCribIds.size}/${need}</span></div>`;
+      const head = document.createElement('div');
+      head.className = 'bid-well-head';
+      const title = document.createElement('h3');
+      title.textContent = `Build ${cribOwner}`;
+      const countSpan = document.createElement('span');
+      countSpan.className = 'muted';
+      countSpan.textContent = `${cState.selectedCribIds.size}/${need}`;
+      discardCountEl = countSpan;
+      head.append(title, countSpan);
+      well.append(head);
+
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'btn primary';
@@ -483,10 +543,12 @@ export function renderCribbage(root, view, ctx) {
       b.disabled = cState.selectedCribIds.size !== need;
       b.textContent = `Send ${cState.selectedCribIds.size}/${need} to ${cribOwner}`;
       b.onclick = () => {
+        if (cState.selectedCribIds.size !== need) return;
         const ids = [...cState.selectedCribIds];
         cState.selectedCribIds.clear();
         sendLocked(b, { action: 'discard_to_crib', card_ids: ids });
       };
+      discardBtnEl = b;
       well.append(b);
     } else {
       well.innerHTML = '<span class="muted">Crib cards laid — waiting on opponent</span>';
@@ -623,8 +685,8 @@ export function renderCribbage(root, view, ctx) {
     }
 
     if (legal.can_claim_count) {
-      const row = document.createElement('div');
-      row.className = 'fch-row crib-claim-controls';
+      const form = document.createElement('form');
+      form.className = 'fch-row crib-claim-controls';
       const inp = document.createElement('input');
       inp.type = 'number';
       inp.inputMode = 'numeric';
@@ -638,17 +700,19 @@ export function renderCribbage(root, view, ctx) {
         cState.claimedPoints = Number.isNaN(parsed) ? 0 : Math.max(0, Math.min(29, parsed));
       };
       const btn = document.createElement('button');
-      btn.type = 'button';
+      btn.type = 'submit';
       btn.className = 'btn primary';
       btn.textContent = 'Claim Points';
-      btn.onclick = () => {
+      form.onsubmit = (e) => {
+        e.preventDefault();
+        if (form.getAttribute('aria-busy') === 'true' || !form.isConnected) return;
         const parsed = Number.parseInt(inp.value, 10);
         const pts = Number.isNaN(parsed) ? 0 : Math.max(0, Math.min(29, parsed));
         cState.claimedPoints = pts;
-        sendLocked(row, { action: 'claim_count', points: pts });
+        sendLocked(form, { action: 'claim_count', points: pts });
       };
-      row.append(inp, btn);
-      stage.append(row);
+      form.append(inp, btn);
+      stage.append(form);
     } else if (legal.can_accept_count || legal.can_muggins) {
       const row = document.createElement('div');
       row.className = 'fch-row crib-claim-controls';
@@ -808,7 +872,30 @@ export function renderCribbage(root, view, ctx) {
     ? createCardChoice(root, view, ctx, handRaw, pegPlayableSet, { showFallbackButton: false })
     : null;
 
-  const fanEl = orderedHand.length
+  let fanEl = null;
+  const syncCribDiscardInPlace = () => {
+    if (!isDiscard) return;
+    const full = discardNeed > 1 && cState.selectedCribIds.size >= discardNeed;
+    if (fanEl) {
+      for (const btn of fanEl.querySelectorAll('.fch-card[data-card]')) {
+        const cid = Number(btn.dataset.card);
+        const sel = cState.selectedCribIds.has(cid);
+        const canTap = sel || !full;
+        btn.classList.toggle('selected', sel);
+        btn.classList.toggle('playable', canTap);
+        btn.disabled = !canTap;
+        btn.closest('.fch-fan-slot')?.classList.toggle('is-selected', sel);
+        btn.setAttribute('aria-pressed', String(sel));
+      }
+    }
+    if (discardCountEl) discardCountEl.textContent = `${cState.selectedCribIds.size}/${discardNeed}`;
+    if (discardBtnEl) {
+      discardBtnEl.disabled = cState.selectedCribIds.size !== discardNeed;
+      discardBtnEl.textContent = `Send ${cState.selectedCribIds.size}/${discardNeed} to ${discardCribOwner}`;
+    }
+  };
+
+  fanEl = orderedHand.length
     ? renderHeldFan(orderedHand, {
         prefs,
         playableIds: isDiscard ? discardPlayableSet : (isPeg ? pegPlayableSet : new Set()),
@@ -818,18 +905,43 @@ export function renderCribbage(root, view, ctx) {
         choice: isPeg ? choice : null,
         onCardClick: isDiscard
           ? (card) => {
-              const need = legal.required_discards || (orderedSeats.length === 2 ? 2 : 1);
-              if (cState.selectedCribIds.has(card.id)) cState.selectedCribIds.delete(card.id);
-              else if (cState.selectedCribIds.size < need) cState.selectedCribIds.add(card.id);
-              else if (need === 1) {
+              if (cState.selectedCribIds.has(card.id)) {
+                cState.selectedCribIds.delete(card.id);
+              } else if (cState.selectedCribIds.size < discardNeed) {
+                cState.selectedCribIds.add(card.id);
+              } else if (discardNeed === 1) {
                 cState.selectedCribIds.clear();
                 cState.selectedCribIds.add(card.id);
+              } else {
+                return;
               }
-              rerender();
+              syncCribDiscardInPlace();
             }
           : null,
       })
     : null;
+
+  if (isDiscard) {
+    syncCribDiscardInPlace();
+    bindRootClear(root, () => {
+      if (!cState.selectedCribIds.size) return false;
+      cState.selectedCribIds.clear();
+      syncCribDiscardInPlace();
+      return true;
+    });
+  } else if (view.phase === 'show' || isSummaryPhase) {
+    bindRootClear(root, () => {
+      if (!cState.activeComboKey) return false;
+      cState.activeComboKey = null;
+      let cleared = false;
+      for (const fn of cState.comboClearers) {
+        if (fn()) cleared = true;
+      }
+      return cleared;
+    });
+  } else if (!isPeg || !choice || !fanEl || pegPlayableSet.size === 0) {
+    bindRootClear(root, () => false);
+  }
 
   let selfCompanionEl = null;
   if (st.dealer === me && st.crib_count > 0) {

@@ -13,6 +13,11 @@
       background: var(--felt);
     }
 
+    html {
+      -webkit-tap-highlight-color: transparent;
+      overscroll-behavior: none;
+    }
+
     * { box-sizing: border-box; }
 
     body {
@@ -21,6 +26,10 @@
       min-height: 100vh;
       margin: 0;
       padding: 28px;
+      -webkit-user-select: none;
+      user-select: none;
+      -webkit-touch-callout: none;
+      overscroll-behavior: none;
     }
 
     main {
@@ -37,7 +46,11 @@
       gap: 16px;
     }
 
-    h1 img { height: auto; }
+    h1 img {
+      height: auto;
+      pointer-events: none;
+      -webkit-user-drag: none;
+    }
     .mark { width: min(25%, 114px); }
     .wordmark { width: min(62%, 246px); }
 
@@ -74,6 +87,7 @@
 
     @media (prefers-reduced-motion: reduce) {
       .spinner { animation: none; }
+      button { transition: none; }
     }
 
     .status-text {
@@ -89,6 +103,8 @@
       font-size: 0.86rem;
       color: #ffd7c8;
       display: none;
+      -webkit-user-select: text;
+      user-select: text;
     }
 
     .actions {
@@ -112,8 +128,26 @@
       border-radius: 999px;
       border: 0;
       cursor: pointer;
+      touch-action: manipulation;
       color: var(--felt);
       background: var(--cream);
+      transition: filter 0.12s ease, transform 0.1s ease;
+    }
+
+    @media (hover: hover) and (pointer: fine) {
+      button:hover:not(:disabled) {
+        filter: brightness(1.06);
+      }
+    }
+
+    button:active:not(:disabled) {
+      transform: translateY(1px);
+      filter: brightness(0.95);
+    }
+
+    button:disabled {
+      opacity: 0.7;
+      cursor: default;
     }
 
     button:focus-visible {
@@ -133,8 +167,8 @@
 <body>
   <main aria-live="polite">
     <h1>
-      <img class="mark" src="icon.svg" width="114" height="114" alt="">
-      <img class="wordmark" src="wordmark.svg" width="591" height="270" alt="Family Card House">
+      <img class="mark" src="icon.svg" width="114" height="114" alt="" draggable="false">
+      <img class="wordmark" src="wordmark.svg" width="591" height="270" alt="Family Card House" draggable="false">
     </h1>
     <p class="lead">This app makes your laptop the server.</p>
 
@@ -162,10 +196,25 @@
 
       let redirected = false;
       let pollTimer = null;
+      let shellWaitAttempts = 0;
+      let eventsBound = false;
+      const MAX_SHELL_WAIT_ATTEMPTS = 65;
+
+      document.addEventListener("contextmenu", (event) => {
+        if (
+          event.target &&
+          typeof event.target.closest === "function" &&
+          event.target.closest("input, textarea, .error-detail")
+        ) {
+          return;
+        }
+        event.preventDefault();
+      });
 
       function setStatus(message) {
         statusBox.dataset.state = "loading";
         statusText.textContent = message;
+        errorDetail.textContent = "";
         errorDetail.style.display = "none";
         actions.dataset.visible = "false";
       }
@@ -176,8 +225,25 @@
         if (detail) {
           errorDetail.textContent = detail;
           errorDetail.style.display = "block";
+        } else {
+          errorDetail.textContent = "";
+          errorDetail.style.display = "none";
         }
         actions.dataset.visible = "true";
+      }
+
+      function bindTauriEvents() {
+        if (eventsBound) return;
+        const tauri = window.__TAURI__;
+        if (tauri && tauri.event && typeof tauri.event.listen === "function") {
+          eventsBound = true;
+          tauri.event.listen("fch://house-ready", (event) => {
+            enterHouse(event.payload);
+          });
+          tauri.event.listen("fch://house-error", (event) => {
+            setError("Your house could not start.", String(event.payload || ""));
+          });
+        }
       }
 
       function enterHouse(info) {
@@ -200,9 +266,20 @@
         if (redirected) return;
         const tauri = window.__TAURI__;
         if (!tauri || !tauri.core || typeof tauri.core.invoke !== "function") {
-          setStatus("Waiting for the desktop app shell…");
+          shellWaitAttempts += 1;
+          if (shellWaitAttempts <= MAX_SHELL_WAIT_ATTEMPTS) {
+            setStatus("Waiting for the desktop app shell…");
+            pollTimer = setTimeout(pollEndpoint, 120);
+          } else {
+            setError(
+              "Could not reach the desktop shell.",
+              "The desktop window did not finish connecting. Try again, or close and reopen Family Card House."
+            );
+          }
           return;
         }
+        shellWaitAttempts = 0;
+        bindTauriEvents();
 
         try {
           const info = await tauri.core.invoke("get_house_endpoint");
@@ -226,12 +303,14 @@
           clearTimeout(pollTimer);
           pollTimer = null;
         }
+        shellWaitAttempts = 0;
         setStatus("Starting your house again…");
         const tauri = window.__TAURI__;
         if (!tauri || !tauri.core || typeof tauri.core.invoke !== "function") {
-          setStatus("Waiting for the desktop app shell…");
+          pollEndpoint();
           return;
         }
+        bindTauriEvents();
 
         try {
           const info = await tauri.core.invoke("retry_house_startup");
@@ -249,16 +328,7 @@
         }
       });
 
-      const tauri = window.__TAURI__;
-      if (tauri && tauri.event && typeof tauri.event.listen === "function") {
-        tauri.event.listen("fch://house-ready", (event) => {
-          enterHouse(event.payload);
-        });
-        tauri.event.listen("fch://house-error", (event) => {
-          setError("Your house could not start.", String(event.payload || ""));
-        });
-      }
-
+      bindTauriEvents();
       pollEndpoint();
     })();
   </script>

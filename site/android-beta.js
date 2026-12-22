@@ -60,7 +60,7 @@
   if (switchToGroup) {
     switchToGroup.addEventListener('click', (e) => {
       e.preventDefault();
-      history.pushState(null, '', '#google-group');
+      history.pushState(null, '', location.pathname + location.search + '#google-group');
       renderView('group');
     });
   }
@@ -68,7 +68,7 @@
   if (switchToDerek) {
     switchToDerek.addEventListener('click', (e) => {
       e.preventDefault();
-      history.pushState(null, '', location.pathname);
+      history.pushState(null, '', location.pathname + location.search);
       renderView('derek');
       if (!sentEmail && emailInput) emailInput.focus();
     });
@@ -126,5 +126,6 @@
   }
 
   window.addEventListener('hashchange', syncFromHash);
+  window.addEventListener('popstate', syncFromHash);
   syncFromHash();
 })();

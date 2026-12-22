@@ -2,6 +2,7 @@
   --width: min(4.5vw, 62px);
   position: relative; width: 100%; height: calc(var(--width) * 1.8);
   display: flex; justify-content: center; align-items: flex-start; pointer-events: none;
+  -webkit-user-select: none; user-select: none; -webkit-user-drag: none;
 }
 .art span {
   position: absolute; width: var(--width); aspect-ratio: 5/7;
@@ -52,21 +53,32 @@
   box-shadow: 0 2px 0 #dfceaa, 0 6px 14px #001d1a55;
   color: #092f35;
   touch-action: manipulation;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-user-drag: none;
 }
 .games .art { --width: min(11.5vw, 5.5svh, 48px); height: calc(var(--width) * 1.67); margin: 0 0 8px; }
 .games b { font-size: clamp(1rem, 4.85vw, 1.23rem); font-weight: 730; letter-spacing: -.033em; line-height: 1.08; }
 .games small { color: #3a5753; margin-top: 5px; font-size: clamp(.8rem, 3.5vw, .91rem); line-height: 1.24; font-weight: 510; letter-spacing: -.025em; }
 .games .variation { display: inline-block; }
-.games a:is(:hover, :focus-visible) { background: #fff; box-shadow: 0 3px 0 #dfceaa, 0 8px 16px #001d1a77; }
-.games a:active { background: #f3efde; box-shadow: 0 1px 0 #dfceaa, 0 3px 8px #001d1a55; }
+.games a:focus-visible { background: #fff; box-shadow: 0 3px 0 #dfceaa, 0 8px 16px #001d1a77; }
+@media (hover: hover) and (pointer: fine) {
+  .games a:hover { background: #fff; box-shadow: 0 3px 0 #dfceaa, 0 8px 16px #001d1a77; }
+}
+.games a:active { background: #f3efde; transform: translateY(2px); box-shadow: 0 1px 0 #dfceaa, 0 3px 8px #001d1a55; }
 .shelf-family {
   display: inline-flex; align-items: center; justify-content: center; align-self: center;
   gap: 9px; min-height: 48px; margin-top: clamp(6px, 1.4svh, 18px); padding: 0 10px;
   font: inherit; font-weight: 600; color: #fff5df; background: none; border: 0;
   cursor: pointer; touch-action: manipulation;
+  -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
 }
 .shelf-family span { text-decoration: underline; text-underline-offset: .24em; }
-.shelf-family:hover { color: #ffc95a; }
+@media (hover: hover) and (pointer: fine) {
+  .shelf-family:hover { color: #ffc95a; }
+}
+.shelf-family:active { color: #ffc95a; opacity: .82; }
 .shelf-family:focus-visible { outline: 3px solid #ffc95a; border-radius: 10px; }
 @media (min-width: 620px) {
   .games { grid-template-columns: repeat(3, minmax(0,1fr)); gap: 18px; }

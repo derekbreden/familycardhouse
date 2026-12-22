@@ -11,7 +11,20 @@ export { confirmChoice } from '../settings.js';
 const playStyles = document.getElementById('solo-style');
 const settingsButton = document.getElementById('settings'), rulesButton = document.getElementById('house-rules');
 const choices = [...document.querySelectorAll('#solo a[href*="?game="]')];
+const backHome = document.querySelector('#solo .back-home');
 const join = document.getElementById('join-table');
+let prevHash = location.hash;
+let cameFromHome = false;
+
+if (backHome) {
+  backHome.addEventListener('click', (event) => {
+    if (cameFromHome && history.length > 1) {
+      event.preventDefault();
+      cameFromHome = false;
+      history.back();
+    }
+  });
+}
 
 if (join) {
   const invite = document.getElementById('invite-link');
@@ -88,6 +101,15 @@ async function showShelf(event) {
 }
 settingsButton.onclick = () => openSettings({ solo: Boolean(playStyles) });
 rulesButton.onclick = chooseRules;
+function onHashRoute(event) {
+  const nextHash = location.hash;
+  if (nextHash !== prevHash) {
+    cameFromHome = nextHash === '#solo' && (prevHash === '' || prevHash === '#home');
+    prevHash = nextHash;
+  }
+  void showShelf(event);
+}
 window.addEventListener('pageshow', showShelf);
-window.addEventListener('hashchange', showShelf);
+window.addEventListener('hashchange', onHashRoute);
+window.addEventListener('popstate', onHashRoute);
 showShelf();

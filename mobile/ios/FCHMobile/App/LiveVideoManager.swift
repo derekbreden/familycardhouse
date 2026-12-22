@@ -568,6 +568,7 @@ struct LiveVideoTrackView: UIViewRepresentable {
 
     func makeUIView(context: Context) -> RTCMTLVideoView {
         let view = RTCMTLVideoView(frame: .zero)
+        view.isUserInteractionEnabled = false
         view.videoContentMode = .scaleAspectFill
         view.clipsToBounds = true
         if mirror {

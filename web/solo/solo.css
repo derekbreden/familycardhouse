@@ -10,7 +10,17 @@ body.in-game, .app-shell { min-height: 100dvh; }
 #menu { min-height: 44px; }
 #again { margin: 10px auto; }
 #table-feedback { color: #ffe8cc; }
-#table-feedback:not(:empty) { padding: 12px; background: #672217; border-radius: 10px; }
+#table-feedback:not(:empty) { padding: 10px 16px; background: #672217; border-radius: 10px; }
+body.in-game #table-feedback:not(:empty) {
+  position: fixed;
+  left: 50%;
+  top: max(12px, env(safe-area-inset-top));
+  transform: translateX(-50%);
+  z-index: 80;
+  max-width: min(480px, calc(100vw - 24px));
+  margin: 0;
+  pointer-events: none;
+}
 @media (max-width: 480px) {
   .app-shell .topbar { min-height: 54px; gap: 4px; }
   #hand-controls { gap: 4px; flex-wrap: nowrap; }

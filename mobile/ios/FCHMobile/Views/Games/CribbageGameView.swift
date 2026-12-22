@@ -118,6 +118,9 @@ struct CribbageGameView: View {
                         if inspectedCardID != nil {
                             inspectedCardID = nil
                         }
+                        if highlightedComboKey != nil {
+                            highlightedComboKey = nil
+                        }
                     }
 
                 if snapshot.finished {
@@ -160,6 +163,12 @@ struct CribbageGameView: View {
         }
         .onChange(of: snapshot.version) { _, _ in
             submittedVersion = nil
+        }
+        .onChange(of: isMyTurn) { _, _ in
+            inspectedCardID = nil
+        }
+        .onChange(of: state.runningCount) { _, _ in
+            inspectedCardID = nil
         }
         .onChange(of: snapshot.phase) { _, _ in
             selectedDiscardIDs.removeAll()
@@ -353,16 +362,17 @@ struct CribbageGameView: View {
             EmptyView()
         } else if snapshot.phase == "discard_to_crib" {
             let canDiscard = state.legal.canDiscard && !isActionLocked
+            let requiredDiscards = max(1, state.legal.requiredDiscards)
             CribbageDiscardFanView(
                 cards: orderedHand,
                 prefs: prefs,
                 profile: profile,
                 availableWidth: availableWidth,
                 canDiscard: canDiscard,
+                requiredDiscards: requiredDiscards,
                 selectedIDs: canDiscard ? selectedDiscardIDs : [],
                 onToggleCard: { card in
                     guard canDiscard else { return }
-                    HouseHaptics.selection()
                     toggleCribDiscard(card)
                 }
             )
@@ -388,6 +398,11 @@ struct CribbageGameView: View {
                 onCardTap: { card in
                     guard canPegNow, playableSet.contains(card.id) else { return }
                     inspectedCardID = card.id
+                },
+                onInertTap: {
+                    if inspectedCardID != nil {
+                        inspectedCardID = nil
+                    }
                 }
             )
         }
@@ -404,18 +419,19 @@ struct CribbageGameView: View {
     }
 
     private func tappableWalnutBoard(compact: Bool) -> some View {
-        WalnutCribbageBoardView(
-            tracks: state.tracks,
-            targetScore: state.rules.targetScore,
-            selfSeatID: seatID,
-            compact: compact
-        )
-        .contentShape(Rectangle())
-        .onTapGesture {
+        Button {
             HouseHaptics.light()
             showPegLogSheet = true
+        } label: {
+            WalnutCribbageBoardView(
+                tracks: state.tracks,
+                targetScore: state.rules.targetScore,
+                selfSeatID: seatID,
+                compact: compact
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
-        .accessibilityAddTraits(.isButton)
+        .buttonStyle(TableControlButtonStyle(scale: 0.99, cornerRadius: 14, pressFill: Color.white.opacity(0.05)))
         .accessibilityHint("Opens pegging history")
     }
 
@@ -713,21 +729,24 @@ struct CribbageGameView: View {
             }
 
             HStack(spacing: profile.isCompact ? -26 : -24) {
+                let cutCardW: CGFloat = profile.isPhoneLandscape ? 40 : (profile.isCompact ? 46 : 58)
                 ForEach(0..<slices, id: \.self) { i in
                     let rawIdx = maxCutIndex == 0
                         ? 0
                         : Int(round(Double(i + 1) * Double(maxCutIndex) / Double(slices + 1)))
                     let idx = min(maxCutIndex, max(0, rawIdx))
-                    Button {
-                        guard enabled else { return }
-                        HouseHaptics.medium()
-                        submittedVersion = snapshot.version
-                        onAction(["action": .string(actionName), "index": .from(idx)])
-                    } label: {
-                        CardBackView(width: profile.isPhoneLandscape ? 40 : (profile.isCompact ? 46 : 58))
+                    if enabled {
+                        Button {
+                            HouseHaptics.medium()
+                            submittedVersion = snapshot.version
+                            onAction(["action": .string(actionName), "index": .from(idx)])
+                        } label: {
+                            CardBackView(width: cutCardW)
+                        }
+                        .buttonStyle(DirectTableButtonStyle())
+                    } else {
+                        CardBackView(width: cutCardW)
                     }
-                    .buttonStyle(.plain)
-                    .disabled(!enabled)
                 }
             }
         }
@@ -812,8 +831,9 @@ struct CribbageGameView: View {
                                             RoundedRectangle(cornerRadius: 10, style: .continuous)
                                                 .strokeBorder(HousePalette.dealerDiscBorder.opacity(0.7), lineWidth: 1)
                                         )
+                                        .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(TableControlButtonStyle(cornerRadius: 10))
                                 .disabled(claimedPoints <= 0)
                                 .accessibilityLabel("Decrease claimed points")
 
@@ -838,8 +858,9 @@ struct CribbageGameView: View {
                                             RoundedRectangle(cornerRadius: 10, style: .continuous)
                                                 .strokeBorder(HousePalette.dealerDiscBorder.opacity(0.7), lineWidth: 1)
                                         )
+                                        .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(TableControlButtonStyle(cornerRadius: 10))
                                 .disabled(claimedPoints >= 29)
                                 .accessibilityLabel("Increase claimed points")
                             }
@@ -908,6 +929,7 @@ struct CribbageGameView: View {
                                 let lbl = tableSeats.possessive(scored.owner, selfSeatID: seatID, noun: scored.isCrib ? "Crib" : "Hand")
                                 let isInspected = activeScored == scored
                                 Button {
+                                    guard !isInspected else { return }
                                     HouseHaptics.selection()
                                     inspectedShowIndex = idx
                                     highlightedComboKey = nil
@@ -922,14 +944,16 @@ struct CribbageGameView: View {
                                         }
                                     }
                                     .foregroundStyle(isInspected ? Color.white : ScorePadPalette.inkPrimary)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 5)
+                                    .padding(.horizontal, 12)
+                                    .frame(minHeight: 36)
                                     .background(
                                         isInspected ? CardHandTone.blue : ScorePadPalette.paperTop.opacity(0.92),
                                         in: Capsule()
                                     )
+                                    .contentShape(Capsule())
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(RoomChoicePressStyle(isSelected: isInspected, cornerRadius: 18))
+                                .accessibilityAddTraits(isInspected ? .isSelected : [])
                             }
                         }
                         .padding(.horizontal, 4)
@@ -1045,10 +1069,10 @@ struct CribbageGameView: View {
                                 highlightedComboKey = selected ? nil : key
                             } label: {
                                 Text("\(item.label) +\(item.points)")
-                                    .font(.system(size: profile.isCompact ? 11 : 12, weight: .semibold).monospacedDigit())
+                                    .font(.system(size: profile.isCompact ? 11.5 : 12.5, weight: .semibold).monospacedDigit())
                                     .foregroundStyle(selected ? Color.white : HousePalette.textPrimary)
-                                    .padding(.horizontal, 9)
-                                    .padding(.vertical, 4)
+                                    .padding(.horizontal, 11)
+                                    .frame(minHeight: 36)
                                     .background(
                                         selected ? CardHandTone.blue : HousePalette.raised.opacity(0.92),
                                         in: Capsule()
@@ -1059,8 +1083,10 @@ struct CribbageGameView: View {
                                             lineWidth: 1
                                         )
                                     )
+                                    .contentShape(Capsule())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(TableControlButtonStyle(cornerRadius: 18))
+                            .accessibilityAddTraits(selected ? .isSelected : [])
                         }
                     }
                 }
@@ -1076,10 +1102,13 @@ struct CribbageGameView: View {
         let needed = max(1, state.legal.requiredDiscards)
         if selectedDiscardIDs.contains(card.id) {
             selectedDiscardIDs.remove(card.id)
+            HouseHaptics.selection()
+        } else if needed == 1 {
+            selectedDiscardIDs = [card.id]
+            HouseHaptics.selection()
         } else if selectedDiscardIDs.count < needed {
             selectedDiscardIDs.insert(card.id)
-        } else {
-            HouseHaptics.warning()
+            HouseHaptics.selection()
         }
     }
 
@@ -1216,6 +1245,7 @@ private struct CribbageDiscardFanView: View {
     let profile: TableLayoutProfile
     let availableWidth: CGFloat
     let canDiscard: Bool
+    let requiredDiscards: Int
     let selectedIDs: Set<UInt32>
     let onToggleCard: (WireCard) -> Void
 
@@ -1229,26 +1259,50 @@ private struct CribbageDiscardFanView: View {
             tier: false,
             leftHanded: isLeftHanded
         )
+        let reachedMax = requiredDiscards > 1 && selectedIDs.count >= requiredDiscards
         ZStack(alignment: .topLeading) {
             ForEach(Array(cards.enumerated()), id: \.element.id) { idx, item in
                 let position = layout.positions[idx]
                 let isSelected = canDiscard && selectedIDs.contains(item.card.id)
-                let tone: CardHandTone = canDiscard ? .choice : .resting
-                PlayingCardView(
-                    card: item.card.toPitchCard(),
-                    prefs: prefs,
-                    size: .hand,
-                    displayMode: .fanSideIndex,
-                    isPlayable: canDiscard,
-                    isDimmed: false,
-                    isSelected: isSelected,
-                    explicitWidth: layout.cardWidth,
-                    mirrorIndexRight: isLeftHanded,
-                    useWarmStock: true,
-                    handTone: tone,
-                    directionalShadowX: isLeftHanded ? 4.5 : -4.5,
-                    action: canDiscard ? { onToggleCard(item.card) } : nil
-                )
+                let isCardPlayable = canDiscard && (isSelected || !reachedMax)
+                let tone: CardHandTone = isCardPlayable ? .choice : .resting
+                Group {
+                    if isCardPlayable {
+                        PlayingCardView(
+                            card: item.card.toPitchCard(),
+                            prefs: prefs,
+                            size: .hand,
+                            displayMode: .fanSideIndex,
+                            isPlayable: true,
+                            isDimmed: false,
+                            isSelected: isSelected,
+                            explicitWidth: layout.cardWidth,
+                            mirrorIndexRight: isLeftHanded,
+                            useWarmStock: true,
+                            handTone: tone,
+                            directionalShadowX: isLeftHanded ? 4.5 : -4.5,
+                            action: { onToggleCard(item.card) }
+                        )
+                    } else {
+                        PlayingCardView(
+                            card: item.card.toPitchCard(),
+                            prefs: prefs,
+                            size: .hand,
+                            displayMode: .fanSideIndex,
+                            isPlayable: false,
+                            isDimmed: false,
+                            isSelected: false,
+                            explicitWidth: layout.cardWidth,
+                            mirrorIndexRight: isLeftHanded,
+                            useWarmStock: true,
+                            handTone: .resting,
+                            directionalShadowX: isLeftHanded ? 4.5 : -4.5,
+                            action: nil
+                        )
+                        .contentShape(Rectangle())
+                        .onTapGesture {}
+                    }
+                }
                 .offset(y: isSelected ? -10 : 0)
                 .rotationEffect(.degrees(position.degrees), anchor: .bottom)
                 .position(x: position.x, y: position.y)

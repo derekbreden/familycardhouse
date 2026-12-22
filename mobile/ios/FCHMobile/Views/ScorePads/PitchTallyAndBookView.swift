@@ -215,9 +215,25 @@ struct PitchHandTallySlipView: View {
                         .accessibilityLabel(spoken)
                     Group {
                         if let trick = tricks.first(where: { $0.plays.contains(where: { $0.card.id == card.id }) }) {
-                            Button { review = Selection(trick: trick, card: card) } label: { paper }
-                                .buttonStyle(.plain)
-                                .accessibilityHint("Review trick \(trick.number)")
+                            let shape = RoundedRectangle(cornerRadius: width * 0.08, style: .continuous)
+                            Button {
+                                HouseHaptics.light()
+                                review = Selection(trick: trick, card: card)
+                            } label: {
+                                paper
+                                    .overlay {
+                                        VStack(spacing: 0) {
+                                            Spacer(minLength: 0)
+                                            CardHandTone.feltMint.opacity(0.88)
+                                                .frame(height: 2.5)
+                                        }
+                                        .clipShape(shape)
+                                        .allowsHitTesting(false)
+                                    }
+                                    .overlay(shape.strokeBorder(CardHandTone.feltMint.opacity(0.55), lineWidth: 1))
+                            }
+                            .buttonStyle(DirectTableButtonStyle())
+                            .accessibilityHint("Review trick \(trick.number)")
                         } else {
                             paper.accessibilityValue("In hand, " + (caption ?? ""))
                         }
@@ -266,13 +282,16 @@ struct PitchHandTallySlipView: View {
                         let credits = marks[award.card?.id] ?? [award]
                         if let card = award.card,
                            let trick = tricks.first(where: { $0.plays.contains(where: { $0.card.id == card.id }) }) {
-                            Button { review = Selection(trick: trick, card: card) } label: {
-                                mark(award, credits: credits)
+                            Button {
+                                HouseHaptics.light()
+                                review = Selection(trick: trick, card: card)
+                            } label: {
+                                mark(award, credits: credits, isInteractive: true)
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(TableControlButtonStyle(scale: 0.96, cornerRadius: 7))
                             .accessibilityHint("Review trick \(trick.number)")
                         } else {
-                            mark(award, credits: credits)
+                            mark(award, credits: credits, isInteractive: false)
                         }
                     }
                 }
@@ -285,7 +304,7 @@ struct PitchHandTallySlipView: View {
         }
     }
 
-    private func mark(_ award: PitchPointAwardWire, credits: [PitchPointAwardWire]) -> some View {
+    private func mark(_ award: PitchPointAwardWire, credits: [PitchPointAwardWire], isInteractive: Bool) -> some View {
         let classic = state.rules.pointsMode == "three"
         let size: CGFloat = tight ? 18 : compact ? 20 : 23
         let title = award.card.map { $0.joker != nil && state.rules.firstJokerHigh ? "Joker" : $0.accessibleName } ?? award.label
@@ -293,6 +312,7 @@ struct PitchHandTallySlipView: View {
         let combined = credits.count > 1
         let total = credits.reduce(0) { $0 + $1.points }
         let layout = combined ? AnyLayout(HStackLayout(spacing: 5)) : AnyLayout(VStackLayout(spacing: 3))
+        let chipShape = RoundedRectangle(cornerRadius: 5, style: .continuous)
         return layout {
             Group {
                 if let card = award.card {
@@ -316,11 +336,28 @@ struct PitchHandTallySlipView: View {
             }
             .frame(maxWidth: combined ? 42 : .infinity)
             .frame(height: tight ? 42 : compact ? 48 : 56)
-            .background(ScorePadPalette.paperTop, in: RoundedRectangle(cornerRadius: 5))
+            .background(isInteractive ? ScorePadPalette.paperTop : ScorePadPalette.paperTop.opacity(0.88), in: chipShape)
+            .overlay {
+                if isInteractive {
+                    chipShape.strokeBorder(CardHandTone.feltMint.opacity(0.72), lineWidth: 1.2)
+                }
+            }
             VStack(alignment: .leading, spacing: 4) {
-                ForEach(credits, id: \.category) { item in
+                ForEach(Array(credits.enumerated()), id: \.element.category) { idx, item in
                     let value = classic && item.card != nil ? item.label + " " + String(item.points) : String(item.points)
-                    Text(value).font(.system(size: classic ? 14 : 16, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
+                    HStack(spacing: 2) {
+                        Text(value)
+                            .font(.system(size: classic ? 14 : 16, weight: .semibold))
+                            .underline(isInteractive && idx == 0, color: CardHandTone.feltMint.opacity(0.75))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                        if isInteractive && idx == 0 {
+                            Image(systemName: "chevron.forward")
+                                .font(.system(size: 8.5, weight: .bold))
+                                .foregroundStyle(CardHandTone.feltMint)
+                                .accessibilityHidden(true)
+                        }
+                    }
                 }
             }
         }
@@ -402,27 +439,34 @@ struct PitchTrickBookView: View {
                         HStack(spacing: 8) {
                             ForEach(tricks, id: \.number) { trick in
                                 let selected = trick.number == activeTrick?.number
-                                Button {
-                                    HouseHaptics.selection()
-                                    currentNumber = trick.number
-                                    if let hid = highlightedCardID,
-                                       !trick.plays.contains(where: { $0.card.id == hid }) {
-                                        highlightedCardID = nil
+                                let pill = Text("Trick \(trick.number)")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(selected ? Room.onAccent : Room.accent)
+                                    .padding(.horizontal, 12)
+                                    .frame(minHeight: 44)
+                                    .background(
+                                        selected ? Room.accent : Room.accent.opacity(0.10),
+                                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    )
+                                if selected {
+                                    pill
+                                        .accessibilityElement(children: .ignore)
+                                        .accessibilityLabel("Trick \(trick.number), won by \(name(trick.winner))")
+                                        .accessibilityAddTraits(.isSelected)
+                                } else {
+                                    Button {
+                                        HouseHaptics.selection()
+                                        currentNumber = trick.number
+                                        if let hid = highlightedCardID,
+                                           !trick.plays.contains(where: { $0.card.id == hid }) {
+                                            highlightedCardID = nil
+                                        }
+                                    } label: {
+                                        pill
                                     }
-                                } label: {
-                                    Text("Trick \(trick.number)")
-                                        .font(.subheadline.weight(.semibold))
-                                        .foregroundStyle(selected ? Room.onAccent : Room.accent)
-                                        .padding(.horizontal, 12)
-                                        .frame(minHeight: 40)
-                                        .background(
-                                            selected ? Room.accent : Room.accent.opacity(0.10),
-                                            in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                        )
+                                    .buttonStyle(RoomChoicePressStyle(isSelected: false, cornerRadius: 10))
+                                    .accessibilityLabel("Trick \(trick.number), won by \(name(trick.winner))")
                                 }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel("Trick \(trick.number), won by \(name(trick.winner))")
-                                .accessibilityAddTraits(selected ? .isSelected : [])
                             }
                         }
                     }
@@ -520,9 +564,14 @@ struct PitchTrickBookView: View {
                                         .foregroundStyle(isSelected ? Room.onAccent : Room.ink)
                                         .frame(minWidth: 26, alignment: .trailing)
                                     if let found {
-                                        Text("T\(found.number) ›")
-                                            .font(.caption.weight(.semibold))
-                                            .foregroundStyle(isSelected ? Room.onAccent : Room.accent)
+                                        HStack(spacing: 3) {
+                                            Text("T\(found.number)")
+                                                .underline(!isSelected)
+                                            Image(systemName: "chevron.forward")
+                                                .font(.system(size: 10, weight: .bold))
+                                        }
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(isSelected ? Room.onAccent : Room.accent)
                                     }
                                 }
                                 .padding(.horizontal, 12)
@@ -532,13 +581,18 @@ struct PitchTrickBookView: View {
                                 .contentShape(Rectangle())
 
                                 if let found, let card = award.card {
-                                    Button {
-                                        HouseHaptics.selection()
-                                        currentNumber = found.number
-                                        highlightedCardID = card.id
-                                    } label: { row }
-                                    .buttonStyle(.plain)
-                                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                                    if isSelected {
+                                        row
+                                            .accessibilityElement(children: .combine)
+                                            .accessibilityAddTraits(.isSelected)
+                                    } else {
+                                        Button {
+                                            HouseHaptics.selection()
+                                            currentNumber = found.number
+                                            highlightedCardID = card.id
+                                        } label: { row }
+                                        .buttonStyle(RoomRowPressStyle(cornerRadius: 0))
+                                    }
                                 } else {
                                     row
                                 }

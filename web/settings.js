@@ -1,4 +1,69 @@
-import { renderCardEl } from './games/common.js';
+import { renderCardEl } from './games/cards.js';
+import { clearActiveSelection } from './games/hand.js';
+
+let inputModality = 'pointer';
+if (typeof window !== 'undefined') {
+  window.__fchInputModality = inputModality;
+  window.addEventListener('pointerdown', () => {
+    inputModality = 'pointer';
+    window.__fchInputModality = inputModality;
+  }, { capture: true, passive: true });
+  window.addEventListener('keydown', (e) => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (
+      e.key === 'Tab'
+      || e.key === 'Home'
+      || e.key === 'End'
+      || e.key === 'PageUp'
+      || e.key === 'PageDown'
+      || e.key?.startsWith('Arrow')
+    ) {
+      inputModality = 'keyboard';
+      window.__fchInputModality = inputModality;
+    }
+  }, { capture: true });
+}
+
+export function isKeyboardModality() {
+  return inputModality === 'keyboard';
+}
+
+export function focusIfKeyboard(node, opts) {
+  if (node && isKeyboardModality()) node.focus(opts);
+}
+
+export function blurPointerFocus() {
+  if (isKeyboardModality()) return;
+  queueMicrotask(() => {
+    if (isKeyboardModality() || typeof document === 'undefined') return;
+    const ae = document.activeElement;
+    if (ae && ae !== document.body && ae.matches?.('button, a, summary, [role="button"]')) {
+      ae.blur();
+    }
+  });
+}
+
+export function bindDialogBackdrop(dialog, { dismissible = true, fullViewportBackdrop = false } = {}) {
+  if (!dialog || !dismissible || dialog.dataset.fchBackdropBound) return;
+  dialog.dataset.fchBackdropBound = '1';
+  let downOnBackdrop = false;
+  const isBackdropHit = (e) => {
+    if (e.target !== dialog) return false;
+    if (fullViewportBackdrop) return true;
+    const r = dialog.getBoundingClientRect();
+    return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+  };
+  dialog.addEventListener('pointerdown', (e) => {
+    downOnBackdrop = e.isPrimary && e.button === 0 && isBackdropHit(e);
+  });
+  dialog.addEventListener('pointercancel', () => { downOnBackdrop = false; });
+  dialog.addEventListener('click', (e) => {
+    const wasBackdrop = downOnBackdrop;
+    downOnBackdrop = false;
+    if (!wasBackdrop || !e.detail || !isBackdropHit(e)) return;
+    if (dialog.open) dialog.close();
+  });
+}
 
 const key = 'fch_personal_prefs_v1';
 const defaults = {
@@ -73,7 +138,14 @@ export function element(tag, className, text) {
   return node;
 }
 
-export function sheet(id, title, action = 'Done') {
+export function sheet(id, title, action = 'Done', { dismissible = true } = {}) {
+  if (id) {
+    const existing = document.getElementById(id);
+    if (existing) {
+      if (existing.open) existing.close();
+      existing.remove();
+    }
+  }
   const dialog = element('dialog', 'sheet');
   dialog.id = id;
   dialog.setAttribute('aria-labelledby', id + '-title');
@@ -81,6 +153,7 @@ export function sheet(id, title, action = 'Done') {
   const heading = element('h2', '', title);
   heading.id = id + '-title';
   const done = element('button', 'plain', action);
+  done.type = 'button';
   heading.tabIndex = -1;
   heading.autofocus = true;
   done.onclick = () => dialog.close();
@@ -88,19 +161,24 @@ export function sheet(id, title, action = 'Done') {
   head.append(heading, done);
   dialog.append(head, body);
   document.body.append(dialog);
-  dialog.addEventListener('close', () => dialog.remove(), { once: true });
+  bindDialogBackdrop(dialog, { dismissible });
+  dialog.addEventListener('close', () => {
+    dialog.remove();
+    blurPointerFocus();
+  }, { once: true });
   return { dialog, head, heading, done, body };
 }
 
 export function confirmChoice({ title, message, action, danger = false, cancel = 'Cancel' }) {
   return new Promise(resolve => {
-    const { dialog, done, body } = sheet('confirm-choice', title, cancel);
+    const { dialog, done, body } = sheet('confirm-choice', title, cancel, { dismissible: !danger });
     const ok = element('button', 'btn primary' + (danger ? ' destructive' : ''), action);
+    ok.type = 'button';
     ok.onclick = () => dialog.close('yes');
     body.append(element('p', '', message), ok);
     dialog.addEventListener('close', () => resolve(dialog.returnValue === 'yes'), { once: true });
     dialog.showModal();
-    done.focus();
+    focusIfKeyboard(done);
   });
 }
 
@@ -185,6 +263,7 @@ export function openSettings({ prefs = loadPrefs(), kind, onChange, solo = false
     };
     name.append(element('span', '', 'Your name'), input);
     const reset = element('button', 'plain danger', 'Reset settings');
+    reset.type = 'button';
     reset.onclick = async () => {
       if (await confirmChoice({
         title: 'Reset settings?', action: 'Reset settings', danger: true,
@@ -195,7 +274,7 @@ export function openSettings({ prefs = loadPrefs(), kind, onChange, solo = false
         change();
         draw();
         body.scrollTop = 0;
-        dialog.querySelector('.sheet-head button').focus();
+        focusIfKeyboard(dialog.querySelector('.sheet-head button'));
       }
     };
     body.replaceChildren(
@@ -319,13 +398,15 @@ export function tableMenu(dialog, { solo = false, gamePiece, summarizeRules }) {
   const head = element('div', 'sheet-head');
   const heading = element('h2');
   heading.id = dialog.getAttribute('aria-labelledby');
+  heading.tabIndex = -1;
+  heading.autofocus = true;
   const art = element('div', 'menu-art');
   const identity = element('div', 'menu-identity');
   const sub = element('small');
   const teams = element('small', 'menu-teams');
   identity.append(heading, sub, teams);
   const resume = element('button', 'btn primary', 'Back to table');
-  resume.autofocus = true;
+  resume.type = 'button';
   resume.onclick = () => dialog.close();
   head.append(art, identity, resume);
 
@@ -360,11 +441,13 @@ export function tableMenu(dialog, { solo = false, gamePiece, summarizeRules }) {
   body.append(exit, exitStatus);
   dialog.classList.add('table-menu');
   dialog.replaceChildren(head, body);
+  bindDialogBackdrop(dialog, { dismissible: true });
+  dialog.addEventListener('close', blurPointerFocus);
   let illustration, expanded, lookup, editing;
   return {
     open() {
       exitStatus.textContent = '';
-      dialog.showModal();
+      if (!dialog.open) dialog.showModal();
       body.scrollTop = 0;
     },
     setExitLabel,
@@ -453,6 +536,7 @@ if (typeof window !== 'undefined' && /FamilyCardHouseAndroid/.test(window.naviga
       || document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.closest('dialog[open]')
       || [...document.querySelectorAll('dialog[open]')].at(-1);
     if (!sheet) {
+      if (clearActiveSelection()) return true;
       const menu = document.querySelector('#menu, #btn-table-menu');
       if (!menu || menu.disabled || !menu.getClientRects().length) return false;
       menu.click();

@@ -1,3 +1,8 @@
+html {
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior: none;
+}
+
 html:has(body.companion) {
   background: #062928;
 }
@@ -28,6 +33,22 @@ body.companion {
   color: var(--felt-cream);
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, system-ui, sans-serif;
   padding: max(8px, env(safe-area-inset-top)) max(18px, env(safe-area-inset-right)) max(18px, env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left));
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: manipulation;
+  overscroll-behavior: none;
+}
+
+body.companion input,
+body.companion textarea {
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
+}
+
+body.companion [tabindex="-1"]:focus:not(:focus-visible) {
+  outline: none;
 }
 
 .companion-bar,
@@ -74,9 +95,23 @@ body.companion {
   margin-inline-start: auto;
 }
 
-.nav-back:is(:hover, :focus-visible),
-.nav-action:is(:hover, :focus-visible) {
+.nav-back:focus-visible,
+.nav-action:focus-visible:not(:disabled) {
   background: rgba(255, 245, 223, 0.1);
+  color: var(--felt-cream);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .nav-back:hover:not(:disabled),
+  .nav-action:hover:not(:disabled) {
+    background: rgba(255, 245, 223, 0.1);
+    color: var(--felt-cream);
+  }
+}
+
+.nav-back:active:not(:disabled),
+.nav-action:active:not(:disabled) {
+  background: rgba(255, 245, 223, 0.16);
   color: var(--felt-cream);
 }
 
@@ -86,7 +121,11 @@ body.companion {
 .host-cloud:focus-visible,
 .join-trigger:focus-visible,
 .cloud-subscribe:focus-visible,
+.cloud-legal a:focus-visible,
 .join-submit:focus-visible,
+.join-form-row button:focus-visible,
+.saved button:focus-visible,
+#scan-cancel:focus-visible,
 .returning-card:focus-visible,
 .games a:focus-visible {
   outline: 3px solid var(--felt-gold);
@@ -150,12 +189,20 @@ body.companion:not([data-view="solo"]) #settings {
   text-align: left;
   cursor: pointer;
   touch-action: manipulation;
-  transition: background-color 0.14s ease, border-color 0.14s ease;
+  transition: background-color 0.14s ease, border-color 0.14s ease, transform 0.1s ease;
 }
 
-.returning-card:hover {
-  background: rgba(17, 85, 77, 0.72);
-  border-color: rgba(255, 245, 223, 0.36);
+@media (hover: hover) and (pointer: fine) {
+  .returning-card:hover:not(:disabled) {
+    background: rgba(17, 85, 77, 0.72);
+    border-color: rgba(255, 245, 223, 0.36);
+  }
+}
+
+.returning-card:active:not(:disabled) {
+  background: rgba(17, 85, 77, 0.84);
+  border-color: rgba(255, 245, 223, 0.44);
+  transform: translateY(1px);
 }
 
 .returning-meta {
@@ -212,6 +259,7 @@ body.companion:not([data-view="solo"]) #settings {
   height: auto;
   filter: drop-shadow(0 5px 12px rgba(2, 18, 17, 0.34));
   margin-bottom: 4px;
+  pointer-events: none;
 }
 
 .brand-wordmark {
@@ -223,6 +271,8 @@ body.companion:not([data-view="solo"]) #settings {
   display: block;
   width: clamp(208px, 57vw, 248px);
   height: auto;
+  pointer-events: none;
+  -webkit-user-drag: none;
 }
 
 /* Path A: Warm-gold Play CTA */
@@ -245,11 +295,13 @@ body.companion:not([data-view="solo"]) #settings {
   transition: transform 0.12s ease, box-shadow 0.12s ease, filter 0.12s ease;
 }
 
-.play-cta:hover {
-  filter: brightness(1.03);
+@media (hover: hover) and (pointer: fine) {
+  .play-cta:hover:not(:disabled) {
+    filter: brightness(1.03);
+  }
 }
 
-.play-cta:active {
+.play-cta:active:not(:disabled) {
   transform: translateY(3px);
   box-shadow: 0 1px 0 var(--felt-gold-lip), 0 4px 10px rgba(2, 18, 17, 0.24);
 }
@@ -288,11 +340,12 @@ body.companion:not([data-view="solo"]) #settings {
   align-items: stretch;
 }
 
-/* Path B: At your house — NOT a button, sits directly on the felt */
+/* Path B: At your house — calm informational surface, NOT a button */
 .host-local {
   opacity: 1;
-  background: transparent;
-  border: 0;
+  background: rgba(5, 31, 30, 0.34);
+  border: 1px solid rgba(255, 245, 223, 0.14);
+  border-radius: 18px;
   box-shadow: none;
   display: flex;
   flex-direction: column;
@@ -301,7 +354,6 @@ body.companion:not([data-view="solo"]) #settings {
   text-align: center;
   padding: 18px 8px 20px;
   cursor: default;
-  user-select: text;
 }
 
 /* Path C: Always-on house — IS a crisp elevated cream card button */
@@ -324,12 +376,14 @@ body.companion:not([data-view="solo"]) #settings {
   transition: transform 0.12s ease, box-shadow 0.12s ease, background-color 0.12s ease;
 }
 
-.host-cloud:hover {
-  background: #fffdf7;
-  transform: translateY(-1px);
+@media (hover: hover) and (pointer: fine) {
+  .host-cloud:hover:not(:disabled) {
+    background: #fffdf7;
+    box-shadow: 0 4px 0 var(--felt-card-lip), 0 15px 28px rgba(2, 18, 17, 0.36);
+  }
 }
 
-.host-cloud:active {
+.host-cloud:active:not(:disabled) {
   transform: translateY(3px);
   box-shadow: 0 1px 0 var(--felt-card-lip), 0 4px 10px rgba(2, 18, 17, 0.22);
 }
@@ -341,6 +395,7 @@ body.companion:not([data-view="solo"]) #settings {
   aspect-ratio: 426 / 166;
   height: auto;
   margin-bottom: 14px;
+  pointer-events: none;
 }
 
 .host-title {
@@ -428,8 +483,14 @@ body.companion:not([data-view="solo"]) #settings {
   text-underline-offset: 4px;
 }
 
-.join-trigger:hover {
-  background: rgba(255, 245, 223, 0.08);
+@media (hover: hover) and (pointer: fine) {
+  .join-trigger:hover:not(:disabled) {
+    background: rgba(255, 245, 223, 0.08);
+  }
+}
+
+.join-trigger:active:not(:disabled) {
+  background: rgba(255, 245, 223, 0.14);
 }
 
 body:not([data-view="family"]) .family-heading,
@@ -462,9 +523,10 @@ body:not([data-view="family"]) .family-heading,
   width: 100%;
   background: var(--felt-card);
   color: var(--felt-ink);
+  border: 1px solid rgba(216, 204, 180, 0.55);
   border-radius: 24px;
   padding: 28px 22px 26px;
-  box-shadow: 0 5px 0 var(--felt-card-lip), 0 18px 36px rgba(2, 18, 17, 0.36);
+  box-shadow: 0 14px 32px rgba(2, 18, 17, 0.28);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -478,6 +540,7 @@ body:not([data-view="family"]) .family-heading,
   aspect-ratio: 426 / 166;
   height: auto;
   margin-bottom: 18px;
+  pointer-events: none;
 }
 
 .cloud-card h2 {
@@ -556,8 +619,10 @@ body:not([data-view="family"]) .family-heading,
   transition: transform 0.12s ease, filter 0.12s ease, box-shadow 0.12s ease;
 }
 
-.cloud-subscribe:hover:not(:disabled) {
-  filter: brightness(1.1);
+@media (hover: hover) and (pointer: fine) {
+  .cloud-subscribe:hover:not(:disabled) {
+    filter: brightness(1.1);
+  }
 }
 
 .cloud-subscribe:active:not(:disabled) {
@@ -589,14 +654,22 @@ body:not([data-view="family"]) .family-heading,
   display: inline-flex;
   align-items: center;
   min-height: 44px;
-  padding: 0 4px;
+  padding: 0 6px;
+  border-radius: 8px;
   color: var(--felt-cream);
   opacity: 0.9;
   text-decoration: none;
+  touch-action: manipulation;
 }
 
-.cloud-legal a:hover {
-  text-decoration: underline;
+@media (hover: hover) and (pointer: fine) {
+  .cloud-legal a:hover {
+    text-decoration: underline;
+  }
+}
+
+.cloud-legal a:active {
+  opacity: 0.72;
 }
 
 .cloud-status {
@@ -713,6 +786,14 @@ body:not([data-view="family"]) .family-heading,
   text-align: start;
   overflow-wrap: anywhere;
   color: var(--paper-primary);
+  min-height: 44px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  touch-action: manipulation;
+}
+
+.saved button:active:not(:disabled) {
+  opacity: 0.72;
 }
 
 .saved button.danger { color: var(--paper-warning); flex-shrink: 0; }
@@ -755,6 +836,7 @@ body:not([data-view="family"]) .family-heading,
   background: transparent;
   color: var(--paper-primary);
   border: 0;
+  border-radius: 8px;
   font-family: inherit;
   font-weight: 650;
   font-size: 1rem;
@@ -762,6 +844,11 @@ body:not([data-view="family"]) .family-heading,
   min-width: 44px;
   padding-inline: 8px;
   cursor: pointer;
+  touch-action: manipulation;
+}
+
+.join-form-row button:active:not(:disabled) {
+  background: color-mix(in srgb, var(--paper-primary) 12%, transparent);
 }
 
 #invite-clear { font-size: 1.5rem; }
@@ -783,7 +870,7 @@ body:not([data-view="family"]) .family-heading,
   touch-action: manipulation;
 }
 
-.join-submit:active:enabled { transform: translateY(1px); }
+.join-submit:active:not(:disabled) { transform: translateY(1px); }
 .join-error { color: var(--paper-warning); line-height: 1.45; margin: 14px 0 0; }
 
 #invite-scanner {
@@ -883,6 +970,9 @@ body:not([data-view="family"]) .family-heading,
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .nav-back,
+  .nav-action,
+  .returning-card,
   .play-cta,
   .host-cloud,
   .cloud-subscribe {

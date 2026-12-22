@@ -37,9 +37,11 @@ struct AlwaysOnHouseDetailView: View {
                             Label("Back", systemImage: "chevron.backward")
                                 .font(.body.weight(.medium))
                                 .foregroundStyle(HousePalette.brandCreamText)
+                                .padding(.horizontal, 8)
                                 .frame(minHeight: 44)
+                                .contentShape(Rectangle())
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(FeltChromePressStyle())
                         Spacer()
                     }
                     .padding(.horizontal, 20)
@@ -128,7 +130,7 @@ struct AlwaysOnHouseDetailView: View {
                             .frame(maxWidth: .infinity, minHeight: 54)
                             .background(HousePalette.brandFelt, in: Capsule(style: .circular))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(FirstSightPressButtonStyle())
 
                     Button {
                         HouseHaptics.light()
@@ -137,9 +139,11 @@ struct AlwaysOnHouseDetailView: View {
                         Text("Manage subscription")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(HousePalette.brandFelt)
+                            .padding(.horizontal, 12)
                             .frame(minHeight: 44)
+                            .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(RoomRowPressStyle())
                 }
             } else {
                 Button {
@@ -205,9 +209,11 @@ struct AlwaysOnHouseDetailView: View {
             Text("Restore Purchases")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(HousePalette.brandCreamText.opacity(0.90))
+                .padding(.horizontal, 10)
                 .frame(minHeight: 44)
+                .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(FeltChromePressStyle())
         .disabled(subscriptions.isBusy)
 
         let terms = Button {
@@ -216,9 +222,11 @@ struct AlwaysOnHouseDetailView: View {
             Text("Terms")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(HousePalette.brandCreamText.opacity(0.90))
+                .padding(.horizontal, 10)
                 .frame(minHeight: 44)
+                .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(FeltChromePressStyle())
         .accessibilityAddTraits(.isLink)
 
         let privacy = Button {
@@ -227,9 +235,11 @@ struct AlwaysOnHouseDetailView: View {
             Text("Privacy")
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(HousePalette.brandCreamText.opacity(0.90))
+                .padding(.horizontal, 10)
                 .frame(minHeight: 44)
+                .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(FeltChromePressStyle())
         .accessibilityAddTraits(.isLink)
 
         let dot = Text("·")
@@ -350,11 +360,12 @@ struct AtYourHouseContrastCanvasView: View {
 /// Subtle tactile press feedback for elevated First-Sight buttons (Gold Play, Cream Always-on card, Deep-felt Subscribe pill).
 struct FirstSightPressButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed && isEnabled ? 0.98 : 1.0)
+            .scaleEffect(configuration.isPressed && isEnabled && !reduceMotion ? 0.98 : 1.0)
             .opacity(isEnabled ? (configuration.isPressed ? 0.93 : 1.0) : 0.72)
-            .animation(.spring(response: 0.2, dampingFraction: 0.8), value: configuration.isPressed)
+            .animation(reduceMotion ? nil : .spring(response: 0.2, dampingFraction: 0.8), value: configuration.isPressed)
     }
 }

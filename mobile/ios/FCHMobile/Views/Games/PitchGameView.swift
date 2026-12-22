@@ -570,11 +570,12 @@ struct PitchGameView: View {
                     HouseHaptics.light()
                     trickBookSelection = TrickBookSelection(trickNumber: closing.number)
                 } label: {
-                    Color.clear
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color.white.opacity(0.001))
                         .frame(width: max(52, small + 22), height: max(48, small * 1.5 + 6))
-                        .contentShape(Rectangle())
+                        .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(FeltChromePressStyle(cornerRadius: 10))
                 .accessibilityLabel("Review trick \(closing.number), won by \(name(closing.winner))")
                 .position(x: x, y: y)
                 .zIndex(10)
@@ -629,7 +630,7 @@ struct PitchGameView: View {
         .accessibilityLabel("Face up by " + (nextDealer.map(name) ?? "the next dealer") + ". " + spoken)
     }
 
-    private func placeCards(_ hand: PitchOpening.Position, label: CGFloat, choices: Set<UInt32>) -> some View {
+    private func placeCards(_ hand: PitchOpening.Position, label: CGFloat, choices: Set<UInt32>, isLocked: Bool) -> some View {
         let cards = hand.hand
         let places = hand.layout
         let burns = hand.setAside
@@ -646,15 +647,20 @@ struct PitchGameView: View {
                 let playable = tone == .choice
                 let showOnly = state.legal.showOffCardIDs.contains(item.id)
                 let onTable = state.showingOff?.card.id == item.id
-                let selected = inspectedCardID == item.id && swipingCardID == nil && playable
+                let selected = inspectedCardID == item.id && swipingCardID == nil && playable && !isLocked
                 PitchHeldCard(paper: paper(item, width: size), selected: selected,
-                              tone: tone, showOnly: showOnly,
+                              tone: tone, showOnly: showOnly, isLocked: isLocked,
                               labelHeight: label, span: span, tracking: { dragging in
-                    if dragging && playable { swipingCardID = item.id }
+                    if dragging && playable && !isLocked { swipingCardID = item.id }
                     else if swipingCardID == item.id { swipingCardID = nil }
                 }, select: {
+                    guard !isLocked else { return }
                     HouseHaptics.selection()
                     inspectedCardID = item.id
+                }, onInertTap: {
+                    if inspectedCardID != nil {
+                        inspectedCardID = nil
+                    }
                 }, heldOffset: held, play: { offset in
                     guard submitted != snapshot.version, playable, showingTrick == nil else { return }
                     swipe = offset < 0 ? PitchSwipe(card: item.id, offset: offset) : nil
@@ -796,8 +802,8 @@ struct PitchGameView: View {
         }()
         let sequence = presented.motion
         let motion = reduceMotion || sequence?.start == openingFinished ? nil : sequence
-        let canPlay = isMyTurn && snapshot.phase == "play" && showingTrick == nil
-            && motion == nil && submitted != snapshot.version
+        let isSubmitting = submitted == snapshot.version
+        let canPlay = isMyTurn && snapshot.phase == "play" && showingTrick == nil && motion == nil
         let playableIDs = canPlay ? Set(state.legal.playableCardIDs + state.legal.showOffCardIDs).subtracting(now.setAside) : []
         let release = reduceMotion ? nil : presented.release
         let playingHere = motion?.play?.seat == seatID
@@ -943,7 +949,7 @@ struct PitchGameView: View {
                         }
                     } else if !declaring {
                         let selfTurn = turnLabel(for: seatID, during: motion)
-                        if canPlay && state.legal.canAnnounceOut {
+                        if canPlay && !isSubmitting && state.legal.canAnnounceOut {
                             Button {
                                 submitTurn(["action": "announce_out"])
                             } label: {
@@ -952,8 +958,9 @@ struct PitchGameView: View {
                                     .frame(minHeight: 44)
                                     .background(.black.opacity(0.28), in: RoundedRectangle(cornerRadius: 9))
                                     .overlay(RoundedRectangle(cornerRadius: 9).stroke(.white.opacity(0.78)))
+                                    .contentShape(RoundedRectangle(cornerRadius: 9))
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(FeltChromePressStyle(cornerRadius: 9))
                             .accessibilityHint("Lay your remaining cards face up by the next dealer.")
                             .layoutPriority(1)
                         } else if let label = selfTurn {
@@ -998,7 +1005,7 @@ struct PitchGameView: View {
                     if snapshot.phase == "auction" {
                         candidateTrumpPreviewBar(profile: profile).position(x: w / 2, y: field + above / 2)
                     }
-                    placeCards(now, label: label, choices: playableIDs)
+                    placeCards(now, label: label, choices: playableIDs, isLocked: isSubmitting)
                 } else {
                     accessibleHandOverlay(now)
                 }
@@ -1062,21 +1069,27 @@ struct PitchGameView: View {
                 HStack(spacing: 10) {
                     if state.legal.canCut {
                         Button {
+                            guard submitted != snapshot.version else { return }
+                            submitted = snapshot.version
                             HouseHaptics.medium()
                             onAction(["action": "cut", "top_half_toward_dealer": true])
                         } label: {
                             Label("Cut Deck", systemImage: "scissors")
                         }
                         .buttonStyle(IvoryCommitButtonStyle(compact: profile.isCompact))
+                        .disabled(submitted == snapshot.version)
                     }
                     if state.legal.canDecline {
                         Button {
+                            guard submitted != snapshot.version else { return }
+                            submitted = snapshot.version
                             HouseHaptics.light()
                             onAction(["action": "decline"])
                         } label: {
                             Text("Tap (No Cut)")
                         }
                         .buttonStyle(FeltRaisedButtonStyle())
+                        .disabled(submitted == snapshot.version)
                     }
                 }
             } else {
@@ -1192,14 +1205,15 @@ struct PitchGameView: View {
                                 .font(.system(size: profile.isCompact ? 11.5 : 13, weight: .semibold))
                                 .foregroundStyle(HousePalette.textSecondary)
                                 .padding(.horizontal, 11)
-                                .frame(height: profile.isCompact ? 34 : 40)
+                                .frame(minHeight: 44)
                                 .background(HousePalette.raised, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 10, style: .continuous)
                                         .strokeBorder(HousePalette.hairlineStrong, lineWidth: 1)
                                 )
+                                .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(TableControlButtonStyle(cornerRadius: 10))
                     }
                 }
                 .disabled(submitted == snapshot.version)
@@ -1242,7 +1256,7 @@ struct PitchGameView: View {
                         }
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(FeltChromePressStyle(cornerRadius: 8))
                 .accessibilityLabel("Preview \(suit.playingSuit.spokenName) as trump")
                 .accessibilityAddTraits(active ? .isSelected : [])
             }
@@ -1394,6 +1408,8 @@ struct PitchGameView: View {
             )
             if state.legal.canNextHand {
                 Button {
+                    guard submitted != snapshot.version else { return }
+                    submitted = snapshot.version
                     HouseHaptics.medium()
                     onAction(["action": "next_hand"])
                 } label: {
@@ -1401,6 +1417,7 @@ struct PitchGameView: View {
                         .frame(maxWidth: profile.isCompact ? .infinity : 260)
                 }
                 .buttonStyle(IvoryCommitButtonStyle(compact: tight))
+                .disabled(submitted == snapshot.version)
             } else if let restart = menuExtras?.onStartNewGame, state.winner != nil || snapshot.finished {
                 DealAgainButton(restart: restart)
             }

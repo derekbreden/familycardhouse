@@ -124,6 +124,7 @@ struct QRScannerSheet: View {
                 }
                 .frame(minWidth: 230, minHeight: 50)
                 .padding(.horizontal, 20)
+                .contentShape(Rectangle())
             }
             .buttonStyle(FeltRaisedButtonStyle())
             .padding(.bottom, 30)
@@ -158,11 +159,16 @@ struct QRScannerSheet: View {
                     .buttonStyle(RoomButton(expanded: true))
                     #endif
 
-                    Button("Use an invite link") {
+                    Button {
                         dismiss()
+                    } label: {
+                        Text("Use an invite link")
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(Room.accent)
+                            .frame(maxWidth: .infinity, minHeight: 48)
+                            .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain).foregroundStyle(Room.accent)
-                    .frame(height: 48)
+                    .buttonStyle(RoomRowPressStyle())
                 }
                 .frame(maxWidth: 280)
                 .padding(.top, 6)

@@ -111,37 +111,57 @@ struct TilesGameView: View {
         min(2.0, max(1.0, boardZoom * pinchScale))
     }
 
+    private func clearTransientSelection() {
+        if selectedRackTileID != nil {
+            selectedRackTileID = nil
+        }
+        if confirmingPass {
+            confirmingPass = false
+        }
+        if visibleDictionaryCheckKey != nil {
+            visibleDictionaryCheckKey = nil
+        }
+    }
+
     var body: some View {
         GeometryReader { geo in
             let profile = TableLayoutProfile(size: geo.size)
-            VStack(spacing: 0) {
-                floatingStatusBar(profile: profile)
+            ZStack {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        clearTransientSelection()
+                    }
 
-                if let pending = state.pendingChallenge {
-                    pendingChallengeBar(pending, profile: profile)
-                        .padding(.leading, profile.isWide ? 20 : 12)
-                        .padding(.trailing, showPeekingScore ? (profile.isCompact ? 76 : 92) : (profile.isWide ? 20 : 12))
-                        .padding(.bottom, 4)
-                } else if showingDictionaryCheckBar, let check = state.lastDictionaryCheck {
-                    dictionaryCheckToastBar(check, profile: profile)
-                        .padding(.leading, profile.isWide ? 20 : 12)
-                        .padding(.trailing, showPeekingScore ? (profile.isCompact ? 76 : 92) : (profile.isWide ? 20 : 12))
-                        .padding(.bottom, 4)
-                } else if let lookup = state.lastChallengeLookup, !lookup.words.isEmpty, !(snapshot.finished && !showBoardAfterFinish) {
-                    lastChallengeLookupBar(lookup, profile: profile)
-                        .padding(.leading, profile.isWide ? 20 : 12)
-                        .padding(.trailing, showPeekingScore ? (profile.isCompact ? 76 : 92) : (profile.isWide ? 20 : 12))
-                        .padding(.bottom, 4)
-                }
+                VStack(spacing: 0) {
+                    floatingStatusBar(profile: profile)
 
-                if snapshot.finished && !showBoardAfterFinish {
-                    tilesFinishedPadView(profile: profile)
-                } else if profile.isPhoneLandscape {
-                    phoneLandscapeLayout(size: geo.size, profile: profile)
-                } else if profile.isLandscape {
-                    landscapeLayout(size: geo.size, profile: profile)
-                } else {
-                    portraitLayout(size: geo.size, profile: profile)
+                    if let pending = state.pendingChallenge {
+                        pendingChallengeBar(pending, profile: profile)
+                            .padding(.leading, profile.isWide ? 20 : 12)
+                            .padding(.trailing, showPeekingScore ? (profile.isCompact ? 76 : 92) : (profile.isWide ? 20 : 12))
+                            .padding(.bottom, 4)
+                    } else if showingDictionaryCheckBar, let check = state.lastDictionaryCheck {
+                        dictionaryCheckToastBar(check, profile: profile)
+                            .padding(.leading, profile.isWide ? 20 : 12)
+                            .padding(.trailing, showPeekingScore ? (profile.isCompact ? 76 : 92) : (profile.isWide ? 20 : 12))
+                            .padding(.bottom, 4)
+                    } else if let lookup = state.lastChallengeLookup, !lookup.words.isEmpty, !(snapshot.finished && !showBoardAfterFinish) {
+                        lastChallengeLookupBar(lookup, profile: profile)
+                            .padding(.leading, profile.isWide ? 20 : 12)
+                            .padding(.trailing, showPeekingScore ? (profile.isCompact ? 76 : 92) : (profile.isWide ? 20 : 12))
+                            .padding(.bottom, 4)
+                    }
+
+                    if snapshot.finished && !showBoardAfterFinish {
+                        tilesFinishedPadView(profile: profile)
+                    } else if profile.isPhoneLandscape {
+                        phoneLandscapeLayout(size: geo.size, profile: profile)
+                    } else if profile.isLandscape {
+                        landscapeLayout(size: geo.size, profile: profile)
+                    } else {
+                        portraitLayout(size: geo.size, profile: profile)
+                    }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -187,7 +207,9 @@ struct TilesGameView: View {
         }
         .onChange(of: snapshot.version) { _, _ in
             submittedVersion = nil
-            if exchangeMode {
+        }
+        .onChange(of: state.legal.canExchange) { _, canEx in
+            if !canEx && exchangeMode {
                 exchangeMode = false
                 exchangeTileIDs.removeAll()
             }
@@ -210,6 +232,7 @@ struct TilesGameView: View {
         }
         .onChange(of: snapshot.finished) { _, finished in
             if finished {
+                clearDraft()
                 showScoreSheet = false
             } else {
                 showBoardAfterFinish = false
@@ -265,8 +288,8 @@ struct TilesGameView: View {
                             .font(.system(size: 11.5, weight: .bold))
                     }
                     .foregroundStyle(zoomed ? HousePalette.selectedChipInk : HousePalette.textPrimary)
-                    .padding(.horizontal, 9)
-                    .frame(height: 28)
+                    .padding(.horizontal, 11)
+                    .frame(minHeight: 36)
                     .background(
                         zoomed ? HousePalette.selectedChipBg : HousePalette.chromeBg,
                         in: Capsule()
@@ -277,8 +300,9 @@ struct TilesGameView: View {
                             lineWidth: 1
                         )
                     )
+                    .contentShape(Capsule())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(FeltChromePressStyle(cornerRadius: 18))
                 .accessibilityLabel(zoomed ? "Reset board zoom to 1x" : "Zoom in on board")
             }
 
@@ -552,17 +576,13 @@ struct TilesGameView: View {
                 }
             }
 
-        return Group {
-            if zoom > 1.02 {
-                ScrollView([.horizontal, .vertical], showsIndicators: true) {
-                    crosswordBoard(side: scaledSide)
-                }
-                .frame(width: baseSide, height: baseSide)
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            } else {
-                crosswordBoard(side: baseSide)
-            }
+        return ScrollView([.horizontal, .vertical], showsIndicators: zoom > 1.02) {
+            crosswordBoard(side: scaledSide)
         }
+        .scrollDisabled(zoom <= 1.02)
+        .frame(width: baseSide, height: baseSide)
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .shadow(color: Color.black.opacity(0.42), radius: 8, y: 4)
         .simultaneousGesture(magnify)
     }
 
@@ -589,7 +609,9 @@ struct TilesGameView: View {
             RoundedRectangle(cornerRadius: 10, style: .continuous)
                 .strokeBorder(HousePalette.dealerDiscBorder.opacity(0.32), lineWidth: 1.5)
         )
-        .shadow(color: Color.black.opacity(0.42), radius: 8, y: 4)
+        .onTapGesture {
+            clearTransientSelection()
+        }
     }
 
     private func bonusAccessibilityName(_ bonus: TilesBonusSquareWire) -> String {
@@ -642,47 +664,69 @@ struct TilesGameView: View {
         size: CGFloat
     ) -> some View {
         let bonus = cell?.bonus ?? .none
-        return Button {
-            handleBoardCellTap(row: row, col: col, occupied: cell?.tile != nil, draft: draft)
-        } label: {
-            ZStack {
-                if let placed = cell?.tile {
-                    let isLastMove = state.moveNumber > 0 && placed.moveNumber == state.moveNumber
-                    boardTileFace(
-                        letter: placed.letter,
-                        points: placed.points,
-                        isBlank: placed.isBlank,
-                        isStaged: false,
-                        isLastMove: isLastMove,
-                        underBonus: isLastMove ? bonus : .none,
-                        size: size
-                    )
-                } else if let draft {
-                    boardTileFace(
-                        letter: draft.assignedLetter,
-                        points: draft.tile.points,
-                        isBlank: draft.tile.isBlank,
-                        isStaged: true,
-                        isLastMove: false,
-                        underBonus: bonus,
-                        size: size
-                    )
-                } else if let returned {
-                    returnedLetter(returned, size: size)
-                } else {
-                    RoundedRectangle(cornerRadius: 2.5, style: .continuous)
-                        .fill(bonusBackground(bonus))
-                    if !bonus.badgeLabel.isEmpty {
-                        Text(bonus.badgeLabel)
-                            .font(.system(size: max(6.5, size * 0.34), weight: .heavy))
-                            .foregroundStyle(bonusForeground(bonus))
-                    }
+        let occupied = cell?.tile != nil
+        let canDropEmpty = !occupied && draft == nil && state.legal.canPlayTiles && !exchangeMode && !snapshot.finished && !isActionLocked && selectedRackTileID != nil
+        let canAct = draft != nil || canDropEmpty
+        let cellFace = ZStack {
+            if let placed = cell?.tile {
+                let isLastMove = state.moveNumber > 0 && placed.moveNumber == state.moveNumber
+                boardTileFace(
+                    letter: placed.letter,
+                    points: placed.points,
+                    isBlank: placed.isBlank,
+                    isStaged: false,
+                    isLastMove: isLastMove,
+                    underBonus: isLastMove ? bonus : .none,
+                    size: size
+                )
+            } else if let draft {
+                boardTileFace(
+                    letter: draft.assignedLetter,
+                    points: draft.tile.points,
+                    isBlank: draft.tile.isBlank,
+                    isStaged: true,
+                    isLastMove: false,
+                    underBonus: bonus,
+                    size: size
+                )
+            } else if let returned {
+                returnedLetter(returned, size: size)
+            } else {
+                RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                    .fill(bonusBackground(bonus))
+                if !bonus.badgeLabel.isEmpty {
+                    Text(bonus.badgeLabel)
+                        .font(.system(size: max(6.5, size * 0.34), weight: .heavy))
+                        .foregroundStyle(bonusForeground(bonus))
                 }
             }
-            .frame(width: size, height: size)
+
+            if canDropEmpty {
+                RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                    .strokeBorder(CardHandTone.blue.opacity(0.35), lineWidth: 0.9)
+                    .allowsHitTesting(false)
+            }
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(boardCellAccessibilityLabel(cell: cell, draft: draft, returned: returned, row: row, col: col, bonus: bonus))
+        .frame(width: size, height: size)
+
+        let a11yLabel = boardCellAccessibilityLabel(cell: cell, draft: draft, returned: returned, row: row, col: col, bonus: bonus)
+
+        return Group {
+            if canAct {
+                Button {
+                    handleBoardCellTap(row: row, col: col, occupied: occupied, draft: draft)
+                } label: {
+                    cellFace
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(DirectTableButtonStyle())
+                .accessibilityLabel(a11yLabel)
+            } else {
+                cellFace
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(a11yLabel)
+            }
+        }
     }
 
     private func returnedLetter(_ tile: TilesReturnedTileWire, size: CGFloat) -> some View {
@@ -817,7 +861,7 @@ struct TilesGameView: View {
 
     private func walnutRackRow(availableWidth: CGFloat, compact: Bool) -> some View {
         let outerPad: CGFloat = compact ? 8 : 14
-        let controlW: CGFloat = compact ? 32 : 38
+        let controlW: CGFloat = compact ? 36 : 40
         let rowSpacing: CGFloat = compact ? 5 : 10
         let rackInnerPad: CGFloat = compact ? 7 : 12
         let tileGap: CGFloat = compact ? 4 : 7
@@ -831,23 +875,28 @@ struct TilesGameView: View {
         let maxTileSide: CGFloat = compact ? 42 : 52
         let fittedSide = floor((availableWidth - fixedReserve) / CGFloat(slotCount))
         let tileSide = max(26, min(maxTileSide, fittedSide))
+        let controlH = max(38, tileSide)
         let letterSize = max(14, round(tileSide * 0.52))
         let pointsSize = max(7.5, round(tileSide * 0.22))
         let activeRack = canInteractWithRack
+        let canShuffle = orderedVisibleRack.count > 1 && !snapshot.finished
 
         return HStack(spacing: rowSpacing) {
             Button {
+                guard canShuffle else { return }
                 HouseHaptics.light()
                 shuffleRack()
             } label: {
                 Image(systemName: "shuffle")
                     .font(.system(size: compact ? 13 : 15, weight: .bold))
                     .foregroundStyle(HousePalette.parchmentChip)
-                    .frame(width: controlW, height: tileSide)
-                    .background(HousePalette.chromeBg, in: RoundedRectangle(cornerRadius: 9))
-                    .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(HousePalette.chromeHairline, lineWidth: 1))
+                    .frame(width: controlW, height: controlH)
+                    .background(HousePalette.chromeBg, in: Capsule())
+                    .overlay(Capsule().strokeBorder(HousePalette.chromeHairline, lineWidth: 1))
+                    .contentShape(Capsule())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(TableControlButtonStyle(cornerRadius: controlH / 2))
+            .disabled(!canShuffle)
             .accessibilityLabel("Shuffle rack")
 
             // Sculpted single-row walnut groove holding up to 7 tiles (gently shaded & locked off-turn!)
@@ -862,77 +911,87 @@ struct TilesGameView: View {
                         }
                         return "Blank tile"
                     }()
-
-                    Button {
-                        guard activeRack else { return }
-                        HouseHaptics.selection()
-                        confirmingPass = false
-                        if exchangeMode {
-                            if exchangeTileIDs.contains(tile.id) {
-                                exchangeTileIDs.remove(tile.id)
-                            } else {
-                                exchangeTileIDs.insert(tile.id)
-                            }
-                        } else {
-                            selectedRackTileID = (selectedRackTileID == tile.id) ? nil : tile.id
-                        }
-                    } label: {
-                        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        ZStack {
-                            shape
-                                .fill(
-                                    LinearGradient(
-                                        colors: [CardHandTone.stock, HousePalette.parchmentChip],
-                                        startPoint: .topLeading,
-                                        endPoint: .bottomTrailing
-                                    )
+                    let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    let tileFace = ZStack {
+                        shape
+                            .fill(
+                                LinearGradient(
+                                    colors: [CardHandTone.stock, HousePalette.parchmentChip],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
                                 )
-                            if let letter = tile.letter {
-                                Text(letter.uppercased())
-                                    .font(.system(size: letterSize, weight: .black, design: .rounded))
-                                    .foregroundStyle(HousePalette.parchmentInk)
-                                    .offset(x: -1.5, y: activeRack && !isSelected ? 1 : -1.5)
-                                VStack {
-                                    Spacer(minLength: 0)
-                                    HStack {
-                                        Spacer(minLength: 0)
-                                        Text("\(tile.points)")
-                                            .font(.system(size: pointsSize, weight: .heavy).monospacedDigit())
-                                            .foregroundStyle(HousePalette.parchmentInk.opacity(0.84))
-                                            .padding(.trailing, 3)
-                                            .padding(.bottom, 1.5)
-                                    }
-                                }
-                            }
-
-                            // Pitch-aligned focus treatment: blue top rim when active, gentle 0.145 resting shade off-turn!
-                            if !activeRack {
-                                shape.fill(Color.black.opacity(0.145))
-                                    .allowsHitTesting(false)
-                            } else if !isSelected {
-                                VStack(spacing: 0) {
-                                    CardHandTone.blueHighlight.frame(height: 1)
-                                    CardHandTone.blue.frame(height: 3)
-                                    Spacer(minLength: 0)
-                                }
-                                .clipShape(shape)
-                                .allowsHitTesting(false)
-                            }
-
-                            shape.strokeBorder(
-                                isSelected ? CardHandTone.blue : HousePalette.dealerDiscBorder,
-                                lineWidth: isSelected ? 2.4 : 1
                             )
+                        if let letter = tile.letter {
+                            Text(letter.uppercased())
+                                .font(.system(size: letterSize, weight: .black, design: .rounded))
+                                .foregroundStyle(HousePalette.parchmentInk)
+                                .offset(x: -1.5, y: activeRack && !isSelected ? 1 : -1.5)
+                            VStack {
+                                Spacer(minLength: 0)
+                                HStack {
+                                    Spacer(minLength: 0)
+                                    Text("\(tile.points)")
+                                        .font(.system(size: pointsSize, weight: .heavy).monospacedDigit())
+                                        .foregroundStyle(HousePalette.parchmentInk.opacity(0.84))
+                                        .padding(.trailing, 3)
+                                        .padding(.bottom, 1.5)
+                                }
+                            }
                         }
-                        .saturation(activeRack ? 1 : 0.94)
-                        .frame(width: tileSide, height: tileSide)
-                        .shadow(color: Color.black.opacity(activeRack ? 0.36 : 0.22), radius: 3, y: 2)
-                        .offset(y: isSelected ? -8 : 0)
+
+                        // Pitch-aligned focus treatment: blue top rim when active, gentle 0.145 resting shade off-turn!
+                        if !activeRack {
+                            shape.fill(Color.black.opacity(0.145))
+                                .allowsHitTesting(false)
+                        } else if !isSelected {
+                            VStack(spacing: 0) {
+                                CardHandTone.blueHighlight.frame(height: 1)
+                                CardHandTone.blue.frame(height: 3)
+                                Spacer(minLength: 0)
+                            }
+                            .clipShape(shape)
+                            .allowsHitTesting(false)
+                        }
+
+                        shape.strokeBorder(
+                            isSelected ? CardHandTone.blue : HousePalette.dealerDiscBorder,
+                            lineWidth: isSelected ? 2.4 : 1
+                        )
                     }
-                    .buttonStyle(.plain)
-                    .disabled(!activeRack)
-                    .accessibilityLabel(tileAccessibility)
-                    .accessibilityAddTraits(isSelected ? .isSelected : [])
+                    .saturation(activeRack ? 1 : 0.94)
+                    .frame(width: tileSide, height: tileSide)
+                    .shadow(color: Color.black.opacity(activeRack ? 0.36 : 0.22), radius: 3, y: 2)
+                    .offset(y: isSelected ? -8 : 0)
+
+                    if activeRack {
+                        Button {
+                            HouseHaptics.selection()
+                            confirmingPass = false
+                            if exchangeMode {
+                                if exchangeTileIDs.contains(tile.id) {
+                                    exchangeTileIDs.remove(tile.id)
+                                } else {
+                                    exchangeTileIDs.insert(tile.id)
+                                }
+                            } else {
+                                selectedRackTileID = (selectedRackTileID == tile.id) ? nil : tile.id
+                            }
+                        } label: {
+                            tileFace
+                                .contentShape(shape)
+                        }
+                        .buttonStyle(DirectTableButtonStyle())
+                        .accessibilityLabel(tileAccessibility)
+                        .accessibilityAddTraits(isSelected ? .isSelected : [])
+                    } else {
+                        tileFace
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                clearTransientSelection()
+                            }
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel(tileAccessibility)
+                    }
                 }
             }
             .padding(.horizontal, rackInnerPad)
@@ -961,11 +1020,12 @@ struct TilesGameView: View {
                     Image(systemName: "arrow.uturn.down")
                         .font(.system(size: compact ? 13 : 15, weight: .bold))
                         .foregroundStyle(HousePalette.parchmentChip)
-                        .frame(width: controlW, height: tileSide)
-                        .background(HousePalette.chromeBg, in: RoundedRectangle(cornerRadius: 9))
-                        .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(HousePalette.chromeHairline, lineWidth: 1))
+                        .frame(width: controlW, height: controlH)
+                        .background(HousePalette.chromeBg, in: Capsule())
+                        .overlay(Capsule().strokeBorder(HousePalette.chromeHairline, lineWidth: 1))
+                        .contentShape(Capsule())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(TableControlButtonStyle(cornerRadius: controlH / 2))
                 .accessibilityLabel("Recall tiles")
             }
         }
@@ -1077,8 +1137,9 @@ struct TilesGameView: View {
                         lineWidth: 1
                     )
             )
+            .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(FeltChromePressStyle(cornerRadius: 11))
     }
 
     private func lastChallengeLookupBar(_ lookup: TilesChallengeLookupWire, profile: TableLayoutProfile) -> some View {
@@ -1296,8 +1357,9 @@ struct TilesGameView: View {
                                     .strokeBorder(woodTileBorder, lineWidth: 1.2)
                             )
                             .shadow(color: Color.black.opacity(0.14), radius: 2, y: 1)
+                            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(DirectTableButtonStyle())
                     .accessibilityLabel("Assign blank as \(ch)")
                 }
             }

@@ -23,7 +23,7 @@ struct PitchCallLayout {
         gap = space
         if let options {
             let slots = options + 2
-            let preferred: CGFloat = inlineAction || width < 340 ? 38 : 42
+            let preferred: CGFloat = inlineAction || width < 340 ? 40 : 44
             let capacity = max(4, Int((self.width + space) / (preferred + space)))
             let lines = max(2, (slots + capacity - 1) / capacity)
             rows = lines
@@ -34,7 +34,8 @@ struct PitchCallLayout {
         }
         let gaps = CGFloat(rows - 1) * space
         let ideal: CGFloat = options == nil ? 70 : width >= 450 ? 66 : 55
-        tile = min(ideal, max(31, floor((available - fixed - gaps) / CGFloat(rows))))
+        let minTile: CGFloat = options == nil ? 44 : 42
+        tile = min(ideal, max(minTile, floor((available - fixed - gaps) / CGFloat(rows))))
         height = min(available, fixed + tile * CGFloat(rows) + gaps)
     }
 }
@@ -90,7 +91,6 @@ struct PitchCall: View {
             }
         }
         .frame(width: layout.width, height: layout.height)
-        .buttonStyle(.plain)
         .disabled(busy)
     }
 
@@ -98,13 +98,14 @@ struct PitchCall: View {
         Button(action: accept) {
             Text(actionTitle)
                 .font(.system(size: layout.inlineAction ? 16 : 19, weight: .bold))
-                .foregroundStyle(canConfirm ? Color.white : Color.white.opacity(0.73))
+                .foregroundStyle(Color.white)
                 .lineLimit(1).minimumScaleFactor(0.76)
                 .padding(.horizontal, 4)
                 .frame(maxWidth: .infinity, minHeight: 46)
-                .background(canConfirm ? blue : Color.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 8))
+                .background(canConfirm ? blue : Color.white.opacity(0.22), in: RoundedRectangle(cornerRadius: 8))
                 .contentShape(Rectangle())
         }
+        .buttonStyle(TableControlButtonStyle(cornerRadius: 8))
         .accessibilityLabel(picked.map { "Call \($0.spoken)" } ?? actionTitle)
         .disabled(!canConfirm)
     }
@@ -121,6 +122,7 @@ struct PitchCall: View {
             Spacer(minLength: 0)
             if let trump, options != nil {
                 Button {
+                    HouseHaptics.light()
                     selected = nil
                     calling = false
                 } label: {
@@ -133,10 +135,12 @@ struct PitchCall: View {
                         Text("Change").underline().padding(.leading, 3)
                             .foregroundStyle(HousePalette.textSecondary)
                     }
+                    .padding(.horizontal, 6)
                     .frame(minHeight: 44)
                     .contentShape(Rectangle())
                     .lineLimit(1).minimumScaleFactor(0.8)
                 }
+                .buttonStyle(TableControlButtonStyle(cornerRadius: 8))
                 .accessibilityLabel("Change trump, currently \(trump.playingSuit.spokenName)")
             }
         }
@@ -231,6 +235,7 @@ struct PitchCall: View {
     private func choice<Content: View>(width: CGFloat, isPicked: Bool, label: String, outline: Bool = false,
                                       select: @escaping () -> Void, @ViewBuilder content: () -> Content) -> some View {
         Button {
+            guard !isPicked else { return }
             HouseHaptics.selection()
             select()
         } label: {
@@ -249,6 +254,7 @@ struct PitchCall: View {
                 }
                 .contentShape(Rectangle())
         }
+        .buttonStyle(RoomChoicePressStyle(isSelected: isPicked, cornerRadius: 6))
         .accessibilityLabel(label)
         .accessibilityAddTraits(isPicked ? .isSelected : [])
     }

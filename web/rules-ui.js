@@ -1,7 +1,7 @@
 import { shortPrint } from './games/prints.js';
 import { face, pitchFan, nertsBack } from './games/pitch-deck.js';
 import { sameColorSuit, SUIT_NAMES, SUIT_SYMBOLS } from './games/common.js';
-import { choice, element, sheet, toggle } from './settings.js';
+import { choice, element, focusIfKeyboard, sheet, toggle } from './settings.js';
 
 const pitchModes = {
   thirteen: {
@@ -180,7 +180,9 @@ function stepper(key, title, value, min, max, change) {
   input.name = key;
   input.setAttribute('aria-label', title);
   const minus = element('button', '', '−');
+  minus.type = 'button';
   const plus = element('button', '', '+');
+  plus.type = 'button';
   function update() {
     minus.disabled = input.valueAsNumber <= min;
     plus.disabled = input.valueAsNumber >= max;
@@ -1136,6 +1138,7 @@ export function openRules(options) {
   const sub = element('small', 'muted');
   heading.append(sub);
   const cancel = element('button', 'plain', 'Cancel');
+  cancel.type = 'button';
   cancel.onclick = () => dialog.close();
   const actions = element('div', 'sheet-actions');
   actions.append(cancel, done);
@@ -1190,7 +1193,7 @@ export function openRules(options) {
     if (['auto_challenge_all_words', 'scoring_mode', 'extra_high_value_tiles', 'manual_count_aloud'].includes(key)) {
       const pos = body.scrollTop;
       draw();
-      (body.querySelector(`[name="${key}"][value="${value}"]`) || body.querySelector(`[name="${key}"]`))?.focus({ preventScroll: true });
+      focusIfKeyboard(body.querySelector(`[name="${key}"][value="${value}"]`) || body.querySelector(`[name="${key}"]`), { preventScroll: true });
       body.scrollTop = pos;
     }
     refresh();

@@ -5,33 +5,43 @@ struct GameShelfView: View {
     @Bindable var session: HouseSessionModel
     @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showGuide = false
     @State private var showFamily = false
 
     var body: some View {
-        if showFamily {
-            WelcomeHomeView(session: session, returnToPlay: { showFamily = false })
-        } else {
-            GeometryReader { geometry in
-                let size = geometry.size
-                let columns = typeSize.isAccessibilitySize ? 1 : (size.width >= 620 ? 3 : 2)
-                let content = picker(size: size, columns: columns)
-                ViewThatFits(in: .vertical) {
-                    content
-                    ScrollView { content }
+        Group {
+            if showFamily {
+                WelcomeHomeView(session: session, returnToPlay: {
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                        showFamily = false
+                    }
+                })
+                .transition(.opacity)
+            } else {
+                GeometryReader { geometry in
+                    let size = geometry.size
+                    let columns = typeSize.isAccessibilitySize ? 1 : (size.width >= 620 ? 3 : 2)
+                    let content = picker(size: size, columns: columns)
+                    ViewThatFits(in: .vertical) {
+                        content
+                        ScrollView { content }
+                            .scrollBounceBehavior(.basedOnSize)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(FeltBackgroundView(style: .house))
+                .foregroundStyle(HousePalette.brandCreamText)
+                .sheet(isPresented: $showGuide) {
+                    HouseGamesGuideView(session: session)
+                }
+                #if os(iOS)
+                .toolbar(.hidden, for: .navigationBar)
+                #endif
+                .transition(.opacity)
             }
-            .background(FeltBackgroundView(style: .house))
-            .foregroundStyle(HousePalette.brandCreamText)
-            .buttonStyle(.plain)
-            .sheet(isPresented: $showGuide) {
-                HouseGamesGuideView(session: session)
-            }
-            #if os(iOS)
-            .toolbar(.hidden, for: .navigationBar)
-            #endif
         }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: showFamily)
     }
 
     private func picker(size: CGSize, columns: Int) -> some View {
@@ -45,13 +55,27 @@ struct GameShelfView: View {
         let cardWidth = min(size.width * 0.112, rowHeight * (compact ? 0.22 : 0.25), wide ? 65 : 48)
         return VStack(alignment: .leading, spacing: 0) {
             HStack {
-                Button { dismiss() } label: {
-                    Label("Home", systemImage: "chevron.backward").frame(minHeight: 44)
+                Button {
+                    HouseHaptics.light()
+                    dismiss()
+                } label: {
+                    Label("Home", systemImage: "chevron.backward")
+                        .padding(.horizontal, 8)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(FeltChromePressStyle())
                 Spacer()
-                Button { session.showPrefsSheet = true } label: {
-                    Text("Settings").frame(minHeight: 44)
+                Button {
+                    HouseHaptics.light()
+                    session.showPrefsSheet = true
+                } label: {
+                    Text("Settings")
+                        .padding(.horizontal, 8)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(FeltChromePressStyle())
             }
             .font(.body.weight(.medium))
             Spacer(minLength: compact ? 0 : 10)
@@ -60,9 +84,17 @@ struct GameShelfView: View {
                     .font(.system(.largeTitle, design: .serif, weight: .semibold))
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
-                Button { showGuide = true } label: {
-                    Text("House Rules").font(.body.weight(.semibold)).frame(minHeight: 44)
+                Button {
+                    HouseHaptics.light()
+                    showGuide = true
+                } label: {
+                    Text("House Rules")
+                        .font(.body.weight(.semibold))
+                        .padding(.horizontal, 8)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(FeltChromePressStyle())
             }
             Text("Computer players fill the other seats.")
                 .font(.subheadline).foregroundStyle(HousePalette.brandBridgeText)
@@ -89,7 +121,9 @@ struct GameShelfView: View {
 
             Button {
                 HouseHaptics.light()
-                showFamily = true
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                    showFamily = true
+                }
             } label: {
                 Label {
                     Text("Host or join a table").underline()
@@ -100,6 +134,7 @@ struct GameShelfView: View {
                 .frame(maxWidth: .infinity, minHeight: 48)
                 .contentShape(Rectangle())
             }
+            .buttonStyle(FeltChromePressStyle())
             .padding(.top, compact ? 4 : 10)
             Spacer(minLength: 0)
         }
@@ -179,7 +214,7 @@ struct GameRow: View {
             .frame(maxWidth: .infinity)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(RoomRowPressStyle())
         .accessibilityHint("Change house rules")
     }
 }

@@ -1,3 +1,4 @@
+import { focusIfKeyboard } from '../settings.js';
 import { back, pip } from './pitch-deck.js';
 import { mountPitch, pitchFace, pitchPace } from './pitch-table.js';
 import {
@@ -34,6 +35,9 @@ function pitchStateFor(root) {
     chosenPartnerRank: null,
     lastHandVersionKey: '',
     bookDialog: null,
+    deferredRender: null,
+    waitingSwipeFlush: false,
+    renderedVersion: -1,
   }), 'pitch');
 }
 
@@ -96,7 +100,7 @@ function partnerCardOptions(suit, hand, pointsMode = 'thirteen', firstJokerHigh 
 
 const pendingChoices = new WeakMap();
 
-function buildTrumpChoice(root, view, ctx, callPartner, options, pState) {
+function buildTrumpChoice(root, view, ctx, callPartner, options, pState, onSuitPick) {
   const calling = callPartner && pState.partnerStepActive && pState.chosenSuit;
   const well = document.createElement('div');
   well.className = 'bid-well pc-decision';
@@ -189,11 +193,19 @@ function buildTrumpChoice(root, view, ctx, callPartner, options, pState) {
     updateCall();
   } else {
     for (const suit of ['clubs', 'diamonds', 'hearts', 'spades']) {
-      const option = button('pc-suit', '', event => {
+      const option = button('pc-suit', '', () => {
         pState.chosenSuit = suit;
         pState.chosenPartnerRank = null;
-        redraw(event, '.pc-suits [aria-pressed=true]');
+        for (const b of group.children) {
+          b.setAttribute('aria-pressed', String(b.value === suit));
+        }
+        commit.disabled = false;
+        commit.textContent = callPartner
+          ? 'Choose a card'
+          : 'Make ' + SUIT_NAMES[suit].toLowerCase() + ' trump';
+        if (!onSuitPick?.(suit)) ctx.rerender();
       });
+      option.value = suit;
       option.innerHTML = pip(suit);
       option.append(SUIT_NAMES[suit]);
       option.setAttribute('aria-pressed', String(pState.chosenSuit === suit));
@@ -287,6 +299,45 @@ export function renderPitch(root, view, ctx) {
   const allowCallJoker = rules.allow_call_joker ?? false;
 
   const pState = pitchStateFor(root);
+  // Never tear down the Pitch surface while the player is actively holding/swiping a card upward.
+  const activeSwipe = !ctx.newGame && root.querySelector('.pc-hand:not([data-submitting="true"]) .pc-held.pulling');
+  if (activeSwipe) {
+    pState.deferredRender = { view, ctx };
+    if (!pState.waitingSwipeFlush) {
+      pState.waitingSwipeFlush = true;
+      const flush = () => {
+        window.removeEventListener('pointerup', flush, true);
+        window.removeEventListener('pointercancel', flush, true);
+        setTimeout(() => {
+          pState.waitingSwipeFlush = false;
+          const pending = pState.deferredRender;
+          if (!pending) return;
+          if (root.querySelector('.pc-hand:not([data-submitting="true"]) .pc-held.pulling')) return;
+          const submittingHand = root.querySelector('.pc-hand[data-submitting="true"]');
+          if (submittingHand && pending.view.version <= pState.renderedVersion) {
+            pState.deferredRender = null;
+            return;
+          }
+          pState.deferredRender = null;
+          renderPitch(root, pending.view, pending.ctx);
+        }, 0);
+      };
+      window.addEventListener('pointerup', flush, true);
+      window.addEventListener('pointercancel', flush, true);
+    }
+    return;
+  }
+  pState.deferredRender = null;
+  pState.renderedVersion = view.version;
+
+  const reorderHandInPlace = (nextTrumpSuit) => {
+    const surface = root.querySelector('.pitch-surface');
+    if (surface?._reorderHand) {
+      const nextOrdered = orderPitchHand(handRaw, { trumpSuit: nextTrumpSuit, pointsMode, firstJokerHigh });
+      return Boolean(surface._reorderHand(nextOrdered, nextTrumpSuit));
+    }
+    return false;
+  };
   const handKey = `${me}:${st.hand_number || 0}:${st.dealer || ''}:${view.phase}`;
   if (ctx.newGame) pState.previewTrumpSuit = null;
   if (ctx.newGame || handKey !== pState.lastHandVersionKey) {
@@ -642,7 +693,7 @@ export function renderPitch(root, view, ctx) {
       const options = pState.partnerStepActive && pState.chosenSuit
         ? partnerCardOptions(pState.chosenSuit, handRaw, pointsMode, firstJokerHigh, allowCallJoker).filter(opt => !opt.held)
         : [];
-      centerEl.append(buildTrumpChoice(root, view, ctx, chooseAction.call_partner, options, pState));
+      centerEl.append(buildTrumpChoice(root, view, ctx, chooseAction.call_partner, options, pState, reorderHandInPlace));
     }
   } else if (view.phase === 'kitty') {
     const kit = document.createElement('div');
@@ -809,7 +860,7 @@ export function renderPitch(root, view, ctx) {
       next.className = 'btn primary pitch-next-hand-btn';
       next.textContent = ctx.nextHandLabel || 'Deal Next Hand';
       next.onclick = () => {
-        if (next.disabled || !next.isConnected) return;
+        if (next.disabled || next.dataset.pending === 'true' || !next.isConnected) return;
         lockActionButtons(next);
         sendAction({ action: 'next_hand' });
       };
@@ -832,12 +883,19 @@ export function renderPitch(root, view, ctx) {
     for (const s of ['spades', 'hearts', 'clubs', 'diamonds']) {
       const b = document.createElement('button');
       b.type = 'button';
+      b.dataset.suit = s;
       b.className = 'pitch-suit-dot ' + s + ((s === 'hearts' || s === 'diamonds') ? ' red' : '') + (pState.previewTrumpSuit === s ? ' active' : '');
+      b.setAttribute('aria-pressed', String(pState.previewTrumpSuit === s));
       b.textContent = SUIT_SYMBOLS[s];
       b.title = `Preview ${SUIT_NAMES[s]} as trump`;
       b.onclick = () => {
         pState.previewTrumpSuit = pState.previewTrumpSuit === s ? null : s;
-        rerender();
+        for (const dot of row.querySelectorAll('.pitch-suit-dot')) {
+          const active = dot.dataset.suit === pState.previewTrumpSuit;
+          dot.classList.toggle('active', active);
+          dot.setAttribute('aria-pressed', String(active));
+        }
+        if (!reorderHandInPlace(pState.previewTrumpSuit)) rerender();
       };
       row.append(b);
     }
@@ -1186,7 +1244,10 @@ function pitchTricks(root, view, ctx, pState) {
     }
     const close = trickButton('Done', () => book.close());
     const header = element('div', 'pt-book-head');
-    header.append(element('h2', '', 'Hand ' + s.hand_number), close);
+    const heading = element('h2', '', 'Hand ' + s.hand_number);
+    heading.tabIndex = -1;
+    heading.autofocus = true;
+    header.append(heading, close);
     const pages = element('div', 'pt-pages');
     const detail = element('div', 'pt-detail');
     detail.setAttribute('aria-live', 'polite');
@@ -1252,7 +1313,7 @@ function pitchTricks(root, view, ctx, pState) {
           read(found, a.card.id);
           if (detail.getBoundingClientRect().top < book.getBoundingClientRect().top) {
             book.scrollTop = 0;
-            pages.querySelector('[aria-pressed=true]')?.focus({preventScroll: true});
+            focusIfKeyboard(pages.querySelector('[aria-pressed=true]'), { preventScroll: true });
           }
         }, 'pt-award') : element('div', 'pt-award');
         if (found) item.value = a.card.id;
@@ -1272,7 +1333,7 @@ function pitchTricks(root, view, ctx, pState) {
       snapshot.review = null;
       if (pState.bookDialog === book) pState.bookDialog = null;
       book.remove();
-      if (book._source?.isConnected) book._source.focus({preventScroll: true});
+      if (book._source?.isConnected) focusIfKeyboard(book._source, { preventScroll: true });
     };
     book.onclick = e => {
       if (e.target !== book) return;
@@ -1452,22 +1513,31 @@ function pitchTricks(root, view, ctx, pState) {
         const moving = papers.map((node,i) => node.animate([from[i], {}], {
           duration:pitchPace.sweep, delay:-elapsed, easing:'ease-in-out', fill:'backwards',
         }));
-        const review = document.createElement('button');
-        review.className = 'pc-open-trick';
-        review.type = 'button';
-        review.setAttribute('aria-label', 'Review trick ' + last.number + ', won by ' + name(last.winner));
-        review.onclick = () => openBook(last.number, null, review);
-        winner.append(review);
         const final = last.plays.at(-1);
         winner.querySelector('.pc-player').replaceChildren(
           element('strong', '', name(last.winner) + ' won'),
           element('span', '', name(final.seat) + ' played ' + describe(final.card))
         );
+        const mountReview = () => {
+          if (!stage.isConnected || !winner.isConnected || winner.querySelector('.pc-open-trick')) return;
+          const review = document.createElement('button');
+          review.className = 'pc-open-trick';
+          review.type = 'button';
+          review.setAttribute('aria-haspopup', 'dialog');
+          review.setAttribute('aria-label', 'Review trick ' + last.number + ', won by ' + name(last.winner));
+          review.onclick = () => openBook(last.number, null, review);
+          winner.append(review);
+        };
         if (moving.length) {
           Promise.allSettled(moving.map(a => a.finished)).then(() => {
-            if (stage.isConnected) after(duration, resume);
+            if (!stage.isConnected || pitchTables.get(root) !== snapshot) return;
+            mountReview();
+            after(duration, resume);
           });
-        } else after(duration, resume);
+        } else {
+          mountReview();
+          after(duration, resume);
+        }
       }
       function resume() {
         snapshot.holdUntil = 0;

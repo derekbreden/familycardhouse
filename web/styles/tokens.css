@@ -103,7 +103,21 @@
 /* Base Document & Typography */
 * { box-sizing: border-box; }
 
-html { margin: 0; padding: 0; min-height: 100%; background: var(--room); }
+html {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  background: var(--room);
+  -webkit-tap-highlight-color: transparent;
+}
+
+body.in-game {
+  overscroll-behavior: none;
+  touch-action: manipulation;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
 
 body {
   margin: 0;
@@ -165,7 +179,96 @@ h1, h2, h3, h4 {
   touch-action: manipulation;
 }
 
-:where(.companion-bar, .sheet, .topbar) :where(button, summary) {
+:where(
+  button,
+  a,
+  summary,
+  select,
+  label:has(input),
+  [role="button"],
+  .fch-card,
+  .tiles-cell,
+  .tile-piece,
+  .bridge-strain-btn,
+  .sort-pill-btn,
+  .pitch-suit-dot,
+  .crib-walnut,
+  .crib-combo-chip,
+  .rg-meld-fan,
+  .nerts-recycle-slot,
+  .nerts-empty-work
+) {
+  touch-action: manipulation;
+}
+
+:where(
+  button,
+  summary,
+  [role="button"],
+  .fch-parlor-table,
+  .fch-player-dock,
+  .fch-fan,
+  .fch-card,
+  .tiles-board,
+  .tile-rack,
+  .crib-walnut,
+  .fch-score-peek,
+  .paper-pad,
+  .game-card,
+  .choices label,
+  .pitch-settings .choice,
+  .pitch-settings .pr-felt,
+  .pitch-settings .lesson,
+  .deck-preview,
+  .lobby-seat-item,
+  #lobby-brand,
+  .companion-bar button,
+  .companion-bar summary
+) {
   -webkit-user-select: none;
   user-select: none;
+  -webkit-touch-callout: none;
+}
+
+input,
+textarea,
+[contenteditable],
+.copyable,
+.error-detail {
+  -webkit-user-select: text;
+  user-select: text;
+  -webkit-touch-callout: default;
+}
+
+:where(img, svg, .fch-card, .pc-held, .tile-piece, .game-card) {
+  -webkit-user-drag: none;
+}
+
+.fch-swipeable:not(:disabled),
+.fch-card.has-play-tab:not(:disabled),
+.pc-held:enabled,
+.wash-arena.can-wash,
+.video-tile.floating {
+  touch-action: none;
+}
+
+.pitch-settings .pr-felt,
+.pitch-settings .lesson,
+.deck-preview {
+  pointer-events: none;
+}
+
+button:disabled,
+.pill:disabled,
+[aria-disabled="true"] {
+  cursor: default;
+}
+
+[data-pending="true"] {
+  cursor: default;
+}
+
+[data-pending-slow="true"] {
+  opacity: 0.72;
+  transition: opacity 180ms ease;
 }

@@ -75,6 +75,8 @@ function playTabMarkup(card, equalJokers = false, playLabel = null) {
 
 // Multi-generation card input: slow click-click, fast double-click, and upward swipe
 // with primary-pointer tracking, lostpointercapture cleanup, and upward-only jitter gating.
+const cardInteractionCleanups = new WeakMap();
+
 export function attachCardInteractions(button, {
   card,
   getSelectedId,
@@ -84,23 +86,55 @@ export function attachCardInteractions(button, {
   swipeThreshold = 44,
 } = {}) {
   if (!button || !card) return () => {};
+  cardInteractionCleanups.get(button)?.();
+  button.classList.add('fch-swipeable');
+  button.draggable = false;
+
   let drag = null;
   let lifted = false;
   let dragged = false;
+  let resetDraggedTimer = null;
+
+  const locked = () => isLocked() || Boolean(button.closest?.('[data-submitting="true"], [inert]'));
+
+  function scheduleDraggedReset() {
+    if (resetDraggedTimer != null) clearTimeout(resetDraggedTimer);
+    resetDraggedTimer = setTimeout(() => {
+      dragged = false;
+      resetDraggedTimer = null;
+    }, 0);
+  }
 
   function release() {
     if (!drag) return;
+    const { maxMove, t } = drag;
+    const elapsed = performance.now() - t;
     drag = null;
     const wasLifted = lifted;
     lifted = false;
     button.classList.remove('ready', 'pulling');
+    button.closest('.fch-fan-slot')?.classList.remove('is-pulling');
     button.style.translate = '';
-    if (wasLifted) onSelect?.(getSelectedId?.() ?? null, { preview: false });
+    if (wasLifted) {
+      if (maxMove > 28 || elapsed > 300) {
+        dragged = true;
+        scheduleDraggedReset();
+      }
+      onSelect?.(getSelectedId?.() ?? null, { preview: false, cancelled: true });
+    }
+  }
+
+  function onDragStart(e) {
+    e.preventDefault();
   }
 
   function onPointerDown(e) {
-    if (isLocked() || !e.isPrimary || e.button !== 0) return;
-    drag = { id: e.pointerId, x: e.clientX, y: e.clientY, ready: false };
+    if (locked() || !e.isPrimary || e.button !== 0) return;
+    if (resetDraggedTimer != null) {
+      clearTimeout(resetDraggedTimer);
+      resetDraggedTimer = null;
+    }
+    drag = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now(), maxMove: 0, ready: false };
     lifted = false;
     dragged = false;
     button.setPointerCapture?.(e.pointerId);
@@ -110,11 +144,12 @@ export function attachCardInteractions(button, {
     if (drag?.id !== e.pointerId) return;
     const dx = e.clientX - drag.x;
     const dy = e.clientY - drag.y;
-    // Upward-only jitter gate: horizontal or downward hand tremor never swallows clicks.
-    if (!lifted && dy < -12 && -dy > Math.abs(dx) * 0.6) {
+    drag.maxMove = Math.max(drag.maxMove, Math.hypot(dx, dy));
+    // Upward-only jitter gate: horizontal, downward, or brief elder tremor never swallows clicks.
+    if (!lifted && dy < -18 && -dy > Math.abs(dx) * 0.6) {
       lifted = true;
-      dragged = true;
       button.classList.add('pulling');
+      button.closest('.fch-fan-slot')?.classList.add('is-pulling');
       onSelect?.(card.id, { preview: true });
     }
     if (lifted) {
@@ -133,14 +168,20 @@ export function attachCardInteractions(button, {
     }
     drag = null;
     lifted = false;
+    dragged = true;
+    scheduleDraggedReset();
     button.classList.remove('ready');
     onCommit?.(card, button);
   }
 
   function onClick(e) {
-    if (isLocked() || !button.isConnected) return;
+    if (locked() || !button.isConnected) return;
     if (dragged && e.detail) {
       dragged = false;
+      if (resetDraggedTimer != null) {
+        clearTimeout(resetDraggedTimer);
+        resetDraggedTimer = null;
+      }
       return;
     }
     dragged = false;
@@ -148,6 +189,7 @@ export function attachCardInteractions(button, {
     else onSelect?.(card.id, { preview: false });
   }
 
+  button.addEventListener('dragstart', onDragStart);
   button.addEventListener('pointerdown', onPointerDown);
   button.addEventListener('pointermove', onPointerMove);
   button.addEventListener('pointerup', onPointerUp);
@@ -155,37 +197,86 @@ export function attachCardInteractions(button, {
   button.addEventListener('lostpointercapture', release);
   button.addEventListener('click', onClick);
 
-  return () => {
+  const cleanup = () => {
+    if (resetDraggedTimer != null) {
+      clearTimeout(resetDraggedTimer);
+      resetDraggedTimer = null;
+    }
+    button.removeEventListener('dragstart', onDragStart);
     button.removeEventListener('pointerdown', onPointerDown);
     button.removeEventListener('pointermove', onPointerMove);
     button.removeEventListener('pointerup', onPointerUp);
     button.removeEventListener('pointercancel', release);
     button.removeEventListener('lostpointercapture', release);
     button.removeEventListener('click', onClick);
+    if (cardInteractionCleanups.get(button) === cleanup) {
+      cardInteractionCleanups.delete(button);
+    }
   };
+  cardInteractionCleanups.set(button, cleanup);
+  return cleanup;
 }
 
-// Per-root delegated empty-felt & Escape clear handler so listeners never accumulate across renders.
-const rootClearHandlers = new WeakMap();
-function bindRootClear(root, clearFn) {
-  if (!root || typeof root.addEventListener !== 'function') return;
-  let entry = rootClearHandlers.get(root);
-  if (!entry) {
-    entry = { clear: clearFn };
-    const onClick = (e) => {
-      if (!e.target?.closest?.('.fch-card.playable, .fch-play-card, .fch-play-tab')) {
-        entry.clear?.();
-      }
-    };
-    const onKeyDown = (e) => {
-      if (e.key === 'Escape') entry.clear?.();
-    };
-    root.addEventListener('click', onClick);
-    root.addEventListener('keydown', onKeyDown);
-    rootClearHandlers.set(root, entry);
-  } else {
-    entry.clear = clearFn;
+// Single module-level document pointerdown & Escape selection clear manager (zero container click handlers or leaks).
+const CLEAR_IGNORE_SELECTOR = [
+  '.fch-card.playable',
+  '.fch-play-tab',
+  '.fch-play-card',
+  '.pc-held:enabled',
+  'button:enabled',
+  'a',
+  'dialog',
+  '.tiles-cell:enabled',
+  '.tile-piece:enabled',
+  '.rg-meld-fan.is-targetable',
+  '.nerts-empty-work.accepts-card',
+  '.accepts-card',
+  '.nerts-work-accepts',
+].join(', ');
+
+let activeRootClear = null;
+let docClearInstalled = false;
+
+function ensureDocClearListeners() {
+  if (docClearInstalled || typeof document === 'undefined') return;
+  docClearInstalled = true;
+  document.addEventListener('pointerdown', (e) => {
+    if (!activeRootClear) return;
+    const { root, clear } = activeRootClear;
+    if (!root?.isConnected) {
+      activeRootClear = null;
+      return;
+    }
+    if (document.querySelector('dialog[open]')) return;
+    if (e.target?.closest?.(CLEAR_IGNORE_SELECTOR)) return;
+    clear?.();
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || !activeRootClear) return;
+    if (document.querySelector('dialog[open]')) return;
+    const { root, clear } = activeRootClear;
+    if (!root?.isConnected) {
+      activeRootClear = null;
+      return;
+    }
+    clear?.();
+  });
+}
+
+export function bindRootClear(root, clearFn) {
+  if (!root) return;
+  ensureDocClearListeners();
+  activeRootClear = { root, clear: clearFn };
+}
+
+export function clearActiveSelection() {
+  if (!activeRootClear) return false;
+  const { root, clear } = activeRootClear;
+  if (!root?.isConnected) {
+    activeRootClear = null;
+    return false;
   }
+  return Boolean(clear?.());
 }
 
 const raisedCards = new WeakMap();
@@ -200,7 +291,18 @@ export function createCardChoice(root, view, ctx, cards, playableIds, {
   const st = view.state || {};
   const playable = playableIds instanceof Set ? playableIds : new Set(playableIds || []);
   const eqJokers = equalJokers ?? (view.kind === 'pitch' && (st.rules?.first_joker_high ?? true));
-  const key = JSON.stringify([view.kind, view.seat, view.phase, st.hand_number ?? st.deal_number]);
+  const trickSig = Array.isArray(st.current_trick)
+    ? st.current_trick.map((p) => p?.card?.id ?? p?.id ?? p).join(',')
+    : '';
+  const key = JSON.stringify([
+    view.kind,
+    view.seat,
+    view.phase,
+    st.hand_number ?? st.deal_number ?? null,
+    st.trick_number ?? null,
+    trickSig,
+    st.from_seat ?? null,
+  ]);
   const previous = ctx.newGame ? null : raisedCards.get(root);
   const prevId = previous?.key === key && previous.version <= view.version ? previous.id : null;
   const cardById = new Map((cards || []).map((c) => [c.id, c]));
@@ -258,8 +360,13 @@ export function createCardChoice(root, view, ctx, cards, playableIds, {
     }
   }
 
-  function select(id, { preview = false } = {}) {
+  function select(id, { preview = false, cancelled = false } = {}) {
     if (raisedCards.get(root) !== choice || choice.locked) return;
+    if (cancelled) {
+      syncContainer(choice.fanEl, choice.id);
+      syncContainer(choice.dummyEl, choice.id);
+      return;
+    }
     const nextId = id != null && playable.has(id) ? id : null;
     if (!preview) {
       const changed = choice.id !== nextId;
@@ -274,11 +381,14 @@ export function createCardChoice(root, view, ctx, cards, playableIds, {
       }
     } else {
       syncContainer(choice.fanEl, nextId);
+      syncContainer(choice.dummyEl, nextId);
     }
   }
 
   function clear() {
-    if (choice.id != null) select(null);
+    if (choice.id == null) return false;
+    select(null);
+    return true;
   }
 
   function commit(card, liftedBtn = null) {
@@ -288,8 +398,8 @@ export function createCardChoice(root, view, ctx, cards, playableIds, {
     syncContainer(choice.fanEl, null);
     syncContainer(choice.dummyEl, null);
     syncButton();
-    if (choice.fanEl) choice.fanEl.inert = true;
-    if (choice.dummyEl) choice.dummyEl.inert = true;
+    if (choice.fanEl) choice.fanEl.dataset.submitting = 'true';
+    if (choice.dummyEl) choice.dummyEl.dataset.submitting = 'true';
     const lockTarget = choice.fanEl || choice.dummyEl || button;
     choice.unlockLock?.();
     choice.unlockLock = lockActionButtons(lockTarget, {
@@ -297,11 +407,12 @@ export function createCardChoice(root, view, ctx, cards, playableIds, {
       onUnlock: () => {
         if (raisedCards.get(root) !== choice) return;
         choice.locked = false;
-        if (choice.fanEl?.isConnected) choice.fanEl.inert = false;
-        if (choice.dummyEl?.isConnected) choice.dummyEl.inert = false;
+        if (choice.fanEl) delete choice.fanEl.dataset.submitting;
+        if (choice.dummyEl) delete choice.dummyEl.dataset.submitting;
         if (liftedBtn?.isConnected) {
           liftedBtn.style.translate = '';
           liftedBtn.classList.remove('pulling', 'ready');
+          liftedBtn.closest('.fch-fan-slot')?.classList.remove('is-pulling');
         }
         syncButton();
       },
@@ -321,12 +432,8 @@ export function createCardChoice(root, view, ctx, cards, playableIds, {
     }
   }
 
-  function attachFan(fanEl) {
-    choice.fanEl = fanEl;
-    if (!fanEl) return;
-    fanEl.classList.add('fch-hand-focus', 'has-choice');
-    ensureLiveRegion(fanEl);
-    for (const node of fanEl.querySelectorAll('.fch-card.playable[data-card]')) {
+  function wirePlayableCards(container) {
+    for (const node of container.querySelectorAll('.fch-card.playable[data-card]')) {
       const cid = Number(node.dataset.card);
       const card = cardById.get(cid);
       if (!card || !playable.has(cid)) continue;
@@ -344,9 +451,17 @@ export function createCardChoice(root, view, ctx, cards, playableIds, {
         getSelectedId: () => choice.id,
         onSelect: (id, opts) => select(id, opts),
         onCommit: (c, lifted) => commit(c, lifted),
-        isLocked: () => choice.locked || fanEl.inert,
+        isLocked: () => choice.locked || container.inert || container.dataset.submitting === 'true',
       });
     }
+  }
+
+  function attachFan(fanEl) {
+    choice.fanEl = fanEl;
+    if (!fanEl) return;
+    fanEl.classList.add('fch-hand-focus', 'has-choice');
+    ensureLiveRegion(fanEl);
+    wirePlayableCards(fanEl);
     syncContainer(fanEl, choice.id);
     syncButton();
     bindRootClear(root, clear);
@@ -355,17 +470,9 @@ export function createCardChoice(root, view, ctx, cards, playableIds, {
   function attachDummy(dummyEl) {
     choice.dummyEl = dummyEl;
     if (!dummyEl) return;
+    dummyEl.classList.add('fch-hand-focus', 'has-choice');
     ensureLiveRegion(dummyEl);
-    for (const node of dummyEl.querySelectorAll('.fch-card.playable[data-card]')) {
-      const cid = Number(node.dataset.card);
-      const card = cardById.get(cid);
-      if (!card || !playable.has(cid)) continue;
-      node.onclick = () => {
-        if (choice.locked || !node.isConnected) return;
-        if (choice.id === card.id) commit(card, null);
-        else select(card.id);
-      };
-    }
+    wirePlayableCards(dummyEl);
     syncContainer(dummyEl, choice.id);
     syncButton();
     bindRootClear(root, clear);
@@ -389,6 +496,7 @@ export function createCardChoice(root, view, ctx, cards, playableIds, {
       return new Set(choice.id != null ? [choice.id] : []);
     },
     getSelectedId: () => choice.id,
+    isLocked: () => choice.locked,
     onCardClick,
     select,
     clear,

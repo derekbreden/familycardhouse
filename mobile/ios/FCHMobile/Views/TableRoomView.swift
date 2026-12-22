@@ -24,12 +24,28 @@ struct TableRoomView: View {
     @State private var showLobbyRules = false
     @State private var openGamesRoom: SheetRoom?
     @State private var answeringKnock = false
+    @State private var dismissedSoloError: String?
 
     private var currentGameKind: GameKind? { session.tableSnapshot?.kind }
 
     private var liveRoom: LiveHouseRoomState? {
         if case .live(let room) = session.activeTable { return room }
         return nil
+    }
+
+    private var soloErrorText: String? {
+        if case .solo(let solo) = session.activeTable { return solo.lastError }
+        return nil
+    }
+
+    private func openHouseSheet(for room: LiveHouseRoomState) {
+        guard case .live(let active) = session.activeTable, active === room, room.isAdmin else { return }
+        houseSheetRoom = SheetRoom(room: room)
+    }
+
+    private func openGamesSheet(for room: LiveHouseRoomState) {
+        guard room.isAdmin, room.gameID == nil else { return }
+        openGamesRoom = SheetRoom(room: room)
     }
 
     private var tableSeats: TableSeatFormatting {
@@ -44,7 +60,9 @@ struct TableRoomView: View {
             case .solo(let solo):
                 VStack(spacing: 0) {
                     quietCornerBar(profile: profile, isSolo: true, liveRoom: nil)
-                    if let error = solo.lastError { errorBanner(error) }
+                    if let error = solo.lastError, error != dismissedSoloError {
+                        errorBanner(error) { dismissedSoloError = error }
+                    }
                     gameCanvas(snapshot: solo.view, seatID: solo.humanSeatID, presence: .solo)
                         .id(ObjectIdentifier(solo))
                 }
@@ -53,7 +71,9 @@ struct TableRoomView: View {
                 if let view = room.activeGame, room.isPlaying(view) {
                     VStack(spacing: 0) {
                         quietCornerBar(profile: profile, isSolo: false, liveRoom: room)
-                        if let error = room.lastError { errorBanner(error) }
+                        if let error = room.lastError {
+                            errorBanner(error) { room.lastError = nil }
+                        }
                         roomNotice(room)
                         if let bridge = view.bridgeState(), let proposal = bridge.pendingUndo {
                             BridgeTakeback(session: session, proposal: proposal, legal: bridge.legal)
@@ -109,6 +129,16 @@ struct TableRoomView: View {
                 openGamesRoom = nil
             }
         }
+        .onChange(of: soloErrorText) { _, next in
+            if next != dismissedSoloError {
+                dismissedSoloError = nil
+            }
+        }
+        .onChange(of: showScores) { _, isOpen in
+            if isOpen {
+                session.pauseSoloForMenu()
+            }
+        }
         .alert(session.activeTable?.isSolo == true ? "End this solo game?" : "Leave this table?",
                isPresented: Binding(get: { session.incomingInvite != nil },
                                     set: { if !$0 { session.incomingInvite = nil } }),
@@ -139,7 +169,9 @@ struct TableRoomView: View {
             .environment(\.tableSeats, tableSeats)
         }
         .sheet(item: $review, onDismiss: session.resumeSoloAfterMenu) { $0 }
-        .sheet(isPresented: $showScores) { TableScoresSheet(session: session).environment(\.tableSeats, tableSeats) }
+        .sheet(isPresented: $showScores, onDismiss: session.resumeSoloAfterMenu) {
+            TableScoresSheet(session: session).environment(\.tableSeats, tableSeats)
+        }
         .sheet(item: $openGamesRoom) { target in
             if target.room.isAdmin, target.room.gameID == nil {
                 LiveGameShelf(room: target.room, prefs: session.personalPrefs) { game in
@@ -147,24 +179,22 @@ struct TableRoomView: View {
                     session.changeGame(.invitation(game: game), in: target.room)
                 }
             } else {
-                RoomSheet(title: "Open a game") {
+                RoomSheet(title: "Open a game", onFinish: { openGamesRoom = nil }) {
                     Text("A game is already open.")
                         .foregroundStyle(Room.muted)
                         .padding(.top, 16)
                 }
-                .onAppear { openGamesRoom = nil }
             }
         }
         .sheet(item: $houseSheetRoom) { target in
             if case .live(let room) = session.activeTable, room === target.room, room.isAdmin {
                 HouseSheet(session: session, room: room)
             } else {
-                RoomSheet(title: "The House") {
+                RoomSheet(title: "The House", onFinish: { houseSheetRoom = nil }) {
                     Text("Only the host can manage house settings.")
                         .foregroundStyle(Room.muted)
                         .padding(.top, 16)
                 }
-                .onAppear { houseSheetRoom = nil }
             }
         }
     }
@@ -182,16 +212,21 @@ struct TableRoomView: View {
             } label: {
                 topbarTool("Menu", icon: "line.3.horizontal")
             }
-            .buttonStyle(.plain)
+            .buttonStyle(FeltChromePressStyle())
             .accessibilityLabel("Table menu")
 
             if let liveRoom, liveRoom.isAdmin, !liveRoom.pending.isEmpty {
-                Button { houseSheetRoom = SheetRoom(room: liveRoom) } label: {
+                Button {
+                    HouseHaptics.light()
+                    openHouseSheet(for: liveRoom)
+                } label: {
                     Label("\(liveRoom.pending.count)", systemImage: "door.left.hand.open")
                         .foregroundStyle(HousePalette.brandCreamText)
+                        .padding(.horizontal, 6)
                         .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(FeltChromePressStyle())
                 .accessibilityLabel("\(liveRoom.pending.count) waiting to join")
             } else if let liveRoom, profile.isWide && liveRoom.callers.isEmpty {
                 // Quiet borderless house name on the felt (never looks like a second button)
@@ -214,10 +249,14 @@ struct TableRoomView: View {
             }
 
             if currentGameKind != nil {
-                Button { showScores = true } label: {
+                Button {
+                    HouseHaptics.light()
+                    session.pauseSoloForMenu()
+                    showScores = true
+                } label: {
                     topbarTool("Scores", icon: "list.number")
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(FeltChromePressStyle())
             }
             if let room = liveRoom {
                 HStack(spacing: 8) {
@@ -231,6 +270,9 @@ struct TableRoomView: View {
                                     .font(.system(size: 11, weight: .semibold))
                                 Text("On another call")
                                     .font(.caption.weight(.semibold))
+                                Image(systemName: "chevron.down")
+                                    .font(.system(size: 9.5, weight: .bold))
+                                    .foregroundStyle(HousePalette.textSecondary)
                             }
                             .foregroundStyle(HousePalette.textPrimary)
                             .padding(.horizontal, 11)
@@ -238,7 +280,7 @@ struct TableRoomView: View {
                             .background(HousePalette.chromeBg, in: Capsule(style: .circular))
                             .overlay(Capsule(style: .circular).strokeBorder(HousePalette.chromeHairline, lineWidth: 1))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(FeltChromePressStyle(cornerRadius: 22))
                     } else {
                         mediaTogglePill(
                             icon: room.audioEnabled ? "mic.fill" : "mic.slash.fill",
@@ -329,7 +371,7 @@ struct TableRoomView: View {
                 )
             )
         }
-        .buttonStyle(.plain)
+        .buttonStyle(TableControlButtonStyle(cornerRadius: 22))
         .accessibilityLabel(icon.hasPrefix("mic") ? "Microphone" : "Camera")
         .accessibilityValue(active ? "On" : "Off")
     }
@@ -344,15 +386,27 @@ struct TableRoomView: View {
                 Text(issue)
                 #if os(iOS)
                 if let settings = URL(string: UIApplication.openSettingsURLString) {
-                    Link("Open Settings", destination: settings).underline()
+                    Link(destination: settings) {
+                        Text("Open Settings")
+                            .underline()
+                            .padding(.horizontal, 6)
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(FeltChromePressStyle())
                 }
                 #endif
-                Button { room.mediaIssue = nil } label: {
-                    Image(systemName: "xmark").frame(minWidth: 44, minHeight: 44)
+                Button {
+                    HouseHaptics.light()
+                    room.mediaIssue = nil
+                } label: {
+                    Image(systemName: "xmark")
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(FeltChromePressStyle())
                 .accessibilityLabel("Dismiss")
             }
-            .buttonStyle(.plain)
             .font(.subheadline.weight(.medium))
             .foregroundStyle(HousePalette.brandCreamText)
             .padding(.horizontal, 12)
@@ -372,29 +426,50 @@ struct TableRoomView: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 16)
                     HStack(spacing: 12) {
-                        Button { showTableMenu = true } label: {
+                        Button {
+                            HouseHaptics.light()
+                            showTableMenu = true
+                        } label: {
                             Label("Menu", systemImage: "line.3.horizontal")
+                                .padding(.horizontal, 8)
                                 .frame(minHeight: 44)
+                                .contentShape(Rectangle())
                         }
+                        .buttonStyle(FeltChromePressStyle())
                         Spacer(minLength: 0)
                         if !room.history.isEmpty {
-                            Button { showScores = true } label: {
-                                Label("Scores", systemImage: "list.number").frame(minHeight: 44)
+                            Button {
+                                HouseHaptics.light()
+                                showScores = true
+                            } label: {
+                                Label("Scores", systemImage: "list.number")
+                                    .padding(.horizontal, 8)
+                                    .frame(minHeight: 44)
+                                    .contentShape(Rectangle())
                             }
+                            .buttonStyle(FeltChromePressStyle())
                         }
                         if room.isAdmin && room.gameID != nil {
                             Spacer(minLength: 0)
-                            Button { houseSheetRoom = SheetRoom(room: room) } label: {
-                                Label("Invite", systemImage: "qrcode").frame(minHeight: 44)
+                            Button {
+                                HouseHaptics.light()
+                                openHouseSheet(for: room)
+                            } label: {
+                                Label("Invite", systemImage: "qrcode")
+                                    .padding(.horizontal, 8)
+                                    .frame(minHeight: 44)
+                                    .contentShape(Rectangle())
                             }
+                            .buttonStyle(FeltChromePressStyle())
                         }
                     }
                     .font(.body.weight(.semibold))
-                    .buttonStyle(.plain)
                     .padding(.horizontal, 22)
                     .frame(maxWidth: 790)
                     roomNotice(room)
-                    if let error = room.lastError { errorBanner(error) }
+                    if let error = room.lastError {
+                        errorBanner(error) { room.lastError = nil }
+                    }
                     gathering(room, width: min(790, geo.size.width))
                     VStack(spacing: 16) {
                         if room.isAdmin, let knock = room.pending.first {
@@ -411,9 +486,15 @@ struct TableRoomView: View {
                                 }
                                 .buttonStyle(InvitationButton())
                                 .disabled(answeringKnock || !room.isConnected)
-                                Button { houseSheetRoom = SheetRoom(room: room) } label: {
-                                    Image(systemName: "ellipsis").frame(width: 44, height: 44)
+                                Button {
+                                    HouseHaptics.light()
+                                    openHouseSheet(for: room)
+                                } label: {
+                                    Image(systemName: "ellipsis")
+                                        .frame(width: 44, height: 44)
+                                        .contentShape(Rectangle())
                                 }
+                                .buttonStyle(FeltChromePressStyle())
                                 .accessibilityLabel("At the door")
                             }
                         }
@@ -432,7 +513,6 @@ struct TableRoomView: View {
                             lobbyGame(room, rules: rules)
                         }
                     }
-                    .buttonStyle(.plain)
                     .padding(.horizontal, 20)
                     .frame(maxWidth: 456)
                     .padding(.bottom, 32)
@@ -534,23 +614,35 @@ struct TableRoomView: View {
                 }
             }
             HStack(spacing: 24) {
-                Button { showLobbyRules = true } label: {
-                    Text("House Rules").underline().frame(minHeight: 44)
+                Button {
+                    HouseHaptics.light()
+                    showLobbyRules = true
+                } label: {
+                    Text("House Rules")
+                        .underline()
+                        .padding(.horizontal, 8)
+                        .frame(minHeight: 44)
+                        .contentShape(Rectangle())
                 }
+                .buttonStyle(FeltChromePressStyle())
                 if room.hasSeat && room.openGame != nil {
                     Button {
+                        HouseHaptics.light()
                         session.changeGame(.participation(gameID: gameID, playing: false), in: room)
                     } label: {
-                        Text("Sit out").underline().frame(minHeight: 44)
+                        Text("Sit out")
+                            .underline()
+                            .padding(.horizontal, 8)
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
                     }
+                    .buttonStyle(FeltChromePressStyle())
                     .disabled(!room.isConnected || room.updatingGame)
                 }
             }
         } else if room.isAdmin {
             Button("Open a game") {
-                if room.isAdmin, room.gameID == nil {
-                    openGamesRoom = SheetRoom(room: room)
-                }
+                openGamesSheet(for: room)
             }
                 .buttonStyle(InvitationButton())
                 .disabled(!room.isConnected || room.updatingGame)
@@ -648,7 +740,7 @@ struct TableRoomView: View {
         }
     }
 
-    private func errorBanner(_ message: String) -> some View {
+    private func errorBanner(_ message: String, onDismiss: @escaping () -> Void) -> some View {
         HStack(spacing: 8) {
             Image(systemName: "info.circle.fill")
                 .foregroundStyle(HousePalette.alertCoral)
@@ -657,9 +749,22 @@ struct TableRoomView: View {
                 .foregroundStyle(HousePalette.textPrimary)
                 .lineLimit(2)
             Spacer(minLength: 0)
+            Button {
+                HouseHaptics.light()
+                onDismiss()
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(HousePalette.textPrimary)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(FeltChromePressStyle())
+            .accessibilityLabel("Dismiss")
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 7)
+        .padding(.leading, 14)
+        .padding(.trailing, 4)
+        .padding(.vertical, 2)
         .background(HousePalette.backBurgundy.opacity(0.92))
     }
 }
@@ -777,7 +882,17 @@ struct LiveGameShelf: View {
                             .font(.system(.largeTitle, design: .serif, weight: .semibold))
                             .accessibilityAddTraits(.isHeader)
                         Spacer()
-                        Button("Cancel") { dismiss() }.frame(minHeight: 44)
+                        Button {
+                            HouseHaptics.light()
+                            dismiss()
+                        } label: {
+                            Text("Cancel")
+                                .font(.body.weight(.medium))
+                                .padding(.horizontal, 8)
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(FeltChromePressStyle())
                     }
                     let column = GridItem(.flexible(), spacing: 12)
                     LazyVGrid(columns: Array(repeating: column, count: columns), spacing: 12) {
@@ -798,7 +913,6 @@ struct LiveGameShelf: View {
             }
             .scrollBounceBehavior(.basedOnSize)
         }
-        .buttonStyle(.plain)
         .foregroundStyle(HousePalette.brandCreamText)
         .background(FeltBackgroundView(style: .house))
     }

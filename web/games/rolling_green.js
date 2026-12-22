@@ -6,7 +6,7 @@ import {
   cardName,
   renderCardEl,
 } from './cards.js';
-import { renderHeldFan, attachCardInteractions } from './hand.js';
+import { renderHeldFan, attachCardInteractions, bindRootClear } from './hand.js';
 import {
   renderPaperScorePad,
   renderPeekingScoreEdge,
@@ -37,7 +37,11 @@ function rgStateFor(root) {
   return getRootState(root, () => ({
     handSortMode: 'bySuit',
     selectedCardIds: new Set(),
+    pendingMeldCardIds: null,
     lastRoundKey: '',
+    deferredRerender: false,
+    submittingVersion: -1,
+    unlockSingleSubmit: null,
   }), 'rolling_green');
 }
 
@@ -147,11 +151,24 @@ export function renderRollingGreen(root, view, ctx) {
   const canActPlay = view.phase === 'play' && !view.finished && (!st.rules?.turn_based_play || activeSeats.includes(me));
 
   const roundKey = `${me}:${st.round || 1}:${view.phase}`;
+  if (ctx.newGame || view.version !== rgState.submittingVersion) {
+    rgState.unlockSingleSubmit?.();
+    rgState.unlockSingleSubmit = null;
+    rgState.submittingVersion = -1;
+  }
   if (ctx.newGame || roundKey !== rgState.lastRoundKey) {
     rgState.lastRoundKey = roundKey;
     rgState.selectedCardIds.clear();
+    rgState.pendingMeldCardIds = null;
+    rgState.deferredRerender = false;
   }
   const handIds = new Set(handRaw.map((c) => c.id));
+  if (rgState.pendingMeldCardIds) {
+    if (rgState.pendingMeldCardIds.some((id) => !handIds.has(id))) {
+      rgState.selectedCardIds.clear();
+      rgState.pendingMeldCardIds = null;
+    }
+  }
   for (const id of [...rgState.selectedCardIds]) {
     if (!handIds.has(id)) rgState.selectedCardIds.delete(id);
   }
@@ -213,7 +230,20 @@ export function renderRollingGreen(root, view, ctx) {
       video,
       prefs,
     });
-    return { nodes: [p.table, d.dock], anchor: p.table, parlor: p, dock: d, wash: null };
+    return {
+      nodes: [p.table, d.dock],
+      anchor: p.table,
+      parlor: p,
+      dock: d,
+      wash: null,
+      lastCenterSig: '',
+      lastFanSig: '',
+      curFanEl: null,
+      meldsEntries: [],
+      actRowEl: null,
+      latest: null,
+      syncSelection: null,
+    };
   }, { key: rosterKey, reset: Boolean(ctx.newGame) });
 
   // Peeking-Edge Score Sheet (hidden when full score sheet is already visible)
@@ -258,12 +288,81 @@ export function renderRollingGreen(root, view, ctx) {
     ctx.setTableMenuContent('This Round', [endBtn]);
   }
 
-  const selList = canActPlay ? [...rgState.selectedCardIds] : [];
   const canCenter = Boolean(canActPlay && legal.play_to_center);
   const canDiscard = Boolean(canActPlay && legal.discard);
   const unambiguousSingleAction = (canCenter && !canDiscard)
     ? 'play_to_center'
     : (canDiscard && !canCenter ? 'discard' : null);
+  const swipeAction = unambiguousSingleAction || (canCenter ? 'play_to_center' : 'discard');
+
+  const commitSingleCard = (cardId, action) => {
+    const fan = sc.curFanEl;
+    if (fan?.dataset.submitting === 'true' || fan?.inert) return;
+    if (fan) fan.dataset.submitting = 'true';
+    rgState.submittingVersion = view.version;
+    rgState.selectedCardIds.clear();
+    rgState.pendingMeldCardIds = null;
+    sc.syncSelection?.();
+    rgState.unlockSingleSubmit?.();
+    const timer = setTimeout(() => {
+      if (fan?.isConnected) delete fan.dataset.submitting;
+      rgState.submittingVersion = -1;
+    }, 1500);
+    let observer = null;
+    const cleanup = () => {
+      clearTimeout(timer);
+      observer?.disconnect();
+      if (rgState.unlockSingleSubmit === cleanup) rgState.unlockSingleSubmit = null;
+    };
+    const fb = typeof document !== 'undefined' ? document.getElementById('table-feedback') : null;
+    if (fb && typeof MutationObserver !== 'undefined') {
+      observer = new MutationObserver(() => {
+        if (fb.textContent && fb.textContent.trim()) {
+          if (fan?.isConnected) delete fan.dataset.submitting;
+          rgState.submittingVersion = -1;
+          cleanup();
+        }
+      });
+      observer.observe(fb, { childList: true, characterData: true, subtree: true });
+    }
+    rgState.unlockSingleSubmit = cleanup;
+    sendAction({ action, card_id: cardId });
+  };
+
+  sc.latest = {
+    ctx,
+    canActPlay,
+    canCenter,
+    canDiscard,
+    unambiguousSingleAction,
+    swipeAction,
+    handRaw,
+    legal,
+    toggleCard(cardId) {
+      const cur = sc.latest;
+      if (!cur.canActPlay) return;
+      rgState.pendingMeldCardIds = null;
+      if (rgState.selectedCardIds.has(cardId)) {
+        if (rgState.selectedCardIds.size === 1 && cur.unambiguousSingleAction) {
+          commitSingleCard(cardId, cur.unambiguousSingleAction);
+          return;
+        }
+        rgState.selectedCardIds.delete(cardId);
+      } else {
+        rgState.selectedCardIds.add(cardId);
+      }
+      sc.syncSelection?.();
+    },
+    commitSingle(cardId, action) {
+      commitSingleCard(cardId, action);
+    },
+    flushDeferred() {
+      if (rgState.deferredRerender) {
+        rgState.deferredRerender = false;
+        sc.latest?.ctx.rerender();
+      }
+    },
+  };
 
   let reuseWash = false;
   let wash = null;
@@ -284,7 +383,33 @@ export function renderRollingGreen(root, view, ctx) {
     sc.wash = null;
   }
 
-  if (!reuseWash) {
+  // Structural signature for play/summary center (excludes local selectedCardIds so card toggles never rebuild arenaCenter!)
+  const centerSig = view.phase === 'wash'
+    ? `wash:${roundKey}:${Boolean(legal.push_wash)}`
+    : (view.phase === 'play'
+      ? JSON.stringify([
+          roundKey,
+          canActPlay,
+          circle.length,
+          circle.length ? circle[circle.length - 1].deck_index : null,
+          centerCards.map((c) => c.card?.id),
+          st.discard_top?.id ?? null,
+          st.discard_count ?? 0,
+          melds.map((m) => [m.id, m.owner_seat, Boolean(m.shared), (m.cards || []).map((c) => c.id)]),
+          Boolean(legal.draw_from_circle),
+          Boolean(legal.claim_center),
+          Boolean(legal.draw_from_discard),
+          Boolean(legal.play_meld),
+          Boolean(legal.play_to_center),
+          Boolean(legal.discard),
+        ])
+      : JSON.stringify([roundKey, view.version, Boolean(view.finished), Boolean(legal.next_wash), Boolean(legal.finish_session)]));
+
+  if (!reuseWash && (view.phase === 'wash' || sc.lastCenterSig !== centerSig || !sc.parlor.arenaCenter.childNodes.length)) {
+    sc.lastCenterSig = centerSig;
+    sc.meldsEntries = [];
+    sc.actRowEl = null;
+
     const centerEl = document.createElement('div');
     centerEl.style.width = '100%';
     centerEl.style.display = 'flex';
@@ -327,19 +452,26 @@ export function renderRollingGreen(root, view, ctx) {
 
       const drawSlot = document.createElement('div');
       drawSlot.className = 'fch-trick-slot';
-      const circlePile = document.createElement('div');
-      circlePile.className = 'fch-pile-stack' + (circle.length > 1 ? ' is-stacked' : '');
-      const topCircleDeck = circle.length ? circle[circle.length - 1].deck_index : null;
-      circlePile.append(renderCardEl(null, {
-        back: true,
-        compact: true,
-        deckIndex: topCircleDeck,
-        playable: Boolean(legal.draw_from_circle) && circle.length > 0,
-        onClick: legal.draw_from_circle && circle.length > 0
-          ? () => sendLocked(circlePile, { action: 'draw_from_circle', card_id: null })
-          : null,
-      }));
-      drawSlot.append(circlePile);
+      if (circle.length > 0) {
+        const circlePile = document.createElement('div');
+        circlePile.className = 'fch-pile-stack' + (circle.length > 1 ? ' is-stacked' : '');
+        const topCircleDeck = circle[circle.length - 1].deck_index;
+        circlePile.append(renderCardEl(null, {
+          back: true,
+          compact: true,
+          deckIndex: topCircleDeck,
+          playable: Boolean(legal.draw_from_circle),
+          onClick: legal.draw_from_circle
+            ? () => sendLocked(circlePile, { action: 'draw_from_circle', card_id: null })
+            : null,
+        }));
+        drawSlot.append(circlePile);
+      } else {
+        const emptyCircle = document.createElement('div');
+        emptyCircle.className = 'fch-card compact dimmed rg-empty-pile';
+        emptyCircle.setAttribute('aria-label', 'Circle empty');
+        drawSlot.append(emptyCircle);
+      }
       const dLbl = document.createElement('span');
       dLbl.className = 'muted';
       dLbl.textContent = `Circle (${circle.length})`;
@@ -351,16 +483,23 @@ export function renderRollingGreen(root, view, ctx) {
         centerSlot.className = 'fch-trick-slot';
         const centerPile = document.createElement('div');
         centerPile.className = 'fch-pile-stack' + (centerCards.length > 1 ? ' is-stacked' : '');
-        centerPile.append(renderCardEl(centerCards[centerCards.length - 1].card, { compact: true }));
+        const canClaim = Boolean(legal.claim_center);
+        const doClaim = () => sendLocked(centerSlot, { action: 'claim_center' });
+        centerPile.append(renderCardEl(centerCards[centerCards.length - 1].card, {
+          compact: true,
+          playable: canClaim,
+          onClick: canClaim ? doClaim : null,
+        }));
         centerSlot.append(centerPile);
-        if (legal.claim_center) {
+        if (canClaim) {
           const claim = document.createElement('button');
           claim.type = 'button';
           claim.className = 'btn primary';
-          claim.style.padding = '4px 10px';
-          claim.style.fontSize = '.8rem';
+          claim.style.minHeight = '40px';
+          claim.style.padding = '8px 14px';
+          claim.style.fontSize = '.86rem';
           claim.textContent = `Claim (${centerCards.length})`;
-          claim.onclick = () => sendLocked(claim, { action: 'claim_center' });
+          claim.onclick = doClaim;
           centerSlot.append(claim);
         } else {
           const cLbl = document.createElement('span');
@@ -399,90 +538,39 @@ export function renderRollingGreen(root, view, ctx) {
       if (melds.length) {
         const mRow = document.createElement('div');
         mRow.className = 'fch-row rg-melds-row';
-        const canExtendMeld = Boolean(canActPlay && legal.play_meld && selList.length >= 1);
         for (const m of melds) {
-          const fan = document.createElement(canExtendMeld ? 'button' : 'div');
-          if (canExtendMeld) {
-            fan.type = 'button';
-            fan.className = 'rg-meld-fan is-targetable';
-            fan.setAttribute('aria-label', `Add ${selList.length} selected ${selList.length === 1 ? 'card' : 'cards'} to meld`);
-            fan.onclick = () => {
-              const ids = [...rgState.selectedCardIds];
-              rgState.selectedCardIds.clear();
-              sendLocked(mRow, { action: 'play_meld', card_ids: ids, target_meld_id: m.id, shared: Boolean(m.shared) });
-            };
-          } else {
-            fan.className = 'rg-meld-fan';
-          }
+          const canOwnOrShared = Boolean(m.shared || m.owner_seat === me);
+          const fan = document.createElement('div');
+          fan.className = 'rg-meld-fan';
           for (const c of m.cards || []) {
             fan.append(renderCardEl(c, { compact: true }));
           }
-          if (canExtendMeld) {
-            const addChip = document.createElement('span');
-            addChip.className = 'rg-meld-add-chip';
-            addChip.textContent = `+ Add ${selList.length}`;
-            fan.append(addChip);
-          }
+          const submitExtend = () => {
+            const ids = [...rgState.selectedCardIds];
+            if (!ids.length) return;
+            rgState.pendingMeldCardIds = ids;
+            sendLocked(mRow, { action: 'play_meld', card_ids: ids, target_meld_id: m.id, shared: Boolean(m.shared) });
+          };
+          const addBtn = document.createElement('button');
+          addBtn.type = 'button';
+          addBtn.className = 'rg-meld-add-chip';
+          addBtn.style.border = '0';
+          addBtn.style.cursor = 'pointer';
+          addBtn.style.minHeight = '32px';
+          addBtn.hidden = true;
+          addBtn.onclick = submitExtend;
+          fan.append(addBtn);
+          sc.meldsEntries.push({ fan, addBtn, canOwnOrShared, submitExtend });
           mRow.append(fan);
         }
         centerEl.append(mRow);
       }
 
-      // Compact action strip + clear 2-card meld hint
       const actRow = document.createElement('div');
       actRow.className = 'fch-row rg-action-row';
-      const chosen = handRaw.find((c) => c.id === selList[0]);
-      if (canCenter && selList.length === 1) {
-        const b = document.createElement('button');
-        b.type = 'button';
-        b.className = 'btn primary';
-        b.textContent = `Center ${cardName(chosen)}`;
-        b.onclick = () => {
-          const id = selList[0];
-          rgState.selectedCardIds.clear();
-          sendLocked(actRow, { action: 'play_to_center', card_id: id });
-        };
-        actRow.append(b);
-      }
-      if (canActPlay && legal.play_meld && selList.length >= 3) {
-        const b = document.createElement('button');
-        b.type = 'button';
-        b.className = 'btn primary';
-        b.textContent = `Lay Meld (${selList.length})`;
-        b.onclick = () => {
-          const ids = [...selList];
-          rgState.selectedCardIds.clear();
-          sendLocked(actRow, { action: 'play_meld', card_ids: ids, shared: false });
-        };
-        actRow.append(b);
-      }
-      if (canDiscard && selList.length === 1) {
-        const b = document.createElement('button');
-        b.type = 'button';
-        b.className = 'btn';
-        b.textContent = `Discard ${cardName(chosen)}`;
-        b.onclick = () => {
-          const id = selList[0];
-          rgState.selectedCardIds.clear();
-          sendLocked(actRow, { action: 'discard', card_id: id });
-        };
-        actRow.append(b);
-      }
-      if (canActPlay && selList.length === 2) {
-        const hint = document.createElement('span');
-        hint.className = 'rg-selection-hint';
-        hint.textContent = 'Pick 1 more card for a meld, or keep 1 card to play/discard';
-        actRow.append(hint);
-      }
-      if (canActPlay && selList.length >= 2) {
-        const clr = document.createElement('button');
-        clr.type = 'button';
-        clr.className = 'btn subtle';
-        clr.textContent = 'Clear';
-        clr.onclick = () => { rgState.selectedCardIds.clear(); rerender(); };
-        actRow.append(clr);
-      }
-      if (actRow.childNodes.length) centerEl.append(actRow);
+      actRow.hidden = true;
+      sc.actRowEl = actRow;
+      centerEl.append(actRow);
     } else {
       const wrap = document.createElement('div');
       wrap.className = 'rg-summary-wrap';
@@ -584,78 +672,206 @@ export function renderRollingGreen(root, view, ctx) {
     }
   }
 
-  const fanEl = orderedHand.length
-    ? renderHeldFan(orderedHand, {
+  // Structural fan signature excludes local selectedCardIds so card toggles patch smoothly in place!
+  const fanSig = JSON.stringify([
+    roundKey,
+    rgState.handSortMode,
+    canActPlay,
+    canCenter,
+    canDiscard,
+    unambiguousSingleAction,
+    prefs?.handedness || 'right',
+    prefs?.index_size || 'large',
+    Boolean(prefs?.high_contrast),
+    orderedHand.map((x) => x.card.id),
+  ]);
+
+  let fanEl = sc.curFanEl;
+  const activeSwipe = Boolean(sc.dock.fanWrap.querySelector('.pulling'));
+  if (!orderedHand.length) {
+    sc.lastFanSig = '';
+    sc.curFanEl = null;
+    fanEl = null;
+  } else if (sc.lastFanSig !== fanSig || !sc.curFanEl || !sc.dock.fanWrap.contains(sc.curFanEl)) {
+    if (activeSwipe && sc.curFanEl && sc.dock.fanWrap.contains(sc.curFanEl)) {
+      rgState.deferredRerender = true;
+      fanEl = sc.curFanEl;
+    } else {
+      sc.lastFanSig = fanSig;
+      fanEl = renderHeldFan(orderedHand, {
         prefs,
         playableIds: canActPlay ? new Set(handRaw.map((c) => c.id)) : new Set(),
         selectedIds: canActPlay ? rgState.selectedCardIds : new Set(),
         dimNonPlayable: false,
         handFocus: true,
-        onCardClick: canActPlay
-          ? (card) => {
-              if (rgState.selectedCardIds.has(card.id)) {
-                if (rgState.selectedCardIds.size === 1 && unambiguousSingleAction) {
-                  rgState.selectedCardIds.clear();
-                  sendAction({ action: unambiguousSingleAction, card_id: card.id });
-                  return;
-                }
-                rgState.selectedCardIds.delete(card.id);
-              } else {
-                rgState.selectedCardIds.add(card.id);
-              }
-              rerender();
-            }
-          : null,
-      })
-    : null;
+        onCardClick: canActPlay ? (card) => sc.latest.toggleCard(card.id) : null,
+      });
 
-  // Wire upward swipe quick-play & stationary blue tab when unambiguous single-card commit is active
-  if (fanEl && canActPlay && (canCenter || canDiscard)) {
-    const handById = new Map(handRaw.map((c) => [c.id, c]));
-    const swipeAction = unambiguousSingleAction || (canCenter ? 'play_to_center' : 'discard');
-    if (unambiguousSingleAction) fanEl.classList.add('has-choice');
-    for (const el of fanEl.querySelectorAll('.fch-card.playable[data-card]')) {
-      const cid = Number(el.dataset.card);
-      const card = handById.get(cid);
-      if (!card) continue;
-      if (unambiguousSingleAction) {
-        el.classList.add('has-play-tab');
-        if (!el.querySelector('.fch-play-tab')) {
-          const p = cardParts(card);
-          const verb = unambiguousSingleAction === 'discard' ? 'Discard' : 'Center';
-          const tab = document.createElement('span');
-          tab.className = 'fch-play-tab';
-          tab.setAttribute('aria-hidden', 'true');
-          tab.innerHTML = p.isJoker
-            ? `<span class="fch-play-tab-text">${verb} Joker</span>`
-            : `<span class="fch-play-tab-text">${verb} ${escapeHtml(p.label)}</span>${pip(p.suitKey)}`;
-          el.prepend(tab);
+      // Wire upward swipe quick-play & stationary blue tab when center/discard play is available
+      if (fanEl && canActPlay && (canCenter || canDiscard)) {
+        const handById = new Map(handRaw.map((c) => [c.id, c]));
+        if (unambiguousSingleAction) fanEl.classList.add('has-choice');
+        for (const el of fanEl.querySelectorAll('.fch-card.playable[data-card]')) {
+          const cid = Number(el.dataset.card);
+          const card = handById.get(cid);
+          if (!card) continue;
+          el.classList.add('fch-swipeable');
+          if (unambiguousSingleAction) {
+            el.classList.add('has-play-tab');
+            if (!el.querySelector('.fch-play-tab')) {
+              const p = cardParts(card);
+              const verb = unambiguousSingleAction === 'discard' ? 'Discard' : 'Center';
+              const tab = document.createElement('span');
+              tab.className = 'fch-play-tab';
+              tab.setAttribute('aria-hidden', 'true');
+              tab.innerHTML = p.isJoker
+                ? `<span class="fch-play-tab-text">${verb} Joker</span>`
+                : `<span class="fch-play-tab-text">${verb} ${escapeHtml(p.label)}</span>${pip(p.suitKey)}`;
+              el.prepend(tab);
+            }
+          }
+          el.onclick = null;
+          attachCardInteractions(el, {
+            card,
+            getSelectedId: () => (
+              sc.latest.unambiguousSingleAction
+              && rgState.selectedCardIds.size === 1
+              && rgState.selectedCardIds.has(card.id)
+                ? card.id
+                : null
+            ),
+            onSelect: (_id, opts) => {
+              if (opts?.preview) return;
+              if (opts?.cancelled) {
+                sc.latest.flushDeferred();
+                return;
+              }
+              sc.latest.toggleCard(card.id);
+            },
+            onCommit: (c) => sc.latest.commitSingle(c.id, sc.latest.swipeAction),
+            isLocked: () => Boolean(fanEl.inert || fanEl.dataset.submitting === 'true'),
+          });
         }
       }
-      el.onclick = null;
-      attachCardInteractions(el, {
-        card,
-        getSelectedId: () => (
-          unambiguousSingleAction && rgState.selectedCardIds.size === 1 && rgState.selectedCardIds.has(card.id)
-            ? card.id
-            : null
-        ),
-        onSelect: (_id, opts) => {
-          if (opts?.preview) return;
-          if (rgState.selectedCardIds.has(card.id)) rgState.selectedCardIds.delete(card.id);
-          else rgState.selectedCardIds.add(card.id);
-          rerender();
-        },
-        onCommit: (c) => {
-          rgState.selectedCardIds.clear();
-          fanEl.inert = true;
-          lockActionButtons(fanEl);
-          sendAction({ action: swipeAction, card_id: c.id });
-        },
-        isLocked: () => Boolean(fanEl.inert),
-      });
+      sc.curFanEl = fanEl;
     }
+  } else if (fanEl && rgState.submittingVersion !== view.version) {
+    delete fanEl.dataset.submitting;
   }
+
+  // Patch hand selection, meld targets, and action strip cleanly in place (zero DOM teardown!)
+  const syncSelectionInPlace = () => {
+    const cur = sc.latest;
+    const selList = cur.canActPlay ? [...rgState.selectedCardIds] : [];
+    const showSingleTab = Boolean(cur.unambiguousSingleAction && selList.length <= 1);
+
+    if (sc.curFanEl) {
+      for (const el of sc.curFanEl.querySelectorAll('.fch-card[data-card]')) {
+        const cid = Number(el.dataset.card);
+        const picked = cur.canActPlay && rgState.selectedCardIds.has(cid);
+        el.classList.toggle('selected', picked);
+        el.closest('.fch-fan-slot')?.classList.toggle('is-selected', picked);
+        if (cur.canActPlay) el.setAttribute('aria-pressed', String(picked));
+        if (cur.unambiguousSingleAction && el.classList.contains('playable')) {
+          el.classList.toggle('has-play-tab', showSingleTab);
+        }
+      }
+    }
+
+    const canLayOffAny = Boolean(cur.canActPlay && cur.legal.play_meld && selList.length >= 1);
+    for (const entry of sc.meldsEntries || []) {
+      const canTarget = canLayOffAny && entry.canOwnOrShared;
+      const wholeFanTarget = canTarget && selList.length < 3;
+      entry.fan.classList.toggle('is-targetable', wholeFanTarget);
+      entry.fan.onclick = wholeFanTarget
+        ? (e) => {
+            if (e.target.closest('button')) return;
+            entry.submitExtend();
+          }
+        : null;
+      entry.addBtn.hidden = !canTarget;
+      if (canTarget) {
+        entry.addBtn.textContent = `+ Add ${selList.length}`;
+        entry.addBtn.setAttribute(
+          'aria-label',
+          `Add ${selList.length} selected ${selList.length === 1 ? 'card' : 'cards'} to meld`,
+        );
+      }
+    }
+
+    if (sc.actRowEl) {
+      const actRow = sc.actRowEl;
+      actRow.replaceChildren();
+      const chosen = cur.handRaw.find((c) => c.id === selList[0]);
+      if (cur.canCenter && selList.length === 1 && chosen) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'btn primary';
+        b.textContent = `Center ${cardName(chosen)}`;
+        b.onclick = () => {
+          const id = selList[0];
+          rgState.selectedCardIds.clear();
+          rgState.pendingMeldCardIds = null;
+          sendLocked(actRow, { action: 'play_to_center', card_id: id });
+        };
+        actRow.append(b);
+      }
+      if (cur.canActPlay && cur.legal.play_meld && selList.length >= 3) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'btn primary';
+        b.textContent = `Lay Meld (${selList.length})`;
+        b.onclick = () => {
+          const ids = [...rgState.selectedCardIds];
+          rgState.pendingMeldCardIds = ids;
+          sendLocked(actRow, { action: 'play_meld', card_ids: ids, shared: false });
+        };
+        actRow.append(b);
+      }
+      if (cur.canDiscard && selList.length === 1 && chosen) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'btn';
+        b.textContent = `Discard ${cardName(chosen)}`;
+        b.onclick = () => {
+          const id = selList[0];
+          rgState.selectedCardIds.clear();
+          rgState.pendingMeldCardIds = null;
+          sendLocked(actRow, { action: 'discard', card_id: id });
+        };
+        actRow.append(b);
+      }
+      if (cur.canActPlay && selList.length === 2) {
+        const hint = document.createElement('span');
+        hint.className = 'rg-selection-hint';
+        hint.textContent = 'Pick 1 more card for a meld, or keep 1 card to play/discard';
+        actRow.append(hint);
+      }
+      if (cur.canActPlay && selList.length >= 2) {
+        const clr = document.createElement('button');
+        clr.type = 'button';
+        clr.className = 'btn subtle';
+        clr.textContent = 'Clear';
+        clr.onclick = () => {
+          rgState.selectedCardIds.clear();
+          rgState.pendingMeldCardIds = null;
+          sc.syncSelection?.();
+        };
+        actRow.append(clr);
+      }
+      actRow.hidden = actRow.childNodes.length === 0;
+    }
+  };
+  sc.syncSelection = syncSelectionInPlace;
+  syncSelectionInPlace();
+
+  bindRootClear(root, () => {
+    if (view.phase !== 'play' || !rgState.selectedCardIds.size) return false;
+    rgState.selectedCardIds.clear();
+    rgState.pendingMeldCardIds = null;
+    sc.syncSelection?.();
+    return true;
+  });
 
   const myP = playerMap.get(me);
   sc.dock.patchDock({

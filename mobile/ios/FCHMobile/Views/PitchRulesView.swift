@@ -7,6 +7,7 @@ struct PitchRulesView: View {
     let trump: WireSuit?
     @Binding var invalidTarget: Bool
     var prefs: PersonalPrefs? = nil
+    var dismissFocusTrigger: Int = 0
     @Environment(\.personalPrefs) private var envPrefs
     @AppStorage(PersonalPrefsStore.defaultKey) private var savedPrefsData: Data?
     @State private var editedTarget = false
@@ -14,12 +15,13 @@ struct PitchRulesView: View {
     @FocusState private var typing: Bool
 
     init(rules: Binding<HouseRules>, editable: Bool, invalidTarget: Binding<Bool>, trump: WireSuit?,
-         prefs: PersonalPrefs? = nil) {
+         prefs: PersonalPrefs? = nil, dismissFocusTrigger: Int = 0) {
         _rules = rules
         self.editable = editable
         self.trump = trump
         _invalidTarget = invalidTarget
         self.prefs = prefs
+        self.dismissFocusTrigger = dismissFocusTrigger
         let initial = rules.wrappedValue
         _editedTarget = State(initialValue: initial.target != initial.pitchDefaultTarget)
     }
@@ -66,8 +68,10 @@ struct PitchRulesView: View {
                         }
                         .toolbar {
                             ToolbarItemGroup(placement: .keyboard) {
-                                Spacer()
-                                Button("Done") { typing = false }
+                                if typing {
+                                    Spacer()
+                                    Button("Done") { typing = false }
+                                }
                             }
                         }
                         #endif
@@ -81,6 +85,9 @@ struct PitchRulesView: View {
                         .accessibilityHint("Enter 1 to 999 points.")
                         .onChange(of: typing) { _, focused in
                             if !focused { draft = nil; invalidTarget = false }
+                        }
+                        .onChange(of: dismissFocusTrigger) { _, _ in
+                            typing = false
                         }
                     Text(rules.target == 1 ? "point" : "points")
                         .font(.subheadline.weight(.semibold))
@@ -184,26 +191,34 @@ private struct RuleFolder<Content: View>: View {
         return layout {
             ForEach(choices.indices, id: \.self) { index in
                 let current = selected == index
-                Button {
-                    HouseHaptics.selection()
-                    choose(index)
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: current ? "circle.inset.filled" : "circle")
-                        Text(choices[index]).fixedSize(horizontal: false, vertical: true)
-                    }
-                    .font(.subheadline.weight(.semibold))
-                    .multilineTextAlignment(.center)
-                    .padding(.vertical, 6)
-                    .padding(.horizontal, 3)
-                    .frame(maxWidth: .infinity, minHeight: 46)
-                    .foregroundStyle(current ? (felt ? Color.white : Room.accent) : Room.muted)
-                    .background(current ? fill : .clear, in: UnevenRoundedRectangle(topLeadingRadius: 12, topTrailingRadius: 12))
-                    .contentShape(Rectangle())
+                let tabLabel = HStack(spacing: 4) {
+                    Image(systemName: current ? "circle.inset.filled" : "circle")
+                    Text(choices[index]).fixedSize(horizontal: false, vertical: true)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(choices[index])
-                .accessibilityAddTraits(current ? .isSelected : [])
+                .font(.subheadline.weight(.semibold))
+                .multilineTextAlignment(.center)
+                .padding(.vertical, 6)
+                .padding(.horizontal, 3)
+                .frame(maxWidth: .infinity, minHeight: 46)
+                .foregroundStyle(current ? (felt ? Color.white : Room.accent) : Room.muted)
+                .background(current ? fill : .clear, in: UnevenRoundedRectangle(topLeadingRadius: 12, topTrailingRadius: 12))
+                .contentShape(Rectangle())
+
+                if current {
+                    tabLabel
+                        .accessibilityElement(children: .combine)
+                        .accessibilityLabel(choices[index])
+                        .accessibilityAddTraits(.isSelected)
+                } else {
+                    Button {
+                        HouseHaptics.selection()
+                        choose(index)
+                    } label: {
+                        tabLabel
+                    }
+                    .buttonStyle(RoomChoicePressStyle(isSelected: false, cornerRadius: 12))
+                    .accessibilityLabel(choices[index])
+                }
             }
         }
     }
@@ -231,7 +246,7 @@ private struct RuleFolder<Content: View>: View {
                 HStack {
                     RuleHeading(title)
                     Spacer(minLength: 8)
-                    if let selected { Text(choices[selected]).font(.headline).foregroundStyle(Room.accent) }
+                    if let selected { Text(choices[selected]).font(.headline).foregroundStyle(Room.ink) }
                 }
                 .padding(.bottom, 10)
                 panel(firstJoined: false)
@@ -517,6 +532,7 @@ struct PitchVariationsView: View {
     let editable: Bool
     let suit: WireSuit
     var prefs: PersonalPrefs? = nil
+    var onInteraction: (() -> Void)? = nil
     @Environment(\.personalPrefs) private var envPrefs
     @AppStorage(PersonalPrefsStore.defaultKey) private var savedPrefsData: Data?
     private var equal: Bool { rules.flag("first_joker_high") }
@@ -534,6 +550,7 @@ struct PitchVariationsView: View {
         if rules.hasJokers {
             RuleFolder(title: "Jokers", choices: ["Equal", "High & low"], selected: equal ? 0 : 1,
                        editable: editable) { index in
+                onInteraction?()
                 rules["first_joker_high"] = .bool(index == 0)
             } content: {
                 Lesson(title: equal ? "First joker played wins." : "High always beats low.",
@@ -565,6 +582,7 @@ struct PitchVariationsView: View {
                        choices: minOpts.map(String.init),
                        selected: minOpts.firstIndex(of: rules.count("min_bid")) ?? 0,
                        editable: editable) { index in
+                onInteraction?()
                 rules["min_bid"] = .from(minOpts[index])
             } content: {
                 SixMinBidExample(rules: rules)
@@ -573,6 +591,7 @@ struct PitchVariationsView: View {
                        choices: ["Stick the dealer", "Redeal"],
                        selected: rules.flag("stick_dealer") ? 0 : 1,
                        editable: editable) { index in
+                onInteraction?()
                 rules["stick_dealer"] = .bool(index == 0)
             } content: {
                 SixAllPassExample(stickDealer: rules.flag("stick_dealer"), minBid: rules.count("min_bid"))
@@ -580,6 +599,7 @@ struct PitchVariationsView: View {
         }
         RuleFolder(title: "Winning", choices: ["Bid to win", "First to \(rules.target)"],
                    selected: bid ? 0 : 1, editable: editable) { index in
+            onInteraction?()
             rules["must_bid_to_win"] = .bool(index == 0)
         } content: {
             ScoreExample(rules: rules)
@@ -910,37 +930,44 @@ private struct SixMinBidExample: View {
             return out
         }()
         Lesson(title: "Opening bids start at \(minBid).", detail: detail) {
-            VStack(spacing: 9) {
+            VStack(spacing: 8) {
                 Text("OPENING AUCTION")
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(.white.opacity(0.85))
-                HStack(spacing: 5) {
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .tracking(0.6)
+                    .foregroundStyle(.white.opacity(0.68))
+                HStack(spacing: 4) {
                     ForEach(chips, id: \.self) { ch in
                         let isOpen = ch == String(minBid)
                         let isPass = ch == "Pass"
                         let isDots = ch == "…"
                         Text(ch)
-                            .font(.system(size: 12.5, weight: isOpen ? .heavy : .semibold))
-                            .foregroundStyle(isOpen ? darkInk : .white.opacity(isPass || isDots ? 0.85 : 1))
-                            .padding(.horizontal, isDots ? 2 : 7)
-                            .frame(minWidth: isDots ? 10 : 28, minHeight: 28)
+                            .font(.system(size: isOpen ? 12 : 11, weight: isOpen ? .bold : .medium, design: isPass ? .serif : .rounded))
+                            .italic(isPass)
+                            .foregroundStyle(isOpen ? mint : .white.opacity(isPass || isDots ? 0.58 : 0.74))
+                            .padding(.horizontal, isDots ? 1 : (isOpen ? 6 : 4))
+                            .frame(minHeight: 22)
                             .background(
-                                isOpen ? mint : (isPass || isDots ? Color.clear : Color(red: 0.06, green: 0.23, blue: 0.17)),
-                                in: RoundedRectangle(cornerRadius: 7)
+                                isOpen ? mint.opacity(0.20) : Color.clear,
+                                in: Capsule(style: .circular)
                             )
-                            .overlay {
-                                if isPass {
-                                    RoundedRectangle(cornerRadius: 7).strokeBorder(.white.opacity(0.4), style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
-                                } else if !isOpen && !isDots {
-                                    RoundedRectangle(cornerRadius: 7).strokeBorder(mint.opacity(0.35), lineWidth: 1)
+                            .overlay(alignment: .bottom) {
+                                if isOpen {
+                                    Capsule()
+                                        .fill(mint.opacity(0.85))
+                                        .frame(width: 10, height: 1.5)
+                                        .offset(y: -1)
                                 }
                             }
                     }
                 }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(Color.black.opacity(0.20), in: Capsule(style: .circular))
             }
-            .padding(.horizontal, 12).padding(.vertical, 14)
+            .padding(.horizontal, 12).padding(.vertical, 13)
             .frame(maxWidth: 258)
             .background(feltGreen, in: RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(mint.opacity(0.22), lineWidth: 1))
             .accessibilityHidden(true)
         }
     }

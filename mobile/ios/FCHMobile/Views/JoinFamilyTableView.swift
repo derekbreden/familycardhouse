@@ -33,14 +33,18 @@ struct JoinFamilyTableView: View {
                         ValleyHeader()
                             .frame(height: max(geo.size.width * 316 / 1440, min(198, geo.size.width * 0.315, geo.size.height * 0.25)))
                             .overlay(alignment: .topLeading) {
-                                Button { session.cancelDoorway() } label: {
+                                Button {
+                                    HouseHaptics.light()
+                                    session.cancelDoorway()
+                                } label: {
                                     Image(systemName: "chevron.left")
                                         .font(.headline)
                                         .frame(width: 34, height: 34)
                                         .background(HousePalette.brandFelt, in: Circle())
                                         .frame(width: 48, height: 48)
+                                        .contentShape(Rectangle())
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(FeltChromePressStyle(cornerRadius: 24))
                                 .accessibilityLabel("Back")
                                 .padding(6)
                             }
@@ -58,13 +62,18 @@ struct JoinFamilyTableView: View {
                 } else {
                     VStack(spacing: 0) {
                         HStack {
-                            Button { dismiss() } label: {
+                            Button {
+                                HouseHaptics.light()
+                                dismiss()
+                            } label: {
                                 Label("Back", systemImage: "chevron.backward")
                                     .font(.body.weight(.medium))
                                     .foregroundStyle(HousePalette.brandCreamText)
+                                    .padding(.horizontal, 8)
                                     .frame(minHeight: 44)
+                                    .contentShape(Rectangle())
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(FeltChromePressStyle())
                             Spacer()
                         }
                         .padding(.horizontal, 20)
@@ -201,9 +210,13 @@ struct JoinFamilyTableView: View {
                     session.inviteInput = ""
                     focused = .invite
                 } label: {
-                    Image(systemName: "xmark.circle.fill").frame(minWidth: 44, minHeight: 44)
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(Room.muted)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
-                .accessibilityLabel("Clear link").buttonStyle(.plain).foregroundStyle(Room.muted)
+                .buttonStyle(RoomRowPressStyle(cornerRadius: 10))
+                .accessibilityLabel("Clear link")
             }
         }
         .padding(.leading, 12).padding(.trailing, 6)
@@ -317,8 +330,10 @@ struct JoinFamilyTableView: View {
                     Text(knock ? "Knock to join the call only" : "Just join the call")
                         .underline()
                         .frame(maxWidth: .infinity, minHeight: 46)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain).padding(.top, 8)
+                .buttonStyle(FeltChromePressStyle())
+                .padding(.top, 8)
             }
         case let .returning(house, seat, _):
             game(context, house: house)
@@ -330,8 +345,9 @@ struct JoinFamilyTableView: View {
                     Text("Just join the call")
                         .underline()
                         .frame(maxWidth: .infinity, minHeight: 46)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(FeltChromePressStyle())
             } else {
                 entry(context.invitation == nil || context.returningPlayer ? "Return as \(seat)" : "Join the call as \(seat)")
             }
@@ -340,10 +356,13 @@ struct JoinFamilyTableView: View {
                     name = ""
                     session.beginJoinFlow(from: context.invite, asNewGuest: true)
                 } label: {
-                    Text("Join as someone else").underline()
+                    Text("Join as someone else")
+                        .underline()
                         .frame(maxWidth: .infinity, minHeight: 48)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain).padding(.top, 6)
+                .buttonStyle(FeltChromePressStyle())
+                .padding(.top, 6)
             }
         case .submitting, .connecting:
             ProgressView("Pulling up your chair…").tint(.white).padding(.top, 24)
@@ -361,8 +380,16 @@ struct JoinFamilyTableView: View {
             Text(message).foregroundStyle(HousePalette.brandSageText).padding(.bottom, 22)
             Button("Try again") { session.beginJoinFlow(from: context.invite) }
                 .buttonStyle(InvitationButton())
-            Button("Use another invitation") { session.cancelDoorway() }
-                .buttonStyle(.plain).frame(minHeight: 48)
+            Button {
+                session.cancelDoorway()
+            } label: {
+                Text("Use another invitation")
+                    .underline()
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(FeltChromePressStyle())
+            .padding(.top, 6)
         case .ended(let message):
             heading("Couldn’t join the table")
             Text(message).foregroundStyle(HousePalette.brandSageText).padding(.bottom, 22)
@@ -385,7 +412,9 @@ struct JoinFamilyTableView: View {
                 }
                 Button("Forget table", role: .destructive) { removing = house }
             } label: {
-                Image(systemName: "ellipsis").frame(minWidth: 44, minHeight: 44)
+                Image(systemName: "ellipsis")
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
             }
             .accessibilityLabel("Manage \(house.name)")
         }
@@ -414,9 +443,11 @@ struct ValleyHeader: View {
 
 struct InvitationButton: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
-        let card = RoundedRectangle(cornerRadius: 9)
+        let card = RoundedRectangle(cornerRadius: 9, style: .continuous)
+        let depressed = configuration.isPressed && enabled
         configuration.label
             .font(.headline.bold())
             .multilineTextAlignment(.center)
@@ -424,9 +455,11 @@ struct InvitationButton: ButtonStyle {
             .padding(.horizontal, 12).padding(.vertical, 9)
             .frame(maxWidth: .infinity, minHeight: 50)
             .background(card.fill(HousePalette.brandPlayGold))
-            .background(card.fill(HousePalette.brandPlayGoldEdge).offset(y: configuration.isPressed ? 0 : 3))
-            .offset(y: configuration.isPressed ? 3 : 0)
-            .opacity(enabled ? 1 : 0.5)
+            .background(card.fill(HousePalette.brandPlayGoldEdge).offset(y: depressed && !reduceMotion ? 0 : 3))
+            .contentShape(card)
+            .offset(y: depressed && !reduceMotion ? 3 : 0)
+            .opacity(enabled ? 1 : 0.42)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.10), value: depressed)
     }
 }
 
@@ -435,7 +468,10 @@ struct InvitationSwitch: View {
     @Binding var enabled: Bool
 
     var body: some View {
-        Button { enabled.toggle() } label: {
+        Button {
+            HouseHaptics.selection()
+            enabled.toggle()
+        } label: {
             HStack(spacing: 4) {
                 Text(title)
                 Text(enabled ? "on" : "off").bold()
@@ -444,12 +480,12 @@ struct InvitationSwitch: View {
             .padding(.horizontal, 6)
             .frame(maxWidth: .infinity, minHeight: 46)
             .contentShape(Rectangle())
-            .overlay(RoundedRectangle(cornerRadius: 8)
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .strokeBorder(HousePalette.brandCreamText.opacity(enabled ? 0.44 : 0.95)))
         }
         .font(.body.weight(.medium))
         .accessibilityLabel(title)
         .accessibilityValue(enabled ? "On" : "Off")
-        .buttonStyle(.plain)
+        .buttonStyle(TableControlButtonStyle(cornerRadius: 8))
     }
 }

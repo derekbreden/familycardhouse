@@ -37,6 +37,37 @@ const STARTUP_TIMEOUT: Duration = Duration::from_secs(90);
 const SHUTDOWN_GRACE_PERIOD: Duration = Duration::from_secs(2);
 const MAX_URL_LEN: usize = 4096;
 const MAX_IMPORT_BYTES: u64 = 32 * 1024 * 1024;
+const DESKTOP_HARDENING_INIT_SCRIPT: &str = r#"(() => {
+  if (window.__fchDesktopHardened) return;
+  window.__fchDesktopHardened = true;
+
+  const isEditable = (target) => {
+    if (!target || typeof target.closest !== "function") return false;
+    return Boolean(target.closest('input, textarea, [contenteditable=""], [contenteditable="true"], .error-detail'));
+  };
+
+  window.addEventListener("contextmenu", (event) => {
+    if (isEditable(event.target)) return;
+    event.preventDefault();
+  }, true);
+
+  window.addEventListener("keydown", (event) => {
+    const key = event.key;
+    const lower = typeof key === "string" ? key.toLowerCase() : "";
+    const mod = event.ctrlKey || event.metaKey;
+    if (
+      key === "F5" ||
+      key === "BrowserBack" ||
+      key === "BrowserForward" ||
+      key === "BrowserRefresh" ||
+      (event.altKey && (key === "ArrowLeft" || key === "ArrowRight")) ||
+      (event.metaKey && (key === "[" || key === "]")) ||
+      (mod && (lower === "r" || lower === "p" || lower === "u" || lower === "s"))
+    ) {
+      event.preventDefault();
+    }
+  }, true);
+})();"#;
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
@@ -288,9 +319,7 @@ impl AppServerState {
                     Ok(cfg) => cfg,
                     Err(err) => {
                         guard.startup_error = Some(err);
-                        let snap = guard.snapshot();
-                        let _ = app.emit("fch://house-error", guard.startup_error.clone());
-                        return Ok(snap);
+                        return Ok(guard.snapshot());
                     }
                 };
 
@@ -315,9 +344,7 @@ impl AppServerState {
                         "Could not start the local Family Card House server (`{}`): {err}",
                         sidecar_bin.display()
                     ));
-                    let snap = guard.snapshot();
-                    let _ = app.emit("fch://house-error", guard.startup_error.clone());
-                    return Ok(snap);
+                    return Ok(guard.snapshot());
                 }
             }
         };
@@ -966,8 +993,15 @@ fn get_pending_deep_link(state: tauri::State<'_, AppServerState>) -> Option<Stri
     state.take_pending_deep_link()
 }
 
+fn desktop_hardening_plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
+    tauri::plugin::Builder::new("fch-desktop-hardening")
+        .js_init_script(DESKTOP_HARDENING_INIT_SCRIPT)
+        .build()
+}
+
 fn main() {
     let app = tauri::Builder::default()
+        .plugin(desktop_hardening_plugin())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_deep_link::init())

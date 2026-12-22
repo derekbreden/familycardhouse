@@ -1,5 +1,6 @@
 import { roadBack } from './pitch-deck.js';
 import { cleanSeatLabel, escapeHtml, seatName } from './table.js';
+import { bindDialogBackdrop, blurPointerFocus } from '../settings.js';
 
 const SLASH_SVG = `<svg class="paper-slash-svg" viewBox="0 0 44 24" preserveAspectRatio="none" aria-hidden="true"><path d="M -2 19 Q 22 12 46 6" fill="none" stroke="rgba(78,68,58,0.82)" stroke-width="1.85" stroke-linecap="round"/></svg>`;
 const WINNER_LOOP_SVG = `<svg class="paper-winner-svg" viewBox="0 0 64 38" preserveAspectRatio="none" aria-hidden="true"><path d="M 44 4 C 24 1 4 8 4 19 C 4 30 20 36 37 35 C 53 34 61 25 60 16 C 59 7 47 3 34 5" fill="none" stroke="#a42a2c" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
@@ -292,17 +293,25 @@ export function renderBridgeTPad({ state, scores, seats, mySeatId, isFinished = 
 
 /// Clean tabletop modal overlay laid directly over the dimmed green felt to glance at a score sheet.
 export function openPaperPadOverlay(contentEls, previousGames) {
-  document.querySelector('.paper-pad-backdrop')?.close();
+  const existing = document.querySelector('.paper-pad-backdrop');
+  if (existing) {
+    if (existing.open) existing.close();
+    existing.remove();
+  }
   const backdrop = document.createElement('dialog');
   backdrop.className = 'paper-pad-backdrop';
   backdrop.setAttribute('aria-label', 'Score Sheet');
-  backdrop.onclose = () => backdrop.remove();
-  backdrop.onclick = (event) => {
-    if (event.target === backdrop) backdrop.close();
+  backdrop.onclose = () => {
+    backdrop.remove();
+    blurPointerFocus();
   };
+  bindDialogBackdrop(backdrop, { dismissible: true, fullViewportBackdrop: true });
   const modal = document.createElement('div');
   modal.className = 'paper-pad-modal';
+  modal.tabIndex = -1;
+  modal.autofocus = true;
   const done = document.createElement('button');
+  done.type = 'button';
   done.className = 'paper-done';
   done.textContent = 'Done';
   done.onclick = () => backdrop.close();

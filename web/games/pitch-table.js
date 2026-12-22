@@ -1,5 +1,5 @@
 import { cardName, cardParts, pitchCardRole } from './cards.js';
-import { prefersReducedMotion } from './hand.js';
+import { bindRootClear, prefersReducedMotion } from './hand.js';
 import { cleanSeatLabel, element, lockActionButtons, possessive, renderSeatPod, seatsClockwiseFrom } from './table.js';
 import { back, face, pip } from './pitch-deck.js';
 
@@ -54,37 +54,38 @@ function heldCards(root, view, ctx, ordered, legal, trump) {
     indicate(id);
   }
   function play(id, lifted) {
-    if (hand.inert || !legal.has(id) || !hand.isConnected) return;
-    hand.inert = true;
+    if (hand.inert || hand.dataset.submitting === 'true' || !legal.has(id) || !hand.isConnected) return;
+    hand.dataset.submitting = 'true';
     select(null);
     // A rejected live submission leaves this view mounted. Unlock immediately on feedback or after 1.5s.
     lockActionButtons(hand, {
       timeout: 1500,
       onUnlock: () => {
         if (!hand.isConnected) return;
+        delete hand.dataset.submitting;
         if (lifted?.isConnected) {
           lifted.style.translate = '';
           lifted.classList.remove('pulling', 'ready');
         }
-        hand.inert = false;
       },
     });
     ctx.sendAction({action:showing ? 'show_off_card' : 'play_card', card_id:id});
   }
-  hand.onkeydown = e => {
-    if (e.key === 'Escape' && selection.id != null) {
-      e.stopPropagation();
-      select(null);
-    }
+  const makeCardLabel = (card, trumpSuit) => {
+    const p = cardParts(card);
+    const role = pitchCardRole(card, trumpSuit, s.rules?.points_mode);
+    const name = p.isJoker ? (equal ? 'Joker' : p.label + ' joker') : p.rankKey + ' of ' + p.suitKey;
+    return name + (role.kind === 'off_jack' ? ', off-jack' : role.kind === 'off_three' ? ', off-three' : '')
+      + (arrived.has(card.id) ? ', drawn from kitty' : '')
+      + (aside.has(card.id) ? ', set aside to burn' : '');
   };
   for (const { card } of ordered) {
     const p = cardParts(card);
-    const role = pitchCardRole(card, trump, s.rules?.points_mode);
-    const name = p.isJoker ? (equal ? 'Joker' : p.label + ' joker') : p.rankKey + ' of ' + p.suitKey;
     const button = element('button', 'pc-held');
     button.type = 'button';
-    const label = name + (role.kind === 'off_jack' ? ', off-jack' : role.kind === 'off_three' ? ', off-three' : '') +
-      (arrived.has(card.id) ? ', drawn from kitty' : '') + (aside.has(card.id) ? ', set aside to burn' : '');
+    button.draggable = false;
+    button.ondragstart = (e) => e.preventDefault();
+    const label = makeCardLabel(card, trump);
     button.disabled = !legal.has(card.id) || aside.has(card.id);
     if (arrived.has(card.id)) button.classList.add('pc-arrived');
     if (aside.has(card.id)) button.classList.add('pc-burning');
@@ -103,17 +104,44 @@ function heldCards(root, view, ctx, ordered, legal, trump) {
     buttons.push({button, card, label});
     hand.append(button);
     if (button.disabled) {
-      if (legal.size) button.classList.add('unavailable');
       continue;
     }
-    let drag, dragged, lifted;
+    let drag, dragged, lifted, resetDraggedTimer = null;
+    const clearDraggedTimer = () => {
+      if (resetDraggedTimer != null) {
+        clearTimeout(resetDraggedTimer);
+        resetDraggedTimer = null;
+      }
+    };
+    const scheduleDraggedReset = () => {
+      clearDraggedTimer();
+      resetDraggedTimer = setTimeout(() => {
+        dragged = false;
+        resetDraggedTimer = null;
+      }, 0);
+    };
+    const unbindWindow = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', release);
+    };
     function move(e) {
       if (drag?.id !== e.pointerId) return;
+      if (!button.isConnected) {
+        release();
+        return;
+      }
       const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
-      // Upward-only jitter gate: horizontal or downward hand tremor never swallows clicks.
-      if (!lifted && dy < -12 && -dy > Math.abs(dx) * 0.6) {
+      if (-dy > drag.maxUp) drag.maxUp = -dy;
+      // Upward-only jitter gate (18px lift threshold): horizontal or downward hand tremor never swallows clicks.
+      if (!lifted && dy < -18 && -dy > Math.abs(dx) * 0.6) {
         lifted = true;
-        dragged = true;
+        if (!drag.captured) {
+          try {
+            button.setPointerCapture(e.pointerId);
+            drag.captured = true;
+          } catch {}
+        }
         button.classList.add('pulling');
         indicate(card.id);
       }
@@ -125,43 +153,85 @@ function heldCards(root, view, ctx, ordered, legal, trump) {
     }
     function release() {
       if (!drag) return;
+      const d = drag;
       drag = null;
-      if (lifted) indicate(selection.id);
+      unbindWindow();
+      const wasLifted = lifted;
+      const heldMs = performance.now() - d.t;
+      if (wasLifted && (d.maxUp >= 28 || heldMs > 300)) {
+        dragged = true;
+        scheduleDraggedReset();
+      } else {
+        dragged = false;
+      }
       lifted = false;
       button.classList.remove('ready','pulling');
       button.style.translate = '';
+      if (wasLifted) indicate(selection.id);
     }
-    button.onpointerdown = e => {
-      if (!e.isPrimary || e.button !== 0) return;
-      drag = {id:e.pointerId, x:e.clientX, y:e.clientY, ready:false};
-      dragged = lifted = false;
-      button.setPointerCapture(e.pointerId);
-    };
-    button.onpointermove = move;
-    button.onpointercancel = button.onlostpointercapture = release;
-    button.onpointerup = e => {
+    function onPointerUp(e) {
       if (drag?.id !== e.pointerId) return;
+      if (!button.isConnected) {
+        release();
+        return;
+      }
       move(e);
       if (!drag.ready) return release();
       // Keep the card at the release point until the dealer accepts it.
       drag = null;
+      unbindWindow();
       lifted = false;
+      dragged = true;
+      scheduleDraggedReset();
       button.classList.remove('ready');
       play(card.id, button);
+    }
+    button.onpointerdown = e => {
+      if (hand.inert || hand.dataset.submitting === 'true' || !e.isPrimary || e.button !== 0) return;
+      clearDraggedTimer();
+      drag = {id:e.pointerId, x:e.clientX, y:e.clientY, t:performance.now(), maxUp:0, ready:false, captured:false};
+      dragged = lifted = false;
+      window.addEventListener('pointermove', move);
+      window.addEventListener('pointerup', onPointerUp);
+      window.addEventListener('pointercancel', release);
     };
+    button.onlostpointercapture = release;
     button.onclick = e => {
-      if (hand.inert || !hand.isConnected) return;
+      if (hand.inert || hand.dataset.submitting === 'true' || !hand.isConnected) return;
       if (dragged && e.detail) {
         dragged = false;
+        clearDraggedTimer();
         return;
       }
       dragged = false;
+      clearDraggedTimer();
       if (selection.id === card.id) play(card.id);
       else select(card.id);
     };
   }
   select(selection.id);
-  return { hand, clear: () => { if (selection.id != null) select(null); } };
+  return {
+    hand,
+    clear: () => {
+      if (selection.id == null) return false;
+      select(null);
+      return true;
+    },
+    reorder: (nextOrdered, nextTrump) => {
+      const byId = new Map(buttons.map((entry) => [entry.card.id, entry]));
+      const nextButtons = [];
+      for (const { card } of nextOrdered) {
+        const entry = byId.get(card.id);
+        if (!entry) continue;
+        entry.label = makeCardLabel(card, nextTrump);
+        nextButtons.push(entry);
+        hand.append(entry.button);
+      }
+      buttons.length = 0;
+      buttons.push(...nextButtons);
+      indicate(selection.id);
+    },
+  };
 }
 
 function bidSlip(s, ctx, me) {
@@ -865,7 +935,7 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     const declare = element('button','pc-declare', 'I’m out');
     declare.type = 'button';
     declare.onclick = () => {
-      if (declare.disabled || !declare.isConnected || hand?.inert) return;
+      if (declare.disabled || declare.dataset.pending === 'true' || !declare.isConnected || hand?.inert || hand?.dataset.submitting === 'true') return;
       lockActionButtons(declare);
       ctx.sendAction({action: 'announce_out'});
     };
@@ -915,9 +985,10 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
   (bar || table).append(score);
   const isManualExchange = Boolean(extra?.classList.contains('pitch-two-tier'));
   const mountHand = !scoring && !isManualExchange && (isSeated || ordered.length > 0);
-  const { hand, clear } = mountHand
-    ? heldCards(root, view, ctx, ordered, legal, trump)
-    : { hand: null, clear: () => {} };
+  let currentOrdered = ordered;
+  const { hand, clear, reorder } = mountHand
+    ? heldCards(root, view, ctx, currentOrdered, legal, trump)
+    : { hand: null, clear: () => false, reorder: null };
   // A first click must still land on the same card after a long pause.
   // The final hand already exists in the view while the kitty is turning.
   const batch = history.batch;
@@ -936,8 +1007,8 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     if (isManualExchange) table.append(extra);
     else if (hand) table.append(hand);
     if (extra?.classList.contains('pitch-preview-bar')) table.append(extra);
-    table.onclick = e => { if (!e.target.closest('button, .pc-chair')) clear(); };
   }
+  bindRootClear(root, !scoring && hand ? clear : () => false);
   root.append(table);
   const bidder = seats.querySelector('.pc-bidder');
   const slip = bidder?.querySelector('.pc-slip');
@@ -953,8 +1024,8 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     const size = Math.floor(Math.min(fit, stacked ? Math.min(w < 620 ? 116 : 150, h * (h < 710 ? .14 : .165))
       : short ? Math.min(108, h * .25, w * .1) : Math.min(150, Math.max(h*.17,w*.13), h*.19)));
     const label = Math.max(44, Math.round(size * .35));
-    const first = (stacked && ordered.length > 6 || w < 990 && !short && ordered.length > 10) ?
-      Math.floor(ordered.length / 2) : 0;
+    const first = (stacked && currentOrdered.length > 6 || w < 990 && !short && currentOrdered.length > 10) ?
+      Math.floor(currentOrdered.length / 2) : 0;
     table.classList.toggle('pc-short',short);
     table.classList.toggle('pc-stacked',stacked);
     table.style.setProperty('--width', size+'px');
@@ -1002,7 +1073,7 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     const upperHeight = !first ? 0 : phase === 'play'
       ? Math.ceil(size * .60 + tab) : Math.round(size * .74);
     const height = lowerHeight + upperHeight;
-    const space = phase === 'cut' || (!ordered.length && !isSeated) ? 0 : height + headroom;
+    const space = phase === 'cut' || (!currentOrdered.length && !isSeated) ? 0 : height + headroom;
     table.style.setProperty('--space', (scoring && !isHolding ? 0 : space)+'px');
     // Keep the next draw under the pointer as the seventh trump opens a new row.
     const reserve = phase === 'kitty' && !first && stacked ? Math.round(size * .74) : 0;
@@ -1133,7 +1204,7 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
       hand.style.height = height+'px';
       const handWidth = short ? w - 2*cameraW - 16 : w;
       hand.querySelectorAll('.pc-held').forEach((btn,i) => {
-        const top = i < first, total = top ? first : ordered.length-first;
+        const top = i < first, total = top ? first : currentOrdered.length-first;
         const inset = stacked ? Math.max(3, Math.min(10,(handWidth - size - (total-1)*44)/2)) : 10;
         const step = Math.min(size*1.16,(handWidth - 2*inset - size)/Math.max(total-1,1));
         const offset = i - (top ? 0 : first);
@@ -1198,6 +1269,13 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     }
   }
   table._relayout = layout;
+  table._reorderHand = (nextOrdered, nextTrump) => {
+    if (!reorder || !hand?.isConnected) return false;
+    currentOrdered = nextOrdered;
+    reorder(nextOrdered, nextTrump);
+    layout();
+    return true;
+  };
   // Position synchronously across all phases so the first paint is settled.
   layout();
   const observer = new ResizeObserver(layout);

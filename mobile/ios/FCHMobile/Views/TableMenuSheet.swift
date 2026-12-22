@@ -33,8 +33,9 @@ struct TableMenuSheet: View {
     @State private var confirmExit = false
     @State private var confirmRound = false
     @State private var requestTakeback = false
-    @State private var headerHeight: CGFloat = 100
-    @State private var bodyHeight: CGFloat = 430
+    @State private var headerHeight: CGFloat = 0
+    @State private var bodyHeight: CGFloat = 0
+    @State private var settledDetentHeight: CGFloat?
     @ScaledMetric(relativeTo: .body) private var labelSize: CGFloat = 17
     @ScaledMetric(relativeTo: .subheadline) private var detailSize: CGFloat = 14
     @ScaledMetric(relativeTo: .title) private var titleSize: CGFloat = 28
@@ -49,8 +50,48 @@ struct TableMenuSheet: View {
         return nil
     }
 
+    private func estimatedHeight(for snapshot: SeatViewSnapshot?) -> CGFloat {
+        var total: CGFloat = 104 + 18
+        if let snapshot {
+            var toolRows = 1
+            if snapshot.pitchState()?.lastTrick != nil { toolRows += 1 }
+            if let bridge = snapshot.bridgeState() {
+                if bridge.lastTrick != nil { toolRows += 1 }
+                if !bridge.auction.history.isEmpty { toolRows += 1 }
+                if live != nil && bridge.legal.canProposeUndo { toolRows += 1 }
+            }
+            if let tiles = snapshot.tilesState(), tiles.legal.canLookupWord || tiles.pendingChallenge != nil { toolRows += 1 }
+            if snapshot.phase == "play", snapshot.rollingGreenState()?.legal.endRound == true { toolRows += 1 }
+            total += CGFloat(toolRows) * 56 + 14
+            total += 126 + 14 // preferences (House Rules + Settings)
+        } else {
+            total += 56 + 14 // Settings only
+        }
+        if let live {
+            total += (live.isAdmin ? 112 : 56) + 14 // houseControls
+            var leaveRows = 1
+            if live.activeGame?.finished == true { leaveRows += 1 }
+            if live.isAdmin && live.gameID != nil && live.invitation?.game != nil { leaveRows += 1 }
+            total += CGFloat(leaveRows) * 56
+        } else if let snapshot {
+            total += (snapshot.finished && session.canReplaySoloDeal ? 126 : 56)
+        }
+        return max(320, ceil(total))
+    }
+
+    private func updateDetentHeight() {
+        let total = labelSize > 22 ? bodyHeight : (headerHeight + bodyHeight)
+        guard total > 120, (labelSize > 22 || (headerHeight > 0 && bodyHeight > 0)) else { return }
+        let candidate = max(320, ceil(total))
+        if let current = settledDetentHeight, abs(candidate - current) <= 2 {
+            return
+        }
+        settledDetentHeight = candidate
+    }
+
     var body: some View {
         let snapshot = session.tableSnapshot
+        let detentHeight = settledDetentHeight ?? estimatedHeight(for: snapshot)
         VStack(spacing: 0) {
             if labelSize <= 22 { menuHeading(snapshot) }
             ScrollView {
@@ -67,7 +108,10 @@ struct TableMenuSheet: View {
                 }
                 .padding(.horizontal, 16)
                 .padding(.bottom, 18)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { bodyHeight = $0 }
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                    bodyHeight = height
+                    updateDetentHeight()
+                }
             }
             .scrollBounceBehavior(.basedOnSize)
         }
@@ -77,7 +121,7 @@ struct TableMenuSheet: View {
         .background(Room.ground.ignoresSafeArea())
         .roomAppearance()
         #if os(iOS)
-        .presentationDetents([.height(ceil(headerHeight + bodyHeight)), .large])
+        .presentationDetents([.height(detentHeight), .large])
         .presentationDragIndicator(.visible)
         #endif
         .sheet(item: $panel) { destination in
@@ -92,7 +136,10 @@ struct TableMenuSheet: View {
 
     private func menuHeading(_ snapshot: SeatViewSnapshot?) -> some View {
         header(snapshot.map(HouseRules.init(active:)))
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { headerHeight = $0 }
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                headerHeight = height
+                updateDetentHeight()
+            }
     }
 
     private func header(_ rules: HouseRules?) -> some View {
@@ -155,7 +202,7 @@ struct TableMenuSheet: View {
             .frame(maxWidth: .infinity, minHeight: 54)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(RoomRowPressStyle(cornerRadius: 12))
     }
 
     private func tools(_ view: SeatViewSnapshot) -> some View {
@@ -268,7 +315,7 @@ struct TableMenuSheet: View {
             .frame(minHeight: 54)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(RoomRowPressStyle(cornerRadius: 12))
     }
 
     private func leaveSolo(_ view: SeatViewSnapshot) -> some View {
@@ -403,12 +450,11 @@ struct TableMenuSheet: View {
                     }
                 }
             } else {
-                RoomSheet(title: "Previous trick") {
+                RoomSheet(title: "Previous trick", onFinish: { panel = nil }) {
                     Text("No completed trick to review yet.")
                         .foregroundStyle(Room.muted)
                         .padding(.top, 16)
                 }
-                .onAppear { panel = nil }
             }
         case .auction:
             if let bridge = view?.bridgeState() {
@@ -417,68 +463,62 @@ struct TableMenuSheet: View {
                         seatID: view?.seat ?? "", compact: true)
                 }
             } else {
-                RoomSheet(title: "Auction record") {
+                RoomSheet(title: "Auction record", onFinish: { panel = nil }) {
                     Text("No auction record available.")
                         .foregroundStyle(Room.muted)
                         .padding(.top, 16)
                 }
-                .onAppear { panel = nil }
             }
         case .lookup:
             if let tiles = view?.tilesState() {
                 TileWordLookup(state: tiles, name: session.tableName, onAction: session.submitTableAction)
             } else {
-                RoomSheet(title: "Check a word") {
+                RoomSheet(title: "Check a word", onFinish: { panel = nil }) {
                     Text("Word lookup isn’t available right now.")
                         .foregroundStyle(Room.muted)
                         .padding(.top, 16)
                 }
-                .onAppear { panel = nil }
             }
         case .house:
             if let live, live.isAdmin {
                 HouseSheet(session: session, room: live)
             } else {
-                RoomSheet(title: "The House") {
+                RoomSheet(title: "The House", onFinish: { panel = nil }) {
                     Text("Only the host can manage house settings.")
                         .foregroundStyle(Room.muted)
                         .padding(.top, 16)
                 }
-                .onAppear { panel = nil }
             }
         case .call:
             if let live {
                 callSettings(live)
             } else {
-                RoomSheet(title: "Call controls") {
+                RoomSheet(title: "Call controls", onFinish: { panel = nil }) {
                     Text("You’re not in a live call.")
                         .foregroundStyle(Room.muted)
                         .padding(.top, 16)
                 }
-                .onAppear { panel = nil }
             }
         case .guide:
             if let view {
                 QuickRulesContentView(rules: HouseRules(active: view))
             } else {
-                RoomSheet(title: "How to play") {
+                RoomSheet(title: "How to play", onFinish: { panel = nil }) {
                     Text("Open a game to see its rules.")
                         .foregroundStyle(Room.muted)
                         .padding(.top, 16)
                 }
-                .onAppear { panel = nil }
             }
         case .rules:
             if let view {
                 HouseRulesSheetView(HouseRules(active: view), use: .inPlay, trump: view.pitchState()?.trump)
                     .environment(\.personalPrefs, session.personalPrefs)
             } else {
-                RoomSheet(title: "House Rules") {
+                RoomSheet(title: "House Rules", onFinish: { panel = nil }) {
                     Text("Open a game to inspect its rules.")
                         .foregroundStyle(Room.muted)
                         .padding(.top, 16)
                 }
-                .onAppear { panel = nil }
             }
         }
     }
@@ -540,6 +580,6 @@ struct TableMenuSheet: View {
             .frame(minHeight: 52)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(RoomRowPressStyle(cornerRadius: 12))
     }
 }

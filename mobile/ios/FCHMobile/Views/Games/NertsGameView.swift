@@ -26,7 +26,12 @@ struct NertsGameView: View {
     }
 
     @State private var selection: NertsSelection? = nil
+    @State private var submittedVersion: UInt64? = nil
     @State private var showScoreSheet = false
+
+    private var isActionLocked: Bool {
+        submittedVersion == snapshot.version
+    }
 
     private var myBoard: NertsPlayerBoardWire? {
         state.board(for: seatID)
@@ -104,13 +109,30 @@ struct NertsGameView: View {
                 )
             }
         }
+        .task(id: submittedVersion) {
+            guard submittedVersion != nil else { return }
+            try? await Task.sleep(for: .milliseconds(1800))
+            if !Task.isCancelled {
+                submittedVersion = nil
+            }
+        }
+        .onChange(of: snapshot.version) { _, _ in
+            submittedVersion = nil
+            if let sel = selection, !hasAnyLegalMove(for: sel) {
+                selection = nil
+            }
+        }
         .onChange(of: snapshot.phase) { _, newPhase in
             selection = nil
+            submittedVersion = nil
             if newPhase == "round_summary" || newPhase == "game_over" {
                 showScoreSheet = false
             }
         }
-        .onChange(of: state.round) { _, _ in selection = nil }
+        .onChange(of: state.round) { _, _ in
+            selection = nil
+            submittedVersion = nil
+        }
         .onChange(of: selectedCards) { previous, current in
             if previous.source == current.source && previous.ids != current.ids { selection = nil }
         }
@@ -138,11 +160,11 @@ struct NertsGameView: View {
             GeometryReader { tableauGeo in
                 let maxPileLen = max(1, board.workPiles.map(\.count).max() ?? 1)
                 let cardH = cardW * 1.404
-                let usableH = max(cardH + 20, tableauGeo.size.height - 8)
+                let usableH = max(cardH + 20, tableauGeo.size.height - 34)
                 let adaptiveStep: CGFloat = maxPileLen <= 1
                     ? baseCascadeStep
                     : min(baseCascadeStep, max(13, floor((usableH - cardH) / CGFloat(maxPileLen - 1))))
-                let maxStackH = cardH + CGFloat(max(0, maxPileLen - 1)) * adaptiveStep + 18
+                let maxStackH = cardH + CGFloat(max(0, maxPileLen - 1)) * adaptiveStep + 44
 
                 let row = HStack(alignment: .top, spacing: colSpacing) {
                     personalNertsPile(board: board, cardW: cardW, profile: profile)
@@ -156,7 +178,9 @@ struct NertsGameView: View {
 
                 if maxStackH > tableauGeo.size.height {
                     ScrollView(.vertical, showsIndicators: false) {
-                        row.padding(.bottom, 8)
+                        row
+                            .padding(.top, 26)
+                            .padding(.bottom, 8)
                     }
                 } else {
                     row
@@ -205,11 +229,11 @@ struct NertsGameView: View {
                     GeometryReader { tableauGeo in
                         let maxPileLen = max(1, board.workPiles.map(\.count).max() ?? 1)
                         let cardH = cardW * 1.404
-                        let usableH = max(cardH + 16, tableauGeo.size.height - 6)
+                        let usableH = max(cardH + 16, tableauGeo.size.height - 32)
                         let adaptiveStep: CGFloat = maxPileLen <= 1
                             ? 18
                             : min(18, max(11, floor((usableH - cardH) / CGFloat(maxPileLen - 1))))
-                        let maxStackH = cardH + CGFloat(max(0, maxPileLen - 1)) * adaptiveStep + 16
+                        let maxStackH = cardH + CGFloat(max(0, maxPileLen - 1)) * adaptiveStep + 42
 
                         let row = HStack(alignment: .top, spacing: colSpacing) {
                             personalNertsPile(board: board, cardW: cardW, profile: profile)
@@ -221,7 +245,9 @@ struct NertsGameView: View {
 
                         if maxStackH > tableauGeo.size.height {
                             ScrollView(.vertical, showsIndicators: false) {
-                                row.padding(.bottom, 6)
+                                row
+                                    .padding(.top, 26)
+                                    .padding(.bottom, 6)
                             }
                         } else {
                             row
@@ -279,6 +305,8 @@ struct NertsGameView: View {
                 .accessibilityLabel("Voted stuck")
             } else if state.legal.canVoteStuck {
                 Button {
+                    guard !isActionLocked else { return }
+                    submittedVersion = snapshot.version
                     HouseHaptics.light()
                     onAction(["action": "vote_stuck"])
                 } label: {
@@ -290,11 +318,13 @@ struct NertsGameView: View {
                     }
                     .foregroundStyle(HousePalette.textSecondary)
                     .padding(.horizontal, 10)
-                    .frame(height: compact ? 32 : 34)
+                    .frame(minHeight: compact ? 36 : 38)
                     .background(HousePalette.chromeBg, in: Capsule())
                     .overlay(Capsule().strokeBorder(HousePalette.chromeHairline, lineWidth: 1))
+                    .contentShape(Capsule())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(FeltChromePressStyle(cornerRadius: 19))
+                .disabled(isActionLocked)
             }
         }
     }
@@ -349,32 +379,45 @@ struct NertsGameView: View {
 
         let river = HStack(spacing: gap) {
             // Dedicated "+ Ace" slot whenever an Ace can start a new river
-            Button {
-                playToFoundation(nil)
-            } label: {
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(canLaunchNewAce ? CardHandTone.blue.opacity(0.24) : HousePalette.chromeBg)
-                    .frame(width: cardW, height: cardW * 1.404)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .strokeBorder(
-                                canLaunchNewAce ? CardHandTone.blueHighlight : HousePalette.chromeHairline,
-                                style: StrokeStyle(lineWidth: canLaunchNewAce ? 2.0 : 1, dash: [4, 3])
-                            )
-                    )
-                    .overlay(
-                        VStack(spacing: 2) {
-                            Text("A")
-                                .font(.system(size: profile.isPhoneLandscape ? 15 : (profile.isCompact ? 18 : 22), weight: .heavy, design: .rounded))
-                            Text("NEW")
-                                .font(.system(size: 8.5, weight: .bold))
+            let aceSlot = RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(canLaunchNewAce ? CardHandTone.blue.opacity(0.24) : HousePalette.chromeBg)
+                .frame(width: cardW, height: cardW * 1.404)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .strokeBorder(
+                            canLaunchNewAce ? CardHandTone.blueHighlight : HousePalette.chromeHairline,
+                            style: StrokeStyle(lineWidth: canLaunchNewAce ? 2.0 : 1, dash: [4, 3])
+                        )
+                )
+                .overlay(
+                    VStack(spacing: 2) {
+                        Text("A")
+                            .font(.system(size: profile.isPhoneLandscape ? 15 : (profile.isCompact ? 18 : 22), weight: .heavy, design: .rounded))
+                        Text("NEW")
+                            .font(.system(size: 8.5, weight: .bold))
+                    }
+                    .foregroundStyle(canLaunchNewAce ? Color.white : HousePalette.textMuted)
+                )
+
+            if canLaunchNewAce {
+                Button {
+                    playToFoundation(nil)
+                } label: {
+                    aceSlot
+                        .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                }
+                .buttonStyle(DirectTableButtonStyle())
+                .accessibilityLabel("Start a foundation with an ace")
+            } else {
+                aceSlot
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        if selection != nil {
+                            selection = nil
                         }
-                        .foregroundStyle(canLaunchNewAce ? Color.white : HousePalette.textMuted)
-                    )
+                    }
+                    .accessibilityLabel("New foundation slot")
             }
-            .buttonStyle(.plain)
-            .disabled(!canLaunchNewAce)
-            .accessibilityLabel("Start a foundation with an ace")
 
             // Active open foundation piles
             ForEach(activeFoundations) { pile in
@@ -532,6 +575,7 @@ struct NertsGameView: View {
                         cardWidth: cardW,
                         cornerRadius: profile.isCompact ? 6.5 : 8,
                         tone: canMove ? .choice : .resting,
+                        isInteractive: canMove || isSelected,
                         isSelected: isSelected,
                         showFoundationHint: isSelected && quickFoundation != nil,
                         canSwipeUp: quickFoundation != nil,
@@ -542,12 +586,19 @@ struct NertsGameView: View {
                             if let play = preferredFoundationPlay(for: .nerts) {
                                 fireFoundationPlay(play)
                             }
+                        },
+                        onInertTap: {
+                            if selection != nil {
+                                selection = nil
+                            }
                         }
                     )
                 }
             } else {
                 let canShout = state.legal.canCallNerts || board.canCallNerts
                 Button {
+                    guard canShout, !isActionLocked else { return }
+                    submittedVersion = snapshot.version
                     HouseHaptics.success()
                     onAction(["action": "call_nerts"])
                 } label: {
@@ -567,10 +618,11 @@ struct NertsGameView: View {
                             }
                             .foregroundStyle(HousePalette.selectedChipInk)
                         )
-                        .shadow(color: Color.black.opacity(0.32), radius: 5, y: 2)
+                        .shadow(color: Color.black.opacity(canShout ? 0.32 : 0), radius: 5, y: 2)
+                        .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
-                .buttonStyle(.plain)
-                .disabled(!canShout)
+                .buttonStyle(TableControlButtonStyle(cornerRadius: 8))
+                .disabled(!canShout || isActionLocked)
             }
 
             Text("NERTS · \(board.nertsCount)")
@@ -592,24 +644,37 @@ struct NertsGameView: View {
 
         return Group {
             if pile.isEmpty {
-                Button {
-                    handleWorkTap(col: col, cardIndex: nil, pile: pile)
-                } label: {
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(acceptsDrop ? CardHandTone.blue.opacity(0.24) : HousePalette.chromeBg)
-                        .frame(width: cardW, height: cardH)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .strokeBorder(
-                                    acceptsDrop ? CardHandTone.blueHighlight : HousePalette.chromeHairline,
-                                    style: StrokeStyle(lineWidth: acceptsDrop ? 2.0 : 1, dash: [4, 3])
-                                )
-                        )
-                        .overlay {
-                            if acceptsDrop { dropMark }
+                let emptySlot = RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(acceptsDrop ? CardHandTone.blue.opacity(0.24) : HousePalette.chromeBg)
+                    .frame(width: cardW, height: cardH)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(
+                                acceptsDrop ? CardHandTone.blueHighlight : HousePalette.chromeHairline,
+                                style: StrokeStyle(lineWidth: acceptsDrop ? 2.0 : 1, dash: [4, 3])
+                            )
+                    )
+                    .overlay {
+                        if acceptsDrop { dropMark }
+                    }
+
+                if acceptsDrop {
+                    Button {
+                        handleWorkTap(col: col, cardIndex: nil, pile: pile)
+                    } label: {
+                        emptySlot
+                            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    }
+                    .buttonStyle(DirectTableButtonStyle())
+                } else {
+                    emptySlot
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            if selection != nil {
+                                selection = nil
+                            }
                         }
                 }
-                .buttonStyle(.plain)
             } else {
                 ZStack(alignment: .top) {
                     ForEach(Array(pile.enumerated()), id: \.element.id) { idx, card in
@@ -630,6 +695,8 @@ struct NertsGameView: View {
                         }()
                         let canMove = hasAnyLegalMove(for: source)
                         let quickFoundation = isTop ? preferredFoundationPlay(for: source) : nil
+                        let isInteractive = canMove || isSelected || acceptsDrop
+                        let cardTone: CardHandTone? = canMove ? .choice : (acceptsDrop ? nil : .resting)
 
                         NertsSwipeableCard(
                             card: card,
@@ -637,7 +704,8 @@ struct NertsGameView: View {
                             displayMode: .cascadeTopStrip,
                             cardWidth: cardW,
                             cornerRadius: profile.isCompact ? 6.5 : 8,
-                            tone: canMove ? .choice : .resting,
+                            tone: cardTone,
+                            isInteractive: isInteractive,
                             isSelected: isSelected,
                             showFoundationHint: isSelectionHead && isTop && quickFoundation != nil,
                             canSwipeUp: quickFoundation != nil,
@@ -647,6 +715,11 @@ struct NertsGameView: View {
                             onSwipeUp: {
                                 if let play = preferredFoundationPlay(for: source) {
                                     fireFoundationPlay(play)
+                                }
+                            },
+                            onInertTap: {
+                                if selection != nil {
+                                    selection = nil
                                 }
                             }
                         )
@@ -678,6 +751,7 @@ struct NertsGameView: View {
         return HStack(alignment: .center, spacing: profile.isCompact ? 10 : 14) {
             // Flip Stock
             Button {
+                guard state.legal.canFlipStock else { return }
                 HouseHaptics.light()
                 selection = nil
                 onAction(["action": "flip_stock"])
@@ -699,8 +773,10 @@ struct NertsGameView: View {
                         .font(.system(size: 9.5, weight: .semibold).monospacedDigit())
                         .foregroundStyle(HousePalette.textSecondary)
                 }
+                .opacity(state.legal.canFlipStock ? 1.0 : 0.45)
+                .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(DirectTableButtonStyle())
             .disabled(!state.legal.canFlipStock)
 
             // 3-Card Overlapped Horizontal Waste Fan
@@ -721,6 +797,7 @@ struct NertsGameView: View {
                                     cardWidth: cardW,
                                     cornerRadius: profile.isCompact ? 6.5 : 8,
                                     tone: wasteCanMove ? .choice : .resting,
+                                    isInteractive: wasteCanMove || selection == .waste,
                                     isSelected: selection == .waste,
                                     showFoundationHint: selection == .waste && wasteQuickFoundation != nil,
                                     canSwipeUp: wasteQuickFoundation != nil,
@@ -731,6 +808,11 @@ struct NertsGameView: View {
                                     onSwipeUp: {
                                         if let play = preferredFoundationPlay(for: .waste) {
                                             fireFoundationPlay(play)
+                                        }
+                                    },
+                                    onInertTap: {
+                                        if selection != nil {
+                                            selection = nil
                                         }
                                     }
                                 )
@@ -748,6 +830,12 @@ struct NertsGameView: View {
                                     handTone: .resting,
                                     directionalShadowX: -4
                                 )
+                                .contentShape(Rectangle())
+                                .onTapGesture {
+                                    if selection != nil {
+                                        selection = nil
+                                    }
+                                }
                                 .offset(x: CGFloat(idx) * fanStep)
                                 .zIndex(Double(idx))
                             }
@@ -875,6 +963,8 @@ struct NertsGameView: View {
 
                 if state.legal.canNextRound && !snapshot.finished {
                     Button {
+                        guard !isActionLocked else { return }
+                        submittedVersion = snapshot.version
                         HouseHaptics.medium()
                         onAction(["action": "next_round"])
                     } label: {
@@ -882,6 +972,7 @@ struct NertsGameView: View {
                             .frame(maxWidth: profile.isCompact ? .infinity : 260)
                     }
                     .buttonStyle(IvoryCommitButtonStyle(compact: false))
+                    .disabled(isActionLocked)
                 } else if snapshot.finished, let restart = menuExtras?.onStartNewGame {
                     DealAgainButton(restart: restart)
                 }
@@ -900,88 +991,177 @@ private struct NertsSwipeableCard: View {
     let displayMode: CardDisplayMode
     let cardWidth: CGFloat
     let cornerRadius: CGFloat
-    let tone: CardHandTone
+    let tone: CardHandTone?
+    let isInteractive: Bool
     let isSelected: Bool
     let showFoundationHint: Bool
     let canSwipeUp: Bool
     var directionalShadowX: CGFloat = 0
     let onTap: () -> Void
     let onSwipeUp: () -> Void
+    let onInertTap: () -> Void
 
-    @GestureState private var drag = CGSize.zero
+    @GestureState private var isGestureActive = false
+    @State private var dragOffset: CGFloat = 0
+    @State private var isSwipingUp = false
+    @State private var suppressNextTap = false
 
     private var cardHeight: CGFloat { cardWidth * 1.404 }
-    private var tabHeight: CGFloat { 19 }
+    private var tabHeight: CGFloat { 23 }
+
+    private func isUpwardSwipe(_ t: CGSize) -> Bool {
+        -t.height > abs(t.width) * 1.15 && t.height < -14
+    }
 
     private func commitsSwipe(_ t: CGSize) -> Bool {
-        -t.height > max(36, abs(t.width))
+        -t.height > max(36, abs(t.width) * 1.15)
     }
 
     var body: some View {
-        let swiping = canSwipeUp && drag.height < -6 && abs(drag.height) >= abs(drag.width) * 0.5
-        let showTab = showFoundationHint && !swiping
-        let marked = isSelected || (canSwipeUp && commitsSwipe(drag))
-        let cancelCascadeShift: CGFloat = (displayMode == .cascadeTopStrip && marked) ? 6 : 0
+        let showTab = showFoundationHint && !isSwipingUp
+        let marked = isSelected || (canSwipeUp && isSwipingUp && -dragOffset > 36)
         let tabRadius = min(7, cardWidth * 0.12)
 
-        Button(action: onTap) {
-            VStack(spacing: -2) {
-                if showTab {
-                    Text("↑ Play")
-                        .font(.system(size: min(11, max(8.5, cardWidth * 0.19)), weight: .bold))
-                        .foregroundStyle(.white)
-                        .frame(width: cardWidth, height: tabHeight)
-                        .background(
-                            UnevenRoundedRectangle(
-                                topLeadingRadius: tabRadius,
-                                bottomLeadingRadius: 0,
-                                bottomTrailingRadius: 0,
-                                topTrailingRadius: tabRadius,
-                                style: .continuous
-                            )
-                            .fill(CardHandTone.blue)
-                        )
-                }
+        Group {
+            if isInteractive {
+                Button {
+                    if suppressNextTap {
+                        suppressNextTap = false
+                        return
+                    }
+                    onTap()
+                } label: {
+                    VStack(spacing: -2) {
+                        if showTab {
+                            Text("↑ Play")
+                                .font(.system(size: min(12, max(9.5, cardWidth * 0.21)), weight: .bold))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.65)
+                                .foregroundStyle(.white)
+                                .frame(width: cardWidth, height: tabHeight)
+                                .background(
+                                    UnevenRoundedRectangle(
+                                        topLeadingRadius: tabRadius,
+                                        bottomLeadingRadius: 0,
+                                        bottomTrailingRadius: 0,
+                                        topTrailingRadius: tabRadius,
+                                        style: .continuous
+                                    )
+                                    .fill(CardHandTone.blue)
+                                )
+                        }
 
+                        PlayingCardView(
+                            card: card.toPitchCard(),
+                            prefs: prefs,
+                            size: .table,
+                            displayMode: displayMode,
+                            isPlayable: tone == .choice,
+                            isDimmed: false,
+                            isSelected: marked,
+                            explicitWidth: cardWidth,
+                            explicitCornerRadius: cornerRadius,
+                            useWarmStock: true,
+                            handTone: tone,
+                            directionalShadowX: directionalShadowX
+                        )
+                    }
+                    .contentShape(
+                        CardWithTabShape(
+                            cardWidth: cardWidth,
+                            cardHeight: cardHeight,
+                            tabWidth: showTab ? cardWidth : 0,
+                            tabHeight: showTab ? tabHeight : 0,
+                            alignTrailing: false
+                        )
+                    )
+                }
+                .buttonStyle(DirectTableButtonStyle())
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 14, coordinateSpace: .global)
+                        .updating($isGestureActive) { _, active, _ in active = true }
+                        .onChanged { value in
+                            let t = value.translation
+                            if isUpwardSwipe(t) {
+                                if !isSwipingUp {
+                                    isSwipingUp = true
+                                    suppressNextTap = true
+                                }
+                                dragOffset = t.height
+                            } else if isSwipingUp {
+                                if t.height < -6 && -t.height > abs(t.width) * 0.85 {
+                                    dragOffset = t.height
+                                } else {
+                                    isSwipingUp = false
+                                    withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
+                                        dragOffset = 0
+                                    }
+                                }
+                            }
+                        }
+                        .onEnded { value in
+                            let committed = isSwipingUp && commitsSwipe(value.translation)
+                            isSwipingUp = false
+                            if committed {
+                                dragOffset = 0
+                                onSwipeUp()
+                            } else {
+                                withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
+                                    dragOffset = 0
+                                }
+                            }
+                            DispatchQueue.main.async {
+                                suppressNextTap = false
+                            }
+                        },
+                    including: canSwipeUp ? .all : .subviews
+                )
+                .onChange(of: isGestureActive) { _, active in
+                    if !active && (isSwipingUp || dragOffset != 0) {
+                        isSwipingUp = false
+                        withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
+                            dragOffset = 0
+                        }
+                        DispatchQueue.main.async {
+                            suppressNextTap = false
+                        }
+                    }
+                }
+                .offset(y: canSwipeUp ? dragOffset : 0)
+                .frame(width: cardWidth, height: cardHeight, alignment: .bottom)
+            } else {
                 PlayingCardView(
                     card: card.toPitchCard(),
                     prefs: prefs,
                     size: .table,
                     displayMode: displayMode,
-                    isPlayable: tone == .choice,
+                    isPlayable: false,
                     isDimmed: false,
-                    isSelected: marked,
+                    isSelected: false,
                     explicitWidth: cardWidth,
                     explicitCornerRadius: cornerRadius,
                     useWarmStock: true,
                     handTone: tone,
                     directionalShadowX: directionalShadowX
                 )
-                .offset(x: cancelCascadeShift)
+                .contentShape(Rectangle())
+                .onTapGesture { onInertTap() }
+                .frame(width: cardWidth, height: cardHeight, alignment: .bottom)
             }
-            .contentShape(
-                CardWithTabShape(
-                    cardWidth: cardWidth,
-                    cardHeight: cardHeight,
-                    tabWidth: showTab ? cardWidth : 0,
-                    tabHeight: showTab ? tabHeight : 0,
-                    alignTrailing: false
-                )
-            )
         }
-        .buttonStyle(.plain)
-        .highPriorityGesture(
-            DragGesture(minimumDistance: 12, coordinateSpace: .global)
-                .updating($drag) { value, state, _ in
-                    if canSwipeUp { state = value.translation }
-                }
-                .onEnded { value in
-                    if canSwipeUp && commitsSwipe(value.translation) {
-                        onSwipeUp()
-                    }
-                }
-        )
-        .offset(y: canSwipeUp ? min(0, drag.height) : 0)
-        .frame(width: cardWidth, height: cardHeight, alignment: .bottom)
+        .onChange(of: canSwipeUp) { _, canSwipe in
+            if !canSwipe && (isSwipingUp || dragOffset != 0 || suppressNextTap) {
+                isSwipingUp = false
+                dragOffset = 0
+                suppressNextTap = false
+            }
+        }
+        .onChange(of: isInteractive) { _, interactive in
+            if !interactive && (isSwipingUp || dragOffset != 0 || suppressNextTap) {
+                isSwipingUp = false
+                dragOffset = 0
+                suppressNextTap = false
+            }
+        }
     }
 }

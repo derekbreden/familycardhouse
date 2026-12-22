@@ -50,7 +50,7 @@ if (section) {
     let el = document.createElement('div');
     el.className = 'trick';
     el.dataset.owner = players[seat];
-    el.innerHTML = '<label>' + players[seat] + '</label>' + art(r);
+    el.innerHTML = '<span class="seat-owner">' + players[seat] + '</span>' + art(r);
     el.setAttribute('role', 'img');
     el.setAttribute('aria-label', players[seat] + ', ' + caption(r));
     if (start)
@@ -89,43 +89,64 @@ if (section) {
     hand.append(b);
     let start = null,
       lifted = false,
-      block = false;
+      block = false,
+      clearBlockTimer = null;
+    function suppressClick() {
+      block = true;
+      clearTimeout(clearBlockTimer);
+      clearBlockTimer = setTimeout(() => {
+        block = false;
+      }, 120);
+    }
     function resetDrag() {
       start = null;
       lifted = false;
+      b.classList.remove('pulling', 'ready');
       b.style.translate = '';
     }
     b.onpointerdown = (e) => {
       if (busy || !e.isPrimary || e.button !== 0) return;
       block = false;
+      clearTimeout(clearBlockTimer);
       lifted = false;
-      start = { id: e.pointerId, x: e.clientX, y: e.clientY };
+      start = { id: e.pointerId, x: e.clientX, y: e.clientY, t: performance.now() };
       b.setPointerCapture(e.pointerId);
     };
     b.onpointermove = (e) => {
       if (!start || e.pointerId !== start.id) return;
       const dx = e.clientX - start.x,
         dy = e.clientY - start.y;
-      if (!lifted && dy < -12 && -dy > Math.abs(dx) * 0.6) lifted = true;
-      if (lifted) b.style.translate = '0 ' + Math.max(-140, Math.min(0, dy)) + 'px';
+      if (!lifted && dy < -18 && -dy > Math.abs(dx) * 0.6) {
+        lifted = true;
+        b.classList.add('pulling');
+      }
+      if (lifted) {
+        b.style.translate = '0 ' + Math.max(-140, Math.min(0, dy)) + 'px';
+        b.classList.toggle('ready', -dy > 44 && -dy > Math.abs(dx));
+      }
     };
     b.onpointerup = (e) => {
       if (!start || e.pointerId !== start.id) return;
       const y = start.y - e.clientY,
-        x = Math.abs(e.clientX - start.x);
+        x = Math.abs(e.clientX - start.x),
+        elapsed = performance.now() - start.t;
       const wasLifted = lifted;
       start = null;
       lifted = false;
+      b.classList.remove('pulling', 'ready');
       if (y > 44 && y > x) {
-        block = true;
+        suppressClick();
         play(r);
         return;
       }
       b.style.translate = '';
-      if (wasLifted) block = true;
+      if (wasLifted && (y > 28 || elapsed > 300)) {
+        suppressClick();
+      }
     };
     b.onpointercancel = b.onlostpointercapture = resetDrag;
     b.onclick = (e) => {
+      clearTimeout(clearBlockTimer);
       if (block && e.detail) {
         block = false;
         return;
@@ -266,7 +287,7 @@ if (section) {
       ];
       piles.forEach((pile, p) => pile.forEach(([rank, seat], index) => {
         const paper = card(rank, seat, index);
-        paper.querySelector('label').hidden = true;
+        paper.querySelector('.seat-owner').hidden = true;
         const x = p ? 62 + index * 10 : 12 + index * 9;
         place(paper, x, 8 + Math.abs(index - 1.5) * 1.3, 18, index * 4 - 6, index + 1);
       }));
@@ -277,10 +298,10 @@ if (section) {
   }
   reset.onclick = $('#replay').onclick = restart;
   section.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && !busy) select(null);
+    if (e.key === 'Escape' && !busy && selected) select(null);
   });
-  $('#stage').addEventListener('click', (e) => {
-    if (!busy && !e.target.closest('button')) select(null);
+  $('#stage').addEventListener('pointerdown', (e) => {
+    if (!busy && selected && !e.target.closest('button')) select(null);
   });
   restart();
 }

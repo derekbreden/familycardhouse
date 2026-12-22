@@ -90,26 +90,39 @@ struct TableScoresSheet: View {
                         Text(entry.words.joined(separator: ", ")).font(.subheadline)
                     }
                     Spacer()
-                    Button {
-                        editMove = entry.moveNumber
-                        total = written.map(String.init) ?? ""
-                    } label: {
-                        HStack {
-                            Text(written.map(String.init) ?? (canWrite ? "Write total" : "—"))
-                                .font(.system(.title3, design: .serif))
-                                .overlay {
-                                    if crossedOut && written != nil {
-                                        HandDrawnSlashShape().stroke(Room.ink, lineWidth: 1.6)
+                    if canWrite {
+                        Button {
+                            HouseHaptics.light()
+                            editMove = entry.moveNumber
+                            total = written.map(String.init) ?? ""
+                        } label: {
+                            HStack(spacing: 6) {
+                                Text(written.map(String.init) ?? "Write total")
+                                    .font(.system(.title3, design: .serif))
+                                    .overlay {
+                                        if crossedOut && written != nil {
+                                            HandDrawnSlashShape().stroke(Room.ink, lineWidth: 1.6)
+                                        }
                                     }
-                                }
-                            if canWrite { Image(systemName: "pencil") }
+                                Image(systemName: "pencil")
+                            }
+                            .foregroundStyle(Room.accent)
+                            .padding(.horizontal, 10)
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
                         }
-                        .foregroundStyle(Room.accent)
-                        .frame(minHeight: 44)
+                        .buttonStyle(RoomRowPressStyle())
+                        .accessibilityHint("Edit the running total for \(name)")
+                    } else {
+                        Text(written.map(String.init) ?? "—")
+                            .font(.system(.title3, design: .serif))
+                            .foregroundStyle(Room.ink)
+                            .overlay {
+                                if crossedOut && written != nil {
+                                    HandDrawnSlashShape().stroke(Room.ink, lineWidth: 1.6)
+                                }
+                            }
                     }
-                    .buttonStyle(.plain)
-                    .disabled(!canWrite)
-                    .accessibilityHint(canWrite ? "Edit the running total for \(name)" : "")
                 }
                 ScrollView(.horizontal) {
                     HStack(spacing: 5) {
@@ -158,15 +171,34 @@ struct CountAloudStrip: View {
         VStack(spacing: 3) {
             if let play = state.pendingChallenge {
                 Text("\(session.tableName(play.playedBy)) · \(play.words.map(\.word).joined(separator: ", "))")
-                HStack(spacing: 18) {
+                HStack(spacing: 12) {
                     if state.legal.canChallenge {
-                        Button("Challenge") { session.submitTableAction(["action": "challenge"]) }
+                        Button {
+                            HouseHaptics.light()
+                            session.submitTableAction(["action": "challenge"])
+                        } label: {
+                            Text("Challenge")
+                                .fontWeight(.semibold)
+                                .padding(.horizontal, 10)
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(FeltChromePressStyle())
                     }
                     if state.legal.canAccept {
-                        Button("Accept") { session.submitTableAction(["action": "accept"]) }
+                        Button {
+                            HouseHaptics.light()
+                            session.submitTableAction(["action": "accept"])
+                        } label: {
+                            Text("Accept")
+                                .fontWeight(.semibold)
+                                .padding(.horizontal, 10)
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(FeltChromePressStyle())
                     }
                 }
-                .buttonStyle(.plain).fontWeight(.semibold).frame(minHeight: 44)
             } else if let lookup = state.lastChallengeLookup {
                 let words = lookup.words.map(\.word).joined(separator: ", ")
                 HStack(spacing: 16) {
@@ -174,8 +206,17 @@ struct CountAloudStrip: View {
                         Text("\(words) · Accepted")
                         if snapshot.legalActions["can_record_score"]?.boolValue == true,
                            snapshot.state["score_history"]?.arrayValue?.last?["written_total"]?.intValue == nil {
-                            Button(action: openPad) { Label("Write total", systemImage: "pencil").frame(minHeight: 44) }
-                                .buttonStyle(.plain).fontWeight(.semibold)
+                            Button {
+                                HouseHaptics.light()
+                                openPad()
+                            } label: {
+                                Label("Write total", systemImage: "pencil")
+                                    .fontWeight(.semibold)
+                                    .padding(.horizontal, 10)
+                                    .frame(minHeight: 44)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(FeltChromePressStyle())
                         }
                     } else {
                         Text("\(words) · Returned to rack")
@@ -191,6 +232,8 @@ struct CountAloudStrip: View {
 
 struct PreviousScores: View {
     let room: LiveHouseRoomState
+    @State private var expandedMatchIDs: Set<String> = []
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Text("Previous games")
@@ -202,29 +245,59 @@ struct PreviousScores: View {
             let heading = VStack(alignment: .leading, spacing: 4) {
                 Text("\(match.game.title) · \(date.formatted(.dateTime.weekday().month().day().year()))")
                     .font(.headline)
+                    .foregroundStyle(Room.ink)
                 Text(match.participants.joined(separator: " · "))
                     .font(.subheadline)
                     .foregroundStyle(Room.muted)
             }
+            .multilineTextAlignment(.leading)
             .padding(.vertical, 10)
             if let scores = match.results, !scores.isEmpty {
-                DisclosureGroup {
-                    VStack(spacing: 10) {
-                        ForEach(scores.indices, id: \.self) { index in
-                            let row = scores[index]
-                            HStack {
-                                Text(row.names.joined(separator: " & "))
-                                Spacer()
-                                if row.won == true { Text("Won").font(.subheadline) }
-                                Text("\(row.score)").monospacedDigit().bold()
+                let isExpanded = expandedMatchIDs.contains(match.id)
+                VStack(alignment: .leading, spacing: 8) {
+                    Button {
+                        HouseHaptics.selection()
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                            if isExpanded {
+                                expandedMatchIDs.remove(match.id)
+                            } else {
+                                expandedMatchIDs.insert(match.id)
                             }
-                            .accessibilityElement(children: .combine)
                         }
+                    } label: {
+                        HStack(spacing: 12) {
+                            heading
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(Room.muted)
+                                .accessibilityHidden(true)
+                        }
+                        .frame(minHeight: 52)
+                        .contentShape(Rectangle())
                     }
-                    .padding(16)
-                    .foregroundStyle(ScorePadPalette.inkPrimary)
-                    .background(ScorePadPalette.paperTop, in: RoundedRectangle(cornerRadius: 6))
-                } label: { heading }
+                    .buttonStyle(RoomRowPressStyle())
+                    .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
+
+                    if isExpanded {
+                        VStack(spacing: 10) {
+                            ForEach(scores.indices, id: \.self) { index in
+                                let row = scores[index]
+                                HStack {
+                                    Text(row.names.joined(separator: " & "))
+                                    Spacer()
+                                    if row.won == true { Text("Won").font(.subheadline) }
+                                    Text("\(row.score)").monospacedDigit().bold()
+                                }
+                                .accessibilityElement(children: .combine)
+                            }
+                        }
+                        .padding(16)
+                        .foregroundStyle(ScorePadPalette.inkPrimary)
+                        .background(ScorePadPalette.paperTop, in: RoundedRectangle(cornerRadius: 6))
+                        .padding(.bottom, 8)
+                    }
+                }
             } else {
                 heading
             }

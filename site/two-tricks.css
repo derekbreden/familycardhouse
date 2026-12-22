@@ -27,6 +27,9 @@
   justify-content: center;
   min-height: min(100svh, 990px);
   padding: clamp(22px, 5svh, 78px) 0 12px;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
 }
 #two-tricks button {
   background: transparent;
@@ -40,8 +43,10 @@
   outline: 3px solid #ffc858;
   outline-offset: 5px;
 }
-#two-tricks :is(button, a):hover {
-  text-decoration: underline;
+@media (hover: hover) and (pointer: fine) {
+  #two-tricks :is(button:not(.down):not(:disabled), a):hover {
+    text-decoration: underline;
+  }
 }
 .cover,
 .under {
@@ -157,6 +162,7 @@
     top 0.6s,
     width 0.6s,
     transform 0.6s,
+    translate 0.22s cubic-bezier(0.22, 1, 0.36, 1),
     opacity 0.45s;
 }
 .trick svg,
@@ -172,7 +178,7 @@
     0 6px 10px #051a192e,
     0 12px 23px #03251d30;
 }
-.trick label,
+.trick .seat-owner,
 .trick .tag {
   position: absolute;
   bottom: calc(100% + 1.3cqw);
@@ -196,10 +202,10 @@
   outline: 3px solid #bfe8c5;
   outline-offset: 0;
 }
-.trick.won label {
+.trick.won .seat-owner {
   display: none;
 }
-.trick.settled label,
+.trick.settled .seat-owner,
 .trick.settled .tag {
   opacity: 0;
 }
@@ -255,8 +261,26 @@
   position: relative;
   filter: brightness(1.028);
 }
+.down:disabled {
+  cursor: default;
+}
 .down:disabled svg {
   filter: brightness(.855) saturate(.94);
+}
+.down.pulling {
+  transition: none;
+  z-index: 24;
+}
+.down.pulling span {
+  display: none !important;
+}
+.down.ready svg {
+  outline: 3px solid var(--gold);
+  outline-offset: 0;
+  box-shadow:
+    0 1px 0 #cfbb99,
+    0 10px 22px rgba(4, 24, 20, 0.48),
+    0 0 0 4px rgba(255, 200, 88, 0.28);
 }
 .down .pc-indices > g:first-child {
   transform: translateY(10px);
@@ -298,8 +322,8 @@
 .down.picked svg {
   outline: 2.7px solid #125ec5;
 }
-@media (hover: hover) {
-  .down:enabled:hover:not(.picked) svg {
+@media (hover: hover) and (pointer: fine) {
+  .down:enabled:hover:not(.picked):not(.pulling) svg {
     outline: 2px solid #fffde4;
   }
 }
@@ -322,6 +346,7 @@
 #replay svg {
   width: 16cqw;
   rotate: -5deg;
+  transition: rotate 0.16s ease, transform 0.12s ease;
   box-shadow:
     0 2px #bea780,
     0 3px #fff8db,
@@ -330,8 +355,13 @@
     0 8px #d2ba87,
     0 12px 14px #042b23;
 }
-#replay:hover svg {
-  rotate: 0deg;
+@media (hover: hover) and (pointer: fine) {
+  #replay:hover svg {
+    rotate: 0deg;
+  }
+}
+#replay:active svg {
+  transform: translateY(2px);
 }
 @media (max-width: 940px) and (min-aspect-ratio: 1/1) {
   #ace-title {
@@ -416,7 +446,7 @@
   .down span {
     padding-top: 1.3cqw;
   }
-  .trick label {
+  .trick .seat-owner {
     font-size: 12.5px;
   }
   .trick .tag {
@@ -463,6 +493,13 @@
 }
 #two-tricks .under button {
   color: #fff2c2;
+  min-height: 44px;
+  padding: 8px 6px;
+  display: inline-flex;
+  align-items: center;
+}
+#two-tricks .under :is(button:not(:disabled), a):active {
+  opacity: 0.78;
 }
 #stage .tag {
   line-height: 1.3;

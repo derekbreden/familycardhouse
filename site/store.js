@@ -79,6 +79,7 @@
         open.hash = new URLSearchParams({ admin: data.admin_token });
         const save = document.createElement('button');
         save.type = 'button';
+        save.className = 'checkout-copy-btn';
         save.textContent = 'Copy private host link';
         save.onclick = async () => {
           try {

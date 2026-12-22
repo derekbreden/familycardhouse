@@ -21,8 +21,19 @@ struct RollingGreenGameView: View {
 
     @State private var handSort: RollingGreenHandSort = .bySuit
     @State private var selectedCardIDs: Set<UInt32> = []
+    @State private var submittedVersion: UInt64? = nil
     @State private var showScoreSheet = false
     @State private var lastDragNormalized: CGPoint? = nil
+
+    private var isActionLocked: Bool {
+        submittedVersion == snapshot.version
+    }
+
+    private func submitLockedAction(_ payload: JSONValue) {
+        guard !isActionLocked else { return }
+        submittedVersion = snapshot.version
+        onAction(payload)
+    }
 
     private var opponents: [RollingGreenPlayerWire] {
         state.players.filter { $0.seatID != seatID }
@@ -79,10 +90,10 @@ struct RollingGreenGameView: View {
     }
 
     private func commitSingleCard(_ card: WireCard, actionName: String) {
-        guard canActOnHand else { return }
+        guard canActOnHand, !isActionLocked else { return }
         HouseHaptics.medium()
         selectedCardIDs.removeAll()
-        onAction(["action": .string(actionName), "card_id": .from(card.id)])
+        submitLockedAction(["action": .string(actionName), "card_id": .from(card.id)])
     }
 
     var body: some View {
@@ -141,8 +152,19 @@ struct RollingGreenGameView: View {
                 )
             }
         }
+        .task(id: submittedVersion) {
+            guard submittedVersion != nil else { return }
+            try? await Task.sleep(for: .milliseconds(1800))
+            if !Task.isCancelled {
+                submittedVersion = nil
+            }
+        }
+        .onChange(of: snapshot.version) { _, _ in
+            submittedVersion = nil
+        }
         .onChange(of: snapshot.phase) { _, newPhase in
             selectedCardIDs.removeAll()
+            submittedVersion = nil
             if newPhase == "round_summary" || newPhase == "game_over" {
                 showScoreSheet = false
             }
@@ -358,12 +380,14 @@ struct RollingGreenGameView: View {
 
             if state.legal.startDeal {
                 Button {
+                    guard !isActionLocked else { return }
                     HouseHaptics.medium()
-                    onAction(["action": "start_deal"])
+                    submitLockedAction(["action": "start_deal"])
                 } label: {
                     Label("Practice deal", systemImage: "rectangle.stack.fill")
                 }
                 .buttonStyle(IvoryCommitButtonStyle(compact: profile.isCompact))
+                .disabled(isActionLocked)
             }
         }
     }
@@ -469,39 +493,46 @@ struct RollingGreenGameView: View {
 
         return HStack(alignment: .center, spacing: profile.isPhoneLandscape ? 12 : (profile.isCompact ? 14 : 28)) {
             // Draw from Circle
-            Button {
-                guard canDrawCircle else { return }
-                HouseHaptics.medium()
-                onAction(["action": "draw_from_circle"])
-            } label: {
-                VStack(spacing: 3) {
-                    ZStack {
-                        CardBackView(width: pileCardW)
-                            .offset(x: -3, y: 2)
-                            .rotationEffect(.degrees(-4))
-                        CardBackView(width: pileCardW)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: max(4, pileCardW * 0.12), style: .continuous)
-                                    .strokeBorder(
-                                        canDrawCircle ? CardHandTone.blueHighlight : Color.clear,
-                                        lineWidth: 2
-                                    )
-                            )
-                            .shadow(
-                                color: canDrawCircle ? CardHandTone.blue.opacity(0.35) : .clear,
-                                radius: 6,
-                                y: -1
-                            )
-                            .offset(x: 2, y: canDrawCircle ? -4 : -1)
-                    }
-                    Text("Circle (\(state.circleCount))")
-                        .font(.system(size: 10, weight: canDrawCircle ? .bold : .semibold).monospacedDigit())
-                        .foregroundStyle(canDrawCircle ? HousePalette.textPrimary : HousePalette.textSecondary)
+            let circlePileLabel = VStack(spacing: 3) {
+                ZStack {
+                    CardBackView(width: pileCardW)
+                        .offset(x: -3, y: 2)
+                        .rotationEffect(.degrees(-4))
+                    CardBackView(width: pileCardW)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: max(4, pileCardW * 0.12), style: .continuous)
+                                .strokeBorder(
+                                    canDrawCircle ? CardHandTone.blueHighlight : Color.clear,
+                                    lineWidth: 2
+                                )
+                        )
+                        .shadow(
+                            color: canDrawCircle ? CardHandTone.blue.opacity(0.35) : .clear,
+                            radius: 6,
+                            y: -1
+                        )
+                        .offset(x: 2, y: canDrawCircle ? -4 : -1)
                 }
+                Text("Circle (\(state.circleCount))")
+                    .font(.system(size: 10, weight: canDrawCircle ? .bold : .semibold).monospacedDigit())
+                    .foregroundStyle(canDrawCircle ? HousePalette.textPrimary : HousePalette.textSecondary)
             }
-            .buttonStyle(.plain)
-            .disabled(!canDrawCircle)
-            .accessibilityLabel("Draw from Circle, \(state.circleCount) cards remaining")
+            if canDrawCircle {
+                Button {
+                    guard !isActionLocked else { return }
+                    HouseHaptics.medium()
+                    submitLockedAction(["action": "draw_from_circle"])
+                } label: {
+                    circlePileLabel
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(DirectTableButtonStyle())
+                .disabled(isActionLocked)
+                .accessibilityLabel("Draw from Circle, \(state.circleCount) cards remaining")
+            } else {
+                circlePileLabel
+                    .accessibilityLabel("Circle, \(state.circleCount) cards remaining")
+            }
 
             // Center Shared Play Stack
             VStack(spacing: 3) {
@@ -532,10 +563,12 @@ struct RollingGreenGameView: View {
                 }
                 if state.legal.claimCenter {
                     Button("Claim (\(state.centerCards.count))") {
+                        guard !isActionLocked else { return }
                         HouseHaptics.medium()
-                        onAction(["action": "claim_center"])
+                        submitLockedAction(["action": "claim_center"])
                     }
                     .buttonStyle(IvoryCommitButtonStyle(compact: true))
+                    .disabled(isActionLocked)
                 } else {
                     Text(state.centerCards.isEmpty ? "Center" : "Center (\(state.centerCards.count))")
                         .font(.system(size: 10, weight: .semibold).monospacedDigit())
@@ -544,61 +577,67 @@ struct RollingGreenGameView: View {
             }
 
             // Discard Pile
-            Button {
-                guard state.legal.drawFromDiscard else { return }
-                HouseHaptics.medium()
-                onAction(["action": "draw_from_discard"])
-            } label: {
-                VStack(spacing: 3) {
-                    if let top = state.discardTop {
-                        ZStack {
-                            if state.discardCount > 1 {
-                                RoundedRectangle(cornerRadius: pileCornerR, style: .continuous)
-                                    .fill(
-                                        LinearGradient(
-                                            colors: [HousePalette.cardIvory, HousePalette.cardIvoryBottom],
-                                            startPoint: .topLeading,
-                                            endPoint: .bottomTrailing
+            let discardPileLabel = VStack(spacing: 3) {
+                if let top = state.discardTop {
+                    ZStack {
+                        if state.discardCount > 1 {
+                            RoundedRectangle(cornerRadius: pileCornerR, style: .continuous)
+                                .fill(
+                                    LinearGradient(
+                                        colors: [HousePalette.cardIvory, HousePalette.cardIvoryBottom],
+                                        startPoint: .topLeading,
+                                        endPoint: .bottomTrailing
+                                    )
+                                )
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: pileCornerR, style: .continuous)
+                                        .strokeBorder(
+                                            Color(red: 28.0 / 255.0, green: 34.0 / 255.0, blue: 30.0 / 255.0).opacity(0.24),
+                                            lineWidth: 0.85
                                         )
-                                    )
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: pileCornerR, style: .continuous)
-                                            .strokeBorder(
-                                                Color(red: 28.0 / 255.0, green: 34.0 / 255.0, blue: 30.0 / 255.0).opacity(0.24),
-                                                lineWidth: 0.85
-                                            )
-                                    )
-                                    .frame(width: pileCardW, height: pileCardH)
-                                    .shadow(color: Color.black.opacity(0.32), radius: 3, y: 2)
-                                    .offset(x: -4, y: 3)
-                                    .rotationEffect(.degrees(-2.5))
-                            }
-                            PlayingCardView(
-                                card: top.toPitchCard(),
-                                prefs: prefs,
-                                size: .table,
-                                explicitWidth: pileCardW,
-                                useWarmStock: state.legal.drawFromDiscard,
-                                handTone: state.legal.drawFromDiscard ? .choice : nil,
-                                directionalShadowX: state.discardCount > 1 ? -4 : 0
-                            )
+                                )
+                                .frame(width: pileCardW, height: pileCardH)
+                                .shadow(color: Color.black.opacity(0.32), radius: 3, y: 2)
+                                .offset(x: -4, y: 3)
+                                .rotationEffect(.degrees(-2.5))
                         }
-                    } else {
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(HousePalette.chromeHairline, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                            .frame(width: pileCardW, height: pileCardH)
+                        PlayingCardView(
+                            card: top.toPitchCard(),
+                            prefs: prefs,
+                            size: .table,
+                            explicitWidth: pileCardW,
+                            useWarmStock: state.legal.drawFromDiscard,
+                            handTone: state.legal.drawFromDiscard ? .choice : nil,
+                            directionalShadowX: state.discardCount > 1 ? -4 : 0
+                        )
                     }
-                    Text(
-                        state.legal.drawFromDiscard
-                            ? "Draw discard"
-                            : (state.discardCount == 0 ? "Discard" : "Discard (\(state.discardCount))")
-                    )
-                    .font(.system(size: 10, weight: state.legal.drawFromDiscard ? .bold : .semibold).monospacedDigit())
-                    .foregroundStyle(state.legal.drawFromDiscard ? HousePalette.textPrimary : HousePalette.textSecondary)
+                } else {
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(HousePalette.chromeHairline, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                        .frame(width: pileCardW, height: pileCardH)
                 }
+                Text(
+                    state.legal.drawFromDiscard
+                        ? "Draw discard"
+                        : (state.discardCount == 0 ? "Discard" : "Discard (\(state.discardCount))")
+                )
+                .font(.system(size: 10, weight: state.legal.drawFromDiscard ? .bold : .semibold).monospacedDigit())
+                .foregroundStyle(state.legal.drawFromDiscard ? HousePalette.textPrimary : HousePalette.textSecondary)
             }
-            .buttonStyle(.plain)
-            .disabled(!state.legal.drawFromDiscard)
+            if state.legal.drawFromDiscard {
+                Button {
+                    guard !isActionLocked else { return }
+                    HouseHaptics.medium()
+                    submitLockedAction(["action": "draw_from_discard"])
+                } label: {
+                    discardPileLabel
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(DirectTableButtonStyle())
+                .disabled(isActionLocked)
+            } else {
+                discardPileLabel
+            }
         }
     }
 
@@ -611,63 +650,70 @@ struct RollingGreenGameView: View {
                     Spacer(minLength: 0)
                     ForEach(state.melds) { meld in
                         let ownerLabel = tableSeats.displayName(meld.ownerSeat, selfSeatID: seatID)
-                        Button {
-                            guard canAddToMeld else { return }
-                            HouseHaptics.medium()
-                            let ids = state.yourHand.map(\.id).filter { selectedCardIDs.contains($0) }
-                            onAction([
-                                "action": "play_meld",
-                                "card_ids": .array(ids.map { .from($0) }),
-                                "target_meld_id": .from(meld.id),
-                                "shared": .bool(meld.shared),
-                            ])
-                            selectedCardIDs.removeAll()
-                        } label: {
-                            VStack(spacing: 3) {
-                                HStack(spacing: profile.isCompact ? -18 : -22) {
-                                    ForEach(Array(meld.cards.enumerated()), id: \.element.id) { cIdx, c in
-                                        PlayingCardView(
-                                            card: c.toPitchCard(),
-                                            prefs: prefs,
-                                            size: .mini,
-                                            explicitWidth: profile.isPhoneLandscape ? 34 : (profile.isCompact ? 42 : 50),
-                                            directionalShadowX: -3
-                                        )
-                                        .zIndex(Double(cIdx))
-                                    }
-                                }
-                                HStack(spacing: 4) {
-                                    Text(meld.shared ? "Shared" : ownerLabel)
-                                        .font(.system(size: 9.5, weight: .semibold))
-                                        .foregroundStyle(HousePalette.textSecondary)
-                                    if canAddToMeld {
-                                        Text("+ Add")
-                                            .font(.system(size: 9.5, weight: .heavy))
-                                            .foregroundStyle(.white)
-                                            .padding(.horizontal, 5)
-                                            .padding(.vertical, 1)
-                                            .background(CardHandTone.blue, in: Capsule())
-                                    }
+                        let meldBody = VStack(spacing: 3) {
+                            HStack(spacing: profile.isCompact ? -18 : -22) {
+                                ForEach(Array(meld.cards.enumerated()), id: \.element.id) { cIdx, c in
+                                    PlayingCardView(
+                                        card: c.toPitchCard(),
+                                        prefs: prefs,
+                                        size: .mini,
+                                        explicitWidth: profile.isPhoneLandscape ? 34 : (profile.isCompact ? 42 : 50),
+                                        directionalShadowX: -3
+                                    )
+                                    .zIndex(Double(cIdx))
                                 }
                             }
-                            .padding(.horizontal, canAddToMeld ? 7 : 2)
-                            .padding(.vertical, canAddToMeld ? 5 : 2)
-                            .background(
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .fill(canAddToMeld ? CardHandTone.blue.opacity(0.16) : Color.clear)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .strokeBorder(
-                                        canAddToMeld ? CardHandTone.blueHighlight : Color.clear,
-                                        style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])
-                                    )
-                            )
-                            .contentShape(Rectangle())
+                            HStack(spacing: 4) {
+                                Text(meld.shared ? "Shared" : ownerLabel)
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .foregroundStyle(HousePalette.textSecondary)
+                                if canAddToMeld {
+                                    Text("+ Add")
+                                        .font(.system(size: 9.5, weight: .heavy))
+                                        .foregroundStyle(.white)
+                                        .padding(.horizontal, 5)
+                                        .padding(.vertical, 1)
+                                        .background(CardHandTone.blue, in: Capsule())
+                                }
+                            }
                         }
-                        .buttonStyle(.plain)
-                        .disabled(!canAddToMeld)
-                        .accessibilityLabel(canAddToMeld ? "Add selected cards to \(ownerLabel)'s meld" : "\(ownerLabel)'s meld")
+                        .padding(.horizontal, canAddToMeld ? 7 : 2)
+                        .padding(.vertical, canAddToMeld ? 5 : 2)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(canAddToMeld ? CardHandTone.blue.opacity(0.16) : Color.clear)
+                        )
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(
+                                    canAddToMeld ? CardHandTone.blueHighlight : Color.clear,
+                                    style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])
+                                )
+                        )
+
+                        if canAddToMeld {
+                            Button {
+                                guard !isActionLocked else { return }
+                                HouseHaptics.medium()
+                                let ids = state.yourHand.map(\.id).filter { selectedCardIDs.contains($0) }
+                                submitLockedAction([
+                                    "action": "play_meld",
+                                    "card_ids": .array(ids.map { .from($0) }),
+                                    "target_meld_id": .from(meld.id),
+                                    "shared": .bool(meld.shared),
+                                ])
+                                selectedCardIDs.removeAll()
+                            } label: {
+                                meldBody
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(DirectTableButtonStyle())
+                            .disabled(isActionLocked)
+                            .accessibilityLabel("Add selected cards to \(ownerLabel)'s meld")
+                        } else {
+                            meldBody
+                                .accessibilityLabel("\(ownerLabel)'s meld")
+                        }
                     }
                     Spacer(minLength: 0)
                 }
@@ -685,11 +731,12 @@ struct RollingGreenGameView: View {
             profile: profile,
             availableWidth: availableWidth,
             canAct: canActOnHand,
+            isLocked: isActionLocked,
             selectedIDs: canActOnHand ? selectedCardIDs : [],
             unambiguousLabel: unambiguousSingleAction?.label,
             canSwipeCommit: swipeQuickActionName != nil && selectedCardIDs.count <= 1,
             onTapCard: { card in
-                guard canActOnHand else { return }
+                guard canActOnHand, !isActionLocked else { return }
                 if selectedCardIDs == [card.id], let single = unambiguousSingleAction {
                     commitSingleCard(card, actionName: single.actionName)
                     return
@@ -702,8 +749,13 @@ struct RollingGreenGameView: View {
                 }
             },
             onSwipeCommit: { card in
-                guard let actionName = swipeQuickActionName else { return }
+                guard !isActionLocked, let actionName = swipeQuickActionName else { return }
                 commitSingleCard(card, actionName: actionName)
+            },
+            onInertTap: {
+                if !selectedCardIDs.isEmpty {
+                    selectedCardIDs.removeAll()
+                }
             }
         )
     }
@@ -714,20 +766,23 @@ struct RollingGreenGameView: View {
             ForEach(RollingGreenHandSort.allCases, id: \.self) { mode in
                 let active = handSort == mode
                 Button {
+                    guard !active else { return }
                     HouseHaptics.selection()
                     handSort = mode
                 } label: {
                     Text(mode.label)
-                        .font(.system(size: compact ? 10.5 : 11.5, weight: .bold))
+                        .font(.system(size: compact ? 11 : 12, weight: .bold))
                         .foregroundStyle(active ? HousePalette.selectedChipInk : HousePalette.textSecondary)
-                        .padding(.horizontal, compact ? 8 : 10)
-                        .frame(height: compact ? 24 : 28)
+                        .padding(.horizontal, compact ? 10 : 12)
+                        .frame(minHeight: compact ? 34 : 38)
                         .background(
                             active ? HousePalette.selectedChipBg : Color.clear,
                             in: Capsule()
                         )
+                        .contentShape(Capsule())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(RoomChoicePressStyle(isSelected: active, cornerRadius: 19))
+                .accessibilityAddTraits(active ? .isSelected : [])
             }
         }
         .padding(2.5)
@@ -747,13 +802,15 @@ struct RollingGreenGameView: View {
                     commitSingleCard(selected, actionName: "play_to_center")
                 }
                 .buttonStyle(IvoryCommitButtonStyle(compact: profile.isCompact))
+                .disabled(isActionLocked)
             }
 
             if canActOnHand && state.legal.playMeld && count >= 3 {
                 Button("Lay Meld (\(count))") {
+                    guard !isActionLocked else { return }
                     HouseHaptics.medium()
                     let ids = state.yourHand.map(\.id).filter { selectedCardIDs.contains($0) }
-                    onAction([
+                    submitLockedAction([
                         "action": "play_meld",
                         "card_ids": .array(ids.map { .from($0) }),
                         "shared": false,
@@ -761,6 +818,7 @@ struct RollingGreenGameView: View {
                     selectedCardIDs.removeAll()
                 }
                 .buttonStyle(IvoryCommitButtonStyle(compact: profile.isCompact))
+                .disabled(isActionLocked)
             }
 
             if canActOnHand && state.legal.discard && count == 1, let selected {
@@ -768,6 +826,7 @@ struct RollingGreenGameView: View {
                     commitSingleCard(selected, actionName: "discard")
                 }
                 .buttonStyle(FeltRaisedButtonStyle())
+                .disabled(isActionLocked)
             }
 
             if canActOnHand && count == 2 {
@@ -909,23 +968,27 @@ struct RollingGreenGameView: View {
                     HStack(spacing: 10) {
                         if state.legal.nextWash {
                             Button {
+                                guard !isActionLocked else { return }
                                 HouseHaptics.medium()
-                                onAction(["action": "next_wash"])
+                                submitLockedAction(["action": "next_wash"])
                             } label: {
                                 Text("Wash Next Round")
                                     .frame(maxWidth: profile.isCompact ? .infinity : 220)
                             }
                             .buttonStyle(IvoryCommitButtonStyle(compact: false))
+                            .disabled(isActionLocked)
                         }
 
                         if state.legal.finishSession {
                             Button {
+                                guard !isActionLocked else { return }
                                 HouseHaptics.medium()
-                                onAction(["action": "finish_session"])
+                                submitLockedAction(["action": "finish_session"])
                             } label: {
                                 Text("End session")
                             }
                             .buttonStyle(FeltRaisedButtonStyle())
+                            .disabled(isActionLocked)
                         }
                     }
                 } else if snapshot.finished, let restart = menuExtras?.onStartNewGame {
@@ -946,11 +1009,13 @@ private struct RollingGreenFocusHandFan: View {
     let profile: TableLayoutProfile
     let availableWidth: CGFloat
     let canAct: Bool
+    let isLocked: Bool
     let selectedIDs: Set<UInt32>
     let unambiguousLabel: String?
     let canSwipeCommit: Bool
     let onTapCard: (WireCard) -> Void
     let onSwipeCommit: (WireCard) -> Void
+    let onInertTap: () -> Void
 
     @State private var swipingCardID: UInt32? = nil
 
@@ -964,7 +1029,7 @@ private struct RollingGreenFocusHandFan: View {
             tier: profile.isPhoneLandscape,
             leftHanded: isLeftHanded
         )
-        let tabHeight: CGFloat = unambiguousLabel != nil ? max(24, round(layout.cardWidth * 0.30)) : 0
+        let tabHeight: CGFloat = unambiguousLabel != nil ? max(26, round(layout.cardWidth * 0.32)) : 0
         let extraTop: CGFloat = unambiguousLabel != nil ? max(0, tabHeight - 12) : 0
 
         ZStack(alignment: .topLeading) {
@@ -973,6 +1038,11 @@ private struct RollingGreenFocusHandFan: View {
                 let isSelected = canAct && selectedIDs.contains(item.card.id)
                 let showUnambiguousTab = isSelected && selectedIDs.count == 1 && unambiguousLabel != nil
                 let tone: CardHandTone = canAct ? .choice : .resting
+                let elevatedZ: Double = {
+                    if swipingCardID == item.card.id { return Double(cards.count) + 10 }
+                    if isSelected && selectedIDs.count == 1 { return Double(cards.count) + 5 }
+                    return Double(idx)
+                }()
 
                 RollingGreenHandCard(
                     card: item.card,
@@ -980,6 +1050,7 @@ private struct RollingGreenFocusHandFan: View {
                     cardWidth: layout.cardWidth,
                     isLeftHanded: isLeftHanded,
                     tone: tone,
+                    isLocked: isLocked,
                     isSelected: isSelected,
                     tabTitle: showUnambiguousTab ? "\(unambiguousLabel ?? "Play") \(item.card.shortLabel)" : nil,
                     tabHeight: tabHeight,
@@ -989,11 +1060,12 @@ private struct RollingGreenFocusHandFan: View {
                         else if swipingCardID == item.card.id { swipingCardID = nil }
                     },
                     onTap: { onTapCard(item.card) },
-                    onSwipeCommit: { onSwipeCommit(item.card) }
+                    onSwipeCommit: { onSwipeCommit(item.card) },
+                    onInertTap: onInertTap
                 )
                 .rotationEffect(.degrees(position.degrees), anchor: .bottom)
                 .position(x: position.x, y: position.y + extraTop)
-                .zIndex(swipingCardID == item.card.id ? Double(cards.count + 10) : Double(idx))
+                .zIndex(elevatedZ)
             }
         }
         .frame(width: layout.width, height: layout.height + extraTop)
@@ -1007,6 +1079,7 @@ private struct RollingGreenHandCard: View {
     let cardWidth: CGFloat
     let isLeftHanded: Bool
     let tone: CardHandTone
+    let isLocked: Bool
     let isSelected: Bool
     let tabTitle: String?
     let tabHeight: CGFloat
@@ -1014,96 +1087,159 @@ private struct RollingGreenHandCard: View {
     let onDraggingChanged: (Bool) -> Void
     let onTap: () -> Void
     let onSwipeCommit: () -> Void
+    let onInertTap: () -> Void
 
-    @GestureState private var drag = CGSize.zero
+    @GestureState private var isGestureActive = false
+    @State private var dragOffset: CGFloat = 0
+    @State private var isSwipingUp = false
 
     private var isPlayable: Bool { tone == .choice }
+    private var interactive: Bool { isPlayable && !isLocked }
     private var cardHeight: CGFloat { cardWidth * 1.404 }
 
-    private func draggingUp(_ t: CGSize) -> Bool {
-        t.height < -6 && abs(t.height) >= abs(t.width) * 0.5
+    private func isUpwardSwipe(_ t: CGSize) -> Bool {
+        -t.height > abs(t.width) * 1.15 && t.height < -14
     }
 
     private func commitsSwipe(_ t: CGSize) -> Bool {
-        -t.height > max(44, abs(t.width))
+        -t.height > max(44, abs(t.width) * 1.15)
     }
 
     var body: some View {
-        let isDragging = canSwipeCommit && draggingUp(drag)
-        let showTab = tabTitle != nil && !isDragging
-        let marked = isSelected || (canSwipeCommit && commitsSwipe(drag))
+        let showTab = tabTitle != nil && interactive && !isSwipingUp
+        let marked = isSelected || (interactive && canSwipeCommit && isSwipingUp && -dragOffset > 44)
         let tabRadius = min(7, cardWidth * 0.08)
 
-        Button {
-            guard isPlayable else { return }
-            onTap()
-        } label: {
-            VStack(alignment: isLeftHanded ? .trailing : .leading, spacing: -2) {
-                if let tabTitle, showTab {
-                    Text(tabTitle)
-                        .font(.system(size: min(14, max(10, cardWidth * 0.155)), weight: .bold))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.58)
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 5)
-                        .frame(width: cardWidth, height: tabHeight)
-                        .background(
-                            UnevenRoundedRectangle(
-                                topLeadingRadius: tabRadius,
-                                bottomLeadingRadius: 0,
-                                bottomTrailingRadius: 0,
-                                topTrailingRadius: tabRadius,
-                                style: .continuous
-                            )
-                            .fill(CardHandTone.blue)
+        let cardContent = VStack(alignment: isLeftHanded ? .trailing : .leading, spacing: -2) {
+            if let tabTitle, showTab {
+                Text(tabTitle)
+                    .font(.system(size: min(14, max(10, cardWidth * 0.16)), weight: .bold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.58)
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 5)
+                    .frame(width: cardWidth, height: tabHeight)
+                    .background(
+                        UnevenRoundedRectangle(
+                            topLeadingRadius: tabRadius,
+                            bottomLeadingRadius: 0,
+                            bottomTrailingRadius: 0,
+                            topTrailingRadius: tabRadius,
+                            style: .continuous
                         )
-                }
-
-                PlayingCardView(
-                    card: card.toPitchCard(),
-                    prefs: prefs,
-                    size: .hand,
-                    displayMode: .fanSideIndex,
-                    isPlayable: isPlayable,
-                    isDimmed: false,
-                    isSelected: marked,
-                    explicitWidth: cardWidth,
-                    mirrorIndexRight: isLeftHanded,
-                    useWarmStock: true,
-                    handTone: tone,
-                    directionalShadowX: isLeftHanded ? 4.5 : -4.5
-                )
+                        .fill(CardHandTone.blue)
+                    )
             }
-            .contentShape(
-                CardWithTabShape(
-                    cardWidth: cardWidth,
-                    cardHeight: cardHeight,
-                    tabWidth: showTab ? cardWidth : 0,
-                    tabHeight: showTab ? tabHeight : 0,
-                    alignTrailing: isLeftHanded
-                )
+
+            PlayingCardView(
+                card: card.toPitchCard(),
+                prefs: prefs,
+                size: .hand,
+                displayMode: .fanSideIndex,
+                isPlayable: isPlayable,
+                isDimmed: false,
+                isSelected: marked,
+                explicitWidth: cardWidth,
+                mirrorIndexRight: isLeftHanded,
+                useWarmStock: true,
+                handTone: tone,
+                directionalShadowX: isLeftHanded ? 4.5 : -4.5
             )
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(card.accessibleName)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .accessibilityRemoveTraits(isPlayable ? [] : .isButton)
-        .highPriorityGesture(
-            DragGesture(minimumDistance: 12, coordinateSpace: .global)
-                .updating($drag) { value, state, _ in
-                    if isPlayable && canSwipeCommit { state = value.translation }
+
+        Group {
+            if interactive {
+                Button(action: onTap) {
+                    cardContent
+                        .contentShape(
+                            CardWithTabShape(
+                                cardWidth: cardWidth,
+                                cardHeight: cardHeight,
+                                tabWidth: showTab ? cardWidth : 0,
+                                tabHeight: showTab ? tabHeight : 0,
+                                alignTrailing: isLeftHanded
+                            )
+                        )
                 }
-                .onEnded { value in
-                    if isPlayable && canSwipeCommit && commitsSwipe(value.translation) {
-                        onSwipeCommit()
+                .buttonStyle(DirectTableButtonStyle())
+                .accessibilityLabel(card.accessibleName)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+                .highPriorityGesture(
+                    DragGesture(minimumDistance: 12, coordinateSpace: .global)
+                        .updating($isGestureActive) { _, active, _ in active = true }
+                        .onChanged { value in
+                            let t = value.translation
+                            if isUpwardSwipe(t) {
+                                if !isSwipingUp {
+                                    isSwipingUp = true
+                                    onDraggingChanged(true)
+                                }
+                                dragOffset = t.height
+                            } else if isSwipingUp {
+                                if t.height < -6 && -t.height > abs(t.width) * 0.85 {
+                                    dragOffset = t.height
+                                } else {
+                                    isSwipingUp = false
+                                    onDraggingChanged(false)
+                                    withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
+                                        dragOffset = 0
+                                    }
+                                }
+                            }
+                        }
+                        .onEnded { value in
+                            let committed = isSwipingUp && commitsSwipe(value.translation)
+                            isSwipingUp = false
+                            onDraggingChanged(false)
+                            if committed {
+                                dragOffset = 0
+                                onSwipeCommit()
+                            } else {
+                                withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
+                                    dragOffset = 0
+                                }
+                            }
+                        },
+                    including: canSwipeCommit ? .all : .subviews
+                )
+                .onChange(of: isGestureActive) { _, active in
+                    if !active && (isSwipingUp || dragOffset != 0) {
+                        isSwipingUp = false
+                        onDraggingChanged(false)
+                        withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
+                            dragOffset = 0
+                        }
                     }
                 }
-        )
-        .onChange(of: draggingUp(drag)) { _, active in
-            onDraggingChanged(active && isPlayable && canSwipeCommit)
+                .offset(y: isSelected && tabTitle == nil ? -10 : 0)
+                .offset(y: canSwipeCommit ? dragOffset : 0)
+                .frame(width: cardWidth, height: cardHeight, alignment: .bottom)
+            } else {
+                cardContent
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        if !isLocked {
+                            onInertTap()
+                        }
+                    }
+                    .accessibilityLabel(card.accessibleName)
+                    .offset(y: isSelected && tabTitle == nil ? -10 : 0)
+                    .frame(width: cardWidth, height: cardHeight, alignment: .bottom)
+            }
         }
-        .offset(y: isSelected && tabTitle == nil ? -10 : 0)
-        .offset(y: isPlayable && canSwipeCommit ? min(0, drag.height) : 0)
-        .frame(width: cardWidth, height: cardHeight, alignment: .bottom)
+        .onChange(of: interactive) { _, canAct in
+            if !canAct && (isSwipingUp || dragOffset != 0) {
+                isSwipingUp = false
+                dragOffset = 0
+                onDraggingChanged(false)
+            }
+        }
+        .onChange(of: canSwipeCommit) { _, canSwipe in
+            if !canSwipe && (isSwipingUp || dragOffset != 0) {
+                isSwipingUp = false
+                dragOffset = 0
+                onDraggingChanged(false)
+            }
+        }
     }
 }

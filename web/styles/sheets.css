@@ -27,7 +27,7 @@
 .sheet select { color: var(--accent); cursor: pointer; background-color: var(--sheet); }
 .sheet input::placeholder, .door-card input::placeholder { color: var(--dim); }
 
-body:has(.sheet[open]) { overflow: hidden; }
+body:has(dialog[open]) { overflow: hidden; }
 dialog.sheet {
   --gutter: clamp(20px, 4vw, 34px);
   width: min(584px, calc(100% - 32px));
@@ -85,6 +85,7 @@ dialog.sheet[open] { display: flex; flex-direction: column; }
 .sheet-row select { max-width: 100%; }
 .sheet-link { padding-block: 15px; text-align: left; }
 .sheet summary, label.sheet-row { cursor: pointer; }
+label.sheet-row:has(input[type="text"], input:disabled) { cursor: default; }
 .sheet summary { list-style: none; }
 .sheet summary::-webkit-details-marker { display: none; }
 .sheet summary::after, .sheet-link::after, #btn-toggle-rules::after {
@@ -100,7 +101,12 @@ dialog.sheet[open] { display: flex; flex-direction: column; }
   margin: 0 4px 0 0;
 }
 .sheet details[open] > summary::after { transform: rotate(135deg); }
-.sheet-link:hover, .sheet summary:hover, .sheet-stack .btn.subtle:hover:enabled { color: var(--accent); background: transparent; }
+@media (hover: hover) and (pointer: fine) {
+  .sheet-link:not(:disabled):not([aria-disabled="true"]):hover,
+  .sheet summary:hover,
+  .sheet-stack .btn.subtle:enabled:not([aria-disabled="true"]):hover { color: var(--accent); background: transparent; }
+}
+.sheet-stack .btn:active { transform: none; }
 .sheet-body .sheet-stack .btn { border-radius: 0; }
 .sheet .sheet-stack .btn.subtle { color: var(--accent); }
 
@@ -131,6 +137,7 @@ input.switch {
 }
 .switch:checked { background: var(--accent); border-color: var(--accent); }
 .switch:checked::before { transform: translateX(18px); }
+input.switch:disabled { opacity: 0.45; cursor: default; }
 
 .choice-row { flex-wrap: wrap; }
 .choices { display: inline-flex; max-width: 100%; flex-wrap: wrap; gap: 2px; }
@@ -148,9 +155,12 @@ input.switch {
   font-weight: 500;
   color: var(--dim);
 }
-.choices input:hover + span { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
-.choices input:checked + span { background: var(--wash); color: var(--accent); font-weight: 670; }
-.choices input:checked:hover + span { text-decoration: none; }
+@media (hover: hover) and (pointer: fine) {
+  .choices input:not(:disabled):not(:checked):hover + span { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+}
+.choices input:checked + span { background: var(--wash); color: var(--accent); font-weight: 670; cursor: default; }
+.choices label:has(input:checked), .choices input:checked { cursor: default; }
+.choices label:has(input:disabled), .choices input:disabled, .choices input:disabled + span { cursor: default; }
 
 .stepper {
   display: flex;
@@ -161,7 +171,9 @@ input.switch {
   font-variant-numeric: tabular-nums;
 }
 .stepper button { font-size: 1.3rem; font-weight: 500; width: 44px; justify-content: center; }
-.stepper button:hover:enabled { color: var(--ink); }
+@media (hover: hover) and (pointer: fine) {
+  .stepper button:enabled:not([aria-disabled="true"]):hover { color: var(--ink); }
+}
 .sheet .stepper input {
   appearance: textfield;
   -moz-appearance: textfield;
@@ -182,7 +194,9 @@ input.switch {
 #confirm-choice .sheet-body p { margin-top: 8px; color: var(--dim); }
 #confirm-choice .btn.primary { width: 100%; margin-top: 8px; }
 #confirm-choice .btn.destructive { background: #a32e30; color: white; }
-#confirm-choice .btn.destructive:hover { background: #8e2025; }
+@media (hover: hover) and (pointer: fine) {
+  #confirm-choice .btn.destructive:not(:disabled):not([aria-disabled="true"]):hover { background: #8e2025; }
+}
 
 /* House Rules Sheet & Pitch Consequence Visuals */
 dialog.sheet.pitch-rules {
@@ -252,6 +266,7 @@ dialog.sheet.pitch-rules {
 .pitch-settings .caret { width: 14px; height: 14px; stroke-width: 2.4; }
 .pitch-settings .play { display: flex; gap: 14px; align-items: center; height: 78px; border-bottom: 1px solid var(--rule); position: relative; }
 .pitch-settings .play label[for] { cursor: text; }
+.pitch-settings.read-only .play label[for] { cursor: default; }
 .pitch-settings #pr-message { margin-left: auto; font-size: 15px; font-weight: 550; color: var(--error); }
 .pitch-settings .target {
   display: flex;
@@ -349,7 +364,8 @@ dialog.sheet.pitch-rules {
   border: 2px solid var(--border);
   box-sizing: border-box;
 }
-.pitch-settings .choice:has(:checked) { color: var(--active); font-weight: 670; }
+.pitch-settings .choice:has(:checked) { color: var(--active); font-weight: 670; cursor: default; }
+.pitch-settings .choice input:checked { cursor: default; }
 .pitch-settings .choice input:checked + span::before {
   border-color: currentColor;
   background: radial-gradient(circle, currentColor 4.1px, transparent 4.85px);
@@ -363,8 +379,8 @@ dialog.sheet.pitch-rules {
   border-radius: 12px;
 }
 .pitch-settings .scoring .choice input:checked:focus-visible + span::after { border-color: var(--mint); }
-@media (hover: hover) {
-  .pitch-settings .target:not(:focus-within):not(:has([aria-invalid=true])):hover { border-color: var(--ink); }
+@media (hover: hover) and (pointer: fine) {
+  .pitch-settings:not(.read-only) .target:not(:focus-within):not(:has([aria-invalid=true])):hover { border-color: var(--ink); }
 }
 
 .pitch-settings .pr-card {
@@ -549,7 +565,9 @@ dialog.sheet.pitch-rules {
 .pitch-settings details[open] > .more::after, .pitch-settings .more::after { margin-right: 0; transform: none; }
 .pitch-settings .more .caret { width: 17px; height: 17px; transition: transform .24s var(--ease); }
 .pitch-settings details[open] .more .caret { transform: rotate(180deg); }
-.pitch-settings .more:hover span { text-decoration: underline; text-underline-offset: 4px; }
+@media (hover: hover) and (pointer: fine) {
+  .pitch-settings .more:hover span { text-decoration: underline; text-underline-offset: 4px; }
+}
 .pitch-settings .fold-inner { min-height: 0; overflow: hidden; }
 .pitch-settings .fold-inner .rule-block:first-child { margin-top: 10px; }
 .pitch-settings .fold-inner .rule-block:last-child { margin-bottom: 14px; }
@@ -950,8 +968,11 @@ dialog.table-menu { --gutter: clamp(14px, 4vw, 24px); background: var(--room); }
 }
 .table-menu .sheet-link::after, .table-menu .sheet-stack summary::after { margin-left: auto; }
 .table-menu .sheet-link .muted { line-height: 1.32; font-weight: 400; letter-spacing: 0; }
-.table-menu .sheet-link:hover:enabled, .table-menu .sheet-stack summary:hover { color: var(--accent); background: var(--wash); }
-.table-menu .sheet-link:active:enabled { background: var(--wash); }
+@media (hover: hover) and (pointer: fine) {
+  .table-menu .sheet-link:enabled:not([aria-disabled="true"]):hover,
+  .table-menu .sheet-stack summary:hover { color: var(--accent); background: var(--wash); }
+}
+.table-menu .sheet-link:active:enabled:not([aria-disabled="true"]) { background: var(--wash); transform: none; }
 .table-menu :is(.sheet-link, summary):focus-visible { outline-offset: -3px; }
 .menu-mark { width: 23px; display: flex; flex: none; color: var(--accent); }
 .menu-mark svg { width: 100%; }
@@ -1013,9 +1034,11 @@ dialog.table-menu { --gutter: clamp(14px, 4vw, 24px); background: var(--room); }
   font: 650 15px/1.2 system-ui;
   cursor: pointer;
 }
-.pt-btn:hover { background: #1b5946; }
+@media (hover: hover) and (pointer: fine) {
+  .pt-btn:not(:disabled):not([aria-disabled="true"]):not([aria-pressed="true"]):hover { background: #1b5946; }
+}
 .pt-btn:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
-.pt-btn[aria-pressed="true"] { background: #f8f3e8; color: #102f27; }
+.pt-btn[aria-pressed="true"] { background: #f8f3e8; color: #102f27; cursor: default; }
 
 .pt-book {
   color: #fff9eb;
@@ -1068,7 +1091,10 @@ dialog.table-menu { --gutter: clamp(14px, 4vw, 24px); background: var(--room); }
 }
 .pt-award span { overflow-wrap: anywhere; }
 .pt-award span:last-child { color: #b1e7d0; text-align: right; }
-.pt-book button.pt-award:hover { background: #205542; }
+.pt-book button.pt-award:not(:disabled) { cursor: pointer; }
+@media (hover: hover) and (pointer: fine) {
+  .pt-book button.pt-award:not(:disabled):not([aria-disabled="true"]):not([aria-pressed="true"]):hover { background: #205542; }
+}
 .pt-book .pt-award[aria-pressed="true"] { background: #c2e9f1; color: #0e313b; border-radius: 5px; }
 .pt-book .pt-award[aria-pressed="true"] span { color: inherit; }
 .pt-contract {

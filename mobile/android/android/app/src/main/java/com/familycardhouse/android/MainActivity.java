@@ -43,6 +43,8 @@ import java.util.regex.Pattern;
 public class MainActivity extends BridgeActivity {
     private static final String RELAY_WORKERS_HOST = "fch-relay.derekbreden.workers.dev";
     private static final int LIGHT_ROOM_BAR_COLOR = 0xfff1ede4;
+    private static final int LIGHT_FELT_BAR_COLOR = 0xff174231;
+    private static final int DARK_FELT_BAR_COLOR = 0xff0b241a;
     private static final Pattern SEAT_FRAGMENT = Pattern.compile("^seat=[a-fA-F0-9]{32}$");
     private static final Pattern ADMIN_FRAGMENT = Pattern.compile("^admin=[a-fA-F0-9]{48}$");
     private static final Pattern RETURN_FRAGMENT = Pattern.compile("^return=[A-Za-z0-9_-]{4,128}$");
@@ -51,10 +53,18 @@ public class MainActivity extends BridgeActivity {
                     + "var report=function(){"
                     + "var b=document.body,r=document.documentElement;"
                     + "if(!b||!r)return;"
-                    + "var light=!b.classList.contains('in-game')&&!b.classList.contains('companion')&&r.dataset.theme==='light';"
+                    + "var isLightTheme=r.dataset.theme==='light';"
+                    + "var inGame=b.classList.contains('in-game');"
+                    + "var companion=b.classList.contains('companion');"
+                    + "var light=!inGame&&!companion&&isLightTheme;"
+                    + "var barMode=light?1:(inGame?(isLightTheme?2:3):0);"
                     + "var dock=document.getElementById('video-dock');"
                     + "var inCall=Boolean(dock&&!dock.classList.contains('hidden'));"
-                    + "if(window.fchAndroidChrome)window.fchAndroidChrome.updatePageState(light,inCall);"
+                    + "if(window.fchAndroidChrome){"
+                    + "if(typeof window.fchAndroidChrome.updatePageChrome==='function'){"
+                    + "window.fchAndroidChrome.updatePageChrome(light,barMode,inCall);"
+                    + "}else{window.fchAndroidChrome.updatePageState(light,inCall);}"
+                    + "}"
                     + "};"
                     + "report();"
                     + "if(!window.__fchChromeObs){"
@@ -68,6 +78,7 @@ public class MainActivity extends BridgeActivity {
                     + "})();";
 
     private volatile boolean lightSystemBars = false;
+    private volatile int systemBarMode = 0;
     private volatile boolean liveCallActive = false;
     private volatile Uri activeHouseOrigin;
     private OnBackPressedCallback houseBack;
@@ -100,8 +111,10 @@ public class MainActivity extends BridgeActivity {
                 container.setOnApplyWindowInsetsListener((view, insets) -> {
                     int edges = WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout();
                     Insets bars = insets.getInsets(edges);
+                    Insets ime = insets.getInsets(WindowInsets.Type.ime());
+                    int bottomInset = Math.max(bars.bottom, ime.bottom);
                     boolean light = lightSystemBars;
-                    int barColor = light ? LIGHT_ROOM_BAR_COLOR : getColor(R.color.ic_launcher_background);
+                    int barColor = systemBarColorFor(systemBarMode);
                     view.setBackground(new ColorDrawable(barColor));
                     WindowInsetsController controller = getWindow().getInsetsController();
                     if (controller != null) {
@@ -109,9 +122,10 @@ public class MainActivity extends BridgeActivity {
                                 | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
                         controller.setSystemBarsAppearance(light ? mask : 0, mask);
                     }
-                    view.setPadding(bars.left, bars.top, bars.right, bars.bottom);
-                    // The WebView still needs keyboard insets. Its CSS safe area excludes this padding.
-                    return new WindowInsets.Builder(insets).setInsets(edges, Insets.NONE).build();
+                    view.setPadding(bars.left, bars.top, bars.right, bottomInset);
+                    return new WindowInsets.Builder(insets)
+                            .setInsets(edges | WindowInsets.Type.ime(), Insets.NONE)
+                            .build();
                 });
                 container.requestApplyInsets();
             }
@@ -120,10 +134,19 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    private int systemBarColorFor(int mode) {
+        return switch (mode) {
+            case 1 -> LIGHT_ROOM_BAR_COLOR;
+            case 2 -> LIGHT_FELT_BAR_COLOR;
+            case 3 -> DARK_FELT_BAR_COLOR;
+            default -> getColor(R.color.ic_launcher_background);
+        };
+    }
+
     @SuppressWarnings("deprecation")
     private void applySystemBarAppearance() {
         boolean light = lightSystemBars;
-        int barColor = light ? LIGHT_ROOM_BAR_COLOR : getColor(R.color.ic_launcher_background);
+        int barColor = systemBarColorFor(systemBarMode);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
             if (systemBarContainer != null) {
                 systemBarContainer.requestApplyInsets();
@@ -156,13 +179,16 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
-    private void syncPageChrome(boolean light, boolean inCall) {
+    private void syncPageChrome(boolean light, int barMode, boolean inCall) {
         boolean onLiveHouse = isCurrentlyOnLiveHouse();
-        boolean nextLight = onLiveHouse && light;
+        boolean canStyleBars = onLiveHouse || isCurrentlyOnAppOrigin();
+        boolean nextLight = canStyleBars && light;
+        int nextBarMode = canStyleBars ? barMode : 0;
         boolean nextCall = onLiveHouse && inCall;
-        boolean barsChanged = nextLight != lightSystemBars;
+        boolean barsChanged = nextLight != lightSystemBars || nextBarMode != systemBarMode;
         boolean callChanged = nextCall != liveCallActive;
         lightSystemBars = nextLight;
+        systemBarMode = nextBarMode;
         liveCallActive = nextCall;
         if (barsChanged) {
             applySystemBarAppearance();
@@ -213,7 +239,7 @@ public class MainActivity extends BridgeActivity {
         }
         if (!liveHouse) {
             activeHouseOrigin = null;
-            syncPageChrome(false, false);
+            syncPageChrome(false, 0, false);
         } else {
             activeHouseOrigin = Uri.parse(url);
             liveCallActive = false;
@@ -231,7 +257,11 @@ public class MainActivity extends BridgeActivity {
             view.evaluateJavascript(PAGE_CHROME_OBSERVER_JS, null);
         } else {
             activeHouseOrigin = null;
-            syncPageChrome(false, false);
+            if (url != null && !url.isEmpty() && isAppOrigin(bridge, Uri.parse(url))) {
+                view.evaluateJavascript(PAGE_CHROME_OBSERVER_JS, null);
+            } else {
+                syncPageChrome(false, 0, false);
+            }
         }
     }
 
@@ -270,8 +300,12 @@ public class MainActivity extends BridgeActivity {
     public void onConfigurationChanged(Configuration config) {
         super.onConfigurationChanged(config);
         Bridge bridge = getBridge();
-        if (bridge != null && bridge.getWebView() != null && isLiveHouseUrl(bridge, bridge.getWebView().getUrl())) {
-            bridge.getWebView().evaluateJavascript(PAGE_CHROME_OBSERVER_JS, null);
+        if (bridge != null && bridge.getWebView() != null) {
+            String currentUrl = bridge.getWebView().getUrl();
+            if (isLiveHouseUrl(bridge, currentUrl)
+                    || (currentUrl != null && !currentUrl.isEmpty() && isAppOrigin(bridge, Uri.parse(currentUrl)))) {
+                bridge.getWebView().evaluateJavascript(PAGE_CHROME_OBSERVER_JS, null);
+            }
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
             getWindow().getDecorView().requestApplyInsets();
@@ -308,6 +342,8 @@ public class MainActivity extends BridgeActivity {
             return;
         }
 
+        webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
+
         WebSettings settings = webView.getSettings();
         settings.setDomStorageEnabled(true);
         settings.setDatabaseEnabled(true);
@@ -315,6 +351,9 @@ public class MainActivity extends BridgeActivity {
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
         settings.setAllowFileAccess(false);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
+        settings.setSupportZoom(false);
+        settings.setBuiltInZoomControls(false);
+        settings.setDisplayZoomControls(false);
 
         webView.addJavascriptInterface(new PageChromeBridge(), "fchAndroidChrome");
 
@@ -341,7 +380,12 @@ public class MainActivity extends BridgeActivity {
     private final class PageChromeBridge {
         @JavascriptInterface
         public void updatePageState(boolean light, boolean inCall) {
-            runOnUiThread(() -> syncPageChrome(light, inCall));
+            runOnUiThread(() -> syncPageChrome(light, light ? 1 : 0, inCall));
+        }
+
+        @JavascriptInterface
+        public void updatePageChrome(boolean light, int barMode, boolean inCall) {
+            runOnUiThread(() -> syncPageChrome(light, barMode, inCall));
         }
     }
 
@@ -468,6 +512,15 @@ public class MainActivity extends BridgeActivity {
             return false;
         }
         return isLiveHouseUrl(bridge, bridge.getWebView().getUrl());
+    }
+
+    private boolean isCurrentlyOnAppOrigin() {
+        Bridge bridge = getBridge();
+        if (bridge == null || bridge.getWebView() == null) {
+            return false;
+        }
+        String url = bridge.getWebView().getUrl();
+        return url != null && !url.isEmpty() && isAppOrigin(bridge, Uri.parse(url));
     }
 
     private static boolean isLiveHouseUrl(Bridge bridge, String rawUrl) {

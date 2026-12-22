@@ -184,32 +184,69 @@ enum HouseHaptics {
     }
 }
 
-/// Primary button style for sheets, welcome flows, and confirm commits (ceramic ivory inside active tables
-/// when using `IvoryCommitButtonStyle`; antique brass on Home/Lobby/Sheets).
-struct BrassPrimaryButtonStyle: ButtonStyle {
-    @Environment(\.isEnabled) private var isEnabled
+/// Direct zero-dimming button style for interactive tabletop cards, piles, and board tiles
+/// where app state (Play tab, lift, placement, selection) is the single physical reaction.
+struct DirectTableButtonStyle: ButtonStyle {
+    init() {}
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.system(.headline, design: .default, weight: .semibold))
-            .foregroundStyle(isEnabled ? HousePalette.brassInk : HousePalette.textMuted.opacity(0.62))
-            .frame(maxWidth: .infinity)
-            .frame(minHeight: 48)
-            .padding(.horizontal, 18)
-            .background(
-                RoundedRectangle(cornerRadius: HousePalette.innerRadius, style: .continuous)
-                    .fill(isEnabled ? HousePalette.brass : HousePalette.well.opacity(0.64))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: HousePalette.innerRadius, style: .continuous)
-                    .strokeBorder(
-                        isEnabled ? Color.white.opacity(0.28) : HousePalette.hairline,
-                        lineWidth: 1
-                    )
-            )
-            .scaleEffect(configuration.isPressed && isEnabled ? 0.98 : 1.0)
-            .opacity(configuration.isPressed && isEnabled ? 0.92 : 1.0)
-            .animation(.spring(response: 0.22, dampingFraction: 0.78), value: configuration.isPressed)
+    }
+}
+
+/// Clean non-ghosting tactile press style for tabletop controls (bid chips, toggles, pill tools).
+struct TableControlButtonStyle: ButtonStyle {
+    let scale: CGFloat
+    let cornerRadius: CGFloat
+    let pressFill: Color
+
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(scale: CGFloat = 0.97, cornerRadius: CGFloat = 10, pressFill: Color = Color.white.opacity(0.08)) {
+        self.scale = scale
+        self.cornerRadius = cornerRadius
+        self.pressFill = pressFill
+    }
+
+    func makeBody(configuration: Configuration) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        configuration.label
+            .contentShape(shape)
+            .overlay {
+                shape
+                    .fill(configuration.isPressed && isEnabled ? pressFill : .clear)
+                    .allowsHitTesting(false)
+            }
+            .scaleEffect(configuration.isPressed && isEnabled && !reduceMotion ? scale : 1.0)
+            .opacity(isEnabled ? 1 : 0.42)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
+/// Non-ghosting press style for felt topbar tools (`Menu`, `Scores`, `On another call`, links).
+struct FeltChromePressStyle: ButtonStyle {
+    let cornerRadius: CGFloat
+
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(cornerRadius: CGFloat = 12) {
+        self.cornerRadius = cornerRadius
+    }
+
+    func makeBody(configuration: Configuration) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        configuration.label
+            .contentShape(shape)
+            .overlay {
+                shape
+                    .fill(Color.white.opacity(configuration.isPressed && isEnabled ? 0.10 : 0))
+                    .allowsHitTesting(false)
+            }
+            .scaleEffect(configuration.isPressed && isEnabled && !reduceMotion ? 0.97 : 1.0)
+            .opacity(isEnabled ? 1 : 0.42)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }
 
@@ -217,54 +254,56 @@ struct BrassPrimaryButtonStyle: ButtonStyle {
 /// so active table CTAs NEVER compete with the `#F4B942` Turn Beacon!
 struct IvoryCommitButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var compact: Bool = false
 
     func makeBody(configuration: Configuration) -> some View {
+        let shape = RoundedRectangle(cornerRadius: compact ? 9 : 11, style: .continuous)
         configuration.label
             .font(.system(size: compact ? 13.5 : 15, weight: .bold))
             .foregroundStyle(isEnabled ? HousePalette.selectedChipInk : HousePalette.disabledInk.opacity(0.75))
             .frame(minHeight: compact ? 36 : 42)
             .padding(.horizontal, compact ? 14 : 18)
             .background(
-                RoundedRectangle(cornerRadius: compact ? 9 : 11, style: .continuous)
-                    .fill(isEnabled ? HousePalette.selectedChipBg : HousePalette.disabledSurface.opacity(0.72))
+                shape.fill(isEnabled ? HousePalette.selectedChipBg : HousePalette.disabledSurface.opacity(0.72))
             )
             .overlay(
-                RoundedRectangle(cornerRadius: compact ? 9 : 11, style: .continuous)
-                    .strokeBorder(
-                        isEnabled ? HousePalette.dealerDiscBorder.opacity(0.65) : HousePalette.hairline,
-                        lineWidth: 1
-                    )
+                shape.strokeBorder(
+                    isEnabled ? HousePalette.dealerDiscBorder.opacity(0.65) : HousePalette.hairline,
+                    lineWidth: 1
+                )
             )
+            .contentShape(shape)
             .shadow(color: isEnabled ? Color.black.opacity(0.26) : .clear, radius: 4, y: 2)
-            .scaleEffect(configuration.isPressed && isEnabled ? 0.97 : 1.0)
-            .animation(.spring(response: 0.18, dampingFraction: 0.8), value: configuration.isPressed)
+            .scaleEffect(configuration.isPressed && isEnabled && !reduceMotion ? 0.97 : 1.0)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }
 
 /// Tonal raised-felt secondary action button style with top rim highlight.
 struct FeltRaisedButtonStyle: ButtonStyle {
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
+        let shape = RoundedRectangle(cornerRadius: HousePalette.innerRadius, style: .continuous)
         configuration.label
             .font(.system(.subheadline, design: .default, weight: .semibold))
             .foregroundStyle(isEnabled ? HousePalette.textPrimary : HousePalette.disabledInk)
             .frame(minHeight: 42)
             .padding(.horizontal, 14)
             .background(
-                RoundedRectangle(cornerRadius: HousePalette.innerRadius, style: .continuous)
-                    .fill(
-                        isEnabled
-                            ? (configuration.isPressed ? HousePalette.raisedPressed : HousePalette.raised)
-                            : HousePalette.disabledSurface.opacity(0.70)
-                    )
+                shape.fill(
+                    isEnabled
+                        ? (configuration.isPressed ? HousePalette.raisedPressed : HousePalette.raised)
+                        : HousePalette.disabledSurface.opacity(0.70)
+                )
             )
             .overlay(
-                RoundedRectangle(cornerRadius: HousePalette.innerRadius, style: .continuous)
-                    .strokeBorder(isEnabled ? HousePalette.hairlineStrong : HousePalette.hairline, lineWidth: 1)
+                shape.strokeBorder(isEnabled ? HousePalette.hairlineStrong : HousePalette.hairline, lineWidth: 1)
             )
-            .scaleEffect(configuration.isPressed && isEnabled ? 0.98 : 1.0)
-            .animation(.spring(response: 0.2, dampingFraction: 0.82), value: configuration.isPressed)
+            .contentShape(shape)
+            .scaleEffect(configuration.isPressed && isEnabled && !reduceMotion ? 0.98 : 1.0)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }

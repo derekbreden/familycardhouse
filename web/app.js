@@ -1,5 +1,5 @@
 import { resolveGameRules, summarizeRules, openRules, gamePiece } from './rules-ui.js';
-import { applyPrefs, loadPrefs, savePrefs, openSettings, confirmChoice, element, tableMenu } from './settings.js';
+import { applyPrefs, loadPrefs, savePrefs, openSettings, confirmChoice, element, tableMenu, bindDialogBackdrop, blurPointerFocus, focusIfKeyboard } from './settings.js';
 import { linkQR } from './qr.js';
 import { VideoHangout } from './video.js';
 import { roadBack } from './games/pitch-deck.js';
@@ -158,6 +158,90 @@ function rememberSeat(token) {
   } catch {}
 }
 
+function handleDesktopDeepLink(raw) {
+  if (!raw || typeof raw !== 'string') return false;
+  let parsed;
+  try { parsed = new URL(raw.trim()); } catch { return false; }
+  if (parsed.protocol !== 'familycardhouse:') return false;
+
+  const isSafeExternal = (u) => {
+    try {
+      const target = new URL(u);
+      return target.protocol === 'https:'
+        || (target.protocol === 'http:' && (target.hostname === '127.0.0.1' || target.hostname === 'localhost'));
+    } catch { return false; }
+  };
+
+  const openLocally = (code, seatToken) => {
+    if (!code && !seatToken) return false;
+    document.querySelectorAll('dialog[open]').forEach(d => d.close());
+    showDoorway(code, '', seatToken);
+    return true;
+  };
+
+  const urlParam = parsed.searchParams.get('url');
+  if (urlParam && isSafeExternal(urlParam)) {
+    const target = new URL(urlParam);
+    if (target.origin === location.origin) {
+      const tHash = new URLSearchParams(target.hash.slice(1));
+      const code = target.searchParams.get('invite') ?? target.searchParams.get('code') ?? tHash.get('invite')
+        ?? target.pathname.slice(housePath.length).match(/^\/join\/([^/]*)/)?.[1] ?? null;
+      const seatToken = tHash.get('seat') || tHash.get('token') || target.searchParams.get('token') || null;
+      return openLocally(code, seatToken);
+    }
+    if (invoke) invoke('open_external_url', { url: target.href }).catch(() => {});
+    return false;
+  }
+
+  const hostParam = parsed.searchParams.get('host');
+  const pathRest = parsed.pathname.replace(/^\/+/, '');
+  const code = parsed.searchParams.get('code') || parsed.searchParams.get('invite')
+    || (parsed.hostname === 'join' ? pathRest.split('/')[0] : pathRest.match(/^join\/([^/]+)/)?.[1]) || null;
+  const hParams = new URLSearchParams(parsed.hash.slice(1));
+  const seatToken = hParams.get('seat') || hParams.get('token')
+    || parsed.searchParams.get('seat') || parsed.searchParams.get('token') || null;
+
+  if (hostParam && isSafeExternal(hostParam)) {
+    const targetOrigin = new URL(hostParam);
+    if (targetOrigin.origin !== location.origin) {
+      const dest = new URL(code ? `/join/${encodeURIComponent(code)}` : '/', targetOrigin.origin);
+      if (seatToken) dest.hash = new URLSearchParams({ seat: seatToken }).toString();
+      if (invoke) invoke('open_external_url', { url: dest.href }).catch(() => {});
+      return false;
+    }
+  }
+  return openLocally(code, seatToken);
+}
+
+function bindDesktopTauriHygiene() {
+  if (!window.__TAURI__) return;
+  const isEditable = (target) => Boolean(
+    target?.closest?.('input, textarea, select, [contenteditable="true"], [contenteditable=""], .copyable'),
+  );
+  document.addEventListener('contextmenu', (e) => {
+    if (isEditable(e.target)) return;
+    e.preventDefault();
+  });
+  document.addEventListener('dragstart', (e) => {
+    if (isEditable(e.target)) return;
+    e.preventDefault();
+  });
+  document.addEventListener('click', (e) => {
+    const link = e.target?.closest?.('a[href]');
+    if (!link || !invoke) return;
+    const href = link.getAttribute('href') || '';
+    const external = link.target === '_blank'
+      || (/^https?:\/\//i.test(href) && !link.href.startsWith(location.origin))
+      || /^mailto:/i.test(href);
+    if (!external) return;
+    e.preventDefault();
+    invoke('open_external_url', { url: link.href }).catch(() => {});
+  });
+  window.__TAURI__?.event?.listen?.('fch://deep-link', (ev) => {
+    handleDesktopDeepLink(ev?.payload);
+  })?.catch?.(() => {});
+}
+
 async function boot() {
   const hash = new URLSearchParams(location.hash.slice(1));
   const query = new URLSearchParams(location.search);
@@ -167,10 +251,13 @@ async function boot() {
   if (desktop || seat || hash.has('admin') || hash.has('return')) history.replaceState(null, '', housePath + '/');
   applyPrefs(state.prefs);
   bindControls();
+  bindDesktopTauriHygiene();
   if (invoke) {
     if (!desktop) desktop = (await invoke('get_house_endpoint').catch(() => null))?.adminBootstrapToken;
     const stored = await invoke('read_settings').catch(() => null);
     if (stored) state.prefs = savePrefs(stored);
+    const pendingDeepLink = await invoke('get_pending_deep_link').catch(() => null);
+    if (pendingDeepLink && handleDesktopDeepLink(pendingDeepLink)) return;
   }
   video.configure({ prefs: state.prefs });
   const ua = navigator.userAgent || '';
@@ -684,6 +771,7 @@ function renderGameCatalog() {
   grid.replaceChildren();
   for (const g of state.house.catalog) {
     const btn = element('button', 'game-card');
+    btn.type = 'button';
     btn.dataset.game = g.kind;
     btn.append(gamePiece(g.kind, state.house.saved_rules?.[g.kind]), element('strong', '', g.name), element('span', 'muted', playerRange(g)));
     btn.onclick = () => {
@@ -794,7 +882,7 @@ async function openGame() {
   if (state.house.game_id) return;
   await json('/api/admin/invitation', 'PUT', { game: selected().kind });
   await fetchHouse();
-  if (state.house.game_id) el('btn-invite').focus({ preventScroll: true });
+  if (state.house.game_id) focusIfKeyboard(el('btn-invite'), { preventScroll: true });
 }
 
 async function changeSeat() {
@@ -875,7 +963,7 @@ function afterGame() {
   state.viewingLobby = true;
   syncModeChrome();
   renderSeats();
-  if (state.house.is_admin) el('btn-open-game').focus({ preventScroll: true });
+  if (state.house.is_admin) focusIfKeyboard(el('btn-open-game'), { preventScroll: true });
 }
 
 function previousGames() {
@@ -976,7 +1064,7 @@ async function refreshAdmin() {
 function openHouse() {
   el('host-link-status').textContent = el('host-status').textContent = el('backup-status').textContent = '';
   invitationForm();
-  houseDialog.showModal();
+  if (!houseDialog.open) houseDialog.showModal();
   houseDialog.querySelector('.sheet-body').scrollTop = 0;
   refreshAdmin();
 }
@@ -1018,6 +1106,7 @@ async function copyLink(prefix) {
 
 function adminButton(label, path, work, danger = false, status = 'host-status') {
   const button = element('button', 'plain' + (danger ? ' danger' : ''), label);
+  button.type = 'button';
   button.onclick = () => attempt(button, status, async () => {
     const submit = () => json('/api/admin/' + path, 'POST');
     if (work) await work(submit);
@@ -1060,7 +1149,8 @@ function seatRow(seat, self, online) {
       el('device-title').textContent = name + '’s seat';
       el('device-note').textContent = 'Share this private link only with ' + name + '.';
       setLink('device', link.href);
-      el('device-dialog').showModal();
+      const dd = el('device-dialog');
+      if (!dd.open) dd.showModal();
     }),
     adminButton('Hand down the house', 'hand-down/' + seat.id, async submit => {
       if (!await confirmChoice({
@@ -1206,9 +1296,14 @@ async function checkForUpdates() {
 }
 
 function bindHouse() {
+  bindDialogBackdrop(houseDialog, { dismissible: true });
+  houseDialog.addEventListener('close', blurPointerFocus);
+  const deviceDialog = el('device-dialog');
+  bindDialogBackdrop(deviceDialog, { dismissible: true });
+  deviceDialog.addEventListener('close', blurPointerFocus);
   el('btn-host-drawer').onclick = el('btn-invite').onclick = el('menu-open-host').onclick = openHouse;
   el('invite-title').oninput = el('invite-count').onchange = describeInvitation;
-  el('invite-save').onclick = e => attempt(e.currentTarget, 'invite-summary', saveInvitation);
+  el('invite-save').onclick = e => attempt(e.currentTarget, 'host-link-status', saveInvitation);
   el('host-copy-invite').onclick = () => copyLink('host');
   el('host-share-invite').onclick = e => attempt(e.currentTarget, 'host-link-status', async () => {
     const plan = state.house.invitation;
@@ -1350,7 +1445,7 @@ function bindControls() {
   el('btn-return-table').onclick = () => {
     state.viewingLobby = false;
     renderGameView(state.activeView);
-    el('btn-table-menu').focus();
+    focusIfKeyboard(el('btn-table-menu'));
   };
 }
 

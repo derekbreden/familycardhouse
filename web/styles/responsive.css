@@ -232,7 +232,7 @@
   .bridge-play .bridge-trick-stage { flex: 1 1 auto; min-width: 0; }
   .bridge-play .pt-field.fch-trick-cascade.bridge-trick-cascade { --w: min(33cqw, 8.7svh, 80px); }
   .bridge-trick-cascade .pt-spot .pt-owner { padding-inline: 2px; }
-  .game-root:has(.bridge-play) .fch-fan.count-13 { padding-top: 6px; }
+  .game-root:has(.bridge-play) .fch-fan.count-13 { padding-top: 28px; }
 }
 
 /* Compact Sheets & Narrow Phones */
@@ -339,7 +339,7 @@
     --lift: 10px;
     padding: 14px max(0px, var(--rim) + var(--overlap)) 4px;
   }
-  .fch-fan.has-choice { padding-top: 26px; }
+  .fch-fan.fch-hand-focus, .fch-fan.has-choice { padding-top: 26px; }
   .fch-card.compact { width: calc(54px * var(--card-scale)); }
   .pt-field.fch-trick-cascade { --w: min(14vw, 56px); height: calc(var(--h) + 46px); }
   .fch-score-peek { top: 44px; padding: 4px 6px; }

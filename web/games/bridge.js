@@ -1,7 +1,5 @@
-import { pip } from './pitch-deck.js';
 import {
   SUIT_SYMBOLS,
-  cardParts,
   orderBridgeHand,
   bridgeDummyColumns,
   renderCardEl,
@@ -9,7 +7,7 @@ import {
 import {
   renderHeldFan,
   createCardChoice,
-  attachCardInteractions,
+  bindRootClear,
   renderBridgeDummyColumns,
   captureCardPositions,
   animateCardFlight,
@@ -432,6 +430,7 @@ export function renderBridge(root, view, ctx) {
     const passAction = getAllowed(view, 'pass');
     const dblAction = getAllowed(view, 'double');
     const rdblAction = getAllowed(view, 'redouble');
+    const isMyTurn = actor === me;
     const legalBids = bidAction?.options || [];
     const legalBidSet = new Set(legalBids.map((o) => `${o.level}:${o.strain}`));
     const minLevel = legalBids.length ? Math.min(...legalBids.map((o) => o.level)) : 1;
@@ -439,16 +438,37 @@ export function renderBridge(root, view, ctx) {
       bState.selectedLevel = minLevel;
     }
 
+    const levelBtns = [];
+    const strainBtns = [];
+    const syncAuctionPickerInPlace = () => {
+      for (const { lvl, btn, hasLvl } of levelBtns) {
+        const active = isMyTurn && hasLvl && bState.selectedLevel === lvl;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-pressed', String(active));
+      }
+      for (const { strainKey, sym, btn } of strainBtns) {
+        btn.textContent = `${bState.selectedLevel}${sym}`;
+        btn.disabled = !legalBidSet.has(`${bState.selectedLevel}:${strainKey}`);
+      }
+    };
+
     const lvlRow = document.createElement('div');
     lvlRow.className = 'bridge-levels';
     for (let lvl = 1; lvl <= 7; lvl++) {
       const hasLvl = legalBids.some((o) => o.level === lvl);
+      const active = isMyTurn && hasLvl && bState.selectedLevel === lvl;
       const b = document.createElement('button');
       b.type = 'button';
-      b.className = 'btn bridge-level-btn' + (bState.selectedLevel === lvl ? ' active' : '');
+      b.className = 'btn bridge-level-btn' + (active ? ' active' : '');
+      b.setAttribute('aria-pressed', String(active));
       b.textContent = String(lvl);
       b.disabled = !hasLvl;
-      b.onclick = () => { bState.selectedLevel = lvl; rerender(); };
+      b.onclick = () => {
+        if (!hasLvl) return;
+        bState.selectedLevel = lvl;
+        syncAuctionPickerInPlace();
+      };
+      levelBtns.push({ lvl, btn: b, hasLvl });
       lvlRow.append(b);
     }
     bidBox.append(lvlRow);
@@ -462,6 +482,7 @@ export function renderBridge(root, view, ctx) {
       b.textContent = `${bState.selectedLevel}${sym}`;
       b.disabled = !legalBidSet.has(`${bState.selectedLevel}:${strainKey}`);
       b.onclick = () => sendLocked(bidBox, { action: 'bid', level: bState.selectedLevel, strain: strainKey });
+      strainBtns.push({ strainKey, sym, btn: b });
       strRow.append(b);
     }
     bidBox.append(strRow);
@@ -518,32 +539,6 @@ export function renderBridge(root, view, ctx) {
       for (const dimCard of dummyEl.querySelectorAll('.fch-card.dimmed')) {
         dimCard.classList.remove('dimmed');
       }
-      if (canPlayDummy && playableSet.size > 0) {
-        dummyEl.classList.add('has-choice');
-        const dummyById = new Map((st.dummy_hand || []).map((c) => [c.id, c]));
-        for (const el of dummyEl.querySelectorAll('.fch-card.playable[data-card]')) {
-          const cid = Number(el.dataset.card);
-          const card = dummyById.get(cid);
-          if (!card || !playableSet.has(cid)) continue;
-          el.classList.add('has-play-tab');
-          if (!el.querySelector('.fch-play-tab')) {
-            const p = cardParts(card);
-            const tab = document.createElement('span');
-            tab.className = 'fch-play-tab';
-            tab.setAttribute('aria-hidden', 'true');
-            tab.innerHTML = `<span class="fch-play-tab-text">Play ${escapeHtml(p.label)}</span>${pip(p.suitKey)}`;
-            el.prepend(tab);
-          }
-          el.onclick = null;
-          attachCardInteractions(el, {
-            card,
-            getSelectedId: () => choice.getSelectedId(),
-            onSelect: (id, opts) => choice.select(id, opts),
-            onCommit: (c, lifted) => choice.commit(c, lifted),
-            isLocked: () => Boolean(dummyEl.inert),
-          });
-        }
-      }
       dummyWrap.append(dummyEl);
       centerEl.append(dummyWrap);
     }
@@ -599,8 +594,14 @@ export function renderBridge(root, view, ctx) {
     if (!lastTrick) stage.append(field);
 
     // Quiet tabletop utility links below trick stage: Last trick review + Claim remaining for declarer
+    // Patched cleanly in place so local toggles never tear down dummyEl or fanEl!
     const showLastTrickBtn = Boolean(trick.length && st.last_trick?.plays?.length);
     const showClaimControl = Boolean(!st.pending_claim && st.dummy_exposed && maxClaimTricks > 0 && declarerSeat === me);
+    const lastTrickSlot = document.createElement('div');
+    lastTrickSlot.style.display = 'contents';
+    let syncLastTrickInPlace = null;
+    let syncClaimInPlace = null;
+
     if (showLastTrickBtn || showClaimControl) {
       const quietBar = document.createElement('div');
       quietBar.className = 'fch-row bridge-quiet-bar';
@@ -608,72 +609,101 @@ export function renderBridge(root, view, ctx) {
         const ltBtn = document.createElement('button');
         ltBtn.type = 'button';
         ltBtn.className = 'pill bridge-quiet-btn';
-        ltBtn.setAttribute('aria-pressed', String(bState.reviewingLastTrick));
-        ltBtn.textContent = bState.reviewingLastTrick ? 'Hide last trick' : 'Last trick';
+        syncLastTrickInPlace = () => {
+          ltBtn.setAttribute('aria-pressed', String(bState.reviewingLastTrick));
+          ltBtn.textContent = bState.reviewingLastTrick ? 'Hide last trick' : 'Last trick';
+          if (bState.reviewingLastTrick && trick.length && st.last_trick?.plays?.length) {
+            lastTrickSlot.replaceChildren(renderTrickReviewStrip(st.last_trick, seats, me));
+          } else {
+            lastTrickSlot.replaceChildren();
+          }
+        };
         ltBtn.onclick = () => {
           bState.reviewingLastTrick = !bState.reviewingLastTrick;
-          rerender();
+          syncLastTrickInPlace();
         };
         quietBar.append(ltBtn);
       }
       if (showClaimControl) {
-        if (!bState.claimOpen) {
-          const clBtn = document.createElement('button');
-          clBtn.type = 'button';
-          clBtn.className = 'pill bridge-quiet-btn';
-          clBtn.textContent = 'Claim remaining';
-          clBtn.onclick = () => {
-            bState.claimOpen = true;
-            bState.claimTricks = maxClaimTricks;
-            rerender();
-          };
-          quietBar.append(clBtn);
-        } else {
-          const curTricks = Math.max(0, Math.min(maxClaimTricks, bState.claimTricks ?? maxClaimTricks));
-          bState.claimTricks = curTricks;
+        const claimSlot = document.createElement('div');
+        claimSlot.style.display = 'contents';
+        syncClaimInPlace = () => {
+          if (!bState.claimOpen) {
+            const clBtn = document.createElement('button');
+            clBtn.type = 'button';
+            clBtn.className = 'pill bridge-quiet-btn';
+            clBtn.textContent = 'Claim remaining';
+            clBtn.onclick = () => {
+              bState.claimOpen = true;
+              bState.claimTricks = maxClaimTricks;
+              syncClaimInPlace();
+            };
+            claimSlot.replaceChildren(clBtn);
+            return;
+          }
+          bState.claimTricks = Math.max(0, Math.min(maxClaimTricks, bState.claimTricks ?? maxClaimTricks));
           const claimRow = document.createElement('div');
           claimRow.className = 'fch-row bridge-claim-picker';
           const dec = document.createElement('button');
           dec.type = 'button';
           dec.className = 'btn subtle bridge-claim-step';
           dec.textContent = '−';
-          dec.disabled = curTricks <= 0;
           dec.setAttribute('aria-label', 'Fewer claimed tricks');
-          dec.onclick = () => { bState.claimTricks = Math.max(0, curTricks - 1); rerender(); };
 
           const inc = document.createElement('button');
           inc.type = 'button';
           inc.className = 'btn subtle bridge-claim-step';
           inc.textContent = '+';
-          inc.disabled = curTricks >= maxClaimTricks;
           inc.setAttribute('aria-label', 'More claimed tricks');
-          inc.onclick = () => { bState.claimTricks = Math.min(maxClaimTricks, curTricks + 1); rerender(); };
 
           const submit = document.createElement('button');
           submit.type = 'button';
           submit.className = 'btn primary';
-          submit.textContent = `Claim ${curTricks} of ${maxClaimTricks}`;
+
+          const syncStepper = () => {
+            const cur = Math.max(0, Math.min(maxClaimTricks, bState.claimTricks ?? maxClaimTricks));
+            bState.claimTricks = cur;
+            dec.disabled = cur <= 0;
+            inc.disabled = cur >= maxClaimTricks;
+            submit.textContent = `Claim ${cur} of ${maxClaimTricks}`;
+          };
+
+          dec.onclick = () => {
+            bState.claimTricks = Math.max(0, (bState.claimTricks ?? maxClaimTricks) - 1);
+            syncStepper();
+          };
+          inc.onclick = () => {
+            bState.claimTricks = Math.min(maxClaimTricks, (bState.claimTricks ?? maxClaimTricks) + 1);
+            syncStepper();
+          };
           submit.onclick = () => {
+            const tricks = Math.max(0, Math.min(maxClaimTricks, bState.claimTricks ?? maxClaimTricks));
             bState.claimOpen = false;
-            sendLocked(claimRow, { action: 'propose_claim', tricks: curTricks });
+            sendLocked(claimRow, { action: 'propose_claim', tricks });
           };
 
           const cancel = document.createElement('button');
           cancel.type = 'button';
           cancel.className = 'btn subtle';
           cancel.textContent = 'Cancel';
-          cancel.onclick = () => { bState.claimOpen = false; rerender(); };
+          cancel.onclick = () => {
+            bState.claimOpen = false;
+            syncClaimInPlace();
+          };
 
+          syncStepper();
           claimRow.append(dec, submit, inc, cancel);
-          quietBar.append(claimRow);
-        }
+          claimSlot.replaceChildren(claimRow);
+        };
+        syncClaimInPlace();
+        quietBar.append(claimSlot);
       }
       stage.append(quietBar);
     }
 
-    if (bState.reviewingLastTrick && trick.length && st.last_trick?.plays?.length) {
-      stage.append(renderTrickReviewStrip(st.last_trick, seats, me));
-    }
+    syncLastTrickInPlace?.();
+    stage.append(lastTrickSlot);
+    sc.syncBridgeLocal = { syncLastTrickInPlace, syncClaimInPlace };
 
     centerEl.append(stage);
   } else if (view.phase === 'hand_summary' || view.phase === 'game_over') {
@@ -777,6 +807,28 @@ export function renderBridge(root, view, ctx) {
         onCardClick: null,
       })
     : null;
+
+  if (view.phase === 'play') {
+    bindRootClear(root, () => {
+      if (choice.getSelectedId() != null) {
+        choice.clear();
+        return true;
+      }
+      if (bState.claimOpen) {
+        bState.claimOpen = false;
+        sc.syncBridgeLocal?.syncClaimInPlace?.();
+        return true;
+      }
+      if (bState.reviewingLastTrick) {
+        bState.reviewingLastTrick = false;
+        sc.syncBridgeLocal?.syncLastTrickInPlace?.();
+        return true;
+      }
+      return false;
+    });
+  } else {
+    bindRootClear(root, () => false);
+  }
 
   const myCall = view.phase === 'auction' ? lastCallBySeat.get(me) : null;
   sc.dock.dock.classList.toggle('is-dummy-viewer', iAmExposedDummy);

@@ -1,6 +1,6 @@
 import { nertsBack, pip } from './pitch-deck.js';
 import { cardParts, renderCardEl } from './cards.js';
-import { attachCardInteractions } from './hand.js';
+import { attachCardInteractions, bindRootClear } from './hand.js';
 import {
   renderPaperScorePad,
   renderPeekingScoreEdge,
@@ -21,6 +21,11 @@ function nertsStateFor(root) {
   return getRootState(root, () => ({
     pick: null,
     latest: null,
+    submitting: false,
+    submittingVersion: -1,
+    submittingUntil: 0,
+    unlockSubmit: null,
+    deferredRerender: false,
   }), 'nerts');
 }
 
@@ -66,7 +71,17 @@ export function renderNerts(root, view, ctx) {
     return board.work_piles?.[source.work]?.at(-source.count);
   };
 
-  if (ctx.newGame) nState.pick = null;
+  if (ctx.newGame || view.version !== nState.submittingVersion) {
+    nState.submitting = false;
+    nState.unlockSubmit?.();
+    nState.unlockSubmit = null;
+  } else if (nState.submitting && performance.now() >= nState.submittingUntil) {
+    nState.submitting = false;
+  }
+  if (ctx.newGame) {
+    nState.pick = null;
+    nState.deferredRerender = false;
+  }
   const pick = nState.pick;
   const selectedSource = pick?.key === key && held(pick.source)?.id === pick.id ? pick.source : null;
   if (!selectedSource) nState.pick = null;
@@ -113,52 +128,123 @@ export function renderNerts(root, view, ctx) {
   const openScore = () => openPaperPadOverlay(buildNertsPad(), ctx.previousGames);
   ctx.setScoreSheet?.(openScore);
 
+  const isSendLocked = () => Boolean(
+    nState.submitting
+    && nState.submittingVersion === (nState.latest?.view?.version ?? view.version)
+    && performance.now() < nState.submittingUntil,
+  );
+
   // Store latest handlers/state on nState so preserved DOM sub-trees always dispatch against fresh state
   const latest = {
+    key,
     view,
     ctx,
     myBoard,
     legal,
     selectedSource,
+    syncSelection: null,
+    foundationMove(index) {
+      const cur = nState.latest;
+      return cur.legal.foundation_plays?.find((option) =>
+        option.foundation_index === index && sameSource(option.source, cur.selectedSource)) || null;
+    },
+    workDropFor(colIdx) {
+      const cur = nState.latest;
+      return cur.legal.work_moves?.find((option) =>
+        option.dest_col === colIdx && sameSource(option.source, cur.selectedSource)) || null;
+    },
+    send(payload) {
+      const cur = nState.latest;
+      if (isSendLocked()) return false;
+      nState.submitting = true;
+      nState.submittingVersion = cur.view.version;
+      nState.submittingUntil = performance.now() + 900;
+      nState.unlockSubmit?.();
+      const timer = setTimeout(() => {
+        if (nState.submittingVersion === cur.view.version) nState.submitting = false;
+      }, 900);
+      let observer = null;
+      const cleanup = () => {
+        clearTimeout(timer);
+        observer?.disconnect();
+        if (nState.unlockSubmit === cleanup) nState.unlockSubmit = null;
+      };
+      const fb = typeof document !== 'undefined' ? document.getElementById('table-feedback') : null;
+      if (fb && typeof MutationObserver !== 'undefined') {
+        observer = new MutationObserver(() => {
+          if (fb.textContent && fb.textContent.trim()) {
+            nState.submitting = false;
+            cleanup();
+          }
+        });
+        observer.observe(fb, { childList: true, characterData: true, subtree: true });
+      }
+      nState.unlockSubmit = cleanup;
+      nState.pick = null;
+      cur.selectedSource = null;
+      cur.syncSelection?.();
+      cur.ctx.sendAction(payload);
+      return true;
+    },
     choose(source) {
       const cur = nState.latest;
+      if (isSendLocked()) return;
+      if (cur.selectedSource && typeof source === 'object' && source?.work != null
+        && !sameSource(source, cur.selectedSource)) {
+        const drop = cur.workDropFor(source.work);
+        if (drop) {
+          cur.move(drop);
+          return;
+        }
+      }
       const card = held(source, cur.myBoard);
       if (!card) return;
       if (sameSource(source, cur.selectedSource)) {
         // 2nd click on selected card: auto-commit unambiguous foundation play, else deselect cleanly
         const fMove = unambiguousFoundationMove(source, cur.legal);
         if (fMove) {
-          nState.pick = null;
-          cur.ctx.sendAction({ action: 'play_to_foundation', ...fMove });
+          cur.send({ action: 'play_to_foundation', ...fMove });
           return;
         }
         nState.pick = null;
-        cur.ctx.rerender();
+        cur.selectedSource = null;
+        cur.syncSelection?.();
         return;
       }
       if (!hasAnyLegalMove(source, cur.legal)) {
         if (nState.pick) {
           nState.pick = null;
-          cur.ctx.rerender();
+          cur.selectedSource = null;
+          cur.syncSelection?.();
         }
         return;
       }
-      nState.pick = { key, source, id: card.id };
-      cur.ctx.rerender();
+      nState.pick = { key: cur.key, source, id: card.id };
+      cur.selectedSource = source;
+      cur.syncSelection?.();
     },
     commitFoundation(source) {
       const cur = nState.latest;
       const fMove = unambiguousFoundationMove(source, cur.legal);
       if (!fMove) return;
-      nState.pick = null;
-      cur.ctx.sendAction({ action: 'play_to_foundation', ...fMove });
+      cur.send({ action: 'play_to_foundation', ...fMove });
     },
     move(option) {
       const cur = nState.latest;
       if (!option || !cur.selectedSource) return;
-      nState.pick = null;
       const action = option.dest_col == null ? 'play_to_foundation' : 'move_work';
-      cur.ctx.sendAction({ action, ...option });
+      cur.send({ action, ...option });
+    },
+    flipStock() {
+      const cur = nState.latest;
+      if (!cur.legal.can_flip_stock) return;
+      cur.send({ action: 'flip_stock' });
+    },
+    flushDeferred() {
+      if (nState.deferredRerender) {
+        nState.deferredRerender = false;
+        nState.latest?.ctx.rerender();
+      }
     },
   };
   nState.latest = latest;
@@ -264,6 +350,7 @@ export function renderNerts(root, view, ctx) {
 
   const scoring = view.phase === 'round_summary' || view.phase === 'game_over' || Boolean(view.finished);
   if (scoring) {
+    bindRootClear(root, () => false);
     sc.syncSlot('scorePeek', null, sc.aceArea);
     sc.aceArea.hidden = true;
     sc.split.hidden = true;
@@ -327,15 +414,14 @@ export function renderNerts(root, view, ctx) {
     onClick: openScore,
   }), sc.aceArea);
 
-  const foundationMove = (index) => legal.foundation_plays?.find((option) =>
-    option.foundation_index === index && sameSource(option.source, selectedSource));
+  const foundationMove = (index) => latest.foundationMove(index);
 
-  // Center Ace Foundations — preserve riverRow.scrollLeft across every opponent tick!
+  // Center Ace Foundations — preserve riverRow.scrollLeft across every opponent tick
+  // and patch local selection targets in place without tearing down DOM!
   const aceSig = JSON.stringify([
     foundations.map((f) => [f.index, f.count, f.cards?.[f.cards.length - 1]?.card?.id]),
     st.last_foundation_play?.foundation_index ?? null,
-    selectedSource,
-    (legal.foundation_plays || []).filter((o) => sameSource(o.source, selectedSource)),
+    (legal.foundation_plays || []).map((o) => o.foundation_index),
   ]);
 
   if (sc.lastAceSig !== aceSig) {
@@ -345,12 +431,16 @@ export function renderNerts(root, view, ctx) {
 
     const newAce = document.createElement('button');
     newAce.type = 'button';
+    newAce.dataset.newAce = '1';
     const ace = foundationMove(null);
     newAce.className = ace ? 'btn primary' : 'btn subtle';
     newAce.disabled = !ace;
     newAce.setAttribute('aria-label', 'Start an ace');
     newAce.innerHTML = '+ A<span>ce</span>';
-    newAce.onclick = () => nState.latest.move(ace);
+    newAce.onclick = () => {
+      const opt = nState.latest.foundationMove(null);
+      if (opt) nState.latest.move(opt);
+    };
     sc.riverRow.append(newAce);
 
     const lastPlayIdx = st.last_foundation_play?.foundation_index ?? null;
@@ -365,12 +455,20 @@ export function renderNerts(root, view, ctx) {
         completedBadges.push({ pile, top, parts: topParts });
         continue;
       }
+      const canEverAccept = Boolean(legal.foundation_plays?.some((o) => o.foundation_index === pile.index));
       const option = foundationMove(pile.index);
       const card = renderCardEl(top, {
         compact: true,
         playable: Boolean(option),
-        onClick: option ? () => nState.latest.move(option) : null,
+        onClick: canEverAccept
+          ? () => {
+              const curOpt = nState.latest.foundationMove(pile.index);
+              if (curOpt) nState.latest.move(curOpt);
+            }
+          : null,
       });
+      card.dataset.foundationIndex = String(pile.index);
+      if (card.tagName === 'BUTTON') card.disabled = !option;
       const owner = players.find((p) => p.deck_index === top.deck_index);
       if (owner) {
         card.insertAdjacentHTML('beforeend', `<span class="nerts-owner">${nertsBack(top.deck_index)}</span>`);
@@ -395,28 +493,19 @@ export function renderNerts(root, view, ctx) {
     }
 
     sc.riverRow.scrollLeft = prevScroll;
-    // Peers can play at speed without moving a target under the local pointer.
-    // Bring a distant destination into reach only when this player selects a card.
-    if (selectedSource && sc.focusSource !== selectedSource) {
-      const target = ace ? newAce : sc.riverRow.querySelector('.accepts-card');
-      if (target) {
-        const row = sc.riverRow.getBoundingClientRect();
-        const box = target.getBoundingClientRect();
-        if (box.left < row.left) sc.riverRow.scrollLeft += box.left - row.left - 4;
-        else if (box.right > row.right) sc.riverRow.scrollLeft += box.right - row.right + 4;
-      }
-    }
-    sc.focusSource = selectedSource;
   }
 
-  if (!myBoard) return;
+  if (!myBoard) {
+    bindRootClear(root, () => false);
+    return;
+  }
 
   // Helper to attach stationary Play tab + upward swipe when a card has a foundation move
   const wireNertsCardInput = (cardEl, card, source, isSelected, hasMove, fMove, onClickFallback) => {
     if (!hasMove) return;
     cardEl.classList.add('nerts-has-move');
     if (fMove) {
-      cardEl.classList.add('has-play-tab');
+      cardEl.classList.add('has-play-tab', 'fch-swipeable');
       if (!cardEl.querySelector('.fch-play-tab')) {
         const tab = document.createElement('span');
         tab.className = 'fch-play-tab';
@@ -430,122 +519,159 @@ export function renderNerts(root, view, ctx) {
         getSelectedId: () => (sameSource(source, nState.latest.selectedSource) ? card.id : null),
         onSelect: (_id, opts) => {
           if (opts?.preview) return;
+          if (opts?.cancelled) {
+            nState.latest.flushDeferred();
+            return;
+          }
           nState.latest.choose(source);
         },
         onCommit: () => nState.latest.commitFoundation(source),
+        isLocked: () => isSendLocked(),
       });
     } else if (onClickFallback) {
       cardEl.onclick = onClickFallback;
     }
-    if (isSelected) cardEl.setAttribute('aria-pressed', 'true');
+    cardEl.setAttribute('aria-pressed', String(Boolean(isSelected)));
   };
 
-  // Personal Tableau: rebuild only when myBoard, selection, or my legal moves change
+  // Personal Tableau: rebuild ONLY when myBoard or legal moves change (never on local selection or mid-swipe!)
   const tableauSig = JSON.stringify([
     myBoard.nerts_count,
     myBoard.nerts_top?.id ?? null,
     myBoard.work_piles?.map((p) => p.map((c) => c.id)),
-    selectedSource,
     legal.foundation_plays,
     legal.work_moves,
     Boolean(legal.can_call_nerts),
   ]);
 
   if (sc.lastTableauSig !== tableauSig) {
-    sc.lastTableauSig = tableauSig;
-    sc.split.replaceChildren();
-    sc.split.classList.add('nerts-hand-focus');
+    if (sc.split.querySelector('.pulling')) {
+      nState.deferredRerender = true;
+    } else {
+      sc.lastTableauSig = tableauSig;
+      sc.split.replaceChildren();
+      sc.split.classList.add('nerts-hand-focus');
 
-    const nertsCol = document.createElement('div');
-    nertsCol.className = 'nerts-work-col';
-    nertsCol.innerHTML = `<span class="muted" style="font-weight:800">NERTS · ${myBoard.nerts_count}</span>`;
-    if (myBoard.nerts_top) {
-      const isSel = selectedSource === 'nerts';
-      const hasMove = hasAnyLegalMove('nerts', legal);
-      const fMove = unambiguousFoundationMove('nerts', legal);
-      const nerts = document.createElement('div');
-      nerts.className = 'nerts-pile';
-      if (myBoard.nerts_count > 1) nerts.innerHTML = nertsBack(myBoard.deck_index);
-      const nCard = renderCardEl(myBoard.nerts_top, {
-        compact: true,
-        playable: hasMove,
-        selected: isSel,
-        onClick: hasMove ? () => nState.latest.choose('nerts') : null,
-      });
-      wireNertsCardInput(nCard, myBoard.nerts_top, 'nerts', isSel, hasMove, fMove, () => nState.latest.choose('nerts'));
-      nerts.append(nCard);
-      nertsCol.append(nerts);
-    } else if (legal.can_call_nerts) {
-      const callBtn = document.createElement('button');
-      callBtn.type = 'button';
-      callBtn.className = 'btn primary';
-      callBtn.textContent = 'NERTS!';
-      callBtn.onclick = () => {
-        lockActionButtons(callBtn);
-        nState.latest.ctx.sendAction({ action: 'call_nerts' });
-      };
-      nertsCol.append(callBtn);
-    }
-    sc.split.append(nertsCol);
-
-    const workGrid = document.createElement('div');
-    workGrid.className = 'nerts-work-grid';
-    (myBoard.work_piles || []).slice(0, 4).forEach((pile, colIdx) => {
-      const col = document.createElement('div');
-      col.className = 'nerts-work-col';
-
-      const drop = legal.work_moves?.find((option) =>
-        option.dest_col === colIdx && sameSource(option.source, selectedSource));
-      if (!pile.length) {
-        const empty = document.createElement('button');
-        empty.type = 'button';
-        empty.className = 'fch-card cascade-top nerts-empty-work';
-        empty.disabled = !drop;
-        empty.setAttribute(
-          'aria-label',
-          drop
-            ? `Place selected card in empty work column ${colIdx + 1}`
-            : `Empty work column ${colIdx + 1}`,
-        );
-        if (drop) empty.classList.add('accepts-card');
-        empty.onclick = () => nState.latest.move(drop);
-        col.append(empty);
-      } else {
-        const stack = document.createElement('div');
-        stack.className = 'nerts-work-stack' + (drop ? ' accepts-drop-col' : '');
-        pile.forEach((card, cardIdx) => {
-          const countFromHere = pile.length - cardIdx;
-          const isBottom = countFromHere === 1;
-          const isSel = typeof selectedSource === 'object'
-            && selectedSource?.work === colIdx
-            && cardIdx >= pile.length - (selectedSource.count || 1);
-          const source = { work: colIdx, count: countFromHere };
-          const hasMove = hasAnyLegalMove(source, legal);
-          const fMove = isBottom ? unambiguousFoundationMove(source, legal) : null;
-          const isDropTarget = Boolean(drop);
-          const face = renderCardEl(card, {
-            displayMode: 'cascadeTop',
-            playable: isDropTarget || hasMove,
-            selected: isSel,
-            onClick: isDropTarget
-              ? () => nState.latest.move(drop)
-              : (hasMove ? () => nState.latest.choose(source) : null),
-          });
-          if (isDropTarget) {
-            if (isBottom) face.classList.add('accepts-card');
-          } else {
-            wireNertsCardInput(face, card, source, isSel, hasMove, fMove, () => nState.latest.choose(source));
-          }
-          stack.append(face);
+      const nertsCol = document.createElement('div');
+      nertsCol.className = 'nerts-work-col';
+      nertsCol.innerHTML = `<span class="muted" style="font-weight:800">NERTS · ${myBoard.nerts_count}</span>`;
+      if (myBoard.nerts_top) {
+        const isSel = selectedSource === 'nerts';
+        const hasMove = hasAnyLegalMove('nerts', legal);
+        const fMove = unambiguousFoundationMove('nerts', legal);
+        const nerts = document.createElement('div');
+        nerts.className = 'nerts-pile';
+        if (myBoard.nerts_count > 1) nerts.innerHTML = nertsBack(myBoard.deck_index);
+        const nCard = renderCardEl(myBoard.nerts_top, {
+          compact: true,
+          playable: hasMove,
+          selected: isSel,
+          onClick: hasMove ? () => nState.latest.choose('nerts') : null,
         });
-        col.append(stack);
+        nCard.dataset.nertsSource = 'nerts';
+        nCard.dataset.hasMove = hasMove ? '1' : '0';
+        wireNertsCardInput(nCard, myBoard.nerts_top, 'nerts', isSel, hasMove, fMove, () => nState.latest.choose('nerts'));
+        nerts.append(nCard);
+        nertsCol.append(nerts);
+      } else if (legal.can_call_nerts) {
+        const callBtn = document.createElement('button');
+        callBtn.type = 'button';
+        callBtn.className = 'btn primary';
+        callBtn.textContent = 'NERTS!';
+        callBtn.onclick = () => {
+          lockActionButtons(callBtn);
+          nState.latest.ctx.sendAction({ action: 'call_nerts' });
+        };
+        nertsCol.append(callBtn);
       }
-      workGrid.append(col);
-    });
-    sc.split.append(workGrid);
+      sc.split.append(nertsCol);
+
+      const workGrid = document.createElement('div');
+      workGrid.className = 'nerts-work-grid';
+      (myBoard.work_piles || []).slice(0, 4).forEach((pile, colIdx) => {
+        const col = document.createElement('div');
+        col.className = 'nerts-work-col';
+
+        const drop = latest.workDropFor(colIdx);
+        const canEverDrop = Boolean(legal.work_moves?.some((option) => option.dest_col === colIdx));
+        if (!pile.length) {
+          const empty = document.createElement('button');
+          empty.type = 'button';
+          empty.dataset.emptyWorkCol = String(colIdx);
+          empty.className = 'fch-card cascade-top nerts-empty-work'
+            + (drop ? ' playable accepts-card' : '');
+          empty.disabled = !drop;
+          empty.setAttribute(
+            'aria-label',
+            drop
+              ? `Place selected card in empty work column ${colIdx + 1}`
+              : `Empty work column ${colIdx + 1}`,
+          );
+          empty.onclick = () => {
+            const curDrop = nState.latest.workDropFor(colIdx);
+            if (curDrop) nState.latest.move(curDrop);
+          };
+          col.append(empty);
+        } else {
+          const stack = document.createElement('div');
+          stack.dataset.workCol = String(colIdx);
+          stack.className = 'nerts-work-stack' + (drop ? ' accepts-drop-col nerts-work-accepts' : '');
+          stack.onclick = (e) => {
+            if (e.target.closest('button:not(:disabled)')) return;
+            const curDrop = nState.latest.workDropFor(colIdx);
+            if (curDrop) nState.latest.move(curDrop);
+          };
+          pile.forEach((card, cardIdx) => {
+            const countFromHere = pile.length - cardIdx;
+            const isBottom = countFromHere === 1;
+            const isSel = typeof selectedSource === 'object'
+              && selectedSource?.work === colIdx
+              && cardIdx >= pile.length - (selectedSource.count || 1);
+            const source = { work: colIdx, count: countFromHere };
+            const hasMove = hasAnyLegalMove(source, legal);
+            const fMove = isBottom ? unambiguousFoundationMove(source, legal) : null;
+            const isDropTarget = Boolean(drop);
+            const needButton = hasMove || (isBottom && canEverDrop);
+            const face = renderCardEl(card, {
+              displayMode: 'cascadeTop',
+              playable: (isDropTarget && isBottom) || (!isDropTarget && hasMove),
+              selected: !isDropTarget && isSel,
+              onClick: needButton
+                ? () => {
+                    const curDrop = nState.latest.workDropFor(colIdx);
+                    if (curDrop) nState.latest.move(curDrop);
+                    else if (hasMove) nState.latest.choose(source);
+                  }
+                : null,
+            });
+            face.dataset.workCol = String(colIdx);
+            face.dataset.workCount = String(countFromHere);
+            face.dataset.isBottom = isBottom ? '1' : '0';
+            face.dataset.hasMove = hasMove ? '1' : '0';
+            face.dataset.baseLabel = face.getAttribute('aria-label') || '';
+            if (face.tagName === 'BUTTON') {
+              face.disabled = !(hasMove || (isBottom && isDropTarget));
+            }
+            wireNertsCardInput(face, card, source, !isDropTarget && isSel, hasMove, fMove, () => {
+              const curDrop = nState.latest.workDropFor(colIdx);
+              if (curDrop) nState.latest.move(curDrop);
+              else nState.latest.choose(source);
+            });
+            if (isDropTarget && isBottom) {
+              face.classList.remove('nerts-has-move');
+              face.classList.add('nerts-work-accepts', 'accepts-card');
+            }
+            stack.append(face);
+          });
+          col.append(stack);
+        }
+        workGrid.append(col);
+      });
+      sc.split.append(workGrid);
+    }
   }
 
-  // Stock + Waste + Stuck controls
+  // Stock + Waste + Stuck controls — exclude local waste selection so selection never tears down swGroup!
   const stuckVotes = players.filter((p) => p.stuck_voted).length;
   const swSig = JSON.stringify([
     myBoard.stock_count,
@@ -557,104 +683,204 @@ export function renderNerts(root, view, ctx) {
     players.length,
     Boolean(legal.can_flip_stock),
     Boolean(legal.can_vote_stuck),
-    selectedSource === 'waste',
     hasAnyLegalMove('waste', legal),
     unambiguousFoundationMove('waste', legal)?.foundation_index ?? 'none',
   ]);
 
   if (sc.lastSwSig !== swSig) {
-    sc.lastSwSig = swSig;
-    sc.swGroup.replaceChildren();
-    sc.swGroup.classList.add('nerts-hand-focus');
-
-    const stockWrap = document.createElement('div');
-    stockWrap.className = 'fch-trick-slot';
-    const bothEmpty = myBoard.stock_count === 0 && myBoard.waste_count === 0;
-    if (myBoard.stock_count > 0) {
-      stockWrap.append(renderCardEl(null, {
-        back: true,
-        compact: true,
-        deckIndex: myBoard.deck_index,
-        playable: Boolean(legal.can_flip_stock),
-        onClick: legal.can_flip_stock
-          ? () => {
-              nState.pick = null;
-              nState.latest.ctx.sendAction({ action: 'flip_stock' });
-            }
-          : null,
-      }));
+    if (sc.swGroup.querySelector('.pulling')) {
+      nState.deferredRerender = true;
     } else {
-      const rec = document.createElement('button');
-      rec.type = 'button';
-      rec.className = 'fch-card compact nerts-recycle-slot';
-      rec.disabled = bothEmpty || !legal.can_flip_stock;
-      rec.textContent = bothEmpty ? '—' : '↻';
-      rec.title = bothEmpty ? 'Stock and waste are empty' : 'Recycle waste to stock';
-      rec.setAttribute('aria-label', bothEmpty ? 'Stock empty' : 'Recycle waste to stock');
-      rec.onclick = (!bothEmpty && legal.can_flip_stock)
-        ? () => {
-            nState.pick = null;
-            nState.latest.ctx.sendAction({ action: 'flip_stock' });
-          }
-        : null;
-      stockWrap.append(rec);
-    }
-    const stLbl = document.createElement('span');
-    stLbl.className = 'muted';
-    stLbl.textContent = myBoard.stock_count > 0
-      ? `Stock ${myBoard.stock_count}`
-      : (bothEmpty ? 'Empty' : 'Recycle');
-    stockWrap.append(stLbl);
-    sc.swGroup.append(stockWrap);
+      sc.lastSwSig = swSig;
+      sc.swGroup.replaceChildren();
+      sc.swGroup.classList.add('nerts-hand-focus');
 
-    const wasteWrap = document.createElement('div');
-    wasteWrap.className = 'fch-trick-slot';
-    const fan = document.createElement('div');
-    fan.className = 'nerts-waste-fan';
-    const wasteCards = myBoard.waste_fan?.length ? myBoard.waste_fan : (myBoard.waste_top ? [myBoard.waste_top] : []);
-    if (!wasteCards.length) {
-      const empty = document.createElement('div');
-      empty.className = 'fch-card compact nerts-empty-waste';
-      fan.append(empty);
-    } else {
-      const wasteHasMove = hasAnyLegalMove('waste', legal);
-      const wasteFMove = unambiguousFoundationMove('waste', legal);
-      wasteCards.forEach((card, idx) => {
-        const isTop = idx === wasteCards.length - 1;
-        const isSel = isTop && selectedSource === 'waste';
-        const el = renderCardEl(card, {
+      const stockWrap = document.createElement('div');
+      stockWrap.className = 'fch-trick-slot';
+      const bothEmpty = myBoard.stock_count === 0 && myBoard.waste_count === 0;
+      if (myBoard.stock_count > 0) {
+        stockWrap.append(renderCardEl(null, {
+          back: true,
           compact: true,
-          playable: isTop && wasteHasMove,
-          selected: isSel,
-          onClick: isTop && wasteHasMove ? () => nState.latest.choose('waste') : null,
-        });
-        if (isTop) {
-          wireNertsCardInput(el, card, 'waste', isSel, wasteHasMove, wasteFMove, () => nState.latest.choose('waste'));
-        }
-        fan.append(el);
-      });
-    }
-    wasteWrap.append(fan);
-    const wLbl = document.createElement('span');
-    wLbl.className = 'muted';
-    wLbl.textContent = `Waste ${myBoard.waste_count}`;
-    wasteWrap.append(wLbl);
-    sc.swGroup.append(wasteWrap);
+          deckIndex: myBoard.deck_index,
+          playable: Boolean(legal.can_flip_stock),
+          onClick: legal.can_flip_stock ? () => nState.latest.flipStock() : null,
+        }));
+      } else {
+        const rec = document.createElement('button');
+        rec.type = 'button';
+        rec.className = 'fch-card compact nerts-recycle-slot';
+        rec.disabled = bothEmpty || !legal.can_flip_stock;
+        rec.textContent = bothEmpty ? '—' : '↻';
+        rec.title = bothEmpty ? 'Stock and waste are empty' : 'Recycle waste to stock';
+        rec.setAttribute('aria-label', bothEmpty ? 'Stock empty' : 'Recycle waste to stock');
+        rec.onclick = (!bothEmpty && legal.can_flip_stock) ? () => nState.latest.flipStock() : null;
+        stockWrap.append(rec);
+      }
+      const stLbl = document.createElement('span');
+      stLbl.className = 'muted';
+      stLbl.textContent = myBoard.stock_count > 0
+        ? `Stock ${myBoard.stock_count}`
+        : (bothEmpty ? 'Empty' : 'Recycle');
+      stockWrap.append(stLbl);
+      sc.swGroup.append(stockWrap);
 
-    const stuckBtn = document.createElement('button');
-    stuckBtn.type = 'button';
-    stuckBtn.className = myBoard.stuck_voted ? 'pill nerts-stuck-btn' : 'btn subtle nerts-stuck-btn';
-    if (myBoard.stuck_voted) {
-      stuckBtn.setAttribute('aria-pressed', 'true');
-      stuckBtn.disabled = true;
+      const wasteWrap = document.createElement('div');
+      wasteWrap.className = 'fch-trick-slot';
+      const fan = document.createElement('div');
+      fan.className = 'nerts-waste-fan';
+      const wasteCards = myBoard.waste_fan?.length ? myBoard.waste_fan : (myBoard.waste_top ? [myBoard.waste_top] : []);
+      if (!wasteCards.length) {
+        const empty = document.createElement('div');
+        empty.className = 'fch-card compact nerts-empty-waste';
+        fan.append(empty);
+      } else {
+        const wasteHasMove = hasAnyLegalMove('waste', legal);
+        const wasteFMove = unambiguousFoundationMove('waste', legal);
+        wasteCards.forEach((card, idx) => {
+          const isTop = idx === wasteCards.length - 1;
+          const isSel = isTop && selectedSource === 'waste';
+          const el = renderCardEl(card, {
+            compact: true,
+            playable: isTop && wasteHasMove,
+            selected: isSel,
+            onClick: isTop && wasteHasMove ? () => nState.latest.choose('waste') : null,
+          });
+          if (isTop) {
+            el.dataset.nertsSource = 'waste';
+            el.dataset.hasMove = wasteHasMove ? '1' : '0';
+            wireNertsCardInput(el, card, 'waste', isSel, wasteHasMove, wasteFMove, () => nState.latest.choose('waste'));
+          }
+          fan.append(el);
+        });
+      }
+      wasteWrap.append(fan);
+      const wLbl = document.createElement('span');
+      wLbl.className = 'muted';
+      wLbl.textContent = `Waste ${myBoard.waste_count}`;
+      wasteWrap.append(wLbl);
+      sc.swGroup.append(wasteWrap);
+
+      const stuckBtn = document.createElement('button');
+      stuckBtn.type = 'button';
+      stuckBtn.className = myBoard.stuck_voted ? 'pill nerts-stuck-btn' : 'btn subtle nerts-stuck-btn';
+      stuckBtn.disabled = Boolean(myBoard.stuck_voted || !legal.can_vote_stuck);
+      if (myBoard.stuck_voted) {
+        stuckBtn.setAttribute('aria-pressed', 'true');
+      }
+      const voteSuffix = stuckVotes > 0 ? ` ${stuckVotes}/${players.length}` : '';
+      stuckBtn.textContent = myBoard.stuck_voted ? `Stuck ✓${voteSuffix}` : `Stuck?${voteSuffix}`;
+      stuckBtn.onclick = () => {
+        if (myBoard.stuck_voted || !nState.latest.legal?.can_vote_stuck) return;
+        lockActionButtons(stuckBtn);
+        nState.latest.ctx.sendAction({ action: 'vote_stuck' });
+      };
+      sc.swGroup.append(stuckBtn);
     }
-    const voteSuffix = stuckVotes > 0 ? ` ${stuckVotes}/${players.length}` : '';
-    stuckBtn.textContent = myBoard.stuck_voted ? `Stuck ✓${voteSuffix}` : `Stuck?${voteSuffix}`;
-    stuckBtn.onclick = () => {
-      if (myBoard.stuck_voted) return;
-      lockActionButtons(stuckBtn);
-      nState.latest.ctx.sendAction({ action: 'vote_stuck' });
-    };
-    sc.swGroup.append(stuckBtn);
   }
+
+  // Patch local selection classes & drop targets in place across riverRow, split, and swGroup
+  const syncSelectionInPlace = () => {
+    const cur = nState.latest;
+    const sel = cur.selectedSource;
+
+    const newAceBtn = sc.riverRow.querySelector('[data-new-ace="1"]');
+    const ace = cur.foundationMove(null);
+    if (newAceBtn) {
+      newAceBtn.className = ace ? 'btn primary' : 'btn subtle';
+      newAceBtn.disabled = !ace;
+    }
+    for (const fCard of sc.riverRow.querySelectorAll('[data-foundation-index]')) {
+      const fIdx = Number(fCard.dataset.foundationIndex);
+      const opt = cur.foundationMove(fIdx);
+      fCard.classList.toggle('playable', Boolean(opt));
+      fCard.classList.toggle('accepts-card', Boolean(opt));
+      if (fCard.tagName === 'BUTTON') fCard.disabled = !opt;
+    }
+    // Peers can play at speed without moving a target under the local pointer.
+    // Bring a distant destination into reach only when this player selects a card.
+    if (sel && !sameSource(sc.focusSource, sel)) {
+      const target = ace ? newAceBtn : sc.riverRow.querySelector('.accepts-card');
+      if (target) {
+        const row = sc.riverRow.getBoundingClientRect();
+        const box = target.getBoundingClientRect();
+        if (box.left < row.left) sc.riverRow.scrollLeft += box.left - row.left - 4;
+        else if (box.right > row.right) sc.riverRow.scrollLeft += box.right - row.right + 4;
+      }
+    }
+    sc.focusSource = sel;
+
+    const nertsCard = sc.split.querySelector('[data-nerts-source="nerts"]');
+    if (nertsCard) {
+      const isSel = sel === 'nerts';
+      nertsCard.classList.toggle('selected', isSel);
+      if (nertsCard.dataset.hasMove === '1') nertsCard.setAttribute('aria-pressed', String(isSel));
+    }
+
+    for (const emptyBtn of sc.split.querySelectorAll('[data-empty-work-col]')) {
+      const colIdx = Number(emptyBtn.dataset.emptyWorkCol);
+      const drop = cur.workDropFor(colIdx);
+      const hasDrop = Boolean(drop);
+      emptyBtn.disabled = !hasDrop;
+      emptyBtn.classList.toggle('playable', hasDrop);
+      emptyBtn.classList.toggle('accepts-card', hasDrop);
+      emptyBtn.setAttribute(
+        'aria-label',
+        hasDrop
+          ? `Place selected card in empty work column ${colIdx + 1}`
+          : `Empty work column ${colIdx + 1}`,
+      );
+    }
+
+    for (const stack of sc.split.querySelectorAll('.nerts-work-stack[data-work-col]')) {
+      const colIdx = Number(stack.dataset.workCol);
+      const drop = cur.workDropFor(colIdx);
+      const isDropTarget = Boolean(drop);
+      stack.classList.toggle('accepts-drop-col', isDropTarget);
+      stack.classList.toggle('nerts-work-accepts', isDropTarget);
+      for (const face of stack.querySelectorAll('.fch-card[data-work-col]')) {
+        const countFromHere = Number(face.dataset.workCount);
+        const isBottom = face.dataset.isBottom === '1';
+        const hasMove = face.dataset.hasMove === '1';
+        const isSel = typeof sel === 'object'
+          && sel?.work === colIdx
+          && countFromHere <= (sel.count || 1);
+        face.classList.toggle('selected', !isDropTarget && isSel);
+        face.classList.toggle('nerts-has-move', hasMove && !(isDropTarget && isBottom));
+        face.classList.toggle('nerts-work-accepts', isDropTarget && isBottom);
+        face.classList.toggle('accepts-card', isDropTarget && isBottom);
+        face.classList.toggle('playable', (isDropTarget && isBottom) || (!isDropTarget && hasMove));
+        if (face.tagName === 'BUTTON') {
+          face.disabled = !(hasMove || (isDropTarget && isBottom));
+        }
+        if (hasMove) face.setAttribute('aria-pressed', String(!isDropTarget && isSel));
+        const baseLabel = face.dataset.baseLabel || '';
+        if (baseLabel) {
+          face.setAttribute(
+            'aria-label',
+            isDropTarget && isBottom ? `${baseLabel}, place selected card here` : baseLabel,
+          );
+        }
+      }
+    }
+
+    const wasteCard = sc.swGroup.querySelector('[data-nerts-source="waste"]');
+    if (wasteCard) {
+      const isSel = sel === 'waste';
+      wasteCard.classList.toggle('selected', isSel);
+      if (wasteCard.dataset.hasMove === '1') wasteCard.setAttribute('aria-pressed', String(isSel));
+    }
+  };
+  latest.syncSelection = syncSelectionInPlace;
+  syncSelectionInPlace();
+
+  bindRootClear(root, () => {
+    if (!nState.pick) return false;
+    nState.pick = null;
+    if (nState.latest) {
+      nState.latest.selectedSource = null;
+      nState.latest.syncSelection?.();
+    }
+    return true;
+  });
 }

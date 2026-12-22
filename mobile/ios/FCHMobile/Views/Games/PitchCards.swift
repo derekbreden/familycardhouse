@@ -83,20 +83,25 @@ struct PitchHeldCard: View {
     let selected: Bool
     let tone: PitchHandTone
     var showOnly = false
+    var isLocked = false
     let labelHeight: CGFloat
     let span: CGFloat
     let tracking: (Bool) -> Void
     let select: () -> Void
+    var onInertTap: (() -> Void)? = nil
     let heldOffset: CGFloat
     let play: (CGFloat) -> Void
-    @GestureState private var movement = CGSize.zero
 
-    private func draggingUp(_ translation: CGSize) -> Bool {
-        translation.height < -6 && abs(translation.height) >= abs(translation.width) * 0.5
+    @GestureState private var isGestureActive = false
+    @State private var dragOffset: CGFloat = 0
+    @State private var isSwipingUp = false
+
+    private func isUpwardSwipe(_ translation: CGSize) -> Bool {
+        -translation.height > abs(translation.width) * 1.15 && translation.height < -14
     }
 
     private func upright(_ translation: CGSize) -> Bool {
-        -translation.height > max(44, abs(translation.width))
+        -translation.height > max(44, abs(translation.width) * 1.15)
     }
 
     var body: some View {
@@ -104,61 +109,127 @@ struct PitchHeldCard: View {
         let height = width * 1.4
         let radius = width * 0.08
         let playable = tone == .choice
+        let interactive = playable && !isLocked
         let verb = showOnly ? "Show" : "Play"
         let value = paper.card.joker != nil && paper.equalJokers ? "Joker" : paper.card.shortLabel
-        let isDragging = draggingUp(movement)
-        let showTab = selected && playable && !isDragging
-        let marked = showTab || (playable && upright(movement))
+        let showTab = selected && interactive && !isSwipingUp
+        let marked = showTab || (interactive && isSwipingUp && -dragOffset > 44)
         let left = paper.prefs.handedness == .left
         let tabRadius = min(8, radius)
-        Button(action: { if playable { selected ? play(0) : select() } }) {
-            VStack(alignment: left ? .trailing : .leading, spacing: -2) {
-                if showTab {
-                    Text("\(verb) \(value)")
-                        .font(.system(size: min(21, width * 0.17), weight: .bold))
-                        .lineLimit(1).minimumScaleFactor(0.56)
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 4)
-                        .frame(width: span, height: labelHeight)
-                        .background(
-                            UnevenRoundedRectangle(
-                                topLeadingRadius: tabRadius,
-                                bottomLeadingRadius: 0,
-                                bottomTrailingRadius: 0,
-                                topTrailingRadius: tabRadius,
-                                style: .continuous
+
+        let cardContent = VStack(alignment: left ? .trailing : .leading, spacing: -2) {
+            if showTab {
+                Text("\(verb) \(value)")
+                    .font(.system(size: min(21, width * 0.17), weight: .bold))
+                    .lineLimit(1).minimumScaleFactor(0.56)
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 4)
+                    .frame(width: span, height: labelHeight)
+                    .background(
+                        UnevenRoundedRectangle(
+                            topLeadingRadius: tabRadius,
+                            bottomLeadingRadius: 0,
+                            bottomTrailingRadius: 0,
+                            topTrailingRadius: tabRadius,
+                            style: .continuous
+                        )
+                        .fill(PitchHandTone.blue)
+                    )
+            }
+            paper.inHand(tone, marked: marked)
+                .overlay {
+                    if marked {
+                        RoundedRectangle(cornerRadius: radius, style: .continuous)
+                            .strokeBorder(PitchHandTone.blue, lineWidth: 3)
+                            .allowsHitTesting(false)
+                    }
+                }
+        }
+
+        Group {
+            if interactive {
+                Button(action: { selected ? play(0) : select() }) {
+                    cardContent
+                        .contentShape(
+                            CardWithTabShape(
+                                cardWidth: width,
+                                cardHeight: height,
+                                tabWidth: showTab ? span : 0,
+                                tabHeight: showTab ? labelHeight : 0,
+                                alignTrailing: left
                             )
-                            .fill(PitchHandTone.blue)
                         )
                 }
-                paper.inHand(tone, marked: marked)
-                    .overlay {
-                        if marked {
-                            RoundedRectangle(cornerRadius: radius, style: .continuous)
-                                .strokeBorder(PitchHandTone.blue, lineWidth: 3)
-                                .allowsHitTesting(false)
+                .buttonStyle(DirectTableButtonStyle())
+                .accessibilityLabel((selected ? verb + " " : "Select ") + paper.spokenName)
+                .highPriorityGesture(
+                    DragGesture(minimumDistance: 12, coordinateSpace: .global)
+                        .updating($isGestureActive) { _, active, _ in active = true }
+                        .onChanged { value in
+                            let t = value.translation
+                            if isUpwardSwipe(t) {
+                                if !isSwipingUp {
+                                    isSwipingUp = true
+                                    tracking(true)
+                                }
+                                dragOffset = t.height
+                            } else if isSwipingUp {
+                                if t.height < -6 && -t.height > abs(t.width) * 0.85 {
+                                    dragOffset = t.height
+                                } else {
+                                    isSwipingUp = false
+                                    tracking(false)
+                                    withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
+                                        dragOffset = 0
+                                    }
+                                }
+                            }
+                        }
+                        .onEnded { value in
+                            let committed = isSwipingUp && upright(value.translation)
+                            isSwipingUp = false
+                            tracking(false)
+                            if committed {
+                                dragOffset = 0
+                                play(value.translation.height)
+                            } else {
+                                withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
+                                    dragOffset = 0
+                                }
+                            }
+                        }
+                )
+                .onChange(of: isGestureActive) { _, active in
+                    if !active && (isSwipingUp || dragOffset != 0) {
+                        isSwipingUp = false
+                        tracking(false)
+                        withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
+                            dragOffset = 0
                         }
                     }
+                }
+                .offset(y: min(heldOffset, dragOffset))
+                .frame(width: width, height: height, alignment: .bottom)
+            } else {
+                cardContent
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        if !isLocked {
+                            onInertTap?()
+                        }
+                    }
+                    .accessibilityLabel(paper.spokenName)
+                    .offset(y: heldOffset)
+                    .frame(width: width, height: height, alignment: .bottom)
             }
-            .contentShape(
-                CardWithTabShape(
-                    cardWidth: width,
-                    cardHeight: height,
-                    tabWidth: showTab ? span : 0,
-                    tabHeight: showTab ? labelHeight : 0,
-                    alignTrailing: left
-                )
-            )
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel((playable ? (selected ? verb + " " : "Select ") : "") + paper.spokenName)
-        .highPriorityGesture(DragGesture(minimumDistance: 12, coordinateSpace: .global)
-            .updating($movement) { drag, value, _ in if playable { value = drag.translation } }
-            .onEnded { if playable && upright($0.translation) { play($0.translation.height) } })
-        .onChange(of: draggingUp(movement)) { _, active in tracking(active && playable) }
-        .accessibilityRemoveTraits(playable ? [] : .isButton)
-        .offset(y: min(heldOffset, movement.height))
-        .frame(width: width, height: height, alignment: .bottom)
+        .onChange(of: interactive) { _, canAct in
+            if !canAct && (isSwipingUp || dragOffset != 0) {
+                isSwipingUp = false
+                dragOffset = 0
+                tracking(false)
+            }
+        }
     }
 }
 

@@ -36,8 +36,14 @@ struct SettingsSheetView: View {
             RoomChoices(title: "Playing hand", choices: Handedness.allCases,
                         selection: $session.personalPrefs.handedness) { $0 == .left ? "Left" : "Right" }
             RoomLine()
-            RoomPicker(title: "Appearance", choices: RoomAppearance.allCases,
-                       selection: $appearance, label: \.label)
+            RoomChoices(title: "Appearance", choices: [RoomAppearance.light, .dark, .device],
+                        selection: $appearance) { option in
+                switch option {
+                case .light: "Light"
+                case .dark: "Dark"
+                case .device: "Device"
+                }
+            }
 
             if !isSolo {
                 Text("Your seat & video")
@@ -46,32 +52,52 @@ struct SettingsSheetView: View {
             } else {
                 RoomLine()
             }
-            HStack(spacing: 12) {
-                Text("Your name")
-                TextField(
-                    "Name",
-                    text: $session.personalPrefs.displayName,
-                    prompt: Text("Name").foregroundStyle(Room.muted)
-                )
+            ZStack {
+                if !editingName {
+                    Button {
+                        HouseHaptics.light()
+                        editingName = true
+                    } label: {
+                        Color.clear
+                            .frame(maxWidth: .infinity, minHeight: 54)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(RoomRowPressStyle())
+                    .accessibilityLabel("Your name")
+                    .accessibilityValue(session.personalPrefs.displayName.isEmpty ? "Not set" : session.personalPrefs.displayName)
+                    .accessibilityHint("Double tap to edit")
+                }
+
+                HStack(spacing: 12) {
+                    Text("Your name")
+                        .allowsHitTesting(false)
+                    TextField(
+                        "Name",
+                        text: $session.personalPrefs.displayName,
+                        prompt: Text("Name").foregroundStyle(Room.muted)
+                    )
                     .focused($editingName)
                     .foregroundStyle(Room.ink)
                     .tint(Room.accent)
                     .textFieldStyle(.plain)
                     .multilineTextAlignment(.trailing)
                     .autocorrectionDisabled()
+                    .submitLabel(.done)
                     #if os(iOS)
                     .textContentType(.name)
                     #endif
                     .onSubmit { editingName = false }
                     .accessibilityLabel("Your name")
-                Image(systemName: "pencil")
-                    .foregroundStyle(Room.accent)
-                    .accessibilityHidden(true)
+                    .accessibilityHidden(!editingName)
+                    Image(systemName: "pencil")
+                        .foregroundStyle(Room.accent)
+                        .accessibilityHidden(true)
+                        .allowsHitTesting(false)
+                }
+                .font(.body)
+                .frame(minHeight: 54)
+                .allowsHitTesting(editingName)
             }
-            .font(.body)
-            .frame(minHeight: 54)
-            .contentShape(Rectangle())
-            .onTapGesture { editingName = true }
             if !isSolo {
                 RoomLine()
                 RoomPicker(title: "Video layout", choices: VideoLayoutPref.mobileCases,

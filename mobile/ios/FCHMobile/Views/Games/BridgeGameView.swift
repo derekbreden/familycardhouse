@@ -375,6 +375,9 @@ struct BridgeGameView: View {
                 showLastTrickSheet = false
             }
         }
+        .onChange(of: isMySelfTurn) { _, _ in inspectedCardID = nil }
+        .onChange(of: state.trickNumber) { _, _ in inspectedCardID = nil }
+        .onChange(of: state.pendingClaim) { _, _ in inspectedCardID = nil }
         .onChange(of: isControllingDummyNow) { _, _ in inspectedCardID = nil }
         .onChange(of: iAmExposedDummy) { _, exposed in
             if exposed { inspectedCardID = nil }
@@ -391,6 +394,7 @@ struct BridgeGameView: View {
 
     private func bridgePaperToggleButton(title: String, active: Bool, action: @escaping () -> Void) -> some View {
         Button {
+            guard !active else { return }
             HouseHaptics.selection()
             action()
         } label: {
@@ -398,13 +402,15 @@ struct BridgeGameView: View {
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(active ? HousePalette.selectedChipInk : HousePalette.textSecondary)
                 .padding(.horizontal, 12)
-                .frame(height: 28)
+                .frame(minHeight: 36)
                 .background(
                     active ? HousePalette.selectedChipBg : Color.clear,
                     in: Capsule(style: .continuous)
                 )
+                .contentShape(Capsule(style: .continuous))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(RoomChoicePressStyle(isSelected: active, cornerRadius: 18))
+        .accessibilityAddTraits(active ? .isSelected : [])
     }
 
     // MARK: - Quiet Top Floating Bar (Borderless Contract & Vulnerability Only)
@@ -639,6 +645,11 @@ struct BridgeGameView: View {
             onCardTap: { card in
                 guard canPlayOwnHandNow, playableSet.contains(card.id) else { return }
                 inspectedCardID = card.id
+            },
+            onInertTap: {
+                if inspectedCardID != nil {
+                    inspectedCardID = nil
+                }
             }
         )
     }
@@ -659,11 +670,12 @@ struct BridgeGameView: View {
                 }
                 .foregroundStyle(HousePalette.textPrimary)
                 .padding(.horizontal, compact ? 10 : 12)
-                .frame(minHeight: compact ? 34 : 38)
+                .frame(minHeight: compact ? 40 : 42)
                 .background(HousePalette.chromeBg, in: Capsule())
                 .overlay(Capsule().strokeBorder(HousePalette.chromeHairline, lineWidth: 1))
+                .contentShape(Capsule())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(FeltChromePressStyle(cornerRadius: 21))
             .accessibilityLabel("Claim remaining tricks")
         }
     }
@@ -797,6 +809,11 @@ struct BridgeGameView: View {
                 },
                 onCommitCard: { card in
                     commitPlayCard(card, fromSeat: dummySeat)
+                },
+                onInertTap: {
+                    if inspectedCardID != nil {
+                        inspectedCardID = nil
+                    }
                 }
             )
         }
@@ -829,6 +846,7 @@ struct BridgeGameView: View {
                             let hasLegal = state.legal.legalBids.contains(where: { $0.level == level })
                             let active = selectedLevel == level
                             Button {
+                                guard !active, hasLegal, !isActionLocked else { return }
                                 HouseHaptics.selection()
                                 selectedLevel = level
                             } label: {
@@ -837,21 +855,23 @@ struct BridgeGameView: View {
                                     .foregroundStyle(
                                         active
                                             ? HousePalette.selectedChipInk
-                                            : (hasLegal ? HousePalette.textPrimary : Color(red: 172.0 / 255.0, green: 202.0 / 255.0, blue: 190.0 / 255.0).opacity(0.75))
+                                            : (hasLegal ? HousePalette.textPrimary : HousePalette.textSecondary)
                                     )
                                     .frame(maxWidth: .infinity)
-                                    .frame(height: profile.isPhoneLandscape ? 26 : (compact ? 30 : 36))
+                                    .frame(minHeight: profile.isPhoneLandscape ? 32 : (compact ? 36 : 40))
                                     .background(
                                         RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                            .fill(active ? HousePalette.selectedChipBg : (hasLegal ? HousePalette.raised.opacity(0.9) : Color.white.opacity(0.08)))
+                                            .fill(active ? HousePalette.selectedChipBg : (hasLegal ? HousePalette.raised.opacity(0.9) : Color.white.opacity(0.16)))
                                     )
                                     .overlay(
                                         RoundedRectangle(cornerRadius: 8, style: .continuous)
                                             .strokeBorder(active ? HousePalette.dealerDiscBorder : HousePalette.hairline, lineWidth: 1)
                                     )
+                                    .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(RoomChoicePressStyle(isSelected: active, cornerRadius: 8))
                             .disabled(!hasLegal || isActionLocked)
+                            .accessibilityAddTraits(active ? .isSelected : [])
                         }
                     }
 
@@ -875,20 +895,21 @@ struct BridgeGameView: View {
                                     .foregroundStyle(
                                         legal
                                             ? (isRed ? HousePalette.cardCrimson : HousePalette.parchmentInk)
-                                            : Color(red: 172.0 / 255.0, green: 202.0 / 255.0, blue: 190.0 / 255.0).opacity(0.82)
+                                            : HousePalette.textSecondary
                                     )
                                     .frame(maxWidth: .infinity)
-                                    .frame(height: profile.isPhoneLandscape ? 29 : (compact ? 34 : 40))
+                                    .frame(minHeight: profile.isPhoneLandscape ? 34 : (compact ? 38 : 42))
                                     .background(
                                         RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                            .fill(legal ? HousePalette.parchmentChip : Color.white.opacity(0.08))
+                                            .fill(legal ? HousePalette.parchmentChip : Color.white.opacity(0.16))
                                     )
                                     .overlay(
                                         RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                            .strokeBorder(legal ? HousePalette.dealerDiscBorder : HousePalette.hairline.opacity(0.5), lineWidth: 1)
+                                            .strokeBorder(legal ? HousePalette.dealerDiscBorder : HousePalette.hairline, lineWidth: 1)
                                     )
+                                    .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(TableControlButtonStyle(cornerRadius: 9))
                             .disabled(!legal || isActionLocked)
                         }
                     }
@@ -902,16 +923,17 @@ struct BridgeGameView: View {
                         } label: {
                             Text("Pass")
                                 .font(.system(size: compact ? 12.5 : 14, weight: .bold))
-                                .foregroundStyle(state.legal.canPass ? HousePalette.textPrimary : HousePalette.disabledInk.opacity(0.45))
+                                .foregroundStyle(HousePalette.textPrimary)
                                 .frame(maxWidth: .infinity)
-                                .frame(height: profile.isPhoneLandscape ? 28 : (compact ? 32 : 36))
+                                .frame(minHeight: profile.isPhoneLandscape ? 32 : (compact ? 38 : 40))
                                 .background(
                                     RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                        .fill(Color(red: 28.0 / 255.0, green: 92.0 / 255.0, blue: 62.0 / 255.0).opacity(state.legal.canPass ? 0.95 : 0.35))
+                                        .fill(Color(red: 28.0 / 255.0, green: 92.0 / 255.0, blue: 62.0 / 255.0).opacity(state.legal.canPass ? 0.95 : 0.65))
                                 )
                                 .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(HousePalette.hairlineStrong, lineWidth: 1))
+                                .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(TableControlButtonStyle(cornerRadius: 9))
                         .disabled(!state.legal.canPass || isActionLocked)
 
                         Button {
@@ -921,16 +943,17 @@ struct BridgeGameView: View {
                         } label: {
                             Text("X")
                                 .font(.system(size: compact ? 12.5 : 14, weight: .black))
-                                .foregroundStyle(state.legal.canDouble ? Color.white : HousePalette.disabledInk.opacity(0.64))
+                                .foregroundStyle(state.legal.canDouble ? Color.white : HousePalette.textSecondary)
                                 .frame(width: compact ? 52 : 72)
-                                .frame(height: profile.isPhoneLandscape ? 28 : (compact ? 32 : 36))
+                                .frame(minHeight: profile.isPhoneLandscape ? 32 : (compact ? 38 : 40))
                                 .background(
                                     RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                        .fill(state.legal.canDouble ? HousePalette.cardCrimson : HousePalette.well.opacity(0.42))
+                                        .fill(state.legal.canDouble ? HousePalette.cardCrimson : HousePalette.well.opacity(0.70))
                                 )
                                 .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(HousePalette.hairline, lineWidth: 1))
+                                .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(TableControlButtonStyle(cornerRadius: 9))
                         .disabled(!state.legal.canDouble || isActionLocked)
 
                         Button {
@@ -940,16 +963,17 @@ struct BridgeGameView: View {
                         } label: {
                             Text("XX")
                                 .font(.system(size: compact ? 12.5 : 14, weight: .black))
-                                .foregroundStyle(state.legal.canRedouble ? Color.white : HousePalette.disabledInk.opacity(0.64))
+                                .foregroundStyle(state.legal.canRedouble ? Color.white : HousePalette.textSecondary)
                                 .frame(width: compact ? 54 : 74)
-                                .frame(height: profile.isPhoneLandscape ? 28 : (compact ? 32 : 36))
+                                .frame(minHeight: profile.isPhoneLandscape ? 32 : (compact ? 38 : 40))
                                 .background(
                                     RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                        .fill(state.legal.canRedouble ? HousePalette.contrastDiamond : HousePalette.well.opacity(0.42))
+                                        .fill(state.legal.canRedouble ? HousePalette.contrastDiamond : HousePalette.well.opacity(0.70))
                                 )
                                 .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(HousePalette.hairline, lineWidth: 1))
+                                .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(TableControlButtonStyle(cornerRadius: 9))
                         .disabled(!state.legal.canRedouble || isActionLocked)
                     }
                 }
@@ -1041,7 +1065,7 @@ struct BridgeGameView: View {
                         .frame(width: metrics.containerWidth, height: metrics.containerHeight)
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(FeltChromePressStyle(cornerRadius: 12))
                     .accessibilityLabel("Review Trick \(last.number), won by \(last.winner == seatID ? "You" : seatDisplayName(last.winner))")
                 } else {
                     Text("Trick \(state.trickNumber)")
@@ -1065,11 +1089,11 @@ struct BridgeGameView: View {
                             .font(.system(size: 8.5, weight: .bold))
                             .foregroundStyle(HousePalette.textMuted)
                     }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
+                    .padding(.horizontal, 10)
+                    .frame(minHeight: profile.isPhoneLandscape ? 32 : 40)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(FeltChromePressStyle(cornerRadius: 10))
                 .accessibilityLabel("Review Trick \(last.number)")
             }
         }
@@ -1163,12 +1187,13 @@ struct BridgeGameView: View {
                         } label: {
                             Image(systemName: "minus")
                                 .font(.headline.weight(.bold))
-                                .foregroundStyle(clamped > 0 ? Room.ink : Room.muted)
+                                .foregroundStyle(Room.ink)
                                 .frame(width: 44, height: 44)
                                 .background(Room.ground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                                 .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Room.rule, lineWidth: 1))
+                                .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(TableControlButtonStyle(cornerRadius: 10, pressFill: Room.accent.opacity(0.10)))
                         .disabled(clamped <= 0)
                         .accessibilityLabel("Decrease tricks claimed")
 
@@ -1183,12 +1208,13 @@ struct BridgeGameView: View {
                         } label: {
                             Image(systemName: "plus")
                                 .font(.headline.weight(.bold))
-                                .foregroundStyle(clamped < maxTricks ? Room.ink : Room.muted)
+                                .foregroundStyle(Room.ink)
                                 .frame(width: 44, height: 44)
                                 .background(Room.ground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                                 .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Room.rule, lineWidth: 1))
+                                .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(TableControlButtonStyle(cornerRadius: 10, pressFill: Room.accent.opacity(0.10)))
                         .disabled(clamped >= maxTricks)
                         .accessibilityLabel("Increase tricks claimed")
 
@@ -1229,14 +1255,17 @@ struct BridgeGameView: View {
                     .disabled(isActionLocked)
             }
             if canReject {
-                Button("Play On", action: onReject)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(HousePalette.textSecondary)
-                    .padding(.horizontal, 10)
-                    .frame(height: 32)
-                    .background(HousePalette.raised, in: RoundedRectangle(cornerRadius: 8))
-                    .buttonStyle(.plain)
-                    .disabled(isActionLocked)
+                Button(action: onReject) {
+                    Text("Play On")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(HousePalette.textSecondary)
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 40)
+                        .background(HousePalette.raised, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+                .buttonStyle(TableControlButtonStyle(cornerRadius: 8))
+                .disabled(isActionLocked)
             }
         }
         .padding(.horizontal, 12)
@@ -1381,6 +1410,7 @@ private struct BridgeElevatedDummyColumnsView: View {
     let selectedID: UInt32?
     let onSelectCard: (WireCard) -> Void
     let onCommitCard: (WireCard) -> Void
+    let onInertTap: () -> Void
 
     @State private var swipingCardID: UInt32? = nil
 
@@ -1401,6 +1431,10 @@ private struct BridgeElevatedDummyColumnsView: View {
         cardWidth * 1.404
     }
 
+    private var tabReserve: CGFloat {
+        max(20, round(cardWidth * 0.36))
+    }
+
     private var maxCardsInColumn: Int {
         max(1, columns.map(\.cards.count).max() ?? 1)
     }
@@ -1410,14 +1444,14 @@ private struct BridgeElevatedDummyColumnsView: View {
     private var verticalStep: CGFloat {
         let base: CGFloat = profile.isPhoneLandscape ? 16 : (profile.isCompact ? 22 : (profile.isLandscape ? 30 : 26))
         guard maxCardsInColumn > 1 else { return base }
-        let usable = max(cardHeight + 14, maxHeight - headerReserve - (isDeclarerTurn ? 22 : 4))
+        let usable = max(cardHeight + 14, maxHeight - headerReserve - tabReserve - 4)
         let adaptive = floor((usable - cardHeight) / CGFloat(maxCardsInColumn - 1))
         let minReadable: CGFloat = profile.isCompact ? 14 : 18
         return min(base, max(minReadable, adaptive))
     }
 
     private var naturalHeight: CGFloat {
-        headerReserve + cardHeight + CGFloat(max(0, maxCardsInColumn - 1)) * verticalStep + (isDeclarerTurn ? 24 : 4)
+        headerReserve + cardHeight + CGFloat(max(0, maxCardsInColumn - 1)) * verticalStep + tabReserve + 4
     }
 
     var body: some View {
@@ -1457,14 +1491,15 @@ private struct BridgeElevatedDummyColumnsView: View {
                                     else if swipingCardID == card.id { swipingCardID = nil }
                                 },
                                 onSelect: { onSelectCard(card) },
-                                onCommit: { onCommitCard(card) }
+                                onCommit: { onCommitCard(card) },
+                                onInertTap: onInertTap
                             )
                             .offset(y: CGFloat(idx) * verticalStep)
                             .zIndex(swipingCardID == card.id ? 60 : (selected ? 40 : Double(idx)))
                         }
                     }
-                    .padding(.top, isDeclarerTurn ? 20 : 0)
-                    .frame(width: cardWidth, height: colHeight + (isDeclarerTurn ? 20 : 0), alignment: .top)
+                    .padding(.top, tabReserve)
+                    .frame(width: cardWidth, height: colHeight + tabReserve, alignment: .top)
                 }
             }
         }
@@ -1491,97 +1526,169 @@ private struct BridgeDummyFocusCard: View {
     let onDraggingChanged: (Bool) -> Void
     let onSelect: () -> Void
     let onCommit: () -> Void
+    let onInertTap: () -> Void
 
-    @GestureState private var drag = CGSize.zero
+    @GestureState private var isGestureActive = false
+    @State private var dragOffset: CGFloat = 0
+    @State private var isSwipingUp = false
+    @State private var suppressNextTap = false
 
     private var isPlayable: Bool { tone == .choice }
     private var cardHeight: CGFloat { cardWidth * 1.404 }
     private var tabHeight: CGFloat { max(20, round(cardWidth * 0.36)) }
 
-    private func draggingUp(_ t: CGSize) -> Bool {
-        t.height < -6 && abs(t.height) >= abs(t.width) * 0.5
+    private func isUpwardSwipe(_ t: CGSize) -> Bool {
+        -t.height > abs(t.width) * 1.15 && t.height < -14
     }
 
     private func commitsSwipe(_ t: CGSize) -> Bool {
-        -t.height > max(36, abs(t.width))
+        -t.height > max(36, abs(t.width) * 1.15)
     }
 
     var body: some View {
-        let isDragging = draggingUp(drag)
-        let showTab = isSelected && isPlayable && !isDragging
-        let marked = isSelected || (isPlayable && commitsSwipe(drag))
+        let showTab = isSelected && isPlayable && !isSwipingUp
+        let marked = isSelected || (isPlayable && isSwipingUp && -dragOffset > 36)
         let tabRadius = min(7, cardWidth * 0.12)
 
-        Button {
-            guard isPlayable else { return }
-            if isSelected { onCommit() } else { onSelect() }
-        } label: {
-            VStack(spacing: -2) {
-                if showTab {
-                    Text("Play \(card.shortLabel)")
-                        .font(.system(size: min(12, max(9, cardWidth * 0.20)), weight: .bold))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.55)
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 3)
-                        .frame(width: cardWidth, height: tabHeight)
-                        .background(
-                            UnevenRoundedRectangle(
-                                topLeadingRadius: tabRadius,
-                                bottomLeadingRadius: 0,
-                                bottomTrailingRadius: 0,
-                                topTrailingRadius: tabRadius,
-                                style: .continuous
-                            )
-                            .fill(CardHandTone.blue)
-                        )
-                }
+        Group {
+            if isPlayable {
+                Button {
+                    if suppressNextTap {
+                        suppressNextTap = false
+                        return
+                    }
+                    if isSelected { onCommit() } else { onSelect() }
+                } label: {
+                    VStack(spacing: -2) {
+                        if showTab {
+                            Text("Play \(card.shortLabel)")
+                                .font(.system(size: min(12, max(9, cardWidth * 0.20)), weight: .bold))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.55)
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 3)
+                                .frame(width: cardWidth, height: tabHeight)
+                                .background(
+                                    UnevenRoundedRectangle(
+                                        topLeadingRadius: tabRadius,
+                                        bottomLeadingRadius: 0,
+                                        bottomTrailingRadius: 0,
+                                        topTrailingRadius: tabRadius,
+                                        style: .continuous
+                                    )
+                                    .fill(CardHandTone.blue)
+                                )
+                        }
 
+                        PlayingCardView(
+                            card: card.toPitchCard(),
+                            prefs: prefs,
+                            size: .table,
+                            displayMode: .cascadeTopStrip,
+                            isPlayable: true,
+                            isDimmed: false,
+                            isSelected: marked,
+                            explicitWidth: cardWidth,
+                            explicitCornerRadius: cornerRadius,
+                            useWarmStock: true,
+                            handTone: tone
+                        )
+                    }
+                    .contentShape(
+                        CardWithTabShape(
+                            cardWidth: cardWidth,
+                            cardHeight: cardHeight,
+                            tabWidth: showTab ? cardWidth : 0,
+                            tabHeight: showTab ? tabHeight : 0,
+                            alignTrailing: false
+                        )
+                    )
+                }
+                .buttonStyle(DirectTableButtonStyle())
+                .accessibilityLabel((isSelected ? "Play from dummy, " : "Select from dummy, ") + card.accessibleName)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 14, coordinateSpace: .global)
+                        .updating($isGestureActive) { _, active, _ in active = true }
+                        .onChanged { value in
+                            let t = value.translation
+                            if isUpwardSwipe(t) {
+                                if !isSwipingUp {
+                                    isSwipingUp = true
+                                    suppressNextTap = true
+                                    onDraggingChanged(true)
+                                }
+                                dragOffset = t.height
+                            } else if isSwipingUp {
+                                if t.height < -6 && -t.height > abs(t.width) * 0.85 {
+                                    dragOffset = t.height
+                                } else {
+                                    isSwipingUp = false
+                                    onDraggingChanged(false)
+                                    withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
+                                        dragOffset = 0
+                                    }
+                                }
+                            }
+                        }
+                        .onEnded { value in
+                            let committed = isSwipingUp && commitsSwipe(value.translation)
+                            isSwipingUp = false
+                            onDraggingChanged(false)
+                            if committed {
+                                dragOffset = 0
+                                onCommit()
+                            } else {
+                                withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
+                                    dragOffset = 0
+                                }
+                            }
+                            DispatchQueue.main.async {
+                                suppressNextTap = false
+                            }
+                        }
+                )
+                .onChange(of: isGestureActive) { _, active in
+                    if !active && (isSwipingUp || dragOffset != 0) {
+                        isSwipingUp = false
+                        onDraggingChanged(false)
+                        withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
+                            dragOffset = 0
+                        }
+                        DispatchQueue.main.async {
+                            suppressNextTap = false
+                        }
+                    }
+                }
+                .offset(y: dragOffset)
+                .frame(width: cardWidth, height: cardHeight, alignment: .bottom)
+            } else {
                 PlayingCardView(
                     card: card.toPitchCard(),
                     prefs: prefs,
                     size: .table,
                     displayMode: .cascadeTopStrip,
-                    isPlayable: isPlayable,
+                    isPlayable: false,
                     isDimmed: false,
-                    isSelected: marked,
+                    isSelected: false,
                     explicitWidth: cardWidth,
                     explicitCornerRadius: cornerRadius,
                     useWarmStock: true,
                     handTone: tone
                 )
-                // Cancel PlayingCardView's legacy `-6pt` cascade horizontal shift so columns never collide!
-                .offset(x: marked ? 6 : 0)
+                .contentShape(Rectangle())
+                .onTapGesture { onInertTap() }
+                .accessibilityLabel("Dummy " + card.accessibleName)
+                .frame(width: cardWidth, height: cardHeight, alignment: .bottom)
             }
-            .contentShape(
-                CardWithTabShape(
-                    cardWidth: cardWidth,
-                    cardHeight: cardHeight,
-                    tabWidth: showTab ? cardWidth : 0,
-                    tabHeight: showTab ? tabHeight : 0,
-                    alignTrailing: false
-                )
-            )
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel((isPlayable ? (isSelected ? "Play from dummy, " : "Select from dummy, ") : "Dummy ") + card.accessibleName)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .accessibilityRemoveTraits(isPlayable ? [] : .isButton)
-        .highPriorityGesture(
-            DragGesture(minimumDistance: 12, coordinateSpace: .global)
-                .updating($drag) { value, state, _ in
-                    if isPlayable { state = value.translation }
-                }
-                .onEnded { value in
-                    if isPlayable && commitsSwipe(value.translation) {
-                        onCommit()
-                    }
-                }
-        )
-        .onChange(of: draggingUp(drag)) { _, active in
-            onDraggingChanged(active && isPlayable)
+        .onChange(of: isPlayable) { _, playable in
+            if !playable && (isSwipingUp || dragOffset != 0 || suppressNextTap) {
+                isSwipingUp = false
+                dragOffset = 0
+                suppressNextTap = false
+                onDraggingChanged(false)
+            }
         }
-        .offset(y: isPlayable ? min(0, drag.height) : 0)
-        .frame(width: cardWidth, height: cardHeight, alignment: .bottom)
     }
 }

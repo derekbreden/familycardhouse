@@ -36,13 +36,14 @@ Examples in these files illustrate the bar; none of them is the task. Watch for 
 
 ## How it is judged
 
-Five checks, all required. Counts are the floor; fresh readers are the bar.
+Six checks, all required. Counts are the floor; fresh readers are the bar.
 
 1. **The [Cold Visit](journey.md).** Send a fresh reader in as one [Layer A persona](personas.md#layer-a--household-guest--arrival-personas) with no builder context and let them decide what to try, what confuses them, and when to leave. For newcomers and store reviewers, check whether they reach real card play before being asked to care about hosting. For returning family members, test the second Sunday when the usual setup helper arrives late.
 2. **The Head-Turn Check.** Start with ordinary play and optional panels closed. Pick any moment — even halfway through a choice, or right after another player acts, or right after decisionless card movement finishes. The player turns their head to answer a relative and looks back. Can they immediately see what they hold, who the table is waiting on (via one unmistakable traveling beacon), what just moved, and what their next click or swipe will do?
 3. **The Game-Insider Audit.** Run the active [Game-Insider persona](personas.md#layer-b--six-game-insider-consciences) across a full deal (engine rules, wire contract, tabletop choreography, score sheet, and settings disclosure). Every default, legal move, state transition, and edge case must honor how real people play that game.
 4. **The Copy Read.** Hand a reader every visible string on the site, doorway, table, score sheet, settings, and errors with no context. Quote anything that reads like a software-widget cliché, a printed requirement, an internal term, or a rebuttal to an old debate. It passes empty.
 5. **The Craft & Parity Read.** Inspect rendered Light and Dark screens across desktop, tablet, and phone (Web, Desktop, iOS, Android). Check affordances against [Design idioms](https://derekbreden.com/idioms/). Require zero instances of clipped text, horizontal overflow, raw seat IDs, console errors or dropped inputs. Every screen passes only when nothing looks stacked from a generic template and nothing needs removing.
+6. **The Tactile Press Read.** Static resting screenshots are not enough: verify real touch and pointer press frames (`pointerdown`/`touchstart` through release). Anything that cannot act right now stays completely silent on tap — no native flash, dim, scale, pointer cursor, text selection, or haptic. Every tappable control delivers one intentional tabletop reaction, never a native OS or browser press response (iOS `.plain` opacity ghosting, browser tap-highlight boxes, sticky touch `:hover`, or pointer-dismissed `:focus-visible` halos) fighting our own state.
 
 ## How the work runs
 

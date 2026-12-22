@@ -147,6 +147,7 @@ struct CardHandToneModifier: ViewModifier {
     func body(content: Content) -> some View {
         if let tone {
             let ready = tone == .choice
+            let showRim = ready && !marked
             let edge = min(8, max(5, width * 0.05))
             let sheet = RoundedRectangle(cornerRadius: radius, style: .continuous)
             content
@@ -156,19 +157,19 @@ struct CardHandToneModifier: ViewModifier {
                     sheet.fill(.black.opacity(ready ? 0 : 0.145))
                         .allowsHitTesting(false)
                 }
-                .animation(reduceMotion ? nil : .easeInOut(duration: 0.4), value: tone)
                 .overlay {
-                    if ready && !marked {
-                        VStack(spacing: 0) {
-                            CardHandTone.blueHighlight.frame(height: 1)
-                            CardHandTone.blue.frame(height: edge - 1)
-                            Spacer(minLength: 0)
-                        }
-                        .clipShape(sheet)
-                        .allowsHitTesting(false)
-                        .accessibilityHidden(true)
+                    VStack(spacing: 0) {
+                        CardHandTone.blueHighlight.frame(height: 1)
+                        CardHandTone.blue.frame(height: edge - 1)
+                        Spacer(minLength: 0)
                     }
+                    .clipShape(sheet)
+                    .opacity(showRim ? 1 : 0)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
                 }
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.25), value: tone)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: marked)
         } else {
             content
         }
@@ -309,7 +310,7 @@ struct PlayingCardView: View {
     var isSelected: Bool = false
     var isWinnerHighlighted: Bool = false
     var idlePlayableLift: CGFloat = 0
-    /// Explicit width override used by `HeldCardFan` / `BridgeDummyColumnsView` for exact viewport math.
+    /// Explicit width override used by `HeldCardFan` for exact viewport math.
     var explicitWidth: CGFloat? = nil
     var explicitCornerRadius: CGFloat? = nil
     var mirrorIndexRight: Bool = false
@@ -405,7 +406,7 @@ struct PlayingCardView: View {
             Button(action: action) {
                 cardBody
             }
-            .buttonStyle(TactileCardButtonStyle())
+            .buttonStyle(DirectTableButtonStyle())
             .accessibilityLabel(spokenName)
             .accessibilityAddTraits(isSelected || isMarkedForDiscard ? .isSelected : [])
         } else {
@@ -511,7 +512,6 @@ struct PlayingCardView: View {
             y: 1
         )
         .offset(y: displayMode == .cascadeTopStrip ? 0 : (isSelected && !stationaryFocusMode ? -18 : idlePlayableLift))
-        .offset(x: displayMode == .cascadeTopStrip && isSelected ? -6 : 0)
     }
 
     private var borderColor: Color {
@@ -592,6 +592,7 @@ struct HeldCardFan: View {
     /// Invoked on second tap of a selected playable card OR upward swipe commit when `usePitchFocus` is enabled.
     var onSwipeCommit: ((WireCard) -> Void)? = nil
     var onCardTap: ((WireCard) -> Void)? = nil
+    var onInertTap: (() -> Void)? = nil
 
     @State private var swipingCardID: UInt32? = nil
 
@@ -621,18 +622,21 @@ struct HeldCardFan: View {
                 if usePitchFocus {
                     let tone = CardHandTone(item.card.id, choices: playableIDs)
                     let span = exposedSpan(at: idx, layout: layout)
+                    let cardSelected = isSelected && isPlayableCard && swipingCardID == nil
+                    let legibleTabWidth = min(layout.cardWidth, max(span, 54))
                     HeldFanFocusCard(
                         item: item,
                         prefs: prefs,
                         trumpSuitForAccent: trumpSuitForAccent,
                         tone: tone,
-                        isSelected: isSelected && isPlayableCard && swipingCardID == nil,
+                        isSelected: cardSelected,
                         isMarkedForDiscard: isDiscard,
                         isMandatoryKeeper: mandatoryKeeperIDs.contains(item.card.id),
                         cardWidth: layout.cardWidth,
-                        tabWidth: span,
+                        tabWidth: cardSelected ? legibleTabWidth : span,
                         tabHeight: tabHeight,
                         isLeftHanded: isLeftHanded,
+                        canSwipeCommit: onSwipeCommit != nil,
                         actionLabel: actionLabel,
                         onDraggingChanged: { dragging in
                             if dragging { swipingCardID = item.card.id }
@@ -643,21 +647,26 @@ struct HeldCardFan: View {
                             onCardTap?(item.card)
                         },
                         onCommit: {
-                            HouseHaptics.medium()
                             if let onSwipeCommit {
                                 onSwipeCommit(item.card)
                             } else {
+                                HouseHaptics.medium()
                                 onCardTap?(item.card)
                             }
-                        }
+                        },
+                        onInertTap: onInertTap
                     )
                     .rotationEffect(.degrees(position.degrees), anchor: .bottom)
                     .position(x: position.x, y: position.y + extraTop + (isDiscard ? 6 : 0))
-                    .zIndex(swipingCardID == item.card.id ? Double(cards.count + 10) : Double(idx))
+                    .zIndex(
+                        swipingCardID == item.card.id
+                            ? Double(cards.count + 20)
+                            : (cardSelected ? Double(cards.count + 5) : Double(idx))
+                    )
                 } else {
                     let isDimmed = dimNonPlayable && !isPlayableCard
                     let tone = isPitchExchange ? CardHandTone(item.id, choices: playableIDs) : nil
-                    let tap = isPitchExchange && tone != .choice ? nil : onCardTap
+                    let tap = ((isPitchExchange && tone != .choice) || isDimmed) ? nil : onCardTap
                     PlayingCardView(
                         card: item.card.toPitchCard(),
                         prefs: prefs,
@@ -706,191 +715,183 @@ private struct HeldFanFocusCard: View {
     let tabWidth: CGFloat
     let tabHeight: CGFloat
     let isLeftHanded: Bool
+    let canSwipeCommit: Bool
     let actionLabel: ((WireCard) -> String)?
     let onDraggingChanged: (Bool) -> Void
     let onSelect: () -> Void
     let onCommit: () -> Void
+    var onInertTap: (() -> Void)? = nil
 
-    @GestureState private var drag = CGSize.zero
+    @State private var dragOffset: CGFloat = 0
+    @State private var isDraggingUp = false
+    @GestureState private var gestureActive = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var cardHeight: CGFloat { cardWidth * 1.404 }
     private var isPlayable: Bool { tone == .choice }
 
-    private func draggingUp(_ t: CGSize) -> Bool {
-        t.height < -6 && abs(t.height) >= abs(t.width) * 0.5
+    private func isUpwardDominant(_ t: CGSize) -> Bool {
+        -t.height > abs(t.width) * 1.15 && t.height < -14
     }
 
     private func commitsSwipe(_ t: CGSize) -> Bool {
-        -t.height > max(44, abs(t.width))
+        -t.height > max(44, abs(t.width) * 1.15)
     }
 
-    var body: some View {
-        let isDragging = draggingUp(drag)
-        let showTab = isSelected && isPlayable && !isDragging
-        let marked = isSelected || commitsSwipe(drag)
-        let title = actionLabel?(item.card) ?? "Play \(item.card.shortLabel)"
-        let tabRadius = min(8, cardWidth * 0.08)
-
-        Button {
-            guard isPlayable else { return }
-            if isSelected { onCommit() } else { onSelect() }
-        } label: {
-            VStack(alignment: isLeftHanded ? .trailing : .leading, spacing: -2) {
-                if showTab {
-                    Text(title)
-                        .font(.system(size: min(17, max(11, cardWidth * 0.165)), weight: .bold))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.56)
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 4)
-                        .frame(width: tabWidth, height: tabHeight)
-                        .background(
-                            UnevenRoundedRectangle(
-                                topLeadingRadius: tabRadius,
-                                bottomLeadingRadius: 0,
-                                bottomTrailingRadius: 0,
-                                topTrailingRadius: tabRadius,
-                                style: .continuous
-                            )
-                            .fill(CardHandTone.blue)
-                        )
-                }
-                PlayingCardView(
-                    card: item.card.toPitchCard(),
-                    prefs: prefs,
-                    size: .hand,
-                    displayMode: .fanSideIndex,
-                    pitchRole: item.pitchRole,
-                    trumpSuitForAccent: trumpSuitForAccent,
-                    isMandatoryKeeper: isMandatoryKeeper,
-                    isMarkedForDiscard: isMarkedForDiscard,
-                    isPlayable: isPlayable,
-                    isDimmed: false,
-                    isSelected: marked,
-                    explicitWidth: cardWidth,
-                    mirrorIndexRight: isLeftHanded,
-                    useWarmStock: true,
-                    handTone: tone,
-                    directionalShadowX: isLeftHanded ? 4.5 : -4.5
-                )
-            }
-            .contentShape(
-                CardWithTabShape(
-                    cardWidth: cardWidth,
-                    cardHeight: cardHeight,
-                    tabWidth: showTab ? tabWidth : 0,
-                    tabHeight: showTab ? tabHeight : 0,
-                    alignTrailing: isLeftHanded
-                )
-            )
+    private func resetDrag() {
+        withAnimation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.82)) {
+            dragOffset = 0
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel((isPlayable ? (isSelected ? "Play " : "Select ") : "") + item.card.accessibleName)
-        .accessibilityAddTraits(isSelected || isMarkedForDiscard ? .isSelected : [])
-        .accessibilityRemoveTraits(isPlayable ? [] : .isButton)
-        .highPriorityGesture(
-            DragGesture(minimumDistance: 12, coordinateSpace: .global)
-                .updating($drag) { value, state, _ in
-                    if isPlayable { state = value.translation }
-                }
-                .onEnded { value in
-                    if isPlayable && commitsSwipe(value.translation) {
-                        onCommit()
+        if isDraggingUp {
+            isDraggingUp = false
+            onDraggingChanged(false)
+        }
+    }
+
+    private var swipeGesture: some Gesture {
+        DragGesture(minimumDistance: 12, coordinateSpace: .global)
+            .updating($gestureActive) { _, state, _ in
+                state = true
+            }
+            .onChanged { value in
+                let t = value.translation
+                if isUpwardDominant(t) {
+                    if !isDraggingUp {
+                        isDraggingUp = true
+                        onDraggingChanged(true)
+                    }
+                    dragOffset = min(0, t.height + 14)
+                } else if isDraggingUp {
+                    if t.height >= -14 || abs(t.width) > abs(t.height) * 1.15 {
+                        resetDrag()
+                    } else {
+                        dragOffset = min(0, t.height + 14)
                     }
                 }
+            }
+            .onEnded { value in
+                if isDraggingUp && commitsSwipe(value.translation) {
+                    dragOffset = 0
+                    isDraggingUp = false
+                    onDraggingChanged(false)
+                    onCommit()
+                } else {
+                    resetDrag()
+                }
+            }
+    }
+
+    @ViewBuilder
+    private func cardFace(marked: Bool) -> some View {
+        PlayingCardView(
+            card: item.card.toPitchCard(),
+            prefs: prefs,
+            size: .hand,
+            displayMode: .fanSideIndex,
+            pitchRole: item.pitchRole,
+            trumpSuitForAccent: trumpSuitForAccent,
+            isMandatoryKeeper: isMandatoryKeeper,
+            isMarkedForDiscard: isMarkedForDiscard,
+            isPlayable: isPlayable,
+            isDimmed: false,
+            isSelected: marked,
+            explicitWidth: cardWidth,
+            mirrorIndexRight: isLeftHanded,
+            useWarmStock: true,
+            handTone: tone,
+            directionalShadowX: isLeftHanded ? 4.5 : -4.5
         )
-        .onChange(of: draggingUp(drag)) { _, active in
-            onDraggingChanged(active && isPlayable)
-        }
-        .offset(y: min(0, drag.height))
-        .frame(width: cardWidth, height: cardHeight, alignment: .bottom)
-    }
-}
-
-// MARK: - 4-Column Vertical Exposed Bridge Dummy (`.cascadeTopStrip`)
-
-struct BridgeDummyColumnsView: View {
-    let columns: [BridgeDummyColumn]
-    let prefs: PersonalPrefs
-    let profile: TableLayoutProfile
-    var playableIDs: Set<UInt32> = []
-    var isDeclarerTurn: Bool = false
-    var selectedID: UInt32?
-    var onCardTap: ((WireCard) -> Void)? = nil
-
-    private var cardWidth: CGFloat {
-        if profile.isCompact { return 58 }
-        return profile.isLandscape ? 78 : 70
-    }
-
-    private var verticalStep: CGFloat {
-        if profile.isCompact { return 25 }
-        return profile.isLandscape ? 32 : 28
     }
 
     var body: some View {
-        HStack(alignment: .top, spacing: profile.isCompact ? 7 : 14) {
-            ForEach(columns) { col in
-                let cardH = cardWidth * 1.404
-                let colHeight = cardH + CGFloat(max(0, col.cards.count - 1)) * verticalStep
-                VStack(spacing: 4) {
-                    // Subtle suit column header (ivory marker on trump column, zero gold!)
-                    HStack(spacing: 3) {
-                        Image(systemName: col.suit.playingSuit.sfSymbolName)
-                            .font(.system(size: profile.isCompact ? 10 : 11.5, weight: .bold))
-                            .foregroundStyle(
-                                col.suit.isRed
-                                    ? Color(red: 245.0 / 255.0, green: 132.0 / 255.0, blue: 138.0 / 255.0)
-                                    : HousePalette.textPrimary
-                            )
-                        if col.isTrump {
-                            Text("TRUMP")
-                                .font(.system(size: 8.5, weight: .heavy))
-                                .tracking(0.5)
-                                .foregroundStyle(HousePalette.selectedChipInk)
-                                .padding(.horizontal, 4.5)
-                                .padding(.vertical, 1)
-                                .background(HousePalette.selectedChipBg, in: Capsule())
-                        }
-                    }
+        Group {
+            if !isPlayable {
+                cardFace(marked: false)
+                    .contentShape(Rectangle())
+                    .onTapGesture { onInertTap?() }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(item.card.accessibleName)
+                    .accessibilityAddTraits(isMarkedForDiscard ? .isSelected : [])
+                    .frame(width: cardWidth, height: cardHeight, alignment: .bottom)
+            } else {
+                let showTab = isSelected && !isDraggingUp
+                let marked = isSelected || (isDraggingUp && -dragOffset > 30)
+                let title = actionLabel?(item.card) ?? "Play \(item.card.shortLabel)"
+                let tabRadius = min(8, cardWidth * 0.08)
 
-                    ZStack(alignment: .top) {
-                        ForEach(Array(col.cards.enumerated()), id: \.element.id) { idx, card in
-                            let playable = isDeclarerTurn && playableIDs.contains(card.id)
-                            let dimmed = isDeclarerTurn && !playableIDs.isEmpty && !playable
-                            PlayingCardView(
-                                card: card.toPitchCard(),
-                                prefs: prefs,
-                                size: .table,
-                                displayMode: .cascadeTopStrip,
-                                isPlayable: playable,
-                                isDimmed: dimmed,
-                                isSelected: playable && selectedID == card.id,
-                                explicitWidth: cardWidth,
-                                explicitCornerRadius: profile.isCompact ? 6.5 : 8,
-                                action: playable ? { onCardTap?(card) } : nil
-                            )
-                            .offset(y: CGFloat(idx) * verticalStep)
-                            .zIndex(Double(idx))
+                let playableButton = Button {
+                    if isSelected { onCommit() } else { onSelect() }
+                } label: {
+                    VStack(alignment: isLeftHanded ? .trailing : .leading, spacing: -2) {
+                        if showTab {
+                            Text(title)
+                                .font(.system(size: min(17, max(11, cardWidth * 0.165)), weight: .bold))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.56)
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 4)
+                                .frame(width: tabWidth, height: tabHeight)
+                                .background(
+                                    UnevenRoundedRectangle(
+                                        topLeadingRadius: tabRadius,
+                                        bottomLeadingRadius: 0,
+                                        bottomTrailingRadius: 0,
+                                        topTrailingRadius: tabRadius,
+                                        style: .continuous
+                                    )
+                                    .fill(CardHandTone.blue)
+                                )
                         }
+                        cardFace(marked: marked)
                     }
-                    .frame(width: cardWidth, height: colHeight, alignment: .top)
+                    .contentShape(
+                        CardWithTabShape(
+                            cardWidth: cardWidth,
+                            cardHeight: cardHeight,
+                            tabWidth: showTab ? tabWidth : 0,
+                            tabHeight: showTab ? tabHeight : 0,
+                            alignTrailing: isLeftHanded
+                        )
+                    )
                 }
+                .buttonStyle(DirectTableButtonStyle())
+                .accessibilityLabel((isSelected ? "Play " : "Select ") + item.card.accessibleName)
+                .accessibilityAddTraits(isSelected || isMarkedForDiscard ? .isSelected : [])
+
+                Group {
+                    if canSwipeCommit {
+                        playableButton
+                            .highPriorityGesture(swipeGesture)
+                            .onChange(of: gestureActive) { _, active in
+                                if !active && (isDraggingUp || dragOffset != 0) {
+                                    resetDrag()
+                                }
+                            }
+                    } else {
+                        playableButton
+                    }
+                }
+                .offset(y: min(0, dragOffset))
+                .frame(width: cardWidth, height: cardHeight, alignment: .bottom)
+            }
+        }
+        .onChange(of: isPlayable) { _, playable in
+            if !playable && (isDraggingUp || dragOffset != 0) {
+                dragOffset = 0
+                isDraggingUp = false
+                onDraggingChanged(false)
+            }
+        }
+        .onDisappear {
+            if isDraggingUp {
+                isDraggingUp = false
+                onDraggingChanged(false)
             }
         }
     }
 }
 
-// MARK: - Tactile Card Press Style & Engraved Card Back
-
-private struct TactileCardButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(configuration.isPressed ? 1.03 : 1.0)
-            .offset(y: configuration.isPressed ? -6 : 0)
-            .animation(.spring(response: 0.18, dampingFraction: 0.72), value: configuration.isPressed)
-    }
-}
+// MARK: - Engraved Card Print & Back
 
 /// The exporter writes one page per illustration, then its separately placed corner.
 struct PlayingCardPrint: View {

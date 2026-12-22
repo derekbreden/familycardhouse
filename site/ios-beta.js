@@ -149,5 +149,6 @@
 
   syncPublicLink();
   window.addEventListener('hashchange', syncFromHash);
+  window.addEventListener('popstate', syncFromHash);
   syncFromHash();
 })();

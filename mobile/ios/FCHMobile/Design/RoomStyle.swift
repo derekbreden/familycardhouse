@@ -73,11 +73,61 @@ struct RoomLine: View {
     }
 }
 
+struct RoomRowPressStyle: ButtonStyle {
+    let cornerRadius: CGFloat
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(cornerRadius: CGFloat = 10) {
+        self.cornerRadius = cornerRadius
+    }
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .contentShape(Rectangle())
+            .background(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(Room.accent.opacity(configuration.isPressed && isEnabled ? 0.08 : 0))
+            )
+            .opacity(isEnabled ? 1 : 0.42)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
+struct RoomChoicePressStyle: ButtonStyle {
+    let isSelected: Bool
+    let cornerRadius: CGFloat
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    init(isSelected: Bool = false, cornerRadius: CGFloat = 8) {
+        self.isSelected = isSelected
+        self.cornerRadius = cornerRadius
+    }
+
+    func makeBody(configuration: Configuration) -> some View {
+        let activePress = configuration.isPressed && isEnabled && !isSelected
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        configuration.label
+            .contentShape(shape)
+            .overlay {
+                shape
+                    .fill(Room.accent.opacity(activePress ? 0.10 : 0))
+                    .allowsHitTesting(false)
+            }
+            .scaleEffect(activePress && !reduceMotion ? 0.98 : 1.0)
+            .opacity(isEnabled ? 1 : 0.42)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
+    }
+}
+
 struct RoomButton: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var expanded = false
 
     func makeBody(configuration: Configuration) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
         configuration.label
             .font(.body.weight(.semibold))
             .multilineTextAlignment(.center)
@@ -85,8 +135,15 @@ struct RoomButton: ButtonStyle {
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
             .frame(maxWidth: expanded ? .infinity : nil, minHeight: 46)
-            .background(enabled ? Room.accent : Room.rule, in: RoundedRectangle(cornerRadius: 12))
-            .opacity(configuration.isPressed ? 0.78 : 1)
+            .background(enabled ? Room.accent : Room.rule, in: shape)
+            .overlay {
+                shape
+                    .fill(Color.black.opacity(configuration.isPressed && enabled ? 0.12 : 0))
+                    .allowsHitTesting(false)
+            }
+            .contentShape(shape)
+            .scaleEffect(configuration.isPressed && enabled && !reduceMotion ? 0.98 : 1.0)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }
 
@@ -110,10 +167,11 @@ struct RoomSheet<Content: View>: View {
                 Text(secondaryAction)
                     .font(.body.weight(.medium))
                     .foregroundStyle(Room.muted)
-                    .padding(.horizontal, 6)
+                    .padding(.horizontal, 10)
                     .frame(minHeight: 44)
+                    .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
+            .buttonStyle(RoomRowPressStyle())
         }
         Button(action) {
             if let onFinish { onFinish() } else { dismiss() }
@@ -164,6 +222,7 @@ struct RoomSheet<Content: View>: View {
                 ScrollView {
                     sheetBody
                 }
+                .scrollDismissesKeyboard(.interactively)
             } else {
                 sheetBody
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -211,13 +270,14 @@ struct RoomRow: View {
             .frame(minHeight: 52)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(RoomRowPressStyle())
     }
 }
 
 struct RoomSwitch: View {
     let title: String
     @Binding var isOn: Bool
+    @Environment(\.isEnabled) private var isEnabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -244,8 +304,9 @@ struct RoomSwitch: View {
             .padding(.vertical, 8)
             .frame(minHeight: 54)
             .contentShape(Rectangle())
+            .opacity(isEnabled ? 1 : 0.42)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(DirectTableButtonStyle())
         .accessibilityRepresentation { Toggle(title, isOn: $isOn) }
     }
 }
@@ -256,10 +317,22 @@ struct RoomPicker<Option: Hashable>: View {
     @Binding var selection: Option
     let label: (Option) -> String
 
-    @State private var choosing = false
-
     var body: some View {
-        Button { choosing = true } label: {
+        Menu {
+            ForEach(choices, id: \.self) { option in
+                Button {
+                    guard selection != option else { return }
+                    HouseHaptics.selection()
+                    selection = option
+                } label: {
+                    if selection == option {
+                        Label(label(option), systemImage: "checkmark")
+                    } else {
+                        Text(label(option))
+                    }
+                }
+            }
+        } label: {
             HStack(spacing: 10) {
                 Text(title).foregroundStyle(Room.ink).multilineTextAlignment(.leading)
                 Spacer(minLength: 4)
@@ -276,13 +349,7 @@ struct RoomPicker<Option: Hashable>: View {
             .frame(minHeight: 54)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .confirmationDialog(title, isPresented: $choosing, titleVisibility: .visible) {
-            ForEach(choices, id: \.self) { option in
-                Button(label(option)) { selection = option }
-            }
-            Button("Cancel", role: .cancel) {}
-        }
+        .buttonStyle(RoomRowPressStyle())
         .accessibilityLabel(title)
         .accessibilityValue(label(selection))
     }
@@ -293,6 +360,7 @@ struct RoomChoices<Option: Hashable>: View {
     let choices: [Option]
     @Binding var selection: Option
     let label: (Option) -> String
+    @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -311,21 +379,29 @@ struct RoomChoices<Option: Hashable>: View {
     private func choicesView(horizontal: Bool) -> some View {
         ForEach(choices, id: \.self) { option in
             let active = selection == option
-            Button {
-                HouseHaptics.selection()
-                selection = option
-            } label: {
-                Text(label(option))
-                    .font(.callout.weight(.semibold))
-                    .foregroundStyle(active ? Room.onAccent : Room.accent)
-                    .fixedSize(horizontal: horizontal, vertical: true)
-                    .padding(.horizontal, 8)
-                    .frame(maxWidth: .infinity, minHeight: 44)
-                    .background(active ? Room.accent : Room.accent.opacity(0.07),
-                                in: RoundedRectangle(cornerRadius: 10))
+            let pill = Text(label(option))
+                .font(.callout.weight(.semibold))
+                .foregroundStyle(active ? Room.onAccent : Room.accent)
+                .fixedSize(horizontal: horizontal, vertical: true)
+                .padding(.horizontal, 8)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background(active ? Room.accent : Room.accent.opacity(0.07),
+                            in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            if active {
+                pill
+                    .opacity(isEnabled ? 1 : 0.42)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(label(option))
+                    .accessibilityAddTraits(.isSelected)
+            } else {
+                Button {
+                    HouseHaptics.selection()
+                    selection = option
+                } label: {
+                    pill
+                }
+                .buttonStyle(RoomChoicePressStyle(isSelected: false, cornerRadius: 10))
             }
-            .buttonStyle(.plain)
-            .accessibilityAddTraits(active ? .isSelected : [])
         }
     }
 }

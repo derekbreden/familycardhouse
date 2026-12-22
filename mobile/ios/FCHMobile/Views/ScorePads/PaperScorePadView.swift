@@ -594,10 +594,12 @@ struct PeekingScoreSheetEdge: View {
 }
 
 private struct PeekingEdgeButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .offset(x: configuration.isPressed ? -6 : 0)
-            .animation(.spring(response: 0.20, dampingFraction: 0.78), value: configuration.isPressed)
+            .offset(x: configuration.isPressed && !reduceMotion ? -6 : 0)
+            .animation(reduceMotion ? nil : .spring(response: 0.20, dampingFraction: 0.78), value: configuration.isPressed)
     }
 }
 
@@ -616,46 +618,63 @@ struct TabletopPaperSheet<Content: View>: View {
         self.content = content
     }
 
+    private func dismissWithHaptic() {
+        HouseHaptics.light()
+        onDismiss()
+    }
+
     var body: some View {
         ZStack {
             Color.black.opacity(0.48)
                 .ignoresSafeArea()
-                .onTapGesture {
-                    HouseHaptics.light()
-                    onDismiss()
-                }
+                .onTapGesture(perform: dismissWithHaptic)
 
             VStack(spacing: 0) {
-                HStack {
-                    Spacer()
-                    Button {
-                        HouseHaptics.light()
-                        onDismiss()
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "xmark")
-                                .font(.system(size: 11.5, weight: .bold))
-                            Text(closeTitle)
-                                .font(.caption.weight(.semibold))
-                        }
-                        .foregroundStyle(HousePalette.textPrimary)
-                        .padding(.horizontal, 13)
-                        .frame(height: 34)
-                        .background(HousePalette.chromeBg, in: Capsule())
-                        .overlay(Capsule().strokeBorder(HousePalette.chromeHairline, lineWidth: 1))
-                    }
-                    .buttonStyle(.plain)
-                }
-                .padding(.horizontal, 18)
-                .padding(.top, 14)
-                .padding(.bottom, 10)
+                ZStack {
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .onTapGesture(perform: dismissWithHaptic)
 
-                ScrollView(showsIndicators: false) {
-                    content()
-                        .frame(maxWidth: 620)
-                        .padding(.horizontal, 18)
-                        .padding(.bottom, 28)
-                        .frame(maxWidth: .infinity)
+                    HStack {
+                        Spacer()
+                        Button(action: dismissWithHaptic) {
+                            HStack(spacing: 5) {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 12, weight: .bold))
+                                Text(closeTitle)
+                                    .font(.subheadline.weight(.semibold))
+                            }
+                            .foregroundStyle(HousePalette.textPrimary)
+                            .padding(.horizontal, 15)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .background(HousePalette.chromeBg, in: Capsule(style: .circular))
+                            .overlay(Capsule(style: .circular).strokeBorder(HousePalette.chromeHairline, lineWidth: 1))
+                        }
+                        .buttonStyle(FeltChromePressStyle(cornerRadius: 22))
+                    }
+                    .padding(.horizontal, 18)
+                    .padding(.top, 10)
+                    .padding(.bottom, 8)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+
+                GeometryReader { geo in
+                    ScrollView(showsIndicators: false) {
+                        ZStack(alignment: .top) {
+                            Color.clear
+                                .contentShape(Rectangle())
+                                .onTapGesture(perform: dismissWithHaptic)
+
+                            content()
+                                .frame(maxWidth: 620)
+                                .contentShape(Rectangle())
+                                .onTapGesture {}
+                                .padding(.horizontal, 18)
+                                .padding(.bottom, 28)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: geo.size.height, alignment: .top)
+                    }
+                    .scrollBounceBehavior(.basedOnSize)
                 }
             }
         }

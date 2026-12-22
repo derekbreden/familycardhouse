@@ -622,8 +622,12 @@ export class VideoHangout {
 
     tile.addEventListener('pointerdown', (e) => {
       if (e.target === resetBtn) return;
-      tile.setPointerCapture(e.pointerId);
       pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (tile.classList.contains('floating') || pointers.size >= 2) {
+        for (const pid of pointers.keys()) {
+          try { tile.setPointerCapture(pid); } catch {}
+        }
+      }
       if (pointers.size === 2) {
         const [a, b] = [...pointers.values()];
         pinchStartDist = Math.hypot(a.x - b.x, a.y - b.y) || 1;
@@ -655,6 +659,10 @@ export class VideoHangout {
     };
     tile.addEventListener('pointerup', endPtr);
     tile.addEventListener('pointercancel', endPtr);
+    tile.addEventListener('lostpointercapture', endPtr);
+    tile.addEventListener('pointerleave', (e) => {
+      if (!tile.hasPointerCapture?.(e.pointerId)) endPtr(e);
+    });
   }
 
   async populateAudioOutputs() {

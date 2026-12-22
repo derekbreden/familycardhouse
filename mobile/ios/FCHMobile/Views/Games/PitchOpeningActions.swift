@@ -17,7 +17,8 @@ struct PitchBids: View {
         let columns = max(1, (bids.count + rows - 1) / rows)
         let span = min(85, (w + gap) / CGFloat(columns) - gap)
         let lines = (bids.isEmpty ? 0 : rows) + (pass || moon ? 1 : 0)
-        let size = min(60, max(36, (height + gap) / CGFloat(max(1, lines)) - gap))
+        let minSize: CGFloat = lines <= 2 ? 44 : 42
+        let size = min(60, max(minSize, (height + gap) / CGFloat(max(1, lines)) - gap))
         VStack(spacing: gap) {
             ForEach(0..<rows, id: \.self) { row in
                 let start = min(row * columns, bids.count)
@@ -46,7 +47,7 @@ struct PitchBids: View {
                 .frame(width: min(w, max(286, (span + gap) * CGFloat(columns) - gap)))
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(TableControlButtonStyle(cornerRadius: 6))
     }
 
     private func option(_ title: String, size: CGFloat, action: String) -> some View {
@@ -132,7 +133,7 @@ struct PitchKitty: View {
             }
         }
         .frame(width: min(516, width))
-        .buttonStyle(.plain)
+        .buttonStyle(TableControlButtonStyle(cornerRadius: 6))
     }
 
     private func action(_ title: String, main: Bool, onTap: @escaping () -> Void) -> some View {

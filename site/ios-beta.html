@@ -15,8 +15,8 @@
 <body>
   <header class="masthead">
     <h1><a href="./">
-      <img src="icon.svg" alt="" width="72" height="72">
-      <img src="wordmark.svg" alt="Family Card House" width="156" height="71">
+      <img src="icon.svg" alt="" width="72" height="72" draggable="false">
+      <img src="wordmark.svg" alt="Family Card House" width="156" height="71" draggable="false">
     </a></h1>
   </header>
   <main class="beta-page">
@@ -73,7 +73,7 @@
                 <strong>Open Family Card House in TestFlight</strong>
                 <p id="testflight-step2-pending">Self-serve invite opens soon. You can install TestFlight now, or <button type="button" class="beta-card-link" id="step2-ask-derek">ask Derek for an email invite</button>.</p>
                 <p id="testflight-step2-live" hidden>Tap the invite link on your iPhone or iPad, then tap Accept and Install.</p>
-                <button type="button" class="beta-btn beta-btn-disabled" id="testflight-open-disabled" disabled aria-disabled="true">Open in TestFlight</button>
+                <span class="beta-pending-note" id="testflight-open-disabled">Public TestFlight link opens soon</span>
                 <a class="beta-btn" id="testflight-open-link" href="#" target="_blank" rel="noopener" hidden>Open in TestFlight ↗</a>
               </div>
             </li>

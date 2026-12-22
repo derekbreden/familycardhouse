@@ -9,8 +9,8 @@
 .pitch-preview-suits { display: flex; gap: 6px; }
 
 .pitch-suit-dot {
-  width: 38px;
-  height: 38px;
+  width: 44px;
+  height: 44px;
   border-radius: 50%;
   border: 1px solid var(--chrome-hairline);
   background: var(--chrome-bg);
@@ -26,10 +26,16 @@
 .pitch-suit-dot.red { color: #f47c86; }
 [data-contrast="true"] .pitch-suit-dot.diamonds { color: #94c7ff; }
 [data-contrast="true"] .pitch-suit-dot.clubs { color: #86efac; }
-.pitch-suit-dot.active { background: var(--selected-bg); color: var(--selected-ink); border-color: var(--dealer-border); }
+.pitch-suit-dot.active { background: var(--selected-bg); color: var(--selected-ink); border-color: var(--dealer-border); cursor: default; }
 .pitch-suit-dot.active.red { color: var(--red); }
 [data-contrast="true"] .pitch-suit-dot.active.diamonds { color: var(--blue-suit); }
 [data-contrast="true"] .pitch-suit-dot.active.clubs { color: var(--green-suit); }
+@media (hover: hover) and (pointer: fine) {
+  .pitch-suit-dot:not(.active):not(:disabled):not([aria-disabled="true"]):hover {
+    background: var(--raised);
+    border-color: var(--hairline-strong);
+  }
+}
 
 .bid-well { width: min(500px, 100%); }
 .bid-well-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; margin-bottom: 10px; }
@@ -94,7 +100,12 @@ body.in-game:has(.pitch-surface) .topbar :is(#menu, #btn-table-menu), .pc-scores
   box-shadow: none;
   cursor: pointer;
 }
-body.in-game:has(.pitch-surface) .topbar :is(#menu, #btn-table-menu):hover, .pc-scores:hover { text-decoration: underline; text-underline-offset: 4px; }
+body.in-game:has(.pitch-surface) .topbar :is(#menu, #btn-table-menu):active,
+.pc-scores:active { transform: none; }
+@media (hover: hover) and (pointer: fine) {
+  body.in-game:has(.pitch-surface) .topbar :is(#menu, #btn-table-menu):not(:disabled):not([aria-disabled="true"]):hover,
+  .pc-scores:not(:disabled):not([aria-disabled="true"]):hover { text-decoration: underline; text-underline-offset: 4px; }
+}
 body.in-game:has(.pitch-surface) #table-feedback:empty { display: none; }
 body:not(.in-game) .topbar .pc-scores, .app-shell:not(:has(.pc-live)) .topbar .pc-scores { display: none; }
 .app-shell .topbar-left .pc-scores { position: static; }
@@ -344,8 +355,22 @@ body.in-game:has(.pc-rails) .topbar:has(#hand-controls) { left: 22%; }
 }
 .pc-center .pc-kitty-actions .btn.primary { background: #fff9ec; color: #16271f; }
 .pc-center .pc-kitty-actions .btn:disabled { opacity: .78; }
-@media (hover: hover) {
-  .pc-center :is(.pc-offers, .pc-kitty-actions) .btn:hover { outline: 2px solid #fff5d9; outline-offset: 1px; }
+@media (hover: hover) and (pointer: fine) {
+  .pc-center .bid-btn:not(:disabled):not([aria-disabled="true"]):not([data-pending="true"]):hover {
+    background: #ffffff;
+    border-color: #ffffff;
+  }
+  .pc-center .pc-offers .btn:not(.bid-btn):not(:disabled):not([aria-disabled="true"]):not([data-pending="true"]):hover,
+  .pc-center .pc-kitty-actions .btn:not(.primary):not(:disabled):not([aria-disabled="true"]):not([data-pending="true"]):hover {
+    background: #16483b;
+  }
+  .pc-center .pc-kitty-actions .btn.primary:not(:disabled):not([aria-disabled="true"]):not([data-pending="true"]):hover {
+    background: #ffffff;
+  }
+  .pc-center :is(.pc-offers, .pc-kitty-actions) .btn:not(:disabled):not([aria-disabled="true"]):not([data-pending="true"]):hover {
+    outline: 2px solid #fff5d9;
+    outline-offset: 1px;
+  }
 }
 
 .pc-flight {
@@ -467,7 +492,9 @@ body.in-game:has(.pc-rails) .topbar:has(#hand-controls) { left: 22%; }
   cursor: pointer;
   box-shadow: 0 2px 3px #0c181c55;
 }
-.pc-declare:hover { background: #ffe6ae; }
+@media (hover: hover) and (pointer: fine) {
+  .pc-declare:not(:disabled):not([aria-disabled="true"]):not([data-pending="true"]):hover { background: #ffe6ae; }
+}
 .pc-declare:focus-visible { outline: 3px solid white; outline-offset: 3px; }
 .pc-declare::before { content: ''; display: inline-block; border-radius: 100%; width: .55em; height: .55em; background: currentColor; margin-right: 7px; }
 .pc-landing .pc-declare, .pc-holding .pc-declare, .pc-field:has(+ .pc-hand[inert]) .pc-declare { visibility: hidden; }
@@ -630,7 +657,9 @@ body.in-game:has(.pc-rails) .topbar:has(#hand-controls) { left: 22%; }
   min-height: 44px;
 }
 .pc-open-trick:focus-visible { outline: 2px solid #fff6de; }
-.pc-collected .pt-won:has(.pc-open-trick:hover) .pc-player strong { text-decoration: underline; }
+@media (hover: hover) and (pointer: fine) {
+  .pc-collected .pt-won:has(.pc-open-trick:not(:disabled):hover) .pc-player strong { text-decoration: underline; }
+}
 .pc-collected .pc-player { display: none; }
 .pc-collected .pt-won .pc-player {
   display: block;
@@ -698,7 +727,6 @@ body.in-game:has(.pc-rails) .topbar:has(#hand-controls) { left: 22%; }
   border: 0;
   background: none;
   padding: 0;
-  touch-action: none;
   opacity: 1;
   border-radius: 8% / 6%;
   isolation: isolate;
@@ -707,6 +735,7 @@ body.in-game:has(.pc-rails) .topbar:has(#hand-controls) { left: 22%; }
   box-shadow: 0 3px 8px #03191566;
   -webkit-tap-highlight-color: transparent;
 }
+.pc-held:enabled { touch-action: none; }
 .pc-held:disabled { opacity: 1; cursor: default; }
 .pc-held * { pointer-events: none; }
 .pc-paper, .pc-paper .paper { display: block; position: relative; width: 100%; height: 100%; border-radius: 8% / 6%; }
@@ -770,32 +799,22 @@ body.in-game:has(.pc-rails) .topbar:has(#hand-controls) { left: 22%; }
 .pc-tight-tab .pc-play.is-joker .pc-play-short { display: inline; }
 [data-handedness=left] .pc-play { left: auto; right: -3px; }
 .pc-play .pip { width: .88em; height: .88em; flex: none; }
-.pc-held.chosen, .pc-held.ready { box-shadow: 0 0 0 3px var(--blue), 0 4px 12px #03191577; }
+.pc-held.chosen, .pc-held.ready { box-shadow: none; }
+.pc-held.chosen > .pc-paper, .pc-held.ready > .pc-paper { box-shadow: 0 0 0 3px var(--blue), 0 4px 12px #03191577; }
 .pc-held.pc-upper { z-index: 0; }
 .pc-held:not(.pc-upper) { z-index: 1; }
-.pitch-surface .pc-held.pulling { z-index: 4; }
-.pc-held.splayed.chosen:not(.pulling) { box-shadow: none; }
+.pitch-surface .pc-held.chosen { z-index: 4; }
+.pitch-surface .pc-held.pulling { z-index: 5; }
 .pc-held.pulling.ready .pc-paper { box-shadow: 0 0 0 3px var(--blue); }
-.pc-held.splayed.chosen:not(.pulling)::after {
-  content: '';
-  position: absolute;
-  top: -8px;
-  bottom: 0;
-  left: -3px;
-  width: calc(var(--exposed) + 3px);
-  box-sizing: border-box;
-  border: 3px solid var(--blue);
-  border-top-width: 8px;
-  border-bottom: none;
-  pointer-events: none;
-}
-[data-handedness="left"] .pc-held.splayed.chosen:not(.pulling)::after { left: auto; right: -3px; }
-.pc-held.chosen:not(.pulling) .pc-play { display: flex; pointer-events: auto; }
+.pc-held.chosen:not(.pulling) .pc-play { display: flex; pointer-events: auto; cursor: pointer; }
 .pc-held:focus-visible { outline: 3px solid white; outline-offset: 5px; }
 .pc-announce { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-@media (hover: hover) {
-  .pc-held:not(.chosen):enabled:hover { box-shadow: 0 0 0 3px #fff9, 0 4px 9px #03191599; }
-  .pc-held.chosen:hover, .pc-scores:hover { filter: brightness(1.06); }
+@media (hover: hover) and (pointer: fine) {
+  .pc-hand:not([inert]):not([data-submitting="true"]) .pc-held:not(.chosen):enabled:not([aria-disabled="true"]):hover > .pc-paper {
+    box-shadow: 0 0 0 3px #fff9, 0 4px 9px #03191599;
+  }
+  .pc-hand:not([inert]):not([data-submitting="true"]) .pc-held.chosen:enabled:hover,
+  .pc-scores:not(:disabled):not([aria-disabled="true"]):hover { filter: brightness(1.06); }
 }
 
 .pc-held .paper > g:last-child > g:first-child { transform-origin: 29px 15px; scale: var(--card-scale); }
@@ -919,7 +938,10 @@ body.in-game:has(.pc-rails) .topbar:has(#hand-controls) { left: 22%; }
   padding: 0;
   line-height: 1;
 }
-.pitch-surface .pc-decision :is(.pc-suits, .pc-options) .btn:hover:enabled { background: #fff; }
+.pitch-surface .pc-decision .btn:active { transform: none; }
+@media (hover: hover) and (pointer: fine) {
+  .pitch-surface .pc-decision :is(.pc-suits, .pc-options) .btn:enabled:not([aria-disabled="true"]):not([aria-pressed="true"]):not([data-pending="true"]):hover { background: #fff; }
+}
 .pitch-surface .pc-decision .pc-options .pc-red, .pc-decision .pc-suit :is(.hearts, .diamonds) { color: var(--red); }
 .pc-rank b { font-size: clamp(19px, min(5.8cqw, var(--choice-height) * .41), 26px); font-weight: 740; }
 .pc-rank svg { width: min(22px, var(--choice-height) * .38); height: min(22px, var(--choice-height) * .38); }
@@ -927,7 +949,9 @@ body.in-game:has(.pc-rails) .topbar:has(#hand-controls) { left: 22%; }
 .pc-decision .pc-suit { font-size: clamp(12px, 3.65cqw, 17px); }
 .pc-decision .pc-suit svg { width: min(30px, var(--choice-height) * .47); height: min(30px, var(--choice-height) * .47); }
 .pitch-surface .pc-decision .pc-options .pc-alone { color: #fffaf0; background: transparent; border: 1px solid #fffaf096; }
-.pitch-surface .pc-decision .pc-options .pc-alone:hover:enabled { background: #fff2; }
+@media (hover: hover) and (pointer: fine) {
+  .pitch-surface .pc-decision .pc-options .pc-alone:enabled:not([aria-disabled="true"]):not([aria-pressed="true"]):not([data-pending="true"]):hover { background: #fff2; }
+}
 .pc-decision [aria-pressed="true"] { box-shadow: inset 0 0 0 3px var(--blue); }
 .pc-decision [aria-pressed="true"]::after {
   content: '✓';
@@ -952,7 +976,9 @@ body.in-game:has(.pc-rails) .topbar:has(#hand-controls) { left: 22%; }
   font-weight: 680;
   font-size: clamp(17px, 4.4cqw, 19px);
 }
-.pc-decision .btn.pc-commit:enabled:hover { background: #1268e0; }
+@media (hover: hover) and (pointer: fine) {
+  .pc-decision .btn.pc-commit:enabled:not([aria-disabled="true"]):not([data-pending="true"]):hover { background: #1268e0; }
+}
 .pc-decision .btn.pc-commit:disabled { background: rgba(8, 28, 20, 0.42); color: #dceae3; border: 1px solid rgba(255, 250, 240, 0.24); }
 .pc-decision .btn:focus-visible { outline: 2px solid #ffd47b; outline-offset: -3px; }
 .pc-decision [aria-pressed="true"]:focus-visible { outline-offset: -5px; }
@@ -1039,7 +1065,25 @@ body.in-game:has(.pc-rails) .topbar:has(#hand-controls) { left: 22%; }
 .pitch-felt-group .pitch-felt-note { margin-top: 5px; }
 .pitch-felt-summary > .pitch-felt-note { border-top: 1px solid #e1eed846; padding-top: 6px; }
 button.pitch-point-chip { cursor: pointer; touch-action: manipulation; }
-button.pitch-point-chip:hover .pitch-mark-face { transform: translateY(-2px); }
+button.pitch-point-chip .pitch-mark-face {
+  box-shadow: 0 2px 5px #00170f66, inset 0 0 0 1px rgba(19, 36, 43, 0.14);
+  transition: transform 120ms ease, box-shadow 120ms ease;
+}
+button.pitch-point-chip .pitch-mark-value {
+  text-decoration: underline dotted rgba(255, 249, 235, 0.58);
+  text-underline-offset: 3px;
+  text-decoration-thickness: 1.5px;
+}
+@media (hover: hover) and (pointer: fine) {
+  button.pitch-point-chip:not(:disabled):not([aria-disabled="true"]):hover .pitch-mark-face {
+    transform: translateY(-2px);
+    box-shadow: 0 0 0 2px rgba(255, 223, 151, 0.85), 0 4px 10px #00170f77;
+  }
+  button.pitch-point-chip:not(:disabled):not([aria-disabled="true"]):hover .pitch-mark-value {
+    text-decoration-style: solid;
+    text-decoration-color: #ffdf97;
+  }
+}
 button.pitch-point-chip:focus-visible { outline: 2px solid #ffdf97; outline-offset: 1px; }
 
 .pitch-score-classic .pitch-point-chip { flex-basis: 62px; }

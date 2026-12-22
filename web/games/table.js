@@ -20,31 +20,73 @@ export function getRootState(root, init = () => ({}), scope = 'default') {
 export function lockActionButtons(container, { timeout = 1500, feedbackEl = null, onUnlock = null } = {}) {
   if (!container) return () => {};
   const targets = container.matches?.('button')
-    ? (container.disabled ? [] : [container])
-    : [...container.querySelectorAll('button:not(:disabled)')];
+    ? (container.disabled || container.dataset?.pending === 'true' ? [] : [container])
+    : [...container.querySelectorAll('button:not(:disabled)')].filter((b) => b.dataset?.pending !== 'true');
   container.setAttribute?.('aria-busy', 'true');
-  for (const btn of targets) btn.disabled = true;
+  if (container.dataset) container.dataset.pending = 'true';
+  for (const btn of targets) {
+    btn.dataset.pending = 'true';
+    btn.setAttribute('aria-busy', 'true');
+  }
+  const blockerRoot = (container.matches?.('button') && container.parentNode) ? container.parentNode : container;
   let done = false;
   let timer = null;
+  let slowTimer = null;
   let observer = null;
+  const blockInteraction = (e) => {
+    if (!container.isConnected) {
+      unlock();
+      return;
+    }
+    if (e.target && container.contains(e.target)) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }
+  };
+  blockerRoot.addEventListener?.('click', blockInteraction, true);
+  blockerRoot.addEventListener?.('dblclick', blockInteraction, true);
+
   function unlock() {
     if (done) return;
     done = true;
     if (timer != null) clearTimeout(timer);
+    if (slowTimer != null) clearTimeout(slowTimer);
     observer?.disconnect();
+    blockerRoot.removeEventListener?.('click', blockInteraction, true);
+    blockerRoot.removeEventListener?.('dblclick', blockInteraction, true);
+    container.removeAttribute?.('aria-busy');
+    if (container.dataset) {
+      delete container.dataset.pending;
+      delete container.dataset.pendingSlow;
+    }
+    for (const btn of targets) {
+      delete btn.dataset.pending;
+      delete btn.dataset.pendingSlow;
+      btn.removeAttribute('aria-busy');
+    }
     if (container.isConnected) {
-      container.removeAttribute?.('aria-busy');
-      for (const btn of targets) {
-        if (btn.isConnected) btn.disabled = false;
-      }
       onUnlock?.();
     }
   }
+
+  slowTimer = setTimeout(() => {
+    slowTimer = null;
+    if (done) return;
+    if (!container.isConnected) {
+      unlock();
+      return;
+    }
+    if (container.dataset) container.dataset.pendingSlow = 'true';
+    for (const btn of targets) {
+      if (btn.isConnected) btn.dataset.pendingSlow = 'true';
+    }
+  }, 250);
+
   if (timeout > 0) timer = setTimeout(unlock, timeout);
   const fb = feedbackEl || (typeof document !== 'undefined' ? document.getElementById('table-feedback') : null);
   if (fb && typeof MutationObserver !== 'undefined') {
     observer = new MutationObserver(() => {
-      if (fb.textContent && fb.textContent.trim()) unlock();
+      if (!container.isConnected || (fb.textContent && fb.textContent.trim())) unlock();
     });
     observer.observe(fb, { childList: true, characterData: true, subtree: true });
   }

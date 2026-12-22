@@ -33,7 +33,7 @@ const config: CapacitorConfig = {
   },
   android: {
     allowMixedContent: true,
-    captureInput: true,
+    captureInput: false,
     webContentsDebuggingEnabled: false,
     appendUserAgent: "FamilyCardHouseAndroid/0.3.6",
   },

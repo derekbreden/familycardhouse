@@ -430,6 +430,7 @@ export function renderCardBack({
   const tag = playable || onClick ? 'button' : 'div';
   const node = document.createElement(tag);
   if (tag === 'button') node.type = 'button';
+  node.draggable = false;
   node.className = 'fch-card back' + (compact ? ' compact' : '') + (playable ? ' playable' : '');
   node.innerHTML = deckIndex == null ? roadBack : nertsBack(deckIndex);
   if (onClick) {
@@ -465,6 +466,7 @@ export function renderCardEl(
   const tag = playable || onClick ? 'button' : 'div';
   const node = document.createElement(tag);
   if (tag === 'button') node.type = 'button';
+  node.draggable = false;
 
   const p = cardParts(card);
   const isTrump = Boolean(pitchRole?.isTrump);

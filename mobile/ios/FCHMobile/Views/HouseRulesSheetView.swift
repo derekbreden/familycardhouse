@@ -13,11 +13,14 @@ struct HouseRulesSheetView: View {
     private let original: HouseRules
     private let exampleTrump: WireSuit?
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var rules: HouseRules
     @State private var expanded: Bool
     @State private var invalidTarget = false
     @State private var saving = false
     @State private var error: String?
+    @State private var focusDismissTrigger = 0
+    @FocusState private var focusedNumberKey: String?
 
     init(_ rules: HouseRules, use: Use, trump: WireSuit? = nil, expanded: Bool = false,
          onSave: ((HouseRules) async throws -> Void)? = nil) {
@@ -58,7 +61,11 @@ struct HouseRulesSheetView: View {
             canFinish: !saving && !invalidTarget,
             onFinish: finish,
             secondaryAction: editing ? "Cancel" : nil,
-            onSecondary: { dismiss() }
+            onSecondary: {
+                focusedNumberKey = nil
+                focusDismissTrigger += 1
+                dismiss()
+            }
         ) {
             if rules.kind != .pitch {
                 HStack(alignment: .firstTextBaseline) {
@@ -81,7 +88,12 @@ struct HouseRulesSheetView: View {
             if !(use.isSolo && rules.kind == .bridge) {
                 RoomLine()
                 Button {
-                    expanded.toggle()
+                    HouseHaptics.selection()
+                    focusedNumberKey = nil
+                    focusDismissTrigger += 1
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                        expanded.toggle()
+                    }
                 } label: {
                     HStack {
                         Text("House variations").font(.body.weight(.semibold))
@@ -93,13 +105,19 @@ struct HouseRulesSheetView: View {
                     .frame(minHeight: 54)
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(RoomRowPressStyle())
                 .accessibilityValue(expanded ? "Expanded" : "Collapsed")
                 if expanded {
                     variations
                 }
             }
         }
+        #if os(iOS)
+        .modifier(NumberPadDoneToolbar(enabled: rules.kind == .nerts || rules.kind == .rollingGreen,
+                                       isFocused: focusedNumberKey != nil) {
+            focusedNumberKey = nil
+        })
+        #endif
         .disabled(saving)
         .interactiveDismissDisabled(saving)
         .alert("Couldn’t save the rules", isPresented: Binding(
@@ -112,6 +130,8 @@ struct HouseRulesSheetView: View {
     }
 
     private func finish() {
+        focusedNumberKey = nil
+        focusDismissTrigger += 1
         if !editing { dismiss() }
         else { save() }
     }
@@ -136,7 +156,10 @@ struct HouseRulesSheetView: View {
             if use.isSolo {
                 RoomChoices(title: "Players", choices: [4, 5, 6], selection: Binding(
                     get: { rules.seats },
-                    set: { rules.choosePitchSeats($0) }
+                    set: {
+                        focusDismissTrigger += 1
+                        rules.choosePitchSeats($0)
+                    }
                 )) { count in
                     switch count {
                     case 4: "4 · Partners"
@@ -146,7 +169,8 @@ struct HouseRulesSheetView: View {
                 }
                 RoomLine()
             }
-            PitchRulesView(rules: $rules, editable: use.editable, invalidTarget: $invalidTarget, trump: exampleTrump)
+            PitchRulesView(rules: $rules, editable: use.editable, invalidTarget: $invalidTarget,
+                           trump: exampleTrump, dismissFocusTrigger: focusDismissTrigger)
         case .tiles:
             options("Word lookup", "auto_challenge_all_words", [(true, "Every word"), (false, "On challenge")])
             if !rules.flag("auto_challenge_all_words") {
@@ -178,7 +202,8 @@ struct HouseRulesSheetView: View {
     private var variations: some View {
         switch rules.kind {
         case .pitch:
-            PitchVariationsView(rules: $rules, editable: use.editable, suit: exampleTrump ?? .hearts)
+            PitchVariationsView(rules: $rules, editable: use.editable, suit: exampleTrump ?? .hearts,
+                                onInteraction: { focusDismissTrigger += 1 })
         case .tiles:
             options("Extra Q, Z & X tiles in the bag", "extra_high_value_tiles",
                     [(0, "None"), (1, "+1 each"), (2, "+2 each")])
@@ -240,30 +265,68 @@ struct HouseRulesSheetView: View {
     @ViewBuilder
     private func number(_ title: String, _ key: String, range: ClosedRange<Int>) -> some View {
         let value = rules.count(key)
+        let lower = min(value, range.lowerBound)
+        let upper = max(value, range.upperBound)
         if use.editable {
-            Stepper(value: Binding(
-                get: { rules.count(key) },
-                set: { rules[key] = .from($0) }
-            ), in: min(value, range.lowerBound)...max(value, range.upperBound)) {
-                HStack {
-                    Text(title)
-                    Spacer(minLength: 4)
-                    TextField(title, value: Binding(
-                        get: { rules.count(key) },
-                        set: { rules[key] = .from(min(max($0, range.lowerBound), range.upperBound)) }
-                    ), format: .number.grouping(.never))
-                    #if os(iOS)
-                    .keyboardType(.numberPad)
-                    #endif
-                    .textFieldStyle(.plain)
-                    .fontWeight(.semibold)
-                    .monospacedDigit()
-                    .multilineTextAlignment(.trailing)
-                    .frame(width: 62).frame(minHeight: 44)
-                    .foregroundStyle(Room.accent).padding(.trailing, 10)
+            HStack(spacing: 10) {
+                Text(title)
+                    .font(.body)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 4)
+                TextField(title, value: Binding(
+                    get: { rules.count(key) },
+                    set: { rules[key] = .from(min(max($0, range.lowerBound), range.upperBound)) }
+                ), format: .number.grouping(.never))
+                .focused($focusedNumberKey, equals: key)
+                #if os(iOS)
+                .keyboardType(.numberPad)
+                #endif
+                .textFieldStyle(.plain)
+                .font(.body.weight(.semibold))
+                .monospacedDigit()
+                .multilineTextAlignment(.trailing)
+                .foregroundStyle(Room.accent)
+                .padding(.horizontal, 10)
+                .frame(width: 66, height: 44)
+                .background(Room.ground.opacity(0.65), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .strokeBorder(focusedNumberKey == key ? Room.accent : Room.rule, lineWidth: focusedNumberKey == key ? 2 : 1)
+                )
+
+                HStack(spacing: 6) {
+                    Button {
+                        focusedNumberKey = nil
+                        HouseHaptics.selection()
+                        rules[key] = .from(max(lower, rules.count(key) - 1))
+                    } label: {
+                        Image(systemName: "minus")
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(Room.accent)
+                            .frame(width: 44, height: 44)
+                            .background(Room.accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+                    .buttonStyle(RoomChoicePressStyle(cornerRadius: 10))
+                    .disabled(value <= lower)
+                    .accessibilityLabel("Decrease \(title)")
+
+                    Button {
+                        focusedNumberKey = nil
+                        HouseHaptics.selection()
+                        rules[key] = .from(min(upper, rules.count(key) + 1))
+                    } label: {
+                        Image(systemName: "plus")
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(Room.accent)
+                            .frame(width: 44, height: 44)
+                            .background(Room.accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+                    .buttonStyle(RoomChoicePressStyle(cornerRadius: 10))
+                    .disabled(value >= upper)
+                    .accessibilityLabel("Increase \(title)")
                 }
             }
-            .font(.body)
+            .padding(.vertical, 6)
             .frame(minHeight: 56)
         } else {
             readout(title, String(value))
@@ -291,6 +354,29 @@ struct HouseRulesSheetView: View {
             .padding(.bottom, 14)
     }
 }
+
+#if os(iOS)
+private struct NumberPadDoneToolbar: ViewModifier {
+    let enabled: Bool
+    let isFocused: Bool
+    let dismissKeyboard: () -> Void
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content.toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    if isFocused {
+                        Spacer()
+                        Button("Done", action: dismissKeyboard)
+                    }
+                }
+            }
+        } else {
+            content
+        }
+    }
+}
+#endif
 
 struct WoodenLetter: View {
     let letter: String

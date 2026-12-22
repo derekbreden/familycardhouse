@@ -63,6 +63,7 @@ struct HouseSheet: View {
                     ScrollView {
                         sheetBody
                     }
+                    .scrollDismissesKeyboard(.interactively)
                 } else {
                     sheetBody
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -156,8 +157,9 @@ struct HouseSheet: View {
                             .padding(.horizontal, 12)
                             .frame(minHeight: 46)
                             .background(Room.accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(RoomChoicePressStyle(cornerRadius: 12))
                     }
                 }
                 .frame(maxWidth: .infinity)
@@ -196,10 +198,13 @@ struct HouseSheet: View {
                     .padding(.bottom, 6)
                 ForEach(room.pending) { knock in
                     let decline = Button { update(.answerKnock(id: knock.id, admit: false)) } label: {
-                        Text("Decline").frame(minHeight: 44)
+                        Text("Decline")
+                            .foregroundStyle(Room.warning)
+                            .padding(.horizontal, 10)
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(Room.warning)
+                    .buttonStyle(RoomRowPressStyle())
 
                     let admit = Button("Let \(knock.guestName) in") {
                         update(.answerKnock(id: knock.id, admit: true))
@@ -244,17 +249,18 @@ struct HouseSheet: View {
                     if seat.role == .host {
                         Text("Host")
                             .font(.caption.weight(.semibold))
-                            .foregroundStyle(Room.accent)
+                            .foregroundStyle(Room.muted)
                             .padding(.horizontal, 7)
                             .padding(.vertical, 2)
-                            .background(Room.accent.opacity(0.10), in: Capsule())
+                            .background(Room.ground, in: Capsule())
+                            .overlay(Capsule().strokeBorder(Room.rule, lineWidth: 1))
                     }
                     Spacer()
                     let here = seat.id == room.yourSeatID || room.onlineSeatIDs.contains(seat.id)
                     let playing = room.playingSeatIDs.contains(seat.id)
                     Text(here ? (playing ? room.invitation?.game.shortTitle ?? "Playing" : "On the call") : "Away")
-                        .font(.subheadline)
-                        .foregroundStyle(here ? Room.accent : Room.muted)
+                        .font(.subheadline.weight(here ? .medium : .regular))
+                        .foregroundStyle(here ? Room.ink : Room.muted)
                 }
                 .padding(.vertical, 6)
             }
@@ -282,8 +288,9 @@ struct HouseSheet: View {
                         }
                         .padding(.vertical, 10)
                         .frame(minHeight: 48)
+                        .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(RoomRowPressStyle())
                 } else {
                     RoomRow(
                         title: exportingBackup ? "Preparing backup…" : "Back up your house",
@@ -368,6 +375,7 @@ struct InvitationEditor: View {
     @State private var title = ""
     @State private var saving = false
     @State private var failed = false
+    @FocusState private var editingTitle: Bool
 
     init(session: HouseSessionModel, room: LiveHouseRoomState, gameID: String, game: GameKind) {
         self.session = session
@@ -381,11 +389,27 @@ struct InvitationEditor: View {
     var body: some View {
         RoomSheet(title: "Invitation", subtitle: game.title,
                   action: saving ? "Saving…" : "Save", canFinish: !saving, onFinish: save,
-                  secondaryAction: "Cancel", onSecondary: { if !saving { dismiss() } }) {
-            Text("Game name").font(.subheadline.weight(.medium)).foregroundStyle(Room.muted).padding(.top, 16)
-            TextField(game.title, text: $title)
+                  secondaryAction: "Cancel", onSecondary: { if !saving { editingTitle = false; dismiss() } }) {
+            Text("Game name")
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(Room.muted)
+                .padding(.top, 16)
+                .padding(.bottom, 6)
+            TextField(game.title, text: $title, prompt: Text(game.title).foregroundStyle(Room.muted))
+                .focused($editingTitle)
                 .textFieldStyle(.plain)
+                .foregroundStyle(Room.ink)
+                .tint(Room.accent)
+                .submitLabel(.done)
+                .onSubmit { editingTitle = false }
+                .padding(.horizontal, 12)
                 .frame(minHeight: 48)
+                .background(Room.ground, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .strokeBorder(editingTitle ? Room.accent : Room.rule, lineWidth: editingTitle ? 2 : 1)
+                )
+                .padding(.bottom, 8)
                 .onChange(of: title) { _, text in title = String(text.unicodeScalars.prefix(48)) }
             RoomLine()
             RoomPicker(title: "Players expected",
@@ -416,6 +440,7 @@ struct InvitationEditor: View {
     }
 
     private func save() {
+        editingTitle = false
         guard gameID == room.gameID, game == room.openGame else { dismiss(); return }
         let clean = title.trimmingCharacters(in: .whitespacesAndNewlines)
         saving = true

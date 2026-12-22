@@ -16,6 +16,16 @@ function currentViewFromHash() {
   return key === 'family' || Object.hasOwn(VIEWS, key) ? key : 'home';
 }
 
+let keyboardNav = false;
+window.addEventListener('keydown', (event) => {
+  if (event.key === 'Tab' || event.key === 'Enter' || event.key === ' ' || event.key.startsWith('Arrow')) {
+    keyboardNav = true;
+  }
+}, true);
+window.addEventListener('pointerdown', () => {
+  keyboardNav = false;
+}, true);
+
 function renderView(name) {
   if (name !== 'join' && $('invite-scanner').open) $('invite-scanner').close();
   const active = name === 'family' ? 'home' : name;
@@ -28,6 +38,16 @@ function renderView(name) {
   back.hidden = name === 'home';
   back.querySelector('span').textContent = name === 'family' ? 'Play' :
     history.state?.from === 'family' ? 'Back' : 'Home';
+  if (keyboardNav) {
+    const headingId = VIEWS[active].getAttribute('aria-labelledby');
+    const heading = headingId ? $(headingId) : null;
+    if (heading) {
+      heading.tabIndex = -1;
+      heading.focus({ preventScroll: true });
+    }
+  } else if (document.activeElement instanceof HTMLElement && document.activeElement !== document.body) {
+    document.activeElement.blur();
+  }
   window.scrollTo(0, 0);
 }
 
@@ -146,11 +166,27 @@ async function handleCloudSubscribe() {
   const status = $('cloud-status');
   const productId = button.dataset.productId || 'fch_cloud_house_monthly';
   const originalLabel = button.textContent;
+  const billingAvailable = Boolean(window.fchPlayBillingAvailable);
+
+  status.className = 'cloud-status';
+  status.replaceChildren();
+
+  if (!billingAvailable || typeof bridge?.subscribeCloudHouse !== 'function') {
+    let message = 'Google Play can’t start a subscription here. You can still play all 6 games offline or join a family table for free.';
+    if (typeof bridge?.subscribeCloudHouse === 'function') {
+      try {
+        const result = await bridge.subscribeCloudHouse({ productId });
+        if (result?.message) message = result.message;
+      } catch {
+        // Keep calm guidance without pretending to connect.
+      }
+    }
+    status.textContent = message;
+    return;
+  }
 
   button.disabled = true;
   button.textContent = 'Connecting to Google Play…';
-  status.className = 'cloud-status';
-  status.replaceChildren();
 
   try {
     const result = await bridge.subscribeCloudHouse({ productId });
@@ -230,6 +266,15 @@ function stopCamera() {
   preview.srcObject = null;
 }
 scanner.onclose = stopCamera;
+scanner.addEventListener('click', (event) => {
+  if (event.target === scanner) scanner.close();
+});
+scanner.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && scanner.open) {
+    event.preventDefault();
+    scanner.close();
+  }
+});
 window.addEventListener('pagehide', stopCamera);
 $('scan-cancel').onclick = () => scanner.close();
 if (navigator.mediaDevices?.getUserMedia) {
@@ -310,7 +355,9 @@ async function applyLocalizedCloudPrice() {
   if (subscribeBtn) subscribeBtn.textContent = `Subscribe · ${label}`;
 }
 
-window.addEventListener('hashchange', () => renderView(currentViewFromHash()));
+const syncView = () => renderView(currentViewFromHash());
+window.addEventListener('hashchange', syncView);
+window.addEventListener('popstate', syncView);
 renderView(currentViewFromHash());
 void applyLocalizedCloudPrice();
 showHouses(await bridge.listSavedHouses());

@@ -14,7 +14,7 @@
   <div class="app-shell">
     <header class="topbar">
       <div class="topbar-left">
-        <button id="menu" disabled class="btn chrome-pill" aria-haspopup="dialog" aria-label="Table menu">
+        <button type="button" id="menu" disabled class="btn chrome-pill" aria-haspopup="dialog" aria-label="Table menu">
           <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16"><path d="M1 3h14M1 8h14M1 13h14" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
           Menu
         </button>
@@ -28,13 +28,13 @@
           <div class="opening" role="status">
             <p id="loading">Setting the table…</p>
             <noscript>Turn on JavaScript to play.</noscript>
-            <button class="btn" id="retry" hidden>Try again</button>
+            <button type="button" class="btn" id="retry" hidden>Try again</button>
             <a href="../index.html#solo">Choose another game</a>
           </div>
         </div>
         <p id="table-feedback" class="feedback" role="alert"></p>
         <p id="summary" class="game-center-summary" role="status"></p>
-        <button id="again" class="btn primary" hidden>Play again</button>
+        <button type="button" id="again" class="btn primary" hidden>Play again</button>
       </section>
     </main>
   </div>

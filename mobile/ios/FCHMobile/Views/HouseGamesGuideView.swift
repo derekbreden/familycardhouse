@@ -9,7 +9,7 @@ struct HouseGamesGuideView: View {
     var body: some View {
         RoomSheet(title: "House Rules") {
             ForEach(GameKind.allCases) { kind in
-                GameRow(rules: session.soloSetup(kind)) {
+                GameRow(rules: session.soloSetup(kind), prefs: session.personalPrefs) {
                     selected = kind
                 }
                 RoomLine()

@@ -61,12 +61,18 @@ struct WelcomeHomeView: View {
 
     private func familyLayout(isTablet: Bool, narrow: Bool, back: @escaping () -> Void) -> some View {
         VStack(spacing: 0) {
-            Button(action: back) {
-                Label("Play", systemImage: "chevron.backward").frame(minHeight: 44)
+            Button {
+                HouseHaptics.light()
+                back()
+            } label: {
+                Label("Play", systemImage: "chevron.backward")
+                    .padding(.horizontal, 8)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
             }
             .font(.body.weight(.medium))
             .foregroundStyle(HousePalette.brandCreamText)
-            .buttonStyle(.plain)
+            .buttonStyle(FeltChromePressStyle())
             .frame(maxWidth: .infinity, alignment: .leading)
             Spacer(minLength: 18)
             Text("Play together")
@@ -160,7 +166,8 @@ struct WelcomeHomeView: View {
                 title: hosted.houseName,
                 subtitle: "Always open",
                 cta: "Open house",
-                isLive: true
+                isLive: true,
+                isOffline: false
             ) {
                 HouseHaptics.light()
                 session.openHostedCloudHouse()
@@ -171,7 +178,8 @@ struct WelcomeHomeView: View {
                 title: house.name,
                 subtitle: returningStatusText(for: house, status: live),
                 cta: "Sit down",
-                isLive: live == .online
+                isLive: live == .online,
+                isOffline: live == .offline
             ) {
                 HouseHaptics.light()
                 session.openSavedBookmark(house)
@@ -184,12 +192,17 @@ struct WelcomeHomeView: View {
         subtitle: String,
         cta: String,
         isLive: Bool,
+        isOffline: Bool = false,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
             HStack(spacing: 12) {
                 Circle()
-                    .fill(isLive ? HousePalette.liveEmerald : HousePalette.brandWarmGold.opacity(0.65))
+                    .fill(
+                        isLive
+                            ? HousePalette.liveEmerald
+                            : (isOffline ? HousePalette.textMuted.opacity(0.60) : HousePalette.brandWarmGold.opacity(0.65))
+                    )
                     .frame(width: 9, height: 9)
 
                 VStack(alignment: .leading, spacing: 2) {
@@ -211,10 +224,19 @@ struct WelcomeHomeView: View {
                     Image(systemName: "arrow.right")
                         .font(.system(size: 12.5, weight: .bold))
                 }
-                .foregroundStyle(HousePalette.brandInk)
+                .foregroundStyle(isOffline ? HousePalette.brandCreamText.opacity(0.90) : HousePalette.brandInk)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 8)
-                .background(HousePalette.brandPlayGold, in: Capsule(style: .circular))
+                .background(
+                    isOffline ? HousePalette.raised.opacity(0.88) : HousePalette.brandPlayGold,
+                    in: Capsule(style: .circular)
+                )
+                .overlay {
+                    if isOffline {
+                        Capsule(style: .circular)
+                            .strokeBorder(HousePalette.brandCreamText.opacity(0.24), lineWidth: 1)
+                    }
+                }
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
@@ -307,22 +329,22 @@ struct WelcomeHomeView: View {
         let detailSize: CGFloat = isTablet ? 13.5 : (narrow ? 11.5 : 12)
 
         return HStack(alignment: .top, spacing: isTablet ? 16 : 10) {
-            // LEFT (Path B): NOT A BUTTON — pure figure-ground contrast directly on felt.
-            // Zero card background, zero border, zero price, zero CTA button, 100% opacity.
+            // LEFT (Path B): NOT A BUTTON — calm informational note directly on felt.
+            // Zero card background, zero border, zero price, zero CTA button.
             VStack(spacing: 0) {
                 HostOptionArtworkView(kind: .laptop, onDarkFelt: true)
                     .frame(height: artworkHeight)
                     .padding(.bottom, 12)
 
                 Text("At your house")
-                    .font(.system(size: titleSize, weight: .heavy))
-                    .foregroundStyle(HousePalette.brandCreamText)
+                    .font(.system(size: titleSize, weight: .bold))
+                    .foregroundStyle(HousePalette.brandCreamText.opacity(0.92))
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
 
                 Text("Mac or Windows")
-                    .font(.system(size: accentSize, weight: .bold))
-                    .foregroundStyle(HousePalette.brandWarmGold)
+                    .font(.system(size: accentSize, weight: .semibold))
+                    .foregroundStyle(HousePalette.brandBridgeText)
                     .padding(.top, 5)
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
@@ -332,17 +354,27 @@ struct WelcomeHomeView: View {
                     Text("Keep it awake")
                 }
                 .font(.system(size: detailSize, weight: .medium))
-                .foregroundStyle(HousePalette.brandSageText)
+                .foregroundStyle(HousePalette.brandSageText.opacity(0.92))
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 6)
 
-                Text(verbatim: "Get the desktop app at familycardhouse.com")
-                    .font(.system(size: max(11, detailSize - 0.5), weight: .medium))
-                    .foregroundStyle(HousePalette.brandBridgeText.opacity(0.88))
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 6)
+                Rectangle()
+                    .fill(HousePalette.brandCreamText.opacity(0.16))
+                    .frame(width: 44, height: 1)
+                    .padding(.top, 9)
+
+                (
+                    Text("Get the desktop app at ")
+                        .foregroundStyle(HousePalette.brandSageText.opacity(0.90))
+                    + Text(verbatim: "familycardhouse.com")
+                        .fontWeight(.semibold)
+                        .foregroundStyle(HousePalette.brandCreamText.opacity(0.94))
+                )
+                .font(.system(size: max(11, detailSize - 0.5), weight: .medium))
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 7)
             }
             .padding(.horizontal, 6)
             .padding(.vertical, 16)
@@ -386,6 +418,15 @@ struct WelcomeHomeView: View {
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 6)
+
+                    HStack(spacing: 3) {
+                        Text(activeHostedHouse != nil ? "Open house" : "Details")
+                        Image(systemName: "chevron.forward")
+                            .font(.system(size: max(10, detailSize - 1.5), weight: .bold))
+                    }
+                    .font(.system(size: max(11.5, detailSize), weight: .bold))
+                    .foregroundStyle(HousePalette.brandFelt)
+                    .padding(.top, 9)
                 }
                 .padding(.horizontal, narrow ? 5 : 10)
                 .padding(.vertical, 16)
@@ -419,7 +460,8 @@ struct WelcomeHomeView: View {
             .font(.system(size: isTablet ? 16 : 14.5, weight: .medium))
             .frame(minHeight: 48)
             .padding(.horizontal, 12)
+            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
+        .buttonStyle(FeltChromePressStyle())
     }
 }

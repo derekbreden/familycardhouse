@@ -8,6 +8,11 @@ const table = document.getElementById('menu');
 // to a newly navigated WebView when it handles the page's first plugin message.
 App?.addListener('backButton', () => {
   if (window.fchTableBack?.()) return;
+  const openDialog = document.querySelector?.('dialog[open]');
+  if (openDialog) {
+    openDialog.close();
+    return;
+  }
   if (table) {
     if (!table.disabled) return;
     location.replace('../index.html#solo');
@@ -50,6 +55,7 @@ const rawBilling = PlayBilling || FchPlayBilling;
 const billing = rawBilling && typeof rawBilling.purchaseSubscription === 'function'
   ? rawBilling
   : undefined;
+window.fchPlayBillingAvailable = Boolean(billing);
 
 window.fchNativeReady = installFchAndroidBridge(window, {
   storage,

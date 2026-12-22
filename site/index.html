@@ -85,12 +85,12 @@
     <section id="home" class="felt" aria-labelledby="house-name" tabindex="-1">
       <div class="landscape" aria-hidden="true"></div>
       <div class="company" aria-hidden="true">
-        <img class="court king" src="illustrations/king.svg" width="360" height="504" alt="">
+        <img class="court king" src="illustrations/king.svg" width="360" height="504" alt="" draggable="false">
         <svg class="mark" viewBox="0 0 120 120"><use href="icon.svg#cards"/></svg>
-        <img class="court queen" src="illustrations/queen.svg" width="360" height="504" alt="">
+        <img class="court queen" src="illustrations/queen.svg" width="360" height="504" alt="" draggable="false">
       </div>
       <h1 id="house-name">
-        <img class="name" src="wordmark.svg" alt="Family Card House" width="591" height="270">
+        <img class="name" src="wordmark.svg" alt="Family Card House" width="591" height="270" draggable="false">
       </h1>
       <p class="sunday">Play five-handed Pitch and more on video.<br>Stay and talk after the last hand.</p>
       <nav class="entry" aria-label="At the table">
@@ -124,14 +124,14 @@
             <div id="turn" role="status" aria-live="polite"></div>
             <div id="cards"></div>
             <div id="after" hidden>
-              <button id="replay"><span>Deal again</span></button>
+              <button id="replay" type="button"><span>Deal again</span></button>
             </div>
           </div>
         </div>
       </div>
       <div class="under">
         <a href="solo/index.html?game=pitch">Play a full game of Pitch →</a>
-        <button id="reset" hidden>Start over</button>
+        <button id="reset" type="button" hidden>Start over</button>
         <a href="#solo">All six games</a>
       </div>
     </section>
