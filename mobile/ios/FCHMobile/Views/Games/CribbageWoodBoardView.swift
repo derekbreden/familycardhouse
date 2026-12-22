@@ -62,7 +62,7 @@ struct CribbageTrackTone: Sendable {
 /// Lacquered honey-birch wooden Cribbage board modeled on Brand's `board.mjs`:
 /// endgrain bevel, woodgrain streaks, brass corner screws, drilled 5-hole streets with curved
 /// U-turn bends at 30/60/90/120, skunk line at 90 (or 30 on 61-hole games), 121 finish hole,
-/// 3D glossy pegs with arc leapfrog animation, and 16-char 4-tier player names on the left plaque.
+/// 3D glossy pegs with arc leapfrog animation, and 2-tier static-width player names on the left plaque.
 struct CribbageWoodBoardView: View {
     @Environment(\.tableSeats) private var tableSeats
     @Environment(\.colorScheme) private var colorScheme
@@ -87,15 +87,16 @@ struct CribbageWoodBoardView: View {
 
     private var boardHeight: CGFloat {
         let count = max(2, tracks.count)
+        let hasPartners = tracks.contains { $0.members.count > 1 }
         if count <= 2 {
-            if landscapeCompact { return 76 }
-            return compact ? 96 : 138
+            if landscapeCompact { return hasPartners ? 86 : 76 }
+            return compact ? (hasPartners ? 112 : 98) : (hasPartners ? 156 : 138)
         } else if count == 3 {
-            if landscapeCompact { return 98 }
-            return compact ? 124 : 176
+            if landscapeCompact { return 102 }
+            return compact ? 130 : 178
         } else {
-            if landscapeCompact { return 118 }
-            return compact ? 150 : 212
+            if landscapeCompact { return 122 }
+            return compact ? 156 : 216
         }
     }
 
@@ -134,7 +135,7 @@ struct CribbageWoodBoardView: View {
             ZStack(alignment: .topLeading) {
                 woodBoardCanvas(metrics: metrics, isDark: isDark)
 
-                // Left wood plaque with 16-char 4-tier player names & tabular scores
+                // Left wood plaque with 2-tier static-width player names & tabular scores
                 leftWoodPlaque(metrics: metrics, isDark: isDark)
 
                 // 3D glossy pegs (rear stationary + front leaping smoothly around the bend)
@@ -545,17 +546,17 @@ struct CribbageWoodBoardView: View {
             green: (isDark ? 20.0 : 29.0) / 255.0,
             blue: (isDark ? 9.0 : 12.0) / 255.0
         )
-        let plaqueX = metrics.slabRect.minX + (compact ? 13 : 20)
-        let plaqueW = max(44, metrics.plaqueDividerX - plaqueX - (compact ? 4 : 8))
+        let plaqueX = metrics.slabRect.minX + (compact ? 10 : 16)
+        let plaqueW = max(56, metrics.plaqueDividerX - plaqueX - (compact ? 4 : 8))
         let preferredNameSize: CGFloat = {
-            if tracks.count >= 3 { return landscapeCompact ? 10.5 : (compact ? 11.5 : 14) }
-            if landscapeCompact { return 11.5 }
-            return compact ? 13 : 16.5
+            if tracks.count >= 3 { return landscapeCompact ? 12 : (compact ? 12 : 14) }
+            if landscapeCompact { return 12 }
+            return compact ? 13 : 16
         }()
         let scoreSize: CGFloat = {
             if tracks.count >= 3 { return landscapeCompact ? 13 : (compact ? 15 : 20) }
-            if landscapeCompact { return 15 }
-            return compact ? 18 : 25
+            if landscapeCompact { return 14.5 }
+            return compact ? 17.5 : 24
         }()
 
         return ZStack(alignment: .topLeading) {
@@ -565,22 +566,23 @@ struct CribbageWoodBoardView: View {
                 let memberNames = track.members.map { tableSeats.displayName($0, selfSeatID: selfSeatID) }
                 let isLapTwo = targetScore > 65 && track.frontPeg > 60
 
-                VStack(spacing: tracks.count >= 3 ? 0 : (compact ? 1 : 2)) {
-                    HStack(spacing: 3.5) {
+                VStack(spacing: memberNames.count > 1 ? 0.5 : (tracks.count >= 3 ? 0 : (compact ? 1 : 2))) {
+                    HStack(alignment: .center, spacing: 3.5) {
                         Circle()
                             .fill(tone.pegMid)
                             .frame(width: compact ? 5.5 : 7, height: compact ? 5.5 : 7)
                             .overlay(Circle().strokeBorder(Color(red: 54.0 / 255.0, green: 30.0 / 255.0, blue: 19.0 / 255.0).opacity(0.65), lineWidth: 0.7))
-                        playerNameGroupText(
-                            memberNames,
-                            separator: " / ",
-                            preferred: preferredNameSize,
-                            weight: .semibold,
-                            design: .serif
-                        )
-                        .foregroundStyle(ink)
-                        .lineLimit(memberNames.count > 1 ? 2 : 1)
-                        .minimumScaleFactor(0.75)
+                        VStack(spacing: 0.5) {
+                            ForEach(Array(memberNames.enumerated()), id: \.offset) { _, memberName in
+                                let nameSize = CGFloat(PlayerName.displayFontSize(for: memberName, preferred: Double(preferredNameSize)))
+                                let nameMinScale = CGFloat(PlayerName.minimumScaleFactor(for: memberName, nominalSize: Double(nameSize)))
+                                Text(memberName)
+                                    .font(.system(size: nameSize, weight: .semibold, design: .serif))
+                                    .foregroundStyle(ink)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(nameMinScale)
+                            }
+                        }
                     }
 
                     HStack(alignment: .firstTextBaseline, spacing: 3) {
@@ -675,9 +677,9 @@ private struct CribbageBoardMetrics {
     }
 
     var plaqueDividerX: CGFloat {
-        let ratio: CGFloat = landscapeCompact ? 0.22 : (compact ? (hasPartnerTrack ? 0.30 : 0.265) : (hasPartnerTrack ? 0.225 : 0.20))
-        let minW: CGFloat = landscapeCompact ? 84 : (compact ? (hasPartnerTrack ? 96 : 88) : 122)
-        let maxW: CGFloat = compact ? 124 : 186
+        let ratio: CGFloat = landscapeCompact ? 0.24 : (compact ? (hasPartnerTrack ? 0.31 : 0.285) : (hasPartnerTrack ? 0.23 : 0.21))
+        let minW: CGFloat = landscapeCompact ? 96 : (compact ? 104 : 126)
+        let maxW: CGFloat = compact ? 132 : 190
         return min(maxW, max(minW, slabRect.width * ratio))
     }
 

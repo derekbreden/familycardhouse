@@ -1734,23 +1734,33 @@
   .crib-table[data-seats="4"] .crib-seats > :nth-child(4) { grid-column: 1; grid-row: 2 / 4; align-self: end; margin-bottom: 12px; }
 }
 @media (max-width: 640px) {
+  .table-view:has(.crib-table) .fch-table-toast {
+    left: 106px;
+    right: 8px;
+    margin-inline: auto;
+    width: fit-content;
+    max-width: calc(100vw - 114px);
+    transform: none;
+    padding: 5px 10px;
+    font-size: 0.78rem;
+  }
   .crib-table {
     --seat-w: min(176px, calc(50vw - 12px));
-    --seat-h: clamp(92px, 13.8svh, 132px);
+    --seat-h: clamp(88px, 13.2svh, 126px);
     gap: 4px;
   }
   .crib-table[data-seats="4"] {
-    --seat-h: clamp(78px, 11.4svh, 98px);
+    --seat-h: clamp(74px, 10.8svh, 94px);
   }
   .crib-table[data-seats="3"] {
     --seat-w: min(116px, calc(33.3vw - 10px));
-    --seat-h: clamp(72px, 10.6svh, 92px);
+    --seat-h: clamp(70px, 10.2svh, 88px);
   }
   .crib-seats {
     gap: 22px 8px;
-    padding-top: 16px;
+    padding-top: 28px;
   }
-  .crib-seats[data-seats="3"] { gap: 16px 6px; padding-top: 14px; }
+  .crib-seats[data-seats="3"] { gap: 16px 6px; padding-top: 26px; }
 }
 @media (max-height: 470px) and (orientation: landscape) {
   .crib-table,

@@ -640,7 +640,7 @@ struct BridgeGameView: View {
                 playerName: floorName,
                 highlight: isActive ? BridgePalette.warmGold : nil
             ) {
-                Text(label)
+                Text(floorName)
                     .foregroundStyle(isActive ? BridgePalette.warmGold : BridgePalette.ivory)
             }
             .shadow(color: isActive ? BridgePalette.warmGold.opacity(0.32) : Color.black.opacity(0.28),
@@ -650,14 +650,20 @@ struct BridgeGameView: View {
                 if state.dealer == seat {
                     DealerPuckView(size: compact ? 13 : 15)
                 }
+                let compassTag = shortCompass(compass)
                 if let role {
-                    Text(role)
+                    Text("\(compassTag) · \(role)")
                         .font(.system(size: compact ? 10 : 12, weight: .semibold))
                         .foregroundStyle(BridgePalette.quietSage)
                         .lineLimit(1)
-                } else if snapshot.phase == "play" && count > 0 {
-                    Text("\(count) cards")
+                } else if snapshot.phase == "play" && count > 0 && !isSelf {
+                    Text("\(compassTag) · \(count) cards")
                         .font(.system(size: compact ? 10 : 11.5, weight: .medium).monospacedDigit())
+                        .foregroundStyle(BridgePalette.quietSage.opacity(0.85))
+                        .lineLimit(1)
+                } else if !compassTag.isEmpty {
+                    Text(compassTag)
+                        .font(.system(size: compact ? 10 : 11.5, weight: .medium))
                         .foregroundStyle(BridgePalette.quietSage.opacity(0.85))
                         .lineLimit(1)
                 }
@@ -1041,7 +1047,7 @@ struct BridgeGameView: View {
                 playerName: floorName,
                 highlight: isActive ? BridgePalette.warmGold : nil
             ) {
-                Text(label)
+                Text(floorName)
                     .foregroundStyle(isActive ? BridgePalette.warmGold : BridgePalette.ivory)
             }
             .shadow(color: isActive ? BridgePalette.warmGold.opacity(0.32) : Color.black.opacity(0.28),
@@ -1049,22 +1055,26 @@ struct BridgeGameView: View {
 
             // Calm metadata / traveling warm-gold turn indicator directly on felt
             VStack(spacing: 2) {
-                if state.dealer == seat || role != nil || (!state.dummyExposed && snapshot.phase == "play" && count > 0) {
-                    HStack(spacing: 3.5) {
-                        if state.dealer == seat {
-                            DealerPuckView(size: compact ? 13 : 16)
-                        }
-                        if let role {
-                            Text(role)
-                                .font(.system(size: compact ? 10.5 : 12, weight: .medium))
-                                .foregroundStyle(BridgePalette.quietSage)
-                                .lineLimit(1)
-                        } else if snapshot.phase == "play" && count > 0 {
-                            Text("\(count)")
-                                .font(.system(size: compact ? 10.5 : 12, weight: .medium).monospacedDigit())
-                                .foregroundStyle(BridgePalette.quietSage.opacity(0.85))
-                                .lineLimit(1)
-                        }
+                let compassTag = shortCompass(pair.compass)
+                HStack(spacing: 3.5) {
+                    if state.dealer == seat {
+                        DealerPuckView(size: compact ? 13 : 16)
+                    }
+                    if let role {
+                        Text("\(compassTag) · \(role)")
+                            .font(.system(size: compact ? 10.5 : 12, weight: .medium))
+                            .foregroundStyle(BridgePalette.quietSage)
+                            .lineLimit(1)
+                    } else if !state.dummyExposed && snapshot.phase == "play" && count > 0 {
+                        Text("\(compassTag) · \(count)")
+                            .font(.system(size: compact ? 10.5 : 12, weight: .medium).monospacedDigit())
+                            .foregroundStyle(BridgePalette.quietSage.opacity(0.85))
+                            .lineLimit(1)
+                    } else if !compassTag.isEmpty {
+                        Text(compassTag)
+                            .font(.system(size: compact ? 10.5 : 12, weight: .medium))
+                            .foregroundStyle(BridgePalette.quietSage.opacity(0.85))
+                            .lineLimit(1)
                     }
                 }
 
@@ -1104,7 +1114,6 @@ struct BridgeGameView: View {
     private func selfVideoPod(width: CGFloat, height: CGFloat) -> some View {
         let isActive = isSeatActiveIndicator(seatID)
         let floorName = seatDisplayName(seatID)
-        let label = selfSeatTitle(includeCompass: true)
         return TableCamera(
             seatID: seatID,
             isSelf: true,
@@ -1115,7 +1124,7 @@ struct BridgeGameView: View {
             playerName: floorName,
             highlight: isActive ? BridgePalette.warmGold : nil
         ) {
-            Text(label)
+            Text(floorName)
                 .foregroundStyle(isActive ? BridgePalette.warmGold : BridgePalette.ivory)
         }
         .shadow(color: isActive ? BridgePalette.warmGold.opacity(0.32) : Color.black.opacity(0.28),
