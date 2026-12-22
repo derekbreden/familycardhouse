@@ -115,8 +115,10 @@ For each observed case, keep an invented deal with the same decisions, rules ver
 | --- | --- |
 | Start of an ordinary turn | Lay down groups of at least three of one rank or at least three consecutive cards of **one suit**. Aces run low only. Drawing ends this opportunity. |
 | Draw and discard | Take the top face-up card or any face-down card in the ring. Discard one face up in the middle. A group completed by the draw waits. |
-| Out before drawing | Knock on the table. Decide before the game whether knocking leaves the middle untouched or the knocker draws and discards. That choice can change the next player's draw. |
+| Out before drawing | Lay down the last cards and knock. **The knocker is done.** Play passes clockwise with the face-up card untouched. The house can choose a draw and discard after knocking in [Settings](../bars/ux/settings-design.md) before the game. |
 | After the first knock | Everyone else gets one last turn in order. They can lay down before drawing **and again after drawing**, then discard one. |
+
+**Fives.** With three queens and two unmatched cards, try holding out for five queens. Repeated suits are possible across packs. A run of five in one suit works too. On sixes, two separate groups of three can empty the hand.
 
 **Two aces on sevens.** A♠ 2♠ 3♠ can go down. Q♠ K♠ A♠ cannot. After a knock, play the low run, pick up J♠ and lay J♠ Q♠ K♠. Discard 9♦. A♥ still in hand costs one.
 

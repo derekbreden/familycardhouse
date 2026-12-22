@@ -48,7 +48,7 @@ Use the system sans for controls and a book serif for the game and section names
 | Cribbage | 121 or 61 holes. Count automatically or aloud. | Explain Muggins alongside Count aloud because the engine couples them. Offer skunk tracking separately. |
 | Bridge | Chicago or Rubber. Report a deal limit only when the match has one. | Table-agreed takebacks start off. If enabled in a live house, the proposer and all three other players must agree. Solo has no voting table. |
 | Nerts | The pile starts at 13 cards. Play to 100. | Turn over three at a time unless the house chooses a different count. |
-| Rolling Green Shuffle | Choose enough decks for the ring. [Family play](../../docs/games.md#rolling-green-shuffle) starts with three each and includes wild jokers. | Before play, decide whether knocking leaves the face-up card or the knocker draws and discards. Show what the next player can take. The existing practice deal uses separate settings. |
+| Rolling Green Shuffle | Choose enough decks for the ring. [Family play](../../docs/games.md#rolling-green-shuffle) starts with three each and includes wild jokers. Put **After you knock** alongside the other settings. **You’re done** is the default. **Draw and discard** can change what the next player can take. | Keep the choice out of the deal picker and the turn itself. A change during play applies to the next game. The practice deal has separate mechanics. |
 
 The [settled Pitch contract](../../docs/games.md#settled-rules-of-13-point-pitch) governs the deal, partner, exchange, kitty, burn and score. Saved traditions retain their own name. The launch shelf defaults to 13-point Pitch with a direct toggle to 10-point Pitch. A four-player deal uses fixed partners.
 

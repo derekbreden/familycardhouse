@@ -51,6 +51,8 @@ Play from two different packs to the same ace. Whichever two reaches it first sh
 
 Keep the ring open through the [deal, knock and last turns](../../docs/games.md#rolling-green-shuffle). A player picking the back nearest them and someone reaching across the ring must each get the particular card they touched. A light wash can leave a group together. Preserve the distinction between that observation and any decision about digital shuffling. Never weight a draw by a player's skill or identity.
 
+**The knocker is done.** After laying down the last group and knocking, a new player can take their hands away. Leave the face-up card in place and pass the turn. A house that plays with a final draw and discard can choose that in [Settings](settings-design.md) before the game.
+
 **One draw, two turns to compare.** With three queens, 7♥, 8♥ and K♣, lay the queens and take 9♥. On an ordinary turn the player can discard K♣ and keep the hearts. After a knock the player can put down the hearts immediately and discard K♣. Walk away during the draw. Does the table still make that choice clear? Can someone remember which rank is wild from the deal and remind a neighbor without the app choosing for them?
 
 The web and Apple tables offer **Practice deal**. Their [open differences](game-audits.md#1-rolling-green-shuffle) include losing the choice of a particular back when play starts.
@@ -58,6 +60,8 @@ The web and Apple tables offer **Practice deal**. Their [open differences](game-
 ### The active name and the selected card
 
 In Tiles, a turn label beside a name competed with the name itself. A player can be looking at the other rack when the turn changes. Check whether a single moving signal still identifies the active person after it stops, with motion reduced and after a resize. Switching views must leave that signal with the player who can act.
+
+**The glance over a shoulder.** After EX scores 17, the player whose rack is visible has 29. The other player has 0 and the turn. Someone passing by wants both totals together. The seated player wants their own score in a familiar place. Compare a shared sheet above the board, a score at each end and two aligned totals with the local one on the rack. A bright slip behind one name can read as a second turn signal. Try switching chairs without advancing play, then passing the turn without switching chairs. Can both people read the result after the arithmetic disappears? Keep the breakdown on the sheet. The layout is open.
 
 In Nerts and Cribbage, follow the pointer from the selected card onto Play and back. The whole choice should respond together with no gap, double edge or change of target. Try it where only a corner shows. Keep the light face and strong edge of Play legible on both backgrounds. In Bridge a nearby fixed Play position can work when either the selected card or Play commits it. Test Pitch with the real hand, bid slip, camera row and score sheet in place. An isolated illustration cannot establish the available space.
 
@@ -70,6 +74,8 @@ Keep the attempted crossing visible to both players after a rejected word, inclu
 **Family play.** Count every card still in a person’s hand, including off-suits. With two trumps and seven off-suits, discard three off-suits and keep six cards. After both trumps are played, four backs remain. The other chairs can remember the exchange and guess. Only the holder sees the faces of the cards still in hand. Keep surplus trumps until the holder commits their first play under the [burn rule](../../docs/games.md#settled-rules-of-13-point-pitch).
 
 A person can hold the cards up until play comes around to them. Then they say “I’m out” and lay the rest face up on the next dealer’s right. The deal moves clockwise, from the previous dealer’s left to the next dealer’s right. Even the last opponent may toss an off-suit ace as if it could take the trick, then wait for a reaction. The player owns the timing. The ace never enters the trick or the score.
+
+**Follow the hand from its chair.** Check the instant a card leaves its back, halfway across and after landing. Watch one player follow suit and the next lay down four cards. Try turning each back face up in its own place, holding the fan there, then sliding the group sideways onto the earlier discards. Keep live cards still and leave the pile clear of the trick through the count. With the camera row and bid slip present, can a returning player tell whose hand came down and which cards can still win? Check the spoken play history too.
 
 **Five-handed, trump-only 13-point play.** The engine, web table and Apple table use physical counts. The called card goes on the first trick, even when the bidder drew it. Automatic discards make room for the off ace first. That preference is a design choice. Observe how the family chooses between off-suits. Check the same turn after leaving and rejoining, including an ace already on show.
 
