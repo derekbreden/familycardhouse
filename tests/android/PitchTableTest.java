@@ -51,8 +51,7 @@ public class PitchTableTest {
                 tap("#scan-invite");
                 waitFor("typeof window.jsQR === 'function' && !$('#invite-scanner').open && $('#error').textContent");
                 js("delete navigator.mediaDevices.getUserMedia");
-                // The camera fallback opens the keyboard, which owns the first Back.
-                device.getUiAutomation().waitForIdle(500, 5000);
+                dismissInviteKeyboard();
                 tap("#nav-back");
                 waitFor("document.body.dataset.view === 'home'");
                 tap("#open-play");
@@ -284,6 +283,24 @@ public class PitchTableTest {
         capture("09-lead");
     }
 
+    private void dismissInviteKeyboard() throws Exception {
+        long deadline = SystemClock.uptimeMillis() + 5000;
+        boolean[] showing = new boolean[1];
+        boolean dismissed = false;
+        while (SystemClock.uptimeMillis() < deadline) {
+            device.runOnMainSync(() -> showing[0] = page.getRootWindowInsets().isVisible(WindowInsets.Type.ime()));
+            if (showing[0] && !dismissed) {
+                device.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);
+                dismissed = true;
+            } else if (!showing[0] && dismissed) {
+                break;
+            }
+            SystemClock.sleep(100);
+        }
+        assertFalse("Keyboard still covers the invitation", showing[0]);
+        waitForPaint();
+    }
+
     private void back(String expected) throws Exception {
         device.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);
         waitFor(expected);
@@ -343,7 +360,12 @@ public class PitchTableTest {
     private void waitFor(String expression) throws Exception {
         long limit = SystemClock.uptimeMillis() + 35_000;
         while (SystemClock.uptimeMillis() < limit) {
-            if ("true".equals(js("Boolean(" + expression + ")"))) return;
+            try {
+                if ("true".equals(js("Boolean(" + expression + ")"))) return;
+            } catch (java.util.concurrent.TimeoutException lostReply) {
+                // A page navigation can drop an in-flight WebView callback. Only repeat a read.
+                if (SystemClock.uptimeMillis() >= limit) throw lostReply;
+            }
             SystemClock.sleep(160);
         }
         fail("Timed out waiting for " + expression + "\n" + js("({theme:document.documentElement.dataset.theme,"
