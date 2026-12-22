@@ -3,6 +3,15 @@
   background: #0a4141 url('/valley.svg') center 53% / cover no-repeat;
   flex: none;
 }
+.door-card[data-scene="front-door"] .sunset {
+  background-image: url('/front-door.svg');
+}
+.door-card[data-scene="house-closed"] .sunset {
+  background-image: url('/house-closed.svg');
+}
+.door-card[data-scene="porch-night"] .sunset {
+  background-image: url('/porch-night.svg');
+}
 .doorway {
   min-height: 100dvh;
   display: grid;
@@ -214,7 +223,110 @@
   .door-media { gap: 9px; }
   .door-inside { padding-inline: 6%; }
 }
-#invite-options { padding: 0 0 12px; }
+/* Tactile Sunset Valley Invitation Preview Card inside The House sheet */
+.host-invite-card {
+  margin: 12px 0 14px;
+  border-radius: 16px;
+  overflow: hidden;
+  background: linear-gradient(180deg, #0a4141 0%, #0a4141 44%, #083230 100%);
+  color: #fff6df;
+  border: 1px solid rgba(255, 244, 215, 0.16);
+  box-shadow: 0 10px 26px rgba(4, 24, 21, 0.24);
+}
+.host-invite-card .sunset {
+  height: 92px;
+  background-image: url('/valley.svg');
+  background-position: center 53%;
+}
+.host-invite-card-body {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 6px 16px 16px;
+}
+.host-invite-card-copy {
+  min-width: 0;
+  flex: 1;
+  text-align: left;
+}
+.host-invite-house {
+  display: block;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: #bfe0cf;
+}
+.host-invite-game {
+  display: block;
+  margin-top: 2px;
+  font: 600 1.48rem/1.12 Georgia, serif;
+  letter-spacing: -0.025em;
+  color: #fff6df;
+  overflow-wrap: anywhere;
+}
+.host-invite-sub {
+  margin: 6px 0 0;
+  font-size: 0.88rem;
+  line-height: 1.38;
+  color: #d2e9db;
+}
+.host-invite-qr {
+  flex: none;
+  width: 108px;
+  padding: 7px;
+  border-radius: 11px;
+  background: #ffffff;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.22);
+}
+.host-invite-qr[hidden] { display: none; }
+.host-invite-qr svg { display: block; width: 100%; height: auto; border-radius: 4px; }
+.host-invite-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+.host-invite-actions .btn {
+  flex: 1 1 150px;
+  min-height: 46px;
+  font-size: 1rem;
+}
+.host-invite-actions .btn.primary:enabled {
+  border: 0;
+  color: #0b3532;
+  background: #ffcf6d;
+  box-shadow: 0 3px #b67f35;
+  font-weight: 700;
+}
+.host-invite-actions .btn.primary:active:enabled {
+  transform: translateY(2px);
+  box-shadow: 0 1px #b67f35;
+}
+@media (hover: hover) and (pointer: fine) {
+  .host-invite-actions .btn.primary:enabled:hover { background: #ffdf94; }
+}
+.host-invite-url {
+  display: block;
+  width: 100%;
+  resize: none;
+  margin: 0 0 6px;
+  padding: 8px 11px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+  color: var(--dim);
+  font: 0.84rem/1.35 ui-monospace, SFMono-Regular, Menlo, monospace;
+  overflow-wrap: anywhere;
+  field-sizing: content;
+  min-height: 42px;
+  max-height: 92px;
+}
+.host-invite-url[hidden] { display: none; }
+@media (max-width: 380px) {
+  .host-invite-card-body { flex-direction: column; text-align: center; }
+  .host-invite-card-copy { text-align: center; }
+}
+#invite-options { padding: 8px 0 12px; border-top: 1px solid var(--line); }
 #invite-options select { max-width: 100%; }
 #invite-details { display: grid; gap: 12px; grid-template-columns: minmax(0,1.15fr) minmax(0,1fr); padding-top: 12px; }
 #invite-details label { display: block; min-width: 0; }
@@ -242,7 +354,11 @@
   overflow: hidden;
   padding-bottom: 9px;
 }
-.lobby-table-rim .sunset { height: clamp(112px, 16cqw, 175px); }
+.lobby-table-rim .sunset {
+  height: clamp(112px, 16cqw, 175px);
+  background-image: url('/parlor-lamp.svg');
+  background-position: center 44%;
+}
 .house-heading, .rules-panel, .rules-title-row, #return-to-hand, .lobby-table-head, .lobby-knock, .seats-list {
   display: flex;
   justify-content: center;

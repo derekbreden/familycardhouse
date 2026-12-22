@@ -557,7 +557,7 @@ struct TableRoomView: View {
         return GeometryReader { geo in
             ScrollView {
                 VStack(spacing: 0) {
-                    ValleyHeader()
+                    HouseSceneHeader(.parlorLamp)
                         .frame(height: max(geo.size.width * 316 / 1440, min(190, geo.size.width * 0.3, geo.size.height * 0.22)))
                     Text(room.houseName).font(.system(.largeTitle, design: .serif, weight: .semibold))
                         .multilineTextAlignment(.center)
@@ -661,7 +661,7 @@ struct TableRoomView: View {
             .scrollIndicators(.hidden)
         }
         .foregroundStyle(HousePalette.brandCreamText)
-        .background(HousePalette.brandFelt.ignoresSafeArea())
+        .background(FeltBackgroundView(style: .houseMelt))
         .sheet(isPresented: $showLobbyRules) {
             HouseRulesSheetView(rules, use: room.isAdmin && room.openGame != nil ? .host : .guest) {
                 try await session.saveLiveSetup($0, in: room)

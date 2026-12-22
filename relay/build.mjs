@@ -25,6 +25,10 @@ for (const path of ["/index.html", ...STATIC_WEB_ASSETS]) {
   const source = {
     "/icon.svg": "site/icon.svg",
     "/valley.svg": "site/illustrations/valley.svg",
+    "/porch-night.svg": "site/illustrations/porch-night.svg",
+    "/house-closed.svg": "site/illustrations/house-closed.svg",
+    "/front-door.svg": "site/illustrations/front-door.svg",
+    "/parlor-lamp.svg": "site/illustrations/parlor-lamp.svg",
     "/apple-touch-icon.png": "site/apple-touch-icon.png",
   }[path] || "web" + path;
   files[path] = await readFile(root + source, path.endsWith(".png") ? "base64" : "utf8");

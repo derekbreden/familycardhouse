@@ -352,11 +352,24 @@ function invitationDraft() {
   };
 }
 
+function setDoorScene(scene = 'valley') {
+  const card = document.querySelector('#doorway .door-card');
+  if (card) card.dataset.scene = scene;
+}
+
 function describeInvitation() {
   const draft = invitationDraft();
   const plan = state.house.invitation_plan;
+  const game = state.house.catalog.find(g => g.kind === draft.game);
   const changed = Object.entries(draft).some(([key, value]) => value !== (plan[key] ?? null));
-  el('invite-summary').textContent = invitationSummary({ ...draft, rules: state.house.saved_rules?.[draft.game] });
+  const summary = invitationSummary({ ...draft, rules: state.house.saved_rules?.[draft.game] });
+  el('invite-summary').textContent = summary;
+  const cardHouse = el('invite-card-house');
+  if (cardHouse) cardHouse.textContent = state.house.house_name || 'Family Card House';
+  const cardGame = el('invite-card-game');
+  if (cardGame) cardGame.textContent = draft.title || game?.name || 'Family table';
+  const cardSub = el('invite-card-sub');
+  if (cardSub) cardSub.textContent = summary || 'Guests play free · No account needed';
   show('invite-save', changed);
   el('host-copy-invite').disabled = el('host-share-invite').disabled = changed || !state.house.invite_url;
   el('host-qr').hidden = changed;
@@ -381,6 +394,7 @@ function notice(message, retry) {
 }
 
 async function waitForHost(claim) {
+  setDoorScene('front-door');
   drawInvitation(claim.house, claim.invitation);
   el('door-art').innerHTML = roadBack;
   const search = new URLSearchParams({ id: claim.id, claim: claim.token });
@@ -402,6 +416,7 @@ async function waitForHost(claim) {
     }
     try { sessionStorage.removeItem(claimKey); } catch {}
     if (answer?.session_token) return answer.session_token;
+    setDoorScene('house-closed');
     notice(answer?.status === 'denied'
       ? 'The host declined this request. Check with them before trying again.'
       : 'This request has ended. Ask the host for a fresh invitation.');
@@ -413,6 +428,7 @@ async function showDoorway(code, note = '', privateSeat = null) {
   document.body.classList.remove('in-game');
   show('app-shell', false);
   show('doorway', true);
+  setDoorScene('valley');
   drawInvitation();
   notice(note || 'Opening your invitation…');
   if (!code && !privateSeat) return notice(note || 'This link is incomplete. Open the full invitation from the host.');
@@ -428,7 +444,10 @@ async function showDoorway(code, note = '', privateSeat = null) {
 
   try {
     const info = privateSeat ? null : await json('/api/invite-info?code=' + encodeURIComponent(code));
-    if (info && !info.usable) return notice(expired);
+    if (info && !info.usable) {
+      setDoorScene('house-closed');
+      return notice(expired);
+    }
     if (!state.token) {
       try { state.token = localStorage.getItem(tokenKey); } catch {}
     }
@@ -437,16 +456,23 @@ async function showDoorway(code, note = '', privateSeat = null) {
         // An invitation reopened on the same device must never claim another chair.
         const house = await json('/api/house');
         const seat = house.seats.find(s => s.id === house.your_seat_id);
-        if (info && info.invitation?.game_id !== house.game_id) return notice(expired);
+        if (info && info.invitation?.game_id !== house.game_id) {
+          setDoorScene('house-closed');
+          return notice(expired);
+        }
         if (seat) return prepareEntry(code, house, seat, Boolean(privateSeat));
       } catch (error) {
         if (error.status !== 401 && error.status !== 403) throw error;
       }
-      if (privateSeat) return notice(moved);
+      if (privateSeat) {
+        setDoorScene('house-closed');
+        return notice(moved);
+      }
       rememberSeat(null);
     }
     prepareEntry(code, info);
   } catch {
+    setDoorScene('house-closed');
     notice('Can’t reach the table. Check your connection and that the host has the house open.',
       () => showDoorway(code, '', privateSeat));
   }
@@ -455,6 +481,7 @@ async function showDoorway(code, note = '', privateSeat = null) {
 async function openInvitation(code) {
   const info = await json('/api/invite-info?code=' + encodeURIComponent(code));
   if (!info.usable) {
+    setDoorScene('house-closed');
     drawInvitation();
     return notice(expired);
   }
@@ -462,6 +489,7 @@ async function openInvitation(code) {
 }
 
 function prepareEntry(code, info, seat = null, isPrivate = false) {
+  setDoorScene('valley');
   const name = el('guest-name');
   const mic = el('door-auto-audio');
   const cam = el('door-auto-video');
@@ -947,6 +975,7 @@ async function leaveTable() {
   state.activeView = null;
   show('app-shell', false);
   show('doorway', true);
+  setDoorScene('valley');
   document.body.classList.remove('in-game');
   drawInvitation(h.house_name);
   notice('You left the table.', () => showDoorway(null, '', state.token));

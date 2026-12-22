@@ -158,15 +158,67 @@ body.companion:not([data-view="solo"]) #settings {
   flex-direction: column;
 }
 
-/* ── View 1: Cold Launch ── */
+/* ── View 1: Cold Launch & Family Hub (Full-bleed Sunset Valley Crown) ── */
+
+body.companion:is([data-view="home"], [data-view="family"], [data-view="cloud"]) {
+  background: linear-gradient(180deg, #0a4141 0%, #0a4141 38%, #072e2c 100%);
+  padding: 0;
+}
+
+body.companion:is([data-view="home"], [data-view="family"], [data-view="cloud"]) .companion-stage {
+  max-width: none;
+  margin: 0;
+}
+
+body.companion:is([data-view="family"], [data-view="cloud"]) .companion-bar {
+  position: fixed;
+  top: max(8px, env(safe-area-inset-top));
+  left: max(10px, env(safe-area-inset-left));
+  right: auto;
+  width: auto;
+  max-width: none;
+  margin: 0;
+  z-index: 20;
+  min-height: 0;
+}
+
+body.companion:is([data-view="family"], [data-view="cloud"]) .nav-back {
+  margin-inline-start: 0;
+  padding: 0 13px 0 9px;
+  min-height: 40px;
+  border-radius: 999px;
+  background: rgba(10, 65, 65, 0.88);
+  color: #fff6df;
+  border: 1px solid rgba(255, 246, 223, 0.22);
+  box-shadow: 0 3px 10px rgba(2, 18, 17, 0.34);
+}
 
 .view-home {
   width: 100%;
-  max-width: 416px;
-  margin-inline: auto;
   align-items: center;
   text-align: center;
-  padding-top: clamp(6px, 2.2dvh, 22px);
+}
+
+.home-landscape {
+  width: 100%;
+  flex: none;
+  height: clamp(86px, 23vw, 134px);
+  background: #0a4141 url('generated/valley.svg') center 53% / cover no-repeat;
+}
+
+[data-view="family"] .home-landscape {
+  height: clamp(134px, 33vw, 200px);
+}
+
+.home-inner {
+  width: 100%;
+  max-width: 416px;
+  margin-inline: auto;
+  padding: 2px max(18px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  flex: 1;
 }
 
 .returning-house {
@@ -250,15 +302,15 @@ body.companion:not([data-view="solo"]) #settings {
   display: flex;
   flex-direction: column;
   align-items: center;
-  margin-bottom: clamp(20px, 3.2dvh, 30px);
+  margin-bottom: clamp(14px, 2.4dvh, 24px);
 }
 
 .brand-mark {
   display: block;
-  width: clamp(66px, 18vw, 82px);
+  width: clamp(54px, 14.5vw, 72px);
   height: auto;
   filter: drop-shadow(0 5px 12px rgba(2, 18, 17, 0.34));
-  margin-bottom: 4px;
+  margin-bottom: 3px;
   pointer-events: none;
 }
 
@@ -269,7 +321,7 @@ body.companion:not([data-view="solo"]) #settings {
 
 .brand-wordmark img {
   display: block;
-  width: clamp(208px, 57vw, 248px);
+  width: clamp(190px, 52vw, 232px);
   height: auto;
   pointer-events: none;
   -webkit-user-drag: none;
@@ -340,11 +392,11 @@ body.companion:not([data-view="solo"]) #settings {
   align-items: stretch;
 }
 
-/* Path B: At your house — calm informational surface, NOT a button */
+/* Path B: At your house — calm borderless informational surface directly on felt, NOT a button */
 .host-local {
   opacity: 1;
-  background: rgba(5, 31, 30, 0.34);
-  border: 1px solid rgba(255, 245, 223, 0.14);
+  background: transparent;
+  border: 0;
   border-radius: 18px;
   box-shadow: none;
   display: flex;
@@ -498,9 +550,9 @@ body:not([data-view="family"]) .family-heading,
   display: none;
 }
 
-[data-view="family"] .view-home { justify-content: center; }
-.family-heading { margin-bottom: 28px; }
-.family-heading h2 { color: var(--felt-cream); font-size: 2rem; }
+[data-view="family"] .home-inner { padding-top: 12px; }
+.family-heading { margin-bottom: 24px; }
+.family-heading h2 { color: var(--felt-cream); font: 600 clamp(2rem, 7.6vw, 2.35rem)/1.1 var(--book); letter-spacing: -0.025em; }
 .family-heading p {
   color: var(--felt-body-light);
   margin: 10px auto 0;
@@ -509,14 +561,28 @@ body:not([data-view="family"]) .family-heading,
   line-height: 1.45;
 }
 
-/* ── View 3: Full-screen Always-on house detail ── */
+/* ── View 3: Full-screen Always-on house detail (Starry Dusk · Porch Light On) ── */
 
 .view-cloud {
   width: 100%;
+  align-items: center;
+}
+
+.cloud-landscape {
+  width: 100%;
+  flex: none;
+  height: clamp(138px, 35vw, 200px);
+  background: #0a4141 url('generated/porch-night.svg') center 53% / cover no-repeat;
+}
+
+.cloud-inner {
+  width: 100%;
   max-width: 440px;
   margin-inline: auto;
-  justify-content: center;
-  padding: 8px 0 24px;
+  padding: 2px max(18px, env(safe-area-inset-right)) max(26px, env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
 }
 
 .cloud-card {
@@ -525,7 +591,7 @@ body:not([data-view="family"]) .family-heading,
   color: var(--felt-ink);
   border: 1px solid rgba(216, 204, 180, 0.55);
   border-radius: 24px;
-  padding: 28px 22px 26px;
+  padding: 24px 22px 24px;
   box-shadow: 0 14px 32px rgba(2, 18, 17, 0.28);
   display: flex;
   flex-direction: column;
@@ -536,17 +602,17 @@ body:not([data-view="family"]) .family-heading,
 .cloud-art {
   display: block;
   width: 100%;
-  max-width: 286px;
+  max-width: 274px;
   aspect-ratio: 426 / 166;
   height: auto;
-  margin-bottom: 18px;
+  margin-bottom: 14px;
   pointer-events: none;
 }
 
 .cloud-card h2 {
-  font-family: inherit;
-  font-size: clamp(1.5rem, 6vw, 1.75rem);
-  font-weight: 800;
+  font-family: var(--book);
+  font-size: clamp(1.55rem, 6vw, 1.85rem);
+  font-weight: 700;
   letter-spacing: -0.025em;
   color: var(--felt-ink);
   line-height: 1.15;
@@ -1020,10 +1086,22 @@ body.companion[data-view="join"] .companion-stage {
     box-shadow: 0 22px 54px rgba(3, 18, 14, 0.45);
   }
 
-  .view-home {
+  body.companion:is([data-view="home"], [data-view="family"], [data-view="cloud"]) {
+    padding: 0;
+  }
+
+  .home-inner {
     max-width: 480px;
-    justify-content: center;
     padding-top: 12px;
+  }
+
+  .home-landscape {
+    height: clamp(120px, 18vw, 180px);
+  }
+
+  [data-view="family"] .home-landscape,
+  .cloud-landscape {
+    height: clamp(160px, 22vw, 220px);
   }
 
   .brand-mark {

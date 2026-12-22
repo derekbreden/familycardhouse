@@ -175,6 +175,23 @@
       </div>
       <section id="game-invite" class="hidden">
       <h3 id="invite-heading"></h3>
+      <div class="host-invite-card">
+        <div class="sunset" aria-hidden="true"></div>
+        <div class="host-invite-card-body">
+          <div class="host-invite-card-copy">
+            <span id="invite-card-house" class="host-invite-house">Family Card House</span>
+            <strong id="invite-card-game" class="host-invite-game"></strong>
+            <p id="invite-card-sub" class="host-invite-sub">Guests play free · No account needed</p>
+          </div>
+          <div id="host-qr" class="host-invite-qr"></div>
+        </div>
+      </div>
+      <div class="host-invite-actions">
+        <button id="host-copy-invite" type="button" class="btn primary">Copy invite link</button>
+        <button id="host-share-invite" type="button" class="btn hidden">Share</button>
+      </div>
+      <textarea id="host-invite-url" class="host-invite-url" rows="2" wrap="soft" aria-label="Invite link" readonly></textarea>
+      <p id="host-link-status" class="muted" role="status"></p>
       <div id="invite-options">
         <div id="invite-details" class="hidden">
           <label>Title <span class="muted">(optional)</span>
@@ -184,15 +201,6 @@
         </div>
         <p id="invite-summary" class="muted" role="status"></p>
         <button type="button" id="invite-save" class="btn primary hidden">Update invitation</button>
-      </div>
-      <div class="invite-pair">
-        <div>
-          <textarea id="host-invite-url" rows="3" wrap="soft" aria-label="Invite link" readonly></textarea>
-          <button id="host-copy-invite" type="button" class="plain">Copy invite link</button>
-          <button id="host-share-invite" type="button" class="plain hidden">Share</button>
-          <p id="host-link-status" class="muted" role="status"></p>
-        </div>
-        <div id="host-qr"></div>
       </div>
       <p id="host-scope" class="muted"></p>
       <button id="host-reset-invites" type="button" class="plain">Replace invite link</button>

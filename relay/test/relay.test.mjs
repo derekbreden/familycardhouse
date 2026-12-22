@@ -1736,6 +1736,7 @@ test("Wildcard house subdomain routes doorway cleanly without external pricing l
   assert.equal(doorOffline.status, 200);
   const offlineHtml = await doorOffline.text();
   assert.ok(offlineHtml.includes("The house is closed"));
+  assert.ok(offlineHtml.includes('data-scene="house-closed"'));
   assert.ok(offlineHtml.includes("Check again"));
   assert.ok(offlineHtml.includes('property="og:image" content="https://familycardhouse.com/sunday.png"'));
   assert.equal(doorOffline.headers.get("Referrer-Policy"), "no-referrer");
@@ -2063,6 +2064,10 @@ test("RelayRoom: KIND_HTTP_REQ/RES tunnels guest REST + rich /status + web asset
     "/styles/responsive.css",
     "/games/pitch-deck.js",
     "/valley.svg",
+    "/porch-night.svg",
+    "/house-closed.svg",
+    "/front-door.svg",
+    "/parlor-lamp.svg",
     "/sunday.css",
     "/apple-touch-icon.png",
   ]) {

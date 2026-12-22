@@ -11,55 +11,77 @@ struct AlwaysOnHouseDetailView: View {
     var onDismiss: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
+    @State private var exportingBackup = false
+    @State private var exportedBackupURL: URL?
+    @State private var backupError: String?
 
     private var subscriptions: CloudSubscriptionManager {
         session.cloudSubscriptions
     }
 
     private var priceText: String {
-        subscriptions.displayPrice
+        subscriptions.cardPriceText
+    }
+
+    static func headerHeight(for size: CGSize) -> CGFloat {
+        let isWideLandscape = size.width > 820 && size.width > size.height
+        if isWideLandscape {
+            return min(150, max(size.width * 316 / 1440 * 0.55, size.height * 0.21))
+        }
+        return max(
+            size.width * 316 / 1440,
+            min(176, size.width * 0.36, size.height * 0.205)
+        )
     }
 
     var body: some View {
         GeometryReader { geo in
             let isWideLandscape = geo.size.width > 820 && geo.size.width > geo.size.height
+            let sceneHeight = Self.headerHeight(for: geo.size)
             let pageContent = VStack(spacing: 0) {
-                if showBackControl {
-                    HStack {
-                        Button {
-                            HouseHaptics.light()
-                            if let onDismiss {
-                                onDismiss()
-                            } else {
-                                dismiss()
+                HouseSceneHeader(.porchNight)
+                    .frame(height: sceneHeight)
+                    .overlay(alignment: .topLeading) {
+                        if showBackControl {
+                            Button {
+                                HouseHaptics.light()
+                                if let onDismiss {
+                                    onDismiss()
+                                } else {
+                                    dismiss()
+                                }
+                            } label: {
+                                Label("Back", systemImage: "chevron.backward")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(HousePalette.brandCreamText)
+                                    .padding(.horizontal, 12)
+                                    .frame(minHeight: 36)
+                                    .background(HousePalette.brandFelt.opacity(0.88), in: Capsule(style: .circular))
+                                    .overlay(
+                                        Capsule(style: .circular)
+                                            .strokeBorder(HousePalette.brandCreamText.opacity(0.22), lineWidth: 1)
+                                    )
+                                    .frame(minHeight: 44)
+                                    .contentShape(Rectangle())
                             }
-                        } label: {
-                            Label("Back", systemImage: "chevron.backward")
-                                .font(.body.weight(.medium))
-                                .foregroundStyle(HousePalette.brandCreamText)
-                                .padding(.horizontal, 8)
-                                .frame(minHeight: 44)
-                                .contentShape(Rectangle())
+                            .buttonStyle(FeltChromePressStyle(cornerRadius: 22))
+                            .padding(.leading, 12)
+                            .padding(.top, 8)
                         }
-                        .buttonStyle(FeltChromePressStyle())
-                        Spacer()
                     }
-                    .padding(.horizontal, 20)
-                    .padding(.top, 10)
-                }
 
-                Spacer(minLength: showBackControl ? 14 : 28)
+                Spacer(minLength: 6)
 
                 creamDetailCard(isWideLandscape: isWideLandscape)
                     .padding(.horizontal, 20)
 
                 footerLinks
-                    .padding(.top, isWideLandscape ? 14 : 18)
-                    .padding(.bottom, 22)
+                    .padding(.top, isWideLandscape ? 12 : 16)
+                    .padding(.bottom, 20)
 
-                Spacer(minLength: 24)
+                Spacer(minLength: 16)
             }
-            .frame(minHeight: geo.size.height)
+            .frame(minHeight: geo.size.height, alignment: .top)
             .frame(maxWidth: .infinity)
 
             ViewThatFits(in: .vertical) {
@@ -70,7 +92,7 @@ struct AlwaysOnHouseDetailView: View {
                 .scrollBounceBehavior(.basedOnSize)
             }
         }
-        .background(FeltBackgroundView(style: .house))
+        .background(FeltBackgroundView(style: .houseMelt))
         #if os(iOS)
         .toolbar(.hidden, for: .navigationBar)
         .navigationBarBackButtonHidden()
@@ -81,14 +103,14 @@ struct AlwaysOnHouseDetailView: View {
     }
 
     private func creamDetailCard(isWideLandscape: Bool) -> some View {
-        VStack(spacing: isWideLandscape ? 14 : 18) {
+        VStack(spacing: isWideLandscape ? 14 : 16) {
             HostOptionArtworkView(kind: .cloud, onDarkFelt: false)
-                .frame(maxWidth: isWideLandscape ? 300 : 310)
-                .padding(.top, 4)
+                .frame(maxWidth: isWideLandscape ? 290 : 296)
+                .padding(.top, 2)
 
             VStack(spacing: 5) {
                 Text("Always-on house")
-                    .font(.system(size: isWideLandscape ? 25 : 23, weight: .heavy))
+                    .font(.system(size: isWideLandscape ? 26 : 24, weight: .bold, design: .serif))
                     .foregroundStyle(HousePalette.brandInk)
 
                 Text(priceText)
@@ -104,16 +126,16 @@ struct AlwaysOnHouseDetailView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 6)
 
-            Text("Renews monthly until canceled · Cancel anytime in Apple Settings")
-                .font(.system(size: 13, weight: .medium))
+            Text("Payment is charged to your Apple Account at confirmation of purchase. Subscription renews automatically each month unless canceled at least 24 hours before the end of the current period. Manage or cancel anytime in App Store Account Settings.")
+                .font(.system(size: 12.5, weight: .medium))
                 .foregroundStyle(HousePalette.brandDisclosure)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
 
-            if let message = subscriptions.errorMessage ?? subscriptions.statusMessage {
+            if let message = subscriptions.errorMessage ?? subscriptions.statusMessage ?? backupError {
                 Text(message)
                     .font(.footnote.weight(.medium))
-                    .foregroundStyle(subscriptions.errorMessage != nil ? HousePalette.brandCrimson : HousePalette.brandCardBody)
+                    .foregroundStyle((subscriptions.errorMessage != nil || backupError != nil) ? HousePalette.brandCrimson : HousePalette.brandCardBody)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 6)
             }
@@ -146,24 +168,99 @@ struct AlwaysOnHouseDetailView: View {
                     .buttonStyle(RoomRowPressStyle())
                 }
             } else {
-                Button {
-                    HouseHaptics.medium()
-                    Task { await session.subscribeToAlwaysOnHouse() }
-                } label: {
-                    HStack(spacing: 10) {
-                        if subscriptions.isBusy {
-                            ProgressView()
-                                .tint(HousePalette.brandCreamText)
+                VStack(spacing: 10) {
+                    Button {
+                        HouseHaptics.medium()
+                        Task {
+                            if subscriptions.hasLoadedProduct {
+                                await session.subscribeToAlwaysOnHouse()
+                            } else {
+                                await subscriptions.loadProduct()
+                                if subscriptions.hasLoadedProduct {
+                                    await session.subscribeToAlwaysOnHouse()
+                                }
+                            }
                         }
-                        Text(subscribeButtonTitle)
-                            .font(.system(size: 17, weight: .bold))
-                            .foregroundStyle(HousePalette.brandCreamText)
+                    } label: {
+                        HStack(spacing: 10) {
+                            if subscriptions.isBusy || subscriptions.isProductLoading {
+                                ProgressView()
+                                    .tint(HousePalette.brandCreamText)
+                            }
+                            Text(subscribeButtonTitle)
+                                .font(.system(size: 17, weight: .bold))
+                                .foregroundStyle(HousePalette.brandCreamText)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 54)
+                        .background(HousePalette.brandFelt, in: Capsule(style: .circular))
                     }
-                    .frame(maxWidth: .infinity, minHeight: 54)
-                    .background(HousePalette.brandFelt, in: Capsule(style: .circular))
+                    .buttonStyle(FirstSightPressButtonStyle())
+                    .disabled(subscriptions.isBusy || subscriptions.isProductLoading)
+
+                    if subscriptions.hasExpiredHostedHouse, let hosted = subscriptions.activeHostedHouse {
+                        if let exportedBackupURL {
+                            ShareLink(item: exportedBackupURL) {
+                                Text("Share \(exportedBackupURL.lastPathComponent)")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(HousePalette.brandFelt)
+                                    .padding(.horizontal, 12)
+                                    .frame(minHeight: 44)
+                            }
+                        } else {
+                            Button {
+                                HouseHaptics.light()
+                                exportingBackup = true
+                                backupError = nil
+                                Task {
+                                    defer { exportingBackup = false }
+                                    do {
+                                        exportedBackupURL = try await subscriptions.exportBackupFileURL(
+                                            for: hosted.houseName,
+                                            fallbackHouseID: hosted.houseID
+                                        )
+                                    } catch {
+                                        backupError = error.localizedDescription
+                                    }
+                                }
+                            } label: {
+                                Text(exportingBackup ? "Preparing backup…" : "Download .fchhouse backup")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(HousePalette.brandFelt)
+                                    .padding(.horizontal, 12)
+                                    .frame(minHeight: 44)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(RoomRowPressStyle())
+                            .disabled(exportingBackup)
+                        }
+
+                        HStack(spacing: 14) {
+                            Button {
+                                HouseHaptics.light()
+                                Task { await subscriptions.showManageSubscriptions() }
+                            } label: {
+                                Text("Manage subscription")
+                                    .font(.footnote.weight(.semibold))
+                                    .foregroundStyle(HousePalette.brandFelt)
+                                    .frame(minHeight: 40)
+                            }
+                            .buttonStyle(RoomRowPressStyle())
+
+                            Button {
+                                HouseHaptics.light()
+                                exportedBackupURL = nil
+                                backupError = nil
+                                subscriptions.clearStoredHouse()
+                            } label: {
+                                Text("Remove from device")
+                                    .font(.footnote.weight(.semibold))
+                                    .foregroundStyle(HousePalette.brandCrimson)
+                                    .frame(minHeight: 40)
+                            }
+                            .buttonStyle(RoomRowPressStyle())
+                        }
+                    }
                 }
-                .buttonStyle(FirstSightPressButtonStyle())
-                .disabled(subscriptions.isBusy)
             }
         }
         .padding(.horizontal, 22)
@@ -178,6 +275,8 @@ struct AlwaysOnHouseDetailView: View {
 
     private var subscribeButtonTitle: String {
         switch subscriptions.state {
+        case .loadingProduct:
+            return "Loading App Store price…"
         case .purchasing:
             return "Confirming with Apple…"
         case .provisioning:
@@ -185,7 +284,11 @@ struct AlwaysOnHouseDetailView: View {
         case .restoring:
             return "Restoring…"
         default:
-            return "Subscribe · \(priceText)"
+            guard subscriptions.hasLoadedProduct else {
+                return "Check App Store availability"
+            }
+            let verb = subscriptions.hasExpiredHostedHouse ? "Re-subscribe" : "Subscribe"
+            return "\(verb) · \(subscriptions.displayPrice)"
         }
     }
 
@@ -283,27 +386,31 @@ struct AtYourHouseContrastCanvasView: View {
     var body: some View {
         GeometryReader { geo in
             let isWideLandscape = geo.size.width > 820 && geo.size.width > geo.size.height
+            let sceneHeight = AlwaysOnHouseDetailView.headerHeight(for: geo.size)
             VStack(spacing: 0) {
-                Spacer(minLength: 28)
+                HouseSceneHeader(.sunsetValley)
+                    .frame(height: sceneHeight)
 
-                VStack(spacing: isWideLandscape ? 14 : 18) {
+                Spacer(minLength: 6)
+
+                VStack(spacing: isWideLandscape ? 14 : 16) {
                     HostOptionArtworkView(kind: .laptop, onDarkFelt: true)
-                        .frame(maxWidth: isWideLandscape ? 300 : 310)
-                        .padding(.top, 4)
+                        .frame(maxWidth: isWideLandscape ? 290 : 296)
+                        .padding(.top, 2)
 
                     VStack(spacing: 5) {
                         Text("At your house")
-                            .font(.system(size: isWideLandscape ? 25 : 23, weight: .heavy))
+                            .font(.system(size: isWideLandscape ? 26 : 24, weight: .bold, design: .serif))
                             .foregroundStyle(HousePalette.brandCreamText)
                             .accessibilityAddTraits(.isHeader)
 
-                        Text("Mac or Windows")
+                        Text("On your laptop")
                             .font(.system(size: isWideLandscape ? 20 : 18, weight: .bold))
                             .foregroundStyle(HousePalette.brandWarmGold)
                     }
 
                     VStack(alignment: .leading, spacing: 9) {
-                        feltBullet("Mac or Windows laptop is the server")
+                        feltBullet("Your computer runs the table")
                         feltBullet("Keep laptop awake while playing")
                         feltBullet("Guests join free in browser or app")
                     }
@@ -312,7 +419,7 @@ struct AtYourHouseContrastCanvasView: View {
 
                     // Open felt counterbalance matching Shot 3's disclosure + CTA height (zero box, zero button)
                     VStack(spacing: 0) {
-                        Text(verbatim: "Get the desktop app at familycardhouse.com")
+                        Text("Join free from any host’s invite")
                             .font(.system(size: 13.5, weight: .medium))
                             .foregroundStyle(HousePalette.brandSageText)
                             .multilineTextAlignment(.center)
@@ -329,16 +436,16 @@ struct AtYourHouseContrastCanvasView: View {
                 // Balance footerLinks height from Shot 3 so artwork + headings lock onto the exact same horizontal rail
                 Color.clear
                     .frame(height: isWideLandscape ? 58 : 62)
-                    .padding(.top, isWideLandscape ? 14 : 18)
-                    .padding(.bottom, 22)
+                    .padding(.top, isWideLandscape ? 12 : 16)
+                    .padding(.bottom, 20)
                     .accessibilityHidden(true)
 
-                Spacer(minLength: 24)
+                Spacer(minLength: 16)
             }
-            .frame(minHeight: geo.size.height)
+            .frame(minHeight: geo.size.height, alignment: .top)
             .frame(maxWidth: .infinity)
         }
-        .background(FeltBackgroundView(style: .house))
+        .background(FeltBackgroundView(style: .houseMelt))
         #if os(iOS)
         .toolbar(.hidden, for: .navigationBar)
         #endif

@@ -5,6 +5,9 @@ enum FeltStyle: Sendable {
     case parlor
     /// First-Sight house doorway & hosting baize (`#11554D` → `#0A4141` → `#08241D`).
     case house
+    /// Seamless top-melt baize for full-bleed scenic headers: solid `#0A4141` across
+    /// the upper 38% (zero horizontal seam below any woodblock scene) deepening below.
+    case houseMelt
 }
 
 /// Full-bleed radial parlor-lamp baize ground: the entire viewport IS the card table
@@ -41,16 +44,30 @@ struct FeltBackgroundView: View {
                     .init(color: HousePalette.brandFelt, location: 0.58),
                     .init(color: HousePalette.brandFeltDeep, location: 1.0),
                 ]
+            case .houseMelt:
+                [
+                    .init(color: HousePalette.brandFelt, location: 0.0),
+                    .init(color: HousePalette.brandFelt, location: 0.38),
+                    .init(color: HousePalette.brandFeltDeep, location: 1.0),
+                ]
             }
             let centerPoint = style == .house ? UnitPoint(x: 0.5, y: 0.24) : UnitPoint(x: 0.5, y: 0.44)
-            let lampOpacity = isLightParlor ? 0.032 : 0.045
+            let lampOpacity = style == .houseMelt ? 0.0 : (isLightParlor ? 0.032 : 0.045)
             ZStack {
-                RadialGradient(
-                    gradient: Gradient(stops: stops),
-                    center: centerPoint,
-                    startRadius: 12,
-                    endRadius: maxSpan * 0.78
-                )
+                if style == .houseMelt {
+                    LinearGradient(
+                        gradient: Gradient(stops: stops),
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                } else {
+                    RadialGradient(
+                        gradient: Gradient(stops: stops),
+                        center: centerPoint,
+                        startRadius: 12,
+                        endRadius: maxSpan * 0.78
+                    )
+                }
 
                 // Soft overhead parlor-lamp pool & brushed wool felt micro-grain
                 Canvas(opaque: false, rendersAsynchronously: true) { ctx, size in

@@ -27,10 +27,20 @@ const png = (input, width, height = width) =>
   execFileSync('rsvg-convert', ['-w', String(width), '-h', String(height)], { input });
 const catalog = 'mobile/ios/FCHMobile/Resources/Assets.xcassets';
 const valley = readFileSync('site/illustrations/valley.svg');
-files.set('mobile/ios/FCHMobile/Resources/Valley.pdf',
-  execFileSync('rsvg-convert', ['-f', 'pdf'], {
-    input: valley, env: { ...process.env, SOURCE_DATE_EPOCH: '1704067200' },
-  }));
+const houseScenes = [
+  ['valley.svg', 'Valley.pdf'],
+  ['porch-night.svg', 'PorchNight.pdf'],
+  ['house-closed.svg', 'HouseClosed.pdf'],
+  ['front-door.svg', 'FrontDoor.pdf'],
+  ['parlor-lamp.svg', 'ParlorLamp.pdf'],
+];
+for (const [svgFile, pdfFile] of houseScenes) {
+  files.set(`mobile/ios/FCHMobile/Resources/${pdfFile}`,
+    execFileSync('rsvg-convert', ['-f', 'pdf'], {
+      input: readFileSync(`site/illustrations/${svgFile}`),
+      env: { ...process.env, SOURCE_DATE_EPOCH: '1704067200' },
+    }));
+}
 const icon = png(master, 1024);
 if (icon[25] !== 2) throw new Error('iOS requires an RGB app icon without an alpha channel');
 files.set(`${catalog}/AppIcon.appiconset/AppIcon-1024.png`, icon);
@@ -39,6 +49,8 @@ files.set(`${catalog}/HouseWordmark.imageset/HouseWordmark.svg`, wordmark);
 files.set('site/apple-touch-icon.png', png(master, 180));
 files.set('desktop/tauri/dist/icon.svg', Buffer.from(master));
 files.set('desktop/tauri/dist/wordmark.svg', wordmark);
+files.set('desktop/tauri/dist/front-door.svg', readFileSync('site/illustrations/front-door.svg'));
+files.set('desktop/tauri/dist/house-closed.svg', readFileSync('site/illustrations/house-closed.svg'));
 files.set('mobile/android/web/icon.svg', Buffer.from(master));
 files.set('mobile/android/web/wordmark.svg', wordmark);
 

@@ -353,6 +353,10 @@ pub fn router(host: SharedHost) -> Router {
         .route("/styles/responsive.css", get(|| asset("text/css", include_str!("../../../web/styles/responsive.css"))))
         .route("/sunday.css", get(|| asset("text/css", include_str!("../../../web/sunday.css"))))
         .route("/valley.svg", get(|| asset("image/svg+xml", include_str!("../../../site/illustrations/valley.svg"))))
+        .route("/porch-night.svg", get(|| asset("image/svg+xml", include_str!("../../../site/illustrations/porch-night.svg"))))
+        .route("/house-closed.svg", get(|| asset("image/svg+xml", include_str!("../../../site/illustrations/house-closed.svg"))))
+        .route("/front-door.svg", get(|| asset("image/svg+xml", include_str!("../../../site/illustrations/front-door.svg"))))
+        .route("/parlor-lamp.svg", get(|| asset("image/svg+xml", include_str!("../../../site/illustrations/parlor-lamp.svg"))))
         .route("/apple-touch-icon.png", get(|| async {
             ([(header::CONTENT_TYPE, "image/png")], &include_bytes!("../../../site/apple-touch-icon.png")[..])
         }))

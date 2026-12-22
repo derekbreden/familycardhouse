@@ -28,6 +28,18 @@ struct JoinFamilyTableView: View {
         nameError = nil
     }
 
+    private var doorwayScene: HouseScene {
+        guard let stage = session.doorway?.stage else { return .sunsetValley }
+        switch stage {
+        case .waitingForHost:
+            return .frontDoor
+        case .failed, .ended:
+            return .houseClosed
+        default:
+            return .sunsetValley
+        }
+    }
+
     var body: some View {
         GeometryReader { geo in
             let valleyHeight = max(
@@ -36,8 +48,9 @@ struct JoinFamilyTableView: View {
             )
             ScrollView {
                 VStack(spacing: 0) {
-                    ValleyHeader()
+                    HouseSceneHeader(doorwayScene)
                         .frame(height: valleyHeight)
+                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: doorwayScene)
                         .overlay(alignment: .topLeading) {
                             Button {
                                 HouseHaptics.light()
@@ -81,7 +94,7 @@ struct JoinFamilyTableView: View {
             .scrollBounceBehavior(.basedOnSize)
             .scrollDismissesKeyboard(.interactively)
         }
-        .background(HousePalette.brandFelt.ignoresSafeArea())
+        .background(FeltBackgroundView(style: .houseMelt))
         .foregroundStyle(HousePalette.brandCreamText)
         .onAppear {
             name = session.personalPrefs.displayName
@@ -610,23 +623,64 @@ struct JoinFamilyTableView: View {
     }
 }
 
-struct ValleyHeader: View {
-    private static let valley = Bundle.main.url(forResource: "Valley", withExtension: "pdf")
-        .flatMap { CGPDFDocument($0 as CFURL) }
+enum HouseScene: String, CaseIterable, Sendable {
+    case sunsetValley = "Valley"
+    case porchNight = "PorchNight"
+    case houseClosed = "HouseClosed"
+    case frontDoor = "FrontDoor"
+    case parlorLamp = "ParlorLamp"
+
+    fileprivate var verticalAlignment: CGFloat {
+        switch self {
+        case .parlorLamp: 0.0
+        default: 0.53
+        }
+    }
+}
+
+@MainActor
+private enum HouseSceneCache {
+    static let documents: [HouseScene: CGPDFDocument] = {
+        var loaded: [HouseScene: CGPDFDocument] = [:]
+        for scene in HouseScene.allCases {
+            if let url = Bundle.main.url(forResource: scene.rawValue, withExtension: "pdf"),
+               let doc = CGPDFDocument(url as CFURL) {
+                loaded[scene] = doc
+            }
+        }
+        return loaded
+    }()
+}
+
+struct HouseSceneHeader: View {
+    let scene: HouseScene
+
+    init(_ scene: HouseScene) {
+        self.scene = scene
+    }
 
     var body: some View {
         Canvas { context, size in
-            guard let page = Self.valley?.page(at: 1) else { return }
+            guard let page = HouseSceneCache.documents[scene]?.page(at: 1) else { return }
             context.withCGContext { cg in
                 let rect = page.getBoxRect(.mediaBox)
                 let scale = max(size.width / rect.width, size.height / rect.height)
-                cg.translateBy(x: (size.width - scale * rect.width) / 2, y: size.height)
+                let scaledHeight = scale * rect.height
+                let extraY = scaledHeight - size.height
+                let yOffset = size.height + extraY * (1 - scene.verticalAlignment)
+                cg.translateBy(x: (size.width - scale * rect.width) / 2, y: yOffset)
                 cg.scaleBy(x: scale, y: -scale)
                 cg.drawPDFPage(page)
             }
         }
         .clipped()
         .accessibilityHidden(true)
+    }
+}
+
+struct ValleyHeader: View {
+    var body: some View {
+        HouseSceneHeader(.sunsetValley)
     }
 }
 

@@ -93,51 +93,83 @@ struct HouseSheet: View {
 
             if let gameID = room.gameID, let invitation = room.invitation, let link = room.inviteURL {
                 let game = invitation.title ?? invitation.game.title
-                if room.openGame != nil {
-                    RoomRow(title: "Invitation", detail: game, symbol: "envelope") { showInvitation = true }
-                        .sheet(isPresented: $showInvitation) {
-                            InvitationEditor(session: session, room: room, gameID: gameID, game: invitation.game)
-                        }
-                        .onChange(of: room.openGame) { _, _ in showInvitation = false }
-                } else {
-                    Text("\(game) · In progress")
-                        .font(.headline).padding(.top, 16)
-                    Text("This link lets guests join the call.")
-                        .foregroundStyle(Room.muted).padding(.vertical, 8)
-                }
-                RoomLine()
-                VStack(spacing: 10) {
-                    if let image = Self.qrImage(for: link) {
-                        Image(decorative: image, scale: 1)
-                            .interpolation(.none)
-                            .resizable()
-                            .scaledToFit()
-                            .frame(width: 124, height: 124)
-                            .padding(12)
-                            .background(.white, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                    .strokeBorder(Room.rule, lineWidth: 1)
-                            )
-                            .accessibilityHidden(true)
-                    }
+                let isOpen = room.openGame != nil
+                VStack(spacing: 12) {
+                    VStack(spacing: 0) {
+                        HouseSceneHeader(.sunsetValley)
+                            .frame(height: 86)
+                        HStack(alignment: .center, spacing: 14) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(room.houseName)
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(HousePalette.brandSageText)
+                                    .lineLimit(1)
+                                Text(game)
+                                    .font(.system(.title2, design: .serif, weight: .semibold))
+                                    .foregroundStyle(HousePalette.brandCreamText)
+                                    .lineLimit(2)
+                                Text(isOpen ? "Guests join free · No account" : "In progress · Link joins the call")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(HousePalette.brandBridgeText)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                if isOpen {
+                                    Button {
+                                        HouseHaptics.light()
+                                        showInvitation = true
+                                    } label: {
+                                        HStack(spacing: 3) {
+                                            Text("Edit invitation")
+                                            Image(systemName: "chevron.forward")
+                                                .font(.caption2.weight(.bold))
+                                        }
+                                        .font(.caption.weight(.bold))
+                                        .foregroundStyle(HousePalette.brandPlayGold)
+                                        .padding(.top, 4)
+                                        .frame(minHeight: 32, alignment: .leading)
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(FeltChromePressStyle())
+                                    .sheet(isPresented: $showInvitation) {
+                                        InvitationEditor(session: session, room: room, gameID: gameID, game: invitation.game)
+                                    }
+                                    .onChange(of: room.openGame) { _, _ in showInvitation = false }
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
 
-                    Text(link.absoluteString)
-                        .font(.caption.monospaced())
-                        .foregroundStyle(Room.muted)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .padding(.horizontal, 4)
+                            if let image = Self.qrImage(for: link) {
+                                Image(decorative: image, scale: 1)
+                                    .interpolation(.none)
+                                    .resizable()
+                                    .scaledToFit()
+                                    .frame(width: 96, height: 96)
+                                    .padding(7)
+                                    .background(.white, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                                    .accessibilityHidden(true)
+                            }
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.top, 6)
+                        .padding(.bottom, 16)
+                    }
+                    .background(HousePalette.brandFelt)
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .strokeBorder(HousePalette.brandCreamText.opacity(0.14), lineWidth: 1)
+                    )
+                    .shadow(color: .black.opacity(0.22), radius: 10, y: 4)
 
                     HStack(spacing: 10) {
                         ShareLink(
                             item: link,
                             subject: Text(game),
-                            message: Text(room.openGame == nil ? "Join the call at \(room.houseName)" : "Join \(game) at \(room.houseName)")
+                            message: Text(isOpen ? "Join \(game) at \(room.houseName)" : "Join the call at \(room.houseName)")
                         ) {
-                            Label("Text link", systemImage: "message.fill")
+                            Label("Text invitation", systemImage: "message.fill")
+                                .frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(RoomButton(expanded: true))
+                        .buttonStyle(InvitationButton())
 
                         Button {
                             copyToClipboard(link.absoluteString)
@@ -154,16 +186,24 @@ struct HouseSheet: View {
                             )
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(Room.accent)
-                            .padding(.horizontal, 12)
-                            .frame(minHeight: 46)
-                            .background(Room.accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 50)
+                            .background(Room.accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                            .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
                         }
-                        .buttonStyle(RoomChoicePressStyle(cornerRadius: 12))
+                        .buttonStyle(RoomChoicePressStyle(cornerRadius: 11))
                     }
+
+                    Text(link.absoluteString)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(Room.muted)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .padding(.horizontal, 4)
                 }
                 .frame(maxWidth: .infinity)
-                .padding(.vertical, 12)
+                .padding(.top, 14)
+                .padding(.bottom, 12)
             } else if room.gameID != nil {
                 Button("Get invitation") {
                     Task {
@@ -294,7 +334,7 @@ struct HouseSheet: View {
                 } else {
                     RoomRow(
                         title: exportingBackup ? "Preparing backup…" : "Back up your house",
-                        detail: "Save a .fchhouse copy for Mac or Windows anytime",
+                        detail: "Save a portable .fchhouse backup copy anytime",
                         symbol: "arrow.down.doc"
                     ) {
                         prepareBackupExport()
@@ -312,10 +352,16 @@ struct HouseSheet: View {
                 RoomLine()
                 RoomRow(
                     title: "Manage subscription",
-                    detail: "Cancel anytime in Apple Settings",
+                    detail: "Manage or cancel in App Store Account Settings",
                     symbol: "creditcard"
                 ) {
                     Task { await session.cloudSubscriptions.showManageSubscriptions() }
+                }
+                if let subStatus = session.cloudSubscriptions.statusMessage {
+                    Text(subStatus)
+                        .font(.footnote)
+                        .foregroundStyle(Room.muted)
+                        .padding(.bottom, 6)
                 }
             }
     }
