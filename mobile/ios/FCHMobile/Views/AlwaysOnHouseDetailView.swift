@@ -35,12 +35,13 @@ struct AlwaysOnHouseDetailView: View {
     }
 
     var body: some View {
-        GeometryReader { geo in
-            let isWideLandscape = geo.size.width > 820 && geo.size.width > geo.size.height
-            let sceneHeight = Self.headerHeight(for: geo.size)
+        FullBleedTopContainer { fullSize, topInset in
+            let safeSize = CGSize(width: fullSize.width, height: max(360, fullSize.height - topInset))
+            let isWideLandscape = safeSize.width > 820 && safeSize.width > safeSize.height
+            let visibleHeight = Self.headerHeight(for: safeSize)
             let pageContent = VStack(spacing: 0) {
-                HouseSceneHeader(.porchNight)
-                    .frame(height: sceneHeight)
+                HouseSceneHeader(.porchNight, topBleed: topInset)
+                    .frame(height: visibleHeight + topInset)
                     .overlay(alignment: .topLeading) {
                         if showBackControl {
                             Button {
@@ -66,7 +67,7 @@ struct AlwaysOnHouseDetailView: View {
                             }
                             .buttonStyle(FeltChromePressStyle(cornerRadius: 22))
                             .padding(.leading, 12)
-                            .padding(.top, 8)
+                            .padding(.top, topInset + 4)
                         }
                     }
 
@@ -81,7 +82,7 @@ struct AlwaysOnHouseDetailView: View {
 
                 Spacer(minLength: 16)
             }
-            .frame(minHeight: geo.size.height, alignment: .top)
+            .frame(minHeight: fullSize.height, alignment: .top)
             .frame(maxWidth: .infinity)
 
             ViewThatFits(in: .vertical) {
@@ -90,6 +91,7 @@ struct AlwaysOnHouseDetailView: View {
                     pageContent
                 }
                 .scrollBounceBehavior(.basedOnSize)
+                .ignoresSafeArea(edges: .top)
             }
         }
         .background(FeltBackgroundView(style: .houseMelt))
@@ -384,12 +386,13 @@ struct AlwaysOnHouseDetailView: View {
 /// so Shot 2 and Shot 3 align cleanly side-by-side in App Store search results.
 struct AtYourHouseContrastCanvasView: View {
     var body: some View {
-        GeometryReader { geo in
-            let isWideLandscape = geo.size.width > 820 && geo.size.width > geo.size.height
-            let sceneHeight = AlwaysOnHouseDetailView.headerHeight(for: geo.size)
+        FullBleedTopContainer { fullSize, topInset in
+            let safeSize = CGSize(width: fullSize.width, height: max(360, fullSize.height - topInset))
+            let isWideLandscape = safeSize.width > 820 && safeSize.width > safeSize.height
+            let visibleHeight = AlwaysOnHouseDetailView.headerHeight(for: safeSize)
             VStack(spacing: 0) {
-                HouseSceneHeader(.sunsetValley)
-                    .frame(height: sceneHeight)
+                HouseSceneHeader(.sunsetValley, topBleed: topInset)
+                    .frame(height: visibleHeight + topInset)
 
                 Spacer(minLength: 6)
 
@@ -442,7 +445,7 @@ struct AtYourHouseContrastCanvasView: View {
 
                 Spacer(minLength: 16)
             }
-            .frame(minHeight: geo.size.height, alignment: .top)
+            .frame(minHeight: fullSize.height, alignment: .top)
             .frame(maxWidth: .infinity)
         }
         .background(FeltBackgroundView(style: .houseMelt))

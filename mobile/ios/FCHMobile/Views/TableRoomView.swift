@@ -554,11 +554,13 @@ struct TableRoomView: View {
     private func liveLobbyView(_ room: LiveHouseRoomState, profile: TableLayoutProfile) -> some View {
         let kind = room.invitation?.game ?? room.defaultGame
         let rules = room.activeGame.map(HouseRules.init(active:)) ?? room.setup(for: kind)
-        return GeometryReader { geo in
+        return FullBleedTopContainer { fullSize, topInset in
+            let safeHeight = max(360, fullSize.height - topInset)
+            let visibleHeight = max(fullSize.width * 316 / 1440, min(190, fullSize.width * 0.3, safeHeight * 0.22))
             ScrollView {
                 VStack(spacing: 0) {
-                    HouseSceneHeader(.parlorLamp)
-                        .frame(height: max(geo.size.width * 316 / 1440, min(190, geo.size.width * 0.3, geo.size.height * 0.22)))
+                    HouseSceneHeader(.parlorLamp, topBleed: topInset)
+                        .frame(height: visibleHeight + topInset)
                     Text(room.houseName).font(.system(.largeTitle, design: .serif, weight: .semibold))
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
@@ -608,7 +610,7 @@ struct TableRoomView: View {
                     if let error = room.lastError {
                         errorBanner(error) { room.lastError = nil }
                     }
-                    gathering(room, width: min(790, geo.size.width))
+                    gathering(room, width: min(790, fullSize.width))
                     VStack(spacing: 16) {
                         if room.isAdmin, let knock = room.pending.first {
                             HStack {
@@ -659,6 +661,7 @@ struct TableRoomView: View {
             }
             .scrollBounceBehavior(.basedOnSize)
             .scrollIndicators(.hidden)
+            .ignoresSafeArea(edges: .top)
         }
         .foregroundStyle(HousePalette.brandCreamText)
         .background(FeltBackgroundView(style: .houseMelt))

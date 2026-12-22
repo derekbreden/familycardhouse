@@ -29,30 +29,38 @@ struct WelcomeHomeView: View {
     }
 
     var body: some View {
-        GeometryReader { geo in
-            let isWideLandscape = geo.size.width > 820 && geo.size.width > geo.size.height
-            let isTablet = geo.size.width >= 680
+        FullBleedTopContainer { fullSize, topInset in
+            let safeHeight = max(360, fullSize.height - topInset)
+            let isWideLandscape = fullSize.width > 820 && fullSize.width > fullSize.height
+            let isTablet = fullSize.width >= 680
             let pageContent = VStack(spacing: 0) {
                 if let returnToPlay {
                     familyLayout(
                         isTablet: isTablet,
-                        narrow: geo.size.width < 360,
-                        availableWidth: geo.size.width,
-                        availableHeight: geo.size.height,
+                        narrow: fullSize.width < 360,
+                        availableWidth: fullSize.width,
+                        availableHeight: fullSize.height,
+                        topInset: topInset,
                         back: returnToPlay
                     )
                 } else if isWideLandscape {
-                    landscapeLayout(availableWidth: geo.size.width, availableHeight: max(420, geo.size.height))
+                    landscapeLayout(
+                        availableWidth: fullSize.width,
+                        availableHeight: max(420, fullSize.height),
+                        topInset: topInset
+                    )
                 } else {
                     portraitLayout(
                         isTablet: isTablet,
-                        narrow: geo.size.width < 360,
-                        availableWidth: geo.size.width,
-                        availableHeight: geo.size.height
+                        narrow: fullSize.width < 360,
+                        availableWidth: fullSize.width,
+                        availableHeight: fullSize.height,
+                        safeHeight: safeHeight,
+                        topInset: topInset
                     )
                 }
             }
-            .frame(minHeight: geo.size.height)
+            .frame(minHeight: fullSize.height, alignment: .top)
             .frame(maxWidth: .infinity)
 
             ViewThatFits(in: .vertical) {
@@ -61,6 +69,7 @@ struct WelcomeHomeView: View {
                     pageContent
                 }
                 .scrollBounceBehavior(.basedOnSize)
+                .ignoresSafeArea(edges: .top)
             }
         }
         .background(FeltBackgroundView(style: .houseMelt))
@@ -75,15 +84,16 @@ struct WelcomeHomeView: View {
         narrow: Bool,
         availableWidth: CGFloat,
         availableHeight: CGFloat,
+        topInset: CGFloat,
         back: @escaping () -> Void
     ) -> some View {
-        let headerHeight = max(
+        let visibleHeight = max(
             availableWidth * 316 / 1440,
-            min(198, availableWidth * 0.315, availableHeight * 0.25)
+            min(198, availableWidth * 0.315, (availableHeight - topInset) * 0.25)
         )
         return VStack(spacing: 0) {
-            HouseSceneHeader(.sunsetValley)
-                .frame(height: headerHeight)
+            HouseSceneHeader(.sunsetValley, topBleed: topInset)
+                .frame(height: visibleHeight + topInset)
                 .overlay(alignment: .topLeading) {
                     Button {
                         HouseHaptics.light()
@@ -104,7 +114,7 @@ struct WelcomeHomeView: View {
                     }
                     .buttonStyle(FeltChromePressStyle(cornerRadius: 22))
                     .padding(.leading, 12)
-                    .padding(.top, 8)
+                    .padding(.top, topInset + 4)
                 }
 
             VStack(spacing: 0) {
@@ -139,15 +149,17 @@ struct WelcomeHomeView: View {
         isTablet: Bool,
         narrow: Bool,
         availableWidth: CGFloat,
-        availableHeight: CGFloat
+        availableHeight: CGFloat,
+        safeHeight: CGFloat,
+        topInset: CGFloat
     ) -> some View {
         let contentMaxWidth: CGFloat = isTablet ? 480 : 390
-        let crownHeight = isTablet
-            ? max(availableWidth * 316 / 1440, min(164, availableHeight * 0.17))
-            : min(114, max(88, availableWidth * 0.25))
+        let visibleCrown = isTablet
+            ? max(availableWidth * 316 / 1440, min(164, safeHeight * 0.17))
+            : min(118, max(106, availableWidth * 0.285))
         return VStack(spacing: 0) {
-            HouseSceneHeader(.sunsetValley)
-                .frame(height: crownHeight)
+            HouseSceneHeader(.sunsetValley, topBleed: topInset)
+                .frame(height: visibleCrown + topInset)
 
             VStack(spacing: 0) {
                 if hasReturningBanner {
@@ -184,11 +196,11 @@ struct WelcomeHomeView: View {
 
     // MARK: - iPad Landscape Balanced Two-Column Composition
 
-    private func landscapeLayout(availableWidth: CGFloat, availableHeight: CGFloat) -> some View {
-        let crownHeight = min(156, max(availableWidth * 316 / 1440 * 0.55, availableHeight * 0.20))
+    private func landscapeLayout(availableWidth: CGFloat, availableHeight: CGFloat, topInset: CGFloat) -> some View {
+        let visibleCrown = min(156, max(availableWidth * 316 / 1440 * 0.55, (availableHeight - topInset) * 0.20))
         return VStack(spacing: 0) {
-            HouseSceneHeader(.sunsetValley)
-                .frame(height: crownHeight)
+            HouseSceneHeader(.sunsetValley, topBleed: topInset)
+                .frame(height: visibleCrown + topInset)
 
             Spacer(minLength: 10)
 

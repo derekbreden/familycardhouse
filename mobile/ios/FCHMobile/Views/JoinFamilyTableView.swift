@@ -41,15 +41,15 @@ struct JoinFamilyTableView: View {
     }
 
     var body: some View {
-        GeometryReader { geo in
-            let valleyHeight = max(
-                geo.size.width * 316 / 1440,
-                min(198, geo.size.width * 0.315, geo.size.height * 0.25)
+        FullBleedTopContainer { fullSize, topInset in
+            let visibleHeight = max(
+                fullSize.width * 316 / 1440,
+                min(198, fullSize.width * 0.315, (fullSize.height - topInset) * 0.25)
             )
             ScrollView {
                 VStack(spacing: 0) {
-                    HouseSceneHeader(doorwayScene)
-                        .frame(height: valleyHeight)
+                    HouseSceneHeader(doorwayScene, topBleed: topInset)
+                        .frame(height: visibleHeight + topInset)
                         .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: doorwayScene)
                         .overlay(alignment: .topLeading) {
                             Button {
@@ -70,7 +70,8 @@ struct JoinFamilyTableView: View {
                             }
                             .buttonStyle(FeltChromePressStyle(cornerRadius: 24))
                             .accessibilityLabel("Back")
-                            .padding(6)
+                            .padding(.leading, 6)
+                            .padding(.top, topInset + 4)
                         }
                     VStack(spacing: 0) {
                         if let context = session.doorway {
@@ -93,6 +94,7 @@ struct JoinFamilyTableView: View {
             }
             .scrollBounceBehavior(.basedOnSize)
             .scrollDismissesKeyboard(.interactively)
+            .ignoresSafeArea(edges: .top)
         }
         .background(FeltBackgroundView(style: .houseMelt))
         .foregroundStyle(HousePalette.brandCreamText)
@@ -636,6 +638,39 @@ enum HouseScene: String, CaseIterable, Sendable {
         default: 0.53
         }
     }
+
+    var topSkyColor: Color {
+        switch self {
+        case .sunsetValley, .frontDoor:
+            Color(red: 252.0 / 255.0, green: 129.0 / 255.0, blue: 97.0 / 255.0) // #FC8161
+        case .porchNight:
+            Color(red: 12.0 / 255.0, green: 34.0 / 255.0, blue: 53.0 / 255.0)   // #0C2235
+        case .houseClosed:
+            Color(red: 10.0 / 255.0, green: 28.0 / 255.0, blue: 43.0 / 255.0)   // #0A1C2B
+        case .parlorLamp:
+            Color(red: 14.0 / 255.0, green: 63.0 / 255.0, blue: 65.0 / 255.0)   // #0E3F41
+        }
+    }
+
+    fileprivate var extendsIntoTopBleed: Bool {
+        self == .sunsetValley
+    }
+}
+
+/// Measures the true top safe area while positioning content edge-to-edge starting at
+/// physical y = 0 behind the status bar and Dynamic Island.
+struct FullBleedTopContainer<Content: View>: View {
+    @ViewBuilder var content: (_ size: CGSize, _ topInset: CGFloat) -> Content
+
+    var body: some View {
+        GeometryReader { safeGeo in
+            let topInset = safeGeo.safeAreaInsets.top
+            let fullSize = CGSize(width: safeGeo.size.width, height: safeGeo.size.height + topInset)
+            content(fullSize, topInset)
+                .frame(width: fullSize.width, height: fullSize.height, alignment: .top)
+                .offset(y: -topInset)
+        }
+    }
 }
 
 @MainActor
@@ -654,26 +689,69 @@ private enum HouseSceneCache {
 
 struct HouseSceneHeader: View {
     let scene: HouseScene
+    var topBleed: CGFloat = 0
 
-    init(_ scene: HouseScene) {
+    init(_ scene: HouseScene, topBleed: CGFloat = 0) {
         self.scene = scene
+        self.topBleed = topBleed
     }
 
     var body: some View {
         Canvas { context, size in
+            let bleed = max(0, topBleed)
+            if bleed > 0 {
+                context.fill(
+                    Path(CGRect(x: 0, y: 0, width: size.width, height: bleed + 2)),
+                    with: .color(scene.topSkyColor)
+                )
+            }
             guard let page = HouseSceneCache.documents[scene]?.page(at: 1) else { return }
-            context.withCGContext { cg in
-                let rect = page.getBoxRect(.mediaBox)
+            let rect = page.getBoxRect(.mediaBox)
+
+            if scene.extendsIntoTopBleed || bleed == 0 {
                 let scale = max(size.width / rect.width, size.height / rect.height)
-                let scaledHeight = scale * rect.height
-                let extraY = scaledHeight - size.height
+                let extraY = scale * rect.height - size.height
                 let yOffset = size.height + extraY * (1 - scene.verticalAlignment)
-                cg.translateBy(x: (size.width - scale * rect.width) / 2, y: yOffset)
-                cg.scaleBy(x: scale, y: -scale)
-                cg.drawPDFPage(page)
+                context.withCGContext { cg in
+                    cg.translateBy(x: (size.width - scale * rect.width) / 2, y: yOffset)
+                    cg.scaleBy(x: scale, y: -scale)
+                    cg.drawPDFPage(page)
+                }
+            } else {
+                let artHeight = max(1, size.height - bleed)
+                let scale = max(size.width / rect.width, artHeight / rect.height)
+                let extraY = scale * rect.height - artHeight
+                let yOffset = size.height + extraY * (1 - scene.verticalAlignment)
+                if scene == .parlorLamp {
+                    let rodW = 7.0 * scale
+                    let sheenW = 2.5 * scale
+                    let rodX = (size.width - rodW) / 2
+                    context.fill(
+                        Path(CGRect(x: rodX, y: 0, width: rodW, height: bleed + 4)),
+                        with: .color(Color(red: 1.0, green: 212.0 / 255.0, blue: 110.0 / 255.0))
+                    )
+                    context.fill(
+                        Path(CGRect(x: rodX, y: 0, width: sheenW, height: bleed + 4)),
+                        with: .color(Color(red: 1.0, green: 244.0 / 255.0, blue: 215.0 / 255.0))
+                    )
+                }
+                context.withCGContext { cg in
+                    cg.saveGState()
+                    cg.clip(to: CGRect(x: 0, y: bleed, width: size.width, height: artHeight))
+                    cg.translateBy(x: (size.width - scale * rect.width) / 2, y: yOffset)
+                    cg.scaleBy(x: scale, y: -scale)
+                    cg.drawPDFPage(page)
+                    cg.restoreGState()
+                }
             }
         }
         .clipped()
+        .background(alignment: .top) {
+            // Seamless sky above the scene during ScrollView downward overscroll
+            scene.topSkyColor
+                .frame(height: 260)
+                .offset(y: -260)
+        }
         .accessibilityHidden(true)
     }
 }
