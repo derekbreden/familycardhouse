@@ -286,6 +286,7 @@ export function createCardChoice(root, view, ctx, cards, playableIds, {
   playLabel = null,
   equalJokers = null,
   showFallbackButton = false,
+  useCardPlayTab = true,
   onSelectionChange = null,
 } = {}) {
   const st = view.state || {};
@@ -437,13 +438,18 @@ export function createCardChoice(root, view, ctx, cards, playableIds, {
       const cid = Number(node.dataset.card);
       const card = cardById.get(cid);
       if (!card || !playable.has(cid)) continue;
-      node.classList.add('has-play-tab');
-      if (!node.querySelector('.fch-play-tab')) {
-        const tab = document.createElement('span');
-        tab.className = 'fch-play-tab';
-        tab.setAttribute('aria-hidden', 'true');
-        tab.innerHTML = playTabMarkup(card, eqJokers, playLabel);
-        node.prepend(tab);
+      if (useCardPlayTab) {
+        node.classList.add('has-play-tab');
+        if (!node.querySelector('.fch-play-tab')) {
+          const tab = document.createElement('span');
+          tab.className = 'fch-play-tab';
+          tab.setAttribute('aria-hidden', 'true');
+          tab.innerHTML = playTabMarkup(card, eqJokers, playLabel);
+          node.prepend(tab);
+        }
+      } else {
+        node.classList.remove('has-play-tab');
+        node.querySelector('.fch-play-tab')?.remove();
       }
       node.onclick = null;
       attachCardInteractions(node, {

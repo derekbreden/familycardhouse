@@ -58,7 +58,7 @@
   body.in-game .game-center-summary { display: none !important; }
   body.in-game .workspace { padding: 0 6px 8px; }
 
-  .fch-parlor-table {
+  .fch-parlor-table:not(.is-uniform) {
     padding: 6px 2px 0;
     grid-template-columns: repeat(var(--chairs), minmax(0, 1fr));
     grid-template-rows: auto;
@@ -66,31 +66,52 @@
     gap: 10px 0;
     align-items: start;
   }
-  .fch-parlor-table :is(.fch-perimeter-top, .fch-perimeter-middle, .fch-side-col) { display: contents; }
+  .fch-parlor-table.is-uniform {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    width: 100%;
+    padding: 2px 0 0;
+    min-height: 0;
+  }
+  .fch-parlor-table:not(.is-uniform) :is(.fch-perimeter-top, .fch-perimeter-middle, .fch-side-col) { display: contents; }
   .game-root > .fch-perimeter-top { gap: clamp(6px, 2vw, 14px); }
-  .fch-side-col:first-child > .fch-seat-pod { order: -1; }
-  .fch-arena-center { order: 1; grid-column: 1 / -1; align-self: center; }
+  .fch-parlor-table:not(.is-uniform) .fch-side-col:first-child > .fch-seat-pod { order: -1; }
+  .fch-parlor-table:not(.is-uniform) .fch-arena-center { order: 1; grid-column: 1 / -1; align-self: center; }
 
   .fch-seat-pod { min-width: 0; }
   .fch-seat-stat { font-size: 11px; text-align: center; }
-  .fch-seat-pod { --seat-name-size: 12px; --seat-name-pad: 3px; }
+  .fch-seat-pod { --seat-name-size: 16px; --seat-name-pad: 5px; }
   .fch-seat-video-frame .fch-turn-beacon { font-size: 9px; padding-inline: 5px; }
   .fch-seat-video-frame { width: min(84px, 21.4vw); height: 58px; border-radius: 9px; }
-  .fch-self-chair .fch-seat-video-frame,
+  .fch-player-dock:not(.no-self-slot) .fch-self-chair .fch-seat-video-frame,
   .nerts-bottom-row .fch-seat-video-frame { width: 112px; height: 60px; }
+  .fch-uniform-seats .fch-seat-video-frame { width: var(--seat-w); height: var(--seat-h); border-radius: 10px; }
   .fch-seat-media-badge.cam-off svg { width: 11px; height: 11px; }
 
-  .fch-score-peek { top: 56px; padding: 6px 3px 8px 9px; }
-  .fch-score-peek.mode-teams { padding: 6px 9px 8px; }
-  .fch-score-peek.mode-bridge { padding: 6px 8px 7px; }
-  body.in-game:has(#menu) .fch-score-peek { top: max(8px, env(safe-area-inset-top)); }
-  .game-root:has(.fch-score-peek) .fch-context-bar { padding-right: 76px; min-height: 44px; }
-  .game-root:has(.fch-score-peek):not(:has(.fch-context-bar)) { padding-top: 66px; }
-  body.in-game:has(#menu) .game-root:has(.fch-score-peek):not(:has(.fch-context-bar)) { padding-top: 20px; }
-  .game-root:has(.crib-walnut) { padding-top: 8px; }
+  .fch-score-peek {
+    top: max(6px, env(safe-area-inset-top));
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+    padding: 3px 8px 4px;
+    border-radius: 9px;
+  }
+  .fch-score-peek.mode-teams { padding: 3px 8px 4px; }
+  .fch-score-peek.mode-bridge { padding: 3px 8px 4px; }
+  body.in-game:has(#menu) .fch-score-peek {
+    top: max(6px, env(safe-area-inset-top));
+    left: auto;
+    right: 8px;
+    transform: none;
+  }
+  .game-root:has(.fch-score-peek) .fch-context-bar { padding-right: 0; min-height: 0; }
+  .game-root:has(.fch-score-peek):not(:has(.fch-context-bar)) { padding-top: 8px; }
+  body.in-game:has(#menu) .game-root:has(.fch-score-peek):not(:has(.fch-context-bar)) { padding-top: 8px; }
+  .game-root:has(.crib-walnut) { padding-top: 4px; }
 
-  /* Self-chair anchored at 7:30 shoulder above full-width hand fan */
-  .fch-player-dock {
+  /* Self-chair anchored at 7:30 shoulder above full-width hand fan (non-uniform docks only) */
+  .fch-player-dock:not(.no-self-slot) {
     grid-template-columns: auto 1fr;
     grid-template-areas:
       "self util"
@@ -98,9 +119,20 @@
     gap: 4px 8px;
     padding: 2px 5px 4px;
   }
-  .fch-self-chair { grid-area: self; }
-  .fch-dock-utility { grid-area: util; align-items: flex-end; justify-content: flex-end; padding-bottom: 4px; }
-  .fch-dock-fan-wrap { grid-area: fan; width: 100%; }
+  .fch-player-dock.no-self-slot {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: center;
+    gap: 4px;
+    padding: 2px 4px 4px;
+  }
+  .fch-player-dock.no-self-slot .fch-dock-utility {
+    align-items: center;
+    justify-content: center;
+    padding-bottom: 2px;
+  }
+  .fch-player-dock:not(.no-self-slot) .fch-self-chair { grid-area: self; }
+  .fch-player-dock:not(.no-self-slot) .fch-dock-utility { grid-area: util; align-items: flex-end; justify-content: flex-end; padding-bottom: 4px; }
+  .fch-player-dock:not(.no-self-slot) .fch-dock-fan-wrap { grid-area: fan; width: 100%; }
   .fch-player-dock .fch-seat-pod.callout-above { flex-direction: row; gap: 6px; }
   .fch-player-dock .fch-seat-pod.callout-above .fch-callout { order: 1; }
   .fch-self-companion-group .fch-card { width: 45px; }
@@ -109,10 +141,10 @@
   .fch-card.cascade-top { width: 58px; }
 
   /* Trick cascade, Trick Book & Paper Pad */
-  .fch-parlor-table:has(.pt-stage) { grid-template-rows: auto 1fr; }
-  .fch-parlor-table:has(.pt-stage) .fch-seat-pod { padding-bottom: 24px; }
-  .fch-parlor-table:has(.pt-stage) .fch-callout { position: absolute; bottom: 0; }
-  .fch-parlor-table:has(.pt-stage) + .fch-player-dock { min-height: 128px; }
+  .fch-parlor-table:not(.is-uniform):has(.pt-stage) { grid-template-rows: auto 1fr; }
+  .fch-parlor-table:not(.is-uniform):has(.pt-stage) .fch-seat-pod { padding-bottom: 24px; }
+  .fch-parlor-table:not(.is-uniform):has(.pt-stage) .fch-callout { position: absolute; bottom: 0; }
+  .fch-parlor-table:not(.is-uniform):has(.pt-stage) + .fch-player-dock { min-height: 128px; }
   .pt-field.fch-trick-cascade { --w: min(23cqw, 76px); --stagger: 6px; height: calc(var(--h) + 70px); }
   .pt-field.fch-trick-cascade.is-six, .pt-field.fch-trick-cascade[data-count="6"] { --w: min(20cqw, 66px); }
   .pt-book { padding: 12px 8px; width: 97vw; max-width: 97vw; }
@@ -121,47 +153,12 @@
   .pt-book .pt-award { padding-inline: 3px; }
   .pt-book h3 { margin: 14px 0; }
   .pt-contract { margin-top: 12px; padding-top: 10px; }
-  .paper-pad { padding: 16px 12px 22px; }
-  .paper-pad-table thead th { --paper-col-size: clamp(11px, 3.3vw, 14.5px); padding-inline: 2px; }
+  .paper-pad { padding: 16px 8px 22px; }
+  .paper-pad-table thead th { --paper-col-size: 16px; padding-inline: 1px; }
 
-  /* Bridge phone portrait */
-  .bridge-dummy-columns { gap: 6px; }
-  .bridge-dummy-stack { width: 58px; grid-auto-rows: 26px; padding-bottom: 55px; }
-  .bridge-dummy-stack .fch-card.selected .cascade-strip { inset: 2px 2px auto; padding: 2px 4px; }
-  .bridge-play .bridge-dummy-wrap { padding-block: 1px; gap: 2px; }
-  .bridge-play .pt-field.fch-trick-cascade.bridge-trick-cascade { --w: min(18.1cqw, 8.1svh, 80px); height: calc(var(--h) + 70px); }
-  .game-root:has(.bridge-play) { gap: 3px; }
-  .game-root:has(.bridge-play) .fch-context-bar { margin-bottom: 0; min-height: 20px; }
-  .game-root:has(.bridge-play) .fch-player-dock.bridge-dock { margin-top: 0; }
-  .game-root:has(.bridge-play) .fch-dock-utility .fch-play-card {
-    width: min(23vw, 105px);
-    padding-inline: 2px;
-    font-size: clamp(14px, 4.2vw, 18px);
-  }
-
-  /* Cribbage phone portrait */
-  .crib-walnut { padding: 9px 11px; gap: 6px; }
-  .crib-streets-head { padding: 0 2px; font-size: 10px; }
-  .crib-lane { grid-template-columns: minmax(0, 1fr) auto; row-gap: 4px; column-gap: 8px; }
-  .crib-lane-name { grid-column: 1; grid-row: 1; font-size: .82rem; }
-  .crib-lane-score { grid-column: 2; grid-row: 1; font-size: .88rem; }
-  .crib-track { grid-column: 1 / -1; grid-row: 2; }
-  .crib-peg-row { gap: 10px; }
-  .crib-peg-row .fch-card, .crib-show-cards .fch-card { width: min(15vw, 66px); }
-  .crib-peg-stream { min-height: 95px; padding: 6px 0; }
-  .crib-peg-stream .peg-card-wrap + .peg-card-wrap { margin-left: calc(28px - min(15vw, 66px)); }
-  .crib-show-cards { gap: 4px; }
+  /* Bridge & Cribbage phone portrait rules live in their dedicated responsive blocks below / in games.css */
 
   /* Nerts phone portrait */
-  .nerts-opponents-row {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    justify-content: safe center;
-    gap: 10px;
-    padding: 2px 6px 4px;
-    width: 100%;
-  }
-  .nerts-opponents-row > * { flex: 0 0 auto; }
   .nerts-board-split { grid-template-columns: auto 1fr; gap: 6px; }
   .nerts-work-grid { gap: 5px; }
   .nerts-work-col .fch-card, .nerts-work-col .fch-card.cascade-top { width: min(16vw, 64px); }
@@ -185,23 +182,290 @@
 
 }
 
-/* Short Phone Portrait Bridge (<= 640px wide & <= 809px tall) */
-@media (max-width: 640px) and (max-height: 809px) {
-  .bridge-play { flex-wrap: nowrap; }
-  .bridge-play .bridge-dummy-wrap { padding-inline: 2px; }
-  .bridge-play .bridge-dummy-columns { gap: 3px; }
+/* Short Desktop / Laptop Height (<= 760px tall, wider than phone) */
+@media (min-width: 641px) and (max-height: 760px) {
+  body.in-game:has(.bridge-parlor) .topbar { padding-block: 4px 0; }
+  .bridge-parlor:not(.is-uniform) .fch-seat-video-frame,
+  .bridge-dock .fch-seat-video-frame { width: 84px; height: 52px; }
+  .bridge-play { gap: 4px; }
+  .bridge-dummy-wrap { gap: 2px; }
+  .bridge-hand-head { min-height: 24px; }
   .bridge-dummy-stack {
-    --column: clamp(40px, 12vw, 58px);
-    width: var(--column);
-    grid-auto-rows: 24px;
-    padding-bottom: calc(var(--column) * 1.4 - 24px);
+    --dummy-w: clamp(48px, 7.6dvh, 64px);
+    --dummy-max-h: clamp(128px, 22dvh, 174px);
+    --stride-base: clamp(17px, 2.7dvh, 22px);
   }
-  .bridge-dummy-stack .fch-card.cascade-top { width: var(--column); }
-  .bridge-dummy-col-head { gap: 0; }
-  .bridge-play .bridge-trick-stage { flex: 1 1 auto; min-width: 0; }
-  .bridge-play .pt-field.fch-trick-cascade.bridge-trick-cascade { --w: min(33cqw, 8.7svh, 80px); }
-  .bridge-trick-cascade .pt-spot .pt-owner { padding-inline: 2px; }
-  .game-root:has(.bridge-play) .fch-fan.count-13 { padding-top: 28px; }
+  .pt-field.fch-trick-cascade.bridge-trick-cascade {
+    --w: min(18cqw, clamp(48px, 8dvh, 66px));
+    min-height: calc(var(--h) + 22px);
+  }
+  .fch-player-dock.bridge-dock:not(.no-self-slot) { padding-bottom: 2px; gap: 0 12px; }
+  .fch-player-dock.bridge-dock .fch-fan {
+    --paper: min(calc(82px * var(--card-scale)), 12dvh);
+    --lift: 12px;
+    padding-top: 16px;
+    padding-bottom: 4px;
+  }
+}
+
+/* Medium Tablet Portrait (641px–820px) */
+@media (max-width: 820px) and (min-width: 641px) {
+  .fch-parlor-table.bridge-parlor .fch-perimeter-middle { grid-template-columns: 86px 1fr 86px; gap: 6px; }
+  .fch-player-dock.bridge-dock:not(.no-self-slot) {
+    grid-template-columns: minmax(84px, auto) 1fr minmax(20px, auto);
+    gap: 2px 8px;
+  }
+}
+
+/* Bridge Phone Portrait (<= 640px) — replaces responsive.css lines 127–140 */
+@media (max-width: 640px) {
+  .game-root:has(.bridge-parlor) { gap: 3px; padding-top: 0; }
+  .game-root:has(.bridge-parlor):has(.fch-score-peek):not(:has(.fch-context-bar)) { padding-top: 0; }
+
+  .bridge-header {
+    justify-content: center;
+    text-align: center;
+    gap: 2px 7px;
+    padding: 0 8px;
+    min-height: 22px;
+    align-content: center;
+    font-size: 13px;
+  }
+  .bridge-contract-bid { font-size: 16px; }
+  .game-root:has(.bridge-parlor) .fch-score-peek.mode-bridge {
+    top: max(6px, env(safe-area-inset-top));
+    padding: 3px 8px 4px;
+  }
+  .game-root:has(.bridge-parlor) .fch-score-peek.mode-bridge .peek-bridge-detail { display: none; }
+
+  .fch-parlor-table.bridge-parlor { padding-top: 2px; gap: 6px 0; }
+  .fch-parlor-table.bridge-parlor:has(.pt-stage) .fch-seat-pod { padding-bottom: 0; }
+  .bridge-parlor:not(.is-uniform) .fch-seat-video-frame { width: min(82px, 23vw); height: 54px; }
+  .bridge-dock .fch-self-chair .fch-seat-video-frame { width: 84px; height: 54px; }
+  .bridge-pod-turn { font-size: 11.5px; }
+
+  .bridge-dummy-columns { gap: 7px; }
+  .bridge-dummy-stack {
+    --dummy-w: clamp(50px, 16vw, 62px);
+    --dummy-max-h: clamp(134px, 22dvh, 184px);
+    --stride-base: clamp(18px, 2.8dvh, 24px);
+  }
+  .bridge-dummy-columns .fch-card.playable.selected:not(.pulling) { transform: translateX(7px); }
+  .bridge-play .pt-field.fch-trick-cascade.bridge-trick-cascade {
+    --w: min(20cqw, 8.6svh, 72px);
+    gap: 6px;
+    min-height: calc(var(--h) + 24px);
+  }
+
+  .fch-player-dock.bridge-dock:not(.no-self-slot) {
+    grid-template-columns: auto 1fr;
+    grid-template-rows: auto auto;
+    grid-template-areas:
+      "self head"
+      "fan  fan";
+    align-items: center;
+    gap: 2px 10px;
+    padding: 2px 4px 2px;
+    margin-top: 0;
+  }
+  .fch-player-dock.bridge-dock .fch-self-chair { padding-bottom: 0; }
+  .fch-player-dock.bridge-dock .fch-dock-utility {
+    align-items: flex-start;
+    justify-content: center;
+  }
+  .fch-player-dock.bridge-dock .bridge-hand-head.is-own {
+    justify-content: flex-start;
+    text-align: left;
+  }
+  .fch-player-dock.bridge-dock .fch-fan {
+    --paper: calc(74px * var(--card-scale));
+    --lift: 12px;
+    padding-top: 18px;
+  }
+  .fch-player-dock.bridge-dock .fch-fan.count-13 {
+    --paper: calc(68px * var(--card-scale));
+    padding-top: 10px;
+    padding-bottom: 18px;
+  }
+}
+
+/* Short Phone Portrait Bridge (<= 640px wide & <= 710px tall, e.g. 375x667 / 320x568) — replaces responsive.css lines 188–205 */
+@media (max-width: 640px) and (max-height: 710px) {
+  .bridge-play.has-dummy {
+    flex-direction: row;
+    flex-wrap: nowrap;
+    align-items: flex-start;
+    justify-content: center;
+    gap: 6px;
+  }
+  .bridge-play.has-dummy .bridge-dummy-columns { gap: 3px; }
+  .bridge-play.has-dummy .bridge-dummy-stack {
+    --dummy-w: clamp(38px, 11.4vw, 52px);
+    --dummy-max-h: clamp(118px, 24dvh, 158px);
+    --stride-base: 21px;
+  }
+  .bridge-play.has-dummy .bridge-dummy-columns .fch-card.playable.selected:not(.pulling) {
+    transform: translateX(6px);
+  }
+  .bridge-play.has-dummy .bridge-trick-stage {
+    flex: 1 1 auto;
+    min-width: 0;
+    align-self: center;
+  }
+  .bridge-play.has-dummy .pt-field.fch-trick-cascade.bridge-trick-cascade {
+    --w: clamp(38px, 22cqw, 54px);
+    gap: 3px;
+  }
+  .bridge-play.has-dummy .bridge-trick-cascade .pt-spot + .pt-spot { margin-left: -4px; }
+  .fch-player-dock.bridge-dock .fch-fan.count-13 {
+    --paper: clamp(58px, 17vw, 66px);
+    padding-top: 14px;
+    padding-bottom: 28px;
+  }
+  .fch-player-dock.bridge-dock .fch-fan.count-13 .fch-fan-slot { margin-bottom: -28px; }
+}
+
+/* Very Short Phone Portrait (<= 640px wide & <= 620px tall, e.g. 320x568) */
+@media (max-width: 640px) and (max-height: 620px) {
+  body.in-game:has(.bridge-parlor) .topbar { padding-block: 4px 0; }
+  body.in-game:has(.bridge-parlor) .workspace { padding-bottom: 2px; }
+  .bridge-header { min-height: 34px; font-size: 12px; }
+  .game-root:has(.bridge-parlor) .fch-score-peek.mode-bridge { top: 44px; padding: 3px 6px 4px; }
+  .bridge-parlor:not(.is-uniform) .fch-seat-video-frame { height: 42px; }
+  .bridge-dock .fch-self-chair .fch-seat-video-frame { width: 76px; height: 42px; }
+  .bridge-parlor .fch-seat-stat,
+  .bridge-dock .fch-seat-stat { font-size: 10px; }
+  .bridge-pod-note { font-size: 10px; }
+  .bridge-hand-head { min-height: 20px; gap: 2px 6px; }
+  .bridge-play.has-dummy .bridge-dummy-wrap { gap: 2px; }
+  .bridge-play.has-dummy .bridge-dummy-stack {
+    --dummy-w: clamp(34px, 10.4vw, 44px);
+    --dummy-max-h: clamp(94px, 20dvh, 122px);
+    --stride-base: 15px;
+    --dummy-stride: clamp(
+      12px,
+      min(var(--stride-base), calc((var(--dummy-max-h) - var(--dummy-h)) / var(--col-steps, 1))),
+      16px
+    );
+  }
+  .fch-player-dock.bridge-dock:not(.no-self-slot) { gap: 1px 8px; padding-block: 0 8px; }
+  .fch-player-dock.bridge-dock .fch-fan.count-13 {
+    --paper: clamp(46px, 14.5vw, 56px);
+    --min-step: calc(25px * var(--card-scale));
+    --lift: 9px;
+    padding-top: 10px;
+    padding-bottom: 24px;
+  }
+  .fch-player-dock.bridge-dock .fch-fan.count-13 .fch-fan-slot { margin-bottom: -24px; }
+}
+
+/* Ultra-narrow phones (<= 380px, down to 320px) */
+@media (max-width: 380px) {
+  .bridge-header:not(.is-auction) .bridge-vul-sep,
+  .bridge-header:not(.is-auction) .bridge-header-vul { display: none; }
+  .bridge-hand-head { gap: 3px 6px; min-height: 22px; }
+  .bridge-seat-name { font-size: 14px; }
+  .bridge-seat-role,
+  .bridge-turn { font-size: 12px; }
+  .bridge-play-btn { padding: 5px 9px; font-size: 12.5px; }
+  .bridge-dummy-columns .fch-card.playable.selected:not(.pulling) { transform: translateX(5px); }
+}
+
+/* Short Landscape (<= 500px tall & >= 540px wide, matching Brand wide mode) — replaces responsive.css lines 321–328 */
+@media (max-height: 500px) and (min-width: 540px) {
+  body.in-game:has(.bridge-parlor) .topbar { min-height: 32px; padding: 2px 10px 0; }
+  body.in-game:has(.bridge-parlor) .workspace { padding-bottom: 2px; }
+  body.in-game:has(.bridge-parlor) .topbar .btn { min-height: 30px; padding: 4px 10px; font-size: 12.5px; }
+  .game-root:has(.bridge-parlor) { gap: 1px; }
+  .game-root:has(.bridge-parlor) .fch-score-peek.mode-bridge { top: 36px; padding: 3px 6px 4px; }
+  .game-root:has(.bridge-parlor) .fch-score-peek.mode-bridge .peek-bridge-detail { display: none; }
+
+  .bridge-header {
+    font-size: 12px;
+    min-height: 16px;
+    gap: 2px 8px;
+    padding: 0 76px;
+  }
+  .bridge-contract-bid { font-size: 14.5px; }
+  .fch-parlor-table.bridge-parlor { gap: 2px; }
+  .fch-parlor-table.bridge-parlor .fch-perimeter-middle { grid-template-columns: 82px 1fr 82px; gap: 6px; }
+  .bridge-parlor .fch-seat-pod,
+  .bridge-dock .fch-seat-pod { min-width: 78px; gap: 1px; --seat-name-size: 11px; --seat-name-pad: 3px; }
+  .bridge-parlor:not(.is-uniform) .fch-seat-video-frame,
+  .bridge-dock .fch-seat-video-frame { width: 78px; height: 36px; border-radius: 6px; }
+  .bridge-parlor .fch-dealer-puck,
+  .bridge-dock .fch-dealer-puck { width: 13px; height: 13px; font-size: 8.5px; }
+  .bridge-parlor .fch-seat-stat,
+  .bridge-dock .fch-seat-stat { font-size: 0.64rem; }
+  .bridge-pod-turn,
+  .bridge-pod-note { font-size: 0.66rem; }
+
+  .bridge-auction-split {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+    gap: 6px;
+    align-items: start;
+    width: 100%;
+  }
+  .bridge-auction-table td { font-size: 11px; }
+  .bridge-auction-split .fch-panel { padding: 6px 8px; }
+  .bridge-auction-split .btn { min-height: 28px; padding: 2px 6px; font-size: 12px; }
+
+  .bridge-play.has-dummy {
+    flex-direction: row;
+    flex-wrap: nowrap;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+  }
+  .bridge-dummy-wrap { gap: 1px; }
+  .bridge-hand-head { min-height: 18px; gap: 3px 6px; }
+  .bridge-seat-name { font-size: 13.5px; }
+  .bridge-seat-role,
+  .bridge-turn { font-size: 11.5px; }
+  .bridge-play-btn { padding: 4px 8px; font-size: 12px; margin: -3px 0; }
+  .bridge-dummy-col { gap: 1px; }
+  .bridge-dummy-col-head { font-size: 11px; }
+  .bridge-dummy-columns { gap: 6px; }
+  .bridge-dummy-stack {
+    --dummy-w: clamp(34px, 8.8dvh, 44px);
+    --dummy-max-h: clamp(80px, 26dvh, 106px);
+    --stride-base: clamp(12px, 3.1dvh, 15px);
+    --dummy-stride: clamp(
+      11px,
+      min(var(--stride-base), calc((var(--dummy-max-h) - var(--dummy-h)) / var(--col-steps, 1))),
+      16px
+    );
+  }
+  .bridge-dummy-columns .fch-card.playable.selected:not(.pulling) { transform: translateX(6px); }
+  .bridge-play .bridge-trick-stage { flex: 0 1 auto; max-width: 280px; }
+  .pt-field.fch-trick-cascade.bridge-trick-cascade {
+    --w: clamp(40px, 11dvh, 56px);
+    gap: 6px;
+    min-height: calc(var(--h) + 18px);
+  }
+
+  .fch-player-dock.bridge-dock:not(.no-self-slot) {
+    grid-template-columns: auto 1fr auto;
+    grid-template-rows: auto auto;
+    grid-template-areas:
+      "self head ."
+      "self fan  .";
+    gap: 0 8px;
+    padding: 0 6px 8px;
+  }
+  .fch-player-dock.bridge-dock .fch-self-chair { padding-bottom: 2px; }
+  .fch-player-dock.bridge-dock .fch-fan {
+    --paper: clamp(42px, 12.6dvh, 54px);
+    --min-step: calc(23px * var(--card-scale));
+    --lift: 7px;
+    padding-top: 6px;
+    padding-bottom: 6px;
+  }
+  .fch-player-dock.bridge-dock .fch-fan.fch-hand-focus,
+  .fch-player-dock.bridge-dock .fch-fan.has-choice {
+    padding-top: 6px;
+  }
 }
 
 /* Compact Sheets & Narrow Phones */
@@ -234,8 +498,8 @@
   .choices span { padding-inline: 9px; }
   .choice-row:has(.choices label:nth-child(3)) .choices { width: 100%; justify-content: space-between; }
   .paper-pad-backdrop { padding-inline: 10px; }
-  .paper-pad:has(th:nth-child(5)) { padding-inline: 8px; }
-  .paper-pad:has(th:nth-child(5)) th { padding-inline: 2px; --paper-col-size: clamp(11px, 3.2vw, 14px); }
+  .paper-pad:has(th:nth-child(5)) { padding-inline: 4px; }
+  .paper-pad:has(th:nth-child(5)) th { padding-inline: 1px; --paper-col-size: 16px; }
   .paper-pad:has(th:nth-child(5)) .paper-score-num { font-size: clamp(15px, 4.4vw, 19px); padding-inline: 3px; }
   .paper-pad:has(th:nth-child(5)) .paper-score-num.crossed { font-size: clamp(12.5px, 3.6vw, 15px); min-width: 20px; }
   .paper-pad:has(th:nth-child(6)) .paper-pad-table { table-layout: auto; }
@@ -251,7 +515,7 @@
 }
 
 @media (max-width: 450px) {
-  .pitch-score-sheet .paper-col-name { padding-inline: 0; --paper-col-size: 13px; }
+  .pitch-score-sheet .paper-col-name { padding-inline: 0; --paper-col-size: 16px; }
   .pitch-score-sheet .paper-pad-table th { padding-inline: 1px; }
   .pitch-score-sheet .paper-score-num { padding-inline: 4px; }
   .rg-press { font-size: 14px; padding: 7px 14px; }
@@ -298,8 +562,9 @@
   .fch-parlor-table { min-height: 0; gap: 2px; padding: 0 4px; }
   .fch-perimeter-top { gap: clamp(14px, 5vw, 52px); }
   .fch-perimeter-middle { min-height: 0; grid-template-columns: 82px 1fr 82px; gap: 6px; }
-  .fch-seat-pod { min-width: 68px; gap: 2px; --seat-name-size: 12px; --seat-name-pad: 3px; }
+  .fch-seat-pod { min-width: 68px; gap: 2px; --seat-name-size: 16px; --seat-name-pad: 4px; }
   .fch-seat-video-frame { width: 82px; height: 51px; border-radius: 8px; }
+  .fch-uniform-seats .fch-seat-video-frame { width: var(--seat-w, 108px); height: var(--seat-h, 74px); border-radius: 8px; }
   .fch-seat-stat { font-size: .68rem; }
   .fch-seat-video-frame .fch-turn-beacon { font-size: 8px; padding: 1.5px 5px; top: -9px; }
   .fch-player-dock { grid-template-columns: auto 1fr auto; gap: 8px; padding: 2px 6px 3px; }
@@ -312,20 +577,10 @@
   .fch-fan.fch-hand-focus, .fch-fan.has-choice { padding-top: 26px; }
   .fch-card.compact { width: calc(54px * var(--card-scale)); }
   .pt-field.fch-trick-cascade { --w: min(14vw, 56px); height: calc(var(--h) + 46px); }
-  .fch-score-peek { top: 44px; padding: 4px 6px; }
+  .fch-score-peek { top: 4px; right: 120px; padding: 2px 7px; border-radius: 8px; }
+  body.in-game:has(#menu) .fch-score-peek { right: 6px; }
 
-  /* Cribbage landscape */
-  .crib-walnut { padding: 5px 10px; gap: 3px; }
-  .crib-peg-stream { min-height: 70px; padding: 4px 0; }
-
-  /* Bridge landscape side-by-side auction & compact dummy */
-  .bridge-dummy-wrap { padding: 2px 6px; gap: 2px; }
-  .bridge-auction-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 6px; align-items: start; width: 100%; }
-  .bridge-auction-table td { font-size: 11px; }
-  .bridge-auction-split .fch-panel { padding: 6px 8px; }
-  .bridge-auction-split .btn { min-height: 32px; padding: 3px 6px; font-size: 12px; }
-  .bridge-dummy-stack { --column: 44px; width: var(--column); grid-auto-rows: 18px; padding-bottom: 44px; }
-  .bridge-dummy-stack .fch-card.cascade-top { width: var(--column); }
+  /* Cribbage & Bridge landscape rules live in games.css and the Bridge short-landscape block above */
 
   /* Nerts landscape */
   .nerts-work-col .fch-card { width: 52px; }

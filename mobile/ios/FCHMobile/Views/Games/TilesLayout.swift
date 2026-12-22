@@ -3,12 +3,14 @@ import FCHMobileCore
 
 struct TilesLayout {
     let sideBySide: Bool
+    let winged: Bool
     let short: Bool
     let padding: CGFloat
     let columns: CGFloat
     let rows: CGFloat
     let cell: CGFloat
     let scoreWidth: CGFloat
+    let cameraSize: CGSize
     let rackWidth: CGFloat
     let bagWidth: CGFloat
     let bagGap: CGFloat
@@ -21,8 +23,11 @@ struct TilesLayout {
     init(size: CGSize, seats: Int, live: Bool, full: Bool) {
         let low = size.height < 460 && size.width > 520
         let tight = size.height < 580
+        let isWinged = !low && size.width >= 880 && size.height >= 540
         let wide = size.width >= 600 && !low
+        let seatCount = max(1, seats)
         sideBySide = low
+        winged = isWinged
         short = tight || size.height < 690
         padding = low ? 6 : wide ? 12 : 9
         shelfGap = tight ? 8 : min(20, (size.height + 50) * 0.019)
@@ -30,22 +35,71 @@ struct TilesLayout {
         bagWidth = size.width < 370 || low ? 36 : 42
         bagGap = bagWidth < 42 ? 7 : 12
 
-        let tableWidth = max(180, min(610, size.width - 28))
-        let cameraHeight: CGFloat = 42
-        let extraRow = !short && seats > 2 && tableWidth < CGFloat(seats) * 136
-        let scores = (44 + cameraHeight) * (extraRow ? 2 : 1) + (extraRow ? 8 : 0)
-        let reserve = scores + shelfGap + (tight ? 72 : wide ? 92 : 82)
-        let height = max(135, size.height - (low ? 20 : reserve) - padding * 2)
-        let maxWidth = low ? max(120, size.width - 312) : tableWidth
-        let available = maxWidth - padding * 2
         rows = full ? 15 : 10
-        columns = full ? 15 : low ? 13 : wide || available >= height * 1.10 ? 11 : 9
-        cell = max(8, min(available / columns, height / rows))
-        let board = columns * cell + padding * 2
-        let shelfWidth = low ? min(430, size.width - board - 32) : max(min(340, tableWidth), board)
-        scoreWidth = low || extraRow ? shelfWidth : max(min(tableWidth, CGFloat(seats) * 136), shelfWidth)
-        controlsWidth = low ? shelfWidth : tableWidth
-        rackWidth = min(shelfWidth - bagWidth - bagGap, tight ? 303 : 388)
+
+        if isWinged {
+            let wingRows = CGFloat(max(1, (seatCount + 1) / 2))
+            let minWing: CGFloat = 188
+            let tableWidth = min(620, max(360, size.width - minWing * 2 - 52))
+            columns = full ? 15 : 11
+            let availableW = tableWidth - padding * 2
+            let availableH = max(200, size.height - 108 - padding * 2)
+            let unit = max(8, min(availableW / columns, availableH / rows))
+            cell = unit
+            let board = columns * cell + padding * 2
+            let availWingW = floor((size.width - board - 52) / 2)
+            let availWingH = floor((size.height - 46 - (wingRows - 1) * 20) / wingRows) - 42
+            let camW = max(156, min(286, availWingW, floor(availWingH * (4.0 / 3.0))))
+            let camH = round(camW * 0.75)
+            cameraSize = CGSize(width: camW, height: camH)
+            scoreWidth = camW
+            controlsWidth = board
+            rackWidth = min(board - bagWidth - bagGap, 410)
+        } else if low {
+            let maxWidth = max(120, size.width - 312)
+            let available = maxWidth - padding * 2
+            let height = max(135, size.height - 20 - padding * 2)
+            columns = full ? 15 : 13
+            cell = max(8, min(available / columns, height / rows))
+            let board = columns * cell + padding * 2
+            let shelfWidth = min(430, size.width - board - 32)
+            let gridCols = CGFloat(min(2, seatCount))
+            let gridRows = CGFloat(max(1, (seatCount + 1) / 2))
+            let camW = max(86, min(142, floor((shelfWidth - 10) / gridCols)))
+            let camH = max(54, min(round(camW * 0.68), floor((size.height - 92 - gridRows * 30) / gridRows)))
+            cameraSize = CGSize(width: camW, height: camH)
+            scoreWidth = shelfWidth
+            controlsWidth = shelfWidth
+            rackWidth = min(shelfWidth - bagWidth - bagGap, 303)
+        } else {
+            let tableWidth = max(180, min(610, size.width - 20))
+            let availableW = tableWidth - padding * 2
+            columns = full ? 15 : (wide ? 11 : 9)
+            let gridCols: CGFloat = CGFloat(min(2, seatCount))
+            let gridRows: CGFloat = CGFloat(max(1, (seatCount + 1) / 2))
+            let gapX: CGFloat = wide ? 16 : 10
+            let scoreStripH: CGFloat = wide ? 34 : 28
+            let rackReserve: CGFloat = tight ? 72 : (wide ? 86 : 78)
+            let fullUnit = availableW / columns
+            let fullBoardH = fullUnit * rows + padding * 2
+            let slackForCams = size.height - fullBoardH - rackReserve - shelfGap - gridRows * scoreStripH - (gridRows - 1) * 8 - 14
+            let rawCamW = max(116, min(286, floor((tableWidth - gapX * (gridCols - 1)) / gridCols)))
+            let minCamH: CGFloat = wide ? 110 : (gridRows > 1 ? 82 : 96)
+            let maxCamH = round(rawCamW * (gridRows > 1 && !wide ? 0.65 : 0.75))
+            let camH = max(minCamH, min(maxCamH, floor(slackForCams / gridRows)))
+
+            let scoresH = (camH + scoreStripH) * gridRows + (gridRows - 1) * 8 + 10
+            let reserve = scoresH + shelfGap + rackReserve
+            let height = max(135, size.height - reserve - padding * 2)
+            cell = max(8, min(availableW / columns, height / rows))
+            let board = columns * cell + padding * 2
+            let shelfWidth = max(min(340, tableWidth), board)
+            scoreWidth = shelfWidth
+            let camW = max(96, min(rawCamW, floor((scoreWidth - gapX * (gridCols - 1)) / gridCols)))
+            cameraSize = CGSize(width: camW, height: min(camH, round(camW * 0.75)))
+            controlsWidth = tableWidth
+            rackWidth = min(shelfWidth - bagWidth - bagGap, tight ? 303 : 388)
+        }
     }
 }
 

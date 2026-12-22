@@ -1,5 +1,7 @@
 import {
   SUIT_SYMBOLS,
+  cardAccessibleName,
+  cardParts,
   orderBridgeHand,
   bridgeDummyColumns,
   renderCardEl,
@@ -40,6 +42,7 @@ const STRAINS = [
 ];
 
 const COMPASS_SHORT = { north: 'N', east: 'E', south: 'S', west: 'W' };
+const COMPASS_FULL = { N: 'North', E: 'East', S: 'South', W: 'West' };
 
 function bridgeStateFor(root) {
   return getRootState(root, () => ({
@@ -74,13 +77,35 @@ function formatBidCall(entry) {
   return `<span class="bridge-bid-chip${red ? ' red' : ''}">${lvl}${sym}</span>`;
 }
 
+function formatContractShort(c) {
+  if (!c) return '';
+  const sym = c.strain === 'notrump' ? 'NT' : (SUIT_SYMBOLS[c.strain] || c.strain);
+  const dbl = c.doubling === 'redoubled' ? 'XX' : c.doubling === 'doubled' ? 'X' : '';
+  return `${c.level}${sym}${dbl}`;
+}
+
+function formatContractHtml(c) {
+  if (!c) return '';
+  const sym = c.strain === 'notrump' ? 'NT' : (SUIT_SYMBOLS[c.strain] || c.strain);
+  const isRed = c.strain === 'hearts' || c.strain === 'diamonds';
+  const dbl = c.doubling === 'redoubled' ? 'XX' : c.doubling === 'doubled' ? 'X' : '';
+  const suitCls = `bridge-contract-suit${isRed ? ' is-red' : ''}${c.strain ? ` ${c.strain}` : ''}`;
+  return `${escapeHtml(c.level)}<span class="${suitCls}">${escapeHtml(sym)}</span>${escapeHtml(dbl)}`;
+}
+
+function playButtonMarkup(card) {
+  const p = cardParts(card);
+  const suitCls = `bridge-play-suit${p.red ? ' is-red' : ''}${p.suitKey ? ` ${p.suitKey}` : ''}`;
+  return `Play ${escapeHtml(p.label)}<i class="${suitCls}">${escapeHtml(p.suit)}</i>`;
+}
+
 function vulnerabilityLabel(vul) {
   const ns = Boolean(vul?.ns);
   const ew = Boolean(vul?.ew);
-  if (ns && ew) return 'Both Vulnerable';
-  if (ns) return 'NS Vulnerable';
-  if (ew) return 'EW Vulnerable';
-  return '';
+  if (ns && ew) return 'Both vulnerable';
+  if (ns) return 'NS vulnerable';
+  if (ew) return 'EW vulnerable';
+  return 'Neither vulnerable';
 }
 
 function bridgeSideTotals(st, scores, mySeatId) {
@@ -104,6 +129,148 @@ function bridgeSideTotals(st, scores, mySeatId) {
       ? ((st.rubber?.ew_below_total || 0) + (st.rubber?.ew_above_total || 0))
       : ((st.rubber?.ns_below_total || 0) + (st.rubber?.ns_above_total || 0)));
   return { weTotal, theyTotal };
+}
+
+function wireArrowKeyNavigation(container) {
+  if (!container) return;
+  container.addEventListener('keydown', (e) => {
+    if (!e.key.startsWith('Arrow')) return;
+    const card = e.target?.closest?.('.fch-card.playable');
+    if (!card || !container.contains(card)) return;
+    const options = [...container.querySelectorAll('.fch-card.playable:not(:disabled)')];
+    if (options.length < 2) return;
+    e.preventDefault();
+    const idx = options.indexOf(card);
+    if (idx < 0) return;
+    const step = (e.key === 'ArrowLeft' || e.key === 'ArrowUp') ? -1 : 1;
+    options[(idx + options.length + step) % options.length].focus({ preventScroll: true });
+  });
+}
+
+function buildHandHeader({
+  name,
+  role = '',
+  extraClass = '',
+  turnText = '',
+  canPlay = false,
+  handOrigin = 'your hand',
+  choice = null,
+  cardMap = null,
+}) {
+  const head = document.createElement('div');
+  head.className = 'bridge-hand-head' + (extraClass ? ` ${extraClass}` : '');
+
+  const identity = document.createElement('span');
+  identity.className = 'bridge-hand-identity';
+  const nameEl = document.createElement('strong');
+  nameEl.className = 'bridge-seat-name';
+  nameEl.innerHTML = playerNameHtml(name, escapeHtml);
+  identity.append(nameEl);
+
+  let roleEl = null;
+  if (role) {
+    const sep = document.createElement('span');
+    sep.className = 'bridge-hand-dot';
+    sep.setAttribute('aria-hidden', 'true');
+    sep.textContent = '·';
+    roleEl = document.createElement('small');
+    roleEl.className = 'bridge-seat-role';
+    roleEl.textContent = role;
+    identity.append(sep, roleEl);
+  }
+  head.append(identity);
+
+  const turnGroup = document.createElement('span');
+  turnGroup.className = 'bridge-turn-group';
+
+  const turnEl = document.createElement('span');
+  turnEl.className = 'bridge-turn';
+  turnEl.textContent = turnText || '';
+  turnGroup.append(turnEl);
+
+  let playBtn = null;
+  if (canPlay && choice && cardMap) {
+    playBtn = document.createElement('button');
+    playBtn.type = 'button';
+    playBtn.className = 'bridge-play-btn';
+    playBtn.hidden = true;
+    playBtn.disabled = true;
+    playBtn.onclick = () => {
+      const cid = choice.getSelectedId();
+      const card = cid != null ? cardMap.get(cid) : null;
+      if (!card) return;
+      playBtn.disabled = true;
+      playBtn.hidden = true;
+      choice.commit(card, null);
+    };
+    turnGroup.append(playBtn);
+  }
+  head.append(turnGroup);
+
+  const syncCard = (card, { submitting = false } = {}) => {
+    const ready = Boolean(canPlay && card && !submitting && !choice?.isLocked?.());
+    head.classList.toggle('has-primed', ready);
+    turnEl.classList.toggle('is-ready', ready);
+    if (ready) {
+      turnEl.textContent = '';
+      if (playBtn) {
+        playBtn.innerHTML = playButtonMarkup(card);
+        playBtn.setAttribute('aria-label', `Play ${cardAccessibleName(card)} from ${handOrigin}`);
+        playBtn.disabled = false;
+        playBtn.hidden = false;
+      }
+      turnGroup.hidden = false;
+    } else {
+      const nextText = submitting ? '' : (turnText || '');
+      turnEl.textContent = nextText;
+      if (playBtn) {
+        playBtn.disabled = true;
+        playBtn.hidden = true;
+      }
+      turnGroup.hidden = !nextText;
+    }
+  };
+
+  if (canPlay && choice && cardMap) {
+    const initialId = choice.getSelectedId();
+    syncCard(initialId != null ? cardMap.get(initialId) || null : null);
+  } else {
+    turnGroup.hidden = !turnText;
+  }
+
+  return { el: head, syncCard };
+}
+
+function patchPodStatus(pod, { turnText = '', noteText = '' } = {}) {
+  const identity = pod?.querySelector?.('.fch-seat-identity');
+  if (!identity) return;
+  let slot = identity.querySelector('.bridge-pod-status');
+  if (!turnText && !noteText) {
+    if (slot) slot.replaceChildren();
+    return;
+  }
+  if (!slot) {
+    slot = document.createElement('span');
+    slot.className = 'bridge-pod-status';
+    identity.append(slot);
+  }
+  if (turnText) {
+    let turn = slot.querySelector('.bridge-turn');
+    if (!turn || slot.childNodes.length !== 1) {
+      turn = document.createElement('span');
+      turn.className = 'bridge-turn bridge-pod-turn';
+      slot.replaceChildren(turn);
+    }
+    if (turn.textContent !== turnText) turn.textContent = turnText;
+  } else {
+    let note = slot.querySelector('.bridge-pod-note');
+    if (!note || slot.childNodes.length !== 1) {
+      note = document.createElement('span');
+      note.className = 'bridge-pod-note';
+      slot.replaceChildren(note);
+    }
+    if (note.textContent !== noteText) note.textContent = noteText;
+  }
 }
 
 function renderTrickReviewStrip(lastTrick, seats, me) {
@@ -133,7 +300,7 @@ function renderTrickReviewStrip(lastTrick, seats, me) {
 }
 
 export function renderBridge(root, view, ctx) {
-  const { seats, onlineSeatIds, mySeatId, video, sendAction, prefs, rerender } = ctx;
+  const { seats, onlineSeatIds, mySeatId, video, sendAction, prefs } = ctx;
   const st = view.state || {};
   const me = view.seat || mySeatId;
   const activeSeats = view.active_seats || [];
@@ -142,7 +309,12 @@ export function renderBridge(root, view, ctx) {
   const contractObj = st.contract || null;
   const declarerSeat = contractObj?.declarer || st.declarer;
   const dummySeat = contractObj?.dummy || st.dummy_seat;
-  const actor = view.phase === 'play' ? st.controlling_seat : activeSeats.length === 1 ? activeSeats[0] : null;
+  const actor = view.phase === 'play'
+    ? (st.pending_claim ? null : st.controlling_seat)
+    : activeSeats.length === 1 ? activeSeats[0] : null;
+  const turnSeat = view.phase === 'play'
+    ? (st.pending_claim ? null : (st.turn_hand_seat || actor))
+    : (view.phase === 'auction' ? (st.turn_hand_seat || actor) : null);
   const auctionHistory = st.auction?.history || [];
   const turnKey = `${dealKey}:${view.phase}:${auctionHistory.length}:${actor || ''}`;
 
@@ -176,19 +348,34 @@ export function renderBridge(root, view, ctx) {
     ? bridgeDummyColumns(st.dummy_hand, { trumpSuit: trumpStrain })
     : [];
   const trick = st.current_trick || [];
+  const lastTrick = !trick.length && st.last_trick?.plays?.length ? st.last_trick : null;
   const tricksWon = st.tricks_won || {};
   const playAction = view.phase === 'play' && actor === me ? getAllowed(view, 'play_card') : null;
-  const fromDummy = st.dummy_exposed && st.turn_hand_seat === dummySeat;
+  const fromDummy = Boolean(st.dummy_exposed && turnSeat === dummySeat);
   const canPlayDummy = Boolean(fromDummy && playAction?.from_seat === dummySeat);
-  const canPlayOwn = Boolean(playAction?.from_seat === me);
+  const canPlayOwn = Boolean(view.phase === 'play' && !fromDummy && playAction?.from_seat === me);
   const playableSet = new Set(playAction?.playable_card_ids || []);
+  const activeHandCards = canPlayDummy ? (st.dummy_hand || []) : ownHand;
+  const activeHandMap = new Map(activeHandCards.map((c) => [c.id, c]));
+
+  let syncActivePlayControls = null;
   const choice = createCardChoice(
     root,
     view,
     ctx,
-    canPlayDummy ? (st.dummy_hand || []) : ownHand,
+    activeHandCards,
     playableSet,
-    { showFallbackButton: false },
+    {
+      showFallbackButton: false,
+      useCardPlayTab: false,
+      actionBuilder: (card) => {
+        syncActivePlayControls?.(null, { submitting: true });
+        return { action: 'play_card', card_id: card.id };
+      },
+      onSelectionChange: (_nextId, card) => {
+        syncActivePlayControls?.(card || null);
+      },
+    },
   );
   const orderedSeats = st.seats || seats.map((s) => s.id);
   const handCounts = st.hand_counts || {};
@@ -207,6 +394,7 @@ export function renderBridge(root, view, ctx) {
   };
 
   const myCompass = seatCompass.get(me) || 'S';
+  const myDisplayName = cleanSeatLabel(seats, me, me);
   const rosterKey = JSON.stringify([me, orderedSeats]);
   const sc = mountTableScaffold(root, 'bridge', ({ parlor, dock }) => {
     const p = parlor({
@@ -215,45 +403,64 @@ export function renderBridge(root, view, ctx) {
       mySeatId: me,
       onlineSeatIds,
       video,
+      extraClass: 'bridge-parlor',
+      uniformLayout: 'top-strip',
     });
     const d = dock({
       mySeatId: me,
-      myName: `${seatName(seats, me)} (${myCompass})`,
-      myFloorName: seatName(seats, me),
+      myName: myDisplayName,
+      myFloorName: myDisplayName,
       video,
       prefs,
       extraClass: 'bridge-dock',
+      externalSelfSlot: true,
     });
+    if (p.seatsGrid) {
+      p.seatsGrid.classList.add('bridge-seats');
+      p.seatsGrid.append(d.selfSlot);
+    }
     return { nodes: [p.table, d.dock], anchor: p.table, parlor: p, dock: d };
   }, { key: rosterKey, reset: Boolean(ctx.newGame) });
 
   const scoring = view.phase === 'hand_summary' || view.phase === 'game_over' || Boolean(view.finished);
   const vulText = vulnerabilityLabel(st.vulnerability);
-  const contractShort = contractObj
-    ? `${contractObj.level}${contractObj.strain === 'notrump' ? 'NT' : (SUIT_SYMBOLS[contractObj.strain] || contractObj.strain)}${contractObj.doubling === 'redoubled' ? 'XX' : contractObj.doubling === 'doubled' ? 'X' : ''}`
-    : '';
-  const isRedContract = contractObj && (contractObj.strain === 'hearts' || contractObj.strain === 'diamonds');
+  const hasVul = Boolean(st.vulnerability?.ns || st.vulnerability?.ew);
+  const contractShort = formatContractShort(contractObj);
+  const isRedContract = Boolean(contractObj && (contractObj.strain === 'hearts' || contractObj.strain === 'diamonds'));
   const nsTricks = tricksWon.ns ?? tricksWon.NS ?? 0;
   const ewTricks = tricksWon.ew ?? tricksWon.EW ?? 0;
   const weAreNS = myCompass === 'N' || myCompass === 'S';
   const weTricks = weAreNS ? nsTricks : ewTricks;
   const theyTricks = weAreNS ? ewTricks : nsTricks;
 
-  // No persistent status bar above the table — surface contract/tricks on the peeking score edge & toast transitions
-  sc.syncSlot('contextBar', null, sc.getSlot('scorePeek') || sc.parlor.table);
-  if (view.phase === 'play' && contractObj) {
+  // Calm felt contract & tricks line tucked cleanly at top (no heavy status bar box)
+  let headerEl = null;
+  if (!scoring && view.phase === 'play' && contractObj) {
     const declName = declarerSeat === me ? 'You' : seatName(seats, declarerSeat);
-    showTableToast(root, `${contractShort} by ${declName}`, {
-      key: `bridge:contract:${st.deal_number || 1}:${contractShort}:${declarerSeat}`,
-      detail: vulText || '',
-      duration: 4200,
-    });
-  } else if (view.phase === 'auction' && vulText) {
-    showTableToast(root, vulText, {
-      key: `bridge:vul:${st.deal_number || 1}:${vulText}`,
-      duration: 3400,
-    });
+    headerEl = document.createElement('div');
+    headerEl.className = 'bridge-header';
+    headerEl.innerHTML = `
+      <span class="bridge-contract-main">
+        <strong class="bridge-contract-bid">${formatContractHtml(contractObj)}</strong>
+        <span class="bridge-contract-by">by ${playerNameHtml(declName, escapeHtml)}</span>
+      </span>
+      <span class="bridge-header-sep bridge-vul-sep" aria-hidden="true">·</span>
+      <span class="bridge-header-vul${hasVul ? ' is-vul' : ''}">${escapeHtml(vulText)}</span>
+      <span class="bridge-header-sep" aria-hidden="true">·</span>
+      <span class="bridge-header-tricks" aria-label="North-South ${nsTricks} tricks, East-West ${ewTricks} tricks">NS <strong>${nsTricks}</strong> · EW <strong>${ewTricks}</strong></span>
+    `;
+  } else if (!scoring && view.phase === 'auction') {
+    headerEl = document.createElement('div');
+    headerEl.className = 'bridge-header is-auction';
+    headerEl.innerHTML = `
+      <span class="bridge-contract-main"><strong class="bridge-contract-bid">Deal ${st.deal_number || 1}</strong></span>
+      <span class="bridge-header-sep" aria-hidden="true">·</span>
+      <span class="bridge-header-vul${hasVul ? ' is-vul' : ''}">${escapeHtml(vulText)}</span>
+    `;
   }
+  sc.syncSlot('contextBar', headerEl, sc.getSlot('scorePeek') || sc.parlor.table);
+
+  // Contract & vulnerability sit calmly in `.bridge-header` at the top; reserve toasts for transient beats (trick wins, etc.)
 
   function buildAuction() {
     const cols = ['north', 'east', 'south', 'west'];
@@ -267,7 +474,7 @@ export function renderBridge(root, view, ctx) {
       const sid = st.compass_seats?.[c];
       const th = document.createElement('th');
       const fullName = seatName(seats, sid);
-      th.innerHTML = `${COMPASS_SHORT[c]} · ${playerNameHtml(fullName, escapeHtml)}`;
+      th.innerHTML = `<span class="bridge-auction-compass">${COMPASS_SHORT[c]}</span>${playerNameHtml(fullName, escapeHtml)}`;
       applyPlayerNameSizing(th, fullName);
       htr.append(th);
     }
@@ -349,13 +556,13 @@ export function renderBridge(root, view, ctx) {
     const { weTotal, theyTotal } = bridgeSideTotals(st, view.scores || {}, me);
     const bridgeDetail = view.phase === 'play' && contractObj
       ? `${contractShort} · ${weTricks}–${theyTricks}`
-      : (vulText || '');
+      : (hasVul ? vulText : '');
     sc.syncSlot('scorePeek', renderPeekingScoreEdge({
       mode: 'bridge',
       weScore: weTotal,
       theyScore: theyTotal,
       bridgeDetail,
-      bridgeDetailRed: Boolean(view.phase === 'play' ? isRedContract : vulText),
+      bridgeDetailRed: Boolean(view.phase === 'play' ? isRedContract : hasVul),
       onClick: openScore,
     }), sc.parlor.table);
   } else {
@@ -363,11 +570,7 @@ export function renderBridge(root, view, ctx) {
   }
 
   const centerEl = document.createElement('div');
-  centerEl.style.width = '100%';
-  centerEl.style.display = 'flex';
-  if (!dummyCols.length || view.phase !== 'play') centerEl.style.flexDirection = 'column';
-  centerEl.style.alignItems = 'center';
-  centerEl.style.gap = '10px';
+  centerEl.className = 'bridge-arena';
 
   // Tabletop banners for pending_claim and pending_undo (never hidden only inside Table Menu)
   const tabletopBanners = [];
@@ -507,7 +710,7 @@ export function renderBridge(root, view, ctx) {
     for (const [strainKey, sym, isRed] of STRAINS) {
       const b = document.createElement('button');
       b.type = 'button';
-      b.className = 'bridge-strain-btn' + (isRed ? ' red' : '');
+      b.className = 'bridge-strain-btn' + (isRed ? ' red' : '') + ` strain-${strainKey}`;
       b.textContent = `${bState.selectedLevel}${sym}`;
       b.disabled = !legalBidSet.has(`${bState.selectedLevel}:${strainKey}`);
       b.onclick = () => sendLocked(bidBox, { action: 'bid', level: bState.selectedLevel, strain: strainKey });
@@ -547,17 +750,31 @@ export function renderBridge(root, view, ctx) {
   } else if (view.phase === 'play') {
     for (const banner of tabletopBanners) centerEl.append(banner);
 
+    const playArea = document.createElement('div');
+    playArea.className = 'bridge-play' + (dummyCols.length ? ' has-dummy' : ' no-dummy');
+
     if (dummyCols.length) {
-      centerEl.className = 'bridge-play';
       const dummyWrap = document.createElement('div');
       dummyWrap.className = 'bridge-dummy-wrap' + (canPlayDummy ? ' is-active-hand' : '');
-      const dLbl = document.createElement('span');
-      dLbl.className = 'bridge-dummy-owner';
-      const dummyName = dummySeat === me ? 'You' : seatName(seats, dummySeat);
-      const ownerName = dummySeat === me ? 'Your hand (Dummy)' : `${dummyName} · Dummy`;
-      dLbl.textContent = canPlayDummy ? `${dummyName} · Play from dummy` : ownerName;
-      applyPlayerNameSizing(dLbl, dummyName);
-      dummyWrap.append(dLbl);
+
+      const dummyName = dummySeat === me ? myDisplayName : seatName(seats, dummySeat);
+      const dummyTurnText = fromDummy
+        ? (canPlayDummy ? 'Your play from dummy' : 'Play from dummy')
+        : '';
+      const dummyHead = buildHandHeader({
+        name: dummyName,
+        role: 'Dummy',
+        extraClass: 'is-dummy',
+        turnText: dummyTurnText,
+        canPlay: canPlayDummy,
+        handOrigin: 'dummy',
+        choice: canPlayDummy ? choice : null,
+        cardMap: canPlayDummy ? activeHandMap : null,
+      });
+      if (canPlayDummy) {
+        syncActivePlayControls = dummyHead.syncCard;
+      }
+      dummyWrap.append(dummyHead.el);
 
       const dummyEl = renderBridgeDummyColumns(dummyCols, {
         playableIds: playableSet,
@@ -566,12 +783,29 @@ export function renderBridge(root, view, ctx) {
         choice: canPlayDummy ? choice : null,
       });
       dummyEl.classList.add('fch-hand-focus');
-      // Use Pitch warm-paper waiting shade instead of grey .dimmed on unplayable dummy cards
+      const maxColLen = dummyCols.reduce((m, c) => Math.max(m, c.cards.length), 1);
+      dummyEl.style.setProperty('--max-col-len', String(maxColLen));
+      dummyEl.dataset.maxColLen = String(maxColLen);
+
+      const stacks = dummyEl.querySelectorAll('.bridge-dummy-stack');
+      dummyCols.forEach((col, idx) => {
+        const stack = stacks[idx];
+        if (!stack) return;
+        const len = col.cards.length;
+        stack.style.setProperty('--col-len', String(len));
+        stack.style.setProperty('--col-steps', String(Math.max(1, len - 1)));
+        stack.dataset.colLen = String(len);
+        if (len >= 5) stack.classList.add('is-tall');
+        if (len >= 7) stack.classList.add('is-very-tall');
+      });
+
+      // Use warm-paper waiting shade instead of grey .dimmed on unplayable dummy cards
       for (const dimCard of dummyEl.querySelectorAll('.fch-card.dimmed')) {
         dimCard.classList.remove('dimmed');
       }
+      if (canPlayDummy) wireArrowKeyNavigation(dummyEl);
       dummyWrap.append(dummyEl);
-      centerEl.append(dummyWrap);
+      playArea.append(dummyWrap);
     }
 
     const stage = document.createElement('div');
@@ -581,7 +815,6 @@ export function renderBridge(root, view, ctx) {
     field.style.setProperty('--total-slots', '4');
     field.setAttribute('role', 'group');
     field.setAttribute('aria-label', `Trick ${st.trick_number || 1}`);
-    const lastTrick = !trick.length && st.last_trick?.plays?.length ? st.last_trick : null;
     if (trick.length) {
       trick.forEach((play, idx) => {
         const slot = document.createElement('div');
@@ -603,10 +836,11 @@ export function renderBridge(root, view, ctx) {
       field.classList.add('is-residue');
       lastTrick.plays.forEach((play, idx) => {
         const slot = document.createElement('div');
-        slot.className = 'pt-spot';
+        const isWin = play.seat === lastTrick.winner;
+        slot.className = 'pt-spot' + (isWin ? ' is-winner' : '');
         applyTrickCascadeSlot(slot, idx);
         const whoText = play.seat === me ? 'You' : seatName(seats, play.seat);
-        const cardEl = renderCardEl(play.card, { compact: true, winner: play.seat === lastTrick.winner });
+        const cardEl = renderCardEl(play.card, { compact: true, winner: isWin });
         slot.append(cardEl);
         const who = document.createElement('span');
         who.className = 'pt-owner';
@@ -621,11 +855,11 @@ export function renderBridge(root, view, ctx) {
         key: `bridge:trick:${st.deal_number || 1}:${lastTrick.number ?? ''}`,
         duration: 3000,
       });
-      stage.append(field);
     } else {
-      field.innerHTML = `<span class="fch-felt-label">Trick ${st.trick_number || 1}</span>`;
+      field.classList.add('is-empty');
+      field.innerHTML = `<span class="bridge-trick-waiting">Trick ${st.trick_number || 1}</span>`;
     }
-    if (!lastTrick) stage.append(field);
+    stage.append(field);
 
     // Active-choice floating claim stepper (opened from Menu -> Claim remaining tricks; zero resting footprint)
     const showClaimControl = Boolean(!st.pending_claim && st.dummy_exposed && maxClaimTricks > 0 && declarerSeat === me);
@@ -697,15 +931,12 @@ export function renderBridge(root, view, ctx) {
     stage.append(claimSlot);
     sc.syncBridgeLocal = { syncClaimInPlace };
 
-    centerEl.append(stage);
+    playArea.append(stage);
+    centerEl.append(playArea);
   } else if (view.phase === 'hand_summary' || view.phase === 'game_over') {
     const bd = st.last_breakdown;
     const wrap = document.createElement('div');
-    wrap.style.width = '100%';
-    wrap.style.maxWidth = '500px';
-    wrap.style.display = 'grid';
-    wrap.style.gap = '12px';
-    wrap.style.justifyItems = 'center';
+    wrap.className = 'bridge-summary-wrap';
 
     // Trick 13 persistence: keep the closing trick readable above the deal score sheet
     if (st.last_trick?.plays?.length && !bd?.passed_out && !bd?.claimed) {
@@ -714,10 +945,11 @@ export function renderBridge(root, view, ctx) {
 
     if (bd) {
       const hdr = document.createElement('div');
-      hdr.style.textAlign = 'center';
+      hdr.className = 'bridge-summary-head';
+      const bdContract = formatContractShort(bd.contract || contractObj);
       hdr.innerHTML = `
-        <h3 style="margin:0;font-family:ui-serif,Georgia,serif">${bd.passed_out ? `Deal ${bd.deal_number} · Passed Out` : `Deal ${bd.deal_number} · ${escapeHtml(contractText)} ${bd.made ? 'Made' : `Down ${bd.undertricks ?? 0}`}`}</h3>
-        ${!bd.passed_out ? `<div class="muted" style="font-size:.82rem;margin-top:3px">Declarer won ${bd.declarer_tricks} of 13 tricks${bd.claimed ? ' (claimed)' : ''}</div>` : ''}
+        <h3>${bd.passed_out ? `Deal ${bd.deal_number} · Passed Out` : `Deal ${bd.deal_number} · ${escapeHtml(bdContract)} ${bd.made ? 'Made' : `Down ${bd.undertricks ?? 0}`}`}</h3>
+        ${!bd.passed_out ? `<div class="muted">Declarer won ${bd.declarer_tricks} of 13 tricks${bd.claimed ? ' (claimed)' : ''}</div>` : ''}
       `;
       wrap.append(hdr);
     }
@@ -733,8 +965,7 @@ export function renderBridge(root, view, ctx) {
     if (getAllowed(view, 'next_hand')) {
       const next = document.createElement('button');
       next.type = 'button';
-      next.className = 'btn primary';
-      next.style.width = '100%';
+      next.className = 'btn primary bridge-next-deal-btn';
       next.textContent = 'Deal Next Deal';
       next.onclick = () => sendLocked(next, { action: 'next_hand' });
       wrap.append(next);
@@ -764,28 +995,50 @@ export function renderBridge(root, view, ctx) {
     onlineSeatIds,
     video,
     seatProps: (seat) => {
-      const isTurn = actor === seat.id;
-      const isDummy = dummySeat === seat.id && st.dummy_exposed;
+      const isTurn = turnSeat === seat.id;
+      const isDummy = dummySeat === seat.id && Boolean(st.dummy_exposed);
+      const isDecl = view.phase === 'play' && declarerSeat === seat.id;
       const comp = seatCompass.get(seat.id) || '';
       let calloutText = '';
       let calloutKind = 'brass';
       if (view.phase === 'auction') {
         const lc = lastCallBySeat.get(seat.id);
         if (lc) { calloutText = lc.text; calloutKind = lc.kind; }
-      } else if (declarerSeat === seat.id && contractObj) {
-        calloutText = contractShort;
       }
+      const statText = isDummy
+        ? `${comp} · Dummy`
+        : isDecl
+          ? `${comp} · Declarer`
+          : comp;
       return {
         isTurn,
-        turnLabel: fromDummy ? 'PLAYS DUMMY' : (view.phase === 'auction' ? 'BIDDING' : 'PLAYING'),
+        turnLabel: '',
         isDealer: st.dealer === seat.id,
-        statText: isDummy ? `${comp} · Dummy` : comp,
+        statText,
         cardCount: isDummy ? null : (handCounts[seat.id] ?? 0),
         calloutText,
         calloutKind,
       };
     },
   });
+
+  // Patch quiet Brand turn dot / trick lead note beneath opponent video pods (never duplicating dummy header)
+  for (const opp of sc.parlor.opponents) {
+    const pod = sc.pods.get(opp.id);
+    if (!pod) continue;
+    const isExposedDummyOpp = view.phase === 'play' && Boolean(st.dummy_exposed) && dummySeat === opp.id;
+    const isTurn = turnSeat === opp.id && !isExposedDummyOpp;
+    let podTurnText = '';
+    let podNoteText = '';
+    if (isTurn) {
+      if (view.phase === 'auction') podTurnText = 'Bid';
+      else if (view.phase === 'play') podTurnText = trick.length === 0 ? 'Lead' : 'Play';
+    } else if (view.phase === 'play' && !isExposedDummyOpp) {
+      if (trick.length > 0 && trick[0].seat === opp.id) podNoteText = 'Led';
+      else if (!trick.length && lastTrick?.winner === opp.id) podNoteText = 'Won';
+    }
+    patchPodStatus(pod, { turnText: podTurnText, noteText: podNoteText });
+  }
 
   const iAmExposedDummy = view.phase === 'play' && dummySeat === me && Boolean(st.dummy_exposed);
   const fanEl = !iAmExposedDummy && orderedHand.length
@@ -799,11 +1052,46 @@ export function renderBridge(root, view, ctx) {
         onCardClick: null,
       })
     : null;
+  if (fanEl && canPlayOwn) wireArrowKeyNavigation(fanEl);
+
+  let ownHeadEl = null;
+  if (!iAmExposedDummy && !scoring && orderedHand.length) {
+    const myRole = view.phase === 'play' && declarerSeat === me
+      ? 'Declarer'
+      : view.phase === 'play' && dummySeat === me
+        ? 'Dummy'
+        : (COMPASS_FULL[myCompass] || myCompass);
+    let myTurnText = '';
+    if (view.phase === 'auction' && turnSeat === me) {
+      myTurnText = 'Your bid';
+    } else if (canPlayOwn) {
+      myTurnText = trick.length === 0 ? 'Your lead' : 'Your play';
+    }
+    const ownHead = buildHandHeader({
+      name: myDisplayName,
+      role: myRole,
+      extraClass: 'is-own',
+      turnText: myTurnText,
+      canPlay: canPlayOwn,
+      handOrigin: 'your hand',
+      choice: canPlayOwn ? choice : null,
+      cardMap: canPlayOwn ? activeHandMap : null,
+    });
+    if (canPlayOwn) {
+      syncActivePlayControls = ownHead.syncCard;
+    }
+    ownHeadEl = ownHead.el;
+  }
 
   if (view.phase === 'play') {
     bindRootClear(root, () => {
-      if (choice.getSelectedId() != null) {
+      const selId = choice.getSelectedId();
+      if (selId != null) {
+        const returnFocus = Boolean(document.activeElement?.classList?.contains('bridge-play-btn'));
         choice.clear();
+        if (returnFocus) {
+          root.querySelector(`.fch-card.playable[data-card="${selId}"]`)?.focus({ preventScroll: true });
+        }
         return true;
       }
       if (bState.claimOpen) {
@@ -818,20 +1106,22 @@ export function renderBridge(root, view, ctx) {
   }
 
   const myCall = view.phase === 'auction' ? lastCallBySeat.get(me) : null;
+  const selfIsTurn = turnSeat === me;
   sc.dock.dock.classList.toggle('is-dummy-viewer', iAmExposedDummy);
+  sc.dock.dock.classList.toggle('is-own-turn', canPlayOwn || (view.phase === 'auction' && turnSeat === me));
   sc.dock.patchDock({
     mySeatId: me,
-    myName: `${seatName(seats, me)} (${myCompass})`,
-    myFloorName: seatName(seats, me),
+    myName: myDisplayName,
+    myFloorName: myDisplayName,
     video,
-    isTurn: actor === me,
-    turnLabel: fromDummy ? 'PLAY DUMMY' : view.phase === 'auction' ? 'YOUR BID' : 'YOUR TURN',
+    isTurn: selfIsTurn,
+    turnLabel: '',
     isDealer: st.dealer === me,
-    statText: iAmExposedDummy ? 'Dummy · Partner plays your hand' : `${orderedHand.length} cards`,
+    statText: iAmExposedDummy ? `${myCompass} · Dummy` : myCompass,
     calloutText: myCall?.text || '',
     calloutKind: myCall?.kind || 'brass',
     fanEl,
-    utilityEl: null,
+    utilityEl: ownHeadEl,
     prefs,
   });
 

@@ -1246,38 +1246,123 @@ export function renderRollingGreen(root, view, ctx) {
     }
 
     const oppCount = opponents.length;
-    const manyStack = stack && oppCount >= 5;
-    const pwBase = Math.min(
-      stack ? W * (manyStack ? 0.082 : 0.103) : W * 0.055,
-      short ? H * 0.11 : stack ? H * 0.086 : H * 0.095,
-      62,
-    );
-    const pw = Math.max(26, pwBase);
-    const hasSideSeats = !stack && oppCount >= 3;
-    const multiTopWide = !stack && (oppCount === 2 || oppCount >= 4);
-    const splitPeers = stack && oppCount > 4 && W / oppCount < 84;
-    const filmHeight = short || splitPeers ? 48 : Math.round(clamp(H * .078, 48, 72));
-    const filmWidth = Math.round(filmHeight * 1.6);
+    const totalSeats = oppCount + 1;
+    const wideWings = !stack && !short && W >= 860;
+
+    // Partition ALL seats (opponents + You) uniformly so every chair has the exact same WxH video frame.
+    let filmWidth = 112;
+    let filmHeight = 84;
+    let wingLeft = [];
+    let wingRight = [];
+    let topSeats = [];
+    let topGridCols = 2;
+    let topGridRows = 1;
+    let topGridGapX = 6;
+    let topGridRowH = 96;
+    let ringTop = 40;
+    let ringBottom = H - 140;
+    let centerLaneW = W - 24;
+
+    if (wideWings) {
+      // Wide desktop/tablet: symmetrical left & right wings (You anchored bottom-left beside hand) + 0..2 top seats.
+      if (oppCount <= 1) {
+        wingLeft = [me];
+        wingRight = opponents.map((s) => s.id);
+      } else if (oppCount === 2) {
+        wingLeft = [opponents[0].id, me];
+        wingRight = [opponents[1].id];
+      } else if (oppCount === 3) {
+        wingLeft = [opponents[0].id, me];
+        wingRight = [opponents[1].id, opponents[2].id];
+      } else if (oppCount === 4) {
+        wingLeft = [opponents[0].id, opponents[1].id, me];
+        wingRight = [opponents[2].id, opponents[3].id];
+      } else if (oppCount === 5) {
+        wingLeft = [opponents[0].id, opponents[1].id, me];
+        wingRight = [opponents[2].id, opponents[3].id, opponents[4].id];
+      } else if (oppCount === 6) {
+        wingLeft = [opponents[0].id, opponents[1].id, me];
+        topSeats = [opponents[2].id];
+        wingRight = [opponents[3].id, opponents[4].id, opponents[5].id];
+      } else {
+        wingLeft = [opponents[0].id, opponents[1].id, me];
+        topSeats = [opponents[2].id, opponents[3].id];
+        wingRight = [opponents[4].id, opponents[5].id, opponents[6].id];
+      }
+      const maxWingRows = Math.max(wingLeft.length, wingRight.length, 1);
+      const maxWingW = totalSeats >= 7 ? 224 : totalSeats >= 5 ? 232 : totalSeats >= 3 ? 244 : 256;
+      const availRowH = Math.floor((H - 22 - (maxWingRows - 1) * 18) / maxWingRows) - 18;
+      const maxWByH = Math.floor(availRowH * (4 / 3));
+      const maxWByW = Math.floor((W - 440) / 2);
+      filmWidth = Math.max(148, Math.min(maxWingW, maxWByH, maxWByW));
+      filmHeight = Math.round(filmWidth * 0.75);
+      centerLaneW = Math.max(380, W - 2 * (filmWidth + 24));
+
+      // Re-fit hand span cleanly inside the center lane between bottom-left (You) and bottom-right wing!
+      const nForScale = Math.max(hand.length, roundRank + 1, 4);
+      const handLane = Math.min(centerLaneW - 24, 720);
+      own = Math.min(
+        122,
+        H * 0.168,
+        handLane / Math.min(5.2, 1.14 + (nForScale - 1) * 0.50),
+        handLane / (1 + 0.343 * (nForScale - 1)),
+      );
+      my = H - own * 0.74 - 14;
+      ringTop = topSeats.length ? (10 + filmHeight + (isWash ? 16 : 26)) : 18;
+      ringBottom = isWash || !hand.length ? H - 72 : my - own * 0.74 - 16;
+    } else if (stack) {
+      // Phone & narrow portrait: ALL seats (peers + You) in a clean uniform top gallery; ring lowered strictly below!
+      topGridCols = totalSeats <= 2 ? 2 : totalSeats === 3 ? 3 : totalSeats === 4 ? 2 : totalSeats <= 6 ? 3 : 4;
+      topGridRows = Math.ceil(totalSeats / topGridCols);
+      topGridGapX = W <= 440 ? 5 : 10;
+      const marginX = W <= 440 ? 6 : 12;
+      filmWidth = Math.min(276, Math.floor((W - marginX * 2 - topGridGapX * (topGridCols - 1)) / topGridCols));
+      const rowMeta = W <= 440 ? 18 : 22;
+      const maxHByAspect = Math.round(filmWidth * (topGridCols === 4 ? 1.15 : topGridCols === 3 ? 0.86 : 0.75));
+      const maxHByViewport = Math.floor((H * (topGridRows === 2 ? 0.34 : 0.21) - topGridRows * rowMeta) / topGridRows);
+      filmHeight = Math.max(68, Math.min(maxHByAspect, maxHByViewport, 186));
+      topGridRowH = filmHeight + rowMeta;
+      ringTop = 6 + topGridRows * topGridRowH + (isWash ? 10 : 14);
+      ringBottom = isWash || !hand.length
+        ? H - 76
+        : (twoRowMetrics ? twoRowMetrics.topY - own * 0.74 - 14 : my - own * 0.74 - 14);
+    } else {
+      // Landscape phone / compact wide: symmetrical left & right rails (You bottom-left)
+      const allIds = [...opponents.map((s) => s.id), me];
+      const half = Math.ceil(allIds.length / 2);
+      wingLeft = allIds.slice(0, half);
+      wingRight = allIds.slice(half);
+      const maxWingRows = Math.max(wingLeft.length, wingRight.length, 1);
+      const availRowH = Math.floor((H - 12 - (maxWingRows - 1) * 6) / maxWingRows) - 10;
+      filmHeight = Math.max(46, Math.min(92, availRowH));
+      filmWidth = Math.max(72, Math.min(132, Math.round(filmHeight * 1.42), Math.floor(W * 0.16)));
+      centerLaneW = Math.max(260, W - 2 * (filmWidth + 16));
+      ringTop = 10;
+      ringBottom = isWash || !hand.length ? H - 54 : my - own * 0.74 - 10;
+    }
+
     cloth.style.setProperty('--rg-film-height', px(filmHeight));
     cloth.style.setProperty('--rg-film-width', px(filmWidth));
-    const peerRow = filmHeight + (isWash ? 28 : 33 + pw * 1.45);
-    const top = short
-      ? Math.max(filmHeight + (multiTopWide ? 21 : 6), pw * 1.62)
-      : stack || multiTopWide
-        ? peerRow * (splitPeers ? 2 : 1)
-        : Math.max(filmHeight + 12, pw * 1.86);
-    if (isWash || !hand.length) ny = H - (short ? 58 : 80) - filmHeight / 2;
-    const bottom = ny - filmHeight / 2 - 7;
-    const free = Math.max(55, bottom - top);
-    const lowRing = short || (splitPeers && free < W * .5);
+
+    const pwBase = Math.min(
+      stack ? W * 0.08 : W * 0.044,
+      short ? H * 0.10 : stack ? H * 0.068 : H * 0.072,
+      46,
+    );
+    const pw = Math.max(22, pwBase);
+    const top = ringTop;
+    const bottom = Math.max(top + 70, ringBottom);
+    const free = Math.max(70, bottom - top);
+    const lowRing = short || free < centerLaneW * 0.42;
     const rx = isWash
-      ? Math.min(W * (stack ? 0.363 : short ? 0.35 : (hasSideSeats ? 0.292 : 0.344)), free * (short ? 1.2 : 0.58))
-      : Math.min(W * (stack ? 0.379 : short ? 0.33 : (hasSideSeats ? 0.282 : 0.35)), free * (lowRing ? 1.9 : 0.84));
-    const ry = Math.min(free * (lowRing ? 0.32 : 0.373), rx * (short ? 0.56 : 1.27));
-    const cw = Math.min(rx * (stack ? 0.199 : short ? 0.145 : 0.156), ry * (lowRing ? 0.38 : 0.24), isWash ? 67 : (short ? 42 : 54));
+      ? Math.min(centerLaneW * (wideWings ? 0.36 : stack ? 0.37 : 0.35), free * (lowRing ? 1.05 : 0.62))
+      : Math.min(centerLaneW * (wideWings ? 0.34 : stack ? 0.38 : 0.34), free * (lowRing ? 1.45 : 0.82));
+    const ry = Math.min(free * (lowRing ? 0.35 : 0.37), rx * (short ? 0.56 : 0.88));
+    const cw = Math.min(rx * (stack ? 0.195 : 0.155), ry * (lowRing ? 0.38 : 0.27), isWash ? 60 : (short ? 40 : 50));
     const cx = W / 2;
     const cy = top + free * 0.5;
-    const mainW = Math.min(rx * 0.524, ry * (short ? 0.92 : 0.751), short ? 54 : 112);
+    const mainW = Math.min(rx * 0.52, ry * (short ? 0.90 : 0.78), short ? 54 : 108);
+    ny = H - filmHeight / 2 - 12;
 
     shell.geo = { W, H, short, stack, cx, cy, rx, ry, cw, own, my, ny, pw, top, mainW };
 
@@ -1484,7 +1569,7 @@ export function renderRollingGreen(root, view, ctx) {
       });
     });
 
-    // 2. Opponents around the ring (supports 2..8 players cleanly!)
+    // 2. Uniform Seat Video Pods & Peer Card Fans (supports 2..8 players cleanly!)
     const seatAnchors = new Map();
     const seatStatusText = (sid) => {
       if (isScore) {
@@ -1502,11 +1587,44 @@ export function renderRollingGreen(root, view, ctx) {
       return '';
     };
 
-    const renderPeer = (seat, posKind, x, span, topSlotCount, row = 0) => {
-      const sid = seat.id;
+    const placeSeatVisual = (sid, posKind, x, y, cardAnchorX, cardAnchorY, cardSpan) => {
       const entry = seatEls.get(sid);
       if (!entry) return;
+      const isLocal = sid === me;
       const p = playerMap.get(sid);
+      const displayName = cleanSeatLabel(seats, sid, me);
+      const status = seatStatusText(sid);
+      entry.sub.textContent = status;
+      const roundPts = isScore ? (st.last_round_summary?.round_scores?.[sid] ?? null) : null;
+      entry.el.classList.toggle('is-knocked', isScore ? (roundPts === 0) : (st.knocker === sid));
+      entry.el.classList.toggle('is-penalty', Boolean(isScore && roundPts != null && roundPts > 0));
+      entry.el.classList.toggle('is-active', isPlay && !view.finished && st.turn_seat === sid);
+      entry.el.classList.toggle('is-stacked', true);
+      entry.el.classList.toggle('is-side', posKind === 'left' || posKind === 'right');
+      entry.el.style.setProperty('--rg-seat-width', px(filmWidth));
+      patchSeatPod(entry.pod, {
+        name: displayName,
+        isSelf: isLocal,
+        isOnline: isLocal ? true : onlineSet.has(sid),
+        mediaState: video?.getSeatMediaState?.(sid) ?? null,
+      });
+      setPos(entry.el, x, y);
+
+      if (isLocal) {
+        seatAnchors.set(sid, { x: cx, y: my, w: own });
+        const myMeldsNow = melds.filter((m) => m.owner_seat === me);
+        entry.el.setAttribute(
+          'aria-label',
+          [
+            displayName,
+            status,
+            hand.map(cardSpokenName).join(', '),
+            myMeldsNow.map((m) => `Down, ${(m.cards || []).map(cardSpokenName).join(', ')}`).join('. '),
+          ].filter(Boolean).join('. '),
+        );
+        return;
+      }
+
       const peerMelds = melds.filter((m) => m.owner_seat === sid);
       const revealed = isScore && Array.isArray(st.revealed_hands?.[sid]);
       const handItems = revealed
@@ -1523,106 +1641,42 @@ export function renderRollingGreen(root, view, ctx) {
             deckIndex: deckIdx,
           }));
 
-      const displayName = cleanSeatLabel(seats, sid, me);
-      const status = seatStatusText(sid);
-      entry.sub.textContent = status;
-      const roundPts = isScore ? (st.last_round_summary?.round_scores?.[sid] ?? null) : null;
-      entry.el.classList.toggle('is-knocked', isScore ? (roundPts === 0) : (st.knocker === sid));
-      entry.el.classList.toggle('is-penalty', Boolean(isScore && roundPts != null && roundPts > 0));
-      entry.el.classList.toggle('is-active', isPlay && !view.finished && st.turn_seat === sid);
-      const aboveCards = stack || (posKind === 'top-multi' && !short);
-      const besideCards = short && posKind === 'top-multi';
-      entry.el.classList.toggle('is-stacked', aboveCards);
-      entry.el.classList.toggle('is-side', besideCards || posKind === 'left' || posKind === 'right');
-      const cameraWidth = Math.min(filmWidth, Math.max(64, span - (besideCards ? 41 : 16)));
-      entry.el.style.setProperty('--rg-seat-width', px(cameraWidth));
-      patchSeatPod(entry.pod, {
-        name: displayName,
-        isSelf: false,
-        isOnline: onlineSet.has(sid),
-        mediaState: video?.getSeatMediaState?.(sid) ?? null,
-      });
+      seatAnchors.set(sid, { x: cardAnchorX, y: cardAnchorY, w: pw });
 
-      const over = stack || posKind === 'top' || posKind === 'top-multi';
-      const labelLeftOfCards = over && !aboveCards && (handItems.length > 0 || peerMelds.length > 0);
-      const sideGap = Math.max(pw * (short ? 1.38 : 1.72), pw * .72 + filmHeight / 2 + 16);
-      const sideY = short && multiTopWide ? Math.max(cy, top + filmHeight / 2 + 12 + sideGap) : cy;
-      const labelY = aboveCards
-        ? 7 + peerRow * row
-        : over
-          ? top * 0.48
-          : sideY - sideGap;
-      const cardsY = aboveCards
-        ? labelY + filmHeight + (status ? 21 : 8) + .7 * pw
-        : over
-          ? top * 0.48
-          : sideY;
-
-      const both = over && handItems.length > 0 && peerMelds.length > 0;
-      const privSpace = both ? 0.39 : 1;
-      const groupSpace = both ? 0.57 : 1;
-      const gap = short ? 6 : 32;
-      const seatWidth = entry.el.offsetWidth || cameraWidth;
-      const limit = labelLeftOfCards
-        ? Math.min(
-            Math.max(14, span - seatWidth - gap),
-            Math.max(
-              pw * 2.1,
-              peerMelds.length
-                ? pw * (handItems.length ? 6.5 : 4.2)
-                : pw * (1 + 0.19 * Math.max(0, handItems.length - 1)),
-            ),
-          )
-        : span;
-
-      const cardsX = labelLeftOfCards ? x + (seatWidth + gap) / 2 : x;
-      const rawLabelX = labelLeftOfCards ? x - (limit + gap) / 2 : x;
-      const clampedLabelX = clamp(rawLabelX, seatWidth / 2 + (stack ? 16 : 24), W - seatWidth / 2 - 4);
-      setPos(entry.el, clampedLabelX, labelY);
-      seatAnchors.set(sid, { x: cardsX, y: cardsY, w: pw });
-
-      const peerW = topSlotCount >= 5 ? pw * 0.85 : pw;
-      const backW = Math.min(
-        peerW,
-        (limit * privSpace) / (1 + Math.max(0, handItems.length - 1) * (revealed ? 0.34 : 0.148)),
-      );
-      placeRow(
-        handItems,
-        cardsX - (limit * (1 - privSpace)) / 2,
-        cardsY,
-        backW,
-        Math.max(backW, limit * privSpace),
-        revealed ? 0.39 : 0.19,
-        740,
-        `peer:${sid}`,
-        revealed,
-        { ownerSeat: sid, readable: revealed },
-      );
-
-      if (over) {
-        placeMeldsForSeat(
-          sid,
-          cardsX + (limit * (1 - groupSpace)) / 2,
-          cardsY,
-          limit * groupSpace,
-          peerW * 1.4,
+      // Keep compact opponent backs/melds neatly tucked beside wing videos or revealed cleanly at round summary
+      if (revealed || peerMelds.length > 0 || (wideWings && handItems.length > 0)) {
+        const peerW = Math.min(pw, revealed ? 42 : 34);
+        const limit = Math.max(peerW * 1.4, cardSpan);
+        const both = handItems.length > 0 && peerMelds.length > 0;
+        const privSpace = both ? 0.44 : 1;
+        const backW = Math.min(
           peerW,
-          1,
-          { x: cardsX, y: cardsY, w: backW },
+          (limit * privSpace) / (1 + Math.max(0, handItems.length - 1) * (revealed ? 0.34 : 0.16)),
         );
-      } else {
-        const topY = labelY + (short ? 18 : 34) + (handItems.length ? pw * 1.97 : 0);
-        const room = Math.max(pw * 1.2, Math.min(ny - (short ? 0 : 14) - topY, pw * 4.4));
-        placeMeldsForSeat(
-          sid,
-          x,
-          topY + room / 2,
-          span,
-          room,
-          pw * 1.3,
-          2,
-          { x: cardsX, y: cardsY, w: backW },
+        placeRow(
+          handItems,
+          cardAnchorX,
+          cardAnchorY,
+          backW,
+          Math.max(backW, limit * privSpace),
+          revealed ? 0.36 : 0.17,
+          740,
+          `peer:${sid}`,
+          revealed,
+          { ownerSeat: sid, readable: revealed },
         );
+        if (peerMelds.length) {
+          placeMeldsForSeat(
+            sid,
+            cardAnchorX,
+            cardAnchorY + (handItems.length ? backW * 1.42 : 0),
+            limit,
+            peerW * 1.4,
+            peerW,
+            1,
+            { x: cardAnchorX, y: cardAnchorY, w: backW },
+          );
+        }
       }
 
       const desc = `${handItems.length} ${handItems.length === 1 ? 'card' : 'cards'}`
@@ -1635,39 +1689,55 @@ export function renderRollingGreen(root, view, ctx) {
       );
     };
 
-    if (stack) {
-      const splitAt = Math.floor(oppCount / 2);
-      const rows = splitPeers ? [opponents.slice(0, splitAt), opponents.slice(splitAt)] : [opponents];
-      rows.forEach((seats, row) => {
-        const span = W / seats.length;
-        seats.forEach((seat, i) => renderPeer(seat, 'top-multi', span * (i + .5) + 5, span, seats.length, row));
-      });
-    } else if (opponents.length === 1) {
-      renderPeer(opponents[0], 'top', cx, W * 0.54, 1);
-    } else if (opponents.length === 2) {
-      renderPeer(opponents[0], 'top-multi', W * 0.28, W * 0.40, 2);
-      renderPeer(opponents[1], 'top-multi', W * 0.72, W * 0.40, 2);
-    } else if (opponents.length === 3) {
-      const leftX = cx - (W * 0.25 + 0.5 * rx * 1.28);
-      const rightX = cx + (W * 0.25 + 0.5 * rx * 1.28);
-      const sideSpan = Math.max(pw * 1.5, 2 * Math.min(leftX, W - rightX) - 12);
-      renderPeer(opponents[0], 'left', leftX, sideSpan, 1);
-      renderPeer(opponents[1], 'top', cx, W * 0.46, 1);
-      renderPeer(opponents[2], 'right', rightX, sideSpan, 1);
+    if (wideWings || !stack) {
+      const marginX = wideWings ? 14 : 8;
+      const leftX = marginX + filmWidth / 2;
+      const rightX = W - marginX - filmWidth / 2;
+      const wingPadTop = wideWings ? 14 : 6;
+      const wingPadBot = wideWings ? 22 : 8;
+      const placeWing = (ids, side) => {
+        const n = ids.length;
+        if (!n) return;
+        const usableH = H - wingPadTop - wingPadBot - filmHeight - 16;
+        const slotY = (idx) => (n === 1
+          ? (H - filmHeight) / 2
+          : wingPadTop + (usableH * idx) / (n - 1));
+        ids.forEach((sid, idx) => {
+          const y = slotY(idx);
+          const x = side === 'left' ? leftX : rightX;
+          const cardX = side === 'left'
+            ? x + filmWidth / 2 + pw * 0.95
+            : x - filmWidth / 2 - pw * 0.95;
+          placeSeatVisual(sid, side, x, y, cardX, y + filmHeight * 0.5, Math.max(52, pw * 2.1));
+        });
+      };
+      placeWing(wingLeft, 'left');
+      placeWing(wingRight, 'right');
+      if (topSeats.length) {
+        const topGap = 24;
+        const totalTopW = topSeats.length * filmWidth + (topSeats.length - 1) * topGap;
+        const startX = cx - totalTopW / 2 + filmWidth / 2;
+        topSeats.forEach((sid, idx) => {
+          const x = startX + idx * (filmWidth + topGap);
+          // Tuck top-row mini card backs strictly beside each video frame (never below into the ring!)
+          const placeOnLeft = topSeats.length >= 2 && idx === 0;
+          const cardX = placeOnLeft
+            ? x - filmWidth / 2 - pw * 0.92
+            : x + filmWidth / 2 + pw * 0.92;
+          placeSeatVisual(sid, 'top-multi', x, 8, cardX, 8 + filmHeight * 0.5, Math.max(48, pw * 1.9));
+        });
+      }
     } else {
-      // 5..8 players wide: first on left, last on right, middle seats evenly along top
-      const leftX = cx - (W * 0.25 + 0.5 * rx * 1.28);
-      const rightX = cx + (W * 0.25 + 0.5 * rx * 1.28);
-      const sideSpan = Math.max(pw * 1.5, 2 * Math.min(leftX, W - rightX) - 12);
-      renderPeer(opponents[0], 'left', leftX, sideSpan, 1);
-      const midOpps = opponents.slice(1, opponents.length - 1);
-      const k = midOpps.length;
-      const topSpan = short ? (W - 48) / k : W * .72 / k;
-      midOpps.forEach((seat, idx) => {
-        const x = short ? 24 + (idx + .5) * topSpan : W * (.18 + .64 * idx / (k - 1));
-        renderPeer(seat, 'top-multi', x, topSpan - (short ? 16 : 0), k);
+      const allIds = [...opponents.map((s) => s.id), me];
+      const totalW = topGridCols * filmWidth + (topGridCols - 1) * topGridGapX;
+      const startX = (W - totalW) / 2 + filmWidth / 2;
+      allIds.forEach((sid, idx) => {
+        const col = idx % topGridCols;
+        const row = Math.floor(idx / topGridCols);
+        const x = startX + col * (filmWidth + topGridGapX);
+        const y = 6 + row * topGridRowH;
+        placeSeatVisual(sid, 'top-multi', x, y, x, y + filmHeight + 24, filmWidth * 0.9);
       });
-      renderPeer(opponents[opponents.length - 1], 'right', rightX, sideSpan, 1);
     }
 
     // 3. Middle discard pile & your laid-down groups inside the ring
@@ -1710,33 +1780,7 @@ export function renderRollingGreen(root, view, ctx) {
 
     placeMeldsForSeat(me, cx + rx * 0.31, cy, rx * 0.764, ry * 1.21, discW * 0.79, 2);
 
-    // 4. Your chair label & hand at the bottom
-    const myEntry = seatEls.get(me);
-    if (myEntry) {
-      const myName = cleanSeatLabel(seats, me, me);
-      const myStatus = seatStatusText(me);
-      myEntry.sub.textContent = myStatus;
-      const myRoundPts = isScore ? (st.last_round_summary?.round_scores?.[me] ?? null) : null;
-      myEntry.el.classList.toggle('is-knocked', isScore ? (myRoundPts === 0) : (st.knocker === me));
-      myEntry.el.classList.toggle('is-penalty', Boolean(isScore && myRoundPts != null && myRoundPts > 0));
-      myEntry.el.classList.toggle('is-active', isPlay && !view.finished && st.turn_seat === me);
-      patchSeatPod(myEntry.pod, {
-        name: myName,
-        isSelf: true,
-        isOnline: onlineSet.has(me),
-        mediaState: video?.getSeatMediaState?.(me) ?? null,
-      });
-      setPos(myEntry.el, cx, ny);
-      myEntry.el.setAttribute(
-        'aria-label',
-        [
-          myName,
-          myStatus,
-          hand.map(cardSpokenName).join(', '),
-          myMelds.map((m) => `Down, ${(m.cards || []).map(cardSpokenName).join(', ')}`).join('. '),
-        ].filter(Boolean).join('. '),
-      );
-    }
+    // 4. Your hand at the bottom center (clear of wings & lowered ring)
 
     if (hand.length) {
       const handEnabled = Boolean(isMyTurn && !isLocked() && (legal.lay_down || legal.discard));
@@ -1782,7 +1826,7 @@ export function renderRollingGreen(root, view, ctx) {
           });
         }
       } else {
-        const span = Math.min(W * (stack ? 0.924 : 0.85), own * 8.6);
+        const span = Math.min(wideWings ? centerLaneW - 24 : W * (stack ? 0.924 : 0.85), own * 8.6);
         const step = Math.min(1.055, (span / own - 1) / (hand.length - 1 || 1));
         const hasDrawn = st.drawn_card_id != null && handById.has(st.drawn_card_id);
         const shift = hasDrawn && hand.length > 1
@@ -1863,7 +1907,12 @@ export function renderRollingGreen(root, view, ctx) {
       const b = activeEntry.pod.getBoundingClientRect();
       const base = cloth.getBoundingClientRect();
       if (b.width > 0 && base.width > 0) {
-        setPos(pointer, b.left - base.left - (stack ? 5 : 8), b.top - base.top + b.height / 2);
+        const pxLeft = b.left - base.left - (stack ? 5 : 8);
+        if (pxLeft < 8) {
+          pointer.hidden = true;
+        } else {
+          setPos(pointer, pxLeft, b.top - base.top + b.height / 2);
+        }
       }
     }
 

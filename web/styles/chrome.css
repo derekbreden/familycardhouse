@@ -340,18 +340,18 @@ body:not(.in-game) .video-controls .pill-select { background: var(--sheet); }
 .tile-label, .fch-seat-name {
   display: flex;
   width: fit-content;
+  min-width: min(100%, 76px);
   max-width: 100%;
-  min-width: 0;
   justify-content: center;
   align-items: center;
-  gap: 3px;
-  padding: .12em var(--seat-name-pad, 5px);
-  border-radius: .34em .34em 0 0;
-  background: rgba(3, 18, 15, .78);
+  gap: 0;
+  padding: 2px var(--seat-name-pad, 6px);
+  border-radius: 7px 7px 0 0;
+  background: rgba(3, 18, 15, .82);
   color: #fcf9ed;
-  font: 620 max(var(--player-name-min, 10px), calc(var(--seat-name-size, 13px) * var(--player-name-scale, 1)))/1.14 system-ui, sans-serif;
+  font: 600 max(var(--player-name-min, 12px), calc(var(--seat-name-size, 16px) * var(--player-name-scale, 1)))/1.18 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   text-align: center;
-  white-space: normal;
+  white-space: nowrap;
   pointer-events: none;
   z-index: 1;
 }
@@ -361,9 +361,7 @@ body:not(.in-game) .video-controls .pill-select { background: var(--sheet); }
   margin-inline: auto;
 }
 .tile-label > span, .fch-seat-name-text {
-  min-width: 0;
-  overflow-wrap: anywhere;
-  text-wrap: balance;
+  white-space: nowrap;
 }
 .fch-seat-pod .video-tile .tile-label { display: none; }
 .video-tile .tile-zoom-reset {
@@ -382,7 +380,7 @@ body:not(.in-game) .video-controls .pill-select { background: var(--sheet); }
 /* Full-Bleed Workspace & Feedback Toast */
 .workspace { flex: 1; width: min(1160px, 96vw); margin: 12px auto 18px; display: flex; flex-direction: column; }
 body:not(.in-game) .workspace { width: min(92%, 1080px); margin: 0 auto 20px; }
-body.in-game .workspace { width: 100%; max-width: 1240px; margin: 0 auto; padding: 0 16px 12px; }
+body.in-game .workspace { width: 100%; max-width: 1320px; margin: 0 auto; padding: 0 12px 10px; }
 
 .table-view { flex: 1; display: flex; flex-direction: column; }
 .game-root { flex: 1; display: flex; flex-direction: column; justify-content: space-between; gap: 8px; }
@@ -590,6 +588,33 @@ body.in-game .feedback:not(:empty) {
   font: 900 10px/1 var(--book);
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.38);
 }
+.fch-seat-video-frame > .fch-dealer-puck {
+  position: absolute;
+  top: 5px;
+  left: 5px;
+  z-index: 4;
+}
+.fch-seat-video-frame > .fch-peg-name-dot {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 4;
+  width: 9px;
+  height: 9px;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.48);
+}
+.fch-seat-video-frame > .fch-deck-swatch {
+  position: absolute;
+  top: -4px;
+  left: -3px;
+  z-index: 4;
+  width: 17px;
+  height: 23px;
+  border-radius: 3px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 248, 232, 0.75);
+  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.45);
+}
 
 .fch-nerts-badge {
   position: absolute;
@@ -631,6 +656,55 @@ body.in-game .feedback:not(:empty) {
 .fch-callout.subtle { color: var(--text-2); font-weight: 600; }
 .fch-callout.alert { background: var(--coral); color: #fff; padding: 2px 8.5px; border-radius: 999px; }
 
+/* Uniform Max-Video Seat Containers & Docks */
+.fch-parlor-table.is-uniform {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-height: 0;
+  padding: 2px 0;
+  gap: 8px;
+}
+.fch-uniform-seats {
+  display: grid;
+  justify-content: center;
+  align-items: start;
+  justify-items: center;
+  gap: 10px 12px;
+  width: 100%;
+}
+.fch-uniform-seats .fch-seat-pod {
+  min-width: 0;
+  width: var(--seat-w, 180px);
+}
+.fch-uniform-seats .fch-seat-identity { width: 100%; }
+.fch-uniform-seats .fch-seat-video-frame {
+  width: var(--seat-w, 180px);
+  height: var(--seat-h, 135px);
+  border-radius: 12px;
+}
+.fch-uniform-seats .fch-self-companion-group {
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+.fch-player-dock.no-self-slot {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  justify-items: center;
+  gap: 12px;
+  padding: 2px 8px 4px;
+  width: 100%;
+}
+.fch-player-dock.no-self-slot:not(:has(.fch-dock-utility > *)) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.fch-player-dock.no-self-slot:not(:has(.fch-dock-utility > *)) .fch-dock-utility {
+  display: none;
+}
+.fch-player-dock.no-self-slot .fch-dock-fan-wrap { width: 100%; }
+
 /* Bottom Parlor Player Dock */
 .fch-player-dock {
   display: grid;
@@ -640,7 +714,7 @@ body.in-game .feedback:not(:empty) {
   padding: 4px 12px 6px;
 }
 .fch-self-companion-group { display: inline-flex; align-items: flex-end; gap: 12px; }
-.fch-felt-label { font-size: max(var(--player-name-min, 10px), .82rem); font-weight: 700; color: rgba(247, 242, 232, 0.78); }
+.fch-felt-label { font-size: max(var(--player-name-min, 12px), .88rem); font-weight: 700; color: rgba(247, 242, 232, 0.78); white-space: nowrap; }
 .fch-player-dock.left-handed { direction: rtl; }
 .fch-player-dock.left-handed > * { direction: ltr; }
 .fch-dock-fan-wrap {
@@ -695,7 +769,7 @@ body.in-game .feedback:not(:empty) {
 
 .lobby .fch-seat-pod { min-width: 0; max-width: 100%; }
 .lobby .fch-seat-identity { gap: 6px; width: 100%; }
-.lobby .fch-seat-name { --seat-name-size: clamp(14px, 2.4cqw, 17px); }
+.lobby .fch-seat-name { --seat-name-size: clamp(16px, 2.4cqw, 18px); }
 .lobby .fch-seat-stat { text-align: center; font-size: .875rem; }
 .lobby .fch-seat-video-frame {
   width: 100%;
@@ -744,7 +818,7 @@ body.in-game .feedback:not(:empty) {
 }
 
 @container gathering (max-width: 630px) {
-  .lobby .fch-seat-name { --seat-name-size: clamp(.8rem, 4.2cqw, .95rem); }
+  .lobby .fch-seat-name { --seat-name-size: 16px; }
   .lobby .fch-seat-stat { font-size: .82rem; }
   .game-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .game-card .game-piece { width: 80px; }

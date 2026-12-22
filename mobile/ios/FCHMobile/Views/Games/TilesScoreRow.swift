@@ -55,14 +55,22 @@ struct TilesScoreRow: View {
     let presence: TablePresenceContext
     let width: CGFloat
     let short: Bool
+    var cameraSize: CGSize? = nil
+    var columnsOverride: Int? = nil
     let openScores: () -> Void
 
     @Environment(\.colorSchemeContrast) private var contrast
 
-    private var columns: Int { !short && width < CGFloat(seats.count) * 136 ? 2 : max(1, seats.count) }
-    private var gap: CGFloat { short && seats.count > 2 ? 8 : (width < 330 ? 12 : 18) }
-    private var seatWidth: CGFloat { (width + gap) / CGFloat(columns) - gap }
-    private var typeSize: CGFloat { min(width < 330 ? 20 : 23, max(15, floor(seatWidth / 7))) }
+    private var columns: Int {
+        if let columnsOverride { return max(1, columnsOverride) }
+        return min(2, max(1, seats.count))
+    }
+    private var gap: CGFloat { short && seats.count > 2 ? 8 : (width < 380 ? 10 : 16) }
+    private var seatWidth: CGFloat {
+        if let cameraSize { return cameraSize.width }
+        return (width + gap) / CGFloat(columns) - gap
+    }
+    private var typeSize: CGFloat { min(width < 330 ? 19 : 22, max(15, floor(seatWidth / 7))) }
     private var waitingInk: Color {
         Color(red: 241/255, green: 229/255, blue: 187/255)
             .opacity(contrast == .increased ? 0.96 : 64/255)
@@ -115,19 +123,23 @@ struct TilesScoreRow: View {
         case .soloStandIn: "camera off"
         }
         let preferredNameSize = min(16, typeSize * 0.81)
-        let nameFloor = CGFloat(PlayerName.fontSize(for: seat.name))
         let nameSize = CGFloat(PlayerName.displayFontSize(for: seat.name, preferred: Double(preferredNameSize)))
+        let nameMinScale = CGFloat(PlayerName.minimumScaleFactor(for: seat.name, nominalSize: Double(nameSize)))
         let ink = Color(red: 1, green: 248/255, blue: 229/255)
         let activeName = seat.active ? Color(red: 1, green: 223/255, blue: 152/255) : ink
+        let camW = cameraSize?.width ?? min(140, seatWidth)
+        let camH = cameraSize?.height ?? round(camW * 0.68)
         return TableCamera(
             seatID: seat.id, isSelf: seat.local, videoState: video,
-            width: min(110, seatWidth), height: 46, typeSize: nameSize,
+            width: camW, height: camH, typeSize: preferredNameSize,
             playerName: seat.name
         ) {
             Text(seat.name)
                 .font(.custom("Georgia-Bold", fixedSize: nameSize))
+                .tracking(-0.25)
+                .lineLimit(1)
                 .foregroundStyle(seat.bright ? activeName : waitingInk)
-                .minimumScaleFactor(nameFloor / nameSize)
+                .minimumScaleFactor(nameMinScale)
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(seat.name), \(description)")

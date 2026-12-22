@@ -261,10 +261,15 @@ struct TilesGameView: View {
         }
     }
 
-    private func scores(_ layout: TilesLayout) -> some View {
-        TilesScoreRow(
-            seats: handoff?.seats ?? (receivingMove ? lastFrame?.seats : nil) ?? seatScores,
-            presence: presence, width: layout.scoreWidth, short: layout.short
+    private func scores(_ layout: TilesLayout, seats subset: [TilesSeatScore]? = nil, columnsOverride: Int? = nil) -> some View {
+        let all = handoff?.seats ?? (receivingMove ? lastFrame?.seats : nil) ?? seatScores
+        return TilesScoreRow(
+            seats: subset ?? all,
+            presence: presence,
+            width: layout.scoreWidth,
+            short: layout.short,
+            cameraSize: layout.cameraSize,
+            columnsOverride: columnsOverride
         ) {
             HouseHaptics.light()
             if let openWritableSheet { openWritableSheet.wrappedValue = true }
@@ -289,7 +294,22 @@ struct TilesGameView: View {
             if !snapshot.finished || handoff != nil { rack(layout, viewport: viewport) }
         }
         Group {
-            if layout.sideBySide {
+            if layout.winged {
+                let allSeats = handoff?.seats ?? (receivingMove ? lastFrame?.seats : nil) ?? seatScores
+                let split = (allSeats.count + 1) / 2
+                let leftSeats = Array(allSeats.prefix(split))
+                let rightSeats = Array(allSeats.dropFirst(split))
+                HStack(alignment: .center, spacing: 18) {
+                    scores(layout, seats: leftSeats, columnsOverride: 1)
+                        .frame(width: layout.cameraSize.width)
+                    VStack(spacing: 0) {
+                        board(viewport, padding: layout.padding, draft: draft)
+                        shelf.padding(.top, layout.shelfGap)
+                    }
+                    scores(layout, seats: rightSeats, columnsOverride: 1)
+                        .frame(width: layout.cameraSize.width)
+                }
+            } else if layout.sideBySide {
                 HStack(spacing: 12) {
                     board(viewport, padding: layout.padding, draft: draft)
                     VStack(spacing: layout.shelfGap) {

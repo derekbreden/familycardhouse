@@ -600,37 +600,63 @@ struct RollingGreenGameView: View {
         .accessibilityLabel("\(roundBadgeText). \(state.roundName) and jokers are wild. Open score sheet.")
     }
 
-    // MARK: - Portrait Stacked Layout (iPhone Portrait & Narrow Split View — matches five-queens.png & brand_rg_knock.jpg)
+    // MARK: - Portrait Stacked Layout (iPhone Portrait & Narrow Split View — Uniform Top Gallery + Lowered Ring)
+
+    private func allOrderedPlayers() -> [RollingGreenPlayerWire] {
+        var list = clockwiseOpponents
+        if let me = state.players.first(where: { $0.seatID == seatID }) {
+            list.append(me)
+        }
+        return list
+    }
 
     private func stackedPortraitLayout(size: CGSize, profile: TableLayoutProfile) -> some View {
         let W = size.width
         let H = size.height
         let compact = profile.isCompact
+        let allPlayers = allOrderedPlayers()
+        let totalSeats = max(1, allPlayers.count)
+        let cols: Int = totalSeats <= 2 ? 2 : totalSeats == 3 ? 3 : totalSeats == 4 ? 2 : totalSeats <= 6 ? 3 : 4
+        let rows: Int = (totalSeats + cols - 1) / cols
+        let gapX: CGFloat = W <= 440 ? 5 : 10
+        let marginX: CGFloat = W <= 440 ? 6 : 12
+        let camW = min(272, floor((W - marginX * 2 - gapX * CGFloat(cols - 1)) / CGFloat(cols)))
+        let rowMeta: CGFloat = W <= 440 ? 16 : 20
+        let maxHByAspect = round(camW * (cols == 4 ? 1.12 : cols == 3 ? 0.85 : 0.72))
+        let maxHByViewport = floor((H * (rows == 2 ? 0.34 : 0.21) - CGFloat(rows) * rowMeta) / CGFloat(rows))
+        let camH = max(68, min(maxHByAspect, maxHByViewport, 180))
+        let camSize = CGSize(width: camW, height: camH)
+
         let hasHand = !isWash && !displayHandCards.isEmpty
         let useTwoRows = hasHand && W <= 540 && displayHandCards.count >= 9
         let handMetrics = handCardMetrics(width: W, height: H, cardCount: displayHandCards.count, isStack: true, isShort: false)
         let twoRowCardW: CGFloat = useTwoRows ? min(80, H * 0.122, (W * 0.92) / (1.0 + 0.54 * CGFloat(max(0, (displayHandCards.count + 1) / 2 - 1)))) : 0
         let bottomReserve: CGFloat = isWash ? 66 : 10
-        let topBarClearance: CGFloat = showPeekingScore ? (compact ? 46 : 52) : (compact ? 34 : 40)
-        let peerCardW = min(max(24, W * 0.095), H * 0.072, compact ? 42 : 58)
-        let peerRowH: CGFloat = isWash ? (compact ? 42 : 52) : (peerCardW * 1.42 + (compact ? 46 : 56))
-        let selfSeatH: CGFloat = compact ? 38 : 48
+        let topBarClearance: CGFloat = showPeekingScore ? (compact ? 42 : 48) : (compact ? 32 : 38)
+        let galleryH: CGFloat = CGFloat(rows) * (camH + rowMeta) + CGFloat(max(0, rows - 1)) * 6 + 6
         let handSectionH: CGFloat = !hasHand
             ? 0
-            : (useTwoRows ? (twoRowCardW * 1.404 + twoRowCardW * 0.68 + 26) : (handMetrics.cardWidth * 1.404 + 28))
-        let ringFreeH = max(126, H - topBarClearance - peerRowH - selfSeatH - handSectionH - bottomReserve - 8)
+            : (useTwoRows ? (twoRowCardW * 1.404 + twoRowCardW * 0.68 + 22) : (handMetrics.cardWidth * 1.404 + 22))
+        let ringFreeH = max(126, H - topBarClearance - galleryH - handSectionH - bottomReserve - 6)
         let rx = isWash
-            ? min(W * 0.375, ringFreeH * 0.43)
-            : min(W * 0.378, ringFreeH * 0.48)
-        let ry = min(ringFreeH * 0.365, rx * 1.15)
-        let ringCardW = max(25, min(rx * 0.21, ry * 0.25, isWash ? (compact ? 50 : 64) : (compact ? 42 : 54)))
-        let mainCardW = max(36, min(rx * 0.54, ry * 0.76, compact ? 86 : 112))
+            ? min(W * 0.375, ringFreeH * 0.45)
+            : min(W * 0.378, ringFreeH * 0.52)
+        let ry = min(ringFreeH * 0.365, rx * 1.05)
+        let ringCardW = max(24, min(rx * 0.20, ry * 0.26, isWash ? (compact ? 48 : 60) : (compact ? 40 : 52)))
+        let mainCardW = max(36, min(rx * 0.52, ry * 0.76, compact ? 84 : 108))
+
+        let gridColumns = Array(repeating: GridItem(.fixed(camW), spacing: gapX), count: cols)
 
         return VStack(spacing: 0) {
             Spacer().frame(height: topBarClearance)
 
-            compactTopPeersStrip(width: W, cardWidth: peerCardW, compact: compact)
-                .frame(height: peerRowH)
+            LazyVGrid(columns: gridColumns, spacing: 6) {
+                ForEach(allPlayers) { player in
+                    uniformSeatTile(for: player, videoSize: camSize, compact: compact)
+                }
+            }
+            .padding(.horizontal, marginX)
+            .frame(height: galleryH, alignment: .top)
 
             RollingGreenRingArena(
                 state: state,
@@ -662,9 +688,6 @@ struct RollingGreenGameView: View {
             .frame(maxWidth: .infinity)
             .frame(height: ringFreeH)
 
-            selfSeatRow(compact: compact, isShort: false)
-                .frame(height: selfSeatH)
-
             if hasHand {
                 if useTwoRows {
                     twoRowPortraitHand(width: W, cardWidth: max(50, twoRowCardW))
@@ -679,64 +702,115 @@ struct RollingGreenGameView: View {
         }
     }
 
-    // MARK: - Wide / iPad & iPhone Landscape Layout (matches brand_rolling_green.png!)
+    // MARK: - Wide / iPad & iPhone Landscape Layout (Uniform Left/Right Wings + Top Row + Lowered Ring)
 
     private func wideTableLayout(size: CGSize, profile: TableLayoutProfile, isShort: Bool) -> some View {
         let W = size.width
         let H = size.height
         let opps = clockwiseOpponents
+        let selfPlayer = state.players.first(where: { $0.seatID == seatID })
 
-        let leftPeer: RollingGreenPlayerWire? = opps.count >= 2 ? opps[0] : nil
-        let rightPeer: RollingGreenPlayerWire? = opps.count >= 2 ? opps[opps.count - 1] : nil
-        let topPeers: [RollingGreenPlayerWire] = {
-            if opps.count == 1 { return [opps[0]] }
-            if opps.count >= 3 { return Array(opps[1..<(opps.count - 1)]) }
-            return []
-        }()
-
-        let hasHand = !isWash && !displayHandCards.isEmpty
-        let handMetrics = handCardMetrics(width: W, height: H, cardCount: displayHandCards.count, isStack: false, isShort: isShort)
-        let bottomReserve: CGFloat = isWash ? (isShort ? 52 : 66) : (isShort ? 4 : 8)
-        let peerCardW: CGFloat = isShort ? min(32, H * 0.095) : min(W * 0.056, H * 0.092, 58)
-        let topRowH: CGFloat = topPeers.isEmpty
-            ? (isShort ? 26 : 38)
-            : (isWash ? (isShort ? 40 : 52) : max(isShort ? 48 : 76, peerCardW * 1.48 + (isShort ? 8 : 16)))
-        let selfSeatH: CGFloat = isShort ? 38 : 48
-        let handSectionH: CGFloat = hasHand ? (handMetrics.cardWidth * 1.404 + (isShort ? 12 : 24)) : 0
-        let middleH = max(120, H - topRowH - selfSeatH - handSectionH - bottomReserve - 4)
-        let sideWidth: CGFloat = (leftPeer != nil || rightPeer != nil)
-            ? (isShort ? min(132, W * 0.17) : min(210, W * 0.19))
-            : 24
-        let centerAreaW = max(180, W - sideWidth * 2)
-        let rx = isWash
-            ? min(centerAreaW * (isShort ? 0.45 : 0.43), middleH * (isShort ? 1.12 : 0.56))
-            : min(centerAreaW * (isShort ? 0.46 : 0.44), middleH * (isShort ? 1.24 : 0.72))
-        let ry = min(middleH * (isShort ? 0.31 : 0.375), rx * (isShort ? 0.56 : 0.74))
-        let ringCardW = max(24, min(rx * (isShort ? 0.145 : 0.165), ry * (isShort ? 0.36 : 0.25), isWash ? 60 : (isShort ? 40 : 52)))
-        let mainCardW = max(36, min(rx * 0.48, ry * (isShort ? 0.90 : 0.74), isShort ? 54 : 106))
-
-        return VStack(spacing: 0) {
-            // Top Across Seat(s) (Grandpa in 4P, or top row in 5-8P)
-            HStack(spacing: 0) {
-                Spacer(minLength: isShort ? 96 : 140)
-                if topPeers.count == 1, let across = topPeers.first {
-                    wideAcrossPeerSeat(across, cardWidth: peerCardW, isShort: isShort)
-                } else if topPeers.count > 1 {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: isShort ? 14 : 24) {
-                            ForEach(topPeers) { peer in
-                                compactPeerColumn(peer, cardWidth: peerCardW * 0.85, maxWidth: 150, compact: isShort)
-                            }
-                        }
-                        .padding(.horizontal, 8)
-                    }
-                }
-                Spacer(minLength: showPeekingScore ? (isShort ? 72 : 96) : 20)
+        let leftPlayers: [RollingGreenPlayerWire]
+        let topPlayers: [RollingGreenPlayerWire]
+        let rightPlayers: [RollingGreenPlayerWire]
+        if isShort {
+            let all = allOrderedPlayers()
+            let split = (all.count + 1) / 2
+            leftPlayers = Array(all.prefix(split))
+            topPlayers = []
+            rightPlayers = Array(all.dropFirst(split))
+        } else {
+            let meList = selfPlayer.map { [$0] } ?? []
+            switch opps.count {
+            case 0...1:
+                leftPlayers = meList
+                topPlayers = []
+                rightPlayers = opps
+            case 2:
+                leftPlayers = [opps[0]] + meList
+                topPlayers = []
+                rightPlayers = [opps[1]]
+            case 3:
+                leftPlayers = [opps[0]] + meList
+                topPlayers = []
+                rightPlayers = [opps[1], opps[2]]
+            case 4:
+                leftPlayers = [opps[0], opps[1]] + meList
+                topPlayers = []
+                rightPlayers = [opps[2], opps[3]]
+            case 5:
+                leftPlayers = [opps[0], opps[1]] + meList
+                topPlayers = []
+                rightPlayers = [opps[2], opps[3], opps[4]]
+            case 6:
+                leftPlayers = [opps[0], opps[1]] + meList
+                topPlayers = [opps[2]]
+                rightPlayers = [opps[3], opps[4], opps[5]]
+            default:
+                leftPlayers = [opps[0], opps[1]] + meList
+                topPlayers = Array(opps[2..<min(4, opps.count)])
+                rightPlayers = Array(opps.dropFirst(min(4, opps.count)))
             }
-            .frame(height: topRowH)
+        }
 
-            // Middle Band: Left Chair | Persistent Open Ring | Right Chair
-            ZStack {
+        let maxWingRows = max(1, max(leftPlayers.count, rightPlayers.count))
+        let totalSeats = max(1, opps.count + 1)
+        let camW: CGFloat
+        let camH: CGFloat
+        if isShort {
+            let availRowH = floor((H - 16 - CGFloat(maxWingRows - 1) * 6) / CGFloat(maxWingRows)) - 10
+            camH = max(46, min(88, availRowH))
+            camW = max(78, min(128, round(camH * 1.42), floor(W * 0.16)))
+        } else {
+            let capW: CGFloat = totalSeats >= 7 ? 224 : totalSeats >= 5 ? 232 : totalSeats >= 3 ? 244 : 256
+            let availRowH = floor((H - 28 - CGFloat(maxWingRows - 1) * 16) / CGFloat(maxWingRows)) - 18
+            let maxWByH = floor(availRowH * (4.0 / 3.0))
+            let maxWByW = floor((W - 420) / 2)
+            camW = max(136, min(capW, maxWByH, maxWByW))
+            camH = round(camW * 0.75)
+        }
+        let camSize = CGSize(width: camW, height: camH)
+
+        let wingPad: CGFloat = isShort ? 14 : 18
+        let centerAreaW = max(240, W - (camW + wingPad + 10) * 2)
+        let hasHand = !isWash && !displayHandCards.isEmpty
+        let handMetrics = handCardMetrics(width: centerAreaW, height: H, cardCount: displayHandCards.count, isStack: false, isShort: isShort)
+        let bottomReserve: CGFloat = isWash ? (isShort ? 50 : 62) : (isShort ? 4 : 10)
+        let topRowH: CGFloat = topPlayers.isEmpty ? (isShort ? 8 : 18) : (camH + 22)
+        let handSectionH: CGFloat = hasHand ? (handMetrics.cardWidth * 1.404 + (isShort ? 10 : 18)) : 0
+        let ringFreeH = max(116, H - topRowH - handSectionH - bottomReserve - 8)
+        let rx = isWash
+            ? min(centerAreaW * 0.42, ringFreeH * (isShort ? 1.05 : 0.60))
+            : min(centerAreaW * 0.43, ringFreeH * (isShort ? 1.20 : 0.78))
+        let ry = min(ringFreeH * 0.365, rx * (isShort ? 0.56 : 0.76))
+        let ringCardW = max(24, min(rx * (isShort ? 0.145 : 0.16), ry * (isShort ? 0.36 : 0.26), isWash ? 58 : (isShort ? 40 : 50)))
+        let mainCardW = max(36, min(rx * 0.48, ry * (isShort ? 0.90 : 0.76), isShort ? 54 : 104))
+
+        return HStack(spacing: 0) {
+            VStack(spacing: isShort ? 6 : 12) {
+                ForEach(leftPlayers) { player in
+                    Spacer(minLength: 0)
+                    uniformSeatTile(for: player, videoSize: camSize, compact: isShort)
+                    Spacer(minLength: 0)
+                }
+            }
+            .frame(width: camW + 8)
+            .padding(.leading, wingPad)
+            .padding(.vertical, isShort ? 4 : 10)
+
+            VStack(spacing: 0) {
+                if !topPlayers.isEmpty {
+                    HStack(spacing: 22) {
+                        ForEach(topPlayers) { player in
+                            uniformSeatTile(for: player, videoSize: camSize, compact: isShort)
+                        }
+                    }
+                    .frame(height: topRowH, alignment: .top)
+                    .padding(.top, 6)
+                } else {
+                    Spacer().frame(height: topRowH)
+                }
+
                 RollingGreenRingArena(
                     state: state,
                     phase: snapshot.phase,
@@ -764,33 +838,93 @@ struct RollingGreenGameView: View {
                     onInspectMyMelds: { inspectedSeat = InspectedSeat(id: seatID) },
                     onClearSelection: clearLocalSelection
                 )
-                .frame(width: centerAreaW + sideWidth * 0.55, height: middleH)
+                .frame(maxWidth: .infinity)
+                .frame(height: ringFreeH)
 
-                HStack(spacing: 0) {
-                    if let leftPeer {
-                        wideSidePeerSeat(leftPeer, cardWidth: peerCardW, maxWidth: sideWidth - 10, maxHeight: middleH, isShort: isShort)
-                            .frame(width: sideWidth, height: middleH)
-                    }
+                if hasHand {
+                    playerHandRow(metrics: handMetrics, isShort: isShort)
+                        .frame(height: handSectionH)
+                }
+
+                Spacer().frame(height: bottomReserve)
+            }
+            .frame(maxWidth: .infinity)
+
+            VStack(spacing: isShort ? 6 : 12) {
+                ForEach(rightPlayers) { player in
                     Spacer(minLength: 0)
-                    if let rightPeer {
-                        wideSidePeerSeat(rightPeer, cardWidth: peerCardW, maxWidth: sideWidth - 10, maxHeight: middleH, isShort: isShort)
-                            .frame(width: sideWidth, height: middleH)
+                    uniformSeatTile(for: player, videoSize: camSize, compact: isShort)
+                    Spacer(minLength: 0)
+                }
+            }
+            .frame(width: camW + 8)
+            .padding(.trailing, wingPad)
+            .padding(.vertical, isShort ? 4 : 10)
+        }
+    }
+
+    private func uniformSeatTile(for player: RollingGreenPlayerWire, videoSize: CGSize, compact: Bool) -> some View {
+        let seat = player.seatID
+        let local = seat == seatID
+        let name = tableSeats.displayName(seat, selfSeatID: seatID)
+        let active = isPlay && state.turnSeat == seat
+        let status = seatStatusInfo(for: player, isSelf: local)
+        let video = local
+            ? presence.selfVideoState(isActiveTurn: active)
+            : presence.videoState(for: seat, isActiveTurn: active)
+        let melds = state.melds.filter { $0.ownerSeat == seat }
+        let nameSize = min(16, max(11, floor(videoSize.width * 0.13)))
+
+        return VStack(spacing: 2) {
+            TableCamera(
+                seatID: seat, isSelf: local, videoState: video,
+                width: videoSize.width, height: videoSize.height,
+                typeSize: nameSize, playerName: name,
+                highlight: active ? RollingGreenPalette.gold : nil
+            ) {
+                Text(name)
+                    .foregroundStyle(RollingGreenPalette.cream)
+            }
+            .overlay(alignment: .leading) {
+                if active {
+                    RollingGreenTurnTriangle(compact: true)
+                        .offset(x: -14)
+                }
+            }
+            .shadow(color: Color.black.opacity(0.28), radius: 2.5, y: 1)
+            .overlay {
+                if knockRippleSeat == seat {
+                    RollingGreenKnockRippleView().id(knockRippleToken)
+                }
+            }
+
+            if !status.text.isEmpty || (!local && !melds.isEmpty) {
+                HStack(spacing: 4) {
+                    if !status.text.isEmpty {
+                        Text(status.text)
+                            .font(.system(size: compact ? 10 : 12, weight: status.isGold ? .bold : .medium))
+                            .foregroundStyle(status.isGold ? RollingGreenPalette.gold : RollingGreenPalette.subtleSage)
+                            .lineLimit(1)
+                    }
+                    if !local && !melds.isEmpty {
+                        Button {
+                            HouseHaptics.light()
+                            inspectedSeat = InspectedSeat(id: seat)
+                        } label: {
+                            Text("\(melds.count) down")
+                                .font(.system(size: compact ? 9.5 : 11, weight: .semibold))
+                                .foregroundStyle(RollingGreenPalette.cream.opacity(0.88))
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(Color.white.opacity(0.14), in: Capsule())
+                        }
+                        .buttonStyle(DirectTableButtonStyle())
                     }
                 }
-                .padding(.horizontal, isShort ? 6 : 12)
             }
-            .frame(height: middleH)
-
-            selfSeatRow(compact: isShort, isShort: isShort)
-                .frame(height: selfSeatH)
-
-            if hasHand {
-                playerHandRow(metrics: handMetrics, isShort: isShort)
-                    .frame(height: handSectionH)
-            }
-
-            Spacer().frame(height: bottomReserve)
         }
+        .accessibilityElement(children: !local && !melds.isEmpty ? .contain : .ignore)
+        .accessibilityLabel([name, active ? "Current turn" : "", status.text].filter { !$0.isEmpty }.joined(separator: ", "))
     }
 
     private func sendWashPush(angle: Double, deltaAngle: Double, deltaRadius: Double, radius: Double) {
@@ -851,17 +985,18 @@ struct RollingGreenGameView: View {
         let video = local
             ? presence.selfVideoState(isActiveTurn: active)
             : presence.videoState(for: seat, isActiveTurn: active)
-        return HStack(spacing: compact ? 5 : 8) {
+        return HStack(spacing: compact ? 4 : 7) {
+            if active {
+                RollingGreenTurnTriangle(compact: true)
+            }
             TableCamera(
                 seatID: seat, isSelf: local, videoState: video,
-                width: compact ? 76 : 96, height: compact ? 40 : 48,
-                typeSize: compact ? 12 : 15, playerName: name,
+                width: compact ? 80 : 96, height: compact ? 42 : 48,
+                typeSize: compact ? 14 : 16, playerName: name,
                 highlight: active ? RollingGreenPalette.gold : nil
             ) {
-                HStack(spacing: 3) {
-                    if active { RollingGreenTurnTriangle(compact: true) }
-                    Text(name).foregroundStyle(RollingGreenPalette.cream)
-                }
+                Text(name)
+                    .foregroundStyle(RollingGreenPalette.cream)
             }
             .shadow(color: Color.black.opacity(0.28), radius: 2.5, y: 1)
             .overlay {

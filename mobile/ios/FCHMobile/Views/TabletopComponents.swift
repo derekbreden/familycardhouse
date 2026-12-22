@@ -179,7 +179,7 @@ struct TableCamera<Caption: View>: View {
             }
             .font(.system(size: min(26, height * 0.26), weight: .medium))
             .foregroundStyle(.white.opacity(0.64))
-            .padding(.bottom, min(height * 0.42, typeSize * 1.65))
+            .padding(.bottom, min(height * 0.36, max(16, typeSize) * 1.35))
         }
         .accessibilityHidden(true)
     }
@@ -207,34 +207,47 @@ struct TableCamera<Caption: View>: View {
         let resolvedMinScale: CGFloat = playerName.map {
             CGFloat(PlayerName.minimumScaleFactor(for: $0, nominalSize: Double(resolvedTypeSize)))
         } ?? 0.8
-        let frame = RoundedRectangle(cornerRadius: min(10, width * 0.11), style: .continuous)
-        let radius = min(7, resolvedTypeSize * 0.34)
-        let island = UnevenRoundedRectangle(topLeadingRadius: radius, topTrailingRadius: radius)
-        let outerPad = playerName != nil && width < 82 ? min(3, width * 0.03) : min(10, width * 0.075)
+        let cornerRadius = min(10, width * 0.11)
+        let frame = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let fullWidthBar = playerName != nil && width < 116
+        let islandRadius = min(7, resolvedTypeSize * 0.34)
+        let plateShape = UnevenRoundedRectangle(
+            topLeadingRadius: fullWidthBar ? 0 : islandRadius,
+            bottomLeadingRadius: fullWidthBar ? cornerRadius : 0,
+            bottomTrailingRadius: fullWidthBar ? cornerRadius : 0,
+            topTrailingRadius: fullWidthBar ? 0 : islandRadius,
+            style: .continuous
+        )
+        let outerPad: CGFloat = fullWidthBar ? 0 : min(10, width * 0.05)
+        let innerPad: CGFloat = fullWidthBar ? (width < 78 ? 2 : 3) : min(resolvedTypeSize * 0.48, 10)
         feed
             .frame(width: width, height: height)
             .clipShape(frame)
+            // Keep the moving turn marker outside the clipping mask of the feed.
+            .overlay(alignment: .bottom) {
+                caption()
+                    .font(.system(size: resolvedTypeSize, weight: .semibold))
+                    .lineLimit(1)
+                    .multilineTextAlignment(.center)
+                    .minimumScaleFactor(resolvedMinScale)
+                    .foregroundStyle(Color(red: 1, green: 0.98, blue: 0.93))
+                    .padding(.horizontal, innerPad)
+                    .padding(.vertical, max(2, resolvedTypeSize * 0.12))
+                    .frame(
+                        minWidth: fullWidthBar ? width : min(width - outerPad * 2, 84),
+                        maxWidth: fullWidthBar ? width : nil
+                    )
+                    .background(Color(red: 0.012, green: 0.071, blue: 0.059).opacity(0.80), in: plateShape)
+                    .padding(.horizontal, outerPad)
+                    .allowsHitTesting(false)
+            }
             .overlay {
                 frame.strokeBorder(
                     highlight ?? .white.opacity(0.23),
                     style: StrokeStyle(lineWidth: highlight == nil ? 1 : 2,
                                        dash: hasCamera || highlight != nil ? [] : [3.5, 3])
                 )
-            }
-            // Keep the moving turn marker outside the clipping mask of the feed.
-            .overlay(alignment: .bottom) {
-                caption()
-                    .font(.system(size: resolvedTypeSize, weight: .semibold))
-                    .lineLimit(playerName != nil ? 2 : 1)
-                    .multilineTextAlignment(.center)
-                    .minimumScaleFactor(resolvedMinScale)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .foregroundStyle(Color(red: 1, green: 0.98, blue: 0.93))
-                    .padding(.horizontal, min(resolvedTypeSize * 0.42, width * 0.05))
-                    .padding(.vertical, max(1.5, resolvedTypeSize * 0.11))
-                    .background(Color(red: 0.012, green: 0.071, blue: 0.059).opacity(0.78), in: island)
-                    .padding(.horizontal, outerPad)
-                    .allowsHitTesting(false)
+                .allowsHitTesting(false)
             }
     }
 }
@@ -332,19 +345,30 @@ struct TableSeatPod: View {
     var calloutPlacement: SeatCalloutPlacement = .below
     var compact: Bool = false
     var horizontalCompact: Bool = false
+    /// Optional explicit uniform video size across every chair on a table.
+    var videoSize: CGSize? = nil
 
     private var resolvedSeatID: String {
         seatID ?? name
     }
 
     private var videoWidth: CGFloat {
-        if compact { return horizontalCompact ? 66 : 72 }
+        if let videoSize { return videoSize.width }
+        if compact { return horizontalCompact ? 78 : 80 }
         return 92
     }
 
     private var videoHeight: CGFloat {
-        if compact { return horizontalCompact ? 46 : 52 }
+        if let videoSize { return videoSize.height }
+        if compact { return horizontalCompact ? 50 : 56 }
         return 69
+    }
+
+    private var cameraTypeSize: CGFloat {
+        if let videoSize {
+            return min(17, max(11, floor(videoSize.width * 0.13)))
+        }
+        return compact ? 12 : 14
     }
 
     var body: some View {
@@ -435,7 +459,7 @@ struct TableSeatPod: View {
         return VStack(spacing: compact ? 3 : 4.5) {
             TableCamera(
                 seatID: resolvedSeatID, isSelf: isSelf, videoState: videoState,
-                width: videoWidth, height: videoHeight, typeSize: compact ? 12 : 14,
+                width: videoWidth, height: videoHeight, typeSize: cameraTypeSize,
                 playerName: floorName ?? name,
                 highlight: isActiveTurn ? HousePalette.beaconAmber : nil
             ) {
@@ -483,7 +507,7 @@ struct TableSeatPod: View {
                 }
             }
         }
-        .frame(minWidth: compact ? 66 : 96)
+        .frame(minWidth: compact ? 78 : 96)
     }
 
     private var accessibilitySummary: String {

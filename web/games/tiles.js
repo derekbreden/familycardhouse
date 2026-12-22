@@ -397,22 +397,61 @@ function installTilesBoard(root, sc) {
     const height = document.documentElement.clientHeight;
     const landscape = height <= 525 && window.innerWidth > height;
     const phone = window.innerWidth <= 640;
+    const seatCount = Math.max(1, scores.entries.size);
     // A vertical scrollbar must not change the board size and thereby remove itself.
     const gutter = Math.max(0, window.innerWidth - document.documentElement.clientWidth);
     const width = root.clientWidth + Math.min(gutter, 16);
+    const winged = !landscape && width >= 920 && height >= 540;
+    layout.classList.toggle('is-winged', winged);
+    scores.row.dataset.seats = String(seatCount);
     const full = sc.full;
     const pad = landscape ? 6 : phone ? 9 : 12;
-    const seats = scores.row.offsetHeight;
-    const space = Math.min(610, width - (landscape ? Math.min(348, width * .46) + 12 : phone ? 16 : 0));
-    // Status text and resting utility buttons moved to toasts & Menu, reclaiming vertical real estate for the board.
-    const reserve = landscape ? 88 : phone ? (height < 617 ? 150 : 172) : height < 760 ? 204 : 228;
-    const available = Math.max(155, height - reserve - seats);
     const cols = landscape ? 13 : phone ? 9 : 11;
+
+    let space, available, camW, camH, seatsReserve = 0;
+    if (winged) {
+      const wingRows = Math.max(1, Math.ceil(seatCount / 2));
+      const minWing = 196;
+      space = Math.min(620, Math.max(360, width - minWing * 2 - 44));
+      available = Math.max(220, height - 136);
+      const preliminaryUnit = Math.min((space - 2 * pad) / cols, available / 10);
+      const preliminarySpan = preliminaryUnit * cols + 2 * pad;
+      const availWingW = Math.floor((width - preliminarySpan - 44) / 2);
+      const availWingH = Math.floor((height - 74 - (wingRows - 1) * 22) / wingRows) - 42;
+      camW = Math.max(164, Math.min(296, availWingW, Math.floor(availWingH * (4 / 3))));
+      camH = Math.round(camW * 0.75);
+    } else if (landscape) {
+      const sideW = Math.min(348, width * 0.46);
+      space = Math.min(610, width - sideW - 12);
+      const gridCols = Math.min(2, seatCount);
+      const gridRows = Math.ceil(seatCount / gridCols);
+      camW = Math.max(92, Math.min(144, Math.floor((sideW - 10) / gridCols)));
+      camH = Math.max(58, Math.min(Math.round(camW * 0.68), Math.floor((height - 90 - gridRows * 30) / gridRows)));
+      available = Math.max(155, height - 88);
+    } else {
+      space = Math.min(610, width - (phone ? 12 : 24));
+      const gridCols = Math.min(2, seatCount);
+      const gridRows = Math.ceil(seatCount / gridCols);
+      const gapX = phone ? 10 : 16;
+      const scoreStripH = phone ? 28 : 34;
+      const baseReserve = (phone ? 58 : 56) + (phone ? 78 : 80) + (phone ? 26 : 18);
+      const maxBoardUnit = (space - 2 * pad) / cols;
+      const boardHAtFull = maxBoardUnit * 10 + 2 * pad;
+      const slackForCams = height - baseReserve - boardHAtFull - gridRows * scoreStripH - (gridRows - 1) * 8 - 10;
+      const gridSpan = Math.min(space, width - (phone ? 12 : 24));
+      camW = Math.max(118, Math.min(296, Math.floor((gridSpan - gapX * (gridCols - 1)) / gridCols)));
+      const minCamH = phone ? (gridRows > 1 ? 82 : 96) : 112;
+      const maxCamH = Math.round(camW * (phone && gridRows > 1 ? 0.66 : 0.75));
+      camH = Math.max(minCamH, Math.min(maxCamH, Math.floor(slackForCams / gridRows)));
+      seatsReserve = gridRows * (camH + scoreStripH) + (gridRows - 1) * 8 + 10;
+      available = Math.max(155, height - baseReserve - seatsReserve);
+    }
+
     const unit = Math.min((space - 2 * pad) / cols, available / 10);
     const span = unit * cols + 2 * pad;
     const cell = full ? unit * Math.min(cols, 10) / 15 : unit;
-    const rack = Math.min(span - (space < 350 ? 43 : 54), landscape ? 250 : 388);
-    const size = [width, height, seats, full].join('/');
+    const rack = Math.min(span - (space < 350 ? 43 : 54), landscape ? 250 : 410);
+    const size = [width, height, seatCount, winged, full, camW, camH].join('/');
     const changed = size !== lastSize;
     const old = sc.cellSize;
     if (old && !lastFull && changed) {
@@ -420,7 +459,16 @@ function installTilesBoard(root, sc) {
       centerY = (boardWindow.scrollTop + boardWindow.clientHeight / 2) / old;
     }
     if (changed) {
-      const sizes = { cell, span, pad, rack, cols: cell * (full ? 15 : cols), rows: cell * (full ? 15 : 10) };
+      const sizes = {
+        cell,
+        span,
+        pad,
+        rack,
+        cols: cell * (full ? 15 : cols),
+        rows: cell * (full ? 15 : 10),
+        'cam-w': camW,
+        'cam-h': camH,
+      };
       for (const [key, value] of Object.entries(sizes)) layout.style.setProperty('--tiles-' + key, value + 'px');
       sc.cellSize = cell;
       lastSize = size;
@@ -452,7 +500,6 @@ function installTilesBoard(root, sc) {
   const stopDrag = enableTilesDrag(sc);
   const resize = new ResizeObserver(positionBoard);
   resize.observe(root);
-  resize.observe(scores.row);
   window.addEventListener('resize', positionBoard);
   const cleanup = new MutationObserver(() => {
     if (root.contains(layout)) return;

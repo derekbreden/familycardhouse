@@ -1,14 +1,58 @@
 import SwiftUI
 import FCHMobileCore
 
-/// Phase 2 Sunday Parlor Arc — Bridge (4-player partnerships, Bidding Box, 4-Column Exposed Dummy).
-/// Full-bleed radial baize, compass parlor ring, symmetric 4:3 Self-Chair wearing the exclusive
-/// `#F4B942` Turn Beacon, Pitch-elevated warm-stock Jumbo hand fan with blue playable top rim,
-/// stationary attached Play tab, tap-tap & swipe-up commit, elevated 4-column Dummy, permanent
-/// X/XX Bidding Box with double-tap lock, overlapping play-order trick cascade with last-trick
-/// review sheet, claim negotiation, and compact iPhone Landscape layout.
+// MARK: - Brand Bridge Visual Tokens
+
+private enum BridgePalette {
+    /// Warm gold (`#FFDA8B`) — Brand's traveling active dot, active turn text, and fixed `Play 9♦` button fill.
+    static let warmGold = Color(red: 255.0 / 255.0, green: 218.0 / 255.0, blue: 139.0 / 255.0)
+    /// Deep parlor-teal button ink (`#143632`) on `#FFDA8B` fixed Play button.
+    static let buttonInk = Color(red: 20.0 / 255.0, green: 54.0 / 255.0, blue: 50.0 / 255.0)
+    /// Deep crimson suit pip (`#9C241E`) on `#FFDA8B` fixed Play button.
+    static let buttonRed = Color(red: 156.0 / 255.0, green: 36.0 / 255.0, blue: 30.0 / 255.0)
+    /// High-contrast 4-color inks legible on `#FFDA8B`.
+    static let buttonDiamondHC = Color(red: 20.0 / 255.0, green: 72.0 / 255.0, blue: 143.0 / 255.0)
+    static let buttonClubHC = Color(red: 14.0 / 255.0, green: 90.0 / 255.0, blue: 50.0 / 255.0)
+
+    /// Crisp warm ivory (`#FFF9EA`) primary felt typography.
+    static let ivory = Color(red: 255.0 / 255.0, green: 249.0 / 255.0, blue: 234.0 / 255.0)
+    /// Quiet sage (`#D3E3D8`) secondary labels (roles, vulnerability, trick count).
+    static let quietSage = Color(red: 211.0 / 255.0, green: 227.0 / 255.0, blue: 216.0 / 255.0)
+    /// Subtle warm blush (`#FFCEBA`) italic status note (`Led` / `Won`) on side chairs.
+    static let sideNote = Color(red: 255.0 / 255.0, green: 206.0 / 255.0, blue: 186.0 / 255.0)
+
+    /// Warm-gold playable card rim (`#F6D08C`) & subtle warm bevel (`#EFBC66`).
+    static let liveRim = Color(red: 246.0 / 255.0, green: 208.0 / 255.0, blue: 140.0 / 255.0)
+    static let liveBevel = Color(red: 239.0 / 255.0, green: 188.0 / 255.0, blue: 102.0 / 255.0)
+
+    /// Selected / primed card ring (`#FFCE66`) framed by crisp dark parlor outline (`#092819`).
+    static let selectedRing = Color(red: 255.0 / 255.0, green: 206.0 / 255.0, blue: 102.0 / 255.0)
+    static let selectedFrame = Color(red: 9.0 / 255.0, green: 40.0 / 255.0, blue: 25.0 / 255.0)
+
+    /// Winning card rim (`#FFCF73`) on the lingering completed trick.
+    static let takenRim = Color(red: 255.0 / 255.0, green: 207.0 / 255.0, blue: 115.0 / 255.0)
+    static let dotGlow = Color(red: 255.0 / 255.0, green: 207.0 / 255.0, blue: 110.0 / 255.0)
+
+    static func buttonSuitColor(_ suit: PlayingSuit, highContrast: Bool) -> Color {
+        if highContrast {
+            switch suit {
+            case .hearts: return buttonRed
+            case .diamonds: return buttonDiamondHC
+            case .clubs: return buttonClubHC
+            case .spades: return buttonInk
+            }
+        }
+        return suit.isRedStandard ? buttonRed : buttonInk
+    }
+}
+
+/// Bridge table — Brand-redesigned full-table layout with dynamic 4-column exposed dummy,
+/// single-row arched 13-card own hand, warm-gold selection ring + nearby fixed `Play` button,
+/// calm bare-felt contract header & trick seat labels, one traveling warm-gold turn dot,
+/// always-present video frames for all 4 compass seats, and Menu-tucked secondary tools.
 struct BridgeGameView: View {
     @Environment(\.tableSeats) private var tableSeats
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let snapshot: SeatViewSnapshot
     let state: BridgeSeatState
     let seatID: String
@@ -20,11 +64,11 @@ struct BridgeGameView: View {
     @Environment(TableMenuExtras.self) private var menuExtras: TableMenuExtras?
     @Environment(TableToastCenter.self) private var toastCenter: TableToastCenter?
 
+    @Namespace private var turnDotSpot
+
     @State private var selectedLevel: Int = 1
     @State private var inspectedCardID: UInt32? = nil
     @State private var submittedVersion: UInt64? = nil
-    @State private var showScoreSheet = false
-    @State private var scoreOverlayShowsAuction = false
     @State private var showLastTrickSheet = false
     @State private var showClaimSheet = false
     @State private var claimTricksCount: Int = 1
@@ -75,6 +119,18 @@ struct BridgeGameView: View {
         return "\(resolved) (\(short))"
     }
 
+    private func selfSeatTitle(includeCompass: Bool) -> String {
+        let resolved = seatDisplayName(seatID)
+        let full = fullCompassName(myCompass)
+        if resolved.caseInsensitiveCompare("you") == .orderedSame
+            || resolved.caseInsensitiveCompare(myCompass) == .orderedSame
+            || resolved.caseInsensitiveCompare(full) == .orderedSame
+        {
+            return includeCompass ? "You (\(myCompass))" : "You"
+        }
+        return includeCompass ? "\(resolved) (\(myCompass))" : resolved
+    }
+
     private var myCompass: String {
         if let explicit = state.yourCompass { return shortCompass(explicit) }
         if let found = state.compassSeats.first(where: { $0.value == seatID })?.key {
@@ -108,24 +164,33 @@ struct BridgeGameView: View {
         return CardHandOrdering.bridgeDummyColumns(dummyCards, trump: playTrumpSuit)
     }
 
-    /// Which physical chair(s) currently hold the ONE `#F4B942` Turn Beacon.
-    /// During `pendingClaim`, the beacon points to defenders in `snapshot.activeSeats` (NOT Declarer).
-    private func isSeatActiveBeacon(_ seat: String) -> Bool {
+    /// Which physical seat currently holds the ONE traveling warm-gold turn indicator.
+    /// During play, this follows `turnHandSeat` so when Declarer plays from Dummy, the indicator
+    /// lands directly beside Dummy's seat name (`• Your play from dummy` / `• [Play 9♦]`).
+    private func isSeatActiveIndicator(_ seat: String) -> Bool {
         if state.pendingClaim != nil {
             return snapshot.activeSeats.contains(seat)
         }
         if snapshot.phase == "play" {
+            if let handSeat = state.turnHandSeat {
+                return handSeat == seat
+            }
             return state.controllingSeat == seat
         }
-        return snapshot.activeSeats.count == 1 && snapshot.activeSeats.first == seat
-    }
-
-    private var isMySelfTurn: Bool {
-        isSeatActiveBeacon(seatID)
+        if snapshot.phase == "auction" {
+            return snapshot.activeSeats.count == 1 && snapshot.activeSeats.first == seat
+        }
+        return false
     }
 
     private var isActionLocked: Bool {
         submittedVersion == snapshot.version
+    }
+
+    private var iAmExposedDummy: Bool {
+        snapshot.phase == "play"
+            && state.dummyExposed
+            && state.contract?.dummy == seatID
     }
 
     private var isControllingDummyNow: Bool {
@@ -134,6 +199,12 @@ struct BridgeGameView: View {
             && state.controllingSeat == seatID
             && state.legal.playFromSeat != nil
             && state.legal.playFromSeat != seatID
+    }
+
+    private var canPlayDummyNow: Bool {
+        isControllingDummyNow
+            && !isActionLocked
+            && !state.legal.playableCardIDs.isEmpty
     }
 
     private var canPlayOwnHandNow: Bool {
@@ -145,10 +216,21 @@ struct BridgeGameView: View {
             && !state.legal.playableCardIDs.isEmpty
     }
 
-    private var iAmExposedDummy: Bool {
-        snapshot.phase == "play"
-            && state.dummyExposed
-            && state.contract?.dummy == seatID
+    private var primedDummyCard: WireCard? {
+        guard canPlayDummyNow,
+              let id = inspectedCardID,
+              state.legal.playableCardIDs.contains(id),
+              let cards = state.dummyHand
+        else { return nil }
+        return cards.first(where: { $0.id == id })
+    }
+
+    private var primedOwnCard: WireCard? {
+        guard canPlayOwnHandNow,
+              let id = inspectedCardID,
+              state.legal.playableCardIDs.contains(id)
+        else { return nil }
+        return state.yourHand.first(where: { $0.id == id })
     }
 
     private var canProposeClaimNow: Bool {
@@ -158,22 +240,39 @@ struct BridgeGameView: View {
             && (state.legal.maxClaimTricks ?? 0) > 0
     }
 
-    private var activeTurnLabel: String {
-        if state.pendingClaim != nil { return "CLAIM" }
+    private func activeTurnText(for seat: String) -> String? {
+        guard isSeatActiveIndicator(seat) else { return nil }
+        if state.pendingClaim != nil {
+            return seat == seatID ? "Review claim" : "Reviewing"
+        }
         switch snapshot.phase {
-        case "auction": return "BIDDING"
-        case "play": return "PLAYING"
-        default: return "TURN"
+        case "auction":
+            return seat == seatID ? "Your bid" : "Bid"
+        case "play":
+            if canPlayDummyNow && state.legal.playFromSeat == seat {
+                return "Your play from dummy"
+            }
+            if seat == seatID && canPlayOwnHandNow {
+                return "Your play"
+            }
+            if iAmExposedDummy && seat == seatID {
+                return "Partner plays"
+            }
+            return state.currentTrick.isEmpty ? "Lead" : "Play"
+        default:
+            return nil
         }
     }
 
-    private var myTurnLabel: String {
-        if state.pendingClaim != nil { return "REVIEW CLAIM" }
-        switch snapshot.phase {
-        case "auction": return "YOUR BID"
-        case "play": return isControllingDummyNow ? "PLAY DUMMY" : "YOUR TURN"
-        default: return "YOUR TURN"
+    private func sideStatusNote(for seat: String) -> String? {
+        guard snapshot.phase == "play", !isSeatActiveIndicator(seat) else { return nil }
+        if state.currentTrick.isEmpty, let last = state.lastTrick, last.winner == seat {
+            return "Won"
         }
+        if let first = state.currentTrick.first, first.seat == seat {
+            return "Led"
+        }
+        return nil
     }
 
     private var legalBidSet: Set<BridgeBidOption> {
@@ -184,54 +283,22 @@ struct BridgeGameView: View {
         state.legal.legalBids.map(\.level).min() ?? 1
     }
 
-    private var viewerIsNS: Bool {
-        if let nsSeats = state.partnerships["NS"] {
-            return nsSeats.contains(seatID)
-        }
-        let northSeat = state.compassSeats["N"] ?? state.compassSeats["north"] ?? "North"
-        let southSeat = state.compassSeats["S"] ?? state.compassSeats["south"] ?? "South"
-        return northSeat == seatID || southSeat == seatID
-    }
-
-    private var weSide: String { viewerIsNS ? "NS" : "EW" }
-    private var theySide: String { viewerIsNS ? "EW" : "NS" }
-
-    private var weScore: Int {
-        if let direct = snapshot.scores[weSide] { return direct }
-        if let rep = state.partnerships[weSide]?.first, let s = snapshot.scores[rep] { return s }
-        return viewerIsNS
-            ? (state.rubber.nsBelowTotal + state.rubber.nsAboveTotal)
-            : (state.rubber.ewBelowTotal + state.rubber.ewAboveTotal)
-    }
-
-    private var theyScore: Int {
-        if let direct = snapshot.scores[theySide] { return direct }
-        if let rep = state.partnerships[theySide]?.first, let s = snapshot.scores[rep] { return s }
-        return viewerIsNS
-            ? (state.rubber.ewBelowTotal + state.rubber.ewAboveTotal)
-            : (state.rubber.nsBelowTotal + state.rubber.nsAboveTotal)
-    }
-
-    private var vulnerabilityLabel: String? {
+    private var fullVulnerabilityLabel: String {
         switch (state.vulnerability.ns, state.vulnerability.ew) {
-        case (true, true): return "Both Vul"
-        case (true, false): return "NS Vul"
-        case (false, true): return "EW Vul"
+        case (true, true): return "Both vulnerable"
+        case (true, false): return "NS vulnerable"
+        case (false, true): return "EW vulnerable"
+        case (false, false): return "Neither vulnerable"
+        }
+    }
+
+    private var shortVulnerabilityToast: String? {
+        switch (state.vulnerability.ns, state.vulnerability.ew) {
+        case (true, true): return "Both vulnerable"
+        case (true, false): return "NS vulnerable"
+        case (false, true): return "EW vulnerable"
         case (false, false): return nil
         }
-    }
-
-    private var bridgePeekDetail: (text: String?, isRed: Bool) {
-        if snapshot.phase == "play", let contract = state.contract {
-            let weTricks = viewerIsNS ? state.tricksWon.ns : state.tricksWon.ew
-            let theyTricks = viewerIsNS ? state.tricksWon.ew : state.tricksWon.ns
-            let red = contract.strain == .hearts || contract.strain == .diamonds
-            return ("\(contract.label) · \(weTricks)–\(theyTricks)", red)
-        }
-        if let vul = vulnerabilityLabel {
-            return (vul, true)
-        }
-        return (nil, false)
     }
 
     private func submitLockedAction(_ payload: JSONValue) {
@@ -297,56 +364,8 @@ struct BridgeGameView: View {
                             submitLockedAction(["action": "reject_claim"])
                         }
                     )
-                    .padding(.leading, profile.isWide ? 20 : 12)
-                    .padding(.trailing, profile.isCompact ? 80 : 98)
+                    .padding(.horizontal, profile.isWide ? 24 : 12)
                     .padding(.top, profile.isCompact ? 4 : 8)
-                }
-            }
-            .overlay(alignment: .topTrailing) {
-                if !isSummary {
-                    let peek = bridgePeekDetail
-                    PeekingScoreSheetEdge(
-                        preview: .bridgeTPad(weTotal: weScore, theyTotal: theyScore, detail: peek.text, detailRed: peek.isRed),
-                        compact: profile.isCompact
-                    ) {
-                        scoreOverlayShowsAuction = false
-                        showScoreSheet = true
-                    }
-                    .padding(.top, profile.isCompact ? 4 : 8)
-                }
-            }
-            .peekingPaperOverlay(isPresented: $showScoreSheet) {
-                VStack(spacing: 12) {
-                    if !state.auction.history.isEmpty {
-                        HStack(spacing: 4) {
-                            bridgePaperToggleButton(title: "Score Pad", active: !scoreOverlayShowsAuction) {
-                                scoreOverlayShowsAuction = false
-                            }
-                            bridgePaperToggleButton(title: "Auction Record", active: scoreOverlayShowsAuction) {
-                                scoreOverlayShowsAuction = true
-                            }
-                        }
-                        .padding(3)
-                        .background(HousePalette.chromeBg, in: Capsule(style: .continuous))
-                        .overlay(Capsule(style: .continuous).strokeBorder(HousePalette.chromeHairline, lineWidth: 1))
-                    }
-
-                    if scoreOverlayShowsAuction && !state.auction.history.isEmpty {
-                        BridgeCompassAuctionPadView(
-                            history: state.auction.history,
-                            compassSeats: state.compassSeats,
-                            seatID: seatID,
-                            compact: profile.isCompact
-                        )
-                    } else {
-                        BridgePaperTPadView(
-                            state: state,
-                            scores: snapshot.scores,
-                            seatID: seatID,
-                            isFinished: snapshot.finished,
-                            compact: profile.isCompact
-                        )
-                    }
                 }
             }
         }
@@ -367,6 +386,7 @@ struct BridgeGameView: View {
         }
         .onChange(of: snapshot.version) { _, _ in
             submittedVersion = nil
+            inspectedCardID = nil
             syncBridgeMenuActions()
             postBridgeToast()
         }
@@ -384,14 +404,12 @@ struct BridgeGameView: View {
                 selectedLevel = max(1, minLegalLevel)
             }
             if newPhase == "hand_summary" || newPhase == "game_over" {
-                showScoreSheet = false
                 showClaimSheet = false
                 showLastTrickSheet = false
             }
             syncBridgeMenuActions()
             postBridgeToast()
         }
-        .onChange(of: isMySelfTurn) { _, _ in inspectedCardID = nil }
         .onChange(of: state.trickNumber) { _, _ in inspectedCardID = nil }
         .onChange(of: state.pendingClaim) { _, _ in
             inspectedCardID = nil
@@ -431,6 +449,16 @@ struct BridgeGameView: View {
                 showClaimSheet = true
             })
         }
+        if isSolo && state.legal.canProposeUndo {
+            actions.append(TableMenuAction(
+                id: "bridge.takeback",
+                title: "Request takeback",
+                icon: "arrow.uturn.backward"
+            ) {
+                HouseHaptics.light()
+                submitLockedAction(["action": "propose_undo"])
+            })
+        }
         extras.gameActions = actions
     }
 
@@ -449,227 +477,925 @@ struct BridgeGameView: View {
                 toastCenter.post(
                     key: "bridge:contract:\(state.dealNumber):\(contract.label):\(contract.declarer)",
                     title: "\(contract.label) by \(declName)",
-                    detail: vulnerabilityLabel,
-                    duration: 4.2
+                    detail: shortVulnerabilityToast,
+                    duration: 3.8
                 )
             }
-        } else if snapshot.phase == "auction", let vul = vulnerabilityLabel {
+        } else if snapshot.phase == "auction", let vul = shortVulnerabilityToast {
             toastCenter.post(
                 key: "bridge:vul:\(state.dealNumber):\(vul)",
                 title: vul,
-                duration: 3.4
+                duration: 3.2
             )
         }
     }
 
-    private func bridgePaperToggleButton(title: String, active: Bool, action: @escaping () -> Void) -> some View {
-        Button {
-            guard !active else { return }
-            HouseHaptics.selection()
-            action()
-        } label: {
-            Text(title)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(active ? HousePalette.selectedChipInk : HousePalette.textSecondary)
-                .padding(.horizontal, 12)
-                .frame(minHeight: 36)
-                .background(
-                    active ? HousePalette.selectedChipBg : Color.clear,
-                    in: Capsule(style: .continuous)
-                )
-                .contentShape(Capsule(style: .continuous))
+    // MARK: - Calm Bare-Felt Contract Header
+
+    @ViewBuilder
+    private func compactContractHeader(compact: Bool, phoneLandscape: Bool) -> some View {
+        let baseFont: CGFloat = phoneLandscape ? 12.5 : (compact ? 14 : 16.5)
+        let subFont: CGFloat = phoneLandscape ? 11.5 : (compact ? 12 : 14)
+
+        Group {
+            if let contract = state.contract, snapshot.phase == "play" {
+                let declRaw = contract.declarer == seatID ? "You" : seatDisplayName(contract.declarer)
+                let declFloor = CGFloat(PlayerName.fontSize(for: declRaw))
+                let declSize = CGFloat(PlayerName.displayFontSize(for: declRaw, preferred: Double(baseFont)))
+                let contractLine = HStack(spacing: 5) {
+                    contractBadgeText(contract, size: baseFont)
+                    Text("by")
+                        .font(.system(size: subFont, weight: .regular))
+                        .foregroundStyle(BridgePalette.quietSage)
+                    Text(declRaw)
+                        .font(.system(size: declSize, weight: .semibold, design: .serif))
+                        .foregroundStyle(BridgePalette.ivory)
+                        .lineLimit(1)
+                        .minimumScaleFactor(declFloor / declSize)
+                    Text("·")
+                        .foregroundStyle(BridgePalette.quietSage.opacity(0.65))
+                    Text(fullVulnerabilityLabel)
+                        .font(.system(size: subFont, weight: .medium))
+                        .foregroundStyle(BridgePalette.quietSage)
+                        .lineLimit(1)
+                }
+                let tricksLine = HStack(spacing: 4) {
+                    Text("Tricks")
+                        .foregroundStyle(BridgePalette.quietSage.opacity(0.88))
+                    Text("NS \(state.tricksWon.ns) · EW \(state.tricksWon.ew)")
+                        .foregroundStyle(BridgePalette.ivory.opacity(0.95))
+                        .monospacedDigit()
+                }
+                .font(.system(size: subFont, weight: .semibold))
+                .lineLimit(1)
+
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 12) {
+                        contractLine
+                        Text("·")
+                            .foregroundStyle(BridgePalette.quietSage.opacity(0.5))
+                        tricksLine
+                    }
+                    VStack(spacing: 1.5) {
+                        contractLine
+                        tricksLine
+                    }
+                }
+            } else {
+                HStack(spacing: 6) {
+                    if let high = state.auction.highBid {
+                        let suffix = state.auction.doubling == "redoubled" ? "XX" : (state.auction.doubling == "doubled" ? "X" : "")
+                        HStack(spacing: 4) {
+                            Text("High bid")
+                                .font(.system(size: subFont, weight: .medium))
+                                .foregroundStyle(BridgePalette.quietSage)
+                            strainText(level: high.level, strain: high.strain, suffix: suffix, size: baseFont)
+                        }
+                    } else {
+                        Text("Deal \(state.dealNumber)")
+                            .font(.system(size: baseFont, weight: .semibold, design: .serif))
+                            .foregroundStyle(BridgePalette.ivory)
+                    }
+                    Text("·")
+                        .foregroundStyle(BridgePalette.quietSage.opacity(0.65))
+                    Text(fullVulnerabilityLabel)
+                        .font(.system(size: subFont, weight: .medium))
+                        .foregroundStyle(BridgePalette.quietSage)
+                        .lineLimit(1)
+                }
+            }
         }
-        .buttonStyle(RoomChoicePressStyle(isSelected: active, cornerRadius: 18))
-        .accessibilityAddTraits(active ? .isSelected : [])
+        .shadow(color: Color.black.opacity(0.28), radius: 2, y: 1)
+        .padding(.horizontal, 10)
+        .allowsHitTesting(false)
     }
 
-    // MARK: - Active Full-Bleed Compass Table (Portrait + iPad)
+    private func contractBadgeText(_ contract: BridgeContractWire, size: CGFloat) -> some View {
+        let suffix: String = {
+            switch contract.doubling {
+            case "doubled": return "X"
+            case "redoubled": return "XX"
+            default: return ""
+            }
+        }()
+        return strainText(level: contract.level, strain: contract.strain, suffix: suffix, size: size)
+    }
+
+    private func strainText(level: Int, strain: BridgeStrainWire, suffix: String, size: CGFloat) -> some View {
+        let suitColor: Color = {
+            if let suit = strain.trumpSuit {
+                return suit.feltTint(highContrast: prefs.highContrast)
+            }
+            return BridgePalette.ivory
+        }()
+        return HStack(spacing: 1) {
+            Text("\(level)")
+                .font(.system(size: size, weight: .bold, design: .serif))
+                .foregroundStyle(BridgePalette.ivory)
+            Text(strain.symbol)
+                .font(.system(size: size, weight: .bold, design: .serif))
+                .foregroundStyle(suitColor)
+            if !suffix.isEmpty {
+                Text(suffix)
+                    .font(.system(size: size * 0.86, weight: .heavy))
+                    .foregroundStyle(BridgePalette.sideNote)
+                    .padding(.leading, 1.5)
+            }
+        }
+    }
+
+    // MARK: - Active Full-Bleed Bridge Table (Uniform 4-Up Desktop/iPad Strip & 2x2 iPhone Top Grid)
+
+    private func uniformBridgeChair(
+        seat: String,
+        compass: String,
+        isSelf: Bool,
+        camW: CGFloat,
+        camH: CGFloat,
+        compact: Bool
+    ) -> some View {
+        let isActive = isSeatActiveIndicator(seat)
+        let floorName = seatDisplayName(seat)
+        let label = isSelf ? selfSeatTitle(includeCompass: true) : displaySeatLabel(seat: seat, compass: compass)
+        let role: String? = {
+            if state.contract?.dummy == seat { return "Dummy" }
+            if state.contract?.declarer == seat { return "Declarer" }
+            return nil
+        }()
+        let count = state.handCounts[seat] ?? 0
+        let auctionCall = auctionCalloutText(for: seat)
+        let note = sideStatusNote(for: seat)
+        let nameSize = min(15, max(10.5, floor(camW * 0.11)))
+
+        return VStack(spacing: compact ? 2.5 : 4) {
+            TableCamera(
+                seatID: seat,
+                isSelf: isSelf,
+                videoState: isSelf
+                    ? presence.selfVideoState(isActiveTurn: isActive)
+                    : presence.videoState(for: seat, isActiveTurn: isActive),
+                width: camW,
+                height: camH,
+                typeSize: nameSize,
+                playerName: floorName,
+                highlight: isActive ? BridgePalette.warmGold : nil
+            ) {
+                Text(label)
+                    .foregroundStyle(isActive ? BridgePalette.warmGold : BridgePalette.ivory)
+            }
+            .shadow(color: isActive ? BridgePalette.warmGold.opacity(0.32) : Color.black.opacity(0.28),
+                    radius: isActive ? 8 : 4, y: 1.5)
+
+            HStack(spacing: 4) {
+                if state.dealer == seat {
+                    DealerPuckView(size: compact ? 13 : 15)
+                }
+                if let role {
+                    Text(role)
+                        .font(.system(size: compact ? 10 : 12, weight: .semibold))
+                        .foregroundStyle(BridgePalette.quietSage)
+                        .lineLimit(1)
+                } else if snapshot.phase == "play" && count > 0 {
+                    Text("\(count) cards")
+                        .font(.system(size: compact ? 10 : 11.5, weight: .medium).monospacedDigit())
+                        .foregroundStyle(BridgePalette.quietSage.opacity(0.85))
+                        .lineLimit(1)
+                }
+                if let auctionCall {
+                    auctionCallBadge(auctionCall, compact: compact)
+                } else if let note {
+                    Text(note)
+                        .font(.system(size: compact ? 10 : 12, weight: .medium).italic())
+                        .foregroundStyle(BridgePalette.sideNote)
+                        .lineLimit(1)
+                }
+            }
+            .frame(minHeight: compact ? 15 : 18)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(sideAccessibilitySummary(label: label, role: role, isDealer: state.dealer == seat, activeText: activeTurnText(for: seat), auctionCall: auctionCall, note: note))
+    }
 
     private func activeBridgeTable(size: CGSize, profile: TableLayoutProfile) -> some View {
-        let fanBudgetWidth: CGFloat = profile.isCompact
-            ? size.width - 6
-            : max(200, size.width - 380)
+        let W = size.width
+        let H = size.height
+        let compact = profile.isCompact
+        let isTinyH = H < 560
+        let isWideStrip = W >= 860
+
         let partnerIsDummy = state.dummyExposed && state.contract?.dummy == partnerSeat.seat && !dummyColumns.isEmpty
-        let sidePodReserve: CGFloat = profile.isCompact ? 150 : 256
-        let centerStageMaxW = max(172, size.width - sidePodReserve)
-        let northDummyMaxW = max(210, size.width - (profile.isCompact ? 24 : 160))
-        let northDummyMaxH = max(112, size.height * (profile.isCompact ? 0.22 : 0.25))
-        let sideDummyMaxH = max(108, size.height * (profile.isCompact ? 0.19 : 0.24))
+        let sideIsDummy = state.dummyExposed
+            && state.contract?.dummy != nil
+            && state.contract?.dummy != partnerSeat.seat
+            && state.contract?.dummy != seatID
+            && !dummyColumns.isEmpty
+        let anyTableDummy = partnerIsDummy || sideIsDummy
+
+        let camW: CGFloat
+        let camH: CGFloat
+        if isWideStrip {
+            let maxWByH = floor(max(112, H * 0.24) * (4.0 / 3.0))
+            camW = max(156, min(286, floor((W - 60) / 4.0), maxWByH))
+            camH = round(camW * 0.75)
+        } else {
+            let gapX: CGFloat = compact ? 10 : 14
+            camW = min(compact ? 178 : 272, floor((W - 20 - gapX) / 2.0))
+            camH = isTinyH ? 72 : (compact ? max(78, min(98, H * 0.116)) : min(180, round(camW * 0.72)))
+        }
+
+        let headerReserve: CGFloat = isTinyH ? 20 : (compact ? 24 : 30)
+        let videoBandH: CGFloat = isWideStrip ? (camH + 26) : (camH * 2 + 46)
+        let ownFanMaxH: CGFloat = {
+            if isTinyH { return max(84, min(100, H * 0.20)) }
+            if compact { return max(100, min(128, H * 0.19)) }
+            if profile.isLandscape { return max(126, min(160, H * 0.225)) }
+            return max(136, min(176, H * 0.18))
+        }()
+        let selfHeaderH: CGFloat = compact ? 28 : 32
+        let bottomReserve = selfHeaderH + ownFanMaxH + (compact ? 10 : 16)
+        let remainingCenterH = max(132, H - headerReserve - videoBandH - bottomReserve - (compact ? 10 : 18))
+        let trickMinH: CGFloat = isTinyH ? 96 : (compact ? 116 : (profile.isLandscape ? 142 : 158))
+        let dummyMaxH: CGFloat = anyTableDummy
+            ? max(92, min(remainingCenterH - trickMinH - 6, H * (compact ? 0.36 : 0.40)))
+            : 0
+        let trickAvailH = max(88, remainingCenterH - (anyTableDummy ? dummyMaxH + 6 : 0))
+        let centerStageMaxW = max(220, W - (compact ? 16 : 48))
+        let northDummyMaxW = max(210, W - (compact ? 16 : 96))
+        let ownFanAvailW = max(240, W - (compact ? 10 : 40))
+
+        let seatOrder: [(compass: String, seat: String, isSelf: Bool)] = [
+            (leftSeat.compass, leftSeat.seat, false),
+            (partnerSeat.compass, partnerSeat.seat, false),
+            (rightSeat.compass, rightSeat.seat, false),
+            (myCompass, seatID, true),
+        ]
+        let gridCols = Array(repeating: GridItem(.fixed(camW), spacing: isWideStrip ? 14 : (compact ? 10 : 14)), count: isWideStrip ? 4 : 2)
 
         return VStack(spacing: 0) {
-            // Partner (North) across top + exposed 4-column Dummy if North is Dummy
-            VStack(spacing: profile.isCompact ? 4 : 8) {
-                HStack(alignment: .top, spacing: 14) {
-                    Spacer(minLength: 4)
-                    seatPod(partnerSeat, direction: .down, placement: .trailing, compact: profile.isCompact)
-                    Spacer(minLength: 4)
-                }
-                .padding(.top, profile.isLandscape ? 2 : 4)
+            compactContractHeader(compact: compact, phoneLandscape: false)
+                .padding(.top, isTinyH ? 1 : (compact ? 2 : 4))
+                .padding(.bottom, isTinyH ? 2 : 4)
 
+            LazyVGrid(columns: gridCols, spacing: compact ? 8 : 10) {
+                ForEach(seatOrder, id: \.seat) { item in
+                    uniformBridgeChair(
+                        seat: item.seat,
+                        compass: item.compass,
+                        isSelf: item.isSelf,
+                        camW: camW,
+                        camH: camH,
+                        compact: compact
+                    )
+                }
+            }
+            .padding(.horizontal, compact ? 8 : 14)
+
+            VStack(spacing: isTinyH ? 3 : (compact ? 5 : 8)) {
                 if partnerIsDummy {
-                    exposedDummyBlock(
-                        dummySeat: partnerSeat.seat,
-                        profile: profile,
+                    BridgeBrandDummyColumnsView(
+                        columns: dummyColumns,
+                        prefs: prefs,
+                        compact: compact,
+                        phoneLandscape: false,
                         maxWidth: northDummyMaxW,
-                        maxHeight: northDummyMaxH
+                        maxHeight: dummyMaxH,
+                        playableIDs: (canPlayDummyNow && state.legal.playFromSeat == partnerSeat.seat)
+                            ? Set(state.legal.playableCardIDs) : [],
+                        isDummyTurnActive: canPlayDummyNow && state.legal.playFromSeat == partnerSeat.seat,
+                        isPlayPhase: snapshot.phase == "play",
+                        selectedID: (canPlayDummyNow && state.legal.playFromSeat == partnerSeat.seat) ? inspectedCardID : nil,
+                        onSelectCard: { card in
+                            guard canPlayDummyNow, state.legal.playableCardIDs.contains(card.id) else { return }
+                            HouseHaptics.selection()
+                            inspectedCardID = card.id
+                        },
+                        onCommitCard: { card in
+                            commitPlayCard(card, fromSeat: partnerSeat.seat)
+                        },
+                        onInertTap: {
+                            if inspectedCardID != nil { inspectedCardID = nil }
+                        }
                     )
                 }
 
-                // Middle Arena: West chair | Center Stage (Bidding Box / Overlapping Trick Cascade) | East chair
-                HStack(alignment: .center, spacing: profile.isCompact ? 4 : 14) {
-                    seatPod(leftSeat, direction: .trailing, placement: .below, compact: profile.isCompact, horizontalCompact: profile.isCompact)
-                        .padding(.leading, profile.isWide ? 16 : 6)
-
-                    Spacer(minLength: 2)
-                    centerStage(
-                        profile: profile,
-                        maxWidth: centerStageMaxW,
-                        sideDummyMaxHeight: sideDummyMaxH
-                    )
-                    .layoutPriority(1)
-                    Spacer(minLength: 2)
-
-                    seatPod(rightSeat, direction: .leading, placement: .below, compact: profile.isCompact, horizontalCompact: profile.isCompact)
-                        .padding(.trailing, profile.isWide ? 16 : 6)
-                }
-                .frame(maxHeight: .infinity)
+                centerStage(
+                    profile: profile,
+                    maxWidth: centerStageMaxW,
+                    trickMaxHeight: trickAvailH,
+                    sideDummyMaxHeight: sideIsDummy ? dummyMaxH : 0
+                )
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            // Bottom Player Dock: Symmetric 4:3 Self-Chair + Pitch-Elevated 13-Card Fan
-            ParlorPlayerDock(
-                profile: profile,
-                handedness: prefs.handedness,
-                selfName: displaySeatLabel(seat: seatID, compass: myCompass),
-                selfVideoState: presence.selfVideoState(isActiveTurn: isMySelfTurn),
-                selfFloorName: seatDisplayName(seatID),
-                selfSeatID: seatID,
-                selfStat: iAmExposedDummy ? "Dummy · Partner plays your hand" : "\(state.yourHand.count) cards",
-                isDealer: state.dealer == seatID,
-                isActiveTurn: isMySelfTurn,
-                turnLabel: myTurnLabel,
-                selfCallout: seatCallout(for: seatID),
-                utility: {
-                    EmptyView()
-                },
-                fan: {
-                    ownHandFan(availableWidth: fanBudgetWidth, profile: profile)
-                }
-            )
-            .padding(.bottom, profile.isLandscape ? 14 : (profile.isWide ? 14 : 6))
+            VStack(spacing: compact ? 4 : 5) {
+                ownSeatLabelRow(compact: compact, centered: true)
+                ownHandFan(availableWidth: ownFanAvailW, maxHeight: ownFanMaxH, compact: compact, phoneLandscape: false)
+            }
+            .padding(.bottom, compact ? (isTinyH ? 2 : 5) : 10)
         }
     }
 
     // MARK: - Compact iPhone Landscape Layout (`size.height < 470 && width > height`)
 
     private func phoneLandscapeBridgeTable(size: CGSize, profile: TableLayoutProfile) -> some View {
-        let sideRailW: CGFloat = 86
-        let centerMaxW = max(240, size.width - sideRailW * 2 - 20)
-        let fanBudgetWidth = max(240, size.width - 140)
-        let hasDummy = state.dummyExposed && !dummyColumns.isEmpty && state.contract?.dummy != seatID
+        let W = size.width
+        let H = size.height
+        let sideCamW: CGFloat = 82
+        let sideCamH: CGFloat = 56
+        let sideRailW: CGFloat = 92
+        let selfCamW: CGFloat = sideCamW
+        let selfCamH: CGFloat = sideCamH
+
+        let hasCenterDummy = state.dummyExposed && !dummyColumns.isEmpty && state.contract?.dummy != seatID
+        let headerH: CGFloat = 20
+        let ownFanMaxH: CGFloat = max(72, min(92, H * 0.28))
+        let ownHeaderH: CGFloat = 24
+        let midH = max(112, H - headerH - ownFanMaxH - ownHeaderH - 12)
+        let centerMaxW = max(220, W - sideRailW * 2 - 16)
+        let fanBudgetW = max(240, W - (selfCamW + 24) * 2)
 
         return VStack(spacing: 2) {
-            // Top Partner Pod centered neatly beside floating status & peeking score
-            HStack {
-                Spacer(minLength: 4)
-                seatPod(partnerSeat, direction: .down, placement: .trailing, compact: true, horizontalCompact: true)
-                Spacer(minLength: 4)
-            }
+            compactContractHeader(compact: true, phoneLandscape: true)
+                .frame(height: headerH)
 
-            // Middle Row: West Pod | Center (Bidding Box OR Side-by-Side Dummy + Trick) | East Pod
             HStack(alignment: .center, spacing: 6) {
-                seatPod(leftSeat, direction: .trailing, placement: .below, compact: true, horizontalCompact: true)
+                sideSeatChair(leftSeat, camW: sideCamW, camH: sideCamH, compact: true)
                     .frame(width: sideRailW)
 
                 Group {
                     if snapshot.phase == "auction" {
-                        biddingBox(profile: profile)
-                    } else if snapshot.phase == "play" {
-                        if hasDummy, let dummySeat = state.contract?.dummy {
-                            HStack(alignment: .center, spacing: 10) {
-                                exposedDummyBlock(
-                                    dummySeat: dummySeat,
-                                    profile: profile,
-                                    maxWidth: max(168, centerMaxW * 0.54),
-                                    maxHeight: max(108, size.height * 0.42)
+                        VStack(spacing: 4) {
+                            partnerTopRow(camW: sideCamW, camH: sideCamH, compact: true, partnerIsDummy: false)
+                            biddingBox(profile: profile, maxWidth: min(330, centerMaxW))
+                        }
+                    } else if hasCenterDummy, let dummySeat = state.contract?.dummy {
+                        let dummyIsPartner = dummySeat == partnerSeat.seat
+                        let dummyMaxW = max(164, centerMaxW * 0.56)
+                        let trickMaxW = max(124, centerMaxW - dummyMaxW - 10)
+                        HStack(alignment: .center, spacing: 10) {
+                            VStack(spacing: 3) {
+                                if dummyIsPartner {
+                                    partnerTopRow(camW: sideCamW, camH: sideCamH, compact: true, partnerIsDummy: true)
+                                } else {
+                                    HStack(spacing: 6) {
+                                        partnerTopRow(camW: sideCamW, camH: sideCamH, compact: true, partnerIsDummy: false)
+                                    }
+                                    sideDummyHeader(dummySeat: dummySeat, compact: true)
+                                }
+                                BridgeBrandDummyColumnsView(
+                                    columns: dummyColumns,
+                                    prefs: prefs,
+                                    compact: true,
+                                    phoneLandscape: true,
+                                    maxWidth: dummyMaxW,
+                                    maxHeight: max(84, midH - (dummyIsPartner ? 38 : 56)),
+                                    playableIDs: (canPlayDummyNow && state.legal.playFromSeat == dummySeat)
+                                        ? Set(state.legal.playableCardIDs) : [],
+                                    isDummyTurnActive: canPlayDummyNow && state.legal.playFromSeat == dummySeat,
+                                    isPlayPhase: true,
+                                    selectedID: (canPlayDummyNow && state.legal.playFromSeat == dummySeat) ? inspectedCardID : nil,
+                                    onSelectCard: { card in
+                                        guard canPlayDummyNow, state.legal.playableCardIDs.contains(card.id) else { return }
+                                        HouseHaptics.selection()
+                                        inspectedCardID = card.id
+                                    },
+                                    onCommitCard: { card in
+                                        commitPlayCard(card, fromSeat: dummySeat)
+                                    },
+                                    onInertTap: {
+                                        if inspectedCardID != nil { inspectedCardID = nil }
+                                    }
                                 )
-                                trickCascadeCluster(profile: profile)
                             }
-                        } else {
-                            trickCascadeCluster(profile: profile)
+                            .frame(maxWidth: dummyMaxW)
+
+                            trickCascadeCluster(
+                                compact: true,
+                                phoneLandscape: true,
+                                maxWidth: trickMaxW,
+                                maxHeight: midH - 8
+                            )
+                        }
+                    } else {
+                        VStack(spacing: 4) {
+                            partnerTopRow(camW: sideCamW, camH: sideCamH, compact: true, partnerIsDummy: false)
+                            trickCascadeCluster(
+                                compact: true,
+                                phoneLandscape: true,
+                                maxWidth: centerMaxW,
+                                maxHeight: max(88, midH - 40)
+                            )
                         }
                     }
                 }
-                .frame(maxWidth: .infinity)
+                .frame(maxWidth: .infinity, maxHeight: midH)
                 .layoutPriority(1)
 
-                seatPod(rightSeat, direction: .leading, placement: .below, compact: true, horizontalCompact: true)
+                sideSeatChair(rightSeat, camW: sideCamW, camH: sideCamH, compact: true)
                     .frame(width: sideRailW)
             }
             .padding(.horizontal, 6)
-            .frame(maxHeight: .infinity)
 
-            // Single horizontal bottom bar: Self-Chair + Hand Fan (Claim lives inside Menu)
+            // Bottom landscape dock: Self camera beside own hand + centered own seat label with fixed Play button
             HStack(alignment: .bottom, spacing: 8) {
                 if prefs.handedness == .left {
-                    Spacer(minLength: 4)
-                    ownHandFan(availableWidth: fanBudgetWidth, profile: profile)
-                    Spacer(minLength: 4)
-                    selfLandscapeChair
+                    Color.clear.frame(width: selfCamW, height: 1)
+                    Spacer(minLength: 2)
+                    VStack(spacing: 2) {
+                        ownSeatLabelRow(compact: true, centered: true)
+                        ownHandFan(availableWidth: fanBudgetW, maxHeight: ownFanMaxH, compact: true, phoneLandscape: true)
+                    }
+                    Spacer(minLength: 2)
+                    selfVideoPod(width: selfCamW, height: selfCamH)
                 } else {
-                    selfLandscapeChair
-                    Spacer(minLength: 4)
-                    ownHandFan(availableWidth: fanBudgetWidth, profile: profile)
-                    Spacer(minLength: 4)
+                    selfVideoPod(width: selfCamW, height: selfCamH)
+                    Spacer(minLength: 2)
+                    VStack(spacing: 2) {
+                        ownSeatLabelRow(compact: true, centered: true)
+                        ownHandFan(availableWidth: fanBudgetW, maxHeight: ownFanMaxH, compact: true, phoneLandscape: true)
+                    }
+                    Spacer(minLength: 2)
+                    Color.clear.frame(width: selfCamW, height: 1)
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.bottom, 4)
+            .padding(.horizontal, 8)
+            .padding(.bottom, 3)
         }
     }
 
-    private var selfLandscapeChair: some View {
-        TableSeatPod(
-            name: displaySeatLabel(seat: seatID, compass: myCompass),
-            videoState: presence.selfVideoState(isActiveTurn: isMySelfTurn),
-            floorName: seatDisplayName(seatID),
+    // MARK: - Quiet Always-Present Seat Chairs & Traveling Warm-Gold Indicator
+
+    private func partnerTopRow(camW: CGFloat, camH: CGFloat, compact: Bool, partnerIsDummy: Bool) -> some View {
+        let seat = partnerSeat.seat
+        let isActive = isSeatActiveIndicator(seat)
+        let role: String? = {
+            if partnerIsDummy || state.contract?.dummy == seat { return "Dummy" }
+            if state.contract?.declarer == seat { return "Declarer" }
+            return nil
+        }()
+        let activeText = activeTurnText(for: seat)
+        let primed: WireCard? = partnerIsDummy ? primedDummyCard : nil
+        let showRole: Bool = {
+            guard role != nil else { return false }
+            // Match Brand: when `"Your play from dummy"` is showing without a selected card, omit redundant `Dummy`
+            // on compact widths, and show `East · Dummy  •  [Play 9♦]` once a card is primed.
+            if partnerIsDummy && isActive && primed == nil && activeText == "Your play from dummy" && compact {
+                return false
+            }
+            return true
+        }()
+        let nameLabel = displaySeatLabel(seat: seat, compass: partnerSeat.compass)
+        let floorName = seatDisplayName(seat)
+        let auctionCall = auctionCalloutText(for: seat)
+
+        return HStack(alignment: .center, spacing: compact ? 8 : 12) {
+            TableCamera(
+                seatID: seat,
+                isSelf: false,
+                videoState: presence.videoState(for: seat, isActiveTurn: isActive),
+                width: camW,
+                height: camH,
+                typeSize: compact ? 11 : 13,
+                playerName: floorName,
+                highlight: isActive ? BridgePalette.warmGold : nil
+            ) {
+                Text(floorName)
+                    .foregroundStyle(isActive ? BridgePalette.warmGold : BridgePalette.ivory)
+            }
+            .shadow(color: isActive ? BridgePalette.warmGold.opacity(0.32) : Color.black.opacity(0.28),
+                    radius: isActive ? 8 : 4, y: 1.5)
+
+            seatIdentityStrip(
+                name: nameLabel,
+                floorName: floorName,
+                role: showRole ? role : nil,
+                isDealer: state.dealer == seat,
+                isActive: isActive,
+                activeText: activeText,
+                primedCard: primed,
+                fromDummy: partnerIsDummy,
+                auctionCall: auctionCall,
+                statusNote: sideStatusNote(for: seat),
+                compact: compact,
+                centered: false
+            ) {
+                if let card = primed {
+                    commitPlayCard(card, fromSeat: seat)
+                }
+            }
+        }
+        .accessibilityElement(children: primed != nil ? .contain : .combine)
+    }
+
+    private func sideDummyHeader(dummySeat: String, compact: Bool) -> some View {
+        let compass = compassForSeat(dummySeat)
+        let nameLabel = compass.isEmpty ? seatDisplayName(dummySeat) : displaySeatLabel(seat: dummySeat, compass: compass)
+        let floorName = seatDisplayName(dummySeat)
+        let isActive = isSeatActiveIndicator(dummySeat)
+        let activeText = activeTurnText(for: dummySeat)
+        return seatIdentityStrip(
+            name: nameLabel,
+            floorName: floorName,
+            role: "Dummy",
+            isDealer: false,
+            isActive: isActive,
+            activeText: activeText,
+            primedCard: nil,
+            fromDummy: true,
+            auctionCall: nil,
+            statusNote: nil,
+            compact: compact,
+            centered: true
+        ) {}
+    }
+
+    private func sideSeatChair(
+        _ pair: (compass: String, seat: String),
+        camW: CGFloat,
+        camH: CGFloat,
+        compact: Bool
+    ) -> some View {
+        let seat = pair.seat
+        let isActive = isSeatActiveIndicator(seat)
+        let isExposedSideDummy = state.dummyExposed && state.contract?.dummy == seat && seat != partnerSeat.seat && seat != seatID
+        let activeText = activeTurnText(for: seat)
+        let floorName = seatDisplayName(seat)
+        let label = displaySeatLabel(seat: seat, compass: pair.compass)
+        let role: String? = {
+            if state.contract?.dummy == seat { return "Dummy" }
+            if state.contract?.declarer == seat { return "Declarer" }
+            return nil
+        }()
+        let count = state.handCounts[seat] ?? 0
+        let auctionCall = auctionCalloutText(for: seat)
+        let note = sideStatusNote(for: seat)
+
+        return VStack(spacing: compact ? 3 : 4.5) {
+            TableCamera(
+                seatID: seat,
+                isSelf: false,
+                videoState: presence.videoState(for: seat, isActiveTurn: isActive),
+                width: camW,
+                height: camH,
+                typeSize: compact ? 10.5 : 13,
+                playerName: floorName,
+                highlight: isActive ? BridgePalette.warmGold : nil
+            ) {
+                Text(label)
+                    .foregroundStyle(isActive ? BridgePalette.warmGold : BridgePalette.ivory)
+            }
+            .shadow(color: isActive ? BridgePalette.warmGold.opacity(0.32) : Color.black.opacity(0.28),
+                    radius: isActive ? 8 : 4, y: 1.5)
+
+            // Calm metadata / traveling warm-gold turn indicator directly on felt
+            VStack(spacing: 2) {
+                if state.dealer == seat || role != nil || (!state.dummyExposed && snapshot.phase == "play" && count > 0) {
+                    HStack(spacing: 3.5) {
+                        if state.dealer == seat {
+                            DealerPuckView(size: compact ? 13 : 16)
+                        }
+                        if let role {
+                            Text(role)
+                                .font(.system(size: compact ? 10.5 : 12, weight: .medium))
+                                .foregroundStyle(BridgePalette.quietSage)
+                                .lineLimit(1)
+                        } else if snapshot.phase == "play" && count > 0 {
+                            Text("\(count)")
+                                .font(.system(size: compact ? 10.5 : 12, weight: .medium).monospacedDigit())
+                                .foregroundStyle(BridgePalette.quietSage.opacity(0.85))
+                                .lineLimit(1)
+                        }
+                    }
+                }
+
+                if isActive, let activeText, !isExposedSideDummy {
+                    activeTurnInline(text: activeText, compact: compact)
+                } else if let auctionCall {
+                    auctionCallBadge(auctionCall, compact: compact)
+                } else if let note {
+                    Text(note)
+                        .font(.system(size: compact ? 11 : 12.5, weight: .medium).italic())
+                        .foregroundStyle(BridgePalette.sideNote)
+                        .lineLimit(1)
+                }
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(sideAccessibilitySummary(label: label, role: role, isDealer: state.dealer == seat, activeText: activeText, auctionCall: auctionCall, note: note))
+    }
+
+    private func sideAccessibilitySummary(
+        label: String,
+        role: String?,
+        isDealer: Bool,
+        activeText: String?,
+        auctionCall: BridgeAuctionCallWire?,
+        note: String?
+    ) -> String {
+        var parts = [label]
+        if let role { parts.append(role) }
+        if isDealer { parts.append("Dealer") }
+        if let activeText { parts.append(activeText) }
+        if let auctionCall { parts.append(auctionCall.label) }
+        if let note { parts.append(note) }
+        return parts.joined(separator: ", ")
+    }
+
+    private func selfVideoPod(width: CGFloat, height: CGFloat) -> some View {
+        let isActive = isSeatActiveIndicator(seatID)
+        let floorName = seatDisplayName(seatID)
+        let label = selfSeatTitle(includeCompass: true)
+        return TableCamera(
             seatID: seatID,
             isSelf: true,
-            stat: iAmExposedDummy ? "Dummy" : "\(state.yourHand.count) cards",
-            isActiveTurn: isMySelfTurn,
-            turnLabel: myTurnLabel,
-            beaconDirection: .up,
+            videoState: presence.selfVideoState(isActiveTurn: isActive),
+            width: width,
+            height: height,
+            typeSize: width < 68 ? 10.5 : 13,
+            playerName: floorName,
+            highlight: isActive ? BridgePalette.warmGold : nil
+        ) {
+            Text(label)
+                .foregroundStyle(isActive ? BridgePalette.warmGold : BridgePalette.ivory)
+        }
+        .shadow(color: isActive ? BridgePalette.warmGold.opacity(0.32) : Color.black.opacity(0.28),
+                radius: isActive ? 8 : 4, y: 1.5)
+    }
+
+    private func ownSeatLabelRow(compact: Bool, centered: Bool) -> some View {
+        let isActive = isSeatActiveIndicator(seatID)
+        let role: String? = {
+            if state.contract?.declarer == seatID { return "Declarer" }
+            if state.contract?.dummy == seatID { return "Dummy" }
+            return nil
+        }()
+        let nameLabel = selfSeatTitle(includeCompass: role == nil)
+        let floorName = seatDisplayName(seatID)
+        let activeText = activeTurnText(for: seatID)
+        let primed = primedOwnCard
+        let auctionCall = auctionCalloutText(for: seatID)
+
+        return seatIdentityStrip(
+            name: nameLabel,
+            floorName: floorName,
+            role: role,
             isDealer: state.dealer == seatID,
-            callout: seatCallout(for: seatID),
-            calloutPlacement: .above,
-            compact: true,
-            horizontalCompact: true
-        )
+            isActive: isActive,
+            activeText: activeText,
+            primedCard: primed,
+            fromDummy: false,
+            auctionCall: auctionCall,
+            statusNote: sideStatusNote(for: seatID),
+            compact: compact,
+            centered: centered
+        ) {
+            if let card = primed {
+                commitPlayCard(card, fromSeat: seatID)
+            }
+        }
     }
 
     @ViewBuilder
-    private func ownHandFan(availableWidth: CGFloat, profile: TableLayoutProfile) -> some View {
-        let playableSet: Set<UInt32> = canPlayOwnHandNow ? Set(state.legal.playableCardIDs) : []
-        let activeSelection: Set<UInt32> = {
-            guard canPlayOwnHandNow, let id = inspectedCardID, playableSet.contains(id) else { return [] }
-            return [id]
+    private func ownHandDock(
+        profile: TableLayoutProfile,
+        compact: Bool,
+        fanWidth: CGFloat,
+        fanMaxHeight: CGFloat,
+        selfCamW: CGFloat,
+        selfCamH: CGFloat
+    ) -> some View {
+        if compact {
+            VStack(spacing: 4) {
+                HStack(alignment: .center, spacing: 8) {
+                    if prefs.handedness == .left {
+                        Spacer(minLength: 2)
+                        ownSeatLabelRow(compact: true, centered: false)
+                        selfVideoPod(width: selfCamW, height: selfCamH)
+                    } else {
+                        selfVideoPod(width: selfCamW, height: selfCamH)
+                        ownSeatLabelRow(compact: true, centered: false)
+                        Spacer(minLength: 2)
+                    }
+                }
+                .padding(.horizontal, 10)
+
+                ownHandFan(availableWidth: fanWidth, maxHeight: fanMaxHeight, compact: true, phoneLandscape: false)
+            }
+        } else {
+            HStack(alignment: .bottom, spacing: profile.isLandscape ? 18 : 12) {
+                if prefs.handedness == .left {
+                    Color.clear.frame(width: selfCamW, height: 1)
+                    Spacer(minLength: 4)
+                    VStack(spacing: 5) {
+                        ownSeatLabelRow(compact: false, centered: true)
+                        ownHandFan(availableWidth: fanWidth, maxHeight: fanMaxHeight, compact: false, phoneLandscape: false)
+                    }
+                    Spacer(minLength: 4)
+                    selfVideoPod(width: selfCamW, height: selfCamH)
+                        .padding(.bottom, 6)
+                } else {
+                    selfVideoPod(width: selfCamW, height: selfCamH)
+                        .padding(.bottom, 6)
+                    Spacer(minLength: 4)
+                    VStack(spacing: 5) {
+                        ownSeatLabelRow(compact: false, centered: true)
+                        ownHandFan(availableWidth: fanWidth, maxHeight: fanMaxHeight, compact: false, phoneLandscape: false)
+                    }
+                    Spacer(minLength: 4)
+                    Color.clear.frame(width: selfCamW, height: 1)
+                }
+            }
+            .padding(.horizontal, profile.isLandscape ? 22 : 16)
+        }
+    }
+
+    /// Clean Brand-style seat label + role + traveling warm-gold dot + optional nearby fixed `Play 9♦` button.
+    @ViewBuilder
+    private func seatIdentityStrip(
+        name: String,
+        floorName: String,
+        role: String?,
+        isDealer: Bool,
+        isActive: Bool,
+        activeText: String?,
+        primedCard: WireCard?,
+        fromDummy: Bool,
+        auctionCall: BridgeAuctionCallWire?,
+        statusNote: String?,
+        compact: Bool,
+        centered: Bool,
+        onCommitPrimed: @escaping () -> Void
+    ) -> some View {
+        let preferredNameSize: CGFloat = compact ? 15 : 18
+        let nameFloor = CGFloat(PlayerName.fontSize(for: floorName))
+        let nameSize = CGFloat(PlayerName.displayFontSize(for: floorName, preferred: Double(preferredNameSize)))
+        let roleSize: CGFloat = compact ? 12 : 14
+
+        let identity = HStack(spacing: compact ? 4 : 6) {
+            Text(name)
+                .font(.system(size: nameSize, weight: .semibold, design: .serif))
+                .foregroundStyle(BridgePalette.ivory)
+                .lineLimit(1)
+                .minimumScaleFactor(nameFloor / nameSize)
+
+            if isDealer {
+                DealerPuckView(size: compact ? 14 : 17)
+            }
+
+            if let role {
+                Text("·")
+                    .font(.system(size: roleSize, weight: .medium))
+                    .foregroundStyle(BridgePalette.quietSage.opacity(0.65))
+                Text(role)
+                    .font(.system(size: roleSize, weight: .medium))
+                    .foregroundStyle(BridgePalette.quietSage)
+                    .lineLimit(1)
+            }
+        }
+
+        let actionCluster: AnyView? = {
+            if isActive, let card = primedCard {
+                return AnyView(
+                    HStack(spacing: compact ? 6 : 8) {
+                        travelingWarmGoldDot(size: compact ? 7.5 : 8.5)
+                        BridgeFixedPlayButton(
+                            card: card,
+                            fromDummy: fromDummy,
+                            highContrast: prefs.highContrast,
+                            compact: compact,
+                            action: onCommitPrimed
+                        )
+                    }
+                )
+            } else if isActive, let activeText {
+                return AnyView(activeTurnInline(text: activeText, compact: compact))
+            } else if let auctionCall {
+                return AnyView(auctionCallBadge(auctionCall, compact: compact))
+            } else if let statusNote {
+                return AnyView(
+                    Text(statusNote)
+                        .font(.system(size: roleSize, weight: .medium).italic())
+                        .foregroundStyle(BridgePalette.sideNote)
+                        .lineLimit(1)
+                )
+            }
+            return nil
         }()
 
-        HeldCardFan(
+        if let actionCluster {
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .center, spacing: compact ? 7 : 10) {
+                    identity
+                    actionCluster
+                }
+                VStack(alignment: centered ? .center : .leading, spacing: 3) {
+                    identity
+                    actionCluster
+                }
+            }
+            .shadow(color: Color.black.opacity(0.24), radius: 2, y: 1)
+        } else {
+            identity
+                .shadow(color: Color.black.opacity(0.24), radius: 2, y: 1)
+        }
+    }
+
+    private func travelingWarmGoldDot(size: CGFloat) -> some View {
+        let dot = Circle()
+            .fill(BridgePalette.warmGold)
+            .frame(width: size, height: size)
+            .shadow(color: BridgePalette.dotGlow.opacity(0.55), radius: 5, y: 0)
+            .overlay(
+                Circle()
+                    .stroke(BridgePalette.warmGold.opacity(0.26), lineWidth: max(2, size * 0.28))
+            )
+            .accessibilityHidden(true)
+
+        return Group {
+            if reduceMotion || state.pendingClaim != nil {
+                dot
+            } else {
+                dot.matchedGeometryEffect(id: "bridgeTurnDot", in: turnDotSpot, properties: .position)
+            }
+        }
+    }
+
+    private func activeTurnInline(text: String, compact: Bool) -> some View {
+        HStack(spacing: compact ? 5 : 6) {
+            travelingWarmGoldDot(size: compact ? 7 : 8)
+            Text(text)
+                .font(.system(size: compact ? 12 : 14, weight: .semibold))
+                .foregroundStyle(BridgePalette.warmGold)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+        }
+        .shadow(color: Color.black.opacity(0.28), radius: 2, y: 1)
+    }
+
+    private func auctionCalloutText(for seat: String) -> BridgeAuctionCallWire? {
+        guard snapshot.phase == "auction" else { return nil }
+        return state.auction.history.last(where: { $0.seat == seat })?.call
+    }
+
+    @ViewBuilder
+    private func auctionCallBadge(_ call: BridgeAuctionCallWire, compact: Bool) -> some View {
+        switch call {
+        case .pass:
+            Text("Pass")
+                .font(.system(size: compact ? 11.5 : 13, weight: .medium))
+                .foregroundStyle(BridgePalette.quietSage.opacity(0.92))
+                .lineLimit(1)
+        case .double, .redouble:
+            Text(call.label)
+                .font(.system(size: compact ? 10.5 : 12, weight: .bold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, compact ? 7 : 9)
+                .padding(.vertical, 2)
+                .background(HousePalette.alertCoral, in: Capsule(style: .circular))
+        case .bid:
+            let isRed = call.label.contains("♥") || call.label.contains("♦")
+            Text(call.label)
+                .font(.system(size: compact ? 11 : 12.5, weight: .bold))
+                .foregroundStyle(isRed ? HousePalette.cardCrimson : HousePalette.parchmentInk)
+                .padding(.horizontal, compact ? 7 : 9)
+                .padding(.vertical, 2)
+                .background(HousePalette.parchmentChip, in: Capsule(style: .circular))
+                .overlay(Capsule(style: .circular).strokeBorder(HousePalette.dealerDiscBorder, lineWidth: 0.9))
+        }
+    }
+
+    // MARK: - Own 13-Card Hand Fan
+
+    private func ownHandFan(
+        availableWidth: CGFloat,
+        maxHeight: CGFloat,
+        compact: Bool,
+        phoneLandscape: Bool
+    ) -> some View {
+        let playableSet: Set<UInt32> = canPlayOwnHandNow ? Set(state.legal.playableCardIDs) : []
+        let activeSelectedID: UInt32? = {
+            guard canPlayOwnHandNow, let id = inspectedCardID, playableSet.contains(id) else { return nil }
+            return id
+        }()
+
+        return BridgeBrandOwnHandFan(
             cards: orderedHand,
             prefs: prefs,
-            profile: profile,
             availableWidth: availableWidth,
+            maxHeight: maxHeight,
+            compact: compact,
+            phoneLandscape: phoneLandscape,
             playableIDs: playableSet,
-            selectedIDs: activeSelection,
-            usePitchFocus: true,
-            actionLabel: { "Play \($0.shortLabel)" },
-            onSwipeCommit: { card in
-                commitPlayCard(card, fromSeat: seatID)
-            },
-            onCardTap: { card in
+            selectedID: activeSelectedID,
+            isPlayPhase: snapshot.phase == "play",
+            isOwnTurnActive: canPlayOwnHandNow,
+            onSelectCard: { card in
                 guard canPlayOwnHandNow, playableSet.contains(card.id) else { return }
+                HouseHaptics.selection()
                 inspectedCardID = card.id
+            },
+            onCommitCard: { card in
+                commitPlayCard(card, fromSeat: seatID)
             },
             onInertTap: {
                 if inspectedCardID != nil {
@@ -679,171 +1405,71 @@ struct BridgeGameView: View {
         )
     }
 
-    private func seatPod(
-        _ pair: (compass: String, seat: String),
-        direction: BeaconLightDirection,
-        placement: SeatCalloutPlacement,
-        compact: Bool,
-        horizontalCompact: Bool = false
-    ) -> some View {
-        let isActive = isSeatActiveBeacon(pair.seat)
-        let isDummy = state.contract?.dummy == pair.seat && state.dummyExposed
-        let turnLbl: String = {
-            if state.pendingClaim != nil { return "CLAIM" }
-            if state.dummyExposed, state.turnHandSeat == state.contract?.dummy { return "PLAYS DUMMY" }
-            return activeTurnLabel
-        }()
-        let count = state.handCounts[pair.seat] ?? 0
-
-        return TableSeatPod(
-            name: displaySeatLabel(seat: pair.seat, compass: pair.compass),
-            videoState: presence.videoState(for: pair.seat, isActiveTurn: isActive),
-            floorName: seatDisplayName(pair.seat),
-            seatID: pair.seat,
-            isSelf: false,
-            stat: isDummy ? "Dummy" : nil,
-            cardCount: isDummy ? nil : count,
-            isActiveTurn: isActive,
-            turnLabel: turnLbl,
-            beaconDirection: direction,
-            isDealer: state.dealer == pair.seat,
-            callout: seatCallout(for: pair.seat),
-            calloutPlacement: placement,
-            compact: compact,
-            horizontalCompact: horizontalCompact
-        )
-    }
-
-    private func seatCallout(for seat: String) -> SeatCallout? {
-        if snapshot.phase == "auction" {
-            if let last = state.auction.history.last(where: { $0.seat == seat }) {
-                switch last.call {
-                case .pass: return .subtle("Pass")
-                case .double: return .alert("X")
-                case .redouble: return .alert("XX")
-                case .bid: return .brass(last.call.label)
-                }
-            }
-            return nil
-        }
-        if let contract = state.contract {
-            if contract.declarer == seat && seat != seatID { return .brass(contract.label) }
-            if contract.dummy == seat && !state.dummyExposed { return .subtle("Dummy") }
-        }
-        return nil
-    }
-
-    // MARK: - Center Stage (Bidding Box OR Trick + Side Dummy)
+    // MARK: - Center Stage (Bidding Box OR Side Dummy + Trick)
 
     @ViewBuilder
     private func centerStage(
         profile: TableLayoutProfile,
         maxWidth: CGFloat,
+        trickMaxHeight: CGFloat,
         sideDummyMaxHeight: CGFloat
     ) -> some View {
         switch snapshot.phase {
         case "auction":
-            biddingBox(profile: profile)
+            biddingBox(profile: profile, maxWidth: min(profile.isCompact ? 260 : 440, maxWidth))
         case "play":
-            VStack(spacing: profile.isCompact ? 6 : 8) {
+            VStack(spacing: profile.isCompact ? 4 : 8) {
                 if state.dummyExposed,
                    let dummySeat = state.contract?.dummy,
                    dummySeat != partnerSeat.seat,
                    dummySeat != seatID,
-                   !dummyColumns.isEmpty
+                   !dummyColumns.isEmpty,
+                   sideDummyMaxHeight > 0
                 {
-                    exposedDummyBlock(
-                        dummySeat: dummySeat,
-                        profile: profile,
-                        maxWidth: maxWidth,
-                        maxHeight: sideDummyMaxHeight
-                    )
+                    VStack(spacing: 3) {
+                        sideDummyHeader(dummySeat: dummySeat, compact: profile.isCompact)
+                        BridgeBrandDummyColumnsView(
+                            columns: dummyColumns,
+                            prefs: prefs,
+                            compact: profile.isCompact,
+                            phoneLandscape: false,
+                            maxWidth: maxWidth,
+                            maxHeight: max(76, sideDummyMaxHeight - 22),
+                            playableIDs: [],
+                            isDummyTurnActive: false,
+                            isPlayPhase: true,
+                            selectedID: nil,
+                            onSelectCard: { _ in },
+                            onCommitCard: { _ in },
+                            onInertTap: {
+                                if inspectedCardID != nil { inspectedCardID = nil }
+                            }
+                        )
+                    }
                 }
-                trickCascadeCluster(profile: profile)
+                trickCascadeCluster(
+                    compact: profile.isCompact,
+                    phoneLandscape: false,
+                    maxWidth: maxWidth,
+                    maxHeight: trickMaxHeight
+                )
             }
         default:
             EmptyView()
         }
     }
 
-    private func exposedDummyBlock(
-        dummySeat: String,
-        profile: TableLayoutProfile,
-        maxWidth: CGFloat,
-        maxHeight: CGFloat
-    ) -> some View {
-        let compass = compassForSeat(dummySeat)
-        let ownerLabel = compass.isEmpty
-            ? seatDisplayName(dummySeat)
-            : displaySeatLabel(seat: dummySeat, compass: compass)
-        let activeDummy = isControllingDummyNow && state.legal.playFromSeat == dummySeat && !isActionLocked
-        let heading = activeDummy ? "\(ownerLabel) · Play from Dummy" : "\(ownerLabel) · Dummy"
-        let playableSet: Set<UInt32> = activeDummy ? Set(state.legal.playableCardIDs) : []
-
-        let dummyName = dummySeat == seatID ? "You" : seatDisplayName(dummySeat)
-        let dummyFloor = CGFloat(PlayerName.fontSize(for: dummyName))
-        let dummySize = CGFloat(PlayerName.displayFontSize(for: dummyName, preferred: profile.isCompact ? 11 : 12.5))
-        return VStack(spacing: profile.isCompact ? 3 : 5) {
-            Text(heading)
-                .font(.system(size: dummySize, weight: activeDummy ? .bold : .semibold))
-                .foregroundStyle(activeDummy ? Color.white : HousePalette.textSecondary)
-                .lineLimit(1)
-                .minimumScaleFactor(dummyFloor / dummySize)
-                .padding(.horizontal, activeDummy ? 9 : 0)
-                .padding(.vertical, activeDummy ? 2 : 0)
-                .background(
-                    activeDummy ? CardHandTone.blue.opacity(0.88) : Color.clear,
-                    in: Capsule()
-                )
-
-            BridgeElevatedDummyColumnsView(
-                columns: dummyColumns,
-                prefs: prefs,
-                profile: profile,
-                maxWidth: max(144, maxWidth - (activeDummy ? 16 : 4)),
-                maxHeight: max(84, maxHeight - 24),
-                playableIDs: playableSet,
-                isDeclarerTurn: activeDummy,
-                selectedID: activeDummy ? inspectedCardID : nil,
-                onSelectCard: { card in
-                    guard activeDummy, playableSet.contains(card.id) else { return }
-                    HouseHaptics.selection()
-                    inspectedCardID = card.id
-                },
-                onCommitCard: { card in
-                    commitPlayCard(card, fromSeat: dummySeat)
-                },
-                onInertTap: {
-                    if inspectedCardID != nil {
-                        inspectedCardID = nil
-                    }
-                }
-            )
-        }
-        .padding(.horizontal, activeDummy ? (profile.isCompact ? 6 : 10) : 2)
-        .padding(.vertical, activeDummy ? (profile.isCompact ? 5 : 7) : 2)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(activeDummy ? HousePalette.well.opacity(0.32) : Color.clear)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(activeDummy ? CardHandTone.blueHighlight.opacity(0.75) : Color.clear, lineWidth: 1.6)
-        )
-        .frame(maxWidth: maxWidth)
-    }
-
-    /// Authentic Bridge Bidding Box: ceramic-ivory selected level (`1..7`, ZERO gold!),
-    /// 5 strain cards (`♣ ♦ ♥ ♠ NT`), and permanent `Pass` / `Double (X)` / `Redouble (XX)` slots
+    /// Authentic Bridge Bidding Box: ceramic-ivory selected level (`1..7`),
+    /// 5 strain cards (`♣ ♦ ♥ ♠ NT`), and permanent `Pass` / `X` / `XX` slots
     /// with strict double-tap version lock.
-    private func biddingBox(profile: TableLayoutProfile) -> some View {
+    private func biddingBox(profile: TableLayoutProfile, maxWidth: CGFloat) -> some View {
         let canAct = state.legal.canPass || !state.legal.legalBids.isEmpty || state.legal.canDouble || state.legal.canRedouble
         let compact = profile.isCompact
 
         return Group {
             if canAct {
                 VStack(spacing: compact ? 5 : 8) {
-                    // Level Selector (`1` through `7`) — ceramic ivory active chip!
+                    // Level Selector (`1` through `7`)
                     HStack(spacing: compact ? 3.5 : 5) {
                         ForEach(1...7, id: \.self) { level in
                             let hasLegal = state.legal.legalBids.contains(where: { $0.level == level })
@@ -883,7 +1509,9 @@ struct BridgeGameView: View {
                         ForEach(BridgeStrainWire.allCases, id: \.self) { strain in
                             let option = BridgeBidOption(level: selectedLevel, strain: strain)
                             let legal = legalBidSet.contains(option)
-                            let isRed = strain == .hearts || strain == .diamonds
+                            let strainColor: Color = strain.trumpSuit.map {
+                                HousePalette.suitColor(for: $0.playingSuit, highContrast: prefs.highContrast)
+                            } ?? HousePalette.parchmentInk
                             Button {
                                 guard legal, !isActionLocked else { return }
                                 HouseHaptics.medium()
@@ -895,11 +1523,7 @@ struct BridgeGameView: View {
                             } label: {
                                 Text("\(selectedLevel)\(strain.symbol)")
                                     .font(.system(size: compact ? 13 : 15, weight: .heavy))
-                                    .foregroundStyle(
-                                        legal
-                                            ? (isRed ? HousePalette.cardCrimson : HousePalette.parchmentInk)
-                                            : HousePalette.textSecondary
-                                    )
+                                    .foregroundStyle(legal ? strainColor : HousePalette.textSecondary)
                                     .frame(maxWidth: .infinity)
                                     .frame(minHeight: profile.isPhoneLandscape ? 34 : (compact ? 38 : 42))
                                     .background(
@@ -947,7 +1571,7 @@ struct BridgeGameView: View {
                             Text("X")
                                 .font(.system(size: compact ? 12.5 : 14, weight: .black))
                                 .foregroundStyle(state.legal.canDouble ? Color.white : HousePalette.textSecondary)
-                                .frame(width: compact ? 52 : 72)
+                                .frame(width: compact ? 50 : 72)
                                 .frame(minHeight: profile.isPhoneLandscape ? 32 : (compact ? 38 : 40))
                                 .background(
                                     RoundedRectangle(cornerRadius: 9, style: .continuous)
@@ -967,7 +1591,7 @@ struct BridgeGameView: View {
                             Text("XX")
                                 .font(.system(size: compact ? 12.5 : 14, weight: .black))
                                 .foregroundStyle(state.legal.canRedouble ? Color.white : HousePalette.textSecondary)
-                                .frame(width: compact ? 54 : 74)
+                                .frame(width: compact ? 52 : 74)
                                 .frame(minHeight: profile.isPhoneLandscape ? 32 : (compact ? 38 : 40))
                                 .background(
                                     RoundedRectangle(cornerRadius: 9, style: .continuous)
@@ -981,112 +1605,112 @@ struct BridgeGameView: View {
                     }
                 }
                 .padding(profile.isPhoneLandscape ? 7 : (compact ? 9 : 13))
-                .frame(maxWidth: profile.isPhoneLandscape ? 320 : (compact ? 250 : 440))
+                .frame(maxWidth: maxWidth)
                 .background(HousePalette.chromeBg, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(HousePalette.chromeHairline, lineWidth: 1))
             }
         }
     }
 
-    private func trickCascadeCluster(profile: TableLayoutProfile) -> some View {
+    // MARK: - Overlapping Play-Order Trick with Clean Bare-Felt Seat Labels Below Cards
+
+    private func trickCascadeCluster(
+        compact: Bool,
+        phoneLandscape: Bool,
+        maxWidth: CGFloat,
+        maxHeight: CGFloat
+    ) -> some View {
         let plays = state.currentTrick
         let lastTrick = plays.isEmpty ? state.lastTrick : nil
-        let metrics = TrickCascadeMetrics(
-            profile: profile,
-            totalSlots: 4,
-            compactBetweenSideChairs: true
-        )
 
-        return VStack(spacing: 4) {
+        let labelBandH: CGFloat = phoneLandscape ? 28 : (compact ? 31 : 36)
+        let staggerY: CGFloat = phoneLandscape ? 3 : (compact ? 4 : 6)
+        let baseCardW: CGFloat = phoneLandscape ? 54 : (compact ? 64 : 84)
+        let heightLimitedW = floor(max(40, (maxHeight - labelBandH - staggerY * 2 - 4) / 1.404))
+        // 4 overlapping cards take cardW + 3 * (0.58 * cardW) = 2.74 * cardW
+        let widthLimitedW = floor(max(40, (maxWidth - 12) / 2.76))
+        let cardW = max(40, min(baseCardW, heightLimitedW, widthLimitedW))
+        let cardH = cardW * 1.404
+        let stepX = round(cardW * 0.58)
+        let containerW = cardW + 3 * stepX + 12
+        let containerH = cardH + staggerY * 2 + labelBandH
+        let angles: [Double] = [-2.4, 1.5, -1.2, 2.2]
+        let labelMaxW = max(58, stepX * 2.0 - 6)
+
+        @ViewBuilder
+        func trickCardView(play: BridgeTrickPlayWire, idx: Int, isWinner: Bool) -> some View {
+            let x = (CGFloat(idx) - 1.5) * stepX
+            let yOffset: CGFloat = idx.isMultiple(of: 2) ? -staggerY : staggerY
+            let label = play.seat == seatID ? "You" : seatDisplayName(play.seat)
+            let nameFloor = CGFloat(PlayerName.fontSize(for: label))
+            let nameSize = CGFloat(PlayerName.displayFontSize(for: label, preferred: phoneLandscape ? 10.5 : (compact ? 11.5 : 13)))
+            let cornerR = max(5, cardW * 0.092)
+            let tier1: CGFloat = phoneLandscape ? 8 : (compact ? 9 : 11)
+            let tier2: CGFloat = phoneLandscape ? 19 : (compact ? 21 : 25)
+            let labelDropY = cardH / 2 + staggerY + (idx.isMultiple(of: 2) ? tier1 : tier2)
+
             ZStack {
-                if !plays.isEmpty {
-                    ForEach(Array(plays.enumerated()), id: \.element.id) { idx, play in
-                        let pos = metrics.placement(for: idx, totalSlots: 4)
-                        PlayingCardView(
-                            card: play.card.toPitchCard(),
-                            prefs: prefs,
-                            size: .table,
-                            displayMode: .fanSideIndex,
-                            explicitWidth: metrics.cardWidth,
-                            directionalShadowX: -5
-                        )
-                        .rotationEffect(.degrees(pos.angle))
-                        .overlay(alignment: pos.labelAbove ? .top : .bottom) {
-                            let label = play.seat == seatID ? "You" : seatDisplayName(play.seat)
-                            let pillFloor = CGFloat(PlayerName.fontSize(for: label))
-                            let pillSize = CGFloat(PlayerName.displayFontSize(for: label, preferred: profile.isCompact ? 11 : 12))
-                            Text(label)
-                                .font(.system(size: pillSize, weight: .semibold))
-                                .foregroundStyle(HousePalette.textSecondary)
-                                .lineLimit(1)
-                                .minimumScaleFactor(pillFloor / pillSize)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2)
-                                .background(HousePalette.well.opacity(0.84), in: Capsule())
-                                .frame(maxWidth: max(metrics.maxPillWidth, 72))
-                                .offset(y: pos.labelAbove ? -(profile.isCompact ? 20 : 24) : (profile.isCompact ? 20 : 24))
-                        }
-                        .offset(x: pos.x, y: pos.y)
-                        .zIndex(Double(idx))
-                    }
-                } else if let last = lastTrick, !last.plays.isEmpty {
-                    Button {
-                        HouseHaptics.light()
-                        showLastTrickSheet = true
-                    } label: {
-                        ZStack {
-                            ForEach(Array(last.plays.enumerated()), id: \.element.id) { idx, play in
-                                let pos = metrics.placement(for: idx, totalSlots: 4)
-                                let isWinner = play.seat == last.winner
-                                PlayingCardView(
-                                    card: play.card.toPitchCard(),
-                                    prefs: prefs,
-                                    size: .table,
-                                    displayMode: .fanSideIndex,
-                                    explicitWidth: metrics.cardWidth,
-                                    directionalShadowX: -5
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: max(5, metrics.cardWidth * 0.10), style: .continuous)
-                                        .strokeBorder(isWinner ? HousePalette.cardLiftRim : Color.clear, lineWidth: 2)
-                                )
-                                .rotationEffect(.degrees(pos.angle))
-                                .overlay(alignment: pos.labelAbove ? .top : .bottom) {
-                                    let label = play.seat == seatID ? "You" : seatDisplayName(play.seat)
-                                    let pillFloor = CGFloat(PlayerName.fontSize(for: label))
-                                    let pillSize = CGFloat(PlayerName.displayFontSize(for: label, preferred: profile.isCompact ? 11 : 12))
-                                    Text(label)
-                                        .font(.system(size: pillSize, weight: isWinner ? .bold : .semibold))
-                                        .foregroundStyle(isWinner ? HousePalette.textPrimary : HousePalette.textSecondary)
-                                        .lineLimit(1)
-                                        .minimumScaleFactor(pillFloor / pillSize)
-                                        .padding(.horizontal, 7)
-                                        .padding(.vertical, 2)
-                                        .background(HousePalette.well.opacity(0.84), in: Capsule())
-                                        .frame(maxWidth: max(metrics.maxPillWidth, 72))
-                                        .offset(y: pos.labelAbove ? -(profile.isCompact ? 20 : 24) : (profile.isCompact ? 20 : 24))
-                                }
-                                .offset(x: pos.x, y: pos.y)
-                                .zIndex(Double(idx))
-                            }
-                        }
-                        .opacity(0.90)
-                        .frame(width: metrics.containerWidth, height: metrics.containerHeight)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(FeltChromePressStyle(cornerRadius: 12))
-                    .accessibilityLabel("Review Trick \(last.number), won by \(last.winner == seatID ? "You" : seatDisplayName(last.winner))")
-                } else {
-                    Text("Trick \(state.trickNumber)")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(HousePalette.textSecondary.opacity(0.82))
-                }
+                PlayingCardView(
+                    card: play.card.toPitchCard(),
+                    prefs: prefs,
+                    size: .table,
+                    displayMode: .fanSideIndex,
+                    explicitWidth: cardW,
+                    explicitCornerRadius: cornerR,
+                    useWarmStock: true,
+                    directionalShadowX: -4.5
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: cornerR, style: .continuous)
+                        .strokeBorder(isWinner ? BridgePalette.takenRim : Color.clear, lineWidth: 2.6)
+                )
+                .rotationEffect(.degrees(angles[idx % angles.count]))
+                .offset(x: x, y: yOffset - labelBandH / 2)
+
+                // Clean bare-felt seat label strictly below the trick card — zero dark pill box!
+                Text(label)
+                    .font(.system(size: nameSize, weight: isWinner ? .bold : .medium))
+                    .foregroundStyle(isWinner ? BridgePalette.warmGold : BridgePalette.quietSage)
+                    .lineLimit(1)
+                    .minimumScaleFactor(nameFloor / nameSize)
+                    .shadow(color: Color.black.opacity(0.42), radius: 2, y: 1)
+                    .frame(maxWidth: labelMaxW)
+                    .offset(x: x, y: labelDropY - labelBandH / 2)
             }
-            .frame(width: metrics.containerWidth, height: metrics.containerHeight)
+            .zIndex(Double(idx))
         }
+
+        return ZStack {
+            if !plays.isEmpty {
+                ForEach(Array(plays.enumerated()), id: \.element.id) { idx, play in
+                    trickCardView(play: play, idx: idx, isWinner: false)
+                }
+            } else if let last = lastTrick, !last.plays.isEmpty {
+                Button {
+                    HouseHaptics.light()
+                    showLastTrickSheet = true
+                } label: {
+                    ZStack {
+                        ForEach(Array(last.plays.enumerated()), id: \.element.id) { idx, play in
+                            trickCardView(play: play, idx: idx, isWinner: play.seat == last.winner)
+                        }
+                    }
+                    .opacity(0.94)
+                    .frame(width: containerW, height: containerH)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(FeltChromePressStyle(cornerRadius: 12))
+                .accessibilityLabel("Review Trick \(last.number), won by \(last.winner == seatID ? "You" : seatDisplayName(last.winner))")
+            } else {
+                Text(state.trickNumber <= 1 ? "Opening lead" : "Trick \(state.trickNumber)")
+                    .font(.system(size: compact ? 12 : 13.5, weight: .medium))
+                    .foregroundStyle(BridgePalette.quietSage.opacity(0.75))
+            }
+        }
+        .frame(width: containerW, height: containerH)
     }
 
-    // MARK: - Last Trick Review Sheet & Claim Sheet (RoomSheet — Crisp in Light & Dark!)
+    // MARK: - Last Trick Review Sheet & Claim Sheet (RoomSheet — Crisp in Light & Dark)
 
     private func lastTrickReviewSheet(_ trick: BridgeCompletedTrickWire) -> some View {
         let winnerName = trick.winner == seatID ? "You" : seatDisplayName(trick.winner)
@@ -1108,7 +1732,7 @@ struct BridgeGameView: View {
                             )
                             .overlay(
                                 RoundedRectangle(cornerRadius: 6.5, style: .continuous)
-                                    .strokeBorder(isWinner ? CardHandTone.blue : Color.clear, lineWidth: 2.2)
+                                    .strokeBorder(isWinner ? BridgePalette.takenRim : Color.clear, lineWidth: 2.4)
                             )
 
                             VStack(spacing: 2) {
@@ -1263,6 +1887,8 @@ struct BridgeGameView: View {
         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(HousePalette.chromeHairline, lineWidth: 1))
     }
 
+    // MARK: - Deal & Match Summary Phase (Chicago/Rubber T-Pad + All 4 Quiet Video Frames)
+
     private func summaryPhase(profile: TableLayoutProfile) -> some View {
         let centerPad = VStack(spacing: 14) {
             if let breakdown = state.lastBreakdown {
@@ -1272,11 +1898,11 @@ struct BridgeGameView: View {
                 VStack(spacing: 3) {
                     Text(headline)
                         .font(.system(size: profile.isCompact ? 19 : 22, weight: .bold, design: .serif))
-                        .foregroundStyle(HousePalette.textPrimary)
+                        .foregroundStyle(BridgePalette.ivory)
                     if !breakdown.passedOut {
                         Text("Declarer won \(breakdown.declarerTricks) of 13 tricks")
                             .font(.caption.weight(.medium))
-                            .foregroundStyle(HousePalette.textSecondary)
+                            .foregroundStyle(BridgePalette.quietSage)
                     }
                 }
             }
@@ -1288,6 +1914,9 @@ struct BridgeGameView: View {
                     HStack(spacing: profile.isCompact ? 6 : 10) {
                         ForEach(last.plays) { play in
                             let isWinner = play.seat == last.winner
+                            let pName = play.seat == seatID ? "You" : seatDisplayName(play.seat)
+                            let nameFloor = CGFloat(PlayerName.fontSize(for: pName))
+                            let nameSize = CGFloat(PlayerName.displayFontSize(for: pName, preferred: 11.5))
                             VStack(spacing: 3) {
                                 PlayingCardView(
                                     card: play.card.toPitchCard(),
@@ -1297,17 +1926,19 @@ struct BridgeGameView: View {
                                 )
                                 .overlay(
                                     RoundedRectangle(cornerRadius: max(4, cardW * 0.10), style: .continuous)
-                                        .strokeBorder(isWinner ? HousePalette.cardLiftRim : Color.clear, lineWidth: 1.8)
+                                        .strokeBorder(isWinner ? BridgePalette.takenRim : Color.clear, lineWidth: 2)
                                 )
-                                Text(play.seat == seatID ? "You" : seatDisplayName(play.seat))
-                                    .font(.caption2.weight(isWinner ? .bold : .medium))
-                                    .foregroundStyle(isWinner ? HousePalette.textPrimary : HousePalette.textSecondary)
+                                Text(pName)
+                                    .font(.system(size: nameSize, weight: isWinner ? .bold : .medium))
+                                    .foregroundStyle(isWinner ? BridgePalette.warmGold : BridgePalette.quietSage)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(nameFloor / nameSize)
                             }
                         }
                     }
                     Text("Trick \(last.number) · Won by \(winnerName)")
                         .font(.caption2.weight(.semibold))
-                        .foregroundStyle(HousePalette.textSecondary)
+                        .foregroundStyle(BridgePalette.quietSage)
                 }
                 .padding(.vertical, 4)
             }
@@ -1338,11 +1969,11 @@ struct BridgeGameView: View {
         return Group {
             if profile.isWide {
                 VStack(spacing: 0) {
-                    seatPod(partnerSeat, direction: .down, placement: .below, compact: false)
-                        .padding(.top, 4)
+                    partnerTopRow(camW: 82, camH: 58, compact: false, partnerIsDummy: false)
+                        .padding(.top, 6)
 
                     HStack(alignment: .center, spacing: 14) {
-                        seatPod(leftSeat, direction: .trailing, placement: .below, compact: false)
+                        sideSeatChair(leftSeat, camW: 82, camH: 58, compact: false)
                             .padding(.leading, profile.isLandscape ? 22 : 12)
 
                         Spacer(minLength: 8)
@@ -1355,21 +1986,13 @@ struct BridgeGameView: View {
                         .layoutPriority(1)
                         Spacer(minLength: 8)
 
-                        seatPod(rightSeat, direction: .leading, placement: .below, compact: false)
+                        sideSeatChair(rightSeat, camW: 82, camH: 58, compact: false)
                             .padding(.trailing, profile.isLandscape ? 22 : 12)
                     }
                     .frame(maxHeight: .infinity)
 
                     HStack {
-                        TableSeatPod(
-                            name: displaySeatLabel(seat: seatID, compass: myCompass),
-                            videoState: presence.selfVideoState(isActiveTurn: false),
-                            floorName: seatDisplayName(seatID),
-                            seatID: seatID,
-                            isSelf: true,
-                            isDealer: state.dealer == seatID,
-                            compact: false
-                        )
+                        selfVideoPod(width: 82, height: 58)
                         Spacer()
                     }
                     .padding(.horizontal, profile.isLandscape ? 24 : 16)
@@ -1380,19 +2003,10 @@ struct BridgeGameView: View {
                 VStack(spacing: 6) {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 10) {
-                            seatPod(partnerSeat, direction: .down, placement: .below, compact: true, horizontalCompact: profile.isPhoneLandscape)
-                            seatPod(leftSeat, direction: .down, placement: .below, compact: true, horizontalCompact: profile.isPhoneLandscape)
-                            seatPod(rightSeat, direction: .down, placement: .below, compact: true, horizontalCompact: profile.isPhoneLandscape)
-                            TableSeatPod(
-                                name: displaySeatLabel(seat: seatID, compass: myCompass),
-                                videoState: presence.selfVideoState(isActiveTurn: false),
-                                floorName: seatDisplayName(seatID),
-                                seatID: seatID,
-                                isSelf: true,
-                                isDealer: state.dealer == seatID,
-                                compact: true,
-                                horizontalCompact: profile.isPhoneLandscape
-                            )
+                            sideSeatChair(partnerSeat, camW: 60, camH: 42, compact: true)
+                            sideSeatChair(leftSeat, camW: 60, camH: 42, compact: true)
+                            sideSeatChair(rightSeat, camW: 60, camH: 42, compact: true)
+                            selfVideoPod(width: 60, height: 42)
                         }
                         .padding(.horizontal, 12)
                         .padding(.top, 4)
@@ -1410,117 +2024,318 @@ struct BridgeGameView: View {
     }
 }
 
-// MARK: - Pitch-Elevated Responsive 4-Column Exposed Dummy
+// MARK: - Brand Nearby Fixed Warm-Gold `Play 9♦` Button
 
-private struct BridgeElevatedDummyColumnsView: View {
+private struct BridgeFixedPlayButton: View {
+    let card: WireCard
+    let fromDummy: Bool
+    let highContrast: Bool
+    let compact: Bool
+    let action: () -> Void
+
+    private var labelContent: some View {
+        let size: CGFloat = compact ? 13 : 15
+        let pitchCard = card.toPitchCard()
+        return HStack(spacing: 3) {
+            Text("Play")
+                .foregroundStyle(BridgePalette.buttonInk)
+            switch pitchCard {
+            case let .standard(suit, _):
+                HStack(spacing: 0.5) {
+                    Text(pitchCard.rankLabel)
+                        .foregroundStyle(BridgePalette.buttonInk)
+                    Text(suit.symbol)
+                        .foregroundStyle(BridgePalette.buttonSuitColor(suit, highContrast: highContrast))
+                }
+            default:
+                Text(card.buttonLabel)
+                    .foregroundStyle(BridgePalette.buttonInk)
+            }
+        }
+        .font(.system(size: size, weight: .bold))
+        .lineLimit(1)
+        .fixedSize()
+        .padding(.horizontal, compact ? 11 : 13)
+        .frame(minHeight: compact ? 32 : 36)
+        .background(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .fill(BridgePalette.warmGold)
+        )
+        .shadow(color: Color.black.opacity(0.28), radius: 3, y: 1.5)
+    }
+
+    var body: some View {
+        Button(action: action) {
+            labelContent
+        }
+        .buttonStyle(TableControlButtonStyle(cornerRadius: 7, pressFill: Color.white.opacity(0.24)))
+        .accessibilityLabel("Play \(card.accessibleName) from \(fromDummy ? "dummy" : "your hand")")
+    }
+}
+
+/// Extends hit testing cleanly across the trailing/bottom edge of a shifted or lifted selected card
+/// so tapping the exact same spot twice always commits (matches Brand's `.selected:before` inset).
+private struct BridgeShiftedHitRect: Shape {
+    let extraLeading: CGFloat
+    let extraBottom: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        Path(CGRect(
+            x: rect.minX - extraLeading,
+            y: rect.minY,
+            width: rect.width + extraLeading,
+            height: rect.height + extraBottom
+        ))
+    }
+}
+
+// MARK: - Shared Brand Bridge Card Surface (Warm-Gold Live Rim, Selected Ring, Adaptive Dummy Index)
+
+private struct BridgeBrandCardSurface: View {
+    let card: WireCard
+    let prefs: PersonalPrefs
+    let cardWidth: CGFloat
+    let cornerRadius: CGFloat
+    let isPlayable: Bool
+    let isSelected: Bool
+    let shadeOpacity: Double
+    var mirrorIndexRight: Bool = false
+    var isCascadeCovered: Bool = false
+    var cascadeStride: CGFloat = 24
+    var directionalShadowX: CGFloat = 0
+
+    private var cardHeight: CGFloat { cardWidth * 1.404 }
+
+    var body: some View {
+        let sheet = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        ZStack {
+            ZStack {
+                CardPaperView(
+                    face: card.toPitchCard(),
+                    prefs: prefs,
+                    stock: .warm,
+                    cornerRadius: cornerRadius,
+                    mirrorIndexRight: mirrorIndexRight,
+                    cascade: isCascadeCovered,
+                    reserveTopEdge: false
+                )
+
+                if isCascadeCovered {
+                    cascadeTopIndexStrip
+                }
+
+                if shadeOpacity > 0 {
+                    sheet.fill(Color.black.opacity(shadeOpacity))
+                        .allowsHitTesting(false)
+                }
+            }
+            .saturation(shadeOpacity > 0 ? 0.84 : 1.0)
+            .brightness(shadeOpacity > 0.10 ? -0.05 : 0)
+
+            // Crisp rim matching Brand's `.live` / `.selected` card styling
+            if isSelected {
+                sheet.strokeBorder(BridgePalette.selectedRing, lineWidth: max(2.8, cardWidth * 0.046))
+            } else if isPlayable {
+                sheet.strokeBorder(BridgePalette.liveRim, lineWidth: max(1.9, cardWidth * 0.032))
+            } else {
+                sheet.strokeBorder(Color(red: 28.0 / 255.0, green: 34.0 / 255.0, blue: 30.0 / 255.0).opacity(0.24), lineWidth: 0.85)
+            }
+        }
+        .frame(width: cardWidth, height: cardHeight)
+        .clipShape(sheet)
+        .overlay {
+            if isSelected {
+                RoundedRectangle(cornerRadius: cornerRadius + 2.2, style: .continuous)
+                    .stroke(BridgePalette.selectedFrame, lineWidth: 2.2)
+                    .padding(-2.0)
+                    .allowsHitTesting(false)
+            }
+        }
+        .compositingGroup()
+        .shadow(
+            color: isSelected
+                ? Color.black.opacity(0.50)
+                : (isPlayable ? BridgePalette.liveBevel.opacity(0.35) : Color.black.opacity(0.34)),
+            radius: isSelected ? 9 : (isPlayable ? 4 : 3.5),
+            x: directionalShadowX,
+            y: isSelected ? 5 : (isPlayable ? 2.5 : 2)
+        )
+        .shadow(
+            color: isPlayable && !isSelected ? Color.black.opacity(0.32) : .clear,
+            radius: 3.5,
+            y: 3
+        )
+    }
+
+    private var cascadeTopIndexStrip: some View {
+        let pitchCard = card.toPitchCard()
+        let stripH = max(14, min(cardWidth * 0.36, cascadeStride + 2.5))
+        let rankSize = max(10, min(cardWidth * 0.25, cascadeStride * 0.72))
+        let pipSize = rankSize * 0.92
+        let isTen = pitchCard.rankLabel == "10"
+        let ink: Color = {
+            if case let .standard(suit, _) = pitchCard {
+                return HousePalette.suitColor(for: suit, highContrast: prefs.highContrast)
+            }
+            return HousePalette.cardInk
+        }()
+
+        return VStack(spacing: 0) {
+            HStack(spacing: 1) {
+                Text(pitchCard.rankLabel)
+                    .font(.system(size: rankSize, weight: .heavy, design: .rounded))
+                    .tracking(isTen ? -1.4 : -0.2)
+                    .scaleEffect(x: isTen ? 0.86 : 0.96, y: 1.0, anchor: .leading)
+                    .lineLimit(1)
+                Spacer(minLength: 1)
+                if case let .standard(suit, _) = pitchCard {
+                    Text(suit.symbol)
+                        .font(.system(size: pipSize, weight: .bold, design: .serif))
+                        .lineLimit(1)
+                }
+            }
+            .foregroundStyle(ink)
+            .padding(.horizontal, max(4, cardWidth * 0.085))
+            .frame(height: stripH, alignment: .center)
+            .background(CardHandTone.stock)
+
+            Spacer(minLength: 0)
+        }
+    }
+}
+
+// MARK: - Dynamic 4-Column Exposed Dummy (Adapts Stride to Longest Suit up to 7–8+ Cards!)
+
+private struct BridgeDummyMetrics {
+    let cardWidth: CGFloat
+    let cardHeight: CGFloat
+    let columnSpacing: CGFloat
+    let verticalStep: CGFloat
+    let chosenShift: CGFloat
+    let naturalHeight: CGFloat
+
+    init(
+        columnCount: Int,
+        maxCards: Int,
+        maxWidth: CGFloat,
+        maxHeight: CGFloat,
+        compact: Bool,
+        phoneLandscape: Bool
+    ) {
+        let cols = max(1, columnCount)
+        let rows = max(1, maxCards)
+        columnSpacing = phoneLandscape ? 5 : (compact ? 7 : 14)
+
+        let shiftRatio: CGFloat = 0.125
+        let maxBaseW: CGFloat = phoneLandscape ? 58 : (compact ? 74 : 96)
+        let fitW = floor((maxWidth - columnSpacing * CGFloat(cols - 1)) / (CGFloat(cols) + shiftRatio))
+        let widthLimited = max(34, min(maxBaseW, fitW))
+
+        // Scale card width slightly downward if a 7–8 card dummy suit needs extra vertical stride budget.
+        let minStrideRatio: CGFloat = rows >= 7 ? 0.24 : 0.29
+        let heightFactor = 1.404 + CGFloat(rows - 1) * minStrideRatio
+        let heightLimited = floor(max(34, (maxHeight - 8) / heightFactor))
+
+        cardWidth = max(34, min(widthLimited, heightLimited))
+        cardHeight = cardWidth * 1.404
+        chosenShift = round(cardWidth * shiftRatio)
+
+        let idealStride = min(cardWidth * 0.44, phoneLandscape ? 22 : (compact ? 28 : 38))
+        if rows <= 1 {
+            verticalStep = 0
+        } else {
+            let availableSteps = max(0, maxHeight - cardHeight - 8)
+            let fittingStride = floor(availableSteps / CGFloat(rows - 1))
+            let minFloor: CGFloat = phoneLandscape ? 11 : (compact ? 12.5 : 16)
+            verticalStep = min(idealStride, max(minFloor, fittingStride))
+        }
+        naturalHeight = cardHeight + CGFloat(max(0, rows - 1)) * verticalStep + 6
+    }
+}
+
+private struct BridgeBrandDummyColumnsView: View {
     let columns: [BridgeDummyColumn]
     let prefs: PersonalPrefs
-    let profile: TableLayoutProfile
+    let compact: Bool
+    let phoneLandscape: Bool
     let maxWidth: CGFloat
     let maxHeight: CGFloat
     let playableIDs: Set<UInt32>
-    let isDeclarerTurn: Bool
+    let isDummyTurnActive: Bool
+    let isPlayPhase: Bool
     let selectedID: UInt32?
     let onSelectCard: (WireCard) -> Void
     let onCommitCard: (WireCard) -> Void
     let onInertTap: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var swipingCardID: UInt32? = nil
-
-    private var columnSpacing: CGFloat {
-        if profile.isPhoneLandscape { return 4 }
-        if profile.isCompact { return 5 }
-        return 12
-    }
-
-    private var cardWidth: CGFloat {
-        let base: CGFloat = profile.isPhoneLandscape ? 46 : (profile.isCompact ? 56 : (profile.isLandscape ? 74 : 66))
-        let colCount = CGFloat(max(1, columns.count))
-        let fitWidth = floor((maxWidth - columnSpacing * max(0, colCount - 1)) / colCount)
-        return max(34, min(base, fitWidth))
-    }
-
-    private var cardHeight: CGFloat {
-        cardWidth * 1.404
-    }
-
-    private var tabReserve: CGFloat {
-        max(20, round(cardWidth * 0.36))
-    }
 
     private var maxCardsInColumn: Int {
         max(1, columns.map(\.cards.count).max() ?? 1)
     }
 
-    private var headerReserve: CGFloat { 18 }
-
-    private var verticalStep: CGFloat {
-        let base: CGFloat = profile.isPhoneLandscape ? 16 : (profile.isCompact ? 22 : (profile.isLandscape ? 30 : 26))
-        guard maxCardsInColumn > 1 else { return base }
-        let usable = max(cardHeight + 14, maxHeight - headerReserve - tabReserve - 4)
-        let adaptive = floor((usable - cardHeight) / CGFloat(maxCardsInColumn - 1))
-        let minReadable: CGFloat = profile.isCompact ? 14 : 18
-        return min(base, max(minReadable, adaptive))
-    }
-
-    private var naturalHeight: CGFloat {
-        headerReserve + cardHeight + CGFloat(max(0, maxCardsInColumn - 1)) * verticalStep + tabReserve + 4
-    }
-
     var body: some View {
-        let grid = HStack(alignment: .top, spacing: columnSpacing) {
-            ForEach(columns) { col in
-                let colHeight = cardHeight + CGFloat(max(0, col.cards.count - 1)) * verticalStep
-                VStack(spacing: 3) {
-                    HStack(spacing: 2.5) {
-                        Image(systemName: col.suit.playingSuit.sfSymbolName)
-                            .font(.system(size: profile.isCompact ? 9.5 : 11, weight: .bold))
-                            .foregroundStyle(col.suit.feltTint(highContrast: prefs.highContrast))
-                        if col.isTrump {
-                            Text("T")
-                                .font(.system(size: 8, weight: .heavy))
-                                .foregroundStyle(HousePalette.selectedChipInk)
-                                .padding(.horizontal, 4)
-                                .padding(.vertical, 1)
-                                .background(HousePalette.selectedChipBg, in: Capsule())
-                        }
-                    }
-                    .frame(height: 14)
+        let m = BridgeDummyMetrics(
+            columnCount: columns.count,
+            maxCards: maxCardsInColumn,
+            maxWidth: maxWidth,
+            maxHeight: maxHeight,
+            compact: compact,
+            phoneLandscape: phoneLandscape
+        )
+        let cornerR = max(5, m.cardWidth * 0.088)
 
-                    ZStack(alignment: .top) {
-                        ForEach(Array(col.cards.enumerated()), id: \.element.id) { idx, card in
-                            let playable = isDeclarerTurn && playableIDs.contains(card.id)
-                            let selected = playable && selectedID == card.id && swipingCardID == nil
-                            let tone: CardHandTone = playable ? .choice : .resting
-                            BridgeDummyFocusCard(
-                                card: card,
-                                prefs: prefs,
-                                cardWidth: cardWidth,
-                                cornerRadius: profile.isCompact ? 6 : 8,
-                                tone: tone,
-                                isSelected: selected,
-                                onDraggingChanged: { dragging in
-                                    if dragging { swipingCardID = card.id }
-                                    else if swipingCardID == card.id { swipingCardID = nil }
-                                },
-                                onSelect: { onSelectCard(card) },
-                                onCommit: { onCommitCard(card) },
-                                onInertTap: onInertTap
-                            )
-                            .offset(y: CGFloat(idx) * verticalStep)
-                            .zIndex(swipingCardID == card.id ? 60 : (selected ? 40 : Double(idx)))
-                        }
+        let grid = HStack(alignment: .top, spacing: m.columnSpacing) {
+            ForEach(columns) { col in
+                let colHeight = m.cardHeight + CGFloat(max(0, col.cards.count - 1)) * m.verticalStep
+                ZStack(alignment: .topLeading) {
+                    ForEach(Array(col.cards.enumerated()), id: \.element.id) { idx, card in
+                        let playable = isDummyTurnActive && playableIDs.contains(card.id)
+                        let selected = playable && selectedID == card.id && swipingCardID == nil
+                        let isCovered = idx < col.cards.count - 1
+                        let shade: Double = {
+                            guard isPlayPhase else { return 0 }
+                            if playable { return 0 }
+                            return isDummyTurnActive ? 0.16 : 0.06
+                        }()
+
+                        BridgeBrandDummyCard(
+                            card: card,
+                            prefs: prefs,
+                            cardWidth: m.cardWidth,
+                            cornerRadius: cornerR,
+                            isPlayable: playable,
+                            isSelected: selected,
+                            shadeOpacity: shade,
+                            isCovered: isCovered,
+                            verticalStep: m.verticalStep,
+                            chosenShift: m.chosenShift,
+                            onDraggingChanged: { dragging in
+                                if dragging { swipingCardID = card.id }
+                                else if swipingCardID == card.id { swipingCardID = nil }
+                            },
+                            onSelect: { onSelectCard(card) },
+                            onCommit: { onCommitCard(card) },
+                            onInertTap: onInertTap
+                        )
+                        .offset(
+                            x: selected ? m.chosenShift : 0,
+                            y: CGFloat(idx) * m.verticalStep
+                        )
+                        .zIndex(swipingCardID == card.id ? 60 : Double(idx))
                     }
-                    .padding(.top, tabReserve)
-                    .frame(width: cardWidth, height: colHeight + tabReserve, alignment: .top)
                 }
+                .frame(width: m.cardWidth, height: colHeight, alignment: .topLeading)
             }
         }
+        .padding(.trailing, m.chosenShift)
+        .padding(.vertical, 3)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: selectedID)
 
-        if naturalHeight > maxHeight + 4 {
+        if m.naturalHeight > maxHeight + 4 {
             ScrollView(.vertical, showsIndicators: false) {
                 grid
-                    .padding(.bottom, 4)
             }
             .frame(maxHeight: maxHeight)
         } else {
@@ -1529,39 +2344,61 @@ private struct BridgeElevatedDummyColumnsView: View {
     }
 }
 
-private struct BridgeDummyFocusCard: View {
+private struct BridgeBrandDummyCard: View {
     let card: WireCard
     let prefs: PersonalPrefs
     let cardWidth: CGFloat
     let cornerRadius: CGFloat
-    let tone: CardHandTone
+    let isPlayable: Bool
     let isSelected: Bool
+    let shadeOpacity: Double
+    let isCovered: Bool
+    let verticalStep: CGFloat
+    let chosenShift: CGFloat
     let onDraggingChanged: (Bool) -> Void
     let onSelect: () -> Void
     let onCommit: () -> Void
     let onInertTap: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @GestureState private var isGestureActive = false
-    @State private var dragOffset: CGFloat = 0
-    @State private var isSwipingUp = false
+    @State private var dragOffset: CGSize = .zero
+    @State private var isSwiping = false
     @State private var suppressNextTap = false
 
-    private var isPlayable: Bool { tone == .choice }
     private var cardHeight: CGFloat { cardWidth * 1.404 }
-    private var tabHeight: CGFloat { max(20, round(cardWidth * 0.36)) }
 
-    private func isUpwardSwipe(_ t: CGSize) -> Bool {
-        -t.height > abs(t.width) * 1.15 && t.height < -14
+    private func isVerticalSwipe(_ t: CGSize) -> Bool {
+        abs(t.height) > abs(t.width) * 1.1 && abs(t.height) > 14
     }
 
     private func commitsSwipe(_ t: CGSize) -> Bool {
-        -t.height > max(36, abs(t.width) * 1.15)
+        abs(t.height) > max(32, abs(t.width) * 1.1)
+    }
+
+    private func resetDrag() {
+        withAnimation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.82)) {
+            dragOffset = .zero
+        }
+        if isSwiping {
+            isSwiping = false
+            onDraggingChanged(false)
+        }
     }
 
     var body: some View {
-        let showTab = isSelected && isPlayable && !isSwipingUp
-        let marked = isSelected || (isPlayable && isSwipingUp && -dragOffset > 36)
-        let tabRadius = min(7, cardWidth * 0.12)
+        let marked = isSelected || (isPlayable && isSwiping && abs(dragOffset.height) > 32)
+        let face = BridgeBrandCardSurface(
+            card: card,
+            prefs: prefs,
+            cardWidth: cardWidth,
+            cornerRadius: cornerRadius,
+            isPlayable: isPlayable,
+            isSelected: marked,
+            shadeOpacity: shadeOpacity,
+            isCascadeCovered: isCovered,
+            cascadeStride: verticalStep
+        )
 
         Group {
             if isPlayable {
@@ -1572,87 +2409,357 @@ private struct BridgeDummyFocusCard: View {
                     }
                     if isSelected { onCommit() } else { onSelect() }
                 } label: {
-                    VStack(spacing: -2) {
-                        if showTab {
-                            Text("Play \(card.shortLabel)")
-                                .font(.system(size: min(12, max(9, cardWidth * 0.20)), weight: .bold))
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.55)
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 3)
-                                .frame(width: cardWidth, height: tabHeight)
-                                .background(
-                                    UnevenRoundedRectangle(
-                                        topLeadingRadius: tabRadius,
-                                        bottomLeadingRadius: 0,
-                                        bottomTrailingRadius: 0,
-                                        topTrailingRadius: tabRadius,
-                                        style: .continuous
-                                    )
-                                    .fill(CardHandTone.blue)
-                                )
-                        }
-
-                        PlayingCardView(
-                            card: card.toPitchCard(),
-                            prefs: prefs,
-                            size: .table,
-                            displayMode: .cascadeTopStrip,
-                            isPlayable: true,
-                            isDimmed: false,
-                            isSelected: marked,
-                            explicitWidth: cardWidth,
-                            explicitCornerRadius: cornerRadius,
-                            useWarmStock: true,
-                            handTone: tone
+                    face
+                        // Keep leading hit strip covered when shifted right (matches `#cards .dummy.selected:before { inset: 0 0 0 -14% }`).
+                        .contentShape(
+                            BridgeShiftedHitRect(extraLeading: isSelected ? chosenShift : 0, extraBottom: 0)
                         )
-                    }
-                    .contentShape(
-                        CardWithTabShape(
-                            cardWidth: cardWidth,
-                            cardHeight: cardHeight,
-                            tabWidth: showTab ? cardWidth : 0,
-                            tabHeight: showTab ? tabHeight : 0,
-                            alignTrailing: false
-                        )
-                    )
                 }
                 .buttonStyle(DirectTableButtonStyle())
                 .accessibilityLabel((isSelected ? "Play from dummy, " : "Select from dummy, ") + card.accessibleName)
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
                 .simultaneousGesture(
-                    DragGesture(minimumDistance: 14, coordinateSpace: .global)
+                    DragGesture(minimumDistance: 12, coordinateSpace: .global)
                         .updating($isGestureActive) { _, active, _ in active = true }
                         .onChanged { value in
                             let t = value.translation
-                            if isUpwardSwipe(t) {
-                                if !isSwipingUp {
-                                    isSwipingUp = true
+                            if isVerticalSwipe(t) {
+                                if !isSwiping {
+                                    isSwiping = true
                                     suppressNextTap = true
                                     onDraggingChanged(true)
                                 }
-                                dragOffset = t.height
-                            } else if isSwipingUp {
-                                if t.height < -6 && -t.height > abs(t.width) * 0.85 {
-                                    dragOffset = t.height
+                                dragOffset = CGSize(width: t.width * 0.25, height: t.height)
+                            } else if isSwiping {
+                                if abs(t.height) > 6 && abs(t.height) > abs(t.width) * 0.85 {
+                                    dragOffset = CGSize(width: t.width * 0.25, height: t.height)
                                 } else {
-                                    isSwipingUp = false
-                                    onDraggingChanged(false)
-                                    withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
-                                        dragOffset = 0
-                                    }
+                                    resetDrag()
                                 }
                             }
                         }
                         .onEnded { value in
-                            let committed = isSwipingUp && commitsSwipe(value.translation)
-                            isSwipingUp = false
+                            let committed = isSwiping && commitsSwipe(value.translation)
+                            isSwiping = false
+                            onDraggingChanged(false)
+                            if committed {
+                                dragOffset = .zero
+                                onCommit()
+                            } else {
+                                withAnimation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.82)) {
+                                    dragOffset = .zero
+                                }
+                            }
+                            DispatchQueue.main.async {
+                                suppressNextTap = false
+                            }
+                        }
+                )
+                .onChange(of: isGestureActive) { _, active in
+                    if !active && (isSwiping || dragOffset != .zero) {
+                        resetDrag()
+                        DispatchQueue.main.async {
+                            suppressNextTap = false
+                        }
+                    }
+                }
+                .offset(dragOffset)
+                .frame(width: cardWidth, height: cardHeight, alignment: .top)
+            } else {
+                face
+                    .contentShape(Rectangle())
+                    .onTapGesture { onInertTap() }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Dummy " + card.accessibleName)
+                    .frame(width: cardWidth, height: cardHeight, alignment: .top)
+            }
+        }
+        .onChange(of: isPlayable) { _, playable in
+            if !playable && (isSwiping || dragOffset != .zero || suppressNextTap) {
+                isSwiping = false
+                dragOffset = .zero
+                suppressNextTap = false
+                onDraggingChanged(false)
+            }
+        }
+    }
+}
+
+// MARK: - Brand Single-Row Arched Own 13-Card Hand Fan
+
+private struct BridgeOwnHandMetrics {
+    struct Placement {
+        let x: CGFloat
+        let y: CGFloat
+        let degrees: Double
+    }
+
+    let cardWidth: CGFloat
+    let cardHeight: CGFloat
+    let selectedLift: CGFloat
+    let legalLift: CGFloat
+    let totalWidth: CGFloat
+    let totalHeight: CGFloat
+    let placements: [Placement]
+
+    init(
+        cards: [OrderedHandCard],
+        availableWidth: CGFloat,
+        maxHeight: CGFloat,
+        compact: Bool,
+        phoneLandscape: Bool,
+        leftHanded: Bool
+    ) {
+        let count = cards.count
+        guard count > 0 else {
+            cardWidth = 54
+            cardHeight = 76
+            selectedLift = 12
+            legalLift = 4
+            totalWidth = availableWidth
+            totalHeight = 0
+            placements = []
+            return
+        }
+
+        let sidePad: CGFloat = compact ? 5 : 14
+        let budget = max(60, availableWidth - sidePad * 2)
+        let maxCardW: CGFloat = phoneLandscape ? 58 : (compact ? 76 : 106)
+        let minCardW: CGFloat = phoneLandscape ? 42 : (compact ? 48 : 66)
+
+        // Ensure height fits selectedLift (0.215 * W) + cardH (1.404 * W) + arcDrop (0.09 * W) + 8 <= maxHeight
+        let heightLimitedW = floor(max(minCardW, (maxHeight - 8) / 1.72))
+
+        let boundaries = cards.dropFirst().filter { $0.gapBefore != .none }.count
+        let baseSuitGap: CGFloat = phoneLandscape ? 3 : (compact ? 4 : 8)
+        let minCornerRatio: CGFloat = 0.38
+        let widthLimitedW: CGFloat = count <= 1
+            ? maxCardW
+            : floor((budget - CGFloat(boundaries) * baseSuitGap) / (1.0 + CGFloat(count - 1) * minCornerRatio))
+
+        cardWidth = max(minCardW, min(maxCardW, heightLimitedW, widthLimitedW))
+        cardHeight = cardWidth * 1.404
+        selectedLift = round(cardWidth * 0.215)
+        legalLift = round(cardWidth * 0.072)
+
+        let arcDrop: CGFloat = count <= 3 ? 2 : round(cardWidth * (phoneLandscape ? 0.05 : (compact ? 0.07 : 0.10)))
+        let maxTilt: Double = count <= 3 ? 2.0 : (phoneLandscape ? 3.5 : (compact ? 5.0 : 8.0))
+
+        let intervals = CGFloat(max(1, count - 1))
+        let rawRoom = max(0, budget - cardWidth)
+        let idealStep = count <= 4 ? cardWidth * 0.86 : cardWidth * (compact ? 0.48 : 0.54)
+        let suitGap: CGFloat = count <= 1
+            ? 0
+            : min(baseSuitGap, max(0, (rawRoom - intervals * cardWidth * 0.34) / CGFloat(max(1, boundaries))))
+        let step: CGFloat = count <= 1
+            ? 0
+            : min(idealStep, max(cardWidth * 0.31, (rawRoom - suitGap * CGFloat(boundaries)) / intervals))
+
+        var xOffsets: [CGFloat] = []
+        xOffsets.reserveCapacity(count)
+        var cursor: CGFloat = 0
+        for idx in 0..<count {
+            if idx > 0 {
+                cursor += step + (cards[idx].gapBefore != .none ? suitGap : 0)
+            }
+            xOffsets.append(cursor)
+        }
+        let span = xOffsets.last ?? 0
+        let centerX = availableWidth / 2
+        let baseCenterY = selectedLift + cardHeight / 2 + 2
+
+        var out: [Placement] = []
+        out.reserveCapacity(count)
+        for idx in 0..<count {
+            let rel = xOffsets[idx] - span / 2
+            let q: Double = span > 0 ? Double((xOffsets[idx] / span) * 2 - 1) : 0
+            let x = centerX + (leftHanded ? -rel : rel)
+            let y = baseCenterY + CGFloat(q * q) * arcDrop
+            let deg = (leftHanded ? -q : q) * maxTilt
+            out.append(Placement(x: x, y: y, degrees: deg))
+        }
+
+        totalWidth = availableWidth
+        totalHeight = selectedLift + cardHeight + arcDrop + 6
+        placements = out
+    }
+}
+
+private struct BridgeBrandOwnHandFan: View {
+    let cards: [OrderedHandCard]
+    let prefs: PersonalPrefs
+    let availableWidth: CGFloat
+    let maxHeight: CGFloat
+    let compact: Bool
+    let phoneLandscape: Bool
+    let playableIDs: Set<UInt32>
+    let selectedID: UInt32?
+    let isPlayPhase: Bool
+    let isOwnTurnActive: Bool
+    let onSelectCard: (WireCard) -> Void
+    let onCommitCard: (WireCard) -> Void
+    let onInertTap: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var swipingCardID: UInt32? = nil
+
+    private var isLeftHanded: Bool { prefs.handedness == .left }
+
+    var body: some View {
+        let m = BridgeOwnHandMetrics(
+            cards: cards,
+            availableWidth: max(120, availableWidth),
+            maxHeight: max(70, maxHeight),
+            compact: compact,
+            phoneLandscape: phoneLandscape,
+            leftHanded: isLeftHanded
+        )
+        let cornerR = max(5.5, m.cardWidth * 0.092)
+
+        ZStack(alignment: .topLeading) {
+            ForEach(Array(cards.enumerated()), id: \.element.id) { idx, item in
+                let place = m.placements[idx]
+                let playable = isOwnTurnActive && playableIDs.contains(item.card.id)
+                let selected = playable && selectedID == item.card.id && swipingCardID == nil
+                let lift: CGFloat = selected ? m.selectedLift : (playable ? m.legalLift : 0)
+                let shade: Double = {
+                    guard isPlayPhase else { return 0 }
+                    if playable { return 0 }
+                    return isOwnTurnActive ? 0.16 : 0.07
+                }()
+
+                BridgeBrandOwnCard(
+                    card: item.card,
+                    prefs: prefs,
+                    cardWidth: m.cardWidth,
+                    cornerRadius: cornerR,
+                    isPlayable: playable,
+                    isSelected: selected,
+                    shadeOpacity: shade,
+                    isLeftHanded: isLeftHanded,
+                    onDraggingChanged: { dragging in
+                        if dragging { swipingCardID = item.card.id }
+                        else if swipingCardID == item.card.id { swipingCardID = nil }
+                    },
+                    onSelect: { onSelectCard(item.card) },
+                    onCommit: { onCommitCard(item.card) },
+                    onInertTap: onInertTap
+                )
+                .rotationEffect(.degrees(place.degrees), anchor: .bottom)
+                .position(x: place.x, y: place.y - lift)
+                .zIndex(
+                    swipingCardID == item.card.id
+                        ? Double(cards.count + 20)
+                        : Double(idx)
+                )
+            }
+        }
+        .frame(width: m.totalWidth, height: m.totalHeight)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: selectedID)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: playableIDs)
+    }
+}
+
+private struct BridgeBrandOwnCard: View {
+    let card: WireCard
+    let prefs: PersonalPrefs
+    let cardWidth: CGFloat
+    let cornerRadius: CGFloat
+    let isPlayable: Bool
+    let isSelected: Bool
+    let shadeOpacity: Double
+    let isLeftHanded: Bool
+    let onDraggingChanged: (Bool) -> Void
+    let onSelect: () -> Void
+    let onCommit: () -> Void
+    let onInertTap: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @GestureState private var isGestureActive = false
+    @State private var dragOffset: CGFloat = 0
+    @State private var isDraggingUp = false
+    @State private var suppressNextTap = false
+
+    private var cardHeight: CGFloat { cardWidth * 1.404 }
+
+    private func isUpwardDominant(_ t: CGSize) -> Bool {
+        -t.height > abs(t.width) * 1.12 && t.height < -14
+    }
+
+    private func commitsSwipe(_ t: CGSize) -> Bool {
+        -t.height > max(34, abs(t.width) * 1.12)
+    }
+
+    private func resetDrag() {
+        withAnimation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.82)) {
+            dragOffset = 0
+        }
+        if isDraggingUp {
+            isDraggingUp = false
+            onDraggingChanged(false)
+        }
+    }
+
+    var body: some View {
+        let marked = isSelected || (isPlayable && isDraggingUp && -dragOffset > 30)
+        let face = BridgeBrandCardSurface(
+            card: card,
+            prefs: prefs,
+            cardWidth: cardWidth,
+            cornerRadius: cornerRadius,
+            isPlayable: isPlayable,
+            isSelected: marked,
+            shadeOpacity: shadeOpacity,
+            mirrorIndexRight: isLeftHanded,
+            directionalShadowX: isLeftHanded ? 4.5 : -4.5
+        )
+
+        Group {
+            if isPlayable {
+                Button {
+                    if suppressNextTap {
+                        suppressNextTap = false
+                        return
+                    }
+                    if isSelected { onCommit() } else { onSelect() }
+                } label: {
+                    face
+                        .contentShape(
+                            BridgeShiftedHitRect(extraLeading: 0, extraBottom: isSelected ? cardHeight * 0.14 : 0)
+                        )
+                }
+                .buttonStyle(DirectTableButtonStyle())
+                .accessibilityLabel((isSelected ? "Play " : "Select ") + card.accessibleName)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 12, coordinateSpace: .global)
+                        .updating($isGestureActive) { _, active, _ in active = true }
+                        .onChanged { value in
+                            let t = value.translation
+                            if isUpwardDominant(t) {
+                                if !isDraggingUp {
+                                    isDraggingUp = true
+                                    suppressNextTap = true
+                                    onDraggingChanged(true)
+                                }
+                                dragOffset = min(0, t.height + 10)
+                            } else if isDraggingUp {
+                                if t.height < -10 && -t.height > abs(t.width) * 0.9 {
+                                    dragOffset = min(0, t.height + 10)
+                                } else {
+                                    resetDrag()
+                                }
+                            }
+                        }
+                        .onEnded { value in
+                            let committed = isDraggingUp && commitsSwipe(value.translation)
+                            isDraggingUp = false
                             onDraggingChanged(false)
                             if committed {
                                 dragOffset = 0
                                 onCommit()
                             } else {
-                                withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
+                                withAnimation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.82)) {
                                     dragOffset = 0
                                 }
                             }
@@ -1662,42 +2769,27 @@ private struct BridgeDummyFocusCard: View {
                         }
                 )
                 .onChange(of: isGestureActive) { _, active in
-                    if !active && (isSwipingUp || dragOffset != 0) {
-                        isSwipingUp = false
-                        onDraggingChanged(false)
-                        withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
-                            dragOffset = 0
-                        }
+                    if !active && (isDraggingUp || dragOffset != 0) {
+                        resetDrag()
                         DispatchQueue.main.async {
                             suppressNextTap = false
                         }
                     }
                 }
-                .offset(y: dragOffset)
-                .frame(width: cardWidth, height: cardHeight, alignment: .bottom)
+                .offset(y: min(0, dragOffset))
+                .frame(width: cardWidth, height: cardHeight)
             } else {
-                PlayingCardView(
-                    card: card.toPitchCard(),
-                    prefs: prefs,
-                    size: .table,
-                    displayMode: .cascadeTopStrip,
-                    isPlayable: false,
-                    isDimmed: false,
-                    isSelected: false,
-                    explicitWidth: cardWidth,
-                    explicitCornerRadius: cornerRadius,
-                    useWarmStock: true,
-                    handTone: tone
-                )
-                .contentShape(Rectangle())
-                .onTapGesture { onInertTap() }
-                .accessibilityLabel("Dummy " + card.accessibleName)
-                .frame(width: cardWidth, height: cardHeight, alignment: .bottom)
+                face
+                    .contentShape(Rectangle())
+                    .onTapGesture { onInertTap() }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(card.accessibleName)
+                    .frame(width: cardWidth, height: cardHeight)
             }
         }
         .onChange(of: isPlayable) { _, playable in
-            if !playable && (isSwipingUp || dragOffset != 0 || suppressNextTap) {
-                isSwipingUp = false
+            if !playable && (isDraggingUp || dragOffset != 0 || suppressNextTap) {
+                isDraggingUp = false
                 dragOffset = 0
                 suppressNextTap = false
                 onDraggingChanged(false)

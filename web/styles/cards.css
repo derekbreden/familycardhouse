@@ -375,13 +375,11 @@
 .pt-spot > :first-child { width: 100%; position: relative; }
 .pt-owner {
   display: block;
-  max-width: 112%;
-  padding: 2px 6px;
+  width: fit-content;
+  padding: 2px 7px;
   color: #f6f4e9;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  text-wrap: balance;
-  font: 650 max(var(--player-name-min, 10px), calc(clamp(11.5px, 1.4vw, 13.5px) * var(--player-name-scale, 1)))/1.16 system-ui, -apple-system, sans-serif;
+  white-space: nowrap;
+  font: 600 max(var(--player-name-min, 12px), calc(clamp(12px, 1.5vw, 15px) * var(--player-name-scale, 1)))/1.16 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   border-radius: 999px;
 }
 
@@ -406,9 +404,10 @@
   position: absolute;
   left: 50%;
   transform: translateX(-50%);
-  max-width: calc(var(--step) * 2 - 8px);
+  width: max-content;
+  min-width: 68px;
   padding: 2px 7px;
-  background: rgba(8, 22, 16, 0.72);
+  background: rgba(8, 22, 16, 0.78);
   pointer-events: none;
 }
 .fch-trick-cascade .pt-spot.is-even .pt-owner { bottom: calc(100% + 7px); }
@@ -432,34 +431,37 @@
 /* Peeking-Edge Score Thumbnail & Unlined Family Score Pad + Bridge T-Pad */
 .fch-score-peek {
   position: fixed;
-  right: 0;
-  top: 60px;
-  z-index: 30;
+  right: 132px;
+  top: max(6px, env(safe-area-inset-top));
+  z-index: 45;
   margin: 0;
-  padding: 8px 4px 10px 11px;
-  border: none;
-  border-radius: 10px 0 0 10px;
+  padding: 4px 10px 5px;
+  border: 1px solid rgba(31, 26, 22, 0.16);
+  border-radius: 10px;
   background: linear-gradient(180deg, #faf6ea 0%, #f2ebda 100%);
   color: #1f1a16;
-  box-shadow: -4px 4px 14px rgba(0, 0, 0, 0.34);
+  box-shadow: 0 3px 12px rgba(0, 0, 0, 0.34);
   cursor: pointer;
   overflow: hidden;
   text-align: center;
-  transform: translateX(4px);
+  transform: none;
   transition: transform 160ms cubic-bezier(.22, .8, .36, 1), box-shadow 160ms ease;
   touch-action: manipulation;
 }
-.fch-score-peek.mode-teams { padding: 8px 12px 10px; }
-.fch-score-peek.mode-bridge { padding: 8px 11px 9px; }
+body.in-game:has(#menu) .fch-score-peek {
+  right: 10px;
+}
+.fch-score-peek.mode-teams { padding: 5px 11px 6px; }
+.fch-score-peek.mode-bridge { padding: 4px 10px 5px; }
 .fch-score-peek:focus-visible {
-  transform: translateX(0);
-  box-shadow: 0 0 0 2.5px #fff, -6px 6px 18px rgba(0, 0, 0, 0.42);
+  transform: translateY(-1px);
+  box-shadow: 0 0 0 2.5px #fff, 0 5px 16px rgba(0, 0, 0, 0.42);
   outline: none;
 }
 @media (hover: hover) and (pointer: fine) {
   .fch-score-peek:not(:disabled):not([aria-disabled="true"]):hover {
-    transform: translateX(0);
-    box-shadow: -6px 6px 18px rgba(0, 0, 0, 0.42);
+    transform: translateY(-1px);
+    box-shadow: 0 5px 16px rgba(0, 0, 0, 0.42);
   }
 }
 
@@ -479,12 +481,14 @@
   display: inline-block;
   padding: 0 3px 2px;
   border-bottom: 1.2px solid rgba(46, 40, 34, 0.72);
-  font: 700 11px/1.15 ui-serif, Georgia, serif;
+  font: 600 16px/1.15 var(--book);
+  letter-spacing: -0.025em;
   color: #27201a;
   white-space: nowrap;
 }
-.peek-hdr .fch-player-name { --player-name-nominal: 11px; }
-.peek-col.is-mine .peek-hdr { max-width: 102px; overflow: hidden; text-overflow: ellipsis; }
+.peek-hdr .fch-player-name { --player-name-nominal: 16px; }
+.peek-col.is-mine { min-width: 74px; }
+.peek-col.is-mine .peek-hdr { overflow: visible; text-overflow: clip; }
 .peek-num { position: relative; display: inline-block; font-variant-numeric: tabular-nums; line-height: 1.15; }
 .peek-num.crossed { min-width: 22px; padding: 0 2px; font: 500 11px/1.15 ui-rounded, system-ui, sans-serif; color: #70675c; }
 .peek-num.crossed .paper-slash-svg {
@@ -556,11 +560,12 @@
 }
 .paper-pad-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
 .paper-pad-table thead th {
-  --paper-col-size: 15px;
-  padding: 0 4px 12px;
+  --paper-col-size: 16px;
+  padding: 0 2px 12px;
   text-align: center;
   color: #27201a;
-  font: 700 var(--paper-col-size)/1.2 ui-serif, Georgia, serif;
+  font: 600 var(--paper-col-size)/1.2 var(--book);
+  letter-spacing: -0.025em;
   border: none;
   vertical-align: bottom;
 }
@@ -568,21 +573,22 @@
   display: inline-block;
   padding: 0 2px 3px;
   border-bottom: 1.5px solid rgba(46, 40, 34, 0.78);
-  font-size: max(var(--player-name-min, 10px), calc(var(--paper-col-size, 15px) * var(--player-name-scale, 1)));
-  max-width: 100%;
-  overflow-wrap: anywhere;
-  white-space: normal;
+  font-size: max(var(--player-name-min, 12px), calc(var(--paper-col-size, 16px) * var(--player-name-scale, 1)));
+  white-space: nowrap;
 }
-.paper-col-name .fch-player-name { --player-name-nominal: var(--paper-col-size, 15px); }
+.paper-col-name .fch-player-name { --player-name-nominal: var(--paper-col-size, 16px); }
 .paper-col-sub {
-  display: block;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
   margin-top: 3px;
-  font: 500 11px/1.22 system-ui, -apple-system, sans-serif;
+  font: 600 12px/1.2 var(--book);
+  letter-spacing: -0.02em;
   color: #70675c;
-  white-space: normal;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
 }
-.paper-col-sub .fch-player-name { --player-name-nominal: 12px; }
+.paper-col-sub .fch-player-name { --player-name-nominal: 16px; white-space: nowrap; }
 .paper-pad-table tbody td { padding: 5px 3px; text-align: center; border: none; vertical-align: middle; }
 .paper-pad-blank-space { height: 120px; }
 .paper-cell-note {
@@ -632,8 +638,18 @@
 .bridge-tpad-vrule { background: rgba(46, 40, 34, 0.78); }
 .bridge-tpad-hdr { text-align: center; padding: 2px 8px 10px; }
 .bridge-tpad-hdr strong { display: block; font: 900 17px/1.1 ui-serif, Georgia, serif; letter-spacing: 0.08em; color: #1f1a16; }
-.bridge-tpad-hdr .bridge-tpad-names { display: block; font: 500 11px/1.25 system-ui, sans-serif; color: #70675c; overflow-wrap: anywhere; }
-.bridge-tpad-hdr .fch-player-name { --player-name-nominal: 12px; }
+.bridge-tpad-hdr .bridge-tpad-names {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  margin-top: 3px;
+  font: 600 12px/1.2 var(--book);
+  letter-spacing: -0.02em;
+  color: #70675c;
+  white-space: nowrap;
+}
+.bridge-tpad-hdr .fch-player-name { --player-name-nominal: 16px; white-space: nowrap; }
 .bridge-tpad-above-col {
   min-height: 76px;
   display: flex;

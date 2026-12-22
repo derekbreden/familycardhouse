@@ -259,7 +259,12 @@ function bidSlip(s, ctx, me) {
     const others = s.bidding_team.filter(id => id !== a.high_bidder).map(id => cleanSeatLabel(ctx.seats, id, me));
     if (others.length) {
       const valEl = cell('With', '');
-      appendPlayerNameGroup(valEl, others, ' · ');
+      valEl.classList.add('pc-slip-partners');
+      for (const partnerName of others) {
+        const span = element('span', 'fch-player-name', partnerName);
+        applyPlayerNameSizing(span, partnerName);
+        valEl.append(span);
+      }
     }
   }
   else if (s.called_partner_label) {
@@ -1035,14 +1040,22 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     const isHolding = table.classList.contains('pc-holding');
     const isPlaying = phase === 'play' || isHolding;
     const w = table.clientWidth, h = table.clientHeight;
+    const count = seats.childElementCount;
     const short = h < 490 && w > h;
-    const stacked = !short && (w < 740 || w < 965 && h > w * 1.24);
+    const sixRails = !short && count >= 6 && w >= 960 && h >= 640;
+    const stacked = !short && !sixRails && (w < 740 || w < 965 && h > w * 1.24);
     const columns = stacked ? 3 : 6;
-    const fit = (w - (stacked ? 20 : 28) - (columns-1)*8)/columns;
-    const size = Math.floor(Math.min(fit, stacked ? Math.min(w < 620 ? 116 : 150, h * (h < 710 ? .14 : .165))
-      : short ? Math.min(108, h * .25, w * .1) : Math.min(150, Math.max(h*.17,w*.13), h*.19)));
+    const railLane = sixRails ? Math.max(420, w - 2 * Math.floor(Math.min(248, w * 0.194)) - 36) : w;
+    const fit = (railLane - (stacked ? 20 : 28) - (columns - 1) * 8) / columns;
+    const size = Math.floor(Math.min(
+      fit,
+      stacked ? Math.min(w < 620 ? 116 : 150, h * (h < 710 ? .14 : .165))
+        : sixRails ? Math.min(118, h * .165)
+        : short ? Math.min(108, h * .25, w * .1)
+        : Math.min(150, Math.max(h * .17, w * .13), h * .19),
+    ));
     const label = Math.max(44, Math.round(size * .35));
-    const first = (stacked && currentOrdered.length > 6 || w < 990 && !short && currentOrdered.length > 10) ?
+    const first = (stacked && currentOrdered.length > 6 || w < 990 && !short && !sixRails && currentOrdered.length > 10) ?
       Math.floor(currentOrdered.length / 2) : 0;
     table.classList.toggle('pc-short',short);
     table.classList.toggle('pc-stacked',stacked);
@@ -1050,30 +1063,48 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     table.style.setProperty('--label', label+'px');
     // Base camera geometry on the viewport, independent of the phase, hand
     // count, media tracks and whose name occupies the caption.
-    const count = seats.childElementCount;
-    const row = !short && (stacked || isSeated || live || opponents.length > 4);
+    const rails = short || sixRails;
+    const twoRowSeats = !rails && stacked && count >= 5;
+    const row = !rails && (stacked || isSeated || live || opponents.length > 4);
     const leftCount = Math.floor(count / 2);
     const rightCount = count - leftCount;
     const maxRailCol = Math.max(leftCount, rightCount);
-    const threeDeep = short && maxRailCol >= 3;
-    table.classList.toggle('pc-rails',short);
-    const cameraW = Math.floor(short ? Math.min(w * .17,h * .35) : row ? Math.min((w - (count + 1)*4)/count, h*.31, 340)
-      : Math.min(w*.222,h*.308,352));
+    const threeDeep = rails && maxRailCol >= 3;
+    table.classList.toggle('pc-rails', rails);
+    const cameraW = Math.floor(
+      sixRails ? Math.min(248, w * 0.194)
+        : short ? Math.min(w * .17, h * .35)
+        : twoRowSeats ? Math.floor((w - 24) / 3)
+        : row ? Math.min((w - (count + 1) * 4) / count, h * .31, 340)
+        : Math.min(w * .222, h * .308, 352),
+    );
     const head = row && !live ? 52 : 6;
-    const backGap = Math.min(16, Math.max(6, Math.round(cameraW * .06)));
-    const backW = Math.min(cameraW*.235, h*(stacked ? .026 : threeDeep ? .034 : short ? .043 : .044),46);
-    const railFilm = Math.max(28, (threeDeep ? h/maxRailCol - 5 : h/2 - 40) - backGap - backW*1.55);
+    const backGap = Math.min(16, Math.max(4, Math.round(cameraW * (sixRails || twoRowSeats ? .03 : .06))));
+    const backW = Math.min(
+      cameraW * (sixRails ? .16 : .235),
+      h * (twoRowSeats ? .021 : stacked ? .026 : sixRails ? .028 : threeDeep ? .034 : short ? .043 : .044),
+      sixRails ? 24 : 46,
+    );
+    const railTop = sixRails ? (live ? 6 : 52) : 2;
+    const railSpan = sixRails ? (h - railTop - 6) : h;
+    const railFilm = Math.max(28, (threeDeep ? railSpan / maxRailCol - (sixRails ? 10 : 5) : h / 2 - 40) - backGap - backW * 1.55);
     const lift = Math.min(14, Math.round(size * .1));
     const tab = label + lift + 6;
     const twoRows = Math.round(size * .96) + Math.ceil(size * .60 + tab) + tab;
     // Even a two-row hand needs a lane between the far hands and the bid.
-    const filmRoom = h - head - backGap - backW*1.55 - twoRows - Math.min(26,h*.03) - 43 - 36 - 76;
-    const cameraH = Math.round(stacked ? Math.min(cameraW*1.6,h*(live ? .195 : .18),Math.max(68,filmRoom))
-      : short ? Math.min(cameraW*.64,h*.21,railFilm) : Math.min(cameraW*.78,h*.235));
-    const bottom = head + cameraH + backGap + backW*1.55;
-    const low = decision ? 0 : short ? 36 : stacked ? 43 : phase === 'auction' ? 41 : 54;
-    const lane = w * (row ? .95 : short ? .59 : .51);
-    const caption = w < 740 || short ? 36 : 28;
+    const filmRoom = h - head - backGap - backW * 1.55 - twoRows - Math.min(26, h * .03) - 43 - 36 - 76;
+    const cameraH = Math.round(
+      sixRails ? Math.min(cameraW * 0.75, railFilm, 186)
+        : twoRowSeats ? Math.min(cameraW * 0.85, h * 0.125, Math.max(66, (filmRoom - 34) / 2))
+        : stacked ? Math.min(cameraW * 1.6, h * (live ? .20 : .19), Math.max(68, filmRoom))
+        : short ? Math.min(cameraW * .64, h * .21, railFilm)
+        : Math.min(cameraW * .78, h * .235),
+    );
+    const rowPitch = cameraH + backGap + backW * 1.55 + (twoRowSeats ? 10 : 0);
+    const bottom = head + (twoRowSeats ? rowPitch * 2 - 6 : cameraH + backGap + backW * 1.55);
+    const low = decision ? 0 : rails ? 36 : stacked ? 43 : phase === 'auction' ? 41 : 54;
+    const lane = rails ? Math.max(320, w - 2 * cameraW - 28) : w * (row ? .95 : .51);
+    const caption = w < 740 || rails ? 36 : 28;
     const maxTrick = Math.min(lane * .35,160);
     const headroom = phase === 'kitty' ? 30 : isPlaying ? tab : extra ? 48 : 8;
     const fullHeight = bottom + low + caption + headroom + size * (1.4 + 1.46) + 14 + Math.min(26,h*.03);
@@ -1116,9 +1147,9 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     }
     const flyout = slip && !tight;
     const captionSpace = phase === 'auction' ? (stacked ? 30 : 39) : flyout && row ? (stacked ? 40 : 48) : 0;
-    const centerTop = short ? (live ? 3 : 55) : bottom + captionSpace + 3;
+    const centerTop = rails ? (live ? 6 : 55) : bottom + captionSpace + 3;
     const tray = phase === 'kitty' ? Math.max(low, myself.offsetHeight + 14) + reserve : low;
-    const vars = {cam:cameraW, film:cameraH, name:Math.max(12,Math.min(21,cameraW*.16)), 'back-gap':backGap, back:backW,
+    const vars = {cam:cameraW, film:cameraH, name:Math.max(16,Math.min(21,cameraW*.16)), 'back-gap':backGap, back:backW,
       'tray-top':centerTop,'tray-bottom':tray};
     for (const [key,value] of Object.entries(vars)) table.style.setProperty('--'+key,value+'px');
     table.classList.toggle('pc-row',row);
@@ -1127,7 +1158,7 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
       // Reserve the confirmation and turn before fitting a full kitty into the hand.
       const needed = centerTop + Math.max(tray, myself.offsetHeight + 10) + (center.firstElementChild?.offsetHeight || 0) + 7;
       extra.style.setProperty('--controls', Math.ceil(needed)+'px');
-      extra.style.setProperty('--fan-inset', (short ? cameraW + 8 : 0)+'px');
+      extra.style.setProperty('--fan-inset', (rails ? cameraW + 12 : 0)+'px');
       table.style.setProperty('--space', extra.offsetHeight+'px');
     }
     if (phase === 'kitty') {
@@ -1161,34 +1192,38 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
       const left = place <= leftCount;
       const colCount = left ? leftCount : rightCount;
       const colIdx = left ? place - 1 : place - leftCount - 1;
-      const x = short ? (left ? cameraW/2+4 : w-cameraW/2-4)
-        : row ? (i+.5)*w/count : edge ? (i === 0 ? .125 : .875)*w : (.5+(i-(count-1)/2)*.25)*w;
-      chair.style.left = x+'px';
+      const gridCol = i % 3;
+      const gridRow = Math.floor(i / 3);
+      const rowCount = gridRow === 0 ? Math.min(3, count) : count - 3;
+      const x = rails ? (left ? cameraW / 2 + (sixRails ? 10 : 4) : w - cameraW / 2 - (sixRails ? 10 : 4))
+        : twoRowSeats ? (gridCol + .5 + (3 - rowCount) / 2) * w / 3
+        : row ? (i + .5) * w / count : edge ? (i === 0 ? .125 : .875) * w : (.5 + (i - (count - 1) / 2) * .25) * w;
+      chair.style.left = x + 'px';
       const railY = colCount >= 3
-        ? 2 + colIdx * (h / colCount)
-        : (colCount === 2 ? (colIdx === 0 ? 3 : h * .5) : h * .25);
-      const sideTop = Math.max(118,h*.19);
-      chair.style.top = (short ? railY : row || !edge ? head : sideTop)+'px';
+        ? railTop + colIdx * (railSpan / colCount)
+        : (colCount === 2 ? (colIdx === 0 ? railTop : railTop + railSpan * .5) : railTop + railSpan * .25);
+      const sideTop = Math.max(118, h * .19);
+      chair.style.top = (rails ? railY : twoRowSeats ? head + gridRow * rowPitch : row || !edge ? head : sideTop) + 'px';
       const slip = chair.querySelector('.pc-slip');
       if (slip) {
         const width = slip.offsetWidth;
-        const origin = short || row || edge ? x : i < count/2 ? x-(cameraW+width)/2-7 : x+(cameraW+width)/2+7;
+        const origin = rails || row || edge ? x : i < count/2 ? x-(cameraW+width)/2-7 : x+(cameraW+width)/2+7;
         slip.style.left = Math.max(4,Math.min(w-width-4,origin-width/2)) - x + cameraW/2+'px';
         const byBidder = Math.min(49,sideTop-head-slip.offsetHeight-15);
-        slip.style.top = (short || row ? bottom-head : edge ? -slip.offsetHeight-5 : byBidder)+'px';
+        slip.style.top = (rails || row ? (twoRowSeats ? cameraH + backGap + backW * 1.55 : bottom - head) : edge ? -slip.offsetHeight-5 : byBidder)+'px';
       }
     });
-    const top = short ? centerTop : bottom + (row && flyout ? captionSpace : 0) + 5;
-    const rail = short ? cameraW + 9 : 6;
+    const top = rails ? centerTop : bottom + (row && flyout ? captionSpace : 0) + 5;
+    const rail = rails ? cameraW + (sixRails ? 18 : 9) : 6;
     table.style.setProperty('--result-left',rail+'px');
     let base = low;
     if (ownSeat) {
       const room = area - top - caption - 6;
-      const side = !row && !short;
+      const side = !row && !rails;
       ownSeat.classList.toggle('pc-small-home', stacked && w < 560 && h < 660);
-      const compact = (stacked || room < size * 1.28 + backW * 1.55 + 62 || short) && w - (short ? cameraW * 2 : 0) >= 560;
+      const compact = (stacked || room < size * 1.28 + backW * 1.55 + 62 || rails) && w - (rails ? cameraW * 2 : 0) >= 560;
       ownSeat.classList.toggle('pc-inline-home', compact || side && w > 1020);
-      const edge = short ? cameraW + 9 : Math.min(32, Math.max(9,w*.024));
+      const edge = rails ? cameraW + (sixRails ? 18 : 9) : Math.min(32, Math.max(9,w*.024));
       ownSeat.style.right = edge+'px';
       const right = edge + ownSeat.offsetWidth + 8;
       const left = slip && tight ? rail + slip.offsetWidth + 5 : rail;
@@ -1212,19 +1247,19 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
       const other = opponents.findIndex(o => o.id === dealer) + 1;
       const chair = seats.querySelector('[data-place="' + other + '"]');
       const leftSide = chair && parseFloat(chair.style.left) <= w/2;
-      const edge = row || short ? rail + 5 : 15;
+      const edge = row || rails ? rail + 5 : 15;
       const x = leftSide ? edge : w - edge - resting.offsetWidth;
       const dealerHere = dealer === me;
       const together = !s.current_trick?.length && s.last_trick && s.last_trick.winner !== me &&
         (opponents.findIndex(o => o.id === s.last_trick.winner) < leftCount) === !!leftSide;
-      const high = row || short ? top + 4 : Math.max(top, Math.max(118,h*.19) + cameraH + backGap + backW*1.55) + 8;
+      const high = row || rails ? top + 4 : Math.max(top, Math.max(118,h*.19) + cameraH + backGap + backW*1.55) + 8;
       const low = area - base - resting.offsetHeight - 8;
       resting.style.left = x + 'px';
       resting.style.top = (dealerHere || together ? Math.max(high, low) : high) + 'px';
     }
     if (hand) {
       hand.style.height = height+'px';
-      const handWidth = short ? w - 2*cameraW - 16 : w;
+      const handWidth = rails ? w - 2 * cameraW - (sixRails ? 32 : 16) : w;
       hand.querySelectorAll('.pc-held').forEach((btn,i) => {
         const top = i < first, total = top ? first : currentOrdered.length-first;
         const inset = stacked ? Math.max(3, Math.min(10,(handWidth - size - (total-1)*44)/2)) : 10;

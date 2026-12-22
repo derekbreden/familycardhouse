@@ -301,14 +301,14 @@ export function patchSeatPod(pod, opts = {}) {
     }
   }
 
-  if (nameRow) {
+  if (frame) {
     if (isDealer !== undefined) {
-      let puck = nameRow.querySelector('.fch-dealer-puck');
+      let puck = frame.querySelector(':scope > .fch-dealer-puck');
       if (isDealer) {
         if (!puck) {
           puck = element('span', 'fch-dealer-puck', 'D');
           puck.title = 'Dealer';
-          nameRow.prepend(puck);
+          frame.append(puck);
         }
       } else if (puck) {
         puck.remove();
@@ -316,13 +316,11 @@ export function patchSeatPod(pod, opts = {}) {
     }
 
     if (pegDotColor !== undefined) {
-      let dot = nameRow.querySelector('.fch-peg-name-dot');
+      let dot = frame.querySelector(':scope > .fch-peg-name-dot');
       if (pegDotColor) {
         if (!dot) {
           dot = element('span', 'fch-peg-name-dot');
-          const before = nameRow.querySelector('.fch-deck-swatch') || nameText;
-          if (before) nameRow.insertBefore(dot, before);
-          else nameRow.append(dot);
+          frame.append(dot);
         }
         if (dot.style.background !== pegDotColor) dot.style.background = pegDotColor;
       } else if (dot) {
@@ -331,12 +329,11 @@ export function patchSeatPod(pod, opts = {}) {
     }
 
     if (deckIndex !== undefined) {
-      let sw = nameRow.querySelector('.fch-deck-swatch');
+      let sw = frame.querySelector(':scope > .fch-deck-swatch');
       if (deckIndex != null) {
         if (!sw) {
           sw = element('span', 'fch-deck-swatch');
-          if (nameText) nameRow.insertBefore(sw, nameText);
-          else nameRow.append(sw);
+          frame.append(sw);
         }
         const key = String(deckIndex);
         if (sw.dataset.deckIndex !== key) {
@@ -632,10 +629,17 @@ export function mountTableScaffold(root, scope, buildShell, { key = '', reset = 
       return pod;
     };
 
-    const parlor = ({ seats, orderedSeatIds, mySeatId, onlineSeatIds, video, extraClass = '' }) => {
+    const parlor = ({
+      seats,
+      orderedSeatIds,
+      mySeatId,
+      onlineSeatIds,
+      video,
+      extraClass = '',
+      uniformLayout = null,
+    }) => {
       const { opponents } = seatsClockwiseFrom(seats, orderedSeatIds, mySeatId);
       const onlineSet = new Set(onlineSeatIds || (seats || []).map((s) => s.id));
-      const { leftSeats, topSeats, rightSeats } = partitionOpponents(opponents);
 
       const makePod = (seat) => seatPod(seat, {
         isOnline: onlineSet.has(seat.id),
@@ -643,34 +647,48 @@ export function mountTableScaffold(root, scope, buildShell, { key = '', reset = 
         calloutSide: 'below',
       });
 
-      const table = element('div', 'fch-parlor-table' + (extraClass ? ` ${extraClass}` : ''));
+      const table = element(
+        'div',
+        'fch-parlor-table'
+          + (extraClass ? ` ${extraClass}` : '')
+          + (uniformLayout ? ` is-uniform layout-${uniformLayout}` : ''),
+      );
       table.style.setProperty('--chairs', Math.max(1, Math.min(4, opponents.length)));
 
-      if (topSeats.length) {
-        const topRow = element('div', 'fch-perimeter-top');
-        for (const s of topSeats) topRow.append(makePod(s));
-        table.append(topRow);
-      }
-
-      const hasSides = leftSeats.length > 0 || rightSeats.length > 0;
-      const middle = element('div', 'fch-perimeter-middle' + (hasSides ? '' : ' no-sides'));
-
-      if (hasSides) {
-        const leftCol = element('div', 'fch-side-col');
-        for (const s of leftSeats) leftCol.append(makePod(s));
-        middle.append(leftCol);
-      }
-
+      let seatsGrid = null;
       const arenaCenter = element('div', 'fch-arena-center');
-      middle.append(arenaCenter);
 
-      if (hasSides) {
-        const rightCol = element('div', 'fch-side-col');
-        for (const s of rightSeats) rightCol.append(makePod(s));
-        middle.append(rightCol);
+      if (uniformLayout) {
+        seatsGrid = element('div', `fch-uniform-seats layout-${uniformLayout}`);
+        for (const s of opponents) seatsGrid.append(makePod(s));
+        table.append(seatsGrid, arenaCenter);
+      } else {
+        const { leftSeats, topSeats, rightSeats } = partitionOpponents(opponents);
+        if (topSeats.length) {
+          const topRow = element('div', 'fch-perimeter-top');
+          for (const s of topSeats) topRow.append(makePod(s));
+          table.append(topRow);
+        }
+
+        const hasSides = leftSeats.length > 0 || rightSeats.length > 0;
+        const middle = element('div', 'fch-perimeter-middle' + (hasSides ? '' : ' no-sides'));
+
+        if (hasSides) {
+          const leftCol = element('div', 'fch-side-col');
+          for (const s of leftSeats) leftCol.append(makePod(s));
+          middle.append(leftCol);
+        }
+
+        middle.append(arenaCenter);
+
+        if (hasSides) {
+          const rightCol = element('div', 'fch-side-col');
+          for (const s of rightSeats) rightCol.append(makePod(s));
+          middle.append(rightCol);
+        }
+
+        table.append(middle);
       }
-
-      table.append(middle);
 
       const patchOpponents = ({
         seats: nextSeats,
@@ -696,14 +714,26 @@ export function mountTableScaffold(root, scope, buildShell, { key = '', reset = 
         }
       };
 
-      return { table, arenaCenter, opponents, patchOpponents };
+      return { table, arenaCenter, opponents, patchOpponents, seatsGrid };
     };
 
-    const dock = ({ mySeatId, myName, myFloorName, video = null, prefs = null, extraClass = '' } = {}) => {
+    const dock = ({
+      mySeatId,
+      myName,
+      myFloorName,
+      video = null,
+      prefs = null,
+      extraClass = '',
+      externalSelfSlot = false,
+    } = {}) => {
       const dockEl = element(
         'div',
-        'fch-player-dock' + (extraClass ? ` ${extraClass}` : '') + (prefs?.handedness === 'left' ? ' left-handed' : ''),
+        'fch-player-dock'
+          + (extraClass ? ` ${extraClass}` : '')
+          + (externalSelfSlot ? ' no-self-slot' : '')
+          + (prefs?.handedness === 'left' ? ' left-handed' : ''),
       );
+      const selfCalloutSide = externalSelfSlot ? 'below' : 'above';
       const selfPod = seatPod(
         { id: mySeatId || 'me', name: myName || 'You' },
         {
@@ -711,7 +741,7 @@ export function mountTableScaffold(root, scope, buildShell, { key = '', reset = 
           isSelf: true,
           isOnline: true,
           mediaState: video?.getSeatMediaState?.(mySeatId) ?? null,
-          calloutSide: 'above',
+          calloutSide: selfCalloutSide,
         },
       );
       // Permanent companion group keeps selfPod at a stable parent so adding/removing
@@ -722,7 +752,11 @@ export function mountTableScaffold(root, scope, buildShell, { key = '', reset = 
 
       const fanWrap = element('div', 'fch-dock-fan-wrap');
       const utilWrap = element('div', 'fch-dock-utility');
-      dockEl.append(selfSlot, fanWrap, utilWrap);
+      if (externalSelfSlot) {
+        dockEl.append(fanWrap, utilWrap);
+      } else {
+        dockEl.append(selfSlot, fanWrap, utilWrap);
+      }
 
       const patchDock = ({
         mySeatId: nextId = mySeatId,
@@ -759,7 +793,7 @@ export function mountTableScaffold(root, scope, buildShell, { key = '', reset = 
           deckIndex,
           calloutText,
           calloutKind,
-          calloutSide: 'above',
+          calloutSide: selfCalloutSide,
         });
         if (companionEl && companionEl !== selfCompanionEl) {
           companionEl.remove();

@@ -414,19 +414,27 @@ struct PitchGameView: View {
         } else if state.auction.highBidder == seat {
             let size: CGFloat = small ? 10 : 14
             let bidderName = name(seat)
-            let bidderFloor = CGFloat(PlayerName.fontSize(for: bidderName))
             let bidderHeadingSize = named ? CGFloat(PlayerName.displayFontSize(for: bidderName, preferred: Double(size))) : size
+            let bidderMinScale = named ? CGFloat(PlayerName.minimumScaleFactor(for: bidderName, nominalSize: Double(bidderHeadingSize))) : 0.68
+            let extraTeammates = state.partnerRevealed && state.biddingTeam.count > 2
+                ? state.biddingTeam.filter { $0 != seat }.map(name)
+                : []
+            let revealedPartner = state.partnerRevealed ? state.partnerSeat : nil
+            let revealedPartners: [String] = state.goingAlone
+                ? []
+                : (!extraTeammates.isEmpty ? extraTeammates : (revealedPartner.map { [name($0)] } ?? []))
+            let dividerHeight: CGFloat = revealedPartners.count > 1 ? size * 3.4 : size * 2.6
             HStack(spacing: size * 0.4) {
                 VStack(spacing: 2) {
                     Text(named ? "\(bidderName)’s bid" : "Bid")
                         .font(.system(size: bidderHeadingSize, weight: .medium))
-                        .lineLimit(1).minimumScaleFactor(named ? bidderFloor / bidderHeadingSize : 0.68)
+                        .lineLimit(1).minimumScaleFactor(bidderMinScale)
                     Text(state.auction.highBidMoon ? "Moon" : "\(state.auction.highBid ?? 0)")
                         .font(.system(size: size * 1.4, weight: .bold))
                         .overlay(Ellipse().stroke(lineWidth: 1.3).padding(.horizontal, -3).rotationEffect(.degrees(-9)))
                 }
                 if let trump = state.trump {
-                    Divider().frame(height: size * 2.6)
+                    Divider().frame(height: dividerHeight)
                     VStack(spacing: 2) {
                         Text("Trump").lineLimit(1).minimumScaleFactor(0.75)
                         Image(systemName: trump.playingSuit.sfSymbolName)
@@ -435,25 +443,31 @@ struct PitchGameView: View {
                             .accessibilityLabel(trump.rawValue)
                     }
                 }
-                let extraTeammates = state.partnerRevealed && state.biddingTeam.count > 2
-                    ? state.biddingTeam.filter { $0 != seat }.map(name)
-                    : []
-                if state.goingAlone || state.partnerSeat != nil || !extraTeammates.isEmpty || state.calledPartnerLabel != nil {
-                    let partner = state.partnerRevealed ? state.partnerSeat : nil
-                    let teamStr = extraTeammates.isEmpty ? nil : extraTeammates.joined(separator: " · ")
-                    let value = state.goingAlone ? "Alone" : (partner.map(name) ?? teamStr ?? state.calledPartnerLabel ?? "")
-                    let isPlayerPartner = !state.goingAlone && (partner != nil || !extraTeammates.isEmpty)
-                    let partnerBasis = partner.map(name) ?? extraTeammates.min(by: { $0.count < $1.count })
-                    let partnerFloor = partnerBasis.map { CGFloat(PlayerName.fontSize(for: $0)) }
-                    let partnerSize = partnerBasis.map { CGFloat(PlayerName.displayFontSize(for: $0, preferred: Double(size * 1.3))) } ?? (size * 1.3)
-                    Divider().frame(height: size * 2.6)
+                if state.goingAlone || !revealedPartners.isEmpty || state.calledPartnerLabel != nil {
+                    Divider().frame(height: dividerHeight)
                     VStack(spacing: 2) {
-                        Text(state.goingAlone ? "Play" : (partner == nil && teamStr == nil) ? "Call" : "With").lineLimit(1)
-                        Text(value)
-                            .font(.system(size: isPlayerPartner ? partnerSize : size * 1.3, weight: .bold))
-                            .foregroundStyle(paperSuitInk(for: value))
-                            .lineLimit(1).minimumScaleFactor(isPlayerPartner ? (partnerFloor ?? partnerSize) / partnerSize : 0.62)
-                            .frame(maxWidth: max(size * 6.5, 76))
+                        Text(state.goingAlone ? "Play" : revealedPartners.isEmpty ? "Call" : "With").lineLimit(1)
+                        if !revealedPartners.isEmpty {
+                            VStack(spacing: 1) {
+                                ForEach(Array(revealedPartners.enumerated()), id: \.offset) { _, teammate in
+                                    let pSize = CGFloat(PlayerName.displayFontSize(for: teammate, preferred: Double(size * 1.3)))
+                                    let pMinScale = CGFloat(PlayerName.minimumScaleFactor(for: teammate, nominalSize: Double(pSize)))
+                                    Text(teammate)
+                                        .font(.system(size: pSize, weight: .bold))
+                                        .foregroundStyle(ScorePadPalette.inkHeader)
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(pMinScale)
+                                }
+                            }
+                            .frame(minWidth: 74)
+                        } else {
+                            let value = state.goingAlone ? "Alone" : (state.calledPartnerLabel ?? "")
+                            Text(value)
+                                .font(.system(size: size * 1.3, weight: .bold))
+                                .foregroundStyle(paperSuitInk(for: value))
+                                .lineLimit(1).minimumScaleFactor(0.68)
+                                .frame(maxWidth: max(size * 6.5, 76))
+                        }
                     }
                 }
             }
@@ -461,7 +475,7 @@ struct PitchGameView: View {
             .foregroundStyle(ScorePadPalette.inkHeader)
             .padding(.vertical, 4).padding(.horizontal, 6)
             .background(ScorePadPalette.paperTop, in: RoundedRectangle(cornerRadius: 5))
-            .frame(maxWidth: maxWidth ?? (small ? 185 : 260))
+            .frame(maxWidth: maxWidth ?? (small ? 216 : 290))
             .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -532,7 +546,8 @@ struct PitchGameView: View {
             if owner { bidInfo(seatID, small: small) }
             chair {
                 Text("You")
-                    .font(.system(size: small ? 14 : 17, weight: .semibold))
+                    .font(.system(size: CGFloat(PlayerName.displayFontSize(for: "You", preferred: small ? 16 : 17)), weight: .semibold))
+                    .lineLimit(1)
                     .foregroundStyle(.white)
                 if count > 0 {
                     PitchBacks(seat: seatID, name: "You", count: count, summary: nil, opening: nil,
@@ -636,20 +651,34 @@ struct PitchGameView: View {
                     let tucked = CGFloat(play.burnedCards.count) * layout.tuck
                     let slot = (i == places - 1 ? size : min(size, step)) + tucked
                     let seatLabel = name(play.seat)
-                    let mark = seatLabel + (i == 0 ? " led" : "")
-                    let caption = won ? "✓ " + seatLabel : mark
-                    let captionFloor = CGFloat(PlayerName.fontSize(for: seatLabel))
                     let captionSize = CGFloat(PlayerName.displayFontSize(for: seatLabel, preferred: Double(label * 0.69)))
-                    let captionX = paperX - (size - slot) / 2 - tucked
+                    let captionMinScale = CGFloat(PlayerName.minimumScaleFactor(for: seatLabel, nominalSize: Double(captionSize)))
+                    let captionWidth = max(slot - 2, won ? 84 : 74)
+                    let rawX = paperX - (size - slot) / 2 - tucked
+                    let captionX = min(max(captionWidth / 2 + 4, rawX), width - captionWidth / 2 - 4)
                     let captionY = center + size * 0.72 + label / 2
-                    Text(caption)
-                        .font(.system(size: captionSize, weight: .semibold))
-                        .lineLimit(2).multilineTextAlignment(tucked > 0 ? .trailing : .center)
-                        .minimumScaleFactor(captionFloor / captionSize)
-                        .foregroundStyle(won ? CardHandTone.feltMint : Color.white)
-                        .frame(width: max(slot - 3, 56), alignment: tucked > 0 ? .trailing : .center)
-                        .position(x: captionX, y: captionY)
-                        .accessibilityHidden(true)
+                    VStack(spacing: 0) {
+                        HStack(spacing: 2) {
+                            if won {
+                                Text("✓")
+                                    .font(.system(size: max(11, captionSize * 0.88), weight: .bold))
+                            }
+                            Text(seatLabel)
+                                .font(.system(size: captionSize, weight: .semibold))
+                                .lineLimit(1)
+                                .minimumScaleFactor(captionMinScale)
+                        }
+                        if i == 0 && !won {
+                            Text("led")
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(Color.white.opacity(0.76))
+                                .lineLimit(1)
+                        }
+                    }
+                    .foregroundStyle(won ? CardHandTone.feltMint : Color.white)
+                    .frame(width: captionWidth, alignment: tucked > 0 ? .trailing : .center)
+                    .position(x: captionX, y: captionY)
+                    .accessibilityHidden(true)
                 }
             }
             if let shown = state.showingOff, places > plays.count {
@@ -657,17 +686,18 @@ struct PitchGameView: View {
                 let from = release?.source(shown.card, seat: shown.seat, chair: sourceFor(shown.seat))
                 let face = paper(shown.card, width: card, onTable: true)
                 let shownLabel = name(shown.seat)
-                let shownFloor = CGFloat(PlayerName.fontSize(for: shownLabel))
                 let shownSize = CGFloat(PlayerName.displayFontSize(for: shownLabel, preferred: Double(label * 0.69)))
+                let shownMinScale = CGFloat(PlayerName.minimumScaleFactor(for: shownLabel, nominalSize: Double(shownSize)))
                 PitchFaceUpCard(paper: face, origin: from, center: aim, degrees: 5)
                     .accessibilityLabel("\(shownLabel) showing \(face.spokenName)")
                     .onChange(of: aim, initial: true) { _, point in trickClosing.shownPlace = (point, card) }
                     .zIndex(9)
                 Text(shownLabel)
                     .font(.system(size: shownSize, weight: .semibold))
-                    .foregroundStyle(.white).lineLimit(2).multilineTextAlignment(.center)
-                    .minimumScaleFactor(shownFloor / shownSize)
-                    .frame(width: max(card, 60))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .minimumScaleFactor(shownMinScale)
+                    .frame(width: max(card, 74))
                     .position(x: aim.x, y: center + card * 0.73 + label / 2)
                     .accessibilityHidden(true)
             }
@@ -814,35 +844,56 @@ struct PitchGameView: View {
         let naturalStep: CGFloat = first == 0 ? 0 : rowStep
         let opponents = clockwiseOpponents
         let chairs = displayedSeats(short: short)
-        let row = !short && (stacked || chairs.count > 3)
+        let sixRails = !short && chairs.count >= 6 && w >= 920 && h >= 620
+        let rails = short || sixRails
+        let twoRowSeats = !rails && stacked && chairs.count >= 6
+        let row = !rails && (stacked || chairs.count > 3)
         let leftRailCount = chairs.count / 2
         let rightRailCount = chairs.count - leftRailCount
         let maxRailCount = max(leftRailCount, rightRailCount)
-        let threeDeep = short && maxRailCount >= 3
+        let threeDeep = rails && maxRailCount >= 3
         let middle = leftRailCount
         let n = CGFloat(max(1, chairs.count))
-        let rail = min(w * 0.17, h * 0.37)
+        let rail = sixRails ? min(244, w * 0.194) : min(w * 0.17, h * 0.37)
         let gap: CGFloat = phone ? 4 : 6
-        let camera = max(24, short ? rail : row ? min((w - (n + 1) * gap) / n, h * 0.31, 340) : min(w * 0.222, h * 0.32, 352))
-        let cardGap = min(16, max(6, camera * 0.06))
-        let back = max(12, min(camera * 0.235, h * (stacked ? 0.029 : threeDeep ? 0.034 : short ? 0.043 : 0.048), 46))
-        let railFilm = max(38, (threeDeep ? h / 3 - 29 : h / 2 - 47) - cardGap - back * 1.55)
-        let film = stacked ? min(camera * 1.6, h * 0.195) :
-            short ? min(camera * 0.78, h * 0.25, railFilm) : min(camera * 0.78, h * 0.235)
+        let camera = max(
+            24,
+            rails ? rail
+                : twoRowSeats ? floor((w - 24) / 3)
+                : row ? min((w - (n + 1) * gap) / n, h * 0.31, 340)
+                : min(w * 0.222, h * 0.32, 352)
+        )
+        let cardGap = min(16, max(4, camera * (sixRails || twoRowSeats ? 0.03 : 0.06)))
+        let back = max(
+            12,
+            min(
+                camera * (sixRails ? 0.16 : 0.235),
+                h * (twoRowSeats ? 0.021 : stacked ? 0.029 : sixRails ? 0.028 : threeDeep ? 0.034 : short ? 0.043 : 0.048),
+                sixRails ? 24 : 46
+            )
+        )
+        let railFilm = max(38, (threeDeep ? h / CGFloat(maxRailCount) - (sixRails ? 14 : 29) : h / 2 - 47) - cardGap - back * 1.55)
+        let film = sixRails ? min(camera * 0.75, railFilm, 183)
+            : twoRowSeats ? min(camera * 0.85, h * 0.125)
+            : stacked ? min(camera * 1.6, h * 0.195)
+            : short ? min(camera * 0.78, h * 0.25, railFilm)
+            : min(camera * 0.78, h * 0.235)
         let chairH = film + cardGap + back * 1.55
+        let twoRowPitch = chairH + 8
+        let totalHeaderH = twoRowSeats ? twoRowPitch * 2 : chairH
         let hasBid = state.auction.highBidder != nil && state.auction.highBidder != seatID
         let fieldStep = reserveLane && stacked && trick.handCount > 6 ? rowStep : naturalStep
         let naturalHeight = visible + fieldStep + above
-        let tight = hasBid && ((threeDeep && snapshot.phase != "auction") || (play && stacked && h - margin - naturalHeight - chairH < 292))
-        let infoH: CGFloat = snapshot.phase == "auction" ? 26 : (row || short) && hasBid && !tight ? (stacked || short ? 42 : 54) : 0
-        let controlTop = short ? 0 : chairH + (scoring ? 0 : infoH) + 10
-        let handWidth = short ? w - rail * 2 - 16 : w
+        let tight = hasBid && ((threeDeep && snapshot.phase != "auction") || (play && stacked && h - margin - naturalHeight - totalHeaderH < 292))
+        let infoH: CGFloat = snapshot.phase == "auction" ? 26 : (row || rails) && hasBid && !tight ? (stacked || rails ? 42 : 54) : 0
+        let controlTop = rails ? 0 : totalHeaderH + (scoring ? 0 : infoH) + 10
+        let handWidth = rails ? w - rail * 2 - (sixRails ? 28 : 16) : w
         let declaring = state.legal.canChooseTrump && isMyTurn && !play
         let choices = declaring && trumpChoice.partnerStepActive && state.legal.callPartnerRequired
             ? trumpChoice.selected.map(partnerCardOptions) : nil
         let minimumStep = min(naturalStep, ceil(card * 0.69))
         let aboveHand = h - controlTop - margin - above - visible
-        let call = PitchCallLayout(width: row ? w - 20 : short ? handWidth : w * 0.51,
+        let call = PitchCallLayout(width: row ? w - 20 : rails ? handWidth : w * 0.51,
                                    available: max(1, aboveHand - minimumStep), options: choices?.count)
         let stepY = declaring ? min(naturalStep, max(minimumStep, aboveHand - call.height)) : naturalStep
         let handHeight = exchanging ? min(h * 0.42, 290) : visible + (play ? fieldStep : stepY) + above
@@ -863,11 +914,11 @@ struct PitchGameView: View {
         let places = PitchHandPlaces(width: handWidth, card: card, first: first, stepY: stepY,
                                      lowCenter: CGPoint(x: w / 2, y: h - margin - visible + card * 0.7),
                                      left: prefs.handedness == .left)
-        let stageWidth = row ? w - 16 : short ? handWidth - 16 : w * 0.51
+        let stageWidth = row ? w - 16 : rails ? handWidth - 16 : w * 0.51
         let stageHeight = kitty ? min(opponents.count > 4 ? 160 : 110, max(46, controlHeight - 30)) : controlHeight
         let stageY = controlTop + (controlHeight - stageHeight + (kitty ? 30 : 0)) / 2
         let stage = CGRect(x: (w - stageWidth) / 2, y: stageY, width: stageWidth, height: stageHeight)
-        let corner = CGPoint(x: short ? rail + 16 : 14, y: field - 24)
+        let corner = CGPoint(x: rails ? rail + 16 : 14, y: field - 24)
         let piles = PitchPiles(stage, discardCorner: play && state.stockCount == 0 ? corner : nil)
         let actorY = field - turnSpace / 2
         let pileAtHome = !state.outHands.isEmpty && nextDealer == seatID && !chairs.contains(seatID)
@@ -906,12 +957,16 @@ struct PitchGameView: View {
             let left = i < middle
             let colCount = left ? leftRailCount : rightRailCount
             let colIdx = left ? i : i - leftRailCount
-            let desktopX = side ? (left ? 0.125 : 0.875) : 0.5 + (CGFloat(i) - (n-1)/2) * 0.25
-            let x = short ? (left ? rail/2+4 : w-rail/2-4) : row ? w * (CGFloat(i) + 0.5) / n : w * desktopX
+            let gridCol = i % 3
+            let gridRow = i / 3
+            let desktopX = side ? (left ? 0.125 : 0.875) : 0.5 + (CGFloat(i) - (n - 1) / 2) * 0.25
+            let x = rails ? (left ? rail / 2 + (sixRails ? 10 : 4) : w - rail / 2 - (sixRails ? 10 : 4))
+                : twoRowSeats ? w * (CGFloat(gridCol) + 0.5) / 3.0
+                : row ? w * (CGFloat(i) + 0.5) / n : w * desktopX
             let railY: CGFloat = colCount >= 3
                 ? 2 + CGFloat(colIdx) * (h / CGFloat(colCount))
                 : (colCount == 2 ? (colIdx == 0 ? 2 : h * 0.5) : h * 0.25)
-            let top = short ? railY : row || !side ? 4 : h * 0.19
+            let top = rails ? railY : twoRowSeats ? 4 + CGFloat(gridRow) * twoRowPitch : row || !side ? 4 : h * 0.19
             return CGPoint(x: x, y: top)
         }
         func handPosition(_ seat: String) -> CGPoint {
@@ -946,11 +1001,11 @@ struct PitchGameView: View {
                     .position(x: x, y: top + chairH / 2)
                     .animation(bidMotion, value: actor)
                 if seat != seatID && !scoring && !tight {
-                    let below = row || short || snapshot.phase == "auction"
+                    let below = row || rails || snapshot.phase == "auction"
                     let slipX = below || side ? x : x + (left ? -1 : 1) * (camera/2 + 98)
                     let slipY = below ? top + chairH + infoH/2 + 1 : side ? top - 31 : 39
-                    let inset: CGFloat = snapshot.phase == "auction" ? 31 : stacked || short ? 76 : 99
-                    bidInfo(seat, small: stacked || short)
+                    let inset: CGFloat = snapshot.phase == "auction" ? 31 : stacked || rails ? 76 : 99
+                    bidInfo(seat, small: stacked || rails)
                         .position(x: min(max(inset, slipX), w-inset), y: slipY)
                         .animation(bidMotion, value: state.auction.history.count)
                 }
