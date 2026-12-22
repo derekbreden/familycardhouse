@@ -19,18 +19,18 @@ struct GameShelfView: View {
                 })
                 .transition(.opacity)
             } else {
-                GeometryReader { geometry in
-                    let size = geometry.size
-                    let columns = typeSize.isAccessibilitySize ? 1 : (size.width >= 620 ? 3 : 2)
-                    let content = picker(size: size, columns: columns)
+                FullBleedTopContainer { fullSize, topInset in
+                    let columns = typeSize.isAccessibilitySize ? 1 : (fullSize.width >= 620 ? 3 : 2)
+                    let content = picker(fullSize: fullSize, topInset: topInset, columns: columns)
                     ViewThatFits(in: .vertical) {
                         content
                         ScrollView { content }
                             .scrollBounceBehavior(.basedOnSize)
+                            .ignoresSafeArea(edges: .top)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                .background(FeltBackgroundView(style: .house))
+                .background(FeltBackgroundView(style: .houseMelt))
                 .foregroundStyle(HousePalette.brandCreamText)
                 .sheet(isPresented: $showGuide) {
                     HouseGamesGuideView(session: session)
@@ -44,103 +44,139 @@ struct GameShelfView: View {
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: showFamily)
     }
 
-    private func picker(size: CGSize, columns: Int) -> some View {
+    private func picker(fullSize: CGSize, topInset: CGFloat, columns: Int) -> some View {
         let games = GameKind.allCases
+        let safeHeight = max(360, fullSize.height - topInset)
         let wide = columns == 3
-        let compact = size.height < 680
+        let compact = safeHeight < 680
         let gap: CGFloat = compact ? 9 : (wide ? 18 : 12)
-        let headingAndNavigation: CGFloat = compact ? 190 : 221
-        let height = (size.height - headingAndNavigation + gap) / CGFloat(games.count / columns) - gap
-        let rowHeight = max(106, min(height, wide ? 268 : 206))
-        let cardWidth = min(size.width * 0.112, rowHeight * (compact ? 0.22 : 0.25), wide ? 65 : 48)
-        return VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Button {
-                    HouseHaptics.light()
-                    dismiss()
-                } label: {
-                    Label("Home", systemImage: "chevron.backward")
-                        .padding(.horizontal, 8)
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
+        let visibleSceneHeight: CGFloat = if wide {
+            max(fullSize.width * 260 / 1440, min(172, safeHeight * 0.21))
+        } else if compact {
+            min(118, max(96, safeHeight * 0.175))
+        } else {
+            min(156, max(144, fullSize.width * 0.376))
+        }
+        let sceneScale = max(fullSize.width / 1440, visibleSceneHeight / 316)
+        let corbelBottom = 246 * sceneScale
+        let meltOverlap = max(0, visibleSceneHeight - corbelBottom - 6)
+        let headingAndNavigation: CGFloat = (visibleSceneHeight - meltOverlap) + (compact ? 116 : 140)
+        let rowCount = CGFloat(max(1, games.count / columns))
+        let height = (safeHeight - headingAndNavigation + gap) / rowCount - gap
+        let rowHeight = max(106, min(height, wide ? 268 : 200))
+        let cardWidth = min(fullSize.width * 0.112, rowHeight * (compact ? 0.22 : 0.25), wide ? 65 : 48)
+        return VStack(spacing: 0) {
+            HouseSceneHeader(.gameShelf, topBleed: topInset)
+                .frame(height: visibleSceneHeight + topInset)
+                .overlay(alignment: .top) {
+                    HStack {
+                        Button {
+                            HouseHaptics.light()
+                            dismiss()
+                        } label: {
+                            Label("Home", systemImage: "chevron.backward")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(HousePalette.brandCreamText)
+                                .padding(.horizontal, 12)
+                                .frame(minHeight: 36)
+                                .background(HousePalette.brandFelt.opacity(0.88), in: Capsule(style: .circular))
+                                .overlay(
+                                    Capsule(style: .circular)
+                                        .strokeBorder(HousePalette.brandCreamText.opacity(0.22), lineWidth: 1)
+                                )
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(FeltChromePressStyle(cornerRadius: 22))
+                        Spacer()
+                        Button {
+                            HouseHaptics.light()
+                            session.showPrefsSheet = true
+                        } label: {
+                            Text("Settings")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(HousePalette.brandCreamText)
+                                .padding(.horizontal, 13)
+                                .frame(minHeight: 36)
+                                .background(HousePalette.brandFelt.opacity(0.88), in: Capsule(style: .circular))
+                                .overlay(
+                                    Capsule(style: .circular)
+                                        .strokeBorder(HousePalette.brandCreamText.opacity(0.22), lineWidth: 1)
+                                )
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(FeltChromePressStyle(cornerRadius: 22))
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.top, topInset + 4)
                 }
-                .buttonStyle(FeltChromePressStyle())
-                Spacer()
-                Button {
-                    HouseHaptics.light()
-                    session.showPrefsSheet = true
-                } label: {
-                    Text("Settings")
-                        .padding(.horizontal, 8)
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(FeltChromePressStyle())
-            }
-            .font(.body.weight(.medium))
-            Spacer(minLength: compact ? 0 : 10)
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text("Play solo")
-                    .font(.system(.largeTitle, design: .serif, weight: .semibold))
-                    .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 0)
-                Button {
-                    HouseHaptics.light()
-                    showGuide = true
-                } label: {
-                    Text("House Rules")
-                        .font(.body.weight(.semibold))
-                        .padding(.horizontal, 8)
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(FeltChromePressStyle())
-            }
-            Text("Computer players fill the other seats.")
-                .font(.subheadline).foregroundStyle(HousePalette.brandBridgeText)
-                .padding(.bottom, compact ? 8 : 18)
 
-            Grid(horizontalSpacing: gap, verticalSpacing: gap) {
-                ForEach(Array(stride(from: 0, to: games.count, by: columns)), id: \.self) { start in
-                    GridRow {
-                        ForEach(games.dropFirst(start).prefix(columns)) { kind in
-                            let rules = session.soloSetup(kind)
-                            Button {
-                                HouseHaptics.medium()
-                                session.startSoloGame(kind)
-                            } label: {
-                                GameChoice(rules: rules, cardWidth: cardWidth, rowHeight: rowHeight,
-                                           prefs: session.personalPrefs)
+            VStack(alignment: .leading, spacing: 0) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text("Play solo")
+                        .font(.system(.largeTitle, design: .serif, weight: .semibold))
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: 0)
+                    Button {
+                        HouseHaptics.light()
+                        showGuide = true
+                    } label: {
+                        Text("House Rules")
+                            .font(.body.weight(.semibold))
+                            .padding(.horizontal, 8)
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(FeltChromePressStyle())
+                }
+                Text("Computer players fill the other seats.")
+                    .font(.subheadline).foregroundStyle(HousePalette.brandBridgeText)
+                    .padding(.bottom, compact ? 8 : 12)
+
+                Grid(horizontalSpacing: gap, verticalSpacing: gap) {
+                    ForEach(Array(stride(from: 0, to: games.count, by: columns)), id: \.self) { start in
+                        GridRow {
+                            ForEach(games.dropFirst(start).prefix(columns)) { kind in
+                                let rules = session.soloSetup(kind)
+                                Button {
+                                    HouseHaptics.medium()
+                                    session.startSoloGame(kind)
+                                } label: {
+                                    GameChoice(rules: rules, cardWidth: cardWidth, rowHeight: rowHeight,
+                                               prefs: session.personalPrefs)
+                                }
+                                .buttonStyle(FirstSightPressButtonStyle())
+                                .accessibilityHint("Start a solo game")
                             }
-                            .buttonStyle(FirstSightPressButtonStyle())
-                            .accessibilityHint("Start a solo game")
                         }
                     }
                 }
-            }
 
-            Button {
-                HouseHaptics.light()
-                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
-                    showFamily = true
+                Button {
+                    HouseHaptics.light()
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                        showFamily = true
+                    }
+                } label: {
+                    Label {
+                        Text("Host or join a table").underline()
+                    } icon: {
+                        Image(systemName: "person.2")
+                    }
+                    .font(.body.weight(.semibold))
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .contentShape(Rectangle())
                 }
-            } label: {
-                Label {
-                    Text("Host or join a table").underline()
-                } icon: {
-                    Image(systemName: "person.2")
-                }
-                .font(.body.weight(.semibold))
-                .frame(maxWidth: .infinity, minHeight: 48)
-                .contentShape(Rectangle())
+                .buttonStyle(FeltChromePressStyle())
+                .padding(.top, compact ? 4 : 8)
+                Spacer(minLength: 4)
             }
-            .buttonStyle(FeltChromePressStyle())
-            .padding(.top, compact ? 4 : 10)
-            Spacer(minLength: 0)
+            .padding(.top, -meltOverlap)
+            .padding(.horizontal, fullSize.width < 360 ? 12 : 18)
+            .frame(maxWidth: 816)
         }
-        .padding(.horizontal, size.width < 360 ? 12 : 18)
-        .padding(.vertical, 5)
-        .frame(maxWidth: 816, minHeight: size.height)
+        .frame(maxWidth: .infinity, minHeight: fullSize.height, alignment: .top)
     }
 }
 

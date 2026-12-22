@@ -33,6 +33,7 @@ const houseScenes = [
   ['house-closed.svg', 'HouseClosed.pdf'],
   ['front-door.svg', 'FrontDoor.pdf'],
   ['parlor-lamp.svg', 'ParlorLamp.pdf'],
+  ['game-shelf.svg', 'GameShelf.pdf'],
 ];
 for (const [svgFile, pdfFile] of houseScenes) {
   files.set(`mobile/ios/FCHMobile/Resources/${pdfFile}`,

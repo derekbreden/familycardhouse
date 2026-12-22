@@ -11,7 +11,7 @@ for (const name of ['bridge.js', 'invite.js', 'prefs.js']) {
 for (const name of ['art.js', 'shelf-art.css']) {
   await copyFile('../../site/' + name, 'web/generated/' + name);
 }
-for (const scene of ['valley.svg', 'porch-night.svg', 'house-closed.svg', 'front-door.svg', 'parlor-lamp.svg']) {
+for (const scene of ['valley.svg', 'porch-night.svg', 'house-closed.svg', 'front-door.svg', 'parlor-lamp.svg', 'game-shelf.svg']) {
   await copyFile('../../site/illustrations/' + scene, 'web/generated/' + scene);
 }
 const hostsSvg = await readFile('../../site/illustrations/hosts.svg', 'utf8');

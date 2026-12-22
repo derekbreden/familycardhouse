@@ -631,10 +631,11 @@ enum HouseScene: String, CaseIterable, Sendable {
     case houseClosed = "HouseClosed"
     case frontDoor = "FrontDoor"
     case parlorLamp = "ParlorLamp"
+    case gameShelf = "GameShelf"
 
     fileprivate var verticalAlignment: CGFloat {
         switch self {
-        case .parlorLamp: 0.0
+        case .parlorLamp, .gameShelf: 0.0
         default: 0.53
         }
     }
@@ -649,6 +650,8 @@ enum HouseScene: String, CaseIterable, Sendable {
             Color(red: 10.0 / 255.0, green: 28.0 / 255.0, blue: 43.0 / 255.0)   // #0A1C2B
         case .parlorLamp:
             Color(red: 14.0 / 255.0, green: 63.0 / 255.0, blue: 65.0 / 255.0)   // #0E3F41
+        case .gameShelf:
+            Color(red: 14.0 / 255.0, green: 64.0 / 255.0, blue: 66.0 / 255.0)   // #0E4042
         }
     }
 

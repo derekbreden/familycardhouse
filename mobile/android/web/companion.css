@@ -160,12 +160,12 @@ body.companion:not([data-view="solo"]) #settings {
 
 /* ── View 1: Cold Launch & Family Hub (Full-bleed Sunset Valley Crown) ── */
 
-body.companion:is([data-view="home"], [data-view="family"], [data-view="cloud"]) {
+body.companion:is([data-view="home"], [data-view="family"], [data-view="cloud"], [data-view="solo"]) {
   background: linear-gradient(180deg, #0a4141 0%, #0a4141 38%, #072e2c 100%);
   padding: 0;
 }
 
-body.companion:is([data-view="home"], [data-view="family"], [data-view="cloud"]) .companion-stage {
+body.companion:is([data-view="home"], [data-view="family"], [data-view="cloud"], [data-view="solo"]) .companion-stage {
   max-width: none;
   margin: 0;
 }
@@ -182,15 +182,69 @@ body.companion:is([data-view="family"], [data-view="cloud"]) .companion-bar {
   min-height: 0;
 }
 
-body.companion:is([data-view="family"], [data-view="cloud"]) .nav-back {
-  margin-inline-start: 0;
-  padding: 0 13px 0 9px;
+body.companion[data-view="solo"] .companion-bar {
+  position: fixed;
+  top: max(8px, env(safe-area-inset-top));
+  left: max(12px, env(safe-area-inset-left));
+  right: max(12px, env(safe-area-inset-right));
+  width: auto;
+  max-width: none;
+  margin: 0;
+  z-index: 20;
+  min-height: 0;
+}
+
+body.companion:is([data-view="family"], [data-view="cloud"], [data-view="solo"]) .nav-back,
+body.companion[data-view="solo"] #settings {
+  margin-inline: 0;
+  padding: 0 13px;
   min-height: 40px;
   border-radius: 999px;
   background: rgba(10, 65, 65, 0.88);
   color: #fff6df;
   border: 1px solid rgba(255, 246, 223, 0.22);
   box-shadow: 0 3px 10px rgba(2, 18, 17, 0.34);
+}
+
+body.companion:is([data-view="family"], [data-view="cloud"], [data-view="solo"]) .nav-back {
+  padding-inline-start: 9px;
+}
+
+.solo-landscape {
+  width: 100%;
+  flex: none;
+  height: calc(clamp(138px, 37.6vw, 176px) + env(safe-area-inset-top));
+  padding-top: env(safe-area-inset-top);
+  background:
+    url('generated/game-shelf.svg') center top / cover no-repeat content-box,
+    linear-gradient(180deg, #0e4042 0%, #0e4042 env(safe-area-inset-top), #0a4141 env(safe-area-inset-top));
+}
+
+.solo-inner {
+  width: 100%;
+  max-width: 780px;
+  margin-inline: auto;
+  margin-top: -24px;
+  position: relative;
+  z-index: 2;
+  padding: 0 max(18px, env(safe-area-inset-right)) max(18px, env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left));
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+}
+
+.solo-inner .shelf-heading {
+  margin: 0 0 10px;
+}
+
+@media (max-width: 619px) {
+  .solo-inner .games a {
+    min-height: clamp(128px, 19.6svh, 170px);
+    padding: 10px 6px;
+  }
+  .solo-inner .shelf-family {
+    margin-top: 6px;
+  }
 }
 
 .view-home {
@@ -1086,8 +1140,12 @@ body.companion[data-view="join"] .companion-stage {
     box-shadow: 0 22px 54px rgba(3, 18, 14, 0.45);
   }
 
-  body.companion:is([data-view="home"], [data-view="family"], [data-view="cloud"]) {
+  body.companion:is([data-view="home"], [data-view="family"], [data-view="cloud"], [data-view="solo"]) {
     padding: 0;
+  }
+
+  .solo-landscape {
+    height: calc(clamp(160px, 19.5vw, 224px) + env(safe-area-inset-top));
   }
 
   .home-inner {
