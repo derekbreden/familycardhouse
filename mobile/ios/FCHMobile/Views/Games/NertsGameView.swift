@@ -18,6 +18,7 @@ struct NertsGameView: View {
     let onAction: (JSONValue) -> Void
 
     @Environment(TableMenuExtras.self) private var menuExtras: TableMenuExtras?
+    @Environment(TableToastCenter.self) private var toastCenter: TableToastCenter?
 
     private enum NertsSelection: Equatable {
         case nerts
@@ -136,6 +137,12 @@ struct NertsGameView: View {
         .onChange(of: selectedCards) { previous, current in
             if previous.source == current.source && previous.ids != current.ids { selection = nil }
         }
+        .onChange(of: stuckVoteCount) { _, _ in
+            postStuckToastIfNeeded()
+        }
+        .onAppear {
+            postStuckToastIfNeeded()
+        }
     }
 
     // MARK: - Active Real-Time Nerts Parlor Table (Portrait & iPad)
@@ -188,7 +195,7 @@ struct NertsGameView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            // Bottom Dock: Symmetric 4:3 Self-Chair + Stock/Waste + Stuck?
+            // Bottom Dock: Symmetric 4:3 Self-Chair + Stock/Waste (Stuck lives inside Menu)
             ParlorPlayerDock(
                 profile: profile,
                 handedness: prefs.handedness,
@@ -200,7 +207,7 @@ struct NertsGameView: View {
                 nertsCount: nil,
                 deckSwatch: board.deckBack,
                 utility: {
-                    stuckUtilityButton(board: board, compact: profile.isCompact)
+                    EmptyView()
                 },
                 fan: {
                     stockAndWasteFan(board: board, cardW: profile.isCompact ? 56 : 74, profile: profile)
@@ -257,23 +264,20 @@ struct NertsGameView: View {
                 }
                 .frame(maxWidth: .infinity)
 
-                // Right Rail: Compact Self-Chair + Stuck + Stock/Waste Fan
+                // Right Rail: Compact Self-Chair + Stock/Waste Fan (Stuck lives inside Menu)
                 VStack(alignment: .center, spacing: 8) {
-                    HStack(spacing: 8) {
-                        TableSeatPod(
-                            name: tableSeats.displayName(seatID, selfSeatID: seatID),
-                            videoState: presence.selfVideoState(isActiveTurn: false),
-                            seatID: seatID,
-                            isSelf: true,
-                            stat: "\(board.score) pts",
-                            isActiveTurn: false,
-                            nertsCount: nil,
-                            deckSwatch: board.deckBack,
-                            compact: true,
-                            horizontalCompact: true
-                        )
-                        stuckUtilityButton(board: board, compact: true)
-                    }
+                    TableSeatPod(
+                        name: tableSeats.displayName(seatID, selfSeatID: seatID),
+                        videoState: presence.selfVideoState(isActiveTurn: false),
+                        seatID: seatID,
+                        isSelf: true,
+                        stat: "\(board.score) pts",
+                        isActiveTurn: false,
+                        nertsCount: nil,
+                        deckSwatch: board.deckBack,
+                        compact: true,
+                        horizontalCompact: true
+                    )
 
                     Spacer(minLength: 2)
 
@@ -287,46 +291,20 @@ struct NertsGameView: View {
         }
     }
 
-    @ViewBuilder
-    private func stuckUtilityButton(board: NertsPlayerBoardWire, compact: Bool) -> some View {
-        VStack(alignment: prefs.handedness == .left ? .leading : .trailing, spacing: 6) {
-            if board.stuckVoted {
-                HStack(spacing: 4) {
-                    Image(systemName: "hand.raised.fill")
-                        .font(.system(size: 10.5, weight: .bold))
-                    Text("Stuck ✓")
-                        .font(.caption.weight(.semibold))
-                }
-                .foregroundStyle(HousePalette.selectedChipInk)
-                .padding(.horizontal, 10)
-                .frame(height: compact ? 32 : 34)
-                .background(HousePalette.selectedChipBg, in: Capsule())
-                .overlay(Capsule().strokeBorder(HousePalette.dealerDiscBorder, lineWidth: 1))
-                .accessibilityLabel("Voted stuck")
-            } else if state.legal.canVoteStuck {
-                Button {
-                    guard !isActionLocked else { return }
-                    submittedVersion = snapshot.version
-                    HouseHaptics.light()
-                    onAction(["action": "vote_stuck"])
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "hand.raised")
-                            .font(.system(size: 10.5, weight: .bold))
-                        Text("Stuck?")
-                            .font(.caption.weight(.semibold))
-                    }
-                    .foregroundStyle(HousePalette.textSecondary)
-                    .padding(.horizontal, 10)
-                    .frame(minHeight: compact ? 36 : 38)
-                    .background(HousePalette.chromeBg, in: Capsule())
-                    .overlay(Capsule().strokeBorder(HousePalette.chromeHairline, lineWidth: 1))
-                    .contentShape(Capsule())
-                }
-                .buttonStyle(FeltChromePressStyle(cornerRadius: 19))
-                .disabled(isActionLocked)
-            }
-        }
+    private var stuckVoteCount: Int {
+        state.players.filter(\.stuckVoted).count
+    }
+
+    private func postStuckToastIfNeeded() {
+        guard stuckVoteCount > 0, snapshot.phase == "playing" else { return }
+        let selfVoted = myBoard?.stuckVoted ?? false
+        toastCenter?.post(
+            key: "nerts:stuck:\(state.round):\(stuckVoteCount):\(selfVoted)",
+            title: "\(stuckVoteCount) of \(state.players.count) voted stuck",
+            detail: selfVoted ? "Waiting for the rest of the table" : "Open Menu if you’re stuck too",
+            tone: .warning,
+            duration: 3.6
+        )
     }
 
     @ViewBuilder
@@ -940,45 +918,83 @@ struct NertsGameView: View {
 
     private func summaryPhase(profile: TableLayoutProfile) -> some View {
         let built = MultiRoundPadBuilders.nertsPad(state: state, seatID: seatID, tableSeats: tableSeats)
-        return ScrollView(showsIndicators: false) {
-            VStack(spacing: 14) {
-                if let summary = state.lastRoundSummary {
-                    let caller = tableSeats.displayName(summary.callerSeat, selfSeatID: seatID)
-                    Text(snapshot.finished ? "Nerts Match Complete" : "\(caller) Called Nerts!")
-                        .font(.system(size: profile.isCompact ? 20 : 24, weight: .bold, design: .serif))
-                        .foregroundStyle(HousePalette.textPrimary)
-                }
-
-                PaperScorePadView(
-                    title: "",
-                    subtitle: "Round \(state.round)",
-                    columns: built.columns,
-                    rows: built.rows,
-                    targetLabel: "to \(state.rules.targetScore)",
-                    emptyPrompt: "Scores will be tallied here when someone calls Nerts.",
-                    compact: profile.isCompact,
-                    showSpareLines: !snapshot.finished,
-                    marginColumnWidth: 34
-                )
-
-                if state.legal.canNextRound && !snapshot.finished {
-                    Button {
-                        guard !isActionLocked else { return }
-                        submittedVersion = snapshot.version
-                        HouseHaptics.medium()
-                        onAction(["action": "next_round"])
-                    } label: {
-                        Text("Deal Next Round")
-                            .frame(maxWidth: profile.isCompact ? .infinity : 260)
+        return VStack(spacing: 6) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: profile.isCompact ? 10 : 18) {
+                    ForEach(opponentBoards) { opp in
+                        TableSeatPod(
+                            name: tableSeats.displayName(opp.seatID, selfSeatID: seatID),
+                            videoState: presence.videoState(for: opp.seatID, isActiveTurn: false),
+                            seatID: opp.seatID,
+                            isSelf: false,
+                            stat: "\(opp.score) pts",
+                            isActiveTurn: false,
+                            nertsCount: nil,
+                            deckSwatch: opp.deckBack,
+                            compact: true,
+                            horizontalCompact: profile.isPhoneLandscape
+                        )
                     }
-                    .buttonStyle(IvoryCommitButtonStyle(compact: false))
-                    .disabled(isActionLocked)
-                } else if snapshot.finished, let restart = menuExtras?.onStartNewGame {
-                    DealAgainButton(restart: restart)
+                    if let board = myBoard {
+                        TableSeatPod(
+                            name: tableSeats.displayName(seatID, selfSeatID: seatID),
+                            videoState: presence.selfVideoState(isActiveTurn: false),
+                            seatID: seatID,
+                            isSelf: true,
+                            stat: "\(board.score) pts",
+                            isActiveTurn: false,
+                            nertsCount: nil,
+                            deckSwatch: board.deckBack,
+                            compact: true,
+                            horizontalCompact: profile.isPhoneLandscape
+                        )
+                    }
                 }
+                .padding(.horizontal, 12)
+                .padding(.top, 4)
             }
-            .frame(maxWidth: state.players.count >= 6 ? 760 : 560)
-            .padding(profile.isWide ? 22 : 14)
+            .frame(maxWidth: .infinity)
+
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 14) {
+                    if let summary = state.lastRoundSummary {
+                        let caller = tableSeats.displayName(summary.callerSeat, selfSeatID: seatID)
+                        Text(snapshot.finished ? "Nerts Match Complete" : "\(caller) Called Nerts!")
+                            .font(.system(size: profile.isCompact ? 20 : 24, weight: .bold, design: .serif))
+                            .foregroundStyle(HousePalette.textPrimary)
+                    }
+
+                    PaperScorePadView(
+                        title: "",
+                        subtitle: "Round \(state.round)",
+                        columns: built.columns,
+                        rows: built.rows,
+                        targetLabel: "to \(state.rules.targetScore)",
+                        emptyPrompt: "Scores will be tallied here when someone calls Nerts.",
+                        compact: profile.isCompact,
+                        showSpareLines: !snapshot.finished,
+                        marginColumnWidth: 34
+                    )
+
+                    if state.legal.canNextRound && !snapshot.finished {
+                        Button {
+                            guard !isActionLocked else { return }
+                            submittedVersion = snapshot.version
+                            HouseHaptics.medium()
+                            onAction(["action": "next_round"])
+                        } label: {
+                            Text("Deal Next Round")
+                                .frame(maxWidth: profile.isCompact ? .infinity : 260)
+                        }
+                        .buttonStyle(IvoryCommitButtonStyle(compact: false))
+                        .disabled(isActionLocked)
+                    } else if snapshot.finished, let restart = menuExtras?.onStartNewGame {
+                        DealAgainButton(restart: restart)
+                    }
+                }
+                .frame(maxWidth: state.players.count >= 6 ? 760 : 560)
+                .padding(profile.isWide ? 22 : 14)
+            }
         }
     }
 }

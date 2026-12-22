@@ -15,6 +15,7 @@ import {
   lockActionButtons,
   escapeHtml,
   mountTableScaffold,
+  showTableToast,
 } from './table.js';
 
 function nertsStateFor(root) {
@@ -58,6 +59,7 @@ export function renderNerts(root, view, ctx) {
   const st = view.state || {};
   const me = view.seat || mySeatId;
   const players = st.players || [];
+  const stuckVotes = players.filter((p) => p.stuck_voted).length;
   const myBoard = players.find((p) => p.seat_id === me);
   const foundations = st.foundations || [];
   const legal = view.legal_actions || {};
@@ -349,6 +351,31 @@ export function renderNerts(root, view, ctx) {
   }
 
   const scoring = view.phase === 'round_summary' || view.phase === 'game_over' || Boolean(view.finished);
+  if (!scoring && myBoard && ctx.setTableMenuContent) {
+    const stuckItem = document.createElement('button');
+    stuckItem.type = 'button';
+    stuckItem.dataset.menuIcon = 'hand';
+    stuckItem.disabled = Boolean(myBoard.stuck_voted || !legal.can_vote_stuck);
+    const voteSuffix = stuckVotes > 0 ? ` (${stuckVotes}/${players.length})` : '';
+    stuckItem.textContent = myBoard.stuck_voted ? `Voted stuck ✓${voteSuffix}` : 'We’re stuck';
+    stuckItem.dataset.menuDetail = myBoard.stuck_voted
+      ? 'Waiting on the table to agree'
+      : (stuckVotes > 0 ? `${stuckVotes} of ${players.length} voted stuck` : 'Vote to turn everyone’s stock');
+    stuckItem.onclick = () => {
+      if (myBoard.stuck_voted || !nState.latest.legal?.can_vote_stuck) return;
+      ctx.closeTableMenu?.();
+      nState.latest.ctx.sendAction({ action: 'vote_stuck' });
+    };
+    ctx.setTableMenuContent('This Table', [stuckItem]);
+  }
+  if (!scoring && stuckVotes > 0) {
+    showTableToast(root, `${stuckVotes} of ${players.length} voted stuck`, {
+      key: `nerts:stuck:${st.round || 1}:${stuckVotes}:${Boolean(myBoard?.stuck_voted)}`,
+      detail: myBoard?.stuck_voted ? 'Waiting for the rest of the table' : 'Open Menu if you’re stuck too',
+      tone: 'warning',
+      duration: 3600,
+    });
+  }
   if (scoring) {
     bindRootClear(root, () => false);
     sc.syncSlot('scorePeek', null, sc.aceArea);
@@ -672,7 +699,6 @@ export function renderNerts(root, view, ctx) {
   }
 
   // Stock + Waste + Stuck controls — exclude local waste selection so selection never tears down swGroup!
-  const stuckVotes = players.filter((p) => p.stuck_voted).length;
   const swSig = JSON.stringify([
     myBoard.stock_count,
     myBoard.waste_count,
@@ -760,22 +786,6 @@ export function renderNerts(root, view, ctx) {
       wLbl.textContent = `Waste ${myBoard.waste_count}`;
       wasteWrap.append(wLbl);
       sc.swGroup.append(wasteWrap);
-
-      const stuckBtn = document.createElement('button');
-      stuckBtn.type = 'button';
-      stuckBtn.className = myBoard.stuck_voted ? 'pill nerts-stuck-btn' : 'btn subtle nerts-stuck-btn';
-      stuckBtn.disabled = Boolean(myBoard.stuck_voted || !legal.can_vote_stuck);
-      if (myBoard.stuck_voted) {
-        stuckBtn.setAttribute('aria-pressed', 'true');
-      }
-      const voteSuffix = stuckVotes > 0 ? ` ${stuckVotes}/${players.length}` : '';
-      stuckBtn.textContent = myBoard.stuck_voted ? `Stuck ✓${voteSuffix}` : `Stuck?${voteSuffix}`;
-      stuckBtn.onclick = () => {
-        if (myBoard.stuck_voted || !nState.latest.legal?.can_vote_stuck) return;
-        lockActionButtons(stuckBtn);
-        nState.latest.ctx.sendAction({ action: 'vote_stuck' });
-      };
-      sc.swGroup.append(stuckBtn);
     }
   }
 

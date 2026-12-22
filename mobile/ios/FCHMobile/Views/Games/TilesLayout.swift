@@ -23,18 +23,18 @@ struct TilesLayout {
         let tight = size.height < 580
         let wide = size.width >= 600 && !low
         sideBySide = low
-        short = tight || (live && size.height < 690)
+        short = tight || size.height < 690
         padding = low ? 6 : wide ? 12 : 9
-        shelfGap = tight ? 10 : min(23, (size.height + 50) * 0.021)
-        controlsGap = tight ? 10 : min(31, (size.height + 50) * 0.03)
+        shelfGap = tight ? 8 : min(20, (size.height + 50) * 0.019)
+        controlsGap = 0
         bagWidth = size.width < 370 || low ? 36 : 42
         bagGap = bagWidth < 42 ? 7 : 12
 
         let tableWidth = max(180, min(610, size.width - 28))
-        let cameraHeight: CGFloat = live ? 42 : 0
+        let cameraHeight: CGFloat = 42
         let extraRow = !short && seats > 2 && tableWidth < CGFloat(seats) * 136
         let scores = (44 + cameraHeight) * (extraRow ? 2 : 1) + (extraRow ? 8 : 0)
-        let reserve = scores + shelfGap + controlsGap + (tight ? 157 : wide ? 224 : 191)
+        let reserve = scores + shelfGap + (tight ? 72 : wide ? 92 : 82)
         let height = max(135, size.height - (low ? 20 : reserve) - padding * 2)
         let maxWidth = low ? max(120, size.width - 312) : tableWidth
         let available = maxWidth - padding * 2

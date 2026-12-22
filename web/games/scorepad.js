@@ -1,6 +1,18 @@
 import { roadBack } from './pitch-deck.js';
 import { cleanSeatLabel, escapeHtml, seatName } from './table.js';
 import { bindDialogBackdrop, blurPointerFocus } from '../settings.js';
+import { applyPlayerNameSizing, playerNameGroupHtml, playerNameHtml } from '../player-name.js';
+
+function renderNameListHtml(text) {
+  const raw = String(text ?? '');
+  const sepMatch = raw.match(/\s(?:·|\/|&)\s/);
+  if (sepMatch) {
+    const sep = sepMatch[0];
+    const parts = raw.split(sep).filter(Boolean);
+    if (parts.length > 1) return playerNameGroupHtml(parts, escapeHtml, sep);
+  }
+  return playerNameHtml(raw, escapeHtml);
+}
 
 const SLASH_SVG = `<svg class="paper-slash-svg" viewBox="0 0 44 24" preserveAspectRatio="none" aria-hidden="true"><path d="M -2 19 Q 22 12 46 6" fill="none" stroke="rgba(78,68,58,0.82)" stroke-width="1.85" stroke-linecap="round"/></svg>`;
 const WINNER_LOOP_SVG = `<svg class="paper-winner-svg" viewBox="0 0 64 38" preserveAspectRatio="none" aria-hidden="true"><path d="M 44 4 C 24 1 4 8 4 19 C 4 30 20 36 37 35 C 53 34 61 25 60 16 C 59 7 47 3 34 5" fill="none" stroke="#a42a2c" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
@@ -27,7 +39,8 @@ export function renderScoreBar(scores, seats) {
   bar.className = 'fch-context-bar';
   for (const [key, val] of Object.entries(scores || {})) {
     const pill = document.createElement('span');
-    pill.textContent = `${seatName(seats, key)}: ${val}`;
+    const nm = seatName(seats, key);
+    pill.innerHTML = `${playerNameHtml(nm, escapeHtml)}: ${escapeHtml(val)}`;
     bar.append(pill);
   }
   return bar;
@@ -48,24 +61,31 @@ export function renderPeekingScoreEdge({
   theyScore = 0,
   wePriorScores = [],
   theyPriorScores = [],
+  bridgeDetail = '',
+  bridgeDetailRed = false,
   onClick = null,
 } = {}) {
   const btn = document.createElement('button');
   btn.type = 'button';
   btn.className = `fch-score-peek mode-${mode}`;
   if (mode === 'bridge' || mode === 'teams') {
-    btn.setAttribute('aria-label', `Open score sheet. ${weLabel} ${weScore ?? 0}, ${theyLabel} ${theyScore ?? 0}.`);
+    const extra = bridgeDetail ? ` ${bridgeDetail}.` : '';
+    btn.setAttribute('aria-label', `Open score sheet. ${weLabel} ${weScore ?? 0}, ${theyLabel} ${theyScore ?? 0}.${extra}`);
   } else {
     btn.setAttribute('aria-label', `Open score sheet. ${myLabel} ${myScore ?? 0}.`);
   }
   if (onClick) btn.onclick = onClick;
 
   if (mode === 'bridge') {
+    const detailHtml = bridgeDetail
+      ? `<span class="peek-bridge-detail${bridgeDetailRed ? ' is-red' : ''}">${escapeHtml(bridgeDetail)}</span>`
+      : '';
     btn.innerHTML = `
       <span class="peek-bridge-grid">
         <span class="peek-bridge-hdr"><span>WE</span><span>THEY</span></span>
         <span class="peek-bridge-bar"></span>
         <span class="peek-bridge-nums"><strong>${weScore ?? 0}</strong><strong>${theyScore ?? 0}</strong></span>
+        ${detailHtml}
       </span>
     `;
     return btn;
@@ -78,7 +98,7 @@ export function renderPeekingScoreEdge({
       ).join('');
       return `
         <span class="peek-col">
-          <span class="peek-hdr">${escapeHtml(lbl)}</span>
+          <span class="peek-hdr">${renderNameListHtml(lbl)}</span>
           ${pHtml}
           <span class="peek-num current">${cur ?? 0}</span>
         </span>
@@ -92,7 +112,7 @@ export function renderPeekingScoreEdge({
   const myPriors = (myPriorScores || []).slice(-2);
   const myColHtml = `
     <span class="peek-col is-mine">
-      <span class="peek-hdr">${escapeHtml(myLabel)}</span>
+      <span class="peek-hdr">${renderNameListHtml(myLabel)}</span>
       ${myPriors.map((v) => `<span class="peek-num crossed">${v}${SLASH_SVG}</span>`).join('')}
       <span class="peek-num current">${myScore ?? 0}</span>
     </span>
@@ -100,7 +120,7 @@ export function renderPeekingScoreEdge({
   const bleedColHtml = nextLabel
     ? `
       <span class="peek-col is-bleed" aria-hidden="true">
-        <span class="peek-hdr">${escapeHtml(nextLabel)}</span>
+        <span class="peek-hdr">${renderNameListHtml(nextLabel)}</span>
       </span>
     `
     : '';
@@ -124,7 +144,11 @@ export function renderPaperScorePad({
   const htr = document.createElement('tr');
   for (const col of columns) {
     const th = document.createElement('th');
-    th.innerHTML = `<span class="paper-col-name">${escapeHtml(col.title)}</span>${col.subtitle ? `<span class="paper-col-sub">${escapeHtml(col.subtitle)}</span>` : ''}`;
+    const titleHtml = renderNameListHtml(col.title);
+    const subHtml = col.subtitle ? `<span class="paper-col-sub">${renderNameListHtml(col.subtitle)}</span>` : '';
+    th.innerHTML = `<span class="paper-col-name">${titleHtml}</span>${subHtml}`;
+    const nameEl = th.querySelector('.paper-col-name');
+    if (nameEl) applyPlayerNameSizing(nameEl, col.title);
     htr.append(th);
   }
   thead.append(htr);
@@ -183,8 +207,8 @@ export function renderBridgeTPad({ state, scores, seats, mySeatId, isFinished = 
   const theySide = viewerIsNS ? 'EW' : 'NS';
   const weSeats = viewerIsNS ? nsSeats : ewSeats;
   const theySeats = viewerIsNS ? ewSeats : nsSeats;
-  const weNames = weSeats.map((s) => cleanSeatLabel(seats, s, mySeatId)).join(' · ');
-  const theyNames = theySeats.map((s) => cleanSeatLabel(seats, s, mySeatId)).join(' · ');
+  const weNameList = weSeats.map((s) => cleanSeatLabel(seats, s, mySeatId));
+  const theyNameList = theySeats.map((s) => cleanSeatLabel(seats, s, mySeatId));
   const weTotal = scores?.[weSide]
     ?? scores?.[weSeats[0]]
     ?? (viewerIsNS
@@ -245,9 +269,9 @@ export function renderBridgeTPad({ state, scores, seats, mySeatId, isFinished = 
   pad.className = 'paper-pad bridge-tpad';
   pad.innerHTML = `
     <div class="bridge-tpad-cols">
-      <div class="bridge-tpad-hdr"><strong>WE</strong><span>${escapeHtml(weNames)}</span></div>
+      <div class="bridge-tpad-hdr"><strong>WE</strong><span class="bridge-tpad-names">${playerNameGroupHtml(weNameList, escapeHtml, ' · ')}</span></div>
       <div class="bridge-tpad-vrule"></div>
-      <div class="bridge-tpad-hdr"><strong>THEY</strong><span>${escapeHtml(theyNames)}</span></div>
+      <div class="bridge-tpad-hdr"><strong>THEY</strong><span class="bridge-tpad-names">${playerNameGroupHtml(theyNameList, escapeHtml, ' · ')}</span></div>
     </div>
     <div class="bridge-tpad-cols">
       <div class="bridge-tpad-above-col">

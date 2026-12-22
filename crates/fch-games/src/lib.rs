@@ -60,7 +60,7 @@ pub fn catalog() -> Vec<GameMetadata> {
         GameMetadata {
             kind: GameKind::RollingGreen,
             name: "Rolling Green Shuffle".to_string(),
-            tagline: "Four or more decks face down in a circle — push the wash together between hands."
+            tagline: "Eleven hands from Threes to Kings around an open ring of face-down cards."
                 .to_string(),
             min_players: 2,
             max_players: 8,

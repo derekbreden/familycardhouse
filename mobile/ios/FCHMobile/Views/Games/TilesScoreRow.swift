@@ -76,7 +76,7 @@ struct TilesScoreRow: View {
                 HStack(spacing: gap) {
                     ForEach(seats.dropFirst(start).prefix(columns)) { seat in
                         VStack(spacing: 0) {
-                            if !presence.isSolo { camera(seat) }
+                            camera(seat)
                             Button(action: openScores) {
                                 score(seat)
                             }
@@ -111,57 +111,53 @@ struct TilesScoreRow: View {
         case .liveCamera: "camera on"
         case .liveOffline: "offline"
         case .liveExternalCall: "on another call"
-        case .liveAudioOnly: "audio only"
-        case .soloStandIn: ""
+        case .liveAudioOnly: "audio only, camera off"
+        case .soloStandIn: "camera off"
         }
-        return TableSeatPod(
-            name: seat.name, videoState: video,
-            seatID: seat.id, isSelf: seat.local, compact: true, horizontalCompact: true
-        ).smallVideoWindow
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("\(seat.name), \(description)")
+        let preferredNameSize = min(16, typeSize * 0.81)
+        let nameFloor = CGFloat(PlayerName.fontSize(for: seat.name))
+        let nameSize = CGFloat(PlayerName.displayFontSize(for: seat.name, preferred: Double(preferredNameSize)))
+        let ink = Color(red: 1, green: 248/255, blue: 229/255)
+        let activeName = seat.active ? Color(red: 1, green: 223/255, blue: 152/255) : ink
+        return TableCamera(
+            seatID: seat.id, isSelf: seat.local, videoState: video,
+            width: min(110, seatWidth), height: 46, typeSize: nameSize,
+            playerName: seat.name
+        ) {
+            Text(seat.name)
+                .font(.custom("Georgia-Bold", fixedSize: nameSize))
+                .foregroundStyle(seat.bright ? activeName : waitingInk)
+                .minimumScaleFactor(nameFloor / nameSize)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(seat.name), \(description)")
     }
 
     private func score(_ seat: TilesSeatScore) -> some View {
         let ink = Color(red: 1, green: 248/255, blue: 229/255)
-        let activeName = seat.active ? Color(red: 1, green: 223/255, blue: 152/255) : ink
-        let title = HStack(spacing: 0) {
-            Color.clear
-                .frame(width: typeSize * 1.04, height: typeSize * 0.9)
-                .anchorPreference(key: TilesArrowSlots.self, value: .bounds) { [seat.id: $0] }
-                .padding(.trailing, typeSize * 0.35)
-            Text(seat.name)
-                .font(.custom("Georgia-Bold", fixedSize: typeSize))
-                .foregroundStyle(seat.bright ? activeName : waitingInk)
-                .minimumScaleFactor(seatWidth < 112 ? 0.54 : 0.68)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
         let total = Text(String(seat.total))
             .font(.custom("Georgia-Italic", fixedSize: typeSize * 1.1))
             .minimumScaleFactor(0.64)
             .layoutPriority(1)
-        return Group {
-            if seatWidth < 112 {
-                VStack(alignment: .trailing, spacing: 0) {
-                    title
-                    total
-                }
-            } else {
-                ViewThatFits(in: .horizontal) {
-                    if let previous = seat.previous {
-                        HStack(spacing: 8) {
-                            title
-                            Text(String(previous))
-                                .font(.custom("Georgia-Italic", fixedSize: typeSize * 0.82))
-                                .overlay { HandDrawnSlashShape().stroke(lineWidth: 1.8) }
-                                .opacity(seat.bright ? 0.78 : 1)
-                            total
-                        }
+        return HStack(spacing: 0) {
+            Color.clear
+                .frame(width: typeSize * 1.04, height: typeSize * 0.9)
+                .anchorPreference(key: TilesArrowSlots.self, value: .bounds) { [seat.id: $0] }
+                .padding(.trailing, typeSize * 0.35)
+            ViewThatFits(in: .horizontal) {
+                if let previous = seat.previous {
+                    HStack(spacing: 8) {
+                        Text(String(previous))
+                            .font(.custom("Georgia-Italic", fixedSize: typeSize * 0.82))
+                            .overlay { HandDrawnSlashShape().stroke(lineWidth: 1.8) }
+                            .opacity(seat.bright ? 0.78 : 1)
+                        total
                     }
-                    HStack(spacing: 8) { title; total }
                 }
+                total
             }
         }
+        .frame(maxWidth: .infinity)
         .lineLimit(1)
         .kerning(-typeSize * 0.035)
         .foregroundStyle(seat.bright ? ink : waitingInk)

@@ -309,9 +309,14 @@ impl House {
         let host_admin_token = random_token_hex(24);
         let relay_auth = random_token_hex(24);
 
+        let sanitized_host = sanitize_player_name(&host_name.into());
         let host_seat = Seat {
             id: host_seat_id,
-            name: host_name.into(),
+            name: if sanitized_host.is_empty() {
+                "Host".to_string()
+            } else {
+                sanitized_host
+            },
             role: HouseRole::Host,
             session_token: host_token,
             device_generation: 1,
@@ -915,12 +920,37 @@ impl HouseStore {
     }
 }
 
+/// Hard character limit for every player display name across all tables and devices.
+pub const MAX_PLAYER_NAME_LEN: usize = 16;
+
+pub fn sanitize_player_name(raw: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .filter_map(|c| {
+            if matches!(c, '\r' | '\n' | '\t') {
+                Some(' ')
+            } else if c.is_control() {
+                None
+            } else {
+                Some(c)
+            }
+        })
+        .collect();
+    cleaned
+        .trim()
+        .chars()
+        .take(MAX_PLAYER_NAME_LEN)
+        .collect::<String>()
+        .trim_end()
+        .to_string()
+}
+
 fn sanitize_name(raw: &str) -> String {
-    let trimmed = raw.trim();
-    if trimmed.is_empty() {
+    let clean = sanitize_player_name(raw);
+    if clean.is_empty() {
         return "Guest".to_string();
     }
-    trimmed.chars().take(32).collect()
+    clean
 }
 
 pub fn sha256_hex(data: &[u8]) -> String {
@@ -1168,5 +1198,28 @@ mod tests {
         // Hand down host ownership to Sam.
         house.hand_down_host(&sam.id).unwrap();
         assert_eq!(house.host_seat().unwrap().id, sam.id);
+    }
+
+    #[test]
+    fn player_names_enforce_hard_character_limit() {
+        assert_eq!(MAX_PLAYER_NAME_LEN, 16);
+        assert_eq!(sanitize_player_name("  Grandpa  "), "Grandpa");
+        assert_eq!(
+            sanitize_player_name("Grandma Margaret Rose"),
+            "Grandma Margaret"
+        );
+        assert_eq!(sanitize_player_name("Jo\nLee\t!"), "Jo Lee !");
+        let mut house = House::new("Sunday House", "Grandfather Bartholomew");
+        assert_eq!(house.host_seat().unwrap().name, "Grandfather Bart");
+        open(&mut house, GameKind::Pitch);
+        let code = house.create_invite("Open", false, None, None).code;
+        let JoinOutcome::Seated(seat) = house
+            .join_with_invite(&code, "Auntie Elizabeth Montgomery", true)
+            .unwrap()
+        else {
+            panic!("expected seated guest");
+        };
+        assert_eq!(seat.name, "Auntie Elizabeth");
+        assert_eq!(seat.name.chars().count(), MAX_PLAYER_NAME_LEN);
     }
 }

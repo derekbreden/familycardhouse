@@ -31,7 +31,8 @@ export function gameCaption(kind, { rules: r, seatCount }) {
       return seatCount === 6
         ? `${players} · ${r.six_player_teams === '2v2v2' ? '2 vs 2 vs 2' : '3 vs 3'} · ${pitchName(r)} to ${r.target_score}`
         : `${players} · ${pitchName(r)} to ${r.target_score}`;
-    case 'rolling_green': return `${players} · ${r.deck_count} decks`;
+    case 'rolling_green':
+      return `${players} · ${r.deck_count} decks · 3s to Kings${r.draw_on_knock ? ' · Draw on knock' : ''}`;
     case 'nerts': return `${players} · ${r.nerts_pile_size}-card pile`;
     case 'cribbage': return `${players} · ${r.target_score} holes`;
     case 'bridge': return `${players} · ${r.scoring_mode === 'rubber' ? 'Rubber' : 'Chicago'}`;

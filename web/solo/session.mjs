@@ -44,7 +44,7 @@ export function soloTable(kind, ask, { rules = {}, seatCount } = {}) {
   if (kind === 'pitch') rules = { ...rules, allow_rewind: false };
   if (kind === 'bridge') rules = { ...rules, allow_undo_agreement: false };
   const seats = seatRoster(kind, seatCount);
-  const realtime = kind === 'nerts' || kind === 'rolling_green';
+  const realtime = kind === 'nerts';
   let view, previous, cursor, movedAt;
   function move(seat, action) {
     const before = view.state;
@@ -84,6 +84,17 @@ export function soloTable(kind, ask, { rules = {}, seatCount } = {}) {
       if (realtime) return 850;
       const elapsed = Math.max(0, performance.now() - movedAt);
       const reduced = prefersReducedMotion();
+      if (kind === 'rolling_green') {
+        const act = view.state?.last_action?.kind;
+        const pace = act === 'knock'
+          ? (reduced ? 500 : 1100)
+          : (act === 'lay_down' || act === 'discard')
+            ? (reduced ? 450 : 850)
+            : (act === 'draw_ring' || act === 'draw_discard')
+              ? (reduced ? 400 : 700)
+              : (reduced ? 450 : 800);
+        return Math.max(0, pace - elapsed);
+      }
       if (kind === 'pitch') {
         const useElapsed = view.phase === 'kitty' || view.phase === 'play';
         return pitchDelay(view, previous, useElapsed ? elapsed : 0, { reduced });

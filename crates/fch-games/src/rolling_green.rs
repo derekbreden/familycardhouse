@@ -1,28 +1,39 @@
-//! Authoritative real-time Rolling Green Shuffle engine (2–8 players, 4–8 decks).
+//! Authoritative Rolling Green Shuffle engine (2–8 players, 4–8 decks, 11 hands: Threes to Kings).
 //!
-//! Built directly around the family's circular wash shuffle: four or more decks
-//! sit face down in a rough circle on the green felt, and between hands everyone
-//! pushes the face-down cards around together before dealing or picking cards
-//! straight off the circle. Every physical card keeps a distinct `CardId` so
-//! identical faces across decks never collide, and face-down cards in the wash
-//! circle never leak suit, rank, or joker identity in `view_for`.
+//! Built directly around the family's open circular wash ring:
+//! - Four or more decks lie face down in a rough ring around an open middle.
+//! - Between hands, laid-down groups and remaining cards return near their seats with no invisible
+//!   reshuffle; players push the face-down cards around together before the dealer draws from nearby.
+//! - The ring stays open throughout play. Players can draw the top face-up discard or touch any
+//!   specific face-down back in the ring (near their chair or reaching across).
+//! - Eleven hands progress from Threes (3 cards dealt, 3s wild) through Kings (13 cards dealt,
+//!   Kings wild), with Jokers always wild when enabled.
+//! - Turn flow: at the start of a turn (before drawing), lay down 0+ groups of 3+ of one rank or
+//!   3+ consecutive cards of one suit (Ace runs low only: A-2-3). Emptying your hand before drawing
+//!   lets you knock; by default (`draw_on_knock: false`) the knocker is done and the face-up card
+//!   stays untouched. Everyone else gets one last turn where they may lay down both before and
+//!   after drawing (keeping one card to discard).
+//! - Scoring counts only cards left in hand: Ace = 1, 2–10 = face value, J/Q/K = 10, wilds = 50
+//!   (wild checked first). Queens double the hand's penalty; Kings triple it. Lowest total wins.
 
 use std::collections::{BTreeMap, HashSet};
-use std::f32::consts::{PI, TAU};
+use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 use fch_core::{
-    ActionError, ActionResult, Card, CardId, DeckSpec, GameEngine, GameKind, SeatId, SeatView,
+    ActionError, ActionResult, Card, CardId, DeckSpec, GameEngine, GameKind, Rank, SeatId,
+    SeatView,
 };
 use rand::rngs::StdRng;
-use rand::seq::SliceRandom;
 use rand::{Rng, SeedableRng};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 pub const ARENA_RADIUS: f32 = 1.0;
-const CLAMP_RADIUS: f32 = 0.999;
-const INITIAL_SCATTER_RADIUS: f32 = 0.85;
-const MAX_PUSH_DISPLACEMENT: f32 = 0.75;
+pub const MIN_ROUND_RANK: u8 = 3;
+pub const MAX_ROUND_RANK: u8 = 13;
+const MIN_RING_RADIUS: f32 = 0.84;
+const MAX_RING_RADIUS: f32 = 1.16;
+const MAX_ANGULAR_PUSH: f32 = 0.55;
 
 fn default_deck_count() -> u8 {
     4
@@ -30,35 +41,27 @@ fn default_deck_count() -> u8 {
 fn default_include_jokers() -> bool {
     true
 }
-fn default_hand_size() -> usize {
-    7
-}
-fn default_wash_energy_target() -> u32 {
-    100
-}
 fn default_push_radius() -> f32 {
-    0.35
+    0.58
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RollingGreenRules {
-    /// Number of standard decks washed together (4..=8).
+    /// Number of standard decks washed together into the open ring (4..=8).
     #[serde(default = "default_deck_count")]
     pub deck_count: u8,
-    /// Whether each deck includes High & Low Jokers (54 vs 52 cards per deck).
+    /// Whether each deck includes two wild Jokers (54 vs 52 cards per deck).
     #[serde(default = "default_include_jokers")]
     pub include_jokers: bool,
-    /// Cards dealt per player when `start_deal` is triggered.
-    #[serde(default = "default_hand_size")]
-    pub hand_size: usize,
-    /// Target wash progress meter (table may still deal whenever ready).
-    #[serde(default = "default_wash_energy_target")]
-    pub wash_energy_target: u32,
-    /// Optional turn order lock during Play (default false for flexible family play).
-    pub turn_based_play: bool,
-    /// Optional cumulative target score to end the session automatically.
-    pub target_score: Option<i32>,
+    /// After laying down the last group and knocking:
+    /// - `false` (default, "You're done"): turn ends immediately and the top card stays untouched.
+    /// - `true` ("Draw and discard"): knocker draws one card and discards it face up.
+    #[serde(default)]
+    pub draw_on_knock: bool,
+    /// Optional deterministic seed (redacted from public house rules and seat views).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seed: Option<u64>,
 }
 
 impl Default for RollingGreenRules {
@@ -66,10 +69,8 @@ impl Default for RollingGreenRules {
         Self {
             deck_count: default_deck_count(),
             include_jokers: default_include_jokers(),
-            hand_size: default_hand_size(),
-            wash_energy_target: default_wash_energy_target(),
-            turn_based_play: false,
-            target_score: None,
+            draw_on_knock: false,
+            seed: None,
         }
     }
 }
@@ -83,28 +84,178 @@ impl RollingGreenRules {
         self.deck_count as usize * self.cards_per_deck()
     }
 
+    pub fn public_rules(&self) -> Self {
+        Self {
+            deck_count: self.deck_count,
+            include_jokers: self.include_jokers,
+            draw_on_knock: self.draw_on_knock,
+            seed: None,
+        }
+    }
+
     fn validate(&self, seat_count: usize) -> Result<(), ActionError> {
         if !(4..=8).contains(&self.deck_count) {
             return Err(ActionError::InvalidPayload(
                 "deck_count must be between 4 and 8".into(),
             ));
         }
-        if self.hand_size == 0 || seat_count * self.hand_size > self.total_cards() {
+        let max_needed = seat_count * (MAX_ROUND_RANK as usize) + 1;
+        if self.total_cards() < max_needed {
             return Err(ActionError::InvalidPayload(format!(
-                "hand_size {} invalid for {seat_count} players and {} total cards",
-                self.hand_size,
+                "{} decks ({} cards) is not enough for {seat_count} players through Kings ({max_needed} cards needed)",
+                self.deck_count,
                 self.total_cards()
             )));
         }
-        if let Some(target) = self.target_score {
-            if target <= 0 {
-                return Err(ActionError::InvalidPayload(
-                    "target_score must be positive when set".into(),
-                ));
-            }
-        }
         Ok(())
     }
+}
+
+pub fn round_name(round_rank: u8) -> &'static str {
+    match round_rank {
+        3 => "Threes",
+        4 => "Fours",
+        5 => "Fives",
+        6 => "Sixes",
+        7 => "Sevens",
+        8 => "Eights",
+        9 => "Nines",
+        10 => "Tens",
+        11 => "Jacks",
+        12 => "Queens",
+        13 => "Kings",
+        _ => "Round",
+    }
+}
+
+pub fn rank_number(rank: Rank) -> u8 {
+    match rank {
+        Rank::Ace => 1,
+        Rank::Two => 2,
+        Rank::Three => 3,
+        Rank::Four => 4,
+        Rank::Five => 5,
+        Rank::Six => 6,
+        Rank::Seven => 7,
+        Rank::Eight => 8,
+        Rank::Nine => 9,
+        Rank::Ten => 10,
+        Rank::Jack => 11,
+        Rank::Queen => 12,
+        Rank::King => 13,
+    }
+}
+
+pub fn is_wild(card: Card, round_rank: u8) -> bool {
+    card.joker().is_some() || card.rank().map(rank_number) == Some(round_rank)
+}
+
+pub fn card_penalty(card: Card, round_rank: u8) -> i32 {
+    if is_wild(card, round_rank) {
+        return 50;
+    }
+    match card.rank() {
+        Some(rank) => rank_number(rank).min(10) as i32,
+        None => 50,
+    }
+}
+
+pub fn round_multiplier(round_rank: u8) -> i32 {
+    match round_rank {
+        12 => 2,
+        13 => 3,
+        _ => 1,
+    }
+}
+
+pub fn hand_penalty(hand: &[Card], round_rank: u8) -> i32 {
+    let base: i32 = hand.iter().map(|&c| card_penalty(c, round_rank)).sum();
+    base * round_multiplier(round_rank)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MeldKind {
+    Set,
+    Run,
+}
+
+/// Validates a 3+ card group (set of one rank, or straight flush in one suit with Ace low only).
+/// Returns canonical display order when valid.
+pub fn validate_group(cards: &[Card], round_rank: u8) -> Option<(MeldKind, Vec<Card>)> {
+    if cards.len() < 3 {
+        return None;
+    }
+    let mut seen_ids = HashSet::with_capacity(cards.len());
+    for c in cards {
+        if !seen_ids.insert(c.id) {
+            return None;
+        }
+    }
+
+    let fixed: Vec<Card> = cards.iter().copied().filter(|&c| !is_wild(c, round_rank)).collect();
+    let mut wilds: Vec<Card> = cards.iter().copied().filter(|&c| is_wild(c, round_rank)).collect();
+
+    // 1. Set: 3 or more of one rank (repeated suits allowed across decks; all-wild also legal).
+    if fixed.is_empty() || fixed.iter().all(|c| c.rank() == fixed[0].rank()) {
+        return Some((MeldKind::Set, cards.to_vec()));
+    }
+
+    // 2. Straight flush (run in one suit), Ace runs low only (A=1 through K=13).
+    if cards.len() > 13 {
+        return None;
+    }
+    let suit = fixed[0].suit()?;
+    if !fixed.iter().all(|c| c.suit() == Some(suit)) {
+        return None;
+    }
+
+    let mut by_rank: BTreeMap<u8, Card> = BTreeMap::new();
+    for c in &fixed {
+        let num = rank_number(c.rank()?);
+        if by_rank.insert(num, *c).is_some() {
+            // Duplicate natural rank cannot sit in a single straight flush.
+            return None;
+        }
+    }
+    let lo = *by_rank.keys().next()?;
+    let hi = *by_rank.keys().next_back()?;
+    if usize::from(hi - lo) >= cards.len() {
+        return None;
+    }
+
+    let start = lo.min(14u8.saturating_sub(cards.len() as u8));
+    let mut ordered = Vec::with_capacity(cards.len());
+    for offset in 0..(cards.len() as u8) {
+        let slot = start + offset;
+        if let Some(natural) = by_rank.remove(&slot) {
+            ordered.push(natural);
+        } else if !wilds.is_empty() {
+            ordered.push(wilds.remove(0));
+        } else {
+            return None;
+        }
+    }
+    Some((MeldKind::Run, ordered))
+}
+
+fn is_ace_high_run_attempt(cards: &[Card], round_rank: u8) -> bool {
+    if cards.len() < 3 {
+        return false;
+    }
+    let fixed: Vec<Card> = cards.iter().copied().filter(|&c| !is_wild(c, round_rank)).collect();
+    if fixed.len() < 2 {
+        return false;
+    }
+    let Some(suit) = fixed[0].suit() else {
+        return false;
+    };
+    if !fixed.iter().all(|c| c.suit() == Some(suit)) {
+        return false;
+    }
+    let has_ace = fixed.iter().any(|c| c.rank() == Some(Rank::Ace));
+    let has_king = fixed.iter().any(|c| c.rank() == Some(Rank::King));
+    has_ace && has_king
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -125,22 +276,56 @@ impl RollingGreenPhase {
     }
 }
 
-/// Authoritative face-down card lying in the circular green felt wash arena.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TurnStage {
+    Wash,
+    Open,
+    Knock,
+    Draw,
+    Discard,
+    Score,
+}
+
+impl TurnStage {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Wash => "wash",
+            Self::Open => "open",
+            Self::Knock => "knock",
+            Self::Draw => "draw",
+            Self::Discard => "discard",
+            Self::Score => "score",
+        }
+    }
+}
+
+/// Authoritative face-down card lying in the open circular green felt ring.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WashCard {
     pub card: Card,
-    pub x: f32,
-    pub y: f32,
-    pub angle: f32,
+    pub ring_angle: f32,
+    pub ring_radius: f32,
+    pub tilt: f32,
     pub z_order: u64,
 }
 
-/// Public view of a face-down card in the wash circle: ZERO face fields!
+impl WashCard {
+    fn to_cartesian(&self) -> (f32, f32) {
+        let r_norm = (self.ring_radius / MAX_RING_RADIUS) * 0.92;
+        (r_norm * self.ring_angle.cos(), r_norm * self.ring_angle.sin())
+    }
+}
+
+/// Public view of a face-down card in the ring: ZERO face, suit, rank, or joker fields!
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CircleCardView {
     pub id: CardId,
     #[serde(default)]
     pub deck_index: u8,
+    pub ring_angle: f32,
+    pub ring_radius: f32,
+    pub tilt: f32,
     pub x: f32,
     pub y: f32,
     pub angle: f32,
@@ -161,27 +346,43 @@ pub struct WashPushResidue {
 pub struct TableMeld {
     pub id: u64,
     pub owner_seat: SeatId,
+    pub kind: MeldKind,
+    #[serde(default)]
     pub shared: bool,
     pub cards: Vec<Card>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CenterPlayCard {
-    pub card: Card,
-    pub played_by: SeatId,
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LastTableAction {
+    pub seq: u64,
+    pub seat_id: SeatId,
+    pub kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub count: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub card: Option<Card>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deck_index: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_angle: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_radius: Option<f32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlayerSeatState {
     pub seat_id: SeatId,
     pub hand: Vec<Card>,
-    pub captured: Vec<Card>,
     pub wash_pushes: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RoundScoreSummary {
     pub round: u32,
+    pub round_rank: u8,
+    pub round_name: String,
+    pub multiplier: i32,
+    pub knocked_by: Option<SeatId>,
     pub ended_by: SeatId,
     pub went_out_seat: Option<SeatId>,
     pub round_scores: BTreeMap<SeatId, i32>,
@@ -192,10 +393,20 @@ pub struct RoundScoreSummary {
 #[serde(tag = "action", rename_all = "snake_case")]
 enum RollingGreenAction {
     PushWash {
-        x: f32,
-        y: f32,
-        dx: f32,
-        dy: f32,
+        #[serde(default)]
+        angle: Option<f32>,
+        #[serde(default)]
+        delta_angle: Option<f32>,
+        #[serde(default)]
+        delta_radius: Option<f32>,
+        #[serde(default)]
+        x: Option<f32>,
+        #[serde(default)]
+        y: Option<f32>,
+        #[serde(default)]
+        dx: Option<f32>,
+        #[serde(default)]
+        dy: Option<f32>,
         #[serde(default = "default_push_radius")]
         radius: f32,
     },
@@ -206,17 +417,11 @@ enum RollingGreenAction {
         card_id: Option<CardId>,
     },
     DrawFromDiscard,
-    PlayMeld {
+    #[serde(alias = "play_meld")]
+    LayDown {
         card_ids: Vec<CardId>,
-        #[serde(default)]
-        target_meld_id: Option<u64>,
-        #[serde(default)]
-        shared: bool,
     },
-    PlayToCenter {
-        card_id: CardId,
-    },
-    ClaimCenter,
+    Knock,
     Discard {
         card_id: CardId,
     },
@@ -234,31 +439,39 @@ pub struct RollingGreenEngine {
     seats: Vec<SeatId>,
     version: u64,
     round: u32,
+    round_rank: u8,
     phase: RollingGreenPhase,
+    turn_stage: TurnStage,
     finished: bool,
     rng_seed: u64,
     rng_step: u64,
     next_z_order: u64,
     next_meld_id: u64,
+    dealer_index: usize,
     turn_index: usize,
+    knocker: Option<usize>,
+    drawn_card_id: Option<CardId>,
+    passed_seats: Vec<SeatId>,
+    blended: bool,
     wash_energy: u32,
     scores: BTreeMap<SeatId, i32>,
     circle: Vec<WashCard>,
     players: Vec<PlayerSeatState>,
     melds: Vec<TableMeld>,
-    center_cards: Vec<CenterPlayCard>,
     discard_pile: Vec<Card>,
     last_round_summary: Option<RoundScoreSummary>,
     #[serde(default)]
     round_history: Vec<RoundScoreSummary>,
     #[serde(default)]
     last_wash_push: Option<WashPushResidue>,
+    #[serde(default)]
+    last_action: Option<LastTableAction>,
     last_event: String,
 }
 
 impl RollingGreenEngine {
     pub fn new(seats: Vec<SeatId>, rules: RollingGreenRules) -> Result<Self, ActionError> {
-        let seed = rand::rng().random();
+        let seed = rules.seed.unwrap_or_else(|| rand::rng().random());
         Self::new_with_seed(seats, rules, seed)
     }
 
@@ -270,41 +483,50 @@ impl RollingGreenEngine {
         validate_seats(&seats)?;
         rules.validate(seats.len())?;
 
+        let seat_count = seats.len();
         let scores: BTreeMap<SeatId, i32> = seats.iter().map(|s| (s.clone(), 0)).collect();
         let players: Vec<PlayerSeatState> = seats
             .iter()
             .map(|s| PlayerSeatState {
                 seat_id: s.clone(),
                 hand: Vec::new(),
-                captured: Vec::new(),
                 wash_pushes: 0,
             })
             .collect();
 
+        // Start dealer at the last chair so seat 0 goes first clockwise on Threes.
+        let dealer_index = seat_count - 1;
         let mut engine = Self {
-            rules: rules.clone(),
+            rules: rules.public_rules(),
             seats,
             version: 0,
             round: 1,
+            round_rank: MIN_ROUND_RANK,
             phase: RollingGreenPhase::Wash,
+            turn_stage: TurnStage::Wash,
             finished: false,
             rng_seed: seed,
             rng_step: 0,
             next_z_order: 0,
             next_meld_id: 1,
+            dealer_index,
             turn_index: 0,
+            knocker: None,
+            drawn_card_id: None,
+            passed_seats: Vec::new(),
+            blended: false,
             wash_energy: 0,
             scores,
             circle: Vec::with_capacity(rules.total_cards()),
             players,
             melds: Vec::new(),
-            center_cards: Vec::new(),
             discard_pile: Vec::new(),
             last_round_summary: None,
             round_history: Vec::new(),
             last_wash_push: None,
+            last_action: None,
             last_event: format!(
-                "Round 1 wash ready — {} face-down cards in the green circle.",
+                "Threes · {} cards face down in the ring. Push the cards around, then deal 3 each.",
                 rules.total_cards()
             ),
         };
@@ -316,14 +538,16 @@ impl RollingGreenEngine {
         }
         .build_shuffled(&mut rng);
 
-        for card in deck {
-            let (x, y, angle) = sample_circle_pose(&mut rng, INITIAL_SCATTER_RADIUS);
+        for (i, card) in deck.into_iter().enumerate() {
+            let a = normalize_angle(((i as f32) * 0.618_034 + 0.02 * rng.random::<f32>()) * TAU);
+            let r = 0.86 + 0.28 * rng.random::<f32>();
+            let tilt = normalize_angle(a + 0.45 + rng.random::<f32>() * 1.6);
             engine.next_z_order += 1;
             engine.circle.push(WashCard {
                 card,
-                x,
-                y,
-                angle,
+                ring_angle: a,
+                ring_radius: r,
+                tilt,
                 z_order: engine.next_z_order,
             });
         }
@@ -344,8 +568,21 @@ impl RollingGreenEngine {
             .ok_or_else(|| ActionError::Unauthorized(format!("seat {seat} is not in this game")))
     }
 
-    fn check_play_turn(&self, seat_idx: usize) -> Result<(), ActionError> {
-        if self.rules.turn_based_play && seat_idx != self.turn_index {
+    fn seat_bearing(&self, seat_idx: usize) -> f32 {
+        seat_bearing(seat_idx, self.seats.len())
+    }
+
+    fn is_last_turn(&self, seat_idx: usize) -> bool {
+        self.knocker.is_some_and(|k| k != seat_idx)
+    }
+
+    fn check_active_turn(&self, seat_idx: usize) -> Result<(), ActionError> {
+        if self.phase != RollingGreenPhase::Play {
+            return Err(ActionError::IllegalMove(
+                "that action is only allowed during play".into(),
+            ));
+        }
+        if seat_idx != self.turn_index {
             return Err(ActionError::NotYourTurn(format!(
                 "waiting for {} to act",
                 self.seats[self.turn_index]
@@ -354,13 +591,54 @@ impl RollingGreenEngine {
         Ok(())
     }
 
+    fn apply_ring_wave(&mut self, a: f32, da: f32, dr: f32, radius: f32) -> (u32, f32) {
+        let clamped_da = da.clamp(-MAX_ANGULAR_PUSH, MAX_ANGULAR_PUSH);
+        let eff_radius = radius.clamp(0.18, PI);
+        let mut moved_cards = 0u32;
+        let mut total_disp = 0.0f32;
+
+        for wc in &mut self.circle {
+            let dist = normalize_angle(wc.ring_angle - a).abs();
+            if dist >= eff_radius {
+                continue;
+            }
+            let w = 1.0 - dist / eff_radius;
+            let cid = wc.card.id as f32;
+            let old_a = wc.ring_angle;
+            let old_r = wc.ring_radius;
+
+            wc.ring_angle = normalize_angle(wc.ring_angle + clamped_da * w * (1.0 + 0.19 * cid.sin()));
+            wc.ring_radius = (wc.ring_radius
+                + (dr * 0.24 + 0.05 * (cid * 1.25 + clamped_da).sin()) * w)
+                .clamp(MIN_RING_RADIUS, MAX_RING_RADIUS);
+            wc.tilt = normalize_angle(wc.tilt + clamped_da * w * 2.0 + 0.18 * cid.cos() * w);
+            self.next_z_order += 1;
+            wc.z_order = self.next_z_order;
+
+            moved_cards += 1;
+            total_disp += normalize_angle(wc.ring_angle - old_a).abs() + (wc.ring_radius - old_r).abs();
+        }
+
+        if moved_cards > 0 {
+            self.circle.sort_by_key(|wc| wc.z_order);
+            self.blended = true;
+            let gain = (total_disp * 8.0).ceil().max(1.0) as u32;
+            self.wash_energy = self.wash_energy.saturating_add(gain);
+        }
+        (moved_cards, total_disp)
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn handle_push_wash(
         &mut self,
         seat_idx: usize,
-        x: f32,
-        y: f32,
-        dx: f32,
-        dy: f32,
+        angle: Option<f32>,
+        delta_angle: Option<f32>,
+        delta_radius: Option<f32>,
+        x: Option<f32>,
+        y: Option<f32>,
+        dx: Option<f32>,
+        dy: Option<f32>,
         radius: f32,
     ) -> Result<String, ActionError> {
         if self.phase != RollingGreenPhase::Wash {
@@ -368,101 +646,101 @@ impl RollingGreenEngine {
                 "push_wash is only allowed during the wash phase".into(),
             ));
         }
-        if !x.is_finite()
-            || !y.is_finite()
-            || !dx.is_finite()
-            || !dy.is_finite()
-            || !radius.is_finite()
-        {
+        if !radius.is_finite() || radius <= 0.0 {
             return Err(ActionError::InvalidPayload(
-                "push_wash coordinates and vectors must be finite numbers".into(),
-            ));
-        }
-        if radius <= 0.0 {
-            return Err(ActionError::InvalidPayload(
-                "push_wash radius must be positive".into(),
-            ));
-        }
-        if x.hypot(y) > ARENA_RADIUS * 2.0 {
-            return Err(ActionError::InvalidPayload(
-                "push_wash origin is outside the felt table".into(),
+                "push_wash radius must be a positive finite number".into(),
             ));
         }
 
-        let raw_mag = dx.hypot(dy);
-        if raw_mag <= 1e-6 {
-            return Err(ActionError::InvalidPayload(
-                "push_wash vector (dx, dy) must be non-zero".into(),
-            ));
-        }
+        let (a, da, dr, eff_radius, res_x, res_y, res_dx, res_dy) =
+            if let (Some(a), Some(da)) = (angle, delta_angle) {
+                let dr = delta_radius.unwrap_or(0.0);
+                if !a.is_finite() || !da.is_finite() || !dr.is_finite() {
+                    return Err(ActionError::InvalidPayload(
+                        "push_wash polar values must be finite".into(),
+                    ));
+                }
+                if da.abs() <= 1e-6 && dr.abs() <= 1e-6 {
+                    return Err(ActionError::InvalidPayload(
+                        "push_wash delta must be non-zero".into(),
+                    ));
+                }
+                let rx = a.cos() * 0.85;
+                let ry = a.sin() * 0.85;
+                let rdx = -a.sin() * da.clamp(-0.5, 0.5) * 0.5;
+                let rdy = a.cos() * da.clamp(-0.5, 0.5) * 0.5;
+                (normalize_angle(a), da, dr, radius.clamp(0.25, 1.5), rx, ry, rdx, rdy)
+            } else if let (Some(x), Some(y), Some(dx), Some(dy)) = (x, y, dx, dy) {
+                if !x.is_finite() || !y.is_finite() || !dx.is_finite() || !dy.is_finite() {
+                    return Err(ActionError::InvalidPayload(
+                        "push_wash coordinates must be finite".into(),
+                    ));
+                }
+                if x.hypot(y) > ARENA_RADIUS * 2.0 {
+                    return Err(ActionError::InvalidPayload(
+                        "push_wash origin is outside the felt table".into(),
+                    ));
+                }
+                if dx.hypot(dy) <= 1e-6 {
+                    return Err(ActionError::InvalidPayload(
+                        "push_wash vector (dx, dy) must be non-zero".into(),
+                    ));
+                }
+                let r1 = x.hypot(y);
+                let (a, da, dr) = if r1 < 0.08 {
+                    let dir = dy.atan2(dx);
+                    (dir, 0.42, 0.12)
+                } else {
+                    let a1 = y.atan2(x);
+                    let a2 = (y + dy).atan2(x + dx);
+                    let r2 = (x + dx).hypot(y + dy);
+                    let mut da = normalize_angle(a2 - a1) * 1.8;
+                    if da.abs() < 0.08 {
+                        da = if dx >= 0.0 { 0.24 } else { -0.24 };
+                    }
+                    (a1, da, (r2 - r1) * 1.2)
+                };
+                (
+                    a,
+                    da,
+                    dr,
+                    (radius * 1.8).clamp(0.45, 1.5),
+                    x,
+                    y,
+                    dx,
+                    dy,
+                )
+            } else {
+                return Err(ActionError::InvalidPayload(
+                    "push_wash requires polar (angle, delta_angle) or Cartesian (x, y, dx, dy)"
+                        .into(),
+                ));
+            };
 
-        let eff_radius = radius.clamp(0.05, 1.25);
-        let scale = if raw_mag > MAX_PUSH_DISPLACEMENT {
-            MAX_PUSH_DISPLACEMENT / raw_mag
-        } else {
-            1.0
-        };
-        let push_dx = dx * scale;
-        let push_dy = dy * scale;
-        let push_mag = push_dx.hypot(push_dy);
-
-        let mut moved_cards: u32 = 0;
-        let mut total_disp: f32 = 0.0;
-        let step_salt = self.version.wrapping_add(1);
-
-        for wc in &mut self.circle {
-            let rx = wc.x - x;
-            let ry = wc.y - y;
-            let dist = rx.hypot(ry);
-            if dist > eff_radius {
-                continue;
-            }
-
-            let falloff = 1.0 - (dist / eff_radius) * 0.7;
-
-            // Deterministic micro-scatter + hand-edge swirl so stacked cards interleave naturally.
-            let h1 = unit_signed_hash(wc.card.id, step_salt, 1);
-            let h2 = unit_signed_hash(wc.card.id, step_salt, 2);
-            let h3 = unit_signed_hash(wc.card.id, step_salt, 3);
-
-            // Tangential swirl around the push origin based on cross product (r x push).
-            let cross = rx * push_dy - ry * push_dx;
-            let swirl_x = -ry * cross * 0.25 * falloff;
-            let swirl_y = rx * cross * 0.25 * falloff;
-
-            let scatter = 0.08 * push_mag * falloff;
-            let cand_x = wc.x + push_dx * falloff + swirl_x + h1 * scatter;
-            let cand_y = wc.y + push_dy * falloff + swirl_y + h2 * scatter;
-
-            let (clamped_x, clamped_y) = clamp_to_felt_circle(cand_x, cand_y);
-            let disp = (clamped_x - wc.x).hypot(clamped_y - wc.y);
-
-            wc.x = clamped_x;
-            wc.y = clamped_y;
-            wc.angle = normalize_angle(wc.angle + cross * 1.4 + h3 * 0.45 * push_mag * falloff);
-            self.next_z_order += 1;
-            wc.z_order = self.next_z_order;
-
-            moved_cards += 1;
-            total_disp += disp;
-        }
-
-        if moved_cards > 0 {
-            let energy_gain = (total_disp * 12.0).ceil().max(1.0) as u32;
-            self.wash_energy = self.wash_energy.saturating_add(energy_gain);
-        }
+        let (moved_cards, _) = self.apply_ring_wave(a, da, dr, eff_radius);
         self.players[seat_idx].wash_pushes = self.players[seat_idx].wash_pushes.saturating_add(1);
+        let next_seq = self.version + 1;
         self.last_wash_push = Some(WashPushResidue {
             seat_id: self.seats[seat_idx].clone(),
-            x,
-            y,
-            dx,
-            dy,
-            seq: self.version + 1,
+            x: res_x,
+            y: res_y,
+            dx: res_dx,
+            dy: res_dy,
+            seq: next_seq,
+        });
+        self.last_action = Some(LastTableAction {
+            seq: next_seq,
+            seat_id: self.seats[seat_idx].clone(),
+            kind: "wash".into(),
+            count: Some(moved_cards as usize),
+            card: None,
+            deck_index: None,
+            from_angle: Some(a),
+            from_radius: None,
         });
 
         Ok(format!(
-            "{} washed {moved_cards} cards across the green circle",
+            "{} pushed {moved_cards} cards around the ring.",
             self.seats[seat_idx]
         ))
     }
@@ -475,23 +753,30 @@ impl RollingGreenEngine {
         }
 
         let mut rng = self.next_rng();
-        self.circle.shuffle(&mut rng);
-        for wc in &mut self.circle {
-            let (x, y, angle) = sample_circle_pose(&mut rng, INITIAL_SCATTER_RADIUS);
-            wc.x = x;
-            wc.y = y;
-            wc.angle = angle;
-            self.next_z_order += 1;
-            wc.z_order = self.next_z_order;
+        let base_angle: f32 = rng.random_range(-PI..PI);
+        for step in 0..6 {
+            let a = normalize_angle(base_angle + (step as f32) * (TAU / 6.0));
+            let dir = if step % 2 == 0 { 0.44 } else { -0.38 };
+            let dr = if step % 2 == 0 { 0.14 } else { -0.14 };
+            self.apply_ring_wave(a, dir, dr, 0.95);
         }
-
-        self.wash_energy = self.wash_energy.max(self.rules.wash_energy_target);
         self.players[seat_idx].wash_pushes = self.players[seat_idx].wash_pushes.saturating_add(1);
+        self.wash_energy = self.wash_energy.max(100);
+        let next_seq = self.version + 1;
+        self.last_action = Some(LastTableAction {
+            seq: next_seq,
+            seat_id: self.seats[seat_idx].clone(),
+            kind: "wash".into(),
+            count: Some(self.circle.len()),
+            card: None,
+            deck_index: None,
+            from_angle: Some(base_angle),
+            from_radius: None,
+        });
 
         Ok(format!(
-            "{} ran a quick wash across all {} face-down cards",
-            self.seats[seat_idx],
-            self.circle.len()
+            "{} swirled the ring.",
+            self.seats[seat_idx]
         ))
     }
 
@@ -502,32 +787,96 @@ impl RollingGreenEngine {
             ));
         }
 
-        let needed = self.seats.len() * self.rules.hand_size;
+        let hand_size = self.round_rank as usize;
+        let needed = self.seats.len() * hand_size + 1;
         if self.circle.len() < needed {
             return Err(ActionError::IllegalMove(format!(
-                "not enough cards in the wash circle to deal {needed} cards"
+                "not enough cards in the ring to deal {needed} cards"
             )));
         }
 
-        // Deal by descending z_order (cards most recently brought to top of the washed pile).
+        // Dealer takes cards from nearby in the ring, preferring top cards nearest their bearing.
+        let dealer_bearing = self.seat_bearing(self.dealer_index);
         self.circle.sort_by_key(|wc| wc.z_order);
-        self.last_wash_push = None;
-        for _ in 0..self.rules.hand_size {
-            for player in &mut self.players {
+        let len_f = self.circle.len() as f32;
+        let mut ranked: Vec<(f32, WashCard)> = self
+            .circle
+            .drain(..)
+            .enumerate()
+            .map(|(z_idx, wc)| {
+                let dist = normalize_angle(wc.ring_angle - dealer_bearing).abs();
+                let reach = (z_idx as f32) - dist * len_f * 0.26;
+                (reach, wc)
+            })
+            .collect();
+        ranked.sort_by(|a, b| a.0.total_cmp(&b.0));
+        self.circle = ranked.into_iter().map(|(_, wc)| wc).collect();
+
+        let seat_count = self.seats.len();
+        for _ in 0..hand_size {
+            for offset in 1..=seat_count {
+                let target = (self.dealer_index + offset) % seat_count;
                 let wc = self.circle.pop().expect("validated sufficient cards");
-                player.hand.push(wc.card);
+                self.players[target].hand.push(wc.card);
             }
         }
+        let starter = self.circle.pop().expect("validated starter card").card;
+        self.discard_pile.push(starter);
 
+        // Restore remaining ring cards to visual z_order.
+        self.circle.sort_by_key(|wc| wc.z_order);
+
+        self.last_wash_push = None;
+        self.knocker = None;
+        self.drawn_card_id = None;
+        self.passed_seats.clear();
         self.phase = RollingGreenPhase::Play;
-        self.turn_index = (self.round as usize - 1) % self.seats.len();
+        self.turn_stage = TurnStage::Open;
+        self.turn_index = (self.dealer_index + 1) % seat_count;
+        let next_seq = self.version + 1;
+        self.last_action = Some(LastTableAction {
+            seq: next_seq,
+            seat_id: self.seats[seat_idx].clone(),
+            kind: "deal".into(),
+            count: Some(hand_size),
+            card: Some(starter),
+            deck_index: None,
+            from_angle: None,
+            from_radius: None,
+        });
 
         Ok(format!(
-            "{} dealt {} card(s) to each seat from the green circle ({} remaining in circle)",
-            self.seats[seat_idx],
-            self.rules.hand_size,
-            self.circle.len()
+            "{} · {} cards each. {} starts.",
+            round_name(self.round_rank),
+            hand_size,
+            self.seats[self.turn_index]
         ))
+    }
+
+    fn recycle_buried_discards_into_ring(&mut self) {
+        if self.discard_pile.len() <= 1 {
+            return;
+        }
+        let top = self.discard_pile.pop().expect("len > 1");
+        let buried: Vec<Card> = self.discard_pile.drain(..).collect();
+        self.discard_pile.push(top);
+
+        let mut rng = self.next_rng();
+        let mut a = self.seat_bearing(self.dealer_index) + (rng.random::<f32>() - 0.5) * 1.1;
+        for card in buried {
+            a = normalize_angle(a + 0.041);
+            let r = 0.92 + rng.random::<f32>() * 0.14;
+            let tilt = normalize_angle(a + 1.2 + rng.random::<f32>() * 0.57);
+            self.next_z_order += 1;
+            self.circle.push(WashCard {
+                card,
+                ring_angle: a,
+                ring_radius: r,
+                tilt,
+                z_order: self.next_z_order,
+            });
+        }
+        self.circle.sort_by_key(|wc| wc.z_order);
     }
 
     fn handle_draw_from_circle(
@@ -535,14 +884,18 @@ impl RollingGreenEngine {
         seat_idx: usize,
         card_id: Option<CardId>,
     ) -> Result<String, ActionError> {
-        match self.phase {
-            RollingGreenPhase::Wash => {}
-            RollingGreenPhase::Play => self.check_play_turn(seat_idx)?,
-            RollingGreenPhase::RoundSummary => {
-                return Err(ActionError::IllegalMove(
-                    "cannot draw cards during round summary".into(),
-                ));
-            }
+        self.check_active_turn(seat_idx)?;
+        if !matches!(self.turn_stage, TurnStage::Open | TurnStage::Draw) {
+            return Err(ActionError::IllegalMove(
+                "you can only draw before discarding".into(),
+            ));
+        }
+
+        if self.circle.is_empty() {
+            self.recycle_buried_discards_into_ring();
+        }
+        if self.circle.is_empty() {
+            return Err(ActionError::IllegalMove("the ring is empty".into()));
         }
 
         let pos = if let Some(target_id) = card_id {
@@ -551,222 +904,217 @@ impl RollingGreenEngine {
                 .position(|wc| wc.card.id == target_id)
                 .ok_or_else(|| {
                     ActionError::IllegalMove(format!(
-                        "card {target_id} is not available in the wash circle"
+                        "card {target_id} is no longer in the ring"
                     ))
                 })?
         } else {
+            let my_bearing = self.seat_bearing(seat_idx);
             self.circle
                 .iter()
                 .enumerate()
-                .max_by_key(|(_, wc)| wc.z_order)
+                .min_by(|(_, a), (_, b)| {
+                    let da = normalize_angle(a.ring_angle - my_bearing).abs();
+                    let db = normalize_angle(b.ring_angle - my_bearing).abs();
+                    da.total_cmp(&db).then_with(|| b.z_order.cmp(&a.z_order))
+                })
                 .map(|(i, _)| i)
-                .ok_or_else(|| ActionError::IllegalMove("wash circle is empty".into()))?
+                .expect("non-empty ring")
         };
 
         let wc = self.circle.remove(pos);
-        let transitioned = self.phase == RollingGreenPhase::Wash;
-        if transitioned {
-            self.phase = RollingGreenPhase::Play;
-            self.turn_index = seat_idx;
-        }
+        let deck_index = wc.card.deck_index;
+        let drawn_id = wc.card.id;
         self.players[seat_idx].hand.push(wc.card);
+        self.drawn_card_id = Some(drawn_id);
+        self.turn_stage = TurnStage::Discard;
 
-        Ok(format!(
-            "{} drew a face-down card from the green circle ({} remaining)",
-            self.seats[seat_idx],
-            self.circle.len()
-        ))
+        let next_seq = self.version + 1;
+        self.last_action = Some(LastTableAction {
+            seq: next_seq,
+            seat_id: self.seats[seat_idx].clone(),
+            kind: "draw_ring".into(),
+            count: None,
+            card: None,
+            deck_index: Some(deck_index),
+            from_angle: Some(wc.ring_angle),
+            from_radius: Some(wc.ring_radius),
+        });
+
+        Ok(format!("{} draws from the ring.", self.seats[seat_idx]))
     }
 
     fn handle_draw_from_discard(&mut self, seat_idx: usize) -> Result<String, ActionError> {
-        if self.phase != RollingGreenPhase::Play {
+        self.check_active_turn(seat_idx)?;
+        if !matches!(self.turn_stage, TurnStage::Open | TurnStage::Draw) {
             return Err(ActionError::IllegalMove(
-                "draw_from_discard is only allowed during play".into(),
+                "you can only draw before discarding".into(),
             ));
         }
-        self.check_play_turn(seat_idx)?;
 
         let card = self
             .discard_pile
             .pop()
-            .ok_or_else(|| ActionError::IllegalMove("discard pile is empty".into()))?;
+            .ok_or_else(|| ActionError::IllegalMove("no card on top of the middle pile".into()))?;
         let label = card.short_label();
         self.players[seat_idx].hand.push(card);
+        self.drawn_card_id = Some(card.id);
+        self.turn_stage = TurnStage::Discard;
 
-        Ok(format!(
-            "{} picked up {label} from the discard pile",
-            self.seats[seat_idx]
-        ))
+        let next_seq = self.version + 1;
+        self.last_action = Some(LastTableAction {
+            seq: next_seq,
+            seat_id: self.seats[seat_idx].clone(),
+            kind: "draw_discard".into(),
+            count: None,
+            card: Some(card),
+            deck_index: Some(card.deck_index),
+            from_angle: None,
+            from_radius: None,
+        });
+
+        Ok(format!("{} takes {label}.", self.seats[seat_idx]))
     }
 
-    fn handle_play_meld(
+    fn handle_lay_down(
         &mut self,
         seat_idx: usize,
         card_ids: Vec<CardId>,
-        target_meld_id: Option<u64>,
-        shared: bool,
     ) -> Result<String, ActionError> {
-        if self.phase != RollingGreenPhase::Play {
+        self.check_active_turn(seat_idx)?;
+        let can_lay = self.turn_stage == TurnStage::Open
+            || (self.turn_stage == TurnStage::Discard && self.is_last_turn(seat_idx));
+        if !can_lay {
             return Err(ActionError::IllegalMove(
-                "play_meld is only allowed during play".into(),
+                "groups can be laid down before drawing, or after drawing on your last turn".into(),
             ));
         }
-        self.check_play_turn(seat_idx)?;
-
-        if card_ids.is_empty() {
+        if card_ids.len() < 3 {
             return Err(ActionError::InvalidPayload(
-                "play_meld requires at least one card_id".into(),
+                "Select three or more cards to lay down a group.".into(),
             ));
         }
 
-        // Validate distinct card_ids and ownership atomically before mutation.
         let mut uniq = HashSet::with_capacity(card_ids.len());
+        let mut selected = Vec::with_capacity(card_ids.len());
         for &cid in &card_ids {
             if !uniq.insert(cid) {
                 return Err(ActionError::InvalidPayload(format!(
-                    "duplicate card_id {cid} in play_meld"
+                    "duplicate card_id {cid} in lay_down"
                 )));
             }
-            if !self.players[seat_idx].hand.iter().any(|c| c.id == cid) {
-                return Err(ActionError::IllegalMove(format!(
-                    "card {cid} is not in {}'s hand",
-                    self.seats[seat_idx]
-                )));
-            }
-        }
-
-        let target_idx = if let Some(mid) = target_meld_id {
-            let pos = self
-                .melds
-                .iter()
-                .position(|m| m.id == mid)
-                .ok_or_else(|| ActionError::IllegalMove(format!("meld #{mid} does not exist")))?;
-            let meld = &self.melds[pos];
-            if !meld.shared && meld.owner_seat != self.seats[seat_idx] {
-                return Err(ActionError::IllegalMove(format!(
-                    "meld #{mid} belongs to {} and is not shared",
-                    meld.owner_seat
-                )));
-            }
-            Some(pos)
-        } else {
-            None
-        };
-
-        // Commit move atomically.
-        let mut moved = Vec::with_capacity(card_ids.len());
-        for cid in card_ids {
-            let pos = self.players[seat_idx]
+            let card = self.players[seat_idx]
                 .hand
                 .iter()
-                .position(|c| c.id == cid)
-                .expect("validated present");
-            moved.push(self.players[seat_idx].hand.remove(pos));
+                .copied()
+                .find(|c| c.id == cid)
+                .ok_or_else(|| {
+                    ActionError::IllegalMove(format!(
+                        "card {cid} is not in {}'s hand",
+                        self.seats[seat_idx]
+                    ))
+                })?;
+            selected.push(card);
         }
 
-        let count = moved.len();
-        let seat_id = self.seats[seat_idx].clone();
-        let meld_id = if let Some(pos) = target_idx {
-            self.melds[pos].cards.extend(moved);
-            self.melds[pos].id
-        } else {
-            let id = self.next_meld_id;
-            self.next_meld_id += 1;
-            self.melds.push(TableMeld {
-                id,
-                owner_seat: seat_id.clone(),
-                shared,
-                cards: moved,
-            });
-            id
+        if self.turn_stage == TurnStage::Discard
+            && selected.len() >= self.players[seat_idx].hand.len()
+        {
+            return Err(ActionError::IllegalMove(
+                "Keep one card to discard.".into(),
+            ));
+        }
+
+        let Some((kind, ordered)) = validate_group(&selected, self.round_rank) else {
+            if is_ace_high_run_attempt(&selected, self.round_rank) {
+                return Err(ActionError::IllegalMove(
+                    "The ace goes before the two.".into(),
+                ));
+            }
+            return Err(ActionError::IllegalMove(
+                "Same rank or a run in one suit.".into(),
+            ));
         };
 
-        if self.players[seat_idx].hand.is_empty() {
-            return self.finish_round(seat_idx, Some(seat_id), None);
-        }
-
-        Ok(format!(
-            "{} placed {count} card(s) onto meld #{meld_id}",
-            self.seats[seat_idx]
-        ))
-    }
-
-    fn handle_play_to_center(
-        &mut self,
-        seat_idx: usize,
-        card_id: CardId,
-    ) -> Result<String, ActionError> {
-        if self.phase != RollingGreenPhase::Play {
-            return Err(ActionError::IllegalMove(
-                "play_to_center is only allowed during play".into(),
-            ));
-        }
-        self.check_play_turn(seat_idx)?;
-
-        let pos = self.players[seat_idx]
+        self.players[seat_idx]
             .hand
-            .iter()
-            .position(|c| c.id == card_id)
-            .ok_or_else(|| {
-                ActionError::IllegalMove(format!(
-                    "card {card_id} is not in {}'s hand",
-                    self.seats[seat_idx]
-                ))
-            })?;
+            .retain(|c| !uniq.contains(&c.id));
+        if let Some(drawn) = self.drawn_card_id
+            && uniq.contains(&drawn)
+        {
+            self.drawn_card_id = None;
+        }
 
-        let card = self.players[seat_idx].hand.remove(pos);
-        let label = card.short_label();
-        let seat_id = self.seats[seat_idx].clone();
-        self.center_cards.push(CenterPlayCard {
-            card,
-            played_by: seat_id.clone(),
+        let meld_id = self.next_meld_id;
+        self.next_meld_id += 1;
+        let count = ordered.len();
+        self.melds.push(TableMeld {
+            id: meld_id,
+            owner_seat: self.seats[seat_idx].clone(),
+            kind,
+            shared: false,
+            cards: ordered,
         });
 
-        if self.rules.turn_based_play {
-            self.turn_index = (self.turn_index + 1) % self.seats.len();
+        if self.players[seat_idx].hand.is_empty() && self.knocker.is_none() {
+            self.turn_stage = TurnStage::Knock;
         }
 
-        if self.players[seat_idx].hand.is_empty() {
-            return self.finish_round(seat_idx, Some(seat_id), None);
-        }
-
-        Ok(format!("{seat_id} played {label} to the table center"))
-    }
-
-    fn handle_claim_center(&mut self, seat_idx: usize) -> Result<String, ActionError> {
-        if self.phase != RollingGreenPhase::Play {
-            return Err(ActionError::IllegalMove(
-                "claim_center is only allowed during play".into(),
-            ));
-        }
-        if self.center_cards.is_empty() {
-            return Err(ActionError::IllegalMove(
-                "there are no cards in the table center to claim".into(),
-            ));
-        }
-
-        let count = self.center_cards.len();
-        let drained: Vec<Card> = self
-            .center_cards
-            .drain(..)
-            .map(|entry| entry.card)
-            .collect();
-        self.players[seat_idx].captured.extend(drained);
-        self.turn_index = seat_idx;
+        let next_seq = self.version + 1;
+        self.last_action = Some(LastTableAction {
+            seq: next_seq,
+            seat_id: self.seats[seat_idx].clone(),
+            kind: "lay_down".into(),
+            count: Some(count),
+            card: None,
+            deck_index: None,
+            from_angle: None,
+            from_radius: None,
+        });
 
         Ok(format!(
-            "{} collected {count} card(s) from the table center",
+            "{} lays down {count}.",
             self.seats[seat_idx]
         ))
+    }
+
+    fn handle_knock(&mut self, seat_idx: usize) -> Result<String, ActionError> {
+        self.check_active_turn(seat_idx)?;
+        if self.turn_stage != TurnStage::Knock {
+            return Err(ActionError::IllegalMove(
+                "you can knock only after laying down your last cards before drawing".into(),
+            ));
+        }
+
+        self.knocker = Some(seat_idx);
+        let seat_name = self.seats[seat_idx].clone();
+        let next_seq = self.version + 1;
+        self.last_action = Some(LastTableAction {
+            seq: next_seq,
+            seat_id: seat_name.clone(),
+            kind: "knock".into(),
+            count: None,
+            card: None,
+            deck_index: None,
+            from_angle: None,
+            from_radius: None,
+        });
+
+        if self.rules.draw_on_knock {
+            self.turn_stage = TurnStage::Draw;
+            Ok(format!("{seat_name} knocks. Draw once, then discard."))
+        } else {
+            self.advance_turn(seat_idx);
+            Ok(format!("{seat_name} knocks."))
+        }
     }
 
     fn handle_discard(&mut self, seat_idx: usize, card_id: CardId) -> Result<String, ActionError> {
-        if self.phase != RollingGreenPhase::Play {
+        self.check_active_turn(seat_idx)?;
+        if self.turn_stage != TurnStage::Discard {
             return Err(ActionError::IllegalMove(
-                "discard is only allowed during play".into(),
+                "draw a card before discarding".into(),
             ));
         }
-        self.check_play_turn(seat_idx)?;
 
         let pos = self.players[seat_idx]
             .hand
@@ -781,18 +1129,37 @@ impl RollingGreenEngine {
 
         let card = self.players[seat_idx].hand.remove(pos);
         let label = card.short_label();
-        let seat_id = self.seats[seat_idx].clone();
+        let seat_name = self.seats[seat_idx].clone();
         self.discard_pile.push(card);
+        self.drawn_card_id = None;
 
-        if self.rules.turn_based_play {
-            self.turn_index = (self.turn_index + 1) % self.seats.len();
+        if self.is_last_turn(seat_idx) && !self.passed_seats.contains(&seat_name) {
+            self.passed_seats.push(seat_name.clone());
         }
 
-        if self.players[seat_idx].hand.is_empty() {
-            return self.finish_round(seat_idx, Some(seat_id), None);
-        }
+        let next_seq = self.version + 1;
+        self.last_action = Some(LastTableAction {
+            seq: next_seq,
+            seat_id: seat_name.clone(),
+            kind: "discard".into(),
+            count: None,
+            card: Some(card),
+            deck_index: Some(card.deck_index),
+            from_angle: None,
+            from_radius: None,
+        });
 
-        Ok(format!("{seat_id} discarded {label}"))
+        self.advance_turn(seat_idx);
+        Ok(format!("{seat_name} discards {label}."))
+    }
+
+    fn advance_turn(&mut self, ended_by_idx: usize) {
+        self.turn_index = (self.turn_index + 1) % self.seats.len();
+        if Some(self.turn_index) == self.knocker {
+            self.score_round(ended_by_idx, None);
+        } else {
+            self.turn_stage = TurnStage::Open;
+        }
     }
 
     fn handle_end_round(
@@ -814,16 +1181,20 @@ impl RollingGreenEngine {
                 }
             }
         }
-        self.finish_round(seat_idx, None, round_scores)
+        self.score_round(seat_idx, round_scores);
+        Ok(format!(
+            "{} scored.",
+            round_name(self.round_rank)
+        ))
     }
 
-    fn finish_round(
+    fn score_round(
         &mut self,
         ended_by_idx: usize,
-        went_out_seat: Option<SeatId>,
         explicit_scores: Option<BTreeMap<SeatId, i32>>,
-    ) -> Result<String, ActionError> {
+    ) {
         let ended_by = self.seats[ended_by_idx].clone();
+        let knocked_by = self.knocker.map(|i| self.seats[i].clone());
         let mut round_scores: BTreeMap<SeatId, i32> = BTreeMap::new();
 
         if let Some(provided) = explicit_scores {
@@ -831,25 +1202,9 @@ impl RollingGreenEngine {
                 round_scores.insert(seat.clone(), provided.get(seat).copied().unwrap_or(0));
             }
         } else {
-            let mut meld_counts: BTreeMap<SeatId, i32> =
-                self.seats.iter().map(|s| (s.clone(), 0)).collect();
-            for meld in &self.melds {
-                *meld_counts.entry(meld.owner_seat.clone()).or_insert(0) +=
-                    meld.cards.len() as i32;
-            }
             for player in &self.players {
-                let melded = *meld_counts.get(&player.seat_id).unwrap_or(&0);
-                let captured = player.captured.len() as i32;
-                let left_in_hand = player.hand.len() as i32;
-                let out_bonus = if went_out_seat.as_deref() == Some(player.seat_id.as_str()) {
-                    5
-                } else {
-                    0
-                };
-                round_scores.insert(
-                    player.seat_id.clone(),
-                    melded + captured + out_bonus - left_in_hand,
-                );
+                let pts = hand_penalty(&player.hand, self.round_rank);
+                round_scores.insert(player.seat_id.clone(), pts);
             }
         }
 
@@ -857,33 +1212,52 @@ impl RollingGreenEngine {
             *self.scores.entry(seat.clone()).or_insert(0) += *delta;
         }
 
-        if let Some(target) = self.rules.target_score {
-            if self.scores.values().any(|&s| s >= target) {
-                self.finished = true;
-            }
-        }
+        let went_out_seat = knocked_by.clone().or_else(|| {
+            self.players
+                .iter()
+                .find(|p| p.hand.is_empty())
+                .map(|p| p.seat_id.clone())
+        });
 
         let summary = RoundScoreSummary {
             round: self.round,
-            ended_by: ended_by.clone(),
-            went_out_seat: went_out_seat.clone(),
+            round_rank: self.round_rank,
+            round_name: round_name(self.round_rank).to_string(),
+            multiplier: round_multiplier(self.round_rank),
+            knocked_by,
+            ended_by,
+            went_out_seat,
             round_scores,
             cumulative_scores: self.scores.clone(),
         };
         self.round_history.push(summary.clone());
         self.last_round_summary = Some(summary);
         self.phase = RollingGreenPhase::RoundSummary;
+        self.turn_stage = TurnStage::Score;
+        self.drawn_card_id = None;
 
-        if let Some(out_seat) = went_out_seat {
-            Ok(format!(
-                "{out_seat} emptied their hand — round {} scored!",
-                self.round
-            ))
-        } else {
-            Ok(format!(
-                "{ended_by} ended round {} — ready for the next communal wash.",
-                self.round
-            ))
+        if self.round_rank >= MAX_ROUND_RANK {
+            self.finished = true;
+        }
+    }
+
+    fn return_pile_near(&mut self, pile: Vec<Card>, seat_idx: usize, rng: &mut StdRng) {
+        if pile.is_empty() {
+            return;
+        }
+        let mut a = self.seat_bearing(seat_idx) + (rng.random::<f32>() - 0.5) * 1.1;
+        for card in pile {
+            a = normalize_angle(a + 0.041);
+            let r = 0.92 + rng.random::<f32>() * 0.14;
+            let tilt = normalize_angle(a + 1.2 + rng.random::<f32>() * 0.57);
+            self.next_z_order += 1;
+            self.circle.push(WashCard {
+                card,
+                ring_angle: a,
+                ring_radius: r,
+                tilt,
+                z_order: self.next_z_order,
+            });
         }
     }
 
@@ -893,46 +1267,58 @@ impl RollingGreenEngine {
                 "next_wash is only allowed from round summary".into(),
             ));
         }
+        if self.round_rank >= MAX_ROUND_RANK {
+            return Err(ActionError::GameOver(
+                "Kings was the final hand of this game".into(),
+            ));
+        }
 
-        // Collect all played/held/discarded/captured cards back face-down into the green circle.
-        // Untouched cards already sitting in the circle keep their coordinates until pushed!
-        let mut returning = Vec::new();
-        for player in &mut self.players {
-            returning.append(&mut player.hand);
-            returning.append(&mut player.captured);
-            player.wash_pushes = 0;
-        }
-        for mut meld in self.melds.drain(..) {
-            returning.append(&mut meld.cards);
-        }
-        for entry in self.center_cards.drain(..) {
-            returning.push(entry.card);
-        }
-        returning.append(&mut self.discard_pile);
-
+        // Physical return: each seat's leftover hand and laid-down groups go back near their chair;
+        // the middle discard returns near the dealer. Zero invisible reshuffle!
         let mut rng = self.next_rng();
-        returning.shuffle(&mut rng);
-        for card in returning {
-            let (x, y, angle) = sample_circle_pose(&mut rng, INITIAL_SCATTER_RADIUS);
-            self.next_z_order += 1;
-            self.circle.push(WashCard {
-                card,
-                x,
-                y,
-                angle,
-                z_order: self.next_z_order,
-            });
+        let seat_count = self.seats.len();
+        let hands: Vec<Vec<Card>> = self
+            .players
+            .iter_mut()
+            .map(|p| {
+                p.wash_pushes = 0;
+                std::mem::take(&mut p.hand)
+            })
+            .collect();
+        let melds: Vec<TableMeld> = self.melds.drain(..).collect();
+        let discards: Vec<Card> = self.discard_pile.drain(..).collect();
+
+        for (i, hand) in hands.into_iter().enumerate() {
+            self.return_pile_near(hand, i, &mut rng);
         }
+        for meld in melds {
+            let owner_idx = self
+                .seats
+                .iter()
+                .position(|s| s == &meld.owner_seat)
+                .unwrap_or(self.dealer_index);
+            self.return_pile_near(meld.cards, owner_idx, &mut rng);
+        }
+        self.return_pile_near(discards, self.dealer_index, &mut rng);
+        self.circle.sort_by_key(|wc| wc.z_order);
 
         self.round += 1;
+        self.round_rank += 1;
+        self.dealer_index = (self.dealer_index + 1) % seat_count;
+        self.turn_index = (self.dealer_index + 1) % seat_count;
+        self.knocker = None;
+        self.drawn_card_id = None;
+        self.passed_seats.clear();
+        self.blended = false;
         self.wash_energy = 0;
+        self.last_wash_push = None;
         self.phase = RollingGreenPhase::Wash;
+        self.turn_stage = TurnStage::Wash;
 
         Ok(format!(
-            "{} gathered all {} cards face down into the green circle for round {} wash!",
+            "{} gathered the cards for {}.",
             self.seats[seat_idx],
-            self.circle.len(),
-            self.round
+            round_name(self.round_rank)
         ))
     }
 
@@ -944,8 +1330,9 @@ impl RollingGreenEngine {
         }
         self.finished = true;
         Ok(format!(
-            "{} wrapped up the Rolling Green Shuffle session after round {}.",
-            self.seats[seat_idx], self.round
+            "{} wrapped up the table after {}.",
+            self.seats[seat_idx],
+            round_name(self.round_rank)
         ))
     }
 
@@ -956,27 +1343,30 @@ impl RollingGreenEngine {
         if self.players.len() != self.seats.len() {
             return Err("players length mismatch".into());
         }
+        if !(MIN_ROUND_RANK..=MAX_ROUND_RANK).contains(&self.round_rank) {
+            return Err(format!("invalid round_rank {}", self.round_rank));
+        }
 
         for wc in &self.circle {
-            if !wc.x.is_finite() || !wc.y.is_finite() || !wc.angle.is_finite() {
-                return Err(format!("non-finite coordinates for circle card {}", wc.card.id));
+            if !wc.ring_angle.is_finite() || !wc.ring_radius.is_finite() || !wc.tilt.is_finite() {
+                return Err(format!("non-finite pose for ring card {}", wc.card.id));
             }
-            if wc.x.hypot(wc.y) > ARENA_RADIUS + 1e-5 {
+            if !(MIN_RING_RADIUS - 1e-4..=MAX_RING_RADIUS + 1e-4).contains(&wc.ring_radius) {
                 return Err(format!(
-                    "circle card {} outside arena radius: ({}, {})",
-                    wc.card.id, wc.x, wc.y
+                    "ring card {} radius out of bounds: {}",
+                    wc.card.id, wc.ring_radius
                 ));
             }
             if !seen_ids.insert(wc.card.id) {
-                return Err(format!("duplicate CardId {} in circle", wc.card.id));
+                return Err(format!("duplicate CardId {} in ring", wc.card.id));
             }
         }
 
         for p in &self.players {
-            for card in p.hand.iter().chain(p.captured.iter()) {
+            for card in &p.hand {
                 if !seen_ids.insert(card.id) {
                     return Err(format!(
-                        "duplicate CardId {} in seat {}'s piles",
+                        "duplicate CardId {} in seat {}'s hand",
                         card.id, p.seat_id
                     ));
                 }
@@ -988,12 +1378,6 @@ impl RollingGreenEngine {
                 if !seen_ids.insert(card.id) {
                     return Err(format!("duplicate CardId {} in meld {}", card.id, meld.id));
                 }
-            }
-        }
-
-        for entry in &self.center_cards {
-            if !seen_ids.insert(entry.card.id) {
-                return Err(format!("duplicate CardId {} in center", entry.card.id));
             }
         }
 
@@ -1018,7 +1402,7 @@ impl RollingGreenEngine {
 
         if self.phase == RollingGreenPhase::Wash && self.circle.len() != expected_total {
             return Err(format!(
-                "Wash phase must have all {expected_total} cards in circle, found {}",
+                "Wash phase must have all {expected_total} cards in ring, found {}",
                 self.circle.len()
             ));
         }
@@ -1044,20 +1428,40 @@ impl GameEngine for RollingGreenEngine {
         self.finished
     }
 
+    /// Lowest cumulative penalty score wins in Rolling Green Shuffle.
     fn standings(&self) -> Vec<fch_core::engine::ScoringSide<'_>> {
-        crate::individual_standings(&self.seats, &self.scores)
+        let lowest = self.scores.values().min();
+        self.seats
+            .iter()
+            .map(|seat| fch_core::engine::ScoringSide {
+                seats: vec![seat],
+                score: self.scores[seat],
+                won: lowest.map(|&score| self.scores[seat] == score),
+            })
+            .collect()
     }
 
     fn apply_action(
         &mut self,
         seat: SeatId,
-        _expected_version: Option<u64>,
+        expected_version: Option<u64>,
         action: Value,
     ) -> Result<ActionResult, ActionError> {
         if self.finished {
             return Err(ActionError::GameOver(
-                "this Rolling Green Shuffle session is finished".into(),
+                "this Rolling Green Shuffle game is finished".into(),
             ));
+        }
+
+        // Enforce expected_version during single-actor play; stay lock-free during concurrent wash.
+        if self.phase == RollingGreenPhase::Play
+            && let Some(expected) = expected_version
+            && expected != self.version
+        {
+            return Err(ActionError::StaleVersion(format!(
+                "expected version {expected}, current version is {}",
+                self.version
+            )));
         }
 
         let seat_idx = self.seat_index(&seat)?;
@@ -1067,27 +1471,33 @@ impl GameEngine for RollingGreenEngine {
 
         let event = match parsed {
             RollingGreenAction::PushWash {
+                angle,
+                delta_angle,
+                delta_radius,
                 x,
                 y,
                 dx,
                 dy,
                 radius,
-            } => self.handle_push_wash(seat_idx, x, y, dx, dy, radius)?,
+            } => self.handle_push_wash(
+                seat_idx,
+                angle,
+                delta_angle,
+                delta_radius,
+                x,
+                y,
+                dx,
+                dy,
+                radius,
+            )?,
             RollingGreenAction::QuickWash => self.handle_quick_wash(seat_idx)?,
             RollingGreenAction::StartDeal => self.handle_start_deal(seat_idx)?,
             RollingGreenAction::DrawFromCircle { card_id } => {
                 self.handle_draw_from_circle(seat_idx, card_id)?
             }
             RollingGreenAction::DrawFromDiscard => self.handle_draw_from_discard(seat_idx)?,
-            RollingGreenAction::PlayMeld {
-                card_ids,
-                target_meld_id,
-                shared,
-            } => self.handle_play_meld(seat_idx, card_ids, target_meld_id, shared)?,
-            RollingGreenAction::PlayToCenter { card_id } => {
-                self.handle_play_to_center(seat_idx, card_id)?
-            }
-            RollingGreenAction::ClaimCenter => self.handle_claim_center(seat_idx)?,
+            RollingGreenAction::LayDown { card_ids } => self.handle_lay_down(seat_idx, card_ids)?,
+            RollingGreenAction::Knock => self.handle_knock(seat_idx)?,
             RollingGreenAction::Discard { card_id } => self.handle_discard(seat_idx, card_id)?,
             RollingGreenAction::EndRound { round_scores } => {
                 self.handle_end_round(seat_idx, round_scores)?
@@ -1118,48 +1528,64 @@ impl GameEngine for RollingGreenEngine {
 
         let active_seats = if self.finished {
             Vec::new()
-        } else if self.phase == RollingGreenPhase::Play && self.rules.turn_based_play {
-            vec![self.seats[self.turn_index].clone()]
         } else {
-            self.seats.clone()
+            match self.phase {
+                RollingGreenPhase::Play => vec![self.seats[self.turn_index].clone()],
+                RollingGreenPhase::Wash | RollingGreenPhase::RoundSummary => self.seats.clone(),
+            }
         };
 
-        // Face-down circle cards expose ONLY (id, deck_index, x, y, angle, z_order) — ZERO faces!
+        // Face-down ring cards expose ONLY pose + (id, deck_index) — ZERO face/suit/rank/joker fields!
         let circle_view: Vec<CircleCardView> = self
             .circle
             .iter()
-            .map(|wc| CircleCardView {
-                id: wc.card.id,
-                deck_index: wc.card.deck_index,
-                x: wc.x,
-                y: wc.y,
-                angle: wc.angle,
-                z_order: wc.z_order,
+            .map(|wc| {
+                let (x, y) = wc.to_cartesian();
+                CircleCardView {
+                    id: wc.card.id,
+                    deck_index: wc.card.deck_index,
+                    ring_angle: wc.ring_angle,
+                    ring_radius: wc.ring_radius,
+                    tilt: wc.tilt,
+                    x,
+                    y,
+                    angle: wc.tilt,
+                    z_order: wc.z_order,
+                }
             })
             .collect();
 
         let players_view: Vec<Value> = self
             .players
             .iter()
-            .map(|p| {
+            .enumerate()
+            .map(|(idx, p)| {
+                let hand_backs: Vec<u8> = p.hand.iter().map(|c| c.deck_index).collect();
                 json!({
                     "seat_id": p.seat_id,
                     "hand_count": p.hand.len(),
-                    "captured_count": p.captured.len(),
+                    "hand_backs": hand_backs,
                     "wash_pushes": p.wash_pushes,
                     "score": self.scores.get(&p.seat_id).copied().unwrap_or(0),
+                    "knocked": self.knocker == Some(idx),
+                    "is_dealer": self.dealer_index == idx,
+                    "done_last_turn": self.passed_seats.contains(&p.seat_id),
                 })
             })
             .collect();
 
-        // Only the viewing seat sees their own private hand (and in Wash all hands are empty).
         let your_hand: Vec<Card> = match viewer_idx {
             Some(idx) => self.players[idx].hand.clone(),
             None => Vec::new(),
         };
 
-        // During RoundSummary, remaining held hands are laid down for family scoring verification;
-        // during Wash and Play, other players' hands are strictly omitted.
+        let drawn_card_id = match viewer_idx {
+            Some(idx) if self.phase == RollingGreenPhase::Play && idx == self.turn_index => {
+                self.drawn_card_id
+            }
+            _ => None,
+        };
+
         let revealed_hands: Option<BTreeMap<SeatId, Vec<Card>>> =
             if self.phase == RollingGreenPhase::RoundSummary {
                 Some(
@@ -1172,50 +1598,80 @@ impl GameEngine for RollingGreenEngine {
                 None
             };
 
+        let discard_preview: Vec<Card> = self
+            .discard_pile
+            .iter()
+            .rev()
+            .take(3)
+            .rev()
+            .copied()
+            .collect();
+
         let legal_actions = match (self.finished, viewer_idx, self.phase) {
             (true, _, _) | (_, None, _) => json!({}),
             (false, Some(_), RollingGreenPhase::Wash) => json!({
                 "push_wash": true,
                 "quick_wash": true,
-                "start_deal": self.circle.len() >= self.seats.len() * self.rules.hand_size,
-                "draw_from_circle": !self.circle.is_empty(),
+                "start_deal": self.circle.len() >= self.seats.len() * (self.round_rank as usize) + 1,
             }),
             (false, Some(idx), RollingGreenPhase::Play) => {
-                let can_act = !self.rules.turn_based_play || idx == self.turn_index;
-                let has_hand = !self.players[idx].hand.is_empty();
+                let my_turn = idx == self.turn_index;
+                let hand_len = self.players[idx].hand.len();
+                let last_turn = self.is_last_turn(idx);
+                let can_lay = my_turn
+                    && ((self.turn_stage == TurnStage::Open && hand_len >= 3)
+                        || (self.turn_stage == TurnStage::Discard && last_turn && hand_len >= 4));
+                let can_knock = my_turn && self.turn_stage == TurnStage::Knock;
+                let can_draw_ring = my_turn
+                    && matches!(self.turn_stage, TurnStage::Open | TurnStage::Draw)
+                    && (!self.circle.is_empty() || self.discard_pile.len() > 1);
+                let can_draw_discard = my_turn
+                    && matches!(self.turn_stage, TurnStage::Open | TurnStage::Draw)
+                    && !self.discard_pile.is_empty();
+                let can_discard = my_turn && self.turn_stage == TurnStage::Discard && hand_len > 0;
                 json!({
-                    "draw_from_circle": can_act && !self.circle.is_empty(),
-                    "draw_from_discard": can_act && !self.discard_pile.is_empty(),
-                    "play_meld": can_act && has_hand,
-                    "play_to_center": can_act && has_hand,
-                    "claim_center": !self.center_cards.is_empty(),
-                    "discard": can_act && has_hand,
+                    "lay_down": can_lay,
+                    "play_meld": can_lay,
+                    "knock": can_knock,
+                    "draw_from_circle": can_draw_ring,
+                    "draw_from_discard": can_draw_discard,
+                    "discard": can_discard,
                     "end_round": true,
                 })
             }
             (false, Some(_), RollingGreenPhase::RoundSummary) => json!({
-                "next_wash": true,
+                "next_wash": self.round_rank < MAX_ROUND_RANK,
                 "finish_session": true,
             }),
         };
 
         let mut state = json!({
             "round": self.round,
-            "rules": self.rules,
+            "round_rank": self.round_rank,
+            "round_name": round_name(self.round_rank),
+            "multiplier": round_multiplier(self.round_rank),
+            "rules": self.rules.public_rules(),
+            "dealer_seat": self.seats[self.dealer_index],
+            "turn_seat": if self.phase == RollingGreenPhase::Play { Some(&self.seats[self.turn_index]) } else { None },
+            "turn_stage": self.turn_stage.as_str(),
+            "knocker": self.knocker.map(|i| &self.seats[i]),
+            "is_last_turn": self.phase == RollingGreenPhase::Play && self.is_last_turn(self.turn_index),
+            "passed_seats": self.passed_seats,
             "arena_radius": ARENA_RADIUS,
             "wash_energy": self.wash_energy,
-            "wash_energy_target": self.rules.wash_energy_target,
             "circle_count": circle_view.len(),
             "circle": circle_view,
             "players": players_view,
             "your_hand": your_hand,
+            "drawn_card_id": drawn_card_id,
             "melds": self.melds,
-            "center_cards": self.center_cards,
             "discard_count": self.discard_pile.len(),
             "discard_top": self.discard_pile.last().copied(),
+            "discard_preview": discard_preview,
             "last_round_summary": self.last_round_summary,
             "round_history": self.round_history,
             "last_wash_push": self.last_wash_push,
+            "last_action": self.last_action,
             "last_event": self.last_event,
         });
 
@@ -1270,6 +1726,23 @@ pub fn restore(snapshot: Value) -> Result<Box<dyn GameEngine>, ActionError> {
     Ok(Box::new(engine))
 }
 
+pub fn seat_bearing(seat_idx: usize, seat_count: usize) -> f32 {
+    if seat_count == 0 {
+        return FRAC_PI_2;
+    }
+    normalize_angle(FRAC_PI_2 + TAU * (seat_idx as f32) / (seat_count as f32))
+}
+
+pub fn normalize_angle(mut angle: f32) -> f32 {
+    while angle > PI {
+        angle -= TAU;
+    }
+    while angle < -PI {
+        angle += TAU;
+    }
+    angle
+}
+
 fn validate_seats(seats: &[SeatId]) -> Result<(), ActionError> {
     let min = GameKind::RollingGreen.min_players();
     let max = GameKind::RollingGreen.max_players();
@@ -1290,46 +1763,6 @@ fn validate_seats(seats: &[SeatId]) -> Result<(), ActionError> {
     Ok(())
 }
 
-fn sample_circle_pose<R: Rng + ?Sized>(rng: &mut R, max_radius: f32) -> (f32, f32, f32) {
-    let u: f32 = rng.random_range(0.0..1.0);
-    let r = max_radius * u.sqrt();
-    let theta: f32 = rng.random_range(0.0..TAU);
-    let angle: f32 = rng.random_range(-PI..PI);
-    (r * theta.cos(), r * theta.sin(), angle)
-}
-
-fn clamp_to_felt_circle(x: f32, y: f32) -> (f32, f32) {
-    let r = x.hypot(y);
-    if r <= CLAMP_RADIUS {
-        return (x, y);
-    }
-    // Gentle cushion bounce off the circular felt rim, strictly bounded inside ARENA_RADIUS.
-    let excess = r - CLAMP_RADIUS;
-    let bounced_r = (CLAMP_RADIUS - excess * 0.35).clamp(0.0, CLAMP_RADIUS);
-    let scale = bounced_r / r;
-    (x * scale, y * scale)
-}
-
-fn normalize_angle(mut angle: f32) -> f32 {
-    while angle > PI {
-        angle -= TAU;
-    }
-    while angle < -PI {
-        angle += TAU;
-    }
-    angle
-}
-
-fn unit_signed_hash(card_id: CardId, step: u64, channel: u64) -> f32 {
-    let mixed = splitmix64(
-        (card_id as u64).wrapping_mul(0xD6E8_FEB8_6659_FD93)
-            ^ step.wrapping_mul(0x9E37_79B9_7F4A_7C15)
-            ^ channel.wrapping_mul(0xA076_1D64_78BD_642F),
-    );
-    let unit = (mixed >> 40) as f32 / ((1u64 << 24) as f32);
-    unit * 2.0 - 1.0
-}
-
 fn splitmix64(mut x: u64) -> u64 {
     x = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
     let mut z = x;
@@ -1342,520 +1775,263 @@ fn splitmix64(mut x: u64) -> u64 {
 mod tests {
     use super::*;
     use fch_core::cards::CardFace;
-    use fch_core::{JokerKind, Rank, Suit};
+    use fch_core::{JokerKind, Suit};
 
     fn seats(n: usize) -> Vec<SeatId> {
         (1..=n).map(|i| format!("p{i}")).collect()
     }
 
+    fn std_card(id: CardId, suit: Suit, rank: Rank) -> Card {
+        Card {
+            id,
+            deck_index: 0,
+            face: CardFace::Standard { suit, rank },
+        }
+    }
+
+    fn joker_card(id: CardId, kind: JokerKind) -> Card {
+        Card {
+            id,
+            deck_index: 0,
+            face: CardFace::Joker { joker: kind },
+        }
+    }
+
     #[test]
-    fn distinct_physical_card_ids_across_4_to_8_decks_never_collide() {
-        // Default 4 decks with jokers = 216 distinct CardIds.
+    fn distinct_physical_card_ids_and_zero_face_leaks_in_wash_ring() {
         let engine =
             RollingGreenEngine::new_with_seed(seats(4), RollingGreenRules::default(), 42).unwrap();
         engine.verify_invariants().unwrap();
         assert_eq!(engine.circle.len(), 216);
 
-        // Verify four A♠ cards exist with four distinct CardIds and four distinct deck_index values.
-        let ace_spades: Vec<&WashCard> = engine
-            .circle
-            .iter()
-            .filter(|wc| {
-                wc.card.face
-                    == CardFace::Standard {
-                        suit: Suit::Spades,
-                        rank: Rank::Ace,
-                    }
-            })
-            .collect();
-        assert_eq!(ace_spades.len(), 4);
-        let ids: HashSet<CardId> = ace_spades.iter().map(|wc| wc.card.id).collect();
-        let decks: HashSet<u8> = ace_spades.iter().map(|wc| wc.card.deck_index).collect();
-        assert_eq!(ids.len(), 4);
-        assert_eq!(decks.len(), 4);
+        let view = engine.view_for(Some("p1".into()));
+        assert_eq!(view.phase, "wash");
+        assert_eq!(view.state["round_rank"], json!(3));
+        assert_eq!(view.state["round_name"], json!("Threes"));
+        let serialized = serde_json::to_string(&view).unwrap().to_lowercase();
+        for forbidden in [
+            "\"face\"",
+            "\"suit\"",
+            "\"rank\"",
+            "\"joker\"",
+            "\"hearts\"",
+            "\"spades\"",
+            "\"clubs\"",
+            "\"diamonds\"",
+        ] {
+            assert!(
+                !serialized.contains(forbidden),
+                "wash view leaked forbidden token {forbidden}"
+            );
+        }
+    }
 
-        // Verify 4 High Jokers & 4 Low Jokers keep distinct CardIds.
-        let high_jokers: HashSet<CardId> = engine
-            .circle
-            .iter()
-            .filter(|wc| wc.card.joker() == Some(JokerKind::High))
-            .map(|wc| wc.card.id)
-            .collect();
-        assert_eq!(high_jokers.len(), 4);
+    #[test]
+    fn group_validation_enforces_ace_low_only_wilds_and_repeated_suit_sets() {
+        // Ace-low run A♠ 2♠ 3♠ is valid on Sevens.
+        let low = vec![
+            std_card(1, Suit::Spades, Rank::Ace),
+            std_card(2, Suit::Spades, Rank::Two),
+            std_card(3, Suit::Spades, Rank::Three),
+        ];
+        assert_eq!(validate_group(&low, 7).map(|(k, _)| k), Some(MeldKind::Run));
 
-        // Check 4..=8 decks both with and without jokers (208..=432 unique CardIds).
-        for deck_count in 4..=8u8 {
-            for include_jokers in [false, true] {
-                let rules = RollingGreenRules {
-                    deck_count,
-                    include_jokers,
+        // Q♠ K♠ A♠ is REJECTED (Ace runs low only).
+        let high = vec![
+            std_card(4, Suit::Spades, Rank::Queen),
+            std_card(5, Suit::Spades, Rank::King),
+            std_card(6, Suit::Spades, Rank::Ace),
+        ];
+        assert!(validate_group(&high, 7).is_none());
+
+        // 4♠ 5♠ 6♦ on Sixes (6♦ is wild) forms a valid run ordered [4♠, 5♠, 6♦].
+        let wild_run = vec![
+            std_card(7, Suit::Diamonds, Rank::Six),
+            std_card(8, Suit::Spades, Rank::Five),
+            std_card(9, Suit::Spades, Rank::Four),
+        ];
+        let (kind, ordered) = validate_group(&wild_run, 6).expect("6♦ is wild on Sixes");
+        assert_eq!(kind, MeldKind::Run);
+        assert_eq!(ordered.iter().map(|c| c.id).collect::<Vec<_>>(), vec![9, 8, 7]);
+
+        // Five queens with repeated suits (Q♥ Q♣ Q♦ Q♠ Q♦) forms a valid set.
+        let five_queens = vec![
+            std_card(10, Suit::Hearts, Rank::Queen),
+            std_card(11, Suit::Clubs, Rank::Queen),
+            std_card(12, Suit::Diamonds, Rank::Queen),
+            std_card(13, Suit::Spades, Rank::Queen),
+            std_card(14, Suit::Diamonds, Rank::Queen),
+        ];
+        assert_eq!(
+            validate_group(&five_queens, 5).map(|(k, _)| k),
+            Some(MeldKind::Set)
+        );
+    }
+
+    #[test]
+    fn penalty_scoring_matches_queens_double_and_kings_triple_audit_cases() {
+        let q_and_joker = vec![
+            std_card(1, Suit::Clubs, Rank::Queen),
+            joker_card(2, JokerKind::Low),
+        ];
+        // Audit case: Queen + Joker on Queens = (50 + 50) * 2 = 200.
+        assert_eq!(hand_penalty(&q_and_joker, 12), 200);
+        // Audit case: Queen + Joker on Kings = (10 + 50) * 3 = 180.
+        assert_eq!(hand_penalty(&q_and_joker, 13), 180);
+        // King held on Kings = 50 * 3 = 150.
+        assert_eq!(
+            hand_penalty(&[std_card(3, Suit::Spades, Rank::King)], 13),
+            150
+        );
+        // Ace held on Sevens = 1.
+        assert_eq!(
+            hand_penalty(&[std_card(4, Suit::Hearts, Rank::Ace)], 7),
+            1
+        );
+    }
+
+    #[test]
+    fn knock_defaults_to_knocker_done_leaving_middle_card_untouched_and_supports_draw_on_knock() {
+        for draw_on_knock in [false, true] {
+            let mut eng = RollingGreenEngine::new_with_seed(
+                seats(4),
+                RollingGreenRules {
+                    draw_on_knock,
                     ..RollingGreenRules::default()
+                },
+                99,
+            )
+            .unwrap();
+            eng.apply_action("p1".into(), None, json!({"action": "start_deal"}))
+                .unwrap();
+
+            // Inject a clean 3-of-a-kind for p1 while preserving card conservation.
+            let hand_ids: Vec<CardId> = eng.players[0].hand.iter().map(|c| c.id).collect();
+            for (idx, card) in eng.players[0].hand.iter_mut().enumerate() {
+                card.face = CardFace::Standard {
+                    suit: Suit::ALL[idx],
+                    rank: Rank::Six,
                 };
-                let eng = RollingGreenEngine::new_with_seed(seats(4), rules, 11).unwrap();
-                eng.verify_invariants().unwrap();
-                let expected = deck_count as usize * if include_jokers { 54 } else { 52 };
-                assert_eq!(eng.circle.len(), expected);
             }
+            let top_before = *eng.discard_pile.last().unwrap();
+
+            eng.apply_action("p1".into(), None, json!({"action": "lay_down", "card_ids": hand_ids}))
+                .unwrap();
+            assert_eq!(eng.turn_stage, TurnStage::Knock);
+
+            eng.apply_action("p1".into(), None, json!({"action": "knock"}))
+                .unwrap();
+
+            if !draw_on_knock {
+                // Default: knocker is done, top middle card untouched, p2 starts last turn.
+                assert_eq!(eng.seats[eng.turn_index], "p2");
+                assert_eq!(eng.turn_stage, TurnStage::Open);
+                assert_eq!(eng.discard_pile.last(), Some(&top_before));
+            } else {
+                // Optional rule: knocker draws once and discards before p2 goes.
+                assert_eq!(eng.seats[eng.turn_index], "p1");
+                assert_eq!(eng.turn_stage, TurnStage::Draw);
+                eng.apply_action("p1".into(), None, json!({"action": "draw_from_circle"}))
+                    .unwrap();
+                assert_eq!(eng.turn_stage, TurnStage::Discard);
+                let drawn_id = eng.players[0].hand[0].id;
+                eng.apply_action(
+                    "p1".into(),
+                    None,
+                    json!({"action": "discard", "card_id": drawn_id}),
+                )
+                .unwrap();
+                assert_eq!(eng.seats[eng.turn_index], "p2");
+                assert_ne!(eng.discard_pile.last().map(|c| c.id), Some(top_before.id));
+            }
+            eng.verify_invariants().unwrap();
         }
     }
 
     #[test]
-    fn face_down_secrecy_during_wash_exposes_only_pose_and_zero_faces() {
-        let engine =
+    fn specific_ring_card_draw_and_post_knock_laydown_before_and_after_draw_work() {
+        let mut eng =
             RollingGreenEngine::new_with_seed(seats(4), RollingGreenRules::default(), 77).unwrap();
+        eng.apply_action(
+            "p1".into(),
+            None,
+            json!({"action": "push_wash", "angle": 0.4, "delta_angle": 0.35, "delta_radius": 0.1}),
+        )
+        .unwrap();
+        eng.apply_action("p1".into(), None, json!({"action": "start_deal"}))
+            .unwrap();
 
-        for viewer in [None, Some("p1".into()), Some("p2".into())] {
-            let view = engine.view_for(viewer.clone());
-            assert_eq!(view.phase, "wash");
-            assert_eq!(view.active_seats.len(), 4);
+        let p1_view = eng.view_for(Some("p1".into()));
+        let p2_view = eng.view_for(Some("p2".into()));
+        assert_eq!(p1_view.state["your_hand"].as_array().unwrap().len(), 3);
+        assert_eq!(p1_view.state["circle_count"], json!(216 - 12 - 1));
+        assert!(p1_view.state["discard_top"].is_object());
+        assert_eq!(p1_view.active_seats, vec!["p1"]);
+        assert_eq!(p2_view.legal_actions["draw_from_circle"], json!(false));
 
-            let circle_arr = view.state["circle"].as_array().unwrap();
-            assert_eq!(circle_arr.len(), 216);
+        // Pick a specific ring card and verify p1 receives THAT exact card ID.
+        let chosen_id = p1_view.state["circle"][15]["id"].as_u64().unwrap() as CardId;
+        eng.apply_action(
+            "p1".into(),
+            Some(eng.version()),
+            json!({"action": "draw_from_circle", "card_id": chosen_id}),
+        )
+        .unwrap();
+        let after_draw = eng.view_for(Some("p1".into()));
+        assert_eq!(after_draw.state["drawn_card_id"], json!(chosen_id));
+        assert_eq!(eng.view_for(Some("p2".into())).state["drawn_card_id"], Value::Null);
+        assert!(after_draw.state["your_hand"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["id"] == json!(chosen_id)));
 
-            for item in circle_arr {
-                let obj = item.as_object().unwrap();
-                let keys: HashSet<&str> = obj.keys().map(|k| k.as_str()).collect();
-                let expected_keys: HashSet<&str> =
-                    ["id", "deck_index", "x", "y", "angle", "z_order"].into_iter().collect();
-                assert_eq!(
-                    keys, expected_keys,
-                    "circle card view must contain ONLY (id, deck_index, x, y, angle, z_order)"
-                );
-            }
+        // On an ordinary turn, laying down AFTER drawing is forbidden.
+        assert_eq!(after_draw.legal_actions["lay_down"], json!(false));
+        let discard_id = after_draw.state["your_hand"][0]["id"].as_u64().unwrap() as CardId;
+        eng.apply_action(
+            "p1".into(),
+            Some(eng.version()),
+            json!({"action": "discard", "card_id": discard_id}),
+        )
+        .unwrap();
+        assert_eq!(eng.seats[eng.turn_index], "p2");
 
-            // Full serialized SeatView must contain ZERO face/suit/rank/joker tokens.
-            let serialized = serde_json::to_string(&view).unwrap().to_lowercase();
-            for forbidden in [
-                "\"face\"",
-                "\"suit\"",
-                "\"rank\"",
-                "\"joker\"",
-                "\"hearts\"",
-                "\"spades\"",
-                "\"clubs\"",
-                "\"diamonds\"",
-            ] {
-                assert!(
-                    !serialized.contains(forbidden),
-                    "wash view for {viewer:?} leaked forbidden token {forbidden}"
-                );
-            }
-        }
+        // Snapshot & restore mid-play preserves every card and turn state.
+        let snap = eng.snapshot();
+        let restored = restore(snap).unwrap();
+        assert_eq!(restored.view_for(Some("p2".into())), eng.view_for(Some("p2".into())));
     }
 
     #[test]
-    fn communal_simultaneous_wash_full_lifecycle_and_snapshot_restore() {
-        let mut engine =
+    fn full_eleven_rounds_threes_through_kings_finishes_with_lowest_score_winner() {
+        let mut eng =
             RollingGreenEngine::new_with_seed(seats(4), RollingGreenRules::default(), 2026)
                 .unwrap();
 
-        let before_coords: BTreeMap<CardId, (f32, f32, u64)> = engine
-            .circle
-            .iter()
-            .map(|wc| (wc.card.id, (wc.x, wc.y, wc.z_order)))
-            .collect();
-
-        // Multiple players send concurrent push_wash vectors (same observed version 0 — no turn lock!).
-        let pushes = [
-            ("p1", json!({"action":"push_wash","x":0.0,"y":0.0,"dx":0.4,"dy":0.25,"radius":0.6})),
-            ("p2", json!({"action":"push_wash","x":0.5,"y":0.5,"dx":0.8,"dy":0.8,"radius":0.7})),
-            ("p3", json!({"action":"push_wash","x":-0.4,"y":-0.3,"dx":-0.6,"dy":0.5,"radius":0.7})),
-            ("p4", json!({"action":"push_wash","x":0.2,"y":-0.5,"dx":0.3,"dy":-0.7,"radius":0.8})),
-        ];
-
-        for (seat, payload) in pushes {
-            engine.apply_action(seat.into(), Some(0), payload).unwrap();
-        }
-
-        // Verify coordinates moved, wash_energy increased, z_orders advanced, and all cards stay inside radius 1.0.
-        let mut moved_count = 0usize;
-        for wc in &engine.circle {
-            assert!(
-                wc.x.hypot(wc.y) <= ARENA_RADIUS,
-                "card {} escaped circle: ({}, {})",
-                wc.card.id,
-                wc.x,
-                wc.y
-            );
-            let (ox, oy, oz) = before_coords[&wc.card.id];
-            if (wc.x - ox).abs() > 1e-6 || (wc.y - oy).abs() > 1e-6 || wc.z_order != oz {
-                moved_count += 1;
-            }
-        }
-        assert!(moved_count > 50, "expected substantial wash movement, moved {moved_count}");
-        assert!(engine.wash_energy > 0);
-        engine.verify_invariants().unwrap();
-
-        // Snapshot during Wash and restore.
-        let wash_snap = engine.snapshot();
-        let mut restored = restore(wash_snap).unwrap();
-        assert_eq!(restored.version(), engine.version());
-
-        // Deal hands from the washed circle (`Wash -> Play`).
-        restored
-            .apply_action("p1".into(), None, json!({ "action": "start_deal" }))
-            .unwrap();
-        let play_view_p1 = restored.view_for(Some("p1".into()));
-        let play_view_p2 = restored.view_for(Some("p2".into()));
-        let spec_view = restored.view_for(None);
-
-        assert_eq!(play_view_p1.phase, "play");
-        let p1_hand: Vec<Card> =
-            serde_json::from_value(play_view_p1.state["your_hand"].clone()).unwrap();
-        let p2_hand: Vec<Card> =
-            serde_json::from_value(play_view_p2.state["your_hand"].clone()).unwrap();
-        assert_eq!(p1_hand.len(), 7);
-        assert_eq!(p2_hand.len(), 7);
-        assert!(spec_view.state["your_hand"].as_array().unwrap().is_empty());
-        assert_eq!(play_view_p1.state["circle_count"], json!(216 - 4 * 7));
-
-        // Ensure p2's private hand cards never appear anywhere in p1's view!
-        fn collect_ids(val: &Value, out: &mut HashSet<CardId>) {
-            match val {
-                Value::Object(map) => {
-                    if let Some(id) = map.get("id").and_then(|v| v.as_u64()) {
-                        out.insert(id as CardId);
-                    }
-                    for v in map.values() {
-                        collect_ids(v, out);
-                    }
-                }
-                Value::Array(arr) => {
-                    for item in arr {
-                        collect_ids(item, out);
-                    }
-                }
-                _ => {}
-            }
-        }
-        let mut p1_visible_ids = HashSet::new();
-        collect_ids(&play_view_p1.state, &mut p1_visible_ids);
-        for card in &p2_hand {
-            assert!(
-                !p1_visible_ids.contains(&card.id),
-                "p2's private card {} leaked to p1",
-                card.id
-            );
-        }
-
-        // Concurrent draw_from_circle race: both p1 and p2 try to pick the exact same circle card!
-        let target_circle_id = play_view_p1.state["circle"][0]["id"].as_u64().unwrap() as CardId;
-        restored
-            .apply_action(
-                "p1".into(),
-                None,
-                json!({ "action": "draw_from_circle", "card_id": target_circle_id }),
-            )
-            .unwrap();
-        assert!(matches!(
-            restored.apply_action(
-                "p2".into(),
-                None,
-                json!({ "action": "draw_from_circle", "card_id": target_circle_id }),
-            ),
-            Err(ActionError::IllegalMove(_))
-        ));
-
-        // p1 plays a 2-card meld, plays 1 card to center, p2 claims center, p1 discards.
-        restored
-            .apply_action(
-                "p1".into(),
-                None,
-                json!({
-                    "action": "play_meld",
-                    "card_ids": [p1_hand[0].id, p1_hand[1].id],
-                    "shared": true
-                }),
-            )
-            .unwrap();
-        restored
-            .apply_action(
-                "p1".into(),
-                None,
-                json!({ "action": "play_to_center", "card_id": p1_hand[2].id }),
-            )
-            .unwrap();
-        restored
-            .apply_action("p2".into(), None, json!({ "action": "claim_center" }))
-            .unwrap();
-        restored
-            .apply_action(
-                "p1".into(),
-                None,
-                json!({ "action": "discard", "card_id": p1_hand[3].id }),
-            )
-            .unwrap();
-
-        // Snapshot mid-Play and restore cleanly!
-        let play_snap = restored.snapshot();
-        let mut restored_play = restore(play_snap).unwrap();
-
-        // End round with explicit family scores (`Play -> RoundSummary`).
-        restored_play
-            .apply_action(
-                "p1".into(),
-                None,
-                json!({
-                    "action": "end_round",
-                    "round_scores": { "p1": 15, "p2": 10, "p3": -5, "p4": 8 }
-                }),
-            )
-            .unwrap();
-        let summary_view = restored_play.view_for(Some("p1".into()));
-        assert_eq!(summary_view.phase, "round_summary");
-        assert_eq!(summary_view.scores["p1"], 15);
-        assert_eq!(summary_view.scores["p3"], -5);
-
-        // Next wash collects ALL 216 cards face-down back into the green circle (`RoundSummary -> Wash`).
-        restored_play
-            .apply_action("p3".into(), None, json!({ "action": "next_wash" }))
-            .unwrap();
-        let next_wash_view = restored_play.view_for(Some("p2".into()));
-        assert_eq!(next_wash_view.phase, "wash");
-        assert_eq!(next_wash_view.state["round"], json!(2));
-        assert_eq!(next_wash_view.state["circle_count"], json!(216));
-        assert_eq!(next_wash_view.state["wash_energy"], json!(0));
-        assert_eq!(next_wash_view.scores["p1"], 15);
-
-        // Zero faces leak on Round 2 wash too!
-        let round2_serialized = serde_json::to_string(&next_wash_view).unwrap().to_lowercase();
-        assert!(!round2_serialized.contains("\"face\""));
-        assert!(!round2_serialized.contains("\"suit\""));
-
-        // Final snapshot passes full 216-card conservation check on restore.
-        let final_snap = restored_play.snapshot();
-        restore(final_snap).unwrap();
-    }
-
-    #[test]
-    fn quick_wash_direct_circle_pick_and_auto_round_end_on_empty_hand() {
-        let rules = RollingGreenRules {
-            hand_size: 2,
-            ..RollingGreenRules::default()
-        };
-        let mut engine = RollingGreenEngine::new_with_seed(seats(2), rules, 9001).unwrap();
-
-        // Quick wash reaches target energy while keeping all 216 cards face-down inside the circle.
-        engine
-            .apply_action("p1".into(), None, json!({ "action": "quick_wash" }))
-            .unwrap();
-        assert!(engine.wash_energy >= 100);
-        engine.verify_invariants().unwrap();
-
-        // Direct draw_from_circle during Wash transitions straight to Play!
-        let pick_id = engine.circle[0].card.id;
-        engine
-            .apply_action(
-                "p1".into(),
-                None,
-                json!({ "action": "draw_from_circle", "card_id": pick_id }),
-            )
-            .unwrap();
-        assert_eq!(engine.phase, RollingGreenPhase::Play);
-        assert_eq!(engine.players[0].hand.len(), 1);
-        assert_eq!(engine.players[0].hand[0].id, pick_id);
-
-        // Playing/discarding that last card empties p1's hand and auto-ends the round!
-        engine
-            .apply_action(
-                "p1".into(),
-                None,
-                json!({ "action": "discard", "card_id": pick_id }),
-            )
-            .unwrap();
-        assert_eq!(engine.phase, RollingGreenPhase::RoundSummary);
-        assert_eq!(
-            engine
-                .last_round_summary
-                .as_ref()
-                .unwrap()
-                .went_out_seat
-                .as_deref(),
-            Some("p1")
-        );
-        engine.verify_invariants().unwrap();
-    }
-
-    #[test]
-    fn validates_rules_bounds_and_rejects_bad_push_vectors() {
-        assert!(create(seats(4), json!({ "deck_count": 3 })).is_err());
-        assert!(create(seats(4), json!({ "deck_count": 9 })).is_err());
-        assert!(create(seats(1), default_rules()).is_err());
-        assert!(create(seats(9), default_rules()).is_err());
-
-        let mut engine = create(seats(2), default_rules()).unwrap();
-        assert!(matches!(
-            engine.apply_action(
-                "p1".into(),
-                None,
-                json!({ "action": "push_wash", "x": 0.0, "y": 0.0, "dx": 0.0, "dy": 0.0, "radius": 0.4 })
-            ),
-            Err(ActionError::InvalidPayload(_))
-        ));
-        assert!(matches!(
-            engine.apply_action(
-                "p1".into(),
-                None,
-                json!({ "action": "push_wash", "x": 0.0, "y": 0.0, "dx": 0.2, "dy": 0.2, "radius": -0.1 })
-            ),
-            Err(ActionError::InvalidPayload(_))
-        ));
-        assert!(matches!(
-            engine.apply_action("outsider".into(), None, json!({ "action": "quick_wash" })),
-            Err(ActionError::Unauthorized(_))
-        ));
-    }
-
-    #[test]
-    fn eight_deck_eight_player_heavy_wash_stays_bounded_and_preserves_untouched_cards() {
-        let rules = RollingGreenRules {
-            deck_count: 8,
-            include_jokers: true,
-            hand_size: 7,
-            wash_energy_target: 200,
-            turn_based_play: false,
-            target_score: Some(25),
-        };
-        let mut engine = RollingGreenEngine::new_with_seed(seats(8), rules, 31415).unwrap();
-        assert_eq!(engine.circle.len(), 432);
-
-        // 40 vigorous simultaneous pushes from all 8 seats in all directions, including rim-hitting pushes.
-        for step in 0..40usize {
-            let seat = format!("p{}", (step % 8) + 1);
-            let angle = (step as f32) * 0.73;
-            let x = 0.7 * angle.cos();
-            let y = 0.7 * angle.sin();
-            let dx = 1.5 * (angle + 0.4).cos();
-            let dy = 1.5 * (angle + 0.4).sin();
-            engine
-                .apply_action(
-                    seat,
-                    Some(0),
-                    json!({
-                        "action": "push_wash",
-                        "x": x,
-                        "y": y,
-                        "dx": dx,
-                        "dy": dy,
-                        "radius": 0.65
-                    }),
-                )
+        for expected_rank in 3..=13u8 {
+            assert_eq!(eng.phase, RollingGreenPhase::Wash);
+            assert_eq!(eng.round_rank, expected_rank);
+            eng.apply_action("p1".into(), None, json!({"action": "start_deal"}))
                 .unwrap();
+            assert_eq!(eng.players[0].hand.len(), expected_rank as usize);
+            eng.apply_action("p1".into(), None, json!({"action": "end_round"}))
+                .unwrap();
+            assert_eq!(eng.phase, RollingGreenPhase::RoundSummary);
+            eng.verify_invariants().unwrap();
+            if expected_rank < 13 {
+                assert!(!eng.is_finished());
+                eng.apply_action("p1".into(), None, json!({"action": "next_wash"}))
+                    .unwrap();
+            } else {
+                assert!(eng.is_finished());
+            }
         }
-        engine.verify_invariants().unwrap();
 
-        // Deal 7 cards to each of the 8 players (56 dealt, 376 untouched in circle).
-        engine
-            .apply_action("p1".into(), None, json!({ "action": "start_deal" }))
-            .unwrap();
-        assert_eq!(engine.circle.len(), 432 - 56);
-        let untouched_poses: BTreeMap<CardId, (f32, f32, f32)> = engine
-            .circle
-            .iter()
-            .map(|wc| (wc.card.id, (wc.x, wc.y, wc.angle)))
-            .collect();
-
-        // Discard and draw back from discard pile.
-        let discarded_id = engine.players[0].hand[0].id;
-        engine
-            .apply_action(
-                "p1".into(),
-                None,
-                json!({ "action": "discard", "card_id": discarded_id }),
-            )
-            .unwrap();
-        engine
-            .apply_action("p2".into(), None, json!({ "action": "draw_from_discard" }))
-            .unwrap();
-        assert!(engine.players[1].hand.iter().any(|c| c.id == discarded_id));
-        engine.verify_invariants().unwrap();
-
-        // End round below target_score -> next_wash preserves untouched circle card poses!
-        engine
-            .apply_action(
-                "p1".into(),
-                None,
-                json!({ "action": "end_round", "round_scores": { "p1": 10 } }),
-            )
-            .unwrap();
-        assert!(!engine.is_finished());
-        engine
-            .apply_action("p1".into(), None, json!({ "action": "next_wash" }))
-            .unwrap();
-        assert_eq!(engine.circle.len(), 432);
-        for (cid, expected_pose) in untouched_poses {
-            let wc = engine.circle.iter().find(|w| w.card.id == cid).unwrap();
-            assert_eq!((wc.x, wc.y, wc.angle), expected_pose);
+        let standings = eng.standings();
+        let min_score = standings.iter().map(|s| s.score).min().unwrap();
+        for side in standings {
+            assert_eq!(side.won, Some(side.score == min_score));
         }
-        engine.verify_invariants().unwrap();
-
-        // Round 2 reaches target_score = 25 and finishes cleanly.
-        engine
-            .apply_action("p1".into(), None, json!({ "action": "start_deal" }))
-            .unwrap();
-        let res = engine
-            .apply_action(
-                "p1".into(),
-                None,
-                json!({ "action": "end_round", "round_scores": { "p1": 15 } }),
-            )
-            .unwrap();
-        assert!(res.finished);
-        assert_eq!(res.final_scores.unwrap()["p1"], 25);
-        assert!(matches!(
-            engine.apply_action("p1".into(), None, json!({ "action": "next_wash" })),
-            Err(ActionError::GameOver(_))
-        ));
-    }
-
-    #[test]
-    fn turn_based_play_option_and_manual_finish_session() {
-        let rules = RollingGreenRules {
-            turn_based_play: true,
-            ..RollingGreenRules::default()
-        };
-        let mut engine = RollingGreenEngine::new_with_seed(seats(2), rules, 55).unwrap();
-        engine
-            .apply_action("p1".into(), None, json!({ "action": "start_deal" }))
-            .unwrap();
-
-        // Round 1 starts on p1's turn; p2 cannot discard out of turn when turn_based_play is true.
-        let p2_card = engine.players[1].hand[0].id;
-        assert!(matches!(
-            engine.apply_action(
-                "p2".into(),
-                None,
-                json!({ "action": "discard", "card_id": p2_card })
-            ),
-            Err(ActionError::NotYourTurn(_))
-        ));
-
-        // p1 discards -> advances turn to p2.
-        let p1_card = engine.players[0].hand[0].id;
-        engine
-            .apply_action(
-                "p1".into(),
-                None,
-                json!({ "action": "discard", "card_id": p1_card }),
-            )
-            .unwrap();
-        engine
-            .apply_action(
-                "p2".into(),
-                None,
-                json!({ "action": "discard", "card_id": p2_card }),
-            )
-            .unwrap();
-
-        // End round with default auto-scoring and wrap up session manually.
-        engine
-            .apply_action("p1".into(), None, json!({ "action": "end_round" }))
-            .unwrap();
-        let res = engine
-            .apply_action("p2".into(), None, json!({ "action": "finish_session" }))
-            .unwrap();
-        assert!(res.finished);
-        assert!(res.final_scores.is_some());
-        engine.verify_invariants().unwrap();
     }
 }

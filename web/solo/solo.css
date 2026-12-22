@@ -8,7 +8,6 @@ body.in-game, .app-shell { min-height: 100dvh; }
 .opening p { font: 600 1.5rem var(--book); }
 .opening a { display: inline-block; padding: 12px 0; color: var(--text-2); text-underline-offset: 4px; }
 #menu { min-height: 44px; }
-.tiles-place .fch-seat-pod { display: none; }
 #again { margin: 10px auto; }
 #table-feedback { color: #ffe8cc; }
 #table-feedback:not(:empty) { padding: 10px 16px; background: #672217; border-radius: 10px; }

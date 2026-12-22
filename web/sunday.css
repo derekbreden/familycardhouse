@@ -113,7 +113,7 @@
 }
 .door-card .join-form { display: grid; grid-template-columns: minmax(0,1fr); }
 #door-name label { font-weight: 540; }
-.door-card #guest-name { font-size: 1.125rem; width: 100%; display: block; }
+.door-card #guest-name { height: 50px; min-height: 50px; font-size: var(--player-name-min, 16px); font-weight: 600; line-height: 1.24; width: 100%; display: block; }
 .door-card .btn.primary { margin-top: 20px; min-height: 52px; width: 100%; font-size: 1.13rem; overflow-wrap: anywhere; }
 #door-other, #door-call { margin: 0 auto; }
 #join-form:has(#btn-sit:disabled) :is(#door-call,#door-other) { pointer-events: none; opacity: .5; }
@@ -172,11 +172,7 @@
   display: grid; place-content: center; border: 1px dashed #abd7bf80; border-radius: 12px;
   aspect-ratio: 4/3; color: var(--dim); text-align: center; font-size: .92rem;
 }
-.lobby .fch-seat-monogram { display: none; }
-.lobby .fch-seat-media-badge.cam-off {
-  background: none; position: absolute; inset: 0; display: grid; place-content: center;
-  width: auto; height: auto; color: #b2cabe;
-}
+.lobby .fch-seat-media-badge.cam-off { color: #b2cabe; }
 .lobby .fch-seat-media-badge.cam-off svg { width: clamp(18px, 3cqw, 28px); height: auto; stroke-width: 1.5px; }
 .lobby .fch-seat-pod.has-video .fch-seat-media-badge, .lobby .is-offline .fch-seat-media-badge { display: none; }
 .lobby .fch-seat-stat { margin: -3px 0 0; color: var(--dim); }
@@ -214,7 +210,7 @@
 @container gathering (max-width: 690px) {
   .house-heading { gap: 3px 10px; margin: 3px 3% 16px; }
   #lobby-seats-line { font-size: .9rem; padding-left: 10px; }
-  .lobby-seat-item { width: clamp(76px, 28cqw, 108px); }
+  .lobby-seat-item { width: clamp(86px, 30cqw, 114px); }
   .seats-list[data-count="4"] .lobby-seat-item { width: min(22cqw, 104px); }
   .seats-list:has(li:nth-child(7)) .lobby-seat-item { width: 21cqw; }
   .lobby-seat-item[data-place^=open] { font-size: .8rem; }
@@ -249,13 +245,10 @@
   display: flex; justify-content: safe center; flex: none; overflow-x: auto;
   gap: 14px; margin: 5px auto; max-width: 92vw;
 }
-#visitors .fch-seat-pod { width: clamp(55px, 8vmin, 83px); min-width: 0; flex: none; }
+#visitors .fch-seat-pod { width: clamp(72px, 10vmin, 96px); min-width: 0; flex: none; }
 #visitors .fch-seat-identity { width: 100%; gap: 2px; }
 #visitors .fch-seat-video-frame { width: 100%; height: auto; aspect-ratio: 4/3; }
-#visitors .fch-seat-name { font-size: .85rem; }
-#visitors .fch-seat-video-inner { position: absolute; inset: 0; }
-#visitors .has-video .fch-seat-media-badge { display: none; }
-#visitors .video-tile { position: absolute; inset: 0; }
+#visitors .fch-seat-name { --seat-name-size: 12px; }
 #btn-open-game, #btn-join-game.primary { min-height: 50px; min-width: 150px; font-size: 1.15rem; }
 #btn-open-game { max-width: 100%; text-wrap: balance; }
 #btn-join-game.plain { text-decoration: underline; text-underline-offset: 4px; }

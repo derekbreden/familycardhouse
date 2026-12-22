@@ -1,4 +1,5 @@
 import { nertsBack } from './pitch-deck.js';
+import { applyPlayerNameSizing } from '../player-name.js';
 
 const rootStates = new WeakMap();
 
@@ -112,13 +113,6 @@ export function seatName(seats, id) {
   return found ? found.name : id;
 }
 
-export function seatMonogram(name) {
-  const cleaned = String(name || '?').replace(/\([^)]*\)/g, '').trim();
-  const parts = cleaned.split(/\s+/).filter(Boolean);
-  if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
-  return (parts[0] || '?').slice(0, 1).toUpperCase();
-}
-
 export function cleanSeatLabel(seats, seatId, mySeatId = null) {
   const raw = seatName(seats, seatId);
   if (seatId === mySeatId && raw.trim().toLowerCase() === 'you') return 'You';
@@ -160,24 +154,30 @@ export function applyTrickCascadeSlot(slotEl, playIdx) {
 // MARK: - Symmetric 4:3 Seat Chairs (Opponents AND You!) & In-Place Patching
 
 const CAM_OFF_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.66 6H14a2 2 0 0 1 2 2v2.34l1 1L22 8v8"/><path d="M16 16a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h2"/><line x1="2" y1="2" x2="22" y2="22"/></svg>';
+const MIC_ON_SVG = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><line x1="12" y1="17" x2="12" y2="22"/></svg>';
+const PHONE_SVG = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.12.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.58 2.81.7A2 2 0 0 1 22 16.92z"/></svg>';
+const OFFLINE_SVG = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="2" y1="2" x2="22" y2="22"/><path d="M8.5 16.5a5 5 0 0 1 7 0"/><path d="M2 8.82a15 15 0 0 1 4.17-2.65"/><path d="M10.66 5c4.01-.36 8.14.9 11.34 3.76"/><path d="M16.85 11.25a10 10 0 0 1 2.22 1.68"/><path d="M5 13a10 10 0 0 1 5.24-2.76"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>';
 
 function syncMediaBadge(badge, isOnline, mediaState) {
   if (!badge) return;
   let key;
   let cls;
   let title;
+  let html = null;
   let text = null;
   let ariaLabel = null;
   if (!isOnline) {
     key = 'away';
     cls = 'fch-seat-media-badge away';
-    title = 'Away';
-    text = 'Away';
+    title = 'Away · video unavailable';
+    ariaLabel = 'Away, video unavailable';
+    html = OFFLINE_SVG;
   } else if (mediaState?.in_external_call) {
     key = 'phone';
     cls = 'fch-seat-media-badge phone';
-    title = 'In phone call';
-    text = 'Call';
+    title = 'On another call · video unavailable';
+    ariaLabel = 'On another call, video unavailable';
+    html = PHONE_SVG;
   } else if (mediaState?.video_enabled) {
     key = mediaState.audio_enabled ? 'live-av' : 'live-v';
     cls = 'fch-seat-media-badge live';
@@ -185,14 +185,16 @@ function syncMediaBadge(badge, isOnline, mediaState) {
     text = mediaState.audio_enabled ? 'Live' : 'Muted';
   } else if (mediaState?.audio_enabled) {
     key = 'voice';
-    cls = 'fch-seat-media-badge live';
-    title = 'Voice live';
-    text = 'Voice';
+    cls = 'fch-seat-media-badge voice';
+    title = 'Camera off · microphone on';
+    ariaLabel = 'Camera off, microphone on';
+    html = CAM_OFF_SVG + '<span class="fch-mic-dot">' + MIC_ON_SVG + '</span>';
   } else {
     key = 'cam-off';
     cls = 'fch-seat-media-badge cam-off';
     title = 'Camera off';
     ariaLabel = 'Camera off';
+    html = CAM_OFF_SVG;
   }
   if (badge.dataset.mediaKey === key) return;
   badge.dataset.mediaKey = key;
@@ -201,7 +203,7 @@ function syncMediaBadge(badge, isOnline, mediaState) {
   if (ariaLabel) badge.setAttribute('aria-label', ariaLabel);
   else badge.removeAttribute('aria-label');
   if (text != null) badge.textContent = text;
-  else badge.innerHTML = CAM_OFF_SVG;
+  else badge.innerHTML = html || CAM_OFF_SVG;
 }
 
 // Patch a mounted .fch-seat-pod in place so live WebRTC <video> tiles inside
@@ -211,6 +213,7 @@ export function patchSeatPod(pod, opts = {}) {
   const {
     seat,
     name,
+    floorName,
     isSelf,
     isTurn,
     turnLabel,
@@ -247,15 +250,12 @@ export function patchSeatPod(pod, opts = {}) {
 
   if (seat || name !== undefined) {
     const rawName = name !== undefined ? String(name) : String(seat?.name || '');
-    const mono = pod.querySelector('.fch-seat-monogram');
-    if (mono) {
-      const m = seatMonogram(rawName);
-      if (mono.textContent !== m) mono.textContent = m;
-    }
+    const basis = floorName !== undefined ? String(floorName) : (seat?.name != null && name === undefined ? String(seat.name) : rawName);
     if (nameText) {
       const cleanSelf = rawName.trim().toLowerCase() === 'you' ? 'You' : rawName;
       const display = effectiveSelf ? cleanSelf : rawName;
       if (nameText.textContent !== display) nameText.textContent = display;
+      if (nameRow) applyPlayerNameSizing(nameRow, basis || display);
     }
   }
 
@@ -402,6 +402,7 @@ export function patchSeatPod(pod, opts = {}) {
 export function renderSeatPod(
   seat,
   {
+    floorName,
     isSelf = false,
     isTurn = false,
     turnLabel = 'Turn',
@@ -424,20 +425,18 @@ export function renderSeatPod(
   const identity = element('div', 'fch-seat-identity');
   const frame = element('div', 'fch-seat-video-frame');
   const inner = element('div', 'fch-seat-video-inner');
-  const mono = element('span', 'fch-seat-monogram');
   const badge = element('span', 'fch-seat-media-badge');
-  inner.append(mono, badge);
-  frame.append(inner);
-
   const nameRow = element('span', 'fch-seat-name');
   const nameText = element('span', 'fch-seat-name-text');
   nameRow.append(nameText);
-
-  identity.append(frame, nameRow);
+  inner.append(badge, nameRow);
+  frame.append(inner);
+  identity.append(frame);
   pod.append(identity);
 
   return patchSeatPod(pod, {
     seat,
+    floorName,
     isSelf,
     isTurn,
     turnLabel,
@@ -700,7 +699,7 @@ export function mountTableScaffold(root, scope, buildShell, { key = '', reset = 
       return { table, arenaCenter, opponents, patchOpponents };
     };
 
-    const dock = ({ mySeatId, myName, video = null, prefs = null, extraClass = '' } = {}) => {
+    const dock = ({ mySeatId, myName, myFloorName, video = null, prefs = null, extraClass = '' } = {}) => {
       const dockEl = element(
         'div',
         'fch-player-dock' + (extraClass ? ` ${extraClass}` : '') + (prefs?.handedness === 'left' ? ' left-handed' : ''),
@@ -708,6 +707,7 @@ export function mountTableScaffold(root, scope, buildShell, { key = '', reset = 
       const selfPod = seatPod(
         { id: mySeatId || 'me', name: myName || 'You' },
         {
+          floorName: myFloorName ?? myName ?? 'You',
           isSelf: true,
           isOnline: true,
           mediaState: video?.getSeatMediaState?.(mySeatId) ?? null,
@@ -727,6 +727,7 @@ export function mountTableScaffold(root, scope, buildShell, { key = '', reset = 
       const patchDock = ({
         mySeatId: nextId = mySeatId,
         myName: nextName = myName,
+        myFloorName: nextFloorName,
         video: nextVideo = null,
         prefs: nextPrefs = null,
         isTurn = false,
@@ -745,6 +746,7 @@ export function mountTableScaffold(root, scope, buildShell, { key = '', reset = 
         dockEl.classList.toggle('left-handed', nextPrefs?.handedness === 'left');
         patchSeatPod(selfPod, {
           seat: { id: nextId || 'me', name: nextName || 'You' },
+          floorName: nextFloorName ?? myFloorName ?? nextName ?? 'You',
           isSelf: true,
           isOnline: true,
           mediaState: nextVideo?.getSeatMediaState?.(nextId) ?? null,
@@ -827,4 +829,76 @@ export function mountTableScaffold(root, scope, buildShell, { key = '', reset = 
   }
 
   return sc;
+}
+
+// MARK: - Unobtrusive Non-Reflowing Tabletop Toasts
+
+function ensureTableToastEl(root) {
+  if (typeof document === 'undefined') return null;
+  const host = root?.closest?.('.table-view') || document.body;
+  let el = document.getElementById('fch-table-toast');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'fch-table-toast';
+    el.className = 'fch-table-toast';
+    el.setAttribute('role', 'status');
+    el.setAttribute('aria-live', 'polite');
+    el.setAttribute('aria-atomic', 'true');
+    el.hidden = true;
+    host.append(el);
+  } else if (host && el.parentElement !== host) {
+    host.append(el);
+  }
+  return el;
+}
+
+export function clearTableToast(root, { resetKey = false } = {}) {
+  const state = getRootState(root, () => ({ lastKey: null, timer: null }), 'toast');
+  if (state.timer != null) {
+    clearTimeout(state.timer);
+    state.timer = null;
+  }
+  if (resetKey) state.lastKey = null;
+  if (typeof document === 'undefined') return;
+  const el = document.getElementById('fch-table-toast');
+  if (el) {
+    el.classList.remove('is-visible');
+    el.hidden = true;
+    el.replaceChildren();
+  }
+}
+
+export function showTableToast(root, title, { key = '', detail = '', tone = 'info', duration = 4200 } = {}) {
+  if (!title) return;
+  const state = getRootState(root, () => ({ lastKey: null, timer: null }), 'toast');
+  const dedupeKey = key || `${tone}|${title}|${detail}`;
+  if (state.lastKey === dedupeKey) return;
+  state.lastKey = dedupeKey;
+  const el = ensureTableToastEl(root);
+  if (!el) return;
+  if (state.timer != null) {
+    clearTimeout(state.timer);
+    state.timer = null;
+  }
+  el.dataset.tone = tone;
+  el.replaceChildren(element('span', 'fch-toast-title', title));
+  if (detail) {
+    el.append(element('span', 'fch-toast-sep', '·'), element('span', 'fch-toast-detail', detail));
+  }
+  el.hidden = false;
+  // Trigger opacity transition on next frame when motion is enabled.
+  el.classList.remove('is-visible');
+  void el.offsetWidth;
+  el.classList.add('is-visible');
+  if (duration > 0) {
+    state.timer = setTimeout(() => {
+      state.timer = null;
+      el.classList.remove('is-visible');
+      setTimeout(() => {
+        if (!el.classList.contains('is-visible')) {
+          el.hidden = true;
+        }
+      }, 220);
+    }, duration);
+  }
 }

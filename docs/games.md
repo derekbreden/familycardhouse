@@ -126,7 +126,7 @@ For each observed case, keep an invented deal with the same decisions, rules ver
 
 **Still to observe.** On fives, a player lays three queens and has two hearts left. Can either heart join a run already down, and whose run? Can a player rearrange groups or replace a wild? Check how many natural cards a group needs, whether a just-drawn face-up card can go straight back, and what happens if a final play leaves nothing to discard. Watch how people gather groups and take cards to deal. Cards sorted together may stay together through a light wash. How closely to reproduce that effect online remains open.
 
-The [practice deal](../bars/ux/game-audits.md#1-rolling-green-shuffle) has separate mechanics. Use the family description above when evaluating a table.
+The live engine, web table, Solo mode, Desktop, Android, and Apple tables implement the full eleven-hand (`Threes` through `Kings`), persistent open-ring game above, including specific face-down ring draws, Ace-low runs, Queens ×2 / Kings ×3 lowest-total scoring, and the `After you knock` house rule (`You’re done` default, with `Draw and discard` in House Rules).
 
 ### The other four
 

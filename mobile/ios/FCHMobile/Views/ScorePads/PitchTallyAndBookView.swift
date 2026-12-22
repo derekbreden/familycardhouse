@@ -156,7 +156,9 @@ struct PitchHandTallySlipView: View {
         let inHand = Set(hands.flatMap(\.cards).map(\.id))
         let taken = awards.compactMap(\.card).filter { !inHand.contains($0.id) }
         let low = awards.first { $0.category == "low" && !inHand.contains($0.card?.id ?? 0) }?.wonBy
-        let caption = low.map { name($0) + (state.rules.lowToCaptor ? " took the two" : " kept the two") }
+        let lowName = low.map(name)
+        let lowSuffix = state.rules.lowToCaptor ? " took the two" : " kept the two"
+        let caption = lowName.map { $0 + lowSuffix }
         let hasLabels = !hands.isEmpty || caption != nil
         let groups = hands.count + (taken.isEmpty ? 0 : 1)
         let gaps = max(0, taken.count + hands.flatMap(\.cards).count - groups)
@@ -165,10 +167,10 @@ struct PitchHandTallySlipView: View {
         let separate = step < countCardWidth * 0.34
         let layout = separate ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
                               : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
-        func pile(_ cards: [WireCard], caption: String?, seat: String?) -> some View {
+        func pile(_ cards: [WireCard], caption: String?, floorName: String?, seat: String?) -> some View {
             let stride = separate ? countCardWidth + 3 : max(0, step)
             let span = min(countWidth, countCardWidth + CGFloat(max(0, cards.count - 1)) * stride)
-            return countPile(cards, seat: seat, caption: caption, labels: hasLabels,
+            return countPile(cards, seat: seat, caption: caption, floorName: floorName, labels: hasLabels,
                              moved: moved, complete: complete)
                 .frame(width: span)
         }
@@ -182,15 +184,16 @@ struct PitchHandTallySlipView: View {
             .font(.system(size: compact ? 16 : 18, weight: .semibold))
             .accessibilityElement(children: .combine)
             layout {
-                if !taken.isEmpty { pile(taken, caption: caption, seat: nil) }
+                if !taken.isEmpty { pile(taken, caption: caption, floorName: lowName, seat: nil) }
                 ForEach(hands, id: \.seat) { hand in
-                    pile(hand.cards, caption: name(hand.seat), seat: hand.seat)
+                    let seatName = name(hand.seat)
+                    pile(hand.cards, caption: seatName, floorName: seatName, seat: hand.seat)
                 }
             }
         }
     }
 
-    private func countPile(_ cards: [WireCard], seat: String?, caption: String?, labels: Bool,
+    private func countPile(_ cards: [WireCard], seat: String?, caption: String?, floorName: String?, labels: Bool,
                            moved: Set<UInt32>, complete: Bool) -> some View {
         let width = countCardWidth
         let gaps = CGFloat(max(0, cards.count - 1))
@@ -248,9 +251,14 @@ struct PitchHandTallySlipView: View {
             }
             .frame(height: width * 1.4 + rise + 3)
             if labels {
-                Text(caption ?? " ")
-                    .font(.system(size: compact ? 13 : 15, weight: .medium))
-                    .lineLimit(1).minimumScaleFactor(0.75)
+                let captionText = caption ?? " "
+                let basis = floorName ?? captionText
+                let captionSize = floorName != nil
+                    ? CGFloat(PlayerName.displayFontSize(for: basis, preferred: compact ? 13 : 15))
+                    : (compact ? 13 : 15)
+                Text(captionText)
+                    .font(.system(size: captionSize, weight: .medium))
+                    .lineLimit(1)
                     .foregroundStyle(HousePalette.textSecondary)
             }
         }
@@ -297,8 +305,9 @@ struct PitchHandTallySlipView: View {
                 }
             }
             if !detail.isEmpty {
+                let lowSize: CGFloat = low.map { CGFloat(PlayerName.displayFontSize(for: name($0), preferred: compact ? 14 : 16)) } ?? (compact ? 14 : 16)
                 Text(detail)
-                    .font(.system(size: compact ? 14 : 16, weight: .medium))
+                    .font(.system(size: lowSize, weight: .medium))
                     .foregroundStyle(HousePalette.textSecondary)
             }
         }
@@ -494,8 +503,9 @@ struct PitchTrickBookView: View {
                         .frame(height: trickStageHeight(for: trick))
 
                         if let next = nextLeader(after: trick), next != trick.winner {
-                            Text("\(name(next)) \(next == seatID ? "lead next" : "leads next")")
-                                .font(.subheadline.weight(.semibold))
+                            let nextName = name(next)
+                            Text("\(nextName) \(next == seatID ? "lead next" : "leads next")")
+                                .font(.system(size: CGFloat(PlayerName.displayFontSize(for: nextName, preferred: 15)), weight: .semibold))
                                 .foregroundStyle(CardHandTone.feltMint)
                         }
 
@@ -514,8 +524,9 @@ struct PitchTrickBookView: View {
                                         let label = award.card != nil && award.card?.joker == nil
                                             ? "\(award.label) \(cardLabel)"
                                             : award.label
-                                        Text("\(label) · \(pointsText(award.points)) to \(name(award.wonBy ?? trick.winner))")
-                                            .font(.subheadline.weight(.semibold))
+                                        let winnerName = name(award.wonBy ?? trick.winner)
+                                        Text("\(label) · \(pointsText(award.points)) to \(winnerName)")
+                                            .font(.system(size: CGFloat(PlayerName.displayFontSize(for: winnerName, preferred: 15)), weight: .semibold))
                                             .foregroundStyle(.white.opacity(0.94))
                                     }
                                 }
@@ -556,8 +567,9 @@ struct PitchTrickBookView: View {
                                         .font(.subheadline.weight(.semibold))
                                         .foregroundStyle(isSelected ? Room.onAccent : Room.ink)
                                     Spacer(minLength: 4)
-                                    Text(award.wonBy.map(name) ?? "Unclaimed")
-                                        .font(.subheadline)
+                                    let creditName = award.wonBy.map(name)
+                                    Text(creditName ?? "Unclaimed")
+                                        .font(.system(size: creditName.map { CGFloat(PlayerName.displayFontSize(for: $0, preferred: 15)) } ?? 15))
                                         .foregroundStyle(isSelected ? Room.onAccent.opacity(0.9) : Room.muted)
                                     Text(award.wonBy != nil ? "+\(award.points)" : "–")
                                         .font(.subheadline.bold().monospacedDigit())
@@ -645,9 +657,13 @@ struct PitchScoreReviewPlays: View {
                 VStack(alignment: .trailing, spacing: 6) {
                     PitchReviewStack(play: play, won: play.seat == trick.winner, prefs: prefs,
                                      equalJokers: equalJokers, width: width)
-                    Text(name(play.seat)).font(.system(size: 14, weight: .semibold))
+                    let seatLabel = name(play.seat)
+                    let reviewFloor = CGFloat(PlayerName.fontSize(for: seatLabel))
+                    let reviewSize = CGFloat(PlayerName.displayFontSize(for: seatLabel, preferred: 14))
+                    Text(seatLabel).font(.system(size: reviewSize, weight: .semibold))
                         .foregroundStyle(play.seat == trick.winner ? CardHandTone.feltMint : .white)
-                        .minimumScaleFactor(0.72).lineLimit(1).frame(width: width)
+                        .multilineTextAlignment(.center)
+                        .minimumScaleFactor(reviewFloor / reviewSize).lineLimit(2).frame(width: max(width, 62))
                     if selected {
                         Image(systemName: "arrow.up")
                             .foregroundStyle(CardHandTone.feltMint)

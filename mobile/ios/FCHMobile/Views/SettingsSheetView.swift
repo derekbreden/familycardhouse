@@ -5,6 +5,7 @@ struct SettingsSheetView: View {
     @Bindable var session: HouseSessionModel
     var isSolo: Bool = false
     @AppStorage(RoomAppearance.key) private var appearance = RoomAppearance.device
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var originalName: String?
     @State private var confirmingReset = false
     @FocusState private var editingName: Bool
@@ -70,12 +71,17 @@ struct SettingsSheetView: View {
 
                 HStack(spacing: 12) {
                     Text("Your name")
+                        .font(.body)
                         .allowsHitTesting(false)
+                    let nameFontSize = CGFloat(PlayerName.fontSize(for: session.personalPrefs.displayName))
+                    let nameTier = PlayerName.tierIndex(for: session.personalPrefs.displayName)
                     TextField(
                         "Name",
                         text: $session.personalPrefs.displayName,
                         prompt: Text("Name").foregroundStyle(Room.muted)
                     )
+                    .font(.system(size: nameFontSize, weight: .semibold))
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.14), value: nameTier)
                     .focused($editingName)
                     .foregroundStyle(Room.ink)
                     .tint(Room.accent)
@@ -86,16 +92,22 @@ struct SettingsSheetView: View {
                     #if os(iOS)
                     .textContentType(.name)
                     #endif
+                    .onChange(of: session.personalPrefs.displayName) { _, next in
+                        let clamped = PlayerName.clampTyping(next)
+                        if clamped != next {
+                            session.personalPrefs.displayName = clamped
+                        }
+                    }
                     .onSubmit { editingName = false }
                     .accessibilityLabel("Your name")
                     .accessibilityHidden(!editingName)
                     Image(systemName: "pencil")
+                        .font(.body)
                         .foregroundStyle(Room.accent)
                         .accessibilityHidden(true)
                         .allowsHitTesting(false)
                 }
-                .font(.body)
-                .frame(minHeight: 54)
+                .frame(height: 54)
                 .allowsHitTesting(editingName)
             }
             if !isSolo {

@@ -11,6 +11,7 @@ struct JoinFamilyTableView: View {
     @State private var renameText = ""
     @State private var removing: HouseBookmark?
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @FocusState private var focused: Field?
     private enum Field { case invite, name }
@@ -126,7 +127,9 @@ struct JoinFamilyTableView: View {
         }
         .onChange(of: session.personalPrefs.displayName) { _, next in name = next }
         .onChange(of: session.doorway?.id) { _, _ in syncDoorwayDefaults() }
-        .onChange(of: name) { _, _ in
+        .onChange(of: name) { _, next in
+            let clamped = PlayerName.clampTyping(next)
+            if clamped != next { name = clamped }
             if nameError != nil { nameError = nil }
         }
         .alert("Rename saved table", isPresented: Binding(
@@ -298,11 +301,15 @@ struct JoinFamilyTableView: View {
             game(context, house: house)
             Text("Your name at the table").font(.body.weight(.semibold))
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 7)
+            let nameFontSize = CGFloat(PlayerName.fontSize(for: name))
+            let nameTier = PlayerName.tierIndex(for: name)
             TextField("Your name", text: $name)
+                .font(.system(size: nameFontSize, weight: .semibold))
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.14), value: nameTier)
                 .autocorrectionDisabled().textFieldStyle(.plain).focused($focused, equals: .name)
                 .multilineTextAlignment(.leading)
                 .foregroundStyle(HousePalette.brandInk).tint(HousePalette.brandInk)
-                .padding(.horizontal, 12).frame(minHeight: 50)
+                .padding(.horizontal, 12).frame(height: 50)
                 .background(HousePalette.brandCreamCard, in: RoundedRectangle(cornerRadius: 8))
                 .overlay(RoundedRectangle(cornerRadius: 8)
                     .strokeBorder(

@@ -24,6 +24,21 @@
   border-radius: 8px;
   padding: 8px 12px;
 }
+:where(.sheet, .door-card) input.fch-name-input {
+  height: 46px;
+  min-height: 46px;
+  font-size: var(--player-name-min, 16px);
+  font-weight: 600;
+  line-height: 1.24;
+  transition: font-size 140ms ease;
+}
+@media (prefers-reduced-motion: reduce) {
+  :where(.sheet, .door-card) input.fch-name-input { transition: none; }
+}
+.fch-player-name {
+  font-size: max(var(--player-name-min, 10px), calc(var(--player-name-nominal, 1em) * var(--player-name-scale, 1)));
+}
+.fch-player-name-sep { font-weight: 500; opacity: 0.72; }
 .sheet select { color: var(--accent); cursor: pointer; background-color: var(--sheet); }
 .sheet input::placeholder, .door-card input::placeholder { color: var(--dim); }
 

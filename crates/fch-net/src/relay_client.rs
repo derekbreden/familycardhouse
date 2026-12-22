@@ -869,6 +869,7 @@ fn is_allowed_tunnel_http_route(method: &str, path_only: &str) -> bool {
             | "/apple-touch-icon.png"
             | "/games/prints.js"
             | "/app.js"
+            | "/player-name.js"
             | "/rules-ui.js"
             | "/settings.js"
             | "/qr.js"

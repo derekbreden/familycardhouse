@@ -58,12 +58,30 @@ const VALID_VIDEO_LAYOUTS = new Set<VideoLayoutPref>([
   "external_call",
 ]);
 
+export const MAX_PLAYER_NAME_LENGTH = 16;
+
+export const PLAYER_NAME_TIERS = Object.freeze([
+  Object.freeze({ index: 0, max: 5, size: 16 }),
+  Object.freeze({ index: 1, max: 8, size: 14 }),
+  Object.freeze({ index: 2, max: 12, size: 12 }),
+  Object.freeze({ index: 3, max: 16, size: 10 }),
+]);
+
 export function sanitizeDisplayName(raw: unknown): string {
   if (typeof raw !== "string") return "";
-  return raw
+  const cleaned = raw
     .replace(/[\r\n\t]+/g, " ")
-    .trim()
-    .slice(0, 32);
+    .replace(/[\x00-\x1f\x7f]/g, "")
+    .trim();
+  return Array.from(cleaned).slice(0, MAX_PLAYER_NAME_LENGTH).join("").trim();
+}
+
+export function playerNameFontSize(raw: unknown): number {
+  const len = Array.from(sanitizeDisplayName(raw)).length;
+  for (const tier of PLAYER_NAME_TIERS) {
+    if (len <= tier.max) return tier.size;
+  }
+  return PLAYER_NAME_TIERS[PLAYER_NAME_TIERS.length - 1].size;
 }
 
 /**

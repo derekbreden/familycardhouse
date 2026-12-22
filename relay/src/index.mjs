@@ -156,6 +156,7 @@ export const STATIC_WEB_ASSETS = new Set([
   "/apple-touch-icon.png",
   "/games/prints.js",
   "/app.js",
+  "/player-name.js",
   "/rules-ui.js",
   "/settings.js",
   "/qr.js",
@@ -380,9 +381,13 @@ function safeClose(ws, code = 1000, reason = "") {
   }
 }
 
+const MAX_PLAYER_NAME_LEN = 16;
+
 function sanitizeLabel(raw, fallback, maxLen = 64) {
   if (typeof raw !== "string") return fallback;
-  const cleaned = raw.trim().slice(0, maxLen);
+  const cleaned = Array.from(raw.replace(/[\r\n\t\x00-\x1f\x7f]+/g, " ").trim())
+    .slice(0, maxLen)
+    .join("");
   return cleaned.length > 0 ? cleaned : fallback;
 }
 
@@ -1163,7 +1168,7 @@ async function provisionManagedHouse(env, origin, opts) {
     "Family Card House",
     64,
   );
-  const hostName = sanitizeLabel(opts.hostName, "Host", 32);
+  const hostName = sanitizeLabel(opts.hostName, "Host", MAX_PLAYER_NAME_LEN);
   const adminToken = opts.adminToken || randomHex(24);
   const adminTokenHash = await sha256Hex(adminToken);
   const inviteCode = currentInvitation(opts.bundle?.house)?.code || "";
@@ -4524,7 +4529,7 @@ export class ManagedHouseRoom {
       (i.expires_at_ms == null || Date.now() < i.expires_at_ms))) {
       identity = {
         seat_id: `guest_${randomHex(6)}`,
-        name: sanitizeLabel(url.searchParams.get("name"), "Guest", 32),
+        name: sanitizeLabel(url.searchParams.get("name"), "Guest", MAX_PLAYER_NAME_LEN),
         role: "spectator",
       };
     }

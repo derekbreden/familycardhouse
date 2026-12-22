@@ -6,6 +6,7 @@ import {
   CLOUD_HOUSE_PRODUCT_ID,
   DEFAULT_PERSONAL_PREFS,
   InviteLinkError,
+  MAX_PLAYER_NAME_LENGTH,
   createMemoryStorageAdapter,
   installFchAndroidBridge,
   isAllowedNavigationURL,
@@ -13,6 +14,7 @@ import {
   loadPersonalPrefs,
   normalizePersonalPrefs,
   parseInviteLink,
+  playerNameFontSize,
   recordHouseVisit,
   savedHouseURL,
   savePersonalPrefs,
@@ -61,6 +63,15 @@ test("Settings start around the table and normalize only the supported equipment
     high_contrast: "yes",
   });
   assert.deepEqual(sanitized, DEFAULT_PERSONAL_PREFS);
+
+  // Hard player name length limit and tier scale stay aligned with Web/iOS/Rust.
+  assert.equal(MAX_PLAYER_NAME_LENGTH, 16);
+  const clamped = normalizePersonalPrefs({ display_name: "  Grandma Margaret Rose  " });
+  assert.equal(clamped.display_name, "Grandma Margaret");
+  assert.equal(playerNameFontSize("May"), 16);
+  assert.equal(playerNameFontSize("Grandpa"), 14);
+  assert.equal(playerNameFontSize("Uncle Bob"), 12);
+  assert.equal(playerNameFontSize("Grandma Margaret"), 10);
 });
 
 test("parseInviteLink accepts App Links, direct HTTPS IP:port, LAN/loopback, and custom scheme", () => {

@@ -22,14 +22,12 @@ struct BridgePaperTPadView: View {
     private var weSide: String { viewerIsNS ? "NS" : "EW" }
     private var theySide: String { viewerIsNS ? "EW" : "NS" }
 
-    private var weNames: String {
-        let members = state.partnerships[weSide] ?? []
-        return members.map { tableSeats.displayName($0, selfSeatID: seatID) }.joined(separator: " · ")
+    private var weNameList: [String] {
+        (state.partnerships[weSide] ?? []).map { tableSeats.displayName($0, selfSeatID: seatID) }
     }
 
-    private var theyNames: String {
-        let members = state.partnerships[theySide] ?? []
-        return members.map { tableSeats.displayName($0, selfSeatID: seatID) }.joined(separator: " · ")
+    private var theyNameList: [String] {
+        (state.partnerships[theySide] ?? []).map { tableSeats.displayName($0, selfSeatID: seatID) }
     }
 
     private var weTotal: Int {
@@ -125,9 +123,9 @@ struct BridgePaperTPadView: View {
                         .font(.system(size: compact ? 17 : 20, weight: .black, design: .serif))
                         .tracking(1.0)
                         .foregroundStyle(ScorePadPalette.inkHeader)
-                    Text(weNames)
-                        .font(.system(size: compact ? 10 : 11, weight: .medium))
+                    playerNameGroupText(weNameList, separator: " · ", preferred: compact ? 11.5 : 12.5, weight: .medium)
                         .foregroundStyle(ScorePadPalette.inkMuted)
+                        .multilineTextAlignment(.center)
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.top, compact ? 16 : 20)
@@ -142,9 +140,9 @@ struct BridgePaperTPadView: View {
                         .font(.system(size: compact ? 17 : 20, weight: .black, design: .serif))
                         .tracking(1.0)
                         .foregroundStyle(ScorePadPalette.inkHeader)
-                    Text(theyNames)
-                        .font(.system(size: compact ? 10 : 11, weight: .medium))
+                    playerNameGroupText(theyNameList, separator: " · ", preferred: compact ? 11.5 : 12.5, weight: .medium)
                         .foregroundStyle(ScorePadPalette.inkMuted)
+                        .multilineTextAlignment(.center)
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.top, compact ? 16 : 20)

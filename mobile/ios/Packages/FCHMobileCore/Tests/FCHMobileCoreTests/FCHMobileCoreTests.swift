@@ -51,6 +51,35 @@ final class FCHMobileCoreTests: XCTestCase {
         XCTAssertEqual(store.load(), PersonalPrefs.default)
     }
 
+    func testPlayerNameHardLimitAndTieredSizingContract() {
+        XCTAssertEqual(PlayerName.maxLength, 16)
+        XCTAssertEqual(PlayerName.sanitize("  Grandma Margaret Rose  "), "Grandma Margaret")
+        XCTAssertEqual(PlayerName.clampTyping("Uncle "), "Uncle ")
+        XCTAssertEqual(PlayerName.clampTyping("Grandma Margaret Rose"), "Grandma Margaret")
+
+        XCTAssertEqual(PlayerName.fontSize(for: ""), 16)
+        XCTAssertEqual(PlayerName.fontSize(for: "May"), 16)
+        XCTAssertEqual(PlayerName.fontSize(for: "Frank"), 16)
+        XCTAssertEqual(PlayerName.fontSize(for: "Arthur"), 14)
+        XCTAssertEqual(PlayerName.fontSize(for: "Grandpa"), 14)
+        XCTAssertEqual(PlayerName.fontSize(for: "Jennifer"), 14)
+        XCTAssertEqual(PlayerName.fontSize(for: "Uncle Bob"), 12)
+        XCTAssertEqual(PlayerName.fontSize(for: "Christopher"), 12)
+        XCTAssertEqual(PlayerName.fontSize(for: "Grandmother"), 12)
+        XCTAssertEqual(PlayerName.fontSize(for: "Uncle Charlie"), 10)
+        XCTAssertEqual(PlayerName.fontSize(for: "Grandma Margaret"), 10)
+
+        for sample in ["May", "Grandpa", "Uncle Bob", "Grandma Margaret"] {
+            let floor = PlayerName.fontSize(for: sample)
+            for preferred in [9.5, 11.0, 12.0, 15.0, 21.0] {
+                let displayed = PlayerName.displayFontSize(for: sample, preferred: preferred)
+                XCTAssertGreaterThanOrEqual(displayed, floor)
+                let minRendered = displayed * PlayerName.minimumScaleFactor(for: sample, nominalSize: displayed)
+                XCTAssertGreaterThanOrEqual(minRendered, floor - 0.0001)
+            }
+        }
+    }
+
     // MARK: - InviteLinkParser
 
     func testParsesUniversalLinkAndPreservesSeatFragment() throws {
@@ -408,44 +437,161 @@ final class FCHMobileCoreTests: XCTestCase {
     // MARK: - 2. Rolling Green Shuffle via RustGameSession + SoloGameBot
 
     func testRustRollingGreenWashDealAndPlayLifecycle() throws {
+        // 1. Client-side validation & scoring mirror Rust 1:1 (Ace-low only, wilds, Queens x2, Kings x3).
+        XCTAssertEqual(RollingGreenValidation.roundName(for: 3), "Threes")
+        XCTAssertEqual(RollingGreenValidation.roundName(for: 12), "Queens")
+        XCTAssertEqual(RollingGreenValidation.roundName(for: 13), "Kings")
+
+        let aceLowRun = [
+            WireCard(id: 1, face: .standard(suit: .spades, rank: .ace)),
+            WireCard(id: 2, face: .standard(suit: .spades, rank: .two)),
+            WireCard(id: 3, face: .standard(suit: .spades, rank: .three)),
+        ]
+        XCTAssertEqual(RollingGreenValidation.validateGroup(cards: aceLowRun, roundRank: 7)?.kind, .run)
+
+        let aceHighRun = [
+            WireCard(id: 4, face: .standard(suit: .spades, rank: .queen)),
+            WireCard(id: 5, face: .standard(suit: .spades, rank: .king)),
+            WireCard(id: 6, face: .standard(suit: .spades, rank: .ace)),
+        ]
+        XCTAssertNil(RollingGreenValidation.validateGroup(cards: aceHighRun, roundRank: 7))
+        XCTAssertTrue(RollingGreenValidation.isAceHighAttempt(cards: aceHighRun, roundRank: 7))
+
+        let wildRun = [
+            WireCard(id: 7, face: .standard(suit: .diamonds, rank: .six)),
+            WireCard(id: 8, face: .standard(suit: .spades, rank: .five)),
+            WireCard(id: 9, face: .standard(suit: .spades, rank: .four)),
+        ]
+        let validatedWildRun = try XCTUnwrap(RollingGreenValidation.validateGroup(cards: wildRun, roundRank: 6))
+        XCTAssertEqual(validatedWildRun.kind, .run)
+        XCTAssertEqual(validatedWildRun.orderedCards.map(\.id), [9, 8, 7])
+
+        let fiveQueens = [
+            WireCard(id: 10, face: .standard(suit: .hearts, rank: .queen)),
+            WireCard(id: 11, face: .standard(suit: .clubs, rank: .queen)),
+            WireCard(id: 12, face: .standard(suit: .diamonds, rank: .queen)),
+            WireCard(id: 13, face: .standard(suit: .spades, rank: .queen)),
+            WireCard(id: 14, face: .standard(suit: .diamonds, rank: .queen)),
+        ]
+        XCTAssertEqual(RollingGreenValidation.validateGroup(cards: fiveQueens, roundRank: 5)?.kind, .set)
+
+        let qAndJoker = [
+            WireCard(id: 20, face: .standard(suit: .clubs, rank: .queen)),
+            WireCard(id: 21, face: .joker(.low)),
+        ]
+        XCTAssertEqual(RollingGreenValidation.handPenalty(qAndJoker, roundRank: 12), 200)
+        XCTAssertEqual(RollingGreenValidation.handPenalty(qAndJoker, roundRank: 13), 180)
+        XCTAssertEqual(
+            RollingGreenValidation.handPenalty([WireCard(id: 22, face: .standard(suit: .spades, rank: .king))], roundRank: 13),
+            150
+        )
+        XCTAssertEqual(
+            RollingGreenValidation.cardPenalty(WireCard(id: 23, face: .standard(suit: .hearts, rank: .ace)), roundRank: 7),
+            1
+        )
+
+        // 2. Wash -> Polar push -> Deal -> Specific ring card draw -> Discard -> Bot turns -> Summary -> Next wash.
         let seats = ["You", "Grandpa", "May", "Frank"]
         let session = try RustGameSession(kind: .rollingGreen, seatIDs: seats, seed: 77)
+        let washView = try session.view(for: "You")
+        let washState = try XCTUnwrap(washView.rollingGreenState())
+        XCTAssertEqual(washView.phase, "wash")
+        XCTAssertEqual(washState.roundRank, 3)
+        XCTAssertEqual(washState.roundName, "Threes")
+        XCTAssertEqual(washState.multiplier, 1)
+        XCTAssertEqual(washState.rules.deckCount, 4)
+        XCTAssertTrue(washState.rules.includeJokers)
+        XCTAssertFalse(washState.rules.drawOnKnock)
+        XCTAssertEqual(washState.circle.count, 216)
 
-        // Wash phase: bots push the wash circle until energy hits target, then deal.
-        var enteredPlay = false
-        for step in 0..<25 {
-            let actor = seats[step % seats.count]
-            let view = try session.view(for: actor)
-            let state = try XCTUnwrap(view.rollingGreenState())
-            if view.phase == "play" {
-                enteredPlay = true
-                XCTAssertEqual(state.yourHand.count, state.rules.handSize)
-                break
-            }
-            let action = try XCTUnwrap(SoloGameBot.chooseAction(for: actor, kind: .rollingGreen, seatView: view))
-            _ = try session.applyAction(seatID: actor, action: action)
-        }
-        XCTAssertTrue(enteredPlay, "Rolling Green should progress from wash to play")
+        let pushed = try session.applyAction(
+            seatID: "You",
+            action: ["action": "push_wash", "angle": 0.4, "delta_angle": 0.35, "delta_radius": 0.1, "radius": 0.62]
+        )
+        let pushedState = try XCTUnwrap(pushed.view.rollingGreenState())
+        XCTAssertGreaterThan(pushedState.washEnergy, 0)
+        XCTAssertEqual(pushedState.lastAction?.kind, "wash")
 
-        // Play phase: bots draw, meld, play to center, claim, and discard without illegal moves.
-        for step in 0..<16 {
-            let actor = seats[step % seats.count]
+        let dealt = try session.applyAction(seatID: "You", action: ["action": "start_deal"])
+        XCTAssertEqual(dealt.view.phase, "play")
+        let playState = try XCTUnwrap(dealt.view.rollingGreenState())
+        XCTAssertEqual(playState.yourHand.count, 3)
+        XCTAssertEqual(playState.turnSeat, "You")
+        XCTAssertEqual(playState.turnStage, "open")
+        XCTAssertNotNil(playState.discardTop)
+        XCTAssertEqual(playState.circleCount, 216 - 12 - 1)
+        XCTAssertTrue(playState.players.allSatisfy { $0.handBacks.count == 3 })
+
+        // Draw a specific physical ring card and verify drawn_card_id matches.
+        let chosenID = try XCTUnwrap(playState.circle.dropFirst(10).first?.id)
+        let afterDraw = try session.applyAction(
+            seatID: "You",
+            action: ["action": "draw_from_circle", "card_id": .from(chosenID)]
+        )
+        let drawState = try XCTUnwrap(afterDraw.view.rollingGreenState())
+        XCTAssertEqual(drawState.drawnCardID, chosenID)
+        XCTAssertTrue(drawState.yourHand.contains(where: { $0.id == chosenID }))
+        XCTAssertEqual(drawState.turnStage, "discard")
+        XCTAssertFalse(drawState.legal.layDown, "Ordinary turns do not allow laying down after drawing")
+        XCTAssertTrue(drawState.legal.discard)
+
+        let discardID = try XCTUnwrap(drawState.yourHand.first?.id)
+        let afterDiscard = try session.applyAction(
+            seatID: "You",
+            action: ["action": "discard", "card_id": .from(discardID)]
+        )
+        XCTAssertEqual(afterDiscard.view.rollingGreenState()?.turnSeat, "Grandpa")
+
+        // Step active bots cleanly through several actions without illegal moves.
+        for _ in 0..<12 {
+            let probe = try session.view(for: nil)
+            if probe.phase != "play" { break }
+            guard let actor = probe.activeSeats.first else { break }
             let view = try session.view(for: actor)
             XCTAssertNotNil(view.rollingGreenState())
             let action = try XCTUnwrap(SoloGameBot.chooseAction(for: actor, kind: .rollingGreen, seatView: view))
             _ = try session.applyAction(seatID: actor, action: action)
         }
 
-        // End round -> round_summary -> next_wash.
-        let ended = try session.applyAction(seatID: "You", action: ["action": "end_round"])
-        XCTAssertEqual(ended.view.phase, "round_summary")
-        let summaryState = try XCTUnwrap(ended.view.rollingGreenState())
-        XCTAssertNotNil(summaryState.lastRoundSummary)
+        // End round -> round_summary -> next_wash (Fours).
+        if try session.view(for: "You").phase == "play" {
+            let ended = try session.applyAction(seatID: "You", action: ["action": "end_round"])
+            XCTAssertEqual(ended.view.phase, "round_summary")
+        }
+        let summaryView = try session.view(for: "You")
+        let summaryState = try XCTUnwrap(summaryView.rollingGreenState())
+        XCTAssertEqual(summaryState.lastRoundSummary?.roundRank, 3)
+        XCTAssertEqual(summaryState.lastRoundSummary?.roundName, "Threes")
+        XCTAssertEqual(summaryState.revealedHands?.count, seats.count)
 
-        let nextAction = try XCTUnwrap(SoloGameBot.chooseAction(for: "Grandpa", kind: .rollingGreen, seatView: try session.view(for: "Grandpa")))
+        let nextAction = try XCTUnwrap(
+            SoloGameBot.chooseAction(for: "Grandpa", kind: .rollingGreen, seatView: try session.view(for: "Grandpa"))
+        )
         XCTAssertEqual(nextAction["action"]?.stringValue, "next_wash")
         let backToWash = try session.applyAction(seatID: "Grandpa", action: nextAction)
         XCTAssertEqual(backToWash.view.phase, "wash")
+        let foursState = try XCTUnwrap(backToWash.view.rollingGreenState())
+        XCTAssertEqual(foursState.roundRank, 4)
+        XCTAssertEqual(foursState.roundName, "Fours")
+        XCTAssertEqual(foursState.circle.count, 216)
+
+        // 3. Full 11-round progression (Threes -> Kings) finishes with lowest cumulative score winning.
+        let fullGame = try RustGameSession(kind: .rollingGreen, seatIDs: seats, seed: 2026)
+        for rank in 3...13 {
+            let dealOut = try fullGame.applyAction(seatID: "You", action: ["action": "start_deal"])
+            XCTAssertEqual(dealOut.view.rollingGreenState()?.roundRank, rank)
+            XCTAssertEqual(dealOut.view.rollingGreenState()?.yourHand.count, rank)
+            let endOut = try fullGame.applyAction(seatID: "You", action: ["action": "end_round"])
+            XCTAssertEqual(endOut.view.phase, "round_summary")
+            if rank < 13 {
+                XCTAssertFalse(endOut.view.finished)
+                _ = try fullGame.applyAction(seatID: "You", action: ["action": "next_wash"])
+            } else {
+                XCTAssertTrue(endOut.view.finished)
+                let minTotal = try XCTUnwrap(endOut.view.scores.values.min())
+                XCTAssertGreaterThanOrEqual(minTotal, 0)
+            }
+        }
     }
 
     // MARK: - 3. Nerts Real-Time Multi-Seat Play + Stuck Agreement

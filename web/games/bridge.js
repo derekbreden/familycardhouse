@@ -4,6 +4,7 @@ import {
   bridgeDummyColumns,
   renderCardEl,
 } from './cards.js';
+import { applyPlayerNameSizing, playerNameHtml } from '../player-name.js';
 import {
   renderHeldFan,
   createCardChoice,
@@ -27,6 +28,7 @@ import {
   getRootState,
   lockActionButtons,
   mountTableScaffold,
+  showTableToast,
 } from './table.js';
 
 const STRAINS = [
@@ -110,7 +112,7 @@ function renderTrickReviewStrip(lastTrick, seats, me) {
   const wName = lastTrick.winner === me ? 'You' : seatName(seats, lastTrick.winner);
   const head = document.createElement('div');
   head.className = 'bridge-last-trick-head';
-  head.innerHTML = `<span>Trick ${lastTrick.number ?? ''}</span><span>Won by <strong>${escapeHtml(wName)}</strong></span>`;
+  head.innerHTML = `<span>Trick ${lastTrick.number ?? ''}</span><span>Won by <strong>${playerNameHtml(wName, escapeHtml)}</strong></span>`;
   box.append(head);
   const row = document.createElement('div');
   row.className = 'fch-row bridge-last-trick-cards';
@@ -120,7 +122,9 @@ function renderTrickReviewStrip(lastTrick, seats, me) {
     slot.append(renderCardEl(play.card, { compact: true, winner: play.seat === lastTrick.winner }));
     const who = document.createElement('span');
     who.className = 'fch-felt-label';
-    who.textContent = play.seat === me ? 'You' : cleanSeatLabel(seats, play.seat, me);
+    const label = play.seat === me ? 'You' : cleanSeatLabel(seats, play.seat, me);
+    who.textContent = label;
+    applyPlayerNameSizing(who, label);
     slot.append(who);
     row.append(slot);
   }
@@ -215,6 +219,7 @@ export function renderBridge(root, view, ctx) {
     const d = dock({
       mySeatId: me,
       myName: `${seatName(seats, me)} (${myCompass})`,
+      myFloorName: seatName(seats, me),
       video,
       prefs,
       extraClass: 'bridge-dock',
@@ -228,26 +233,27 @@ export function renderBridge(root, view, ctx) {
     ? `${contractObj.level}${contractObj.strain === 'notrump' ? 'NT' : (SUIT_SYMBOLS[contractObj.strain] || contractObj.strain)}${contractObj.doubling === 'redoubled' ? 'XX' : contractObj.doubling === 'doubled' ? 'X' : ''}`
     : '';
   const isRedContract = contractObj && (contractObj.strain === 'hearts' || contractObj.strain === 'diamonds');
-  const contractText = contractObj
-    ? `${contractShort} by ${declarerSeat === me ? 'You' : seatName(seats, declarerSeat)}`
-    : '';
+  const nsTricks = tricksWon.ns ?? tricksWon.NS ?? 0;
+  const ewTricks = tricksWon.ew ?? tricksWon.EW ?? 0;
+  const weAreNS = myCompass === 'N' || myCompass === 'S';
+  const weTricks = weAreNS ? nsTricks : ewTricks;
+  const theyTricks = weAreNS ? ewTricks : nsTricks;
 
-  let ctxBar = null;
+  // No persistent status bar above the table — surface contract/tricks on the peeking score edge & toast transitions
+  sc.syncSlot('contextBar', null, sc.getSlot('scorePeek') || sc.parlor.table);
   if (view.phase === 'play' && contractObj) {
-    ctxBar = document.createElement('div');
-    ctxBar.className = 'fch-context-bar';
-    ctxBar.innerHTML = `
-      <span><strong style="color:${isRedContract ? '#f58890' : 'var(--text)'}">${escapeHtml(contractShort)}</strong> by ${escapeHtml(declarerSeat === me ? 'You' : seatName(seats, declarerSeat))}</span>
-      <span class="muted">·</span>
-      <span>Tricks NS ${tricksWon.ns ?? tricksWon.NS ?? 0} / EW ${tricksWon.ew ?? tricksWon.EW ?? 0}</span>
-      ${vulText ? `<span class="muted">·</span><span class="bridge-vul-note">${escapeHtml(vulText)}</span>` : ''}
-    `;
+    const declName = declarerSeat === me ? 'You' : seatName(seats, declarerSeat);
+    showTableToast(root, `${contractShort} by ${declName}`, {
+      key: `bridge:contract:${st.deal_number || 1}:${contractShort}:${declarerSeat}`,
+      detail: vulText || '',
+      duration: 4200,
+    });
   } else if (view.phase === 'auction' && vulText) {
-    ctxBar = document.createElement('div');
-    ctxBar.className = 'fch-context-bar';
-    ctxBar.innerHTML = `<span class="bridge-vul-note">${escapeHtml(vulText)}</span>`;
+    showTableToast(root, vulText, {
+      key: `bridge:vul:${st.deal_number || 1}:${vulText}`,
+      duration: 3400,
+    });
   }
-  sc.syncSlot('contextBar', ctxBar, sc.getSlot('scorePeek') || sc.parlor.table);
 
   function buildAuction() {
     const cols = ['north', 'east', 'south', 'west'];
@@ -260,7 +266,9 @@ export function renderBridge(root, view, ctx) {
     for (const c of cols) {
       const sid = st.compass_seats?.[c];
       const th = document.createElement('th');
-      th.textContent = `${COMPASS_SHORT[c]} · ${seatName(seats, sid).split(' ')[0]}`;
+      const fullName = seatName(seats, sid);
+      th.innerHTML = `${COMPASS_SHORT[c]} · ${playerNameHtml(fullName, escapeHtml)}`;
+      applyPlayerNameSizing(th, fullName);
       htr.append(th);
     }
     thead.append(htr);
@@ -304,6 +312,22 @@ export function renderBridge(root, view, ctx) {
       tools.push(lastTrickDet);
     }
 
+    const showClaimControl = Boolean(view.phase === 'play' && !st.pending_claim && st.dummy_exposed && maxClaimTricks > 0 && declarerSeat === me);
+    if (showClaimControl) {
+      const claimBtn = document.createElement('button');
+      claimBtn.type = 'button';
+      claimBtn.dataset.menuIcon = 'hand';
+      claimBtn.dataset.menuDetail = `Up to ${maxClaimTricks} remaining`;
+      claimBtn.textContent = 'Claim remaining tricks';
+      claimBtn.onclick = () => {
+        bState.claimOpen = true;
+        bState.claimTricks = maxClaimTricks;
+        ctx.closeTableMenu?.();
+        sc.syncBridgeLocal?.syncClaimInPlace?.();
+      };
+      tools.push(claimBtn);
+    }
+
     if (st.pending_undo) {
       const note = document.createElement('p');
       note.textContent = `${st.pending_undo.proposer === me ? 'You' : seatName(seats, st.pending_undo.proposer)} asked to take back the last play.`;
@@ -323,10 +347,15 @@ export function renderBridge(root, view, ctx) {
 
   if (!scoring) {
     const { weTotal, theyTotal } = bridgeSideTotals(st, view.scores || {}, me);
+    const bridgeDetail = view.phase === 'play' && contractObj
+      ? `${contractShort} · ${weTricks}–${theyTricks}`
+      : (vulText || '');
     sc.syncSlot('scorePeek', renderPeekingScoreEdge({
       mode: 'bridge',
       weScore: weTotal,
       theyScore: theyTotal,
+      bridgeDetail,
+      bridgeDetailRed: Boolean(view.phase === 'play' ? isRedContract : vulText),
       onClick: openScore,
     }), sc.parlor.table);
   } else {
@@ -524,8 +553,10 @@ export function renderBridge(root, view, ctx) {
       dummyWrap.className = 'bridge-dummy-wrap' + (canPlayDummy ? ' is-active-hand' : '');
       const dLbl = document.createElement('span');
       dLbl.className = 'bridge-dummy-owner';
-      const ownerName = dummySeat === me ? 'Your hand (Dummy)' : `${seatName(seats, dummySeat)} · Dummy`;
-      dLbl.textContent = canPlayDummy ? `${seatName(seats, dummySeat)} · Play from dummy` : ownerName;
+      const dummyName = dummySeat === me ? 'You' : seatName(seats, dummySeat);
+      const ownerName = dummySeat === me ? 'Your hand (Dummy)' : `${dummyName} · Dummy`;
+      dLbl.textContent = canPlayDummy ? `${dummyName} · Play from dummy` : ownerName;
+      applyPlayerNameSizing(dLbl, dummyName);
       dummyWrap.append(dLbl);
 
       const dummyEl = renderBridgeDummyColumns(dummyCols, {
@@ -563,6 +594,7 @@ export function renderBridge(root, view, ctx) {
         who.className = 'pt-owner';
         who.textContent = whoText;
         who.title = whoText;
+        applyPlayerNameSizing(who, whoText);
         slot.append(who);
         field.append(slot);
       });
@@ -580,130 +612,90 @@ export function renderBridge(root, view, ctx) {
         who.className = 'pt-owner';
         who.textContent = whoText;
         who.title = whoText;
+        applyPlayerNameSizing(who, whoText);
         slot.append(who);
         field.append(slot);
       });
-      const note = document.createElement('span');
-      note.className = 'fch-felt-label bridge-residue-note';
       const wName = lastTrick.winner === me ? 'You' : seatName(seats, lastTrick.winner);
-      note.textContent = `Trick ${lastTrick.number ?? ''} · Won by ${wName}`;
-      stage.append(field, note);
+      showTableToast(root, `Trick ${lastTrick.number ?? ''} · Won by ${wName}`, {
+        key: `bridge:trick:${st.deal_number || 1}:${lastTrick.number ?? ''}`,
+        duration: 3000,
+      });
+      stage.append(field);
     } else {
       field.innerHTML = `<span class="fch-felt-label">Trick ${st.trick_number || 1}</span>`;
     }
     if (!lastTrick) stage.append(field);
 
-    // Quiet tabletop utility links below trick stage: Last trick review + Claim remaining for declarer
-    // Patched cleanly in place so local toggles never tear down dummyEl or fanEl!
-    const showLastTrickBtn = Boolean(trick.length && st.last_trick?.plays?.length);
+    // Active-choice floating claim stepper (opened from Menu -> Claim remaining tricks; zero resting footprint)
     const showClaimControl = Boolean(!st.pending_claim && st.dummy_exposed && maxClaimTricks > 0 && declarerSeat === me);
-    const lastTrickSlot = document.createElement('div');
-    lastTrickSlot.style.display = 'contents';
-    let syncLastTrickInPlace = null;
-    let syncClaimInPlace = null;
-
-    if (showLastTrickBtn || showClaimControl) {
-      const quietBar = document.createElement('div');
-      quietBar.className = 'fch-row bridge-quiet-bar';
-      if (showLastTrickBtn) {
-        const ltBtn = document.createElement('button');
-        ltBtn.type = 'button';
-        ltBtn.className = 'pill bridge-quiet-btn';
-        syncLastTrickInPlace = () => {
-          ltBtn.setAttribute('aria-pressed', String(bState.reviewingLastTrick));
-          ltBtn.textContent = bState.reviewingLastTrick ? 'Hide last trick' : 'Last trick';
-          if (bState.reviewingLastTrick && trick.length && st.last_trick?.plays?.length) {
-            lastTrickSlot.replaceChildren(renderTrickReviewStrip(st.last_trick, seats, me));
-          } else {
-            lastTrickSlot.replaceChildren();
-          }
-        };
-        ltBtn.onclick = () => {
-          bState.reviewingLastTrick = !bState.reviewingLastTrick;
-          syncLastTrickInPlace();
-        };
-        quietBar.append(ltBtn);
+    const claimSlot = document.createElement('div');
+    claimSlot.className = 'bridge-claim-floating';
+    claimSlot.hidden = true;
+    const syncClaimInPlace = () => {
+      if (!showClaimControl || !bState.claimOpen) {
+        claimSlot.hidden = true;
+        claimSlot.replaceChildren();
+        return;
       }
-      if (showClaimControl) {
-        const claimSlot = document.createElement('div');
-        claimSlot.style.display = 'contents';
-        syncClaimInPlace = () => {
-          if (!bState.claimOpen) {
-            const clBtn = document.createElement('button');
-            clBtn.type = 'button';
-            clBtn.className = 'pill bridge-quiet-btn';
-            clBtn.textContent = 'Claim remaining';
-            clBtn.onclick = () => {
-              bState.claimOpen = true;
-              bState.claimTricks = maxClaimTricks;
-              syncClaimInPlace();
-            };
-            claimSlot.replaceChildren(clBtn);
-            return;
-          }
-          bState.claimTricks = Math.max(0, Math.min(maxClaimTricks, bState.claimTricks ?? maxClaimTricks));
-          const claimRow = document.createElement('div');
-          claimRow.className = 'fch-row bridge-claim-picker';
-          const dec = document.createElement('button');
-          dec.type = 'button';
-          dec.className = 'btn subtle bridge-claim-step';
-          dec.textContent = '−';
-          dec.setAttribute('aria-label', 'Fewer claimed tricks');
+      bState.claimTricks = Math.max(0, Math.min(maxClaimTricks, bState.claimTricks ?? maxClaimTricks));
+      const claimRow = document.createElement('div');
+      claimRow.className = 'fch-row bridge-claim-picker';
+      const dec = document.createElement('button');
+      dec.type = 'button';
+      dec.className = 'btn subtle bridge-claim-step';
+      dec.textContent = '−';
+      dec.setAttribute('aria-label', 'Fewer claimed tricks');
 
-          const inc = document.createElement('button');
-          inc.type = 'button';
-          inc.className = 'btn subtle bridge-claim-step';
-          inc.textContent = '+';
-          inc.setAttribute('aria-label', 'More claimed tricks');
+      const inc = document.createElement('button');
+      inc.type = 'button';
+      inc.className = 'btn subtle bridge-claim-step';
+      inc.textContent = '+';
+      inc.setAttribute('aria-label', 'More claimed tricks');
 
-          const submit = document.createElement('button');
-          submit.type = 'button';
-          submit.className = 'btn primary';
+      const submit = document.createElement('button');
+      submit.type = 'button';
+      submit.className = 'btn primary';
 
-          const syncStepper = () => {
-            const cur = Math.max(0, Math.min(maxClaimTricks, bState.claimTricks ?? maxClaimTricks));
-            bState.claimTricks = cur;
-            dec.disabled = cur <= 0;
-            inc.disabled = cur >= maxClaimTricks;
-            submit.textContent = `Claim ${cur} of ${maxClaimTricks}`;
-          };
+      const syncStepper = () => {
+        const cur = Math.max(0, Math.min(maxClaimTricks, bState.claimTricks ?? maxClaimTricks));
+        bState.claimTricks = cur;
+        dec.disabled = cur <= 0;
+        inc.disabled = cur >= maxClaimTricks;
+        submit.textContent = `Claim ${cur} of ${maxClaimTricks}`;
+      };
 
-          dec.onclick = () => {
-            bState.claimTricks = Math.max(0, (bState.claimTricks ?? maxClaimTricks) - 1);
-            syncStepper();
-          };
-          inc.onclick = () => {
-            bState.claimTricks = Math.min(maxClaimTricks, (bState.claimTricks ?? maxClaimTricks) + 1);
-            syncStepper();
-          };
-          submit.onclick = () => {
-            const tricks = Math.max(0, Math.min(maxClaimTricks, bState.claimTricks ?? maxClaimTricks));
-            bState.claimOpen = false;
-            sendLocked(claimRow, { action: 'propose_claim', tricks });
-          };
+      dec.onclick = () => {
+        bState.claimTricks = Math.max(0, (bState.claimTricks ?? maxClaimTricks) - 1);
+        syncStepper();
+      };
+      inc.onclick = () => {
+        bState.claimTricks = Math.min(maxClaimTricks, (bState.claimTricks ?? maxClaimTricks) + 1);
+        syncStepper();
+      };
+      submit.onclick = () => {
+        const tricks = Math.max(0, Math.min(maxClaimTricks, bState.claimTricks ?? maxClaimTricks));
+        bState.claimOpen = false;
+        sendLocked(claimRow, { action: 'propose_claim', tricks });
+      };
 
-          const cancel = document.createElement('button');
-          cancel.type = 'button';
-          cancel.className = 'btn subtle';
-          cancel.textContent = 'Cancel';
-          cancel.onclick = () => {
-            bState.claimOpen = false;
-            syncClaimInPlace();
-          };
-
-          syncStepper();
-          claimRow.append(dec, submit, inc, cancel);
-          claimSlot.replaceChildren(claimRow);
-        };
+      const cancel = document.createElement('button');
+      cancel.type = 'button';
+      cancel.className = 'btn subtle';
+      cancel.textContent = 'Cancel';
+      cancel.onclick = () => {
+        bState.claimOpen = false;
         syncClaimInPlace();
-        quietBar.append(claimSlot);
-      }
-      stage.append(quietBar);
-    }
+      };
 
-    syncLastTrickInPlace?.();
-    stage.append(lastTrickSlot);
-    sc.syncBridgeLocal = { syncLastTrickInPlace, syncClaimInPlace };
+      syncStepper();
+      claimRow.append(dec, submit, inc, cancel);
+      claimSlot.replaceChildren(claimRow);
+      claimSlot.hidden = false;
+    };
+    syncClaimInPlace();
+    stage.append(claimSlot);
+    sc.syncBridgeLocal = { syncClaimInPlace };
 
     centerEl.append(stage);
   } else if (view.phase === 'hand_summary' || view.phase === 'game_over') {
@@ -819,11 +811,6 @@ export function renderBridge(root, view, ctx) {
         sc.syncBridgeLocal?.syncClaimInPlace?.();
         return true;
       }
-      if (bState.reviewingLastTrick) {
-        bState.reviewingLastTrick = false;
-        sc.syncBridgeLocal?.syncLastTrickInPlace?.();
-        return true;
-      }
       return false;
     });
   } else {
@@ -835,6 +822,7 @@ export function renderBridge(root, view, ctx) {
   sc.dock.patchDock({
     mySeatId: me,
     myName: `${seatName(seats, me)} (${myCompass})`,
+    myFloorName: seatName(seats, me),
     video,
     isTurn: actor === me,
     turnLabel: fromDummy ? 'PLAY DUMMY' : view.phase === 'auction' ? 'YOUR BID' : 'YOUR TURN',

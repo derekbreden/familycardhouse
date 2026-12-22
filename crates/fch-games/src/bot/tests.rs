@@ -1159,9 +1159,9 @@ fn nerts_stuck_vote_persists_memory_is_isolated_and_anti_bounce_prevents_loop() 
 // MARK: - 5. Rolling Green Shuffle Tests
 
 #[test]
-fn rolling_green_meld_supports_ace_low_and_ace_high_runs_and_rejects_wrap() {
+fn rolling_green_bot_enforces_ace_low_only_knocks_and_picks_specific_ring_cards() {
     let mut mem = BotMemory::new();
-    let make_view = |hand: Vec<Value>, play_meld: bool| SeatView {
+    let make_view = |hand: Vec<Value>, can_lay: bool, is_last_turn: bool, round_rank: u8| SeatView {
         kind: GameKind::RollingGreen,
         version: 5,
         seat: Some("Grandpa".into()),
@@ -1170,31 +1170,43 @@ fn rolling_green_meld_supports_ace_low_and_ace_high_runs_and_rejects_wrap() {
         finished: false,
         scores: BTreeMap::from([("Grandpa".into(), 0)]),
         state: json!({
-            "round": 1,
+            "round": round_rank - 2,
+            "round_rank": round_rank,
+            "turn_stage": "open",
+            "is_last_turn": is_last_turn,
+            "players": [
+                {"seat_id": "You", "hand_count": 3},
+                {"seat_id": "Grandpa", "hand_count": hand.len()},
+            ],
+            "circle": [
+                {"id": 90, "deck_index": 0, "ring_angle": -1.5, "ring_radius": 1.0, "tilt": 0.1, "x": 0.0, "y": -0.8, "angle": 0.1, "z_order": 1},
+            ],
             "your_hand": hand,
-            "center_cards": [],
         }),
         legal_actions: json!({
-            "draw_from_circle": false,
-            "play_meld": play_meld,
-            "play_to_center": true,
-            "claim_center": false,
-            "discard": true,
+            "lay_down": can_lay,
+            "play_meld": can_lay,
+            "knock": false,
+            "draw_from_circle": true,
+            "draw_from_discard": false,
+            "discard": false,
         }),
         summary: String::new(),
     };
 
-    // Ace-low run A♥-2♥-3♥.
+    // Ace-low run A♥-2♥-3♥ empties hand on Threes -> bot lays down to knock!
     let ace_low = vec![
         card_json(1, "hearts", "ace"),
         card_json(2, "hearts", "two"),
         card_json(3, "hearts", "three"),
-        card_json(4, "clubs", "eight"),
-        card_json(5, "diamonds", "king"),
     ];
-    let act_low = choose_action(GameKind::RollingGreen, &make_view(ace_low.clone(), true), &mut mem)
-        .unwrap();
-    assert_eq!(act_low["action"], "play_meld");
+    let act_low = choose_action(
+        GameKind::RollingGreen,
+        &make_view(ace_low.clone(), true, false, 3),
+        &mut mem,
+    )
+    .unwrap();
+    assert_eq!(act_low["action"], "lay_down");
     let mut ids_low: Vec<u64> = act_low["card_ids"]
         .as_array()
         .unwrap()
@@ -1204,41 +1216,86 @@ fn rolling_green_meld_supports_ace_low_and_ace_high_runs_and_rejects_wrap() {
     ids_low.sort_unstable();
     assert_eq!(ids_low, vec![1, 2, 3]);
 
-    // Strictly gated on legal.play_meld!
-    let act_no_meld =
-        choose_action(GameKind::RollingGreen, &make_view(ace_low, false), &mut mem).unwrap();
-    assert_ne!(act_no_meld["action"], "play_meld");
+    // Strictly gated on legal.lay_down -> draws specific ring card_id 90!
+    let act_no_lay = choose_action(
+        GameKind::RollingGreen,
+        &make_view(ace_low, false, false, 3),
+        &mut mem,
+    )
+    .unwrap();
+    assert_eq!(act_no_lay["action"], "draw_from_circle");
+    assert_eq!(act_no_lay["card_id"], json!(90));
 
-    // Ace-high run Q♠-K♠-A♠.
+    // Q♠-K♠-A♠ must NOT meld (Ace runs low only!).
     let ace_high = vec![
         card_json(11, "spades", "queen"),
         card_json(12, "spades", "king"),
         card_json(13, "spades", "ace"),
-        card_json(14, "clubs", "five"),
-        card_json(15, "diamonds", "nine"),
     ];
-    let act_high =
-        choose_action(GameKind::RollingGreen, &make_view(ace_high, true), &mut mem).unwrap();
-    assert_eq!(act_high["action"], "play_meld");
-    let mut ids_high: Vec<u64> = act_high["card_ids"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|v| v.as_u64().unwrap())
-        .collect();
-    ids_high.sort_unstable();
-    assert_eq!(ids_high, vec![11, 12, 13]);
+    let act_high = choose_action(
+        GameKind::RollingGreen,
+        &make_view(ace_high, true, true, 7),
+        &mut mem,
+    )
+    .unwrap();
+    assert_ne!(act_high["action"], "lay_down");
 
     // Wrap-around K♥-A♥-2♥ must NOT meld as a run.
     let wrap = vec![
         card_json(21, "hearts", "king"),
         card_json(22, "hearts", "ace"),
         card_json(23, "hearts", "two"),
-        card_json(24, "clubs", "six"),
-        card_json(25, "diamonds", "nine"),
     ];
-    let act_wrap = choose_action(GameKind::RollingGreen, &make_view(wrap, true), &mut mem).unwrap();
-    assert_ne!(act_wrap["action"], "play_meld");
+    let act_wrap = choose_action(
+        GameKind::RollingGreen,
+        &make_view(wrap, true, true, 7),
+        &mut mem,
+    )
+    .unwrap();
+    assert_ne!(act_wrap["action"], "lay_down");
+}
+
+#[test]
+fn rolling_green_four_bots_play_complete_hands_with_knock_and_last_turns() {
+    use fch_core::GameEngine;
+    let seats: Vec<SeatId> = vec!["You".into(), "Jo".into(), "Grandpa".into(), "May".into()];
+    let mut engine = crate::rolling_green::RollingGreenEngine::new_with_seed(
+        seats.clone(),
+        crate::rolling_green::RollingGreenRules::default(),
+        42,
+    )
+    .unwrap();
+    let mut mem = BotMemory::new();
+
+    // Play Threes and Fours end-to-end purely via bots (washing, dealing, knocking, last turns, scoring, gathering).
+    for expected_rank in [3u8, 4u8] {
+        engine
+            .apply_action("You".into(), None, json!({"action": "start_deal"}))
+            .unwrap();
+        let mut saw_knock = false;
+        let mut steps = 0;
+        while engine.view_for(None).phase == "play" && steps < 400 {
+            let active = engine.view_for(None).active_seats[0].clone();
+            let action = choose_action_for_engine(&engine, &active, &mut mem)
+                .expect("active bot must produce a legal action");
+            if action["action"] == "knock" {
+                saw_knock = true;
+            }
+            let ver = engine.version();
+            engine.apply_action(active, Some(ver), action).unwrap();
+            steps += 1;
+        }
+        assert!(saw_knock, "expected a bot to knock on rank {expected_rank}");
+        let summary_view = engine.view_for(Some("You".into()));
+        assert_eq!(summary_view.phase, "round_summary");
+        assert_eq!(summary_view.state["round_rank"], json!(expected_rank));
+        assert!(summary_view.state["revealed_hands"].is_object());
+        engine.verify_invariants().unwrap();
+        engine
+            .apply_action("You".into(), None, json!({"action": "next_wash"}))
+            .unwrap();
+    }
+    assert_eq!(engine.view_for(None).state["round_rank"], json!(5));
 }
 
 // MARK: - 6. Tiles Tests

@@ -286,8 +286,13 @@ impl Visit {
                 match operation {
                     "house" => return Ok(self.respond(self.snapshot(&id), "")),
                     "seat/name" => {
-                        let name: String = text("name").trim().chars().take(32).collect();
-                        if name.is_empty() || name.chars().any(char::is_control) {
+                        let raw = text("name");
+                        let trimmed = raw.trim();
+                        if trimmed.is_empty() || trimmed.chars().any(char::is_control) {
+                            return Err(invalid("Enter your name."));
+                        }
+                        let name = fch_core::sanitize_player_name(trimmed);
+                        if name.is_empty() {
                             return Err(invalid("Enter your name."));
                         }
                         seat.name = name;

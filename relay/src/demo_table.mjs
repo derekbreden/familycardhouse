@@ -140,6 +140,7 @@ export function renderLiveDemoHtml() {
       background: radial-gradient(circle at 50% 35%, #165549, #09251f);
       border: 1.5px solid rgba(225, 189, 120, 0.48);
       display: grid;
+      grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
       place-items: center;
       overflow: hidden;
     }
@@ -162,19 +163,19 @@ export function renderLiveDemoHtml() {
       font-weight: 700;
     }
     .video-label {
-      position: absolute;
-      left: 5px;
-      right: 5px;
-      bottom: 5px;
+      grid-row: 2;
+      width: max-content;
+      max-width: 100%;
       padding: 2px 7px;
-      border-radius: 999px;
-      background: rgba(6, 28, 23, 0.85);
+      border-radius: .34em .34em 0 0;
+      background: rgba(3, 18, 15, .78);
       color: var(--cream);
-      font-size: 0.7rem;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
+      font: 620 max(var(--player-name-min, 10px), calc(13px * var(--player-name-scale, 1)))/1.24 system-ui, sans-serif;
+      text-align: center;
+      overflow-wrap: anywhere;
+      pointer-events: none;
     }
+    .video-state { position: absolute; top: 3px; right: 5px; color: #cadcd6; font-size: .7rem; }
 
     .video-dock[data-layout="audio_only"] .video-tile {
       width: auto;
@@ -185,7 +186,8 @@ export function renderLiveDemoHtml() {
       gap: 6px;
     }
     .video-dock[data-layout="audio_only"] .video-avatar { width: 22px; height: 22px; font-size: 0.72rem; }
-    .video-dock[data-layout="audio_only"] .video-label { position: static; padding: 0; background: transparent; gap: 6px; }
+    .video-dock[data-layout="audio_only"] .video-label { padding: 0; background: transparent; }
+    .video-dock[data-layout="audio_only"] .video-state { position: static; }
 
     .layout-shell {
       width: min(1160px, 96vw);
@@ -495,6 +497,16 @@ export function renderLiveDemoHtml() {
       background: #fff;
       color: var(--ink);
     }
+    .prefs-grid #pName {
+      height: 44px;
+      font-size: var(--player-name-min, 16px);
+      font-weight: 600;
+      line-height: 1.24;
+      transition: font-size 140ms ease;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .prefs-grid #pName { transition: none; }
+    }
     .prefs-grid .check-row {
       flex-direction: row;
       align-items: center;
@@ -565,7 +577,7 @@ export function renderLiveDemoHtml() {
       <p class="muted" style="margin:0">Personal preferences stay on your device across every house you visit without changing anyone’s house rules.</p>
       <div class="prefs-grid">
         <label style="grid-column:1 / -1">Your name at the table
-          <input id="pName" type="text" maxlength="32" placeholder="e.g. Sam">
+          <input id="pName" type="text" maxlength="16" placeholder="e.g. Sam">
         </label>
         <label>Handedness
           <select id="pHand">
@@ -650,8 +662,39 @@ export function renderLiveDemoHtml() {
         mediaState.otherCall = mediaState.layout === "external_call";
       }
 
+      var MAX_PLAYER_NAME_LEN = 16;
+      var PLAYER_NAME_TIERS = [
+        { max: 5, size: 16 },
+        { max: 8, size: 14 },
+        { max: 12, size: 12 },
+        { max: 16, size: 10 }
+      ];
+      function clampNameTyping(raw) {
+        var cleaned = String(raw || "").replace(/[\r\n\t]+/g, " ").replace(/[\x00-\x1f\x7f]/g, "");
+        return Array.from(cleaned).slice(0, MAX_PLAYER_NAME_LEN).join("");
+      }
+      function sanitizePlayerName(raw) {
+        return clampNameTyping(raw).trim();
+      }
+      function playerNameTier(raw) {
+        var len = Array.from(clampNameTyping(raw).trimStart()).length;
+        for (var i = 0; i < PLAYER_NAME_TIERS.length; i++) {
+          if (len <= PLAYER_NAME_TIERS[i].max) {
+            return { index: i, size: PLAYER_NAME_TIERS[i].size, ratio: PLAYER_NAME_TIERS[i].size / 16 };
+          }
+        }
+        return { index: 3, size: 10, ratio: 10 / 16 };
+      }
+      function applyNameSizing(el, raw) {
+        if (!el) return;
+        var tier = playerNameTier(raw);
+        el.style.setProperty("--player-name-min", tier.size + "px");
+        el.style.setProperty("--player-name-scale", String(tier.ratio));
+        el.dataset.nameTier = String(tier.index);
+      }
+
       function playerName() {
-        return (prefs.display_name || "").trim() || "You";
+        return sanitizePlayerName(prefs.display_name) || "You";
       }
 
       function rankLabel(r) {
@@ -712,7 +755,9 @@ export function renderLiveDemoHtml() {
           " · " + (sortMap[prefs.card_sort] || "Trump first") +
           (prefs.high_contrast ? " · 4-Color High Contrast" : "");
 
-        document.getElementById("pName").value = prefs.display_name || "";
+        var pNameEl = document.getElementById("pName");
+        if (document.activeElement !== pNameEl) pNameEl.value = prefs.display_name || "";
+        applyNameSizing(pNameEl, pNameEl.value);
         document.getElementById("pHand").value = prefs.handedness;
         document.getElementById("pSort").value = prefs.card_sort;
         document.getElementById("pSize").value = prefs.index_size;
@@ -782,9 +827,17 @@ export function renderLiveDemoHtml() {
         seats.forEach(function (s) {
           var tile = document.createElement("div");
           tile.className = "video-tile" + (s.speaking ? " speaking" : "") + (!s.cam || mediaState.audioOnly ? " cam-off" : "");
-          tile.innerHTML =
-            '<div class="video-avatar">' + s.initial + '</div>' +
-            '<div class="video-label"><span>' + s.name.replace(/</g, "&lt;") + '</span><span>' + (s.name === playerName() && !mediaState.mic ? "Muted" : "Live") + '</span></div>';
+          var avatar = document.createElement("div");
+          avatar.className = "video-avatar";
+          avatar.textContent = s.initial;
+          var label = document.createElement("div");
+          label.className = "video-label";
+          label.textContent = s.name;
+          applyNameSizing(label, s.name);
+          var state = document.createElement("span");
+          state.className = "video-state";
+          state.textContent = s.name === playerName() && !mediaState.mic ? "Muted" : "Live";
+          tile.append(avatar, label, state);
           grid.appendChild(tile);
         });
       }
@@ -1129,27 +1182,30 @@ export function renderLiveDemoHtml() {
         root.appendChild(controls);
       }
 
-      // ---- 3. ROLLING GREEN SHUFFLE (Interactive circular felt wash) ----
+      // ---- 3. ROLLING GREEN SHUFFLE (Open ring wash & Threes through Kings) ----
+      var RG_ROUNDS = ["", "", "", "Threes", "Fours", "Fives", "Sixes", "Sevens", "Eights", "Nines", "Tens", "Jacks", "Queens", "Kings"];
+      var RG_BACKS = ["#b82722", "#162748", "#145944", "#c98b1e"];
       var wash = resetWash();
       function resetWash() {
         var cards = [];
-        for (var i = 0; i < 36; i++) {
-          var angle = (i / 36) * Math.PI * 2;
-          var r = 0.25 + ((i * 37) % 50) / 100;
-          cards.push({ x: Math.cos(angle) * r, y: Math.sin(angle) * r, rot: (i * 29) % 360 });
+        for (var i = 0; i < 44; i++) {
+          var angle = (i / 44) * Math.PI * 2;
+          var r = 0.62 + ((i * 37) % 24) / 100;
+          cards.push({ x: Math.cos(angle) * r, y: Math.sin(angle) * r, rot: (i * 29) % 360, deck: i % 4 });
         }
-        return { cards: cards, progress: 18, dealt: [] };
+        return { cards: cards, roundRank: 3, dealt: [], middle: null };
       }
 
       function renderRollingGreen(root) {
+        var roundLabel = RG_ROUNDS[wash.roundRank] || "Threes";
         var head = document.createElement("div");
         head.className = "fch-panel";
         head.innerHTML =
           '<div class="fch-between">' +
-          '<strong>Rolling Green Shuffle · Four-deck circular wash</strong>' +
-          '<span>Wash energy: <strong id="washPct">' + wash.progress + '%</strong></span>' +
+          '<strong>Rolling Green Shuffle · Open ring · ' + roundLabel + '</strong>' +
+          '<span><strong>' + wash.roundRank + 's &amp; jokers wild</strong></span>' +
           '</div>' +
-          '<p style="margin:6px 0 0;font-size:0.86rem;color:#e7dfcb">Drag across the green circle to push face-down cards around together by hand, then deal.</p>';
+          '<p style="margin:6px 0 0;font-size:0.86rem;color:#e7dfcb">Push the face-down cards around the open ring together, then deal 3 each on Threes up to 13 on Kings.</p>';
         var btnBar = document.createElement("div");
         btnBar.className = "fch-row";
         btnBar.style.marginTop = "10px";
@@ -1157,36 +1213,37 @@ export function renderLiveDemoHtml() {
         var swirlBtn = document.createElement("button");
         swirlBtn.type = "button";
         swirlBtn.className = "btn";
-        swirlBtn.textContent = "Quick Wash";
+        swirlBtn.textContent = "Swirl Ring";
         swirlBtn.onclick = function () {
           wash.cards.forEach(function (c) {
-            var a = Math.atan2(c.y, c.x) + 0.65 + (Math.random() - 0.5) * 0.4;
-            var r = Math.min(0.76, Math.max(0.12, Math.hypot(c.x, c.y) + (Math.random() - 0.5) * 0.22));
+            var a = Math.atan2(c.y, c.x) + 0.55 + (Math.random() - 0.5) * 0.35;
+            var r = Math.min(0.86, Math.max(0.56, Math.hypot(c.x, c.y) + (Math.random() - 0.5) * 0.16));
             c.x = Math.cos(a) * r;
             c.y = Math.sin(a) * r;
-            c.rot = (c.rot + Math.round(Math.random() * 140)) % 360;
+            c.rot = (c.rot + Math.round(Math.random() * 120)) % 360;
           });
-          wash.progress = Math.min(100, wash.progress + 24);
           renderActiveGame();
         };
 
         var dealBtn = document.createElement("button");
         dealBtn.type = "button";
         dealBtn.className = "btn gold";
-        dealBtn.textContent = "Deal 5 Cards from Circle";
+        dealBtn.textContent = "Deal " + wash.roundRank + " Each (" + roundLabel + ")";
         dealBtn.onclick = function () {
           var suits = ["hearts", "diamonds", "clubs", "spades"];
           wash.dealt = [];
-          for (var i = 0; i < 5; i++) {
-            wash.dealt.push({ suit: suits[(i + Math.floor(Math.random() * 4)) % 4], rank: 4 + Math.floor(Math.random() * 11) });
+          for (var i = 0; i < wash.roundRank; i++) {
+            wash.dealt.push({ suit: suits[(i + Math.floor(Math.random() * 4)) % 4], rank: 2 + Math.floor(Math.random() * 13) });
           }
+          wash.middle = { suit: suits[Math.floor(Math.random() * 4)], rank: 2 + Math.floor(Math.random() * 13) };
+          wash.roundRank = wash.roundRank >= 13 ? 3 : wash.roundRank + 1;
           renderActiveGame();
         };
 
         var resetBtn = document.createElement("button");
         resetBtn.type = "button";
         resetBtn.className = "btn subtle";
-        resetBtn.textContent = "Gather Circle";
+        resetBtn.textContent = "Gather Ring";
         resetBtn.onclick = function () { wash = resetWash(); renderActiveGame(); };
 
         btnBar.append(swirlBtn, dealBtn, resetBtn);
@@ -1199,12 +1256,24 @@ export function renderLiveDemoHtml() {
         wash.cards.forEach(function (c) {
           var node = document.createElement("div");
           node.className = "wash-card";
+          node.style.background = RG_BACKS[c.deck % RG_BACKS.length];
+          node.style.borderColor = "#fff2cf";
           node.style.left = (((c.x + 1) / 2) * 86 + 5) + "%";
           node.style.top = (((c.y + 1) / 2) * 82 + 5) + "%";
           node.style.transform = "rotate(" + Math.round(c.rot) + "deg)";
           arena.appendChild(node);
           cardNodes.push(node);
         });
+        if (wash.middle) {
+          var midWrap = document.createElement("div");
+          midWrap.style.position = "absolute";
+          midWrap.style.left = "50%";
+          midWrap.style.top = "50%";
+          midWrap.style.transform = "translate(-50%, -50%)";
+          midWrap.style.pointerEvents = "none";
+          midWrap.appendChild(makeCard(wash.middle, { compact: true }));
+          arena.appendChild(midWrap);
+        }
 
         var lastPt = null;
         arena.addEventListener("pointerdown", function (e) {
@@ -1227,16 +1296,14 @@ export function renderLiveDemoHtml() {
               c.x += dx * f * 1.25;
               c.y += dy * f * 1.25;
               var mag = Math.hypot(c.x, c.y);
-              if (mag > 0.78) { c.x = (c.x / mag) * 0.78; c.y = (c.y / mag) * 0.78; }
+              if (mag > 0.86) { c.x = (c.x / mag) * 0.86; c.y = (c.y / mag) * 0.86; }
+              else if (mag < 0.54 && mag > 0.01) { c.x = (c.x / mag) * 0.54; c.y = (c.y / mag) * 0.54; }
               c.rot = (c.rot + (dx - dy) * 90 * f) % 360;
               cardNodes[idx].style.left = (((c.x + 1) / 2) * 86 + 5) + "%";
               cardNodes[idx].style.top = (((c.y + 1) / 2) * 82 + 5) + "%";
               cardNodes[idx].style.transform = "rotate(" + Math.round(c.rot) + "deg)";
             }
           });
-          wash.progress = Math.min(100, wash.progress + 3);
-          var pct = document.getElementById("washPct");
-          if (pct) pct.textContent = wash.progress + "%";
         });
         arena.addEventListener("pointerup", function () { lastPt = null; });
         arena.addEventListener("pointercancel", function () { lastPt = null; });
@@ -1678,7 +1745,12 @@ export function renderLiveDemoHtml() {
         persistPrefs({ video_layout: next });
       });
 
-      document.getElementById("pName").addEventListener("input", function (e) { persistPrefs({ display_name: e.target.value.slice(0, 32) }); });
+      document.getElementById("pName").addEventListener("input", function (e) {
+        var clamped = clampNameTyping(e.target.value);
+        if (e.target.value !== clamped) e.target.value = clamped;
+        applyNameSizing(e.target, clamped);
+        persistPrefs({ display_name: sanitizePlayerName(clamped) });
+      });
       document.getElementById("pHand").addEventListener("change", function (e) { persistPrefs({ handedness: e.target.value }); });
       document.getElementById("pSort").addEventListener("change", function (e) { persistPrefs({ card_sort: e.target.value }); });
       document.getElementById("pSize").addEventListener("change", function (e) { persistPrefs({ index_size: e.target.value }); });

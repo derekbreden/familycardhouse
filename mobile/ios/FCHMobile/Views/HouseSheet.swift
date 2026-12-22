@@ -245,7 +245,7 @@ struct HouseSheet: View {
                 if index > 0 { RoomLine() }
                 HStack {
                     Text(seat.name)
-                        .font(.subheadline.weight(.medium))
+                        .font(.system(size: max(16, CGFloat(PlayerName.fontSize(for: seat.name))), weight: .medium))
                     if seat.role == .host {
                         Text("Host")
                             .font(.caption.weight(.semibold))

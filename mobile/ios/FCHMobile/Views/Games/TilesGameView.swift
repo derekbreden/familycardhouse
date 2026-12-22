@@ -14,6 +14,7 @@ struct TilesGameView: View {
     let onAction: (JSONValue) -> Void
 
     @Environment(TableMenuExtras.self) private var menuExtras: TableMenuExtras?
+    @Environment(TableToastCenter.self) private var toastCenter: TableToastCenter?
 
     private struct DraggedTile {
         let tile: TilesRackTileWire
@@ -131,7 +132,10 @@ struct TilesGameView: View {
                 if let current = handoff {
                     GeometryReader { proxy in
                         TilesInFlight(handoff: current, frames: anchors.mapValues { proxy[$0] }) {
-                            if handoff?.id == current.id { handoff = nil }
+                            if handoff?.id == current.id {
+                                handoff = nil
+                                postTilesToast()
+                            }
                         }
                         .id(current.id)
                     }
@@ -171,18 +175,27 @@ struct TilesGameView: View {
                 visibleDictionaryCheckKey = nil
             }
         }
+        .onChange(of: dictionaryCheckKey) { _, _ in
+            postTilesToast()
+        }
         .onChange(of: snapshot) { previous, next in
             lastFrame = (next.version, seatScores)
             if previous.version != next.version { submittedVersion = nil }
+            syncMenuActions()
             guard !reduceMotion, previous.seat == next.seat, let prior = previous.tilesState() else {
                 handoff = nil
+                postTilesToast()
                 return
             }
             // A score correction or network refresh can arrive while tiles are airborne.
             guard prior.moveNumber != state.moveNumber || prior.board != state.board ||
-                  prior.returnedTiles != state.returnedTiles || prior.myRack != state.myRack else { return }
+                  prior.returnedTiles != state.returnedTiles || prior.myRack != state.myRack else {
+                postTilesToast()
+                return
+            }
             let seats = TilesSeatScore.seats(snapshot: previous, state: prior, localSeat: seatID, names: tableSeats)
             handoff = TilesHandoff(from: prior, to: state, scores: seats, staged: staged, localSeat: seatID)
+            if handoff == nil { postTilesToast() }
         }
         .onChange(of: reduceMotion) { _, reduced in
             if reduced { handoff = nil }
@@ -224,13 +237,21 @@ struct TilesGameView: View {
         .onChange(of: state.myRack.map(\.id)) { _, newIDs in
             syncRackOrder(newIDs)
             clearDraft()
+            syncMenuActions()
         }
+        .onChange(of: staged.isEmpty) { _, _ in syncMenuActions() }
+        .onChange(of: exchangeMode) { _, _ in syncMenuActions() }
         .onAppear {
             lastFrame = (snapshot.version, seatScores)
             syncRackOrder(state.myRack.map(\.id))
             if !snapshot.finished {
                 showBoardAfterFinish = false
             }
+            syncMenuActions()
+            postTilesToast()
+        }
+        .onDisappear {
+            menuExtras?.gameActions = []
         }
         .sheet(isPresented: Binding(
             get: { pendingBlankTarget != nil },
@@ -251,34 +272,50 @@ struct TilesGameView: View {
         }
     }
 
+    private func hasFloatingCommitControls(draft: TilesDraft) -> Bool {
+        if snapshot.finished { return true }
+        if exchangeMode || confirmingPass || !staged.isEmpty { return true }
+        if state.pendingChallenge != nil && (state.legal.canChallenge || state.legal.canAccept) { return true }
+        return false
+    }
+
     @ViewBuilder
     private func table(size: CGSize) -> some View {
         let layout = TilesLayout(size: size, seats: state.seats.count, live: !presence.isSolo, full: fullBoard)
         let viewport = TilesViewport(layout: layout, state: state, pan: pan, zoom: effectiveZoom)
         let draft = TilesDraft(staged, board: state.board)
-        let controls = playControls(layout, draft: draft)
-            .opacity(handoff == nil && !receivingMove ? 1 : 0)
-            .accessibilityHidden(handoff != nil)
-            .allowsHitTesting(handoff == nil)
-            .transaction { $0.animation = nil }
+        let showControls = hasFloatingCommitControls(draft: draft) && handoff == nil && !receivingMove
         let shelf = Group {
             if !snapshot.finished || handoff != nil { rack(layout, viewport: viewport) }
         }
-        if layout.sideBySide {
-            HStack(spacing: 12) {
-                board(viewport, padding: layout.padding, draft: draft)
-                VStack(spacing: layout.shelfGap) {
-                    scores(layout)
-                    shelf
-                    controls
+        Group {
+            if layout.sideBySide {
+                HStack(spacing: 12) {
+                    board(viewport, padding: layout.padding, draft: draft)
+                    VStack(spacing: layout.shelfGap) {
+                        scores(layout)
+                        shelf
+                    }
+                }
+            } else {
+                VStack(spacing: 0) {
+                    scores(layout).padding(.bottom, layout.short ? 6 : 10)
+                    board(viewport, padding: layout.padding, draft: draft)
+                    shelf.padding(.top, layout.shelfGap)
                 }
             }
-        } else {
-            VStack(spacing: 0) {
-                scores(layout).padding(.bottom, layout.short ? 6 : 10)
-                board(viewport, padding: layout.padding, draft: draft)
-                shelf.padding(.top, layout.shelfGap)
-                controls.padding(.top, layout.controlsGap)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay(alignment: .bottom) {
+            if showControls {
+                playControls(layout, draft: draft)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(Color(red: 9.0 / 255.0, green: 34.0 / 255.0, blue: 29.0 / 255.0).opacity(0.92), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.white.opacity(0.22), lineWidth: 1))
+                    .shadow(color: .black.opacity(0.42), radius: 12, y: 4)
+                    .padding(.bottom, 10)
+                    .transaction { $0.animation = nil }
             }
         }
     }
@@ -559,11 +596,7 @@ struct TilesGameView: View {
     private func playControls(_ layout: TilesLayout, draft: TilesDraft) -> some View {
         let narrow = layout.controlsWidth < 420
         let tight = layout.short
-        let summary = TilesPlaySummary(state: state, counting: snapshot.countingTiles) {
-            tableSeats.displayName($0, selfSeatID: seatID)
-        }
-        let lines = message(summary, draft: draft)
-        return VStack(spacing: tight ? 6 : 12) {
+        return VStack(spacing: tight ? 6 : 8) {
             if !snapshot.finished, selectedRackTileID == nil, draft.crossings.count == 1,
                let (id, shifted) = draft.crossings.first, let letter = state.board[id / 15][id % 15].tile?.letter {
                 Button {
@@ -571,68 +604,135 @@ struct TilesGameView: View {
                     staged = shifted
                 } label: {
                     Text("Use the other \(letter)")
-                        .font(.system(size: tight ? 15 : 17, weight: .semibold))
+                        .font(.system(size: tight ? 14.5 : 16, weight: .semibold))
                         .underline().foregroundStyle(Color.tiles(0xffdf98))
-                        .padding(.horizontal, 10).frame(minHeight: 44)
+                        .padding(.horizontal, 10).frame(minHeight: 36)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(FeltChromePressStyle())
                 .disabled(isActionLocked)
                 .accessibilityHint("Moves \(draft.text) to row \(id / 15 + 1), column \(id % 15 + 1)")
-            } else if !snapshot.finished {
-                VStack(spacing: tight ? 3 : 6) {
-                    Text(lines.title)
-                        .font(.custom("Georgia", fixedSize: tight ? 20 : 23))
-                        .kerning(-0.5)
-                        .foregroundStyle(Color.tiles(0xfff8e5))
-                    if let detail = lines.detail {
-                        Text(detail)
-                            .font(.system(size: tight ? 14 : 16, weight: .medium))
-                            .foregroundStyle(Color.tiles(0xe3ecda))
-                    }
-                }
-                .multilineTextAlignment(.center)
-                .lineLimit(2)
-                .minimumScaleFactor(0.78)
-                .accessibilityElement(children: .combine)
             }
-            HStack(spacing: narrow ? 8 : 14) {
+            HStack(spacing: narrow ? 8 : 12) {
                 actionButtons(narrow: narrow, draft: draft)
             }
             .buttonStyle(TilesActionStyle(narrow: narrow))
             .disabled(isActionLocked)
             .frame(minHeight: 44)
         }
-        .frame(width: layout.controlsWidth)
-        .frame(minHeight: tight || snapshot.finished ? 0 : 113, alignment: .top)
     }
 
-    private func message(_ summary: TilesPlaySummary, draft: TilesDraft) -> (title: String, detail: String?) {
-        if confirmingPass { return ("Pass this turn?", nil) }
-        if exchangeMode { return ("Choose tiles to swap.", "Swapping uses your turn.") }
-        if let selected = state.myRack.first(where: { $0.id == selectedRackTileID }) {
-            let item = selected.letter.map { "the \($0)" } ?? "the blank"
-            return ("Where will \(item) go?", "Tap an empty square.")
-        }
-        if !draft.crossings.isEmpty, let id = draft.crossings.keys.sorted().first,
-           let letter = state.board[id / 15][id % 15].tile?.letter {
-            return ("\(draft.text) is on the board.", "Tap another \(letter) to move the word.")
-        }
-        if !staged.isEmpty {
-            return (staged.count == 1 ? "One tile down." : "\(staged.count) tiles down.", "Tap a tile to lift it.")
-        }
-        if showingDictionaryCheckBar, let check = state.lastDictionaryCheck {
+    private func postTilesToast() {
+        guard !snapshot.finished else { return }
+        if showingDictionaryCheckBar, let check = state.lastDictionaryCheck, let key = dictionaryCheckKey {
             let requester = tableSeats.displayName(check.requestedBy, selfSeatID: seatID)
-            return ("\(requester) checked \(check.word.uppercased()).", check.valid ? "In the dictionary." : "Not in the dictionary.")
+            toastCenter?.post(
+                key: "tiles:dict:\(key)",
+                title: "\(requester) checked \(check.word.uppercased())",
+                detail: check.valid ? "In the dictionary" : "Not in the dictionary",
+                tone: check.valid ? .info : .warning,
+                duration: 5.0
+            )
+            return
         }
-        if !summary.title.isEmpty {
-            let award = summary.points.map { $0 == 1 ? "1 point." : "\($0) points." }
-            return (summary.title, summary.detail ?? award)
+        let summary = TilesPlaySummary(state: state, counting: snapshot.countingTiles) {
+            tableSeats.displayName($0, selfSeatID: seatID)
+        }
+        if let pending = state.pendingChallenge {
+            let words = pending.words.map(\.word).joined(separator: ", ")
+            let detail = pending.wouldEndGame
+                ? "Would end the game"
+                : (snapshot.countingTiles ? nil : "\(pending.totalPoints) \(pending.totalPoints == 1 ? "pt" : "pts")")
+            toastCenter?.post(
+                key: "tiles:pending:\(pending.moveNumber):\(words)",
+                title: "\(tableSeats.displayName(pending.playedBy, selfSeatID: seatID)) played \(words)",
+                detail: detail,
+                duration: 5.0
+            )
+            return
+        }
+        if let lookup = state.lastChallengeLookup, !lookup.words.isEmpty {
+            let valid = lookup.outcome == "valid_play"
+            let words = lookup.words.filter { valid || !$0.valid }.map(\.word).joined(separator: ", ")
+            let detail = summary.detail ?? summary.points.map { $0 == 1 ? "1 pt" : "\($0) pts" }
+            toastCenter?.post(
+                key: "tiles:\(valid ? "move" : "reject"):\(lookup.moveNumber):\(words)",
+                title: summary.title.trimmingCharacters(in: CharacterSet(charactersIn: ".")),
+                detail: detail?.trimmingCharacters(in: CharacterSet(charactersIn: ".")),
+                tone: valid ? .info : .warning,
+                duration: valid ? 4.5 : 5.5
+            )
+            return
+        }
+        if openWritableSheet != nil,
+           snapshot.legalActions["can_record_score"]?.boolValue == true,
+           let entry = state.scoreHistory.last, entry.writtenTotal == nil {
+            toastCenter?.post(
+                key: "tiles:write:\(state.moveNumber)",
+                title: "Tap scores to write total",
+                duration: 4.5
+            )
+            return
         }
         if state.board.joined().allSatisfy({ $0.tile == nil }) {
-            return (state.legal.canPlayTiles ? "Start on the star." : "The first word goes on the star.", nil)
+            toastCenter?.post(
+                key: "tiles:start:\(state.legal.canPlayTiles ? "me" : "them")",
+                title: state.legal.canPlayTiles ? "Start on the star" : "First word goes on the star",
+                duration: 4.0
+            )
         }
-        return ("", nil)
+    }
+
+    private func syncMenuActions() {
+        guard !snapshot.finished else {
+            menuExtras?.gameActions = []
+            return
+        }
+        var actions: [TableMenuAction] = []
+        if state.myRack.count > 1 {
+            actions.append(TableMenuAction(
+                id: "tiles.shuffle",
+                title: "Shuffle rack",
+                icon: "shuffle"
+            ) {
+                HouseHaptics.light()
+                shuffleRack()
+            })
+        }
+        if state.legal.canPlayTiles && state.legal.canExchange && staged.isEmpty && !exchangeMode {
+            actions.append(TableMenuAction(
+                id: "tiles.swap",
+                title: "Swap tiles",
+                icon: "arrow.left.arrow.right",
+                detail: "Uses your turn"
+            ) {
+                HouseHaptics.light()
+                selectedRackTileID = nil
+                exchangeMode = true
+                toastCenter?.post(
+                    key: "tiles:swap:\(UUID().uuidString)",
+                    title: "Tap tiles to swap",
+                    detail: "Swapping uses your turn",
+                    duration: 4.0
+                )
+            })
+        }
+        if state.legal.canPass {
+            actions.append(TableMenuAction(
+                id: "tiles.pass",
+                title: "Pass turn",
+                icon: "forward.end",
+                detail: "Skip this turn",
+                confirmTitle: "Pass this turn?",
+                confirmActionLabel: "Pass turn"
+            ) {
+                HouseHaptics.medium()
+                submittedVersion = snapshot.version
+                clearDraft()
+                onAction(["action": "pass"])
+            })
+        }
+        menuExtras?.gameActions = actions
     }
 
     @ViewBuilder
@@ -645,31 +745,6 @@ struct TilesGameView: View {
                     HouseHaptics.medium()
                     showBoardAfterFinish = false
                     restart()
-                }.buttonStyle(primary)
-            }
-        } else if state.pendingChallenge != nil && staged.isEmpty && selectedRackTileID == nil && !exchangeMode && !confirmingPass {
-            if state.legal.canPlayTiles {
-                Menu {
-                    if state.myRack.count > 1 { Button("Shuffle") { shuffleRack() } }
-                    if state.legal.canExchange { Button("Swap") { exchangeMode = true } }
-                    if state.legal.canPass { Button("Pass") { confirmingPass = true } }
-                } label: {
-                    Image(systemName: "ellipsis").frame(minWidth: 44, minHeight: 44)
-                }
-                .accessibilityLabel("Rack and turn options")
-            }
-            if state.legal.canChallenge {
-                Button("Challenge") {
-                    HouseHaptics.warning()
-                    submittedVersion = snapshot.version
-                    onAction(["action": "challenge"])
-                }
-            }
-            if state.legal.canAccept {
-                Button("Accept") {
-                    HouseHaptics.medium()
-                    submittedVersion = snapshot.version
-                    onAction(["action": "accept"])
                 }.buttonStyle(primary)
             }
         } else if exchangeMode {
@@ -700,36 +775,21 @@ struct TilesGameView: View {
             Button(draft.text.isEmpty ? "Play word" : "Play \(draft.text)") { submitStagedWord() }
                 .buttonStyle(primary)
                 .disabled(!state.legal.canPlayTiles)
-        } else {
-            if let pad = openWritableSheet,
-               snapshot.legalActions["can_record_score"]?.boolValue == true,
-               let entry = state.scoreHistory.last, entry.writtenTotal == nil {
-                Button("Write total") { pad.wrappedValue = true }.buttonStyle(primary)
+        } else if let pending = state.pendingChallenge, state.legal.canChallenge || state.legal.canAccept {
+            let wordStr = pending.words.map(\.word).joined(separator: ", ")
+            if state.legal.canChallenge {
+                Button(wordStr.isEmpty ? "Challenge" : "Challenge \(wordStr)") {
+                    HouseHaptics.warning()
+                    submittedVersion = snapshot.version
+                    onAction(["action": "challenge"])
+                }
             }
-            if selectedRackTileID != nil {
-                Button("Put it back") { selectedRackTileID = nil }
-            } else {
-                if state.myRack.count > 1 {
-                    Button {
-                        HouseHaptics.light()
-                        shuffleRack()
-                    } label: {
-                        Text("Shuffle")
-                    }
-                    .accessibilityLabel("Shuffle rack")
-                }
-                if state.legal.canExchange {
-                    Button("Swap") {
-                        HouseHaptics.light()
-                        exchangeMode = true
-                    }
-                }
-                if state.legal.canPass {
-                    Button("Pass") {
-                        HouseHaptics.light()
-                        confirmingPass = true
-                    }
-                }
+            if state.legal.canAccept {
+                Button("Accept") {
+                    HouseHaptics.medium()
+                    submittedVersion = snapshot.version
+                    onAction(["action": "accept"])
+                }.buttonStyle(primary)
             }
         }
     }
@@ -847,6 +907,13 @@ struct TilesGameView: View {
         let built = MultiRoundPadBuilders.tilesWordPad(state: state, scores: snapshot.scores, seatID: seatID, isFinished: true, tableSeats: tableSeats)
         return ScrollView(showsIndicators: false) {
             VStack(spacing: 14) {
+                TilesScoreRow(
+                    seats: seatScores,
+                    presence: presence,
+                    width: profile.isCompact ? 340 : 480,
+                    short: true
+                ) {}
+
                 Text("Tiles Match Complete")
                     .font(.system(size: profile.isCompact ? 20 : 24, weight: .bold, design: .serif))
                     .foregroundStyle(HousePalette.textPrimary)

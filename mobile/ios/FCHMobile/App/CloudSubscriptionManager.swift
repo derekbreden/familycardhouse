@@ -441,8 +441,11 @@ final class CloudSubscriptionManager {
         if let cleanHouse = houseName?.trimmingCharacters(in: .whitespacesAndNewlines), !cleanHouse.isEmpty {
             payload["name"] = String(cleanHouse.prefix(64))
         }
-        if let cleanHost = hostName?.trimmingCharacters(in: .whitespacesAndNewlines), !cleanHost.isEmpty {
-            payload["host_name"] = String(cleanHost.prefix(32))
+        if let hostName {
+            let cleanHost = PlayerName.sanitize(hostName)
+            if !cleanHost.isEmpty {
+                payload["host_name"] = cleanHost
+            }
         }
         request.httpBody = try JSONEncoder().encode(payload)
 

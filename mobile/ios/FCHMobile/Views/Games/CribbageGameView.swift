@@ -19,6 +19,7 @@ struct CribbageGameView: View {
     let onAction: (JSONValue) -> Void
 
     @Environment(TableMenuExtras.self) private var menuExtras: TableMenuExtras?
+    @Environment(TableToastCenter.self) private var toastCenter: TableToastCenter?
 
     @State private var selectedDiscardIDs: Set<UInt32> = []
     @State private var inspectedCardID: UInt32? = nil
@@ -163,6 +164,10 @@ struct CribbageGameView: View {
         }
         .onChange(of: snapshot.version) { _, _ in
             submittedVersion = nil
+            postCribbageToast()
+        }
+        .onAppear {
+            postCribbageToast()
         }
         .onChange(of: isMyTurn) { _, _ in
             inspectedCardID = nil
@@ -190,6 +195,73 @@ struct CribbageGameView: View {
         }
         .onChange(of: showResetKey) { _, _ in
             claimedPoints = 0
+        }
+    }
+
+    private func postCribbageToast() {
+        guard let toastCenter else { return }
+        switch snapshot.phase {
+        case "discard_to_crib":
+            if state.handNumber == 1, !state.lastCutResult.isEmpty {
+                let pieces = state.lastCutResult.map { rec in
+                    "\(tableSeats.displayName(rec.seat, selfSeatID: seatID)) \(rec.card.shortLabel)"
+                }.joined(separator: " · ")
+                let dealerText = state.dealer == seatID
+                    ? "You deal"
+                    : "\(tableSeats.displayName(state.dealer ?? "", selfSeatID: seatID)) deals"
+                toastCenter.post(
+                    key: "crib:cutres:\(state.handNumber):\(pieces)",
+                    title: dealerText,
+                    detail: "Cut: \(pieces)",
+                    duration: 4.4
+                )
+            }
+            if !state.legal.canDiscard {
+                toastCenter.post(
+                    key: "crib:discwait:\(state.handNumber)",
+                    title: "Waiting for others to discard to crib",
+                    duration: 3.4
+                )
+            }
+        case "pegging":
+            if let heels = state.hisHeelsEvent {
+                let dealerName = tableSeats.displayName(heels.dealer, selfSeatID: seatID)
+                toastCenter.post(
+                    key: "crib:heels:\(state.handNumber)",
+                    title: "His Heels +\(heels.points)",
+                    detail: dealerName,
+                    tone: .warning,
+                    duration: 4.2
+                )
+            } else if state.peggingPile.isEmpty, let residue = state.lastPeggingSequence, !residue.plays.isEmpty {
+                let who = tableSeats.displayName(residue.winnerSeat, selfSeatID: seatID)
+                let detail = residue.reasons.isEmpty
+                    ? "Count \(residue.count)"
+                    : residue.reasons.joined(separator: " · ")
+                toastCenter.post(
+                    key: "crib:res:\(state.handNumber):\(residue.winnerSeat):\(residue.count):\(residue.plays.count)",
+                    title: "\(who) · \(detail)",
+                    duration: 3.2
+                )
+            } else if state.peggingPile.isEmpty && isMyTurn {
+                toastCenter.post(
+                    key: "crib:lead:\(state.handNumber):\(state.runningCount)",
+                    title: "Lead any card",
+                    duration: 2.8
+                )
+            }
+        case "show":
+            if let show = state.currentShow, let pts = show.claimedPoints {
+                let who = show.owner == seatID ? "You" : tableSeats.displayName(show.owner, selfSeatID: seatID)
+                toastCenter.post(
+                    key: "crib:claim:\(state.handNumber):\(show.owner):\(show.isCrib):\(pts)",
+                    title: "\(who) claimed \(pts) \(pts == 1 ? "point" : "points")",
+                    detail: show.isCrib ? "For the crib" : "For this hand",
+                    duration: 4.0
+                )
+            }
+        default:
+            break
         }
     }
 
@@ -466,10 +538,6 @@ struct CribbageGameView: View {
                     }
                     .buttonStyle(IvoryCommitButtonStyle(compact: profile.isCompact))
                     .disabled(selectedDiscardIDs.count != needed || isActionLocked)
-                } else {
-                    Text("Waiting for others to discard to crib")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(HousePalette.textSecondary)
                 }
             }
             if profile.isPhoneLandscape {
@@ -520,22 +588,14 @@ struct CribbageGameView: View {
             Text(state.starter != nil ? "Starter" : "Deck (\(state.deckCount))")
                 .font(.system(size: profile.isCompact ? 10.5 : 12.5, weight: .bold))
                 .foregroundStyle(HousePalette.textPrimary.opacity(0.92))
-
-            if let heels = state.hisHeelsEvent {
-                let dealerName = tableSeats.displayName(heels.dealer, selfSeatID: seatID)
-                Text("His Heels +\(heels.points) · \(dealerName)")
-                    .font(.system(size: profile.isCompact ? 9.5 : 10.5, weight: .bold))
-                    .foregroundStyle(HousePalette.selectedChipInk)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 2.5)
-                    .background(HousePalette.parchmentChip, in: Capsule())
-                    .lineLimit(1)
-            }
         }
     }
 
     /// Physical face-down Crib pile placed beside the Dealer's chair, showing whose crib it is.
     private func cribPileToken(owner: String, compact: Bool) -> some View {
+        let ownerName = owner == seatID ? "You" : tableSeats.displayName(owner, selfSeatID: seatID)
+        let cribFloor = CGFloat(PlayerName.fontSize(for: ownerName))
+        let cribSize = CGFloat(PlayerName.displayFontSize(for: ownerName, preferred: compact ? 11 : 12))
         let cribLabel = tableSeats.possessive(owner, selfSeatID: seatID, noun: "crib")
         return VStack(spacing: 3) {
             ZStack {
@@ -546,10 +606,10 @@ struct CribbageGameView: View {
                 }
             }
             Text("\(cribLabel) (\(state.cribCount))")
-                .font(.system(size: compact ? 10 : 11.5, weight: .bold))
+                .font(.system(size: cribSize, weight: .bold))
                 .foregroundStyle(HousePalette.textPrimary.opacity(0.92))
                 .lineLimit(1)
-                .minimumScaleFactor(0.76)
+                .minimumScaleFactor(cribFloor / cribSize)
         }
     }
 
@@ -595,31 +655,17 @@ struct CribbageGameView: View {
                             stack
                         }
                     } else if let residue, !residue.plays.isEmpty {
-                        let who = tableSeats.displayName(residue.winnerSeat, selfSeatID: seatID)
-                        let detail = residue.reasons.isEmpty
-                            ? "Count \(residue.count)"
-                            : residue.reasons.joined(separator: " · ")
-                        VStack(spacing: 3) {
-                            let stack = peggingCardStrip(plays: residue.plays, cardW: cardW, step: overlapStep)
-                                .opacity(0.86)
-                            if needsHorizontalScroll {
-                                ScrollView(.horizontal, showsIndicators: false) { stack }
-                                    .frame(maxWidth: availableWidth)
-                            } else {
-                                stack
-                            }
-
-                            Text("\(who) · \(detail)")
-                                .font(.system(size: profile.isCompact ? 10.5 : 11.5, weight: .semibold))
-                                .foregroundStyle(HousePalette.textSecondary)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.78)
+                        let stack = peggingCardStrip(plays: residue.plays, cardW: cardW, step: overlapStep)
+                            .opacity(0.86)
+                        if needsHorizontalScroll {
+                            ScrollView(.horizontal, showsIndicators: false) { stack }
+                                .frame(maxWidth: availableWidth)
+                        } else {
+                            stack
                         }
                     } else {
-                        Text("Lead any card")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(HousePalette.textMuted.opacity(0.75))
-                            .frame(minWidth: profile.isCompact ? 96 : 180)
+                        Color.clear
+                            .frame(minWidth: profile.isCompact ? 96 : 180, minHeight: 1, maxHeight: 1)
                     }
                 }
                 .frame(maxWidth: availableWidth)
@@ -720,9 +766,14 @@ struct CribbageGameView: View {
                                 size: .table,
                                 explicitWidth: profile.isCompact ? 40 : 52
                             )
-                            Text(tableSeats.displayName(cut.seat, selfSeatID: seatID))
-                                .font(.caption2.weight(.semibold))
+                            let cutName = tableSeats.displayName(cut.seat, selfSeatID: seatID)
+                            let cutFloor = CGFloat(PlayerName.fontSize(for: cutName))
+                            let cutSize = CGFloat(PlayerName.displayFontSize(for: cutName, preferred: 12))
+                            Text(cutName)
+                                .font(.system(size: cutSize, weight: .semibold))
                                 .foregroundStyle(HousePalette.textSecondary)
+                                .lineLimit(1)
+                                .minimumScaleFactor(cutFloor / cutSize)
                         }
                     }
                 }
@@ -1115,8 +1166,8 @@ struct CribbageGameView: View {
     private func summaryPhase(profile: TableLayoutProfile) -> some View {
         let cardW: CGFloat = profile.isCompact ? 46 : (profile.isLandscape ? 50 : 56)
         return VStack(spacing: 0) {
-            if profile.isWide {
-                HStack(spacing: 28) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: profile.isWide ? 28 : 12) {
                     ForEach(opponents, id: \.self) { opp in
                         TableSeatPod(
                             name: tableSeats.displayName(opp, selfSeatID: seatID),
@@ -1125,13 +1176,26 @@ struct CribbageGameView: View {
                             isSelf: false,
                             isDealer: state.dealer == opp,
                             accentRing: pegDotColor(for: opp),
-                            compact: profile.isLandscape
+                            compact: !profile.isWide || profile.isLandscape,
+                            horizontalCompact: profile.isPhoneLandscape
                         )
                     }
+                    TableSeatPod(
+                        name: tableSeats.displayName(seatID, selfSeatID: seatID),
+                        videoState: presence.selfVideoState(isActiveTurn: false),
+                        seatID: seatID,
+                        isSelf: true,
+                        isDealer: state.dealer == seatID,
+                        accentRing: pegDotColor(for: seatID),
+                        compact: !profile.isWide || profile.isLandscape,
+                        horizontalCompact: profile.isPhoneLandscape
+                    )
                 }
-                .padding(.top, 2)
+                .padding(.horizontal, 12)
+                .padding(.top, 4)
                 .padding(.bottom, 4)
             }
+            .frame(maxWidth: .infinity)
 
             ScrollView(showsIndicators: false) {
                 VStack(spacing: profile.isCompact ? 12 : (profile.isLandscape ? 10 : 14)) {
@@ -1425,13 +1489,17 @@ struct WalnutCribbageBoardView: View {
             VStack(spacing: compact ? 6 : 8) {
                 ForEach(Array(tracks.enumerated()), id: \.element.id) { idx, track in
                     let pegColor: Color = CribbageGameView.trackPegColor(for: idx)
+                    let memberNames = track.members.map { tableSeats.displayName($0, selfSeatID: selfSeatID) }
                     HStack(spacing: compact ? 6 : 8) {
-                        Text(trackDisplayLabel(track))
-                            .font(.system(size: compact ? 11 : 12.5, weight: .bold))
+                        playerNameGroupText(
+                            memberNames,
+                            separator: " / ",
+                            preferred: compact ? 12 : 13.5,
+                            weight: .bold
+                        )
                             .foregroundStyle(HousePalette.parchmentChip)
                             .frame(width: nameColWidth, alignment: .leading)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.75)
+                            .lineLimit(memberNames.count > 1 ? 2 : 1)
 
                         GeometryReader { laneGeo in
                             let w = laneGeo.size.width

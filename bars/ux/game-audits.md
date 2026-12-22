@@ -30,14 +30,13 @@ Four recurring classes of failure appear across nearly all five games (independe
 
 ## 1. Rolling Green Shuffle
 
-### The family game and the practice deal
+### Shipped eleven-hand persistent open-ring table
 
-Compare the [family rules](../../docs/games.md#rolling-green-shuffle) with these parts of the working practice deal.
+Implemented across [Rust](../../crates/fch-games/src/rolling_green.rs) + [Solo bot](../../crates/fch-games/src/bot/rolling_green.rs), [Web/Solo/Desktop/Android](../../web/games/rolling_green.js), [House Rules](../../web/rules-ui.js), and [Apple SwiftUI](../../mobile/ios/FCHMobile/Views/Games/RollingGreenGameView.swift):
 
-- [Rust](../../crates/fch-games/src/rolling_green.rs) keeps per-card positions and pack identities and deals by depth. Its fixed hand size defaults to seven. Starting play does not turn up a middle card. The turn, independent center claims, unrestricted groups and bonuses for going out do not model the eleven hands or the knock. The automatic score rewards cards laid down and captured and subtracts the number left.
-- [Web](../../web/games/rolling_green.js) updates the same backs as people push them. When play begins, the draw pile sends a null card ID. [Apple](../../mobile/ios/FCHMobile/Views/Games/RollingGreenGameView.swift) also draws without specifying the chosen back. The Rust draw action can take an individual ID.
-- Follow an actual card from the wash to a hand, into a group and back to the ring. Keep its identity distinct from duplicates. A shared view must reveal no face until the card is exposed. Check interruptions and two people moving the same group.
-- Compare the [same six-card hand before and after a knock](designs.md#the-shared-shuffle-in-rolling-green), including a reconnect after the draw. Count only cards left. Check a queen and a joker held on queens for 200, and the same pair on kings for 180.
+- **Persistent open ring:** 4–8 physical decks (`default: 4`, optional Jokers) remain in a continuous polar ring (`ring_angle`, `ring_radius`, `tilt`, `z_order`) across wash, deal, play, and round gathering with zero invisible reshuffle. Both Web and Apple let a player prime and draw any specific face-down `card_id` from the ring or take the face-up middle card.
+- **Eleven hands (`Threes` through `Kings`), Ace-low & knock rules:** Matches the [family rules](../../docs/games.md#rolling-green-shuffle) — `round_rank` and Jokers are wild (50 pts), Ace runs low only (`A-2-3`; `Q-K-A` yields *"The ace goes before the two."*), emptying hand before drawing enters `knock` (`draw_on_knock: false` default leaves the middle discard untouched; `draw_on_knock: true` enters `draw` -> `discard` via House Rules), and post-knock last turns allow laying down both before and after drawing while keeping one card to discard.
+- **Honest lowest-total scoring:** Wilds checked first (50 pts), Queens ×2, Kings ×3 (Queen + Joker = 200 on Queens, 180 on Kings; King on Kings = 150); lowest cumulative total after Kings wins.
 
 Questions about extending groups, natural cards and the last discard remain with the [game notes](../../docs/games.md#rolling-green-shuffle).
 

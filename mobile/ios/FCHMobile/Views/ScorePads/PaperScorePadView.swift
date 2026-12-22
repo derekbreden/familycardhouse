@@ -24,6 +24,46 @@ struct TableSeatFormatting: Sendable {
     }
 }
 
+/// Builds rich text where every player name segment renders at least its editing tier size.
+func playerNameGroupText(
+    _ names: [String],
+    separator: String = " · ",
+    preferred: CGFloat,
+    weight: Font.Weight = .semibold,
+    design: Font.Design = .default
+) -> Text {
+    let list = names.filter { !$0.isEmpty }
+    guard !list.isEmpty else { return Text("") }
+    var attributed = AttributedString()
+    for (idx, part) in list.enumerated() {
+        if idx > 0 {
+            var sep = AttributedString(separator)
+            sep.font = .system(size: max(10, preferred * 0.82), weight: .medium, design: design)
+            attributed.append(sep)
+        }
+        var segment = AttributedString(part)
+        let size = CGFloat(PlayerName.displayFontSize(for: part, preferred: Double(preferred)))
+        segment.font = .system(size: size, weight: weight, design: design)
+        attributed.append(segment)
+    }
+    return Text(attributed)
+}
+
+func playerNameListText(
+    _ raw: String,
+    preferred: CGFloat,
+    weight: Font.Weight = .semibold,
+    design: Font.Design = .default
+) -> Text {
+    for sep in [" · ", " / ", " & "] where raw.contains(sep) {
+        let parts = raw.components(separatedBy: sep).filter { !$0.isEmpty }
+        if parts.count > 1 {
+            return playerNameGroupText(parts, separator: sep, preferred: preferred, weight: weight, design: design)
+        }
+    }
+    return playerNameGroupText([raw], separator: "", preferred: preferred, weight: weight, design: design)
+}
+
 extension EnvironmentValues {
     @Entry var tableSeats = TableSeatFormatting()
     @Entry var writableScoreSheet: Binding<Bool>? = nil
@@ -256,12 +296,13 @@ struct PaperScorePadView: View {
         return VStack(spacing: 0) {
             HStack(alignment: .bottom, spacing: spacing) {
                 ForEach(columns) { col in
+                    let headerPreferred: CGFloat = isDensePhoneGrid ? 13 : (compact ? 15 : 17)
                     VStack(spacing: 2) {
-                        Text(col.title)
-                            .font(.system(size: isDensePhoneGrid ? 13 : (compact ? 15 : 17), weight: .bold, design: .serif))
+                        playerNameListText(col.title, preferred: headerPreferred, weight: .bold, design: .serif)
                             .foregroundStyle(ScorePadPalette.inkHeader)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.72)
+                            .multilineTextAlignment(.center)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
                             .padding(.bottom, 3)
                             .overlay(alignment: .bottom) {
                                 HandDrawnUnderlineShape()
@@ -273,11 +314,11 @@ struct PaperScorePadView: View {
                             }
 
                         if let sub = col.subtitle, !sub.isEmpty {
-                            Text(sub)
-                                .font(.system(size: compact ? 9.5 : 10.5, weight: .medium))
+                            playerNameListText(sub, preferred: compact ? 11 : 12, weight: .medium)
                                 .foregroundStyle(ScorePadPalette.inkMuted)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.75)
+                                .multilineTextAlignment(.center)
+                                .lineLimit(2)
+                                .fixedSize(horizontal: false, vertical: true)
                                 .padding(.top, 1)
                         }
                     }
@@ -326,7 +367,7 @@ struct PaperScorePadView: View {
     var body: some View {
         let horizontalPad = pitchSummary ? 16 : (isDensePhoneGrid ? 24 : (compact ? 36 : 56))
         let colGap: CGFloat = isDensePhoneGrid ? 6 : (compact ? 8 : 14)
-        let minColWidth: CGFloat = compact ? 58 : 74
+        let minColWidth: CGFloat = compact ? 68 : 82
         let minNeededWidth = CGFloat(columns.count) * minColWidth
             + CGFloat(max(0, columns.count - 1)) * colGap
             + CGFloat(horizontalPad)
@@ -431,7 +472,7 @@ enum PeekingScorePreview: Equatable {
         peekTitle: String?,
         peekCurrent: Int?
     )
-    case bridgeTPad(weTotal: Int, theyTotal: Int)
+    case bridgeTPad(weTotal: Int, theyTotal: Int, detail: String? = nil, detailRed: Bool = false)
 }
 
 struct PeekingScoreSheetEdge: View {
@@ -444,8 +485,9 @@ struct PeekingScoreSheetEdge: View {
         switch preview {
         case let .notebook(title, _, current, _, _):
             return "Open score sheet. \(title) \(current)."
-        case let .bridgeTPad(we, they):
-            return "Open Bridge score sheet. We \(we), They \(they)."
+        case let .bridgeTPad(we, they, detail, _):
+            let extra = detail.map { " \($0)." } ?? ""
+            return "Open Bridge score sheet. We \(we), They \(they).\(extra)"
         }
     }
 
@@ -475,8 +517,7 @@ struct PeekingScoreSheetEdge: View {
             case let .notebook(primaryTitle, primaryHistory, primaryCurrent, peekTitle, peekCurrent):
                 HStack(alignment: .top, spacing: compact ? 8 : 11) {
                     VStack(spacing: compact ? 2 : 3) {
-                        Text(primaryTitle)
-                            .font(.system(size: compact ? 9.5 : 10.5, weight: .bold, design: .serif))
+                        playerNameListText(primaryTitle, preferred: compact ? 11 : 12, weight: .bold, design: .serif)
                             .foregroundStyle(ScorePadPalette.inkHeader)
                             .lineLimit(1)
                             .padding(.bottom, 1.5)
@@ -498,16 +539,15 @@ struct PeekingScoreSheetEdge: View {
                         }
 
                         Text("\(primaryCurrent)")
-                            .font(.system(size: compact ? 14.5 : 16.5, weight: .black, design: .rounded).monospacedDigit())
+                            .font(.system(size: compact ? 16.5 : 18, weight: .black, design: .rounded).monospacedDigit())
                             .foregroundStyle(ScorePadPalette.inkPrimary)
                             .lineLimit(1)
                     }
-                    .frame(minWidth: compact ? 30 : 36)
+                    .frame(minWidth: compact ? 34 : 40)
 
                     if let peekTitle {
                         VStack(alignment: .leading, spacing: compact ? 2 : 3) {
-                            Text(peekTitle)
-                                .font(.system(size: compact ? 9.5 : 10.5, weight: .bold, design: .serif))
+                            playerNameListText(peekTitle, preferred: compact ? 11 : 12, weight: .bold, design: .serif)
                                 .foregroundStyle(ScorePadPalette.inkHeader.opacity(0.68))
                                 .fixedSize(horizontal: true, vertical: false)
                                 .padding(.bottom, 1.5)
@@ -536,7 +576,7 @@ struct PeekingScoreSheetEdge: View {
                 .padding(.trailing, peekTitle == nil ? (compact ? 10 : 12) : 0)
                 .padding(.vertical, compact ? 7 : 9)
 
-            case let .bridgeTPad(weTotal, theyTotal):
+            case let .bridgeTPad(weTotal, theyTotal, detail, detailRed):
                 let colW: CGFloat = compact ? 30 : 36
                 let totalW: CGFloat = colW * 2 + 1.4
                 VStack(spacing: 0) {
@@ -570,6 +610,18 @@ struct PeekingScoreSheetEdge: View {
                             .foregroundStyle(ScorePadPalette.inkPrimary.opacity(0.84))
                             .frame(width: colW)
                             .padding(.vertical, compact ? 4 : 5)
+                    }
+                    if let detail, !detail.isEmpty {
+                        Rectangle()
+                            .fill(ScorePadPalette.headerRule.opacity(0.32))
+                            .frame(width: totalW, height: 0.8)
+                        Text(detail)
+                            .font(.system(size: compact ? 9 : 10, weight: .bold).monospacedDigit())
+                            .foregroundStyle(detailRed ? Color(red: 184.0 / 255.0, green: 29.0 / 255.0, blue: 44.0 / 255.0) : ScorePadPalette.inkHeader)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 3)
                     }
                 }
                 .fixedSize()

@@ -779,6 +779,9 @@ final class HouseSessionModel {
                 return reduced ? 460 : 1800
             }
         }
+        if view.kind == .rollingGreen {
+            return reduced ? 450 : 900
+        }
         return 460
     }
 
@@ -789,7 +792,12 @@ final class HouseSessionModel {
         if solo.kind.isRealtime {
             aiLoopTask = Task { @MainActor [weak self, weak solo] in
                 while !Task.isCancelled {
-                    try? await Task.sleep(for: .milliseconds(1150))
+                    let delayMs: Int = if let solo, solo.kind == .rollingGreen {
+                        Self.soloAIDelay(for: solo.view, after: nil)
+                    } else {
+                        1150
+                    }
+                    try? await Task.sleep(for: .milliseconds(delayMs))
                     guard !Task.isCancelled, let self, let solo,
                           case .solo(let active) = self.activeTable, active === solo
                     else { return }

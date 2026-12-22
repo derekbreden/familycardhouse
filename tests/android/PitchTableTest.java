@@ -178,13 +178,15 @@ public class PitchTableTest {
             + " && count('.tiles-scores button.tiles-score') === 2 && count('.tile-piece:enabled') === 7");
         checkTableBounds();
         waitFor("count('.tiles-slot') === 7 && count('.tiles-cell') === 225"
+            + " && count('.tiles-place .fch-seat-video-inner') === 2"
             + " && $('.tile-rack').getBoundingClientRect().top > $('.tiles-board-wrap').getBoundingClientRect().bottom"
             + " && $('.tiles-bag').getBoundingClientRect().left > $('.tile-rack').getBoundingClientRect().right");
         checkTilesTurn("You");
         capture("03-rack");
         for (int turn = 0; turn < 2; turn++) {
-            tap(".tiles-rack-actions:not([data-pending]) button[aria-pressed=false]");
-            tap(".tiles-rack-actions button[aria-pressed=true]");
+            tap("#menu");
+            tap("#game-actions button[data-menu-icon=pass]");
+            tap("#confirm-choice button.primary");
             checkTilesTurn("Grandpa");
             if (turn == 1) {
                 // The computer replies before the usual screenshot delay.
@@ -207,8 +209,9 @@ public class PitchTableTest {
             + " waiting = $('.tiles-score:not([aria-current=true])');"
             + " const [arrow, extra] = [...document.querySelectorAll('.tiles-turn')].filter(el => el.getClientRects().length);"
             + " if (!waiting || !arrow || extra || !active?.contains(arrow)) return false;"
-            + " const inks = el => [getComputedStyle(el).borderBottomColor,"
-            + " ...['name','total'].map(part => getComputedStyle(el.querySelector('.tiles-score-'+part)).color)];"
+            + " const inks = el => [getComputedStyle(el.closest('.tiles-place')).borderBottomColor,"
+            + " getComputedStyle(el.closest('.tiles-place').querySelector('.fch-seat-name')).color,"
+            + " getComputedStyle(el.querySelector('.tiles-score-total')).color];"
             + " const brightness = css => { const [r,g,b,a=1] = css.match(/[0-9.]+/g).map(Number); return a*(r+g+b); };"
             + " const dim = inks(waiting);"
             + " return getComputedStyle(arrow.querySelector('path')).fill === 'rgb(255, 209, 129)'"

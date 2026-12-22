@@ -80,10 +80,13 @@ final class TilesScoreTests: XCTestCase {
 
     func testCompleteTableAtReferenceAndCompactSizes() throws {
         let study = TilesLayout(size: CGSize(width: 792, height: 770), seats: 2, live: false, full: false)
+        let studyLive = TilesLayout(size: CGSize(width: 792, height: 770), seats: 2, live: true, full: false)
         XCTAssertEqual(study.columns, 11)
         XCTAssertEqual(study.rows, 10)
-        XCTAssertEqual(study.boardWidth, 504, accuracy: 1)
-        XCTAssertEqual(study.boardHeight, 460, accuracy: 1)
+        // Video frames are always reserved identically in solo and live play, and no bottom status block steals board height.
+        XCTAssertEqual(study.boardWidth, studyLive.boardWidth, accuracy: 0.5)
+        XCTAssertEqual(study.boardHeight, studyLive.boardHeight, accuracy: 0.5)
+        XCTAssertGreaterThan(study.boardWidth, 500)
         XCTAssertEqual(study.scoreWidth, study.boardWidth)
         XCTAssertEqual(study.rackWidth, 388)
         XCTAssertEqual(study.bagWidth, 42)

@@ -14,7 +14,7 @@ extension HouseRules {
     var tableSummary: String {
         switch kind {
         case .pitch: return "\(pitchMode) to \(target) · \(pitchPartners)"
-        case .rollingGreen: return "\(count("deck_count")) decks · \(count("hand_size")) cards each"
+        case .rollingGreen: return "\(count("deck_count")) decks · 3s to Kings · \(flag("draw_on_knock") ? "Draw on knock" : "Knocker is done")"
         case .nerts: return "\(count("nerts_pile_size"))-card pile · Flip \(count("flip_count")) · To \(target)"
         case .cribbage: return "\(target) holes · \(boardCount)"
         case .bridge: return "\(bridgeScore) · \(flag("allow_undo_agreement") ? "Agreed takebacks" : "No takebacks")"
@@ -28,7 +28,9 @@ struct TableMenuSheet: View {
     let closeThen: (@escaping () -> Void) -> Void
     @Environment(\.dismiss) private var dismiss
     @Environment(\.tableSeats) private var tableSeats
+    @Environment(TableMenuExtras.self) private var menuExtras: TableMenuExtras?
     @State private var panel: Panel?
+    @State private var confirmingGameAction: TableMenuAction?
     @State private var endingID: String?
     @State private var confirmExit = false
     @State private var confirmRound = false
@@ -53,7 +55,7 @@ struct TableMenuSheet: View {
     private func estimatedHeight(for snapshot: SeatViewSnapshot?) -> CGFloat {
         var total: CGFloat = 104 + 18
         if let snapshot {
-            var toolRows = 1
+            var toolRows = 1 + (menuExtras?.gameActions.count ?? 0)
             if snapshot.pitchState()?.lastTrick != nil { toolRows += 1 }
             if let bridge = snapshot.bridgeState() {
                 if bridge.lastTrick != nil { toolRows += 1 }
@@ -62,6 +64,11 @@ struct TableMenuSheet: View {
             }
             if let tiles = snapshot.tilesState(), tiles.legal.canLookupWord || tiles.pendingChallenge != nil { toolRows += 1 }
             if snapshot.phase == "play", snapshot.rollingGreenState()?.legal.endRound == true { toolRows += 1 }
+            if let nerts = snapshot.nertsState(), !snapshot.finished,
+               snapshot.phase != "round_summary" && snapshot.phase != "game_over",
+               nerts.legal.canVoteStuck || (nerts.board(for: snapshot.seat ?? "")?.stuckVoted == true) {
+                toolRows += 1
+            }
             total += CGFloat(toolRows) * 56 + 14
             total += 126 + 14 // preferences (House Rules + Settings)
         } else {
@@ -131,6 +138,23 @@ struct TableMenuSheet: View {
         .onChange(of: snapshot?.kind) { _, _ in panel = nil }
         .onChange(of: live?.isAdmin) { _, isAdmin in
             if panel == .house && isAdmin != true { panel = nil }
+        }
+        .alert(
+            confirmingGameAction?.confirmTitle ?? "",
+            isPresented: Binding(
+                get: { confirmingGameAction != nil },
+                set: { if !$0 { confirmingGameAction = nil } }
+            ),
+            presenting: confirmingGameAction
+        ) { action in
+            Button(action.confirmActionLabel ?? action.title, role: action.destructive ? .destructive : nil) {
+                closeThen { action.perform() }
+            }
+            Button("Keep playing", role: .cancel) {}
+        } message: { action in
+            if let msg = action.confirmMessage {
+                Text(msg)
+            }
         }
     }
 
@@ -220,6 +244,36 @@ struct TableMenuSheet: View {
                     scores
                     divider
                     guide
+                }
+            }
+            if let actions = menuExtras?.gameActions, !actions.isEmpty {
+                ForEach(actions) { action in
+                    divider
+                    row(action.title, action.icon, detail: action.detail, destructive: action.destructive) {
+                        if action.confirmTitle != nil {
+                            confirmingGameAction = action
+                        } else {
+                            closeThen { action.perform() }
+                        }
+                    }
+                }
+            }
+            if let nerts = view.nertsState(), !view.finished,
+               view.phase != "round_summary" && view.phase != "game_over" {
+                let myBoard = nerts.board(for: view.seat ?? "")
+                let votes = nerts.players.filter(\.stuckVoted).count
+                let total = nerts.players.count
+                if myBoard?.stuckVoted == true {
+                    divider
+                    row("Voted stuck ✓", "hand.raised.fill", detail: "\(votes) of \(total) players") {}
+                        .disabled(true)
+                } else if nerts.legal.canVoteStuck {
+                    divider
+                    row("We’re stuck", "hand.raised", detail: votes > 0 ? "\(votes) of \(total) voted" : "Flip 1 card if everyone agrees") {
+                        closeThen {
+                            session.submitTableAction(["action": "vote_stuck"])
+                        }
+                    }
                 }
             }
             if let pitch = view.pitchState(), let trick = pitch.lastTrick {

@@ -144,33 +144,98 @@ enum BeaconLightDirection: Equatable, Sendable {
     case leading
 }
 
-// MARK: - Shared Live WebRTC Camera Feed Layer (Used by TableSeatPod & PitchCamera)
+// MARK: - Shared table camera
 
-struct TableCameraFeedView<Fallback: View>: View {
+struct TableCamera<Caption: View>: View {
     let seatID: String
     let isSelf: Bool
     let videoState: SeatVideoState
-    @ViewBuilder let fallback: () -> Fallback
+    let width: CGFloat
+    let height: CGFloat
+    let typeSize: CGFloat
+    var playerName: String? = nil
+    var highlight: Color? = nil
+    @ViewBuilder let caption: () -> Caption
 
     @Environment(LiveVideoManager.self) private var videoManager: LiveVideoManager?
 
-    var body: some View {
+    private var hasCamera: Bool {
+        if case .liveCamera = videoState { return true }
+        return false
+    }
+
+    private var placeholder: some View {
+        let icon = videoState == .liveOffline ? "wifi.slash" : videoState == .liveExternalCall ? "phone.fill" : "video.slash"
+        return LinearGradient(
+            colors: [Color(red: 0.12, green: 0.21, blue: 0.18), Color(red: 0.06, green: 0.11, blue: 0.10)],
+            startPoint: .topLeading, endPoint: .bottomTrailing
+        )
+        .overlay {
+            HStack(spacing: 4) {
+                Image(systemName: icon)
+                if case .liveAudioOnly = videoState {
+                    Image(systemName: "mic.fill").foregroundStyle(HousePalette.liveEmerald)
+                }
+            }
+            .font(.system(size: min(26, height * 0.26), weight: .medium))
+            .foregroundStyle(.white.opacity(0.64))
+            .padding(.bottom, min(height * 0.42, typeSize * 1.65))
+        }
+        .accessibilityHidden(true)
+    }
+
+    @ViewBuilder
+    private var feed: some View {
         let _ = videoManager?.trackRevision ?? 0
         #if canImport(WebRTC) && canImport(UIKit)
-        if isSelf, case .liveCamera = videoState,
-           let selfTrack = videoManager?.selfVideoTrack
-        {
+        if isSelf, hasCamera, let selfTrack = videoManager?.selfVideoTrack {
             LiveVideoTrackView(track: selfTrack, mirror: true)
-        } else if !isSelf, case .liveCamera = videoState,
-                  let liveTrack = videoManager?.remoteVideoTrack(for: seatID)
-        {
-            LiveVideoTrackView(track: liveTrack, mirror: false)
+        } else if !isSelf, hasCamera, let track = videoManager?.remoteVideoTrack(for: seatID) {
+            LiveVideoTrackView(track: track, mirror: false)
         } else {
-            fallback()
+            placeholder
         }
         #else
-        fallback()
+        placeholder
         #endif
+    }
+
+    var body: some View {
+        let resolvedTypeSize: CGFloat = playerName.map {
+            CGFloat(PlayerName.displayFontSize(for: $0, preferred: Double(typeSize)))
+        } ?? typeSize
+        let resolvedMinScale: CGFloat = playerName.map {
+            CGFloat(PlayerName.minimumScaleFactor(for: $0, nominalSize: Double(resolvedTypeSize)))
+        } ?? 0.8
+        let frame = RoundedRectangle(cornerRadius: min(10, width * 0.11), style: .continuous)
+        let radius = min(7, resolvedTypeSize * 0.34)
+        let island = UnevenRoundedRectangle(topLeadingRadius: radius, topTrailingRadius: radius)
+        let outerPad = playerName != nil && width < 82 ? min(3, width * 0.03) : min(10, width * 0.075)
+        feed
+            .frame(width: width, height: height)
+            .clipShape(frame)
+            .overlay {
+                frame.strokeBorder(
+                    highlight ?? .white.opacity(0.23),
+                    style: StrokeStyle(lineWidth: highlight == nil ? 1 : 2,
+                                       dash: hasCamera || highlight != nil ? [] : [3.5, 3])
+                )
+            }
+            // Keep the moving turn marker outside the clipping mask of the feed.
+            .overlay(alignment: .bottom) {
+                caption()
+                    .font(.system(size: resolvedTypeSize, weight: .semibold))
+                    .lineLimit(playerName != nil ? 2 : 1)
+                    .multilineTextAlignment(.center)
+                    .minimumScaleFactor(resolvedMinScale)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .foregroundStyle(Color(red: 1, green: 0.98, blue: 0.93))
+                    .padding(.horizontal, min(resolvedTypeSize * 0.42, width * 0.05))
+                    .padding(.vertical, max(1.5, resolvedTypeSize * 0.11))
+                    .background(Color(red: 0.012, green: 0.071, blue: 0.059).opacity(0.78), in: island)
+                    .padding(.horizontal, outerPad)
+                    .allowsHitTesting(false)
+            }
     }
 }
 
@@ -249,6 +314,7 @@ struct TrickCascadeMetrics {
 struct TableSeatPod: View {
     let name: String
     let videoState: SeatVideoState
+    var floorName: String? = nil
     var seatID: String? = nil
     var isSelf: Bool = false
     var stat: String? = nil
@@ -272,53 +338,13 @@ struct TableSeatPod: View {
     }
 
     private var videoWidth: CGFloat {
-        if compact { return horizontalCompact ? 56 : 64 }
+        if compact { return horizontalCompact ? 66 : 72 }
         return 92
     }
 
     private var videoHeight: CGFloat {
-        if compact { return horizontalCompact ? 42 : 48 }
+        if compact { return horizontalCompact ? 46 : 52 }
         return 69
-    }
-
-    private var monogram: String {
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let first = trimmed.first else { return "?" }
-        return String(first).uppercased()
-    }
-
-    private var warmAvatarTint: Color {
-        if isSelf {
-            return Color(red: 46.0 / 255.0, green: 88.0 / 255.0, blue: 72.0 / 255.0)
-        }
-        let hash = abs(name.unicodeScalars.reduce(17) { ($0 &* 31) &+ Int($1.value) })
-        let tones: [Color] = [
-            Color(red: 48.0 / 255.0, green: 86.0 / 255.0, blue: 72.0 / 255.0),
-            Color(red: 72.0 / 255.0, green: 78.0 / 255.0, blue: 58.0 / 255.0),
-            Color(red: 50.0 / 255.0, green: 74.0 / 255.0, blue: 88.0 / 255.0),
-            Color(red: 82.0 / 255.0, green: 66.0 / 255.0, blue: 60.0 / 255.0),
-        ]
-        return tones[hash % tones.count]
-    }
-
-    /// Strict border exclusivity: ONLY `isActiveTurn` receives `#F4B942`.
-    private var frameBorderColor: Color {
-        if isActiveTurn { return HousePalette.beaconAmber }
-        switch videoState {
-        case .liveCamera(let speaking) where speaking,
-             .liveAudioOnly(let speaking) where speaking:
-            return HousePalette.liveEmerald.opacity(0.85)
-        case .liveCamera:
-            return HousePalette.hairlineStrong
-        case .soloStandIn:
-            return HousePalette.chromeHairline
-        default:
-            return HousePalette.hairline
-        }
-    }
-
-    private var frameBorderWidth: CGFloat {
-        isActiveTurn ? 2.5 : 1.0
     }
 
     var body: some View {
@@ -407,9 +433,17 @@ struct TableSeatPod: View {
         let topBadgeInset: CGFloat = (compact && horizontalCompact) ? 9 : (compact ? 10 : 11)
         let horizontalBadgeInset: CGFloat = nertsCount != nil ? 9 : (compact ? 4 : 3)
         return VStack(spacing: compact ? 3 : 4.5) {
-            ZStack {
-                smallVideoWindow
+            TableCamera(
+                seatID: resolvedSeatID, isSelf: isSelf, videoState: videoState,
+                width: videoWidth, height: videoHeight, typeSize: compact ? 12 : 14,
+                playerName: floorName ?? name,
+                highlight: isActiveTurn ? HousePalette.beaconAmber : nil
+            ) {
+                Text(name)
+                    .foregroundStyle(isActiveTurn ? HousePalette.beaconAmber : .white)
             }
+            .shadow(color: isActiveTurn ? HousePalette.beaconAmber.opacity(0.46) : .black.opacity(0.32),
+                    radius: isActiveTurn ? 14 : 5, y: isActiveTurn ? 1 : 2)
             .overlay(alignment: .top) {
                 if isActiveTurn {
                     TurnBeaconPill(label: turnLabel, compact: compact)
@@ -425,7 +459,7 @@ struct TableSeatPod: View {
             .padding(.top, topBadgeInset)
             .padding(.horizontal, horizontalBadgeInset)
 
-            VStack(spacing: 1.5) {
+            if isDealer || accentRing != nil || deckSwatch != nil || statLineText != nil {
                 HStack(spacing: 4.5) {
                     if isDealer {
                         DealerPuckView(size: compact ? 15 : 18)
@@ -439,165 +473,17 @@ struct TableSeatPod: View {
                     if let deckSwatch {
                         CardBackView(nerts: deckSwatch, width: compact ? 13 : 18)
                     }
-                    Text(name)
-                        .font(.system(size: compact ? 12 : 14, weight: .bold))
-                        .foregroundStyle(isActiveTurn ? HousePalette.beaconAmber : HousePalette.textPrimary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.84)
-                }
-
-                if let line = statLineText {
-                    Text(line)
-                        .font(.system(size: compact ? 10.5 : 12, weight: .medium).monospacedDigit())
-                        .foregroundStyle(HousePalette.textSecondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.84)
+                    if let line = statLineText {
+                        Text(line)
+                            .font(.system(size: compact ? 10.5 : 12, weight: .medium).monospacedDigit())
+                            .foregroundStyle(HousePalette.textSecondary)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.84)
+                    }
                 }
             }
         }
         .frame(minWidth: compact ? 66 : 96)
-    }
-
-    @ViewBuilder
-    var smallVideoWindow: some View {
-        let radius: CGFloat = compact ? 9 : 11
-
-        ZStack {
-            TableCameraFeedView(seatID: resolvedSeatID, isSelf: isSelf, videoState: videoState) {
-                fallbackSeatCanvas(radius: radius)
-            }
-
-            // Dedicated non-overlapping corner status glyph
-            VStack {
-                Spacer(minLength: 0)
-                HStack {
-                    Spacer(minLength: 0)
-                    videoCornerGlyph
-                        .padding(compact ? 3 : 4)
-                }
-            }
-        }
-        .frame(width: videoWidth, height: videoHeight)
-        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .strokeBorder(
-                    frameBorderColor,
-                    style: videoState == .liveOffline
-                        ? StrokeStyle(lineWidth: 1, dash: [3.5, 3])
-                        : StrokeStyle(lineWidth: frameBorderWidth)
-                )
-        )
-        .shadow(
-            color: isActiveTurn ? HousePalette.beaconAmber.opacity(0.46) : Color.black.opacity(0.32),
-            radius: isActiveTurn ? 14 : 5,
-            y: isActiveTurn ? 1 : 2
-        )
-    }
-
-    @ViewBuilder
-    private func fallbackSeatCanvas(radius: CGFloat) -> some View {
-        switch videoState {
-        case .soloStandIn:
-            RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .fill(
-                    LinearGradient(
-                        colors: [
-                            Color(red: 13.0 / 255.0, green: 36.0 / 255.0, blue: 27.0 / 255.0),
-                            Color(red: 7.0 / 255.0, green: 21.0 / 255.0, blue: 16.0 / 255.0),
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
-            Circle()
-                .fill(warmAvatarTint.opacity(isSelf ? 0.56 : 0.42))
-                .frame(width: videoHeight * 0.56, height: videoHeight * 0.56)
-                .offset(x: compact ? -4 : -6, y: -2)
-            Text(monogram)
-                .font(.system(size: compact ? 14 : 20, weight: .bold, design: .serif))
-                .foregroundStyle(isSelf ? HousePalette.textPrimary : HousePalette.textSecondary.opacity(0.92))
-                .offset(x: compact ? -4 : -6, y: -2)
-
-        case .liveCamera:
-            RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .fill(
-                    LinearGradient(
-                        colors: [warmAvatarTint.opacity(0.92), warmAvatarTint.opacity(0.62)],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                )
-            Circle()
-                .fill(Color.white.opacity(0.14))
-                .frame(width: videoHeight * 0.56, height: videoHeight * 0.56)
-            Text(monogram)
-                .font(.system(size: compact ? 14 : 20, weight: .bold, design: .serif))
-                .foregroundStyle(HousePalette.textPrimary)
-
-        case .liveAudioOnly:
-            RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .fill(warmAvatarTint.opacity(0.46))
-            Circle()
-                .fill(Color.white.opacity(0.10))
-                .frame(width: videoHeight * 0.54, height: videoHeight * 0.54)
-                .offset(x: compact ? -4 : -5, y: -1)
-            Text(monogram)
-                .font(.system(size: compact ? 14 : 19, weight: .bold, design: .serif))
-                .foregroundStyle(HousePalette.textPrimary.opacity(0.92))
-                .offset(x: compact ? -4 : -5, y: -1)
-
-        case .liveExternalCall:
-            RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .fill(HousePalette.well.opacity(0.88))
-            Text(monogram)
-                .font(.system(size: compact ? 13 : 19, weight: .bold, design: .serif))
-                .foregroundStyle(HousePalette.textSecondary)
-                .offset(x: compact ? -4 : -5, y: -1)
-
-        case .liveOffline:
-            RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .fill(HousePalette.well.opacity(0.58))
-            Text(monogram)
-                .font(.system(size: compact ? 13 : 18, weight: .bold, design: .serif))
-                .foregroundStyle(HousePalette.textMuted.opacity(0.55))
-        }
-    }
-
-    @ViewBuilder
-    private var videoCornerGlyph: some View {
-        switch videoState {
-        case .soloStandIn:
-            Image(systemName: "video.slash.fill")
-                .font(.system(size: compact ? 8.5 : 10, weight: .semibold))
-                .foregroundStyle(HousePalette.textSecondary.opacity(0.76))
-                .padding(.horizontal, compact ? 3.5 : 4.5)
-                .padding(.vertical, compact ? 2 : 2.5)
-                .background(Color.black.opacity(0.54), in: RoundedRectangle(cornerRadius: 4.5, style: .continuous))
-
-        case .liveCamera(let speaking):
-            Circle()
-                .fill(speaking ? HousePalette.liveEmerald : HousePalette.liveEmerald.opacity(0.75))
-                .frame(width: compact ? 6.5 : 7.5, height: compact ? 6.5 : 7.5)
-                .overlay(Circle().strokeBorder(Color.black.opacity(0.55), lineWidth: 1))
-
-        case .liveAudioOnly:
-            Image(systemName: "mic.fill")
-                .font(.system(size: compact ? 8 : 9.5, weight: .bold))
-                .foregroundStyle(HousePalette.liveEmerald)
-                .padding(compact ? 2.5 : 3.5)
-                .background(Color.black.opacity(0.55), in: Circle())
-
-        case .liveExternalCall:
-            Image(systemName: "phone.fill")
-                .font(.system(size: compact ? 7.5 : 9, weight: .bold))
-                .foregroundStyle(HousePalette.textPrimary)
-                .padding(compact ? 2.5 : 3.5)
-                .background(Color.black.opacity(0.55), in: Circle())
-
-        case .liveOffline:
-            EmptyView()
-        }
     }
 
     private var accessibilitySummary: String {
@@ -762,6 +648,7 @@ struct ParlorPlayerDock<FanContent: View, UtilityContent: View>: View {
     let handedness: Handedness
     let selfName: String
     let selfVideoState: SeatVideoState
+    var selfFloorName: String? = nil
     var selfSeatID: String? = nil
     var selfStat: String? = nil
     var isDealer: Bool = false
@@ -792,6 +679,7 @@ struct ParlorPlayerDock<FanContent: View, UtilityContent: View>: View {
         TableSeatPod(
             name: selfName,
             videoState: selfVideoState,
+            floorName: selfFloorName,
             seatID: selfSeatID,
             isSelf: true,
             stat: selfStat,
@@ -881,5 +769,63 @@ struct DealAgainButton: View {
         }
         .buttonStyle(InvitationButton())
         .frame(maxWidth: 260)
+    }
+}
+
+// MARK: - Unobtrusive Non-Reflowing Table Toast Center
+
+@MainActor
+@Observable
+final class TableToastCenter {
+    enum Tone: Equatable {
+        case info
+        case warning
+        case error
+    }
+
+    struct Toast: Equatable, Identifiable {
+        let id = UUID()
+        let key: String
+        let title: String
+        let detail: String?
+        let tone: Tone
+    }
+
+    var current: Toast?
+    private var lastKey: String?
+    private var dismissTask: Task<Void, Never>?
+
+    func post(key: String, title: String, detail: String? = nil, tone: Tone = .info, duration: Double = 4.2) {
+        let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanTitle.isEmpty else { return }
+        let dedupe = key.isEmpty ? "\(tone)|\(cleanTitle)|\(detail ?? "")" : key
+        guard lastKey != dedupe else { return }
+        lastKey = dedupe
+        dismissTask?.cancel()
+        let cleanDetail = detail?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let toast = Toast(
+            key: dedupe,
+            title: cleanTitle,
+            detail: (cleanDetail?.isEmpty == false) ? cleanDetail : nil,
+            tone: tone
+        )
+        current = toast
+        if duration > 0 {
+            let toastID = toast.id
+            dismissTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(Int(duration * 1000)))
+                guard !Task.isCancelled, self?.current?.id == toastID else { return }
+                self?.current = nil
+            }
+        }
+    }
+
+    func clear(resetKey: Bool = false) {
+        dismissTask?.cancel()
+        dismissTask = nil
+        current = nil
+        if resetKey {
+            lastKey = nil
+        }
     }
 }

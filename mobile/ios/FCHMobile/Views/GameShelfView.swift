@@ -226,7 +226,7 @@ extension HouseRules {
             : nil
         let details: String = switch kind {
         case .pitch: "\(pitchMode) to \(target)"
-        case .rollingGreen: "\(count("deck_count")) decks"
+        case .rollingGreen: "\(count("deck_count")) decks · 3s to Kings"
         case .nerts: "\(count("nerts_pile_size"))-card pile"
         case .cribbage: "\(target) holes"
         case .bridge: bridgeScore
@@ -265,7 +265,7 @@ struct GameMiniature: View {
                 fan(rules.pitchFan, spread: 16)
             case .rollingGreen:
                 ForEach(0..<11, id: \.self) { i in
-                    CardBackView(width: cardWidth * 0.5)
+                    CardBackView(nerts: CardBackView.nertsDecks[i % 4], width: cardWidth * 0.5)
                         .offset(y: -cardWidth * 0.44)
                         .rotationEffect(.degrees(Double(i) * 360 / 11))
                 }

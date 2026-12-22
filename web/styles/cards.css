@@ -378,10 +378,10 @@
   max-width: 112%;
   padding: 2px 6px;
   color: #f6f4e9;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font: 650 clamp(11.5px, 1.4vw, 13.5px)/1.25 system-ui, -apple-system, sans-serif;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+  font: 650 max(var(--player-name-min, 10px), calc(clamp(11.5px, 1.4vw, 13.5px) * var(--player-name-scale, 1)))/1.16 system-ui, -apple-system, sans-serif;
   border-radius: 999px;
 }
 
@@ -483,7 +483,8 @@
   color: #27201a;
   white-space: nowrap;
 }
-.peek-col.is-mine .peek-hdr { max-width: 84px; overflow: hidden; text-overflow: ellipsis; }
+.peek-hdr .fch-player-name { --player-name-nominal: 11px; }
+.peek-col.is-mine .peek-hdr { max-width: 102px; overflow: hidden; text-overflow: ellipsis; }
 .peek-num { position: relative; display: inline-block; font-variant-numeric: tabular-nums; line-height: 1.15; }
 .peek-num.crossed { min-width: 22px; padding: 0 2px; font: 500 11px/1.15 ui-rounded, system-ui, sans-serif; color: #70675c; }
 .peek-num.crossed .paper-slash-svg {
@@ -494,7 +495,7 @@
   width: calc(100% + 8px);
   height: calc(100% + 2px);
 }
-.peek-num.current { font: 800 15.5px/1.15 ui-rounded, system-ui, sans-serif; color: #1f1a16; padding-top: 1px; }
+.peek-num.current { font: 800 17px/1.15 ui-rounded, system-ui, sans-serif; color: #1f1a16; padding-top: 1px; }
 
 .peek-bridge-grid { display: flex; flex-direction: column; min-width: 68px; }
 .peek-bridge-hdr {
@@ -527,6 +528,17 @@
   color: #1f1a16;
 }
 .peek-bridge-hdr span, .peek-bridge-nums strong { padding: 0 5px; text-align: center; }
+.peek-bridge-detail {
+  margin-top: 3px;
+  padding-top: 3px;
+  border-top: 1px solid rgba(46, 40, 34, 0.22);
+  text-align: center;
+  font: 800 10px/1.15 system-ui, -apple-system, sans-serif;
+  font-variant-numeric: tabular-nums;
+  color: #27201a;
+  white-space: nowrap;
+}
+.peek-bridge-detail.is-red { color: #b81d2c; }
 
 /* Plain Unlined Family-Notebook Score Sheet */
 .paper-pad {
@@ -544,10 +556,11 @@
 }
 .paper-pad-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
 .paper-pad-table thead th {
+  --paper-col-size: 15px;
   padding: 0 4px 12px;
   text-align: center;
   color: #27201a;
-  font: 700 15px/1.2 ui-serif, Georgia, serif;
+  font: 700 var(--paper-col-size)/1.2 ui-serif, Georgia, serif;
   border: none;
   vertical-align: bottom;
 }
@@ -555,19 +568,21 @@
   display: inline-block;
   padding: 0 2px 3px;
   border-bottom: 1.5px solid rgba(46, 40, 34, 0.78);
+  font-size: max(var(--player-name-min, 10px), calc(var(--paper-col-size, 15px) * var(--player-name-scale, 1)));
   max-width: 100%;
   overflow-wrap: anywhere;
   white-space: normal;
 }
+.paper-col-name .fch-player-name { --player-name-nominal: var(--paper-col-size, 15px); }
 .paper-col-sub {
   display: block;
   margin-top: 3px;
-  font: 500 10px/1.15 system-ui, -apple-system, sans-serif;
+  font: 500 11px/1.22 system-ui, -apple-system, sans-serif;
   color: #70675c;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
+.paper-col-sub .fch-player-name { --player-name-nominal: 12px; }
 .paper-pad-table tbody td { padding: 5px 3px; text-align: center; border: none; vertical-align: middle; }
 .paper-pad-blank-space { height: 120px; }
 .paper-cell-note {
@@ -617,7 +632,8 @@
 .bridge-tpad-vrule { background: rgba(46, 40, 34, 0.78); }
 .bridge-tpad-hdr { text-align: center; padding: 2px 8px 10px; }
 .bridge-tpad-hdr strong { display: block; font: 900 17px/1.1 ui-serif, Georgia, serif; letter-spacing: 0.08em; color: #1f1a16; }
-.bridge-tpad-hdr span { font: 500 10.5px/1.2 system-ui, sans-serif; color: #70675c; }
+.bridge-tpad-hdr .bridge-tpad-names { display: block; font: 500 11px/1.25 system-ui, sans-serif; color: #70675c; overflow-wrap: anywhere; }
+.bridge-tpad-hdr .fch-player-name { --player-name-nominal: 12px; }
 .bridge-tpad-above-col {
   min-height: 76px;
   display: flex;

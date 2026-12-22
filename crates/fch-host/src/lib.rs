@@ -358,6 +358,7 @@ pub fn router(host: SharedHost) -> Router {
         }))
         .route("/games/prints.js", get(|| asset("text/javascript", include_str!("../../../web/games/prints.js"))))
         .route("/app.js", get(|| asset("text/javascript", include_str!("../../../web/app.js"))))
+        .route("/player-name.js", get(|| asset("text/javascript", include_str!("../../../web/player-name.js"))))
         .route("/settings.js", get(|| asset("text/javascript", include_str!("../../../web/settings.js"))))
         .route("/qr.js", get(|| asset("text/javascript", include_str!("../../../web/qr.js"))))
         .route("/rules-ui.js", get(|| asset("text/javascript", include_str!("../../../web/rules-ui.js"))))
@@ -728,8 +729,12 @@ async fn api_seat_name(
     let token = HostRuntime::extract_bearer(&headers).ok_or(StatusCode::UNAUTHORIZED)?;
     let mut g = host.inner.lock().unwrap();
     let (id, _) = HostRuntime::resolve_seat_or_admin(&g, &token)?;
-    let name: String = body.name.trim().chars().take(32).collect();
-    if name.is_empty() || name.chars().any(char::is_control) {
+    let raw = body.name.trim();
+    if raw.is_empty() || raw.chars().any(char::is_control) {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    let name = fch_core::sanitize_player_name(raw);
+    if name.is_empty() {
         return Err(StatusCode::BAD_REQUEST);
     }
     let seat = g
@@ -1595,8 +1600,7 @@ mod tests {
             .unwrap()
             .id
             .clone();
-        let mut rules = default_rules(GameKind::RollingGreen);
-        rules["target_score"] = json!(25);
+        let rules = default_rules(GameKind::RollingGreen);
         let _ = api_game_start(
             State(host.clone()),
             auth(&token),
@@ -1612,7 +1616,8 @@ mod tests {
         for action in [
             json!({"action": "quick_wash"}),
             json!({"action": "start_deal"}),
-            json!({"action": "end_round", "round_scores": {(sam): -3, (jo.clone()): 26}}),
+            json!({"action": "end_round", "round_scores": {(sam): 26, (jo.clone()): 8}}),
+            json!({"action": "finish_session"}),
         ] {
             let _ = api_game_action(
                 State(host.clone()),
@@ -1677,8 +1682,8 @@ mod tests {
         assert_eq!(
             next["history"][0]["results"],
             json!([
-                {"names": ["Sam"], "score": -3, "won": false},
-                {"names": ["Jo"], "score": 26, "won": true},
+                {"names": ["Sam"], "score": 26, "won": false},
+                {"names": ["Jo"], "score": 8, "won": true},
             ])
         );
         let _ = std::fs::remove_file(path);
@@ -1930,6 +1935,26 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(renamed["name"], "Jo Lee");
+        let Json(clamped) = api_seat_name(
+            State(host.clone()),
+            guest.clone(),
+            Json(SeatName {
+                name: "Grandma Margaret Rose".into(),
+            }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(clamped["name"], "Grandma Margaret");
+        let Json(restored) = api_seat_name(
+            State(host.clone()),
+            guest.clone(),
+            Json(SeatName {
+                name: "Jo Lee".into(),
+            }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(restored["name"], "Jo Lee");
         let (error, _) = api_game_start(
             State(host.clone()),
             guest.clone(),

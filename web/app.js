@@ -1,9 +1,10 @@
 import { resolveGameRules, summarizeRules, openRules, gamePiece } from './rules-ui.js';
 import { applyPrefs, loadPrefs, savePrefs, openSettings, confirmChoice, element, tableMenu, bindDialogBackdrop, blurPointerFocus, focusIfKeyboard } from './settings.js';
+import { attachPlayerNameInput, sanitizePlayerName } from './player-name.js';
 import { linkQR } from './qr.js';
 import { VideoHangout } from './video.js';
 import { roadBack } from './games/pitch-deck.js';
-import { renderSeatPod, openPaperPadOverlay } from './games/common.js';
+import { renderSeatPod, openPaperPadOverlay, clearTableToast } from './games/common.js';
 import { renderPitch } from './games/pitch.js';
 import { renderTiles } from './games/tiles.js';
 import { renderNerts } from './games/nerts.js';
@@ -474,6 +475,7 @@ function prepareEntry(code, info, seat = null, isPrivate = false) {
   show('door-other', Boolean(seat && code && !isPrivate));
   name.disabled = Boolean(seat);
   name.value = seat?.name || state.prefs.display_name;
+  const { sync: syncGuestName } = attachPlayerNameInput(name);
   mic.checked = !external && state.prefs.auto_join_audio;
   cam.checked = !external && state.prefs.auto_join_camera && state.prefs.video_layout !== 'audio_only';
   const plan = info.invitation;
@@ -487,11 +489,12 @@ function prepareEntry(code, info, seat = null, isPrivate = false) {
   el('door-other').onclick = e => attempt(e.currentTarget, 'door-status', async () => {
     await openInvitation(code);
     name.value = '';
+    syncGuestName();
     name.focus();
   });
   el('join-form').onsubmit = e => {
     e.preventDefault();
-    const guest_name = name.value.trim();
+    const guest_name = sanitizePlayerName(name.value);
     if (!guest_name) {
       el('door-status').textContent = 'Enter your name so the table knows who’s joining.';
       return name.focus();
@@ -661,6 +664,7 @@ function renderHouse(house) {
   if (house.invitation?.game) state.selectedGame = house.invitation.game;
   if (!house.active_game) {
     if (state.activeView) {
+      clearTableToast(el('game-root'), { resetKey: true });
       el('game-root').replaceChildren();
       el('visitors').replaceChildren();
       el('visitors').signature = null;
@@ -1000,6 +1004,7 @@ function renderGameView(view) {
   const previous = state.activeView;
   if (previous?.finished && !view.finished) state.viewingLobby = false;
   const newGame = !previous || previous.kind !== view.kind || previous.seat !== view.seat || previous.version > view.version;
+  if (newGame) clearTableToast(el('game-root'), { resetKey: true });
   if (newGame || previous.version !== view.version) el('table-feedback').textContent = '';
   if (newGame && !(view.finished && state.viewingLobby)) state.selectedGame = view.kind;
   if (newGame && !view.finished && view.state.seats && !view.state.seats.includes(state.house.your_seat_id)) {

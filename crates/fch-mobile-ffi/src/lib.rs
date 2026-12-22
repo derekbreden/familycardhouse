@@ -747,14 +747,15 @@ mod tests {
         assert_eq!(pushed["ok"], true, "push_wash failed: {pushed}");
         assert!(pushed["view"]["state"]["wash_energy"].as_u64().unwrap() > 0);
 
-        // Deal cards from the wash circle into private hands.
+        // Deal cards from the wash circle into private hands (Threes = 3 each).
         let dealt = call_action(handle, "b", json!({ "action": "start_deal" }));
         assert_eq!(dealt["ok"], true, "start_deal failed: {dealt}");
         assert_eq!(dealt["view"]["phase"], "play");
-        assert_eq!(dealt["view"]["state"]["your_hand"].as_array().unwrap().len(), 7);
+        assert_eq!(dealt["view"]["state"]["round_rank"], 3);
+        assert_eq!(dealt["view"]["state"]["your_hand"].as_array().unwrap().len(), 3);
         assert_eq!(
             dealt["views"]["c"]["state"]["your_hand"].as_array().unwrap().len(),
-            7
+            3
         );
 
         fch_ffi_destroy_game(handle);

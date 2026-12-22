@@ -73,6 +73,97 @@ public enum VideoLayoutPref: String, CaseIterable, Codable, Equatable, Hashable,
     ]
 }
 
+/// Canonical player display-name hard limit and tiered typography scale.
+///
+/// Anywhere the user types their name, the field clamps live to `maxLength` characters
+/// and renders at the tier size matching its length. Every display surface renders each
+/// player's name at least that tier size.
+public enum PlayerName {
+    public static let maxLength = 16
+
+    public struct Tier: Equatable, Hashable, Sendable {
+        public let index: Int
+        public let maxLength: Int
+        public let fontSize: Double
+
+        public var scaleRatio: Double { fontSize / 16.0 }
+
+        public init(index: Int, maxLength: Int, fontSize: Double) {
+            self.index = index
+            self.maxLength = maxLength
+            self.fontSize = fontSize
+        }
+    }
+
+    public static let tiers: [Tier] = [
+        Tier(index: 0, maxLength: 5, fontSize: 16),
+        Tier(index: 1, maxLength: 8, fontSize: 14),
+        Tier(index: 2, maxLength: 12, fontSize: 12),
+        Tier(index: 3, maxLength: 16, fontSize: 10),
+    ]
+
+    /// Clamps live typing/pasted text to `maxLength` characters without trimming trailing
+    /// spaces mid-word.
+    public static func clampTyping(_ raw: String) -> String {
+        var cleaned = ""
+        cleaned.reserveCapacity(min(raw.count, maxLength))
+        for ch in raw {
+            if ch.isNewline || ch == "\t" {
+                cleaned.append(" ")
+            } else if ch.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) {
+                cleaned.append(ch)
+            }
+            if cleaned.count >= maxLength { break }
+        }
+        return cleaned
+    }
+
+    /// Normalizes a committed/stored display name (trims edges, strips control characters,
+    /// enforces `maxLength`).
+    public static func sanitize(_ raw: String) -> String {
+        var cleaned = ""
+        cleaned.reserveCapacity(raw.count)
+        for ch in raw {
+            if ch.isNewline || ch == "\t" {
+                cleaned.append(" ")
+            } else if ch.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) }) {
+                cleaned.append(ch)
+            }
+        }
+        let trimmed = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
+        return String(trimmed.prefix(maxLength)).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    public static func tier(for raw: String) -> Tier {
+        let clamped = clampTyping(raw)
+        let leadingTrimmed = clamped.drop(while: { $0.isWhitespace })
+        let len = leadingTrimmed.count
+        for tier in tiers where len <= tier.maxLength {
+            return tier
+        }
+        return tiers[tiers.count - 1]
+    }
+
+    public static func tierIndex(for raw: String) -> Int {
+        tier(for: raw).index
+    }
+
+    public static func fontSize(for raw: String) -> Double {
+        tier(for: raw).fontSize
+    }
+
+    public static func displayFontSize(for raw: String, preferred: Double) -> Double {
+        let t = tier(for: raw)
+        return max(t.fontSize, preferred * t.scaleRatio)
+    }
+
+    public static func minimumScaleFactor(for raw: String, nominalSize: Double) -> Double {
+        let floor = fontSize(for: raw)
+        guard nominalSize > 0 else { return 1.0 }
+        return min(1.0, floor / nominalSize)
+    }
+}
+
 /// Personal display and call preferences kept on the player's own device.
 /// Travels across every house visited without ever changing a house's saved rules.
 public struct PersonalPrefs: Codable, Equatable, Hashable, Sendable {
@@ -123,10 +214,7 @@ public struct PersonalPrefs: Codable, Equatable, Hashable, Sendable {
     public static let `default` = PersonalPrefs()
 
     public static func sanitizeDisplayName(_ raw: String) -> String {
-        let trimmed = raw
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .filter { !$0.isNewline }
-        return String(trimmed.prefix(32))
+        PlayerName.sanitize(raw)
     }
 
     public func normalized() -> PersonalPrefs {

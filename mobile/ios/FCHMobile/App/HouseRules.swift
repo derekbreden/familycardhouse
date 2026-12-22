@@ -207,8 +207,12 @@ struct HouseRules: Equatable, Codable {
             }
             parts.append(flag("must_bid_to_win") ? "Bid to win" : "First to \(target)")
         case .rollingGreen:
-            parts = ["\(count("deck_count")) decks", "\(count("hand_size")) cards each",
-                     flag("include_jokers") ? "With jokers" : "Without jokers"]
+            parts = [
+                "\(count("deck_count")) decks",
+                "3s to Kings",
+                flag("draw_on_knock") ? "Knocker draws & discards" : "Knocker is done",
+                flag("include_jokers") ? "With jokers" : "Without jokers",
+            ]
         case .nerts:
             parts = ["\(count("nerts_pile_size"))-card pile", "Flip \(count("flip_count"))", "To \(target)"]
         case .cribbage:

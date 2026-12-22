@@ -1,20 +1,35 @@
 import SwiftUI
 import FCHMobileCore
 
+struct TableMenuAction: Identifiable {
+    let id: String
+    let title: String
+    let icon: String
+    var detail: String? = nil
+    var destructive: Bool = false
+    var confirmTitle: String? = nil
+    var confirmMessage: String? = nil
+    var confirmActionLabel: String? = nil
+    var perform: () -> Void
+}
+
 @MainActor
 @Observable
 final class TableMenuExtras {
     var onStartNewGame: (() -> Void)? = nil
+    var gameActions: [TableMenuAction] = []
 }
 
 struct TableRoomView: View {
     @Bindable var session: HouseSessionModel
     @Environment(\.dismiss) private var dismiss
     @State private var menuExtras = TableMenuExtras()
+    @State private var toastCenter = TableToastCenter()
     @State private var showTableMenu = false
     @State private var showScores = false
     @State private var tilesFullBoard = false
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var review: PitchTrickReview?
     @State private var afterMenu: (() -> Void)?
     private struct SheetRoom: Identifiable {
@@ -62,24 +77,21 @@ struct TableRoomView: View {
             case .solo(let solo):
                 VStack(spacing: 0) {
                     tableHeader(profile: profile, room: nil)
-                    if let error = solo.lastError, error != dismissedSoloError {
-                        errorBanner(error) { dismissedSoloError = error }
-                    }
                     gameCanvas(snapshot: solo.view, seatID: solo.humanSeatID, presence: .solo)
                         .id(ObjectIdentifier(solo))
+                        .overlay(alignment: .top) {
+                            gameplayToastOverlay(
+                                error: (solo.lastError != dismissedSoloError) ? solo.lastError : nil,
+                                onDismissError: { dismissedSoloError = solo.lastError },
+                                room: nil
+                            )
+                        }
                 }
                 .background { tableGround }
             case .live(let room):
                 if let view = room.activeGame, room.isPlaying(view) {
                     VStack(spacing: 0) {
                         tableHeader(profile: profile, room: room)
-                        if let error = room.lastError {
-                            errorBanner(error) { room.lastError = nil }
-                        }
-                        roomNotice(room)
-                        if let bridge = view.bridgeState(), let proposal = bridge.pendingUndo {
-                            BridgeTakeback(session: session, proposal: proposal, legal: bridge.legal)
-                        }
                         gameCanvas(
                             snapshot: view,
                             seatID: room.yourSeatID ?? view.seat ?? session.humanDisplayName,
@@ -91,6 +103,18 @@ struct TableRoomView: View {
                             )
                         )
                         .id(room.gameID)
+                        .overlay(alignment: .top) {
+                            VStack(spacing: 6) {
+                                gameplayToastOverlay(
+                                    error: room.lastError,
+                                    onDismissError: { room.lastError = nil },
+                                    room: room
+                                )
+                                if let bridge = view.bridgeState(), let proposal = bridge.pendingUndo {
+                                    BridgeTakeback(session: session, proposal: proposal, legal: bridge.legal)
+                                }
+                            }
+                        }
                         if view.finished {
                             Button(room.isAdmin ? "Next game" : "Back to everyone") {
                                 HouseHaptics.light()
@@ -112,6 +136,7 @@ struct TableRoomView: View {
         .environment(\.tableSeats, tableSeats)
         .environment(session.videoManager)
         .environment(menuExtras)
+        .environment(toastCenter)
         .onAppear {
             if case .solo = session.activeTable {
                 menuExtras.onStartNewGame = { session.restartSoloGame() }
@@ -123,8 +148,14 @@ struct TableRoomView: View {
             showLobbyRules = false
             showScores = false
             tilesFullBoard = false
+            menuExtras.gameActions = []
+            toastCenter.clear(resetKey: true)
             if newGameID != nil { openGamesRoom = nil }
             review = nil
+        }
+        .onChange(of: currentGameKind) { _, _ in
+            menuExtras.gameActions = []
+            toastCenter.clear(resetKey: true)
         }
         .onChange(of: liveRoom?.isAdmin) { _, isAdmin in
             if isAdmin != true {
@@ -170,6 +201,7 @@ struct TableRoomView: View {
                 showTableMenu = false
             }
             .environment(\.tableSeats, tableSeats)
+            .environment(menuExtras)
         }
         .sheet(item: $review, onDismiss: session.resumeSoloAfterMenu) { $0 }
         .sheet(isPresented: $showScores, onDismiss: session.resumeSoloAfterMenu) {
@@ -415,7 +447,7 @@ struct TableRoomView: View {
     private func visitingCameras(_ room: LiveHouseRoomState, wide: Bool) -> some View {
         let visitors = room.callers
         let width: CGFloat = wide ? 86 : 60
-        let height: CGFloat = wide ? 48 : 36
+        let height: CGFloat = wide ? 64 : 52
         let presence = TablePresenceContext(
             isSolo: false, onlineSeatIDs: Set(room.onlineSeatIDs), videoEnabled: room.videoEnabled,
             audioEnabled: room.audioEnabled, inExternalCall: room.inExternalCall,
@@ -427,13 +459,13 @@ struct TableRoomView: View {
                     let mine = seat.id == room.yourSeatID
                     PitchCamera(name: seat.name, seat: seat.id, isSelf: mine,
                                 video: mine ? presence.selfVideoState() : presence.videoState(for: seat.id),
-                                turn: nil, width: width, height: height, caption: 16)
+                                turn: nil, width: width, height: height)
                 }
             }
         }
         .defaultScrollAnchor(.center)
         .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
-        .frame(height: height + 16)
+        .frame(height: height)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("On the call")
     }
@@ -654,7 +686,7 @@ struct TableRoomView: View {
                         let mine = seat.id == room.yourSeatID
                         PitchCamera(name: seat.name, seat: seat.id, isSelf: mine,
                                     video: mine ? presence.selfVideoState() : presence.videoState(for: seat.id),
-                                    turn: nil, width: size, height: size * 0.69, caption: 25)
+                                    turn: nil, width: size, height: size * 0.75)
                     }
                 }
             }
@@ -840,6 +872,125 @@ struct TableRoomView: View {
         }
     }
 
+    @ViewBuilder
+    private func gameplayToastOverlay(error: String?, onDismissError: @escaping () -> Void, room: LiveHouseRoomState?) -> some View {
+        Group {
+            if let error {
+                HStack(spacing: 8) {
+                    Image(systemName: "info.circle.fill")
+                        .foregroundStyle(HousePalette.alertCoral)
+                    Text(error)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(HousePalette.textPrimary)
+                        .lineLimit(2)
+                    Button {
+                        HouseHaptics.light()
+                        onDismissError()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(HousePalette.textPrimary)
+                            .frame(minWidth: 36, minHeight: 36)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(FeltChromePressStyle(cornerRadius: 18))
+                    .accessibilityLabel("Dismiss")
+                }
+                .padding(.leading, 14)
+                .padding(.trailing, 4)
+                .padding(.vertical, 2)
+                .background(HousePalette.backBurgundy.opacity(0.95), in: Capsule(style: .continuous))
+                .overlay(Capsule(style: .continuous).strokeBorder(Color.white.opacity(0.22), lineWidth: 1))
+                .shadow(color: .black.opacity(0.36), radius: 10, y: 4)
+            } else if let room, !room.isConnected {
+                Text("Reconnecting to \(room.houseName)…")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(HousePalette.brandCreamText)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(Color(red: 0.03, green: 0.11, blue: 0.08).opacity(0.92), in: Capsule(style: .continuous))
+                    .overlay(Capsule(style: .continuous).strokeBorder(Color.white.opacity(0.22), lineWidth: 1))
+                    .shadow(color: .black.opacity(0.36), radius: 10, y: 4)
+                    .allowsHitTesting(false)
+            } else if let room, let issue = room.mediaIssue {
+                HStack(spacing: 8) {
+                    Text(issue)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(HousePalette.brandCreamText)
+                        .lineLimit(2)
+                    #if os(iOS)
+                    if let settings = URL(string: UIApplication.openSettingsURLString) {
+                        Link(destination: settings) {
+                            Text("Settings")
+                                .font(.caption.weight(.bold))
+                                .underline()
+                                .foregroundStyle(HousePalette.brandCreamText)
+                                .padding(.horizontal, 4)
+                                .frame(minHeight: 36)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(FeltChromePressStyle(cornerRadius: 14))
+                    }
+                    #endif
+                    Button {
+                        HouseHaptics.light()
+                        room.mediaIssue = nil
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(HousePalette.brandCreamText)
+                            .frame(minWidth: 36, minHeight: 36)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(FeltChromePressStyle(cornerRadius: 18))
+                    .accessibilityLabel("Dismiss")
+                }
+                .padding(.leading, 14)
+                .padding(.trailing, 4)
+                .padding(.vertical, 2)
+                .background(Color(red: 0.03, green: 0.11, blue: 0.08).opacity(0.92), in: Capsule(style: .continuous))
+                .overlay(Capsule(style: .continuous).strokeBorder(Color.white.opacity(0.22), lineWidth: 1))
+                .shadow(color: .black.opacity(0.36), radius: 10, y: 4)
+            } else if let toast = toastCenter.current {
+                let isWarning = toast.tone == .warning
+                HStack(spacing: 6) {
+                    Text(toast.title)
+                        .font(.system(size: 16, weight: .semibold))
+                    if let detail = toast.detail {
+                        Text("·")
+                            .opacity(0.55)
+                        Text(detail)
+                            .font(.system(size: 16, weight: .medium))
+                            .opacity(0.84)
+                    }
+                }
+                .foregroundStyle(isWarning ? Color(red: 1.0, green: 0.94, blue: 0.82) : Color(red: 1.0, green: 0.97, blue: 0.90))
+                .lineLimit(2)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 7)
+                .background(
+                    (isWarning ? Color(red: 0.21, green: 0.09, blue: 0.05) : Color(red: 0.03, green: 0.11, blue: 0.08))
+                        .opacity(0.90),
+                    in: Capsule(style: .continuous)
+                )
+                .overlay(
+                    Capsule(style: .continuous).strokeBorder(
+                        isWarning ? HousePalette.beaconAmber.opacity(0.48) : Color.white.opacity(0.22),
+                        lineWidth: 1
+                    )
+                )
+                .shadow(color: .black.opacity(0.36), radius: 10, y: 4)
+                .allowsHitTesting(false)
+                .accessibilityElement(children: .combine)
+                .transition(reduceMotion ? .identity : .opacity.combined(with: .move(edge: .top)))
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.top, 6)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: toastCenter.current?.id)
+    }
+
     private func errorBanner(_ message: String, onDismiss: @escaping () -> Void) -> some View {
         HStack(spacing: 8) {
             Image(systemName: "info.circle.fill")
@@ -887,7 +1038,11 @@ private struct BridgeTakeback: View {
                     .buttonStyle(FeltRaisedButtonStyle())
             }
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(Color(red: 0.03, green: 0.11, blue: 0.08).opacity(0.92), in: Capsule(style: .continuous))
+        .overlay(Capsule(style: .continuous).strokeBorder(Color.white.opacity(0.22), lineWidth: 1))
+        .shadow(color: .black.opacity(0.36), radius: 10, y: 4)
     }
 }
 
@@ -942,8 +1097,19 @@ struct QuickRulesContentView: View {
             guide.append(("Make the bid", "Fall short and lose the amount you bid. " + (rules.flag("must_bid_to_win") ? "At \(rules.target) or more, \(win)" : "First to \(rules.target) wins.")))
             return guide
         case .rollingGreen:
-            return [("Wash the cards", "Everyone can push the \(rules.count("deck_count")) face-down decks around the green together. Deal \(rules.count("hand_size")) cards apiece when you’re ready."),
-                    ("Draw and play", "Take a card from the circle or the top of the discard pile. Lay cards together on the table, or add to a group already down.")]
+            let knockHouse = rules.flag("draw_on_knock")
+                ? "Draw one card and discard it to finish your turn."
+                : "Your turn ends there. The top card stays put."
+            let wildLine = rules.flag("include_jokers")
+                ? "The round’s rank and jokers are wild. Deal three each on Threes, four on Fours, all the way up to thirteen on Kings."
+                : "The round’s rank is wild. Deal three each on Threes, four on Fours, all the way up to thirteen on Kings."
+            return [
+                ("Wash the ring", "Everyone pushes the \(rules.count("deck_count")) face-down decks around the green together. Between hands the cards return near their seats with no extra shuffle."),
+                ("Threes to Kings", wildLine),
+                ("Before you draw", "Lay down three or more of one rank, or three or more consecutive cards of one suit. Aces run low only, as in A♠ 2♠ 3♠. Then take the top card or any face-down card in the ring, and finish by discarding one."),
+                ("Knock", "Empty your hand before drawing and knock on the table. \(knockHouse) Everyone else gets one last turn and may lay down both before and after drawing, keeping one card to discard."),
+                ("Scoring", "Only cards left in hand count: aces are 1, number cards face value, faces 10, and every wild 50. Queens double the hand; Kings triple it. Lowest total after all eleven hands wins."),
+            ]
         case .nerts:
             return [("Race to empty your pile", "Play together without waiting for turns. Call Nerts when you clear your pile."),
                     ("Build from aces", "Play up in suit in the center and down in alternating colors in your four work columns.")]

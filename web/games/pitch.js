@@ -1,4 +1,5 @@
 import { focusIfKeyboard } from '../settings.js';
+import { applyPlayerNameSizing, playerNameSpan } from '../player-name.js';
 import { back, pip } from './pitch-deck.js';
 import { mountPitch, pitchFace, pitchPace } from './pitch-table.js';
 import {
@@ -22,6 +23,7 @@ import {
   getRootState,
   lockActionButtons,
   element,
+  showTableToast,
 } from './table.js';
 
 const mountedTables = new WeakMap();
@@ -623,10 +625,13 @@ export function renderPitch(root, view, ctx) {
         row.append(b);
       }
       well.append(row);
+      centerEl.append(well);
     } else {
-      well.innerHTML = `<span class="muted">${escapeHtml(seatName(seats, st.cutter || activeSeats[0]))} to cut</span>`;
+      showTableToast(root, `${seatName(seats, st.cutter || activeSeats[0])} to cut`, {
+        key: `pitch:cut:${st.hand_number || 1}:${st.cutter || activeSeats[0]}`,
+        duration: 3600,
+      });
     }
-    centerEl.append(well);
   } else if (view.phase === 'auction') {
     const bidAction = getAllowedAction(view, 'bid');
     const passAction = getAllowedAction(view, 'pass');
@@ -711,34 +716,25 @@ export function renderPitch(root, view, ctx) {
     if (pass?.kind === 'kitty_pass' && last.kitty_remaining === count) {
       const { from, to } = pass;
       const who = from === me ? 'You' : seatName(seats, from);
-      const prior = log.slice(0,end);
+      const prior = log.slice(0, end);
       const returned = to === me && prior.some(e => e.kind === 'kitty_pass' && e.from === me);
-      const route = document.createElement('span');
-      route.className = 'pc-route';
-      route.append(who);
-      if (myTurn) {
-        const kept = prior.slice(prior.findLastIndex(e => e.kind === 'kitty_pass') + 1)
-          .reduce((n,e) => n + (e.drew_trumps || Number(e.found_trump === true)), 0);
-        if (kept && kept <= 6) {
-          const keptWrap = document.createElement('span');
-          keptWrap.className = 'pc-kept';
-          const fan = document.createElement('span');
-          fan.className = 'pc-tally';
-          fan.setAttribute('role','img');
-          fan.setAttribute('aria-label', kept + (kept === 1 ? ' card' : ' cards'));
-          fan.innerHTML = back.repeat(kept);
-          keptWrap.append(' kept ', fan, ' and');
-          route.append(keptWrap);
-        }
-      }
-      route.append(returned ? ' passed back' : ' passed to ' + (to === me ? 'you' : seatName(seats, to)));
-      label.append(route);
+      const kept = myTurn
+        ? prior.slice(prior.findLastIndex(e => e.kind === 'kitty_pass') + 1)
+          .reduce((n, e) => n + (e.drew_trumps || Number(e.found_trump === true)), 0)
+        : 0;
+      const keptNote = kept && kept <= 6 ? ` kept ${kept} and` : '';
+      const passMsg = `${who}${keptNote}${returned ? ' passed back' : ' passed to ' + (to === me ? 'you' : seatName(seats, to))}`;
+      showTableToast(root, passMsg, {
+        key: `pitch:kpass:${st.hand_number || 1}:${log.length}:${from}:${to}`,
+        detail: `${count} left in kitty`,
+        duration: 3800,
+      });
     }
     const number = document.createElement('span');
     number.className = 'pc-remaining';
     number.textContent = count;
     const stock = document.createElement('span');
-    stock.append(number, label.childElementCount ? ' left' : ' left in the kitty');
+    stock.append(number, ' left in the kitty');
     label.append(stock);
     kit.append(label);
     if (myTurn) {
@@ -778,15 +774,23 @@ export function renderPitch(root, view, ctx) {
         && auc.high_bidder === me
         && st.called_partner_label
         && String(st.called_partner_label).toLowerCase() !== 'going alone'
-        ? `${escapeHtml(st.called_partner_label)} was in the kitty — playing alone`
+        ? `${st.called_partner_label} was in the kitty`
         : '';
+      if (kittyAloneNote) {
+        showTableToast(root, kittyAloneNote, {
+          key: `pitch:alone:${st.hand_number || 1}`,
+          detail: 'Playing alone',
+          tone: 'warning',
+          duration: 4500,
+        });
+      }
 
       const well = document.createElement('div');
       well.className = 'fch-panel bid-well';
       well.innerHTML = `
         <div class="bid-well-head">
           <h3>Keep ${remaining} · Discard ${pState.selectedDiscardIds.size}</h3>
-          ${kittyAloneNote ? `<span style="color:var(--brass,#f4b942);font-size:.82rem;font-weight:600">${kittyAloneNote}</span>` : (drawCount > 0 ? `<span class="muted">Draw ${drawCount} from kitty</span>` : '')}
+          ${drawCount > 0 ? `<span class="muted">Draw ${drawCount} from kitty</span>` : ''}
         </div>
       `;
       const actions = document.createElement('div');
@@ -822,25 +826,28 @@ export function renderPitch(root, view, ctx) {
       prestageOffSuitDiscards(defaultSet, handRaw, st.trump, pointsMode, discAction);
       const differs = defaultSet.size !== pState.selectedDiscardIds.size
         || [...defaultSet].some((id) => !pState.selectedDiscardIds.has(id));
-      if (differs) {
+      if (differs && ctx.setTableMenuContent) {
         const dropOff = document.createElement('button');
         dropOff.type = 'button';
-        dropOff.className = 'btn';
-        dropOff.textContent = 'Reset Off-Suit';
+        dropOff.className = 'btn subtle menu-row-btn';
+        dropOff.dataset.menuIcon = 'hand';
+        dropOff.dataset.menuDetail = 'Restore default off-suit discards';
+        dropOff.textContent = 'Reset off-suit discards';
         dropOff.onclick = () => {
           prestageOffSuitDiscards(pState.selectedDiscardIds, handRaw, st.trump, pointsMode, discAction);
+          ctx.closeTableMenu?.();
           rerender();
         };
-        actions.append(dropOff);
+        ctx.setTableMenuContent('This Hand', [dropOff]);
       }
 
       well.append(actions);
       centerEl.append(well);
     } else {
-      const wait = document.createElement('span');
-      wait.className = 'muted';
-      wait.textContent = 'Waiting for other players to discard';
-      centerEl.append(wait);
+      showTableToast(root, 'Waiting for other players to discard', {
+        key: `pitch:discwait:${st.hand_number || 1}`,
+        duration: 3400,
+      });
     }
   } else if (scoring) {
     const ledger = st.last_ledger;
@@ -1200,6 +1207,7 @@ function pitchTricks(root, view, ctx, pState) {
     el.setAttribute('aria-label', [who, describe(play.card), ...flags].join(', '));
     const tag = element('span', 'pt-owner', who);
     tag.title = who;
+    applyPlayerNameSizing(tag, who);
     if (won) {
       el.classList.add('pt-won');
       tag.textContent = '✓ ' + who;
@@ -1217,14 +1225,18 @@ function pitchTricks(root, view, ctx, pState) {
       });
     }
     if (review) el.append(tag);
-    if (!review) el.append(element('span','pc-player',who + (i === 0 ? ' led' : '')));
+    if (!review) {
+      const playerLabel = element('span', 'pc-player', who + (i === 0 ? ' led' : ''));
+      applyPlayerNameSizing(playerLabel, who);
+      el.append(playerLabel);
+    }
     if (review) {
       const earned = awards.filter(a => a.card?.id === play.card.id && a.won_by);
       for (const a of earned) {
         const note = `${a.label} · ${a.points}${a.won_by !== winner ? ' to ' + name(a.won_by) : ''}`;
         const credit = element('small', 'pt-credit');
         credit.textContent = (earned.length > 1 ? a.label + ' ' : '') + `+${a.points} ${a.points === 1 ? 'pt' : 'pts'}`;
-        if (a.won_by !== winner) credit.append(' to ' + name(a.won_by));
+        if (a.won_by !== winner) credit.append(' to ', playerNameSpan(name(a.won_by)));
         el.append(credit);
         el.setAttribute('aria-label', el.getAttribute('aria-label') + ', ' + note);
       }
@@ -1415,9 +1427,7 @@ function pitchTricks(root, view, ctx, pState) {
         const wonByMe = isSeated && last.winner === me;
         const chairPlace = opponents.findIndex(o => o.id === last.winner) + 1;
         field.classList.toggle('pc-mine', wonByMe);
-        const isRails = table.classList.contains('pc-rails');
-        const chairs = [...root.querySelectorAll('.pc-seats > .pc-chair')]
-          .filter(c => !isRails || !c.classList.contains('pc-video-self'));
+        const chairs = [...root.querySelectorAll('.pc-seats > .pc-chair')];
         const position = chairs.findIndex(chair => Number(chair.dataset.place) === chairPlace);
         const denom = Math.max(1, chairs.length);
         field.style.setProperty('--toward', wonByMe ? 0 : position < 0
@@ -1444,11 +1454,6 @@ function pitchTricks(root, view, ctx, pState) {
         field.append(el);
       });
       stage.replaceChildren(field);
-      if (won) {
-        const final = plays.at(-1);
-        const win = element('strong', 'pt-result', `${name(final.seat)} played ${describe(final.card)}`);
-        stage.append(win);
-      }
       center.replaceChildren(stage);
       if (entering) ctx.onCardLand?.();
       if (!motion) return;
@@ -1477,7 +1482,6 @@ function pitchTricks(root, view, ctx, pState) {
       const field = stage.querySelector('.pc-trick');
       const cards = [...field.children];
       const winner = cards.find(el => el.dataset.player === last.winner);
-      const caption = stage.querySelector('.pt-result');
       const started = holdUntil - duration;
       function after(offset, next) {
         const remaining = started + offset - performance.now();
@@ -1490,11 +1494,17 @@ function pitchTricks(root, view, ctx, pState) {
         const tag = winner.querySelector('.pc-player');
         winner.classList.add('pt-won');
         tag.textContent = name(last.winner);
-        winner.setAttribute('aria-label',winner.getAttribute('aria-label') + ', won');
+        winner.setAttribute('aria-label', winner.getAttribute('aria-label') + ', won');
         const final = last.plays.at(-1);
-        caption.textContent = final.seat === last.winner
-          ? name(last.winner) + ' won with ' + describe(final.card)
-          : caption.textContent + '  ·  ' + name(last.winner) + ' won';
+        const toastTitle = final.seat === last.winner
+          ? `${name(last.winner)} won with ${describe(final.card)}`
+          : `${name(last.winner)} won the trick`;
+        const toastDetail = final.seat === last.winner ? '' : `${name(final.seat)} played ${describe(final.card)}`;
+        showTableToast(root, toastTitle, {
+          key: `pitch:trick:${s.hand_number || 1}:${last.number}`,
+          detail: toastDetail,
+          duration: 3400,
+        });
         if (!ctx.holdResult) after(collecting, gather);
       }
       function gather() {
@@ -1516,7 +1526,6 @@ function pitchTricks(root, view, ctx, pState) {
         const final = last.plays.at(-1);
         winner.querySelector('.pc-player').replaceChildren(
           element('strong', '', name(last.winner) + ' won'),
-          element('span', '', name(final.seat) + ' played ' + describe(final.card))
         );
         const mountReview = () => {
           if (!stage.isConnected || !winner.isConnected || winner.querySelector('.pc-open-trick')) return;
@@ -1543,7 +1552,6 @@ function pitchTricks(root, view, ctx, pState) {
         snapshot.holdUntil = 0;
         table.classList.remove('pc-holding');
         if (hand) hand.inert = false;
-        caption.remove();
         if (!inPlay) {
           if (motion) content[0]?.classList.add('pitch-counting');
           center.replaceChildren(...content);

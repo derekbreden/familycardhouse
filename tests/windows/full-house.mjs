@@ -16,6 +16,25 @@ async function waitForUrl(host) {
   throw new Error('House server exited before printing its local URL');
 }
 
+async function checkCameraNames(page, seats) {
+  const cameras = page.locator('#game-root .fch-seat-video-frame');
+  await cameras.first().waitFor();
+  assert.equal(await cameras.count(), seats);
+  const misplaced = await cameras.evaluateAll(frames => frames.flatMap((frame, i) => {
+    const video = frame.querySelector('.fch-seat-video-inner').getBoundingClientRect();
+    const visible = el => el.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+    const islands = [...frame.querySelectorAll('.fch-seat-name')].filter(visible);
+    const labels = [...frame.querySelectorAll('.pc-turn, .fch-seat-name-text, .tile-label')].filter(visible);
+    if (islands.length !== 1 || labels.length !== 1 || !labels[0].innerText.trim()) return [i + 1];
+    const name = islands[0].getBoundingClientRect();
+    return name.width > 0 && name.height > 0 && name.top >= video.top &&
+      name.left >= video.left - 0.5 && name.right <= video.right + 0.5 &&
+      Math.abs(name.bottom - video.bottom) < 0.5 &&
+      Math.abs(name.left + name.right - video.left - video.right) < 1 ? [] : [i + 1];
+  }));
+  assert.deepEqual(misplaced, [], 'Each video needs one centered name flush with its bottom edge');
+}
+
 async function playTiles(pages) {
   for (const page of pages) {
     await page.locator('.tiles-score.is-self').waitFor();
@@ -25,12 +44,13 @@ async function playTiles(pages) {
       const center = (rack.left + bag.right) / 2;
       return {
         slots: document.querySelectorAll('.tiles-slot').length,
+        cameras: document.querySelectorAll('.tiles-place .fch-seat-video-inner').length,
         rackUnderBoard: rack.top > board.bottom && Math.abs(center - (board.left + board.right) / 2) < 2,
         bagBesideRack: bag.left > rack.right && bag.top < rack.bottom,
         startClose: box('.tiles-board').width > board.width,
       };
     });
-    assert.deepEqual(table, { slots: 7, rackUnderBoard: true, bagBesideRack: true, startClose: true });
+    assert.deepEqual(table, { slots: 7, cameras: 2, rackUnderBoard: true, bagBesideRack: true, startClose: true });
     await page.locator('.tiles-zoom-btn').click();
     await page.waitForFunction(() => {
       const frame = document.querySelector('.tiles-board-window');
@@ -38,18 +58,18 @@ async function playTiles(pages) {
     });
     await page.locator('.tiles-zoom-btn').click();
   }
-  const pass = page => page.locator('.tiles-rack-actions button[aria-pressed]');
-  const first = (await pass(pages[0]).count()) ? 0 : 1;
+  const myTurn = page => page.locator('.tiles-score.is-self[aria-current="true"]');
+  const first = (await myTurn(pages[0]).count()) ? 0 : 1;
   for (const player of [first, 1 - first]) {
-    await pass(pages[player]).waitFor();
+    await myTurn(pages[player]).waitFor();
     const active = await pages[player].locator('.tiles-score.is-self').getAttribute('data-seat');
     for (const page of pages) {
       await page.locator(`.tiles-score[data-seat="${active}"] .tiles-turn`).waitFor();
       assert.equal(await page.locator('.tiles-turn:visible').count(), 1);
       const inks = await page.locator('.tiles-score').evaluateAll(buttons => buttons.map(button => ({
         active: button.getAttribute('aria-current') === 'true',
-        line: getComputedStyle(button).borderBottomColor,
-        name: getComputedStyle(button.querySelector('.tiles-score-name')).color,
+        line: getComputedStyle(button.closest('.tiles-place')).borderBottomColor,
+        name: getComputedStyle(button.closest('.tiles-place').querySelector('.fch-seat-name')).color,
         score: getComputedStyle(button.querySelector('.tiles-score-total')).color,
       })));
       const waiting = inks.find(s => !s.active);
@@ -58,8 +78,9 @@ async function playTiles(pages) {
       assert.notEqual(inks.find(s => s.active).score, waiting.score);
     }
     if (player === first) {
-      await pass(pages[player]).click();
-      await pages[player].getByRole('button', { name: 'Confirm Pass' }).click();
+      await pages[player].locator('#btn-table-menu').click();
+      await pages[player].locator('#table-menu-dialog button[data-menu-icon="pass"]').click();
+      await pages[player].locator('#confirm-choice button.primary').click();
     }
   }
   for (const page of pages) {
@@ -108,11 +129,12 @@ async function playPitch(pages) {
     await page.locator('.pc-held').first().waitFor();
     await page.waitForFunction(() => document.querySelector('.pc-held')?.clientHeight > 0);
     assert.equal(await page.locator('.pc-seats > .pc-chair:last-child.pc-video-self').count(), 1);
+    await checkCameraNames(page, pages.length);
     const geometry = await page.evaluate(() => {
       const boxes = selector => Array.from(document.querySelectorAll(selector), el => el.getBoundingClientRect())
         .filter(b => b.width > 0 && b.height > 0);
       const frames = boxes('.pc-seats .fch-seat-video-inner');
-      const labels = boxes('.pc-name,.pc-turn,.pc-bid,.pc-slip,.pc-backs,.pc-scores');
+      const labels = boxes('.pc-name:not(.pc-caption *),.pc-turn:not(.pc-caption *),.pc-bid,.pc-slip,.pc-backs,.pc-scores');
       return {
         cameras: frames.length, shapes: new Set(frames.map(f => [f.width, f.height].join('/'))).size,
         obscured: frames.some(f => labels.some(l => l.left < f.right && f.left < l.right && l.top < f.bottom && f.top < l.bottom)),
@@ -293,13 +315,12 @@ async function main() {
         assert.equal(await page.locator('#game-root > *').count(), 0);
       }
     }
-    const games = ['Pitch', 'Tiles', 'Nerts', 'Rolling Green Shuffle', 'Cribbage', 'Bridge'];
-    for (const gameName of games) {
+    const games = [['Pitch', 5], ['Tiles', 2], ['Nerts', 5], ['Rolling Green Shuffle', 2], ['Cribbage', 2], ['Bridge', 4]];
+    for (const [gameName, count] of games) {
       if (gameName !== 'Pitch') {
         await desk.locator('.game-card', { hasText: gameName }).click();
         await desk.locator('#btn-open-game').click();
         assert.ok(await desk.locator('#btn-start-game').isHidden());
-        const count = gameName === 'Bridge' ? 4 : gameName === 'Nerts' ? 5 : 2;
         for (const { page } of guests.slice(0, count - 1)) {
           await page.locator('#btn-join-game', { hasText: 'Join ' + gameName }).click();
           await page.locator('#btn-join-game', { hasText: 'Sit out' }).waitFor();
@@ -318,12 +339,16 @@ async function main() {
       }
       await desk.locator('#btn-start-game').click();
       await desk.locator('#active-game-name', { hasText: gameName }).waitFor();
-      if (gameName === 'Pitch' || gameName === 'Nerts') {
+      if (count === guests.length + 1) {
         await mobile.locator('#active-game-name', { hasText: gameName }).waitFor();
       } else {
         await mobile.locator('#deal-status', { hasText: 'In progress' }).waitFor();
         assert.ok(await mobile.locator('#table-view').isHidden());
         assert.equal(await mobile.locator('#game-root > *').count(), 0);
+      }
+      if (gameName !== 'Pitch') {
+        await checkCameraNames(desk, count);
+        if (gameName === 'Nerts') await checkCameraNames(mobile, count);
       }
       if (gameName === 'Tiles') await playTiles([desk, guests[0].page]);
       if (gameName === 'Pitch') await playPitch([desk, ...guests.map(g => g.page)]);

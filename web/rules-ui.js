@@ -49,7 +49,7 @@ const defaults = {
   tiles: { auto_challenge_all_words: true, free_challenges: true, extra_high_value_tiles: 0, manual_count_aloud: false },
   cribbage: { target_score: 121, scoring_mode: 'verified_auto', enable_skunk_tracking: true },
   bridge: { scoring_mode: 'chicago', allow_undo_agreement: false },
-  rolling_green: { deck_count: 4, hand_size: 7, include_jokers: true },
+  rolling_green: { deck_count: 4, include_jokers: true, draw_on_knock: false },
   nerts: { nerts_pile_size: 13, target_score: 100, flip_count: 3 },
 };
 
@@ -72,6 +72,8 @@ export function resolveGameRules(kind, saved, seatCount) {
       delete rules.stick_dealer;
     }
     applyPitchMode(rules, mode, seatCount);
+  } else if (kind === 'rolling_green') {
+    delete rules.hand_size;
   }
   return rules;
 }
@@ -106,7 +108,11 @@ export function summarizeRules(kind, saved, seats) {
       return join(r.scoring_mode === 'rubber' ? 'Rubber' : 'Chicago',
         r.deals_per_match && r.deals_per_match + ' deals', r.allow_undo_agreement ? 'Table-agreed takebacks' : 'No takebacks');
     case 'rolling_green':
-      return join(r.deck_count + ' decks ' + (r.include_jokers ? 'with jokers' : 'without jokers'), r.hand_size + ' cards each');
+      return join(
+        r.deck_count + ' decks ' + (r.include_jokers ? 'with jokers' : 'without jokers'),
+        '3s to Kings',
+        r.draw_on_knock ? 'Knocker draws & discards' : 'Knocker is done',
+      );
     case 'nerts':
       return join(r.nerts_pile_size + '-card pile', 'Flip ' + r.flip_count, 'Play to ' + r.target_score);
     default: return '';
@@ -165,6 +171,30 @@ function tally() {
         <path d="M15 63l37-21" stroke="#283d54" stroke-width="1.8"/>
       </g>
     </g>`);
+}
+
+function rgKnockExample(drawOnKnock) {
+  const wrap = element('div', 'rg-knock-example');
+  const cards = element('div', 'rg-knock-cards');
+  cards.setAttribute('aria-hidden', 'true');
+  const nine = element('span', 'rg-knock-card');
+  nine.innerHTML = face({ face: { rank: 'nine', suit: 'hearts' } });
+  cards.append(nine);
+  if (drawOnKnock) {
+    const four = element('span', 'rg-knock-card is-second');
+    four.innerHTML = face({ face: { rank: 'four', suit: 'spades' } });
+    cards.append(four);
+  }
+  const copy = element(
+    'p',
+    'rg-knock-copy',
+    drawOnKnock
+      ? 'May knocks, draws a four and discards it. You can take the four.'
+      : 'May knocks and leaves the nine on top. You can take the nine.',
+  );
+  copy.setAttribute('aria-live', 'polite');
+  wrap.append(cards, copy);
+  return wrap;
 }
 
 function stepper(key, title, value, min, max, change) {
@@ -1190,7 +1220,7 @@ export function openRules(options) {
 
   function change(key, value) {
     r[key] = value;
-    if (['auto_challenge_all_words', 'scoring_mode', 'extra_high_value_tiles', 'manual_count_aloud'].includes(key)) {
+    if (['auto_challenge_all_words', 'scoring_mode', 'extra_high_value_tiles', 'manual_count_aloud', 'draw_on_knock'].includes(key)) {
       const pos = body.scrollTop;
       draw();
       focusIfKeyboard(body.querySelector(`[name="${key}"][value="${value}"]`) || body.querySelector(`[name="${key}"]`), { preventScroll: true });
@@ -1245,9 +1275,15 @@ export function openRules(options) {
           'All four players must agree to take back the last bid or card.');
         break;
       case 'rolling_green':
-        everyday('deck_count', 'Decks in the circle', { min: 4, max: 8 });
-        everyday('hand_size', 'Cards per hand', { min: 1, max: 13 });
-        variation('include_jokers', 'Include jokers in each deck');
+        everyday('deck_count', 'Decks in the ring', { min: 4, max: 8 });
+        everyday(
+          'draw_on_knock',
+          'After you knock',
+          [[false, 'You’re done'], [true, 'Draw and discard']],
+          null,
+          rgKnockExample(Boolean(r.draw_on_knock)),
+        );
+        variation('include_jokers', 'Include jokers', null, 'Jokers are always wild alongside the round’s rank.');
         break;
       case 'nerts':
         everyday('target_score', 'Play to', { min: 1, max: 999 });

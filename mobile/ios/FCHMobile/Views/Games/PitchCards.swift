@@ -241,39 +241,24 @@ struct PitchCamera: View {
     let turn: String?
     let width: CGFloat
     let height: CGFloat
-    let caption: CGFloat
-
-    private var cameraOff: some View {
-        ZStack {
-            LinearGradient(colors: [Color(red: 0.16, green: 0.24, blue: 0.21), Color(red: 0.08, green: 0.12, blue: 0.11)],
-                           startPoint: .topLeading, endPoint: .bottomTrailing)
-            Image(systemName: video == .liveOffline ? "wifi.slash" : video == .liveExternalCall ? "phone.fill" : "video.slash")
-                .font(.system(size: min(32, height * 0.31), weight: .medium)).foregroundStyle(.white.opacity(0.7))
-        }
-    }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 10)
         let narrow = width < 102
-        VStack(spacing: 0) {
-            TableCameraFeedView(seatID: seat, isSelf: isSelf, videoState: video) {
-                cameraOff
+        let preferred = max(10.5, min(21, width * 0.16))
+        let floor = CGFloat(PlayerName.fontSize(for: name))
+        let effective = CGFloat(PlayerName.displayFontSize(for: name, preferred: Double(preferred)))
+        let minScale = CGFloat(PlayerName.minimumScaleFactor(for: name, nominalSize: Double(effective)))
+        TableCamera(seatID: seat, isSelf: isSelf, videoState: video,
+                    width: width, height: height, typeSize: preferred, playerName: name) {
+            if let turn {
+                let turnPreferred = max(10, min(width * (narrow ? 0.16 : 0.138), narrow ? 12 : 19))
+                let turnSize = max(floor, turnPreferred)
+                PitchTurn(label: turn, size: turnSize, wraps: narrow, minScale: floor / turnSize)
+            } else {
+                Text(name)
+                    .font(.system(size: effective, weight: .semibold))
+                    .minimumScaleFactor(minScale)
             }
-            .frame(width: width, height: height)
-            .clipShape(shape)
-            .overlay(shape.strokeBorder(.white.opacity(0.22)))
-            Group {
-                if let turn {
-                    let turnSize = max(10, min(width * (narrow ? 0.16 : 0.138), caption * (narrow ? 0.44 : 0.54)))
-                    PitchTurn(label: turn, size: turnSize, wraps: narrow)
-                } else {
-                    Text(name)
-                        .font(.system(size: max(10.5, min(21, width * 0.16)), weight: .semibold))
-                        .lineLimit(1).minimumScaleFactor(0.75)
-                        .foregroundStyle(.white)
-                }
-            }
-            .frame(width: width, height: caption)
         }
     }
 }
@@ -287,6 +272,7 @@ struct PitchTurn: View {
     let label: String
     let size: CGFloat
     var wraps = false
+    var minScale: CGFloat = 0.75
 
     private var marker: some View {
         let dot = max(6, size * (wraps ? 0.58 : 0.65))
@@ -306,7 +292,7 @@ struct PitchTurn: View {
             }
             Text(label)
                 .font(.system(size: max(10, size), weight: .bold))
-                .lineLimit(wraps ? 2 : 1).minimumScaleFactor(0.75)
+                .lineLimit(wraps ? 2 : 1).minimumScaleFactor(minScale)
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
                 .foregroundStyle(Color(red: 1, green: 0.84, blue: 0.52))

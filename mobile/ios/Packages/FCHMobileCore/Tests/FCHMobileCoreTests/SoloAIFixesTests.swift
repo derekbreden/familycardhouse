@@ -850,82 +850,151 @@ final class SoloAIFixesTests: XCTestCase {
 
     // MARK: - 6. Rolling Green Shuffle AI Fix
 
-    func testRollingGreenMeldSupportsAceLowAndAceHighRuns() throws {
-        func rgPlayView(hand: [JSONValue]) -> SeatViewSnapshot {
+    func testRollingGreenBotEnforcesAceLowOnlyKnocksAndDrawsSpecificRingCard() throws {
+        func rgPlayView(
+            hand: [JSONValue],
+            roundRank: Int,
+            turnStage: String = "open",
+            isLastTurn: Bool = false,
+            canLay: Bool = true,
+            canKnock: Bool = false,
+            canDrawRing: Bool = true
+        ) -> SeatViewSnapshot {
             let stateJSON: JSONValue = [
-                "round": 1,
+                "round": .from(roundRank - 2),
+                "round_rank": .from(roundRank),
+                "round_name": .string(RollingGreenValidation.roundName(for: roundRank)),
+                "multiplier": .from(RollingGreenValidation.roundMultiplier(for: roundRank)),
                 "rules": [
-                    "deck_count": 4, "include_jokers": true, "hand_size": 7,
-                    "wash_energy_target": 100, "turn_based_play": false, "target_score": .null,
+                    "deck_count": 4,
+                    "include_jokers": true,
+                    "draw_on_knock": false,
                 ],
+                "dealer_seat": "You",
+                "turn_seat": "Grandpa",
+                "turn_stage": .string(turnStage),
+                "knocker": isLastTurn ? "You" : .null,
+                "is_last_turn": .bool(isLastTurn),
+                "passed_seats": [],
                 "arena_radius": 1.0,
                 "wash_energy": 100,
-                "wash_energy_target": 100,
-                "circle_count": 100,
-                "circle": [],
+                "circle_count": 1,
+                "circle": [
+                    [
+                        "id": 90,
+                        "deck_index": 2,
+                        "ring_angle": -1.5,
+                        "ring_radius": 1.0,
+                        "tilt": 0.1,
+                        "x": 0.0,
+                        "y": -0.8,
+                        "angle": 0.1,
+                        "z_order": 1,
+                    ],
+                ],
                 "players": [
-                    ["seat_id": "Grandpa", "hand_count": .from(hand.count), "captured_count": 0, "wash_pushes": 1, "score": 0],
+                    [
+                        "seat_id": "You",
+                        "hand_count": 3,
+                        "hand_backs": [0, 1, 2],
+                        "wash_pushes": 1,
+                        "score": 0,
+                        "knocked": .bool(isLastTurn),
+                        "is_dealer": true,
+                        "done_last_turn": false,
+                    ],
+                    [
+                        "seat_id": "Grandpa",
+                        "hand_count": .from(hand.count),
+                        "hand_backs": .array(hand.map { _ in JSONValue.from(0) }),
+                        "wash_pushes": 1,
+                        "score": 0,
+                        "knocked": false,
+                        "is_dealer": false,
+                        "done_last_turn": false,
+                    ],
                 ],
                 "your_hand": .array(hand),
+                "drawn_card_id": .null,
                 "melds": [],
-                "center_cards": [],
                 "discard_count": 0,
                 "discard_top": .null,
+                "discard_preview": [],
                 "last_round_summary": .null,
                 "round_history": [],
                 "last_wash_push": .null,
+                "last_action": .null,
                 "last_event": "Play",
                 "revealed_hands": .null,
             ]
             let legalJSON: JSONValue = [
-                "push_wash": false, "quick_wash": false, "start_deal": false,
-                "draw_from_circle": false, "draw_from_discard": false,
-                "play_meld": true, "play_to_center": true, "claim_center": false,
-                "discard": true, "end_round": false, "next_wash": false, "finish_session": false,
+                "push_wash": false,
+                "quick_wash": false,
+                "start_deal": false,
+                "draw_from_circle": .bool(canDrawRing),
+                "draw_from_discard": false,
+                "lay_down": .bool(canLay),
+                "play_meld": .bool(canLay),
+                "knock": .bool(canKnock),
+                "discard": false,
+                "end_round": true,
+                "next_wash": false,
+                "finish_session": false,
             ]
             return SeatViewSnapshot(
-                kind: .rollingGreen, version: 5, seat: "Grandpa", phase: "play",
-                activeSeats: ["Grandpa"], finished: false, scores: ["Grandpa": 0],
-                state: stateJSON, legalActions: legalJSON, summary: ""
+                kind: .rollingGreen,
+                version: 5,
+                seat: "Grandpa",
+                phase: "play",
+                activeSeats: ["Grandpa"],
+                finished: false,
+                scores: ["You": 0, "Grandpa": 0],
+                state: stateJSON,
+                legalActions: legalJSON,
+                summary: ""
             )
         }
 
-        // Ace-low run A♥-2♥-3♥ must be detected as a valid meld.
+        // 1. Ace-low run A♥-2♥-3♥ empties hand on Threes -> bot lays down!
         let aceLowHand = [
             cardJSON(id: 1, suit: "hearts", rank: "ace"),
             cardJSON(id: 2, suit: "hearts", rank: "two"),
             cardJSON(id: 3, suit: "hearts", rank: "three"),
-            cardJSON(id: 4, suit: "clubs", rank: "eight"),
-            cardJSON(id: 5, suit: "diamonds", rank: "king"),
         ]
-        let aceLowAction = try XCTUnwrap(SoloGameBot.chooseAction(for: "Grandpa", kind: .rollingGreen, seatView: rgPlayView(hand: aceLowHand)))
-        XCTAssertEqual(aceLowAction["action"]?.stringValue, "play_meld")
+        let aceLowView = rgPlayView(hand: aceLowHand, roundRank: 3)
+        XCTAssertNotNil(aceLowView.rollingGreenState())
+        let aceLowAction = try XCTUnwrap(SoloGameBot.chooseAction(for: "Grandpa", kind: .rollingGreen, seatView: aceLowView))
+        XCTAssertEqual(aceLowAction["action"]?.stringValue, "lay_down")
         let aceLowIDs = Set((aceLowAction["card_ids"]?.arrayValue ?? []).compactMap(\.intValue))
         XCTAssertEqual(aceLowIDs, Set([1, 2, 3]))
 
-        // Ace-high run Q♠-K♠-A♠ continues to be detected as a valid meld.
+        // 2. When turn_stage is knock and legal.knock is true -> bot knocks!
+        let knockView = rgPlayView(hand: [], roundRank: 3, turnStage: "knock", canLay: false, canKnock: true, canDrawRing: false)
+        let knockAction = try XCTUnwrap(SoloGameBot.chooseAction(for: "Grandpa", kind: .rollingGreen, seatView: knockView))
+        XCTAssertEqual(knockAction["action"]?.stringValue, "knock")
+
+        // 3. Q♠-K♠-A♠ must NOT lay down (Ace runs low only!) — bot draws specific ring card_id 90 instead!
         let aceHighHand = [
             cardJSON(id: 11, suit: "spades", rank: "queen"),
             cardJSON(id: 12, suit: "spades", rank: "king"),
             cardJSON(id: 13, suit: "spades", rank: "ace"),
-            cardJSON(id: 14, suit: "clubs", rank: "five"),
-            cardJSON(id: 15, suit: "diamonds", rank: "nine"),
         ]
-        let aceHighAction = try XCTUnwrap(SoloGameBot.chooseAction(for: "Grandpa", kind: .rollingGreen, seatView: rgPlayView(hand: aceHighHand)))
-        XCTAssertEqual(aceHighAction["action"]?.stringValue, "play_meld")
-        let aceHighIDs = Set((aceHighAction["card_ids"]?.arrayValue ?? []).compactMap(\.intValue))
-        XCTAssertEqual(aceHighIDs, Set([11, 12, 13]))
+        let aceHighAction = try XCTUnwrap(
+            SoloGameBot.chooseAction(for: "Grandpa", kind: .rollingGreen, seatView: rgPlayView(hand: aceHighHand, roundRank: 7, isLastTurn: true))
+        )
+        XCTAssertEqual(aceHighAction["action"]?.stringValue, "draw_from_circle")
+        XCTAssertEqual(aceHighAction["card_id"]?.intValue, 90)
 
-        // Wrap-around K♥-A♥-2♥ must NOT be melded as a run.
+        // 4. Wrap-around K♥-A♥-2♥ must NOT lay down as a run.
         let wrapHand = [
             cardJSON(id: 21, suit: "hearts", rank: "king"),
             cardJSON(id: 22, suit: "hearts", rank: "ace"),
             cardJSON(id: 23, suit: "hearts", rank: "two"),
-            cardJSON(id: 24, suit: "clubs", rank: "six"),
-            cardJSON(id: 25, suit: "diamonds", rank: "nine"),
         ]
-        let wrapAction = try XCTUnwrap(SoloGameBot.chooseAction(for: "Grandpa", kind: .rollingGreen, seatView: rgPlayView(hand: wrapHand)))
-        XCTAssertNotEqual(wrapAction["action"]?.stringValue, "play_meld")
+        let wrapAction = try XCTUnwrap(
+            SoloGameBot.chooseAction(for: "Grandpa", kind: .rollingGreen, seatView: rgPlayView(hand: wrapHand, roundRank: 7, isLastTurn: true))
+        )
+        XCTAssertNotEqual(wrapAction["action"]?.stringValue, "lay_down")
     }
 
     // MARK: - 7. Tiles AI Fixes

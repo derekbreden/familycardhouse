@@ -67,26 +67,17 @@
     align-items: start;
   }
   .fch-parlor-table :is(.fch-perimeter-top, .fch-perimeter-middle, .fch-side-col) { display: contents; }
-  .game-root > .fch-perimeter-top { gap: 18px; }
+  .game-root > .fch-perimeter-top { gap: clamp(6px, 2vw, 14px); }
   .fch-side-col:first-child > .fch-seat-pod { order: -1; }
   .fch-arena-center { order: 1; grid-column: 1 / -1; align-self: center; }
 
   .fch-seat-pod { min-width: 0; }
   .fch-seat-stat { font-size: 11px; text-align: center; }
-  .fch-parlor-table .fch-seat-name {
-    max-width: 22vw;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 4px;
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-  }
+  .fch-seat-pod { --seat-name-size: 12px; --seat-name-pad: 3px; }
   .fch-seat-video-frame .fch-turn-beacon { font-size: 9px; padding-inline: 5px; }
-  .fch-seat-video-frame { width: 64px; height: 48px; border-radius: 9px; }
-  .fch-seat-monogram { font-size: 0.96rem; transform: translate(-7px, -5px); }
-  .fch-seat-media-badge.cam-off { right: 3px; bottom: 3px; padding: 2px 3px; }
+  .fch-seat-video-frame { width: min(84px, 21.4vw); height: 58px; border-radius: 9px; }
+  .fch-self-chair .fch-seat-video-frame,
+  .nerts-bottom-row .fch-seat-video-frame { width: 112px; height: 60px; }
   .fch-seat-media-badge.cam-off svg { width: 11px; height: 11px; }
 
   .fch-score-peek { top: 56px; padding: 6px 3px 8px 9px; }
@@ -129,7 +120,7 @@
   .pt-book h3 { margin: 14px 0; }
   .pt-contract { margin-top: 12px; padding-top: 10px; }
   .paper-pad { padding: 16px 12px 22px; }
-  .paper-pad-table thead th { font-size: clamp(11px, 3.3vw, 14.5px); padding-inline: 2px; }
+  .paper-pad-table thead th { --paper-col-size: clamp(11px, 3.3vw, 14.5px); padding-inline: 2px; }
 
   /* Bridge phone portrait */
   .bridge-dummy-columns { gap: 6px; }
@@ -181,7 +172,14 @@
   .nerts-waste-fan .fch-card + .fch-card { margin-left: calc(30px - min(17vw, 68px)); }
 
   /* Rolling Green phone portrait */
-  .rg-meld-fan .fch-card + .fch-card { margin-left: -38px; }
+  .rg-press, .rg-step { font-size: 14.5px; min-height: 42px; padding: 7px 15px; }
+  .rg-step { min-width: 40px; font-size: 24px; padding: 0; }
+  .rg-ctrl { gap: 8px; }
+  .rg-seat { font-size: 15px; gap: 5px; }
+  .rg-pointer { width: 11px; height: 14px; }
+  .rg-groups-dialog { padding: 22px 16px; }
+  .rg-round-title { font-size: 14.5px; }
+  .rg-scores-btn { font-size: 12.5px; padding: 5px 10px; min-height: 28px; }
 
 }
 
@@ -235,11 +233,11 @@
   .choice-row:has(.choices label:nth-child(3)) .choices { width: 100%; justify-content: space-between; }
   .paper-pad-backdrop { padding-inline: 10px; }
   .paper-pad:has(th:nth-child(5)) { padding-inline: 8px; }
-  .paper-pad:has(th:nth-child(5)) th { padding-inline: 2px; font-size: clamp(11px, 3.2vw, 14px); }
+  .paper-pad:has(th:nth-child(5)) th { padding-inline: 2px; --paper-col-size: clamp(11px, 3.2vw, 14px); }
   .paper-pad:has(th:nth-child(5)) .paper-score-num { font-size: clamp(15px, 4.4vw, 19px); padding-inline: 3px; }
   .paper-pad:has(th:nth-child(5)) .paper-score-num.crossed { font-size: clamp(12.5px, 3.6vw, 15px); min-width: 20px; }
   .paper-pad:has(th:nth-child(6)) .paper-pad-table { table-layout: auto; }
-  .paper-pad:has(th:nth-child(6)) :is(th, td) { min-width: 54px; padding-inline: 3px; }
+  .paper-pad:has(th:nth-child(6)) :is(th, td) { min-width: 68px; padding-inline: 3px; }
   .deck-preview .fch-card { margin-inline: calc(-19px * var(--card-scale)); }
   .sheet .switch-row { font-size: .95rem; gap: 8px; }
 }
@@ -251,9 +249,12 @@
 }
 
 @media (max-width: 450px) {
-  .pitch-score-sheet .paper-col-name { padding-inline: 0; font-size: 13px; }
+  .pitch-score-sheet .paper-col-name { padding-inline: 0; --paper-col-size: 13px; }
   .pitch-score-sheet .paper-pad-table th { padding-inline: 1px; }
   .pitch-score-sheet .paper-score-num { padding-inline: 4px; }
+  .rg-press { font-size: 14px; padding: 7px 14px; }
+  .rg-bar { padding-inline: 94px; }
+  .rg-round-btn { font-size: 14px; padding-inline: 4px; }
 }
 
 @media (max-width: 375px) {
@@ -294,11 +295,9 @@
   .fch-context-bar { margin-bottom: 2px; font-size: .78rem; gap: 6px; }
   .fch-parlor-table { min-height: 0; gap: 2px; padding: 0 4px; }
   .fch-perimeter-top { gap: clamp(14px, 5vw, 52px); }
-  .fch-perimeter-middle { min-height: 0; grid-template-columns: 78px 1fr 78px; gap: 6px; }
-  .fch-seat-pod { min-width: 68px; gap: 2px; }
-  .fch-seat-video-frame { width: 56px; height: 42px; border-radius: 8px; }
-  .fch-seat-monogram { font-size: .9rem; }
-  .fch-seat-name { font-size: .74rem; }
+  .fch-perimeter-middle { min-height: 0; grid-template-columns: 82px 1fr 82px; gap: 6px; }
+  .fch-seat-pod { min-width: 68px; gap: 2px; --seat-name-size: 12px; --seat-name-pad: 3px; }
+  .fch-seat-video-frame { width: 82px; height: 51px; border-radius: 8px; }
   .fch-seat-stat { font-size: .68rem; }
   .fch-seat-video-frame .fch-turn-beacon { font-size: 8px; padding: 1.5px 5px; top: -9px; }
   .fch-player-dock { grid-template-columns: auto 1fr auto; gap: 8px; padding: 2px 6px 3px; }
@@ -320,7 +319,7 @@
   /* Bridge landscape side-by-side auction & compact dummy */
   .bridge-dummy-wrap { padding: 2px 6px; gap: 2px; }
   .bridge-auction-split { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 6px; align-items: start; width: 100%; }
-  .bridge-auction-table { font-size: 11px; }
+  .bridge-auction-table td { font-size: 11px; }
   .bridge-auction-split .fch-panel { padding: 6px 8px; }
   .bridge-auction-split .btn { min-height: 32px; padding: 3px 6px; font-size: 12px; }
   .bridge-dummy-stack { --column: 44px; width: var(--column); grid-auto-rows: 18px; padding-bottom: 44px; }
@@ -329,6 +328,17 @@
   /* Nerts landscape */
   .nerts-work-col .fch-card { width: 52px; }
   .nerts-board-split { gap: 8px; }
+
+  /* Rolling Green short landscape */
+  body.in-game:has(.rg-surface) .topbar { min-height: 36px; padding-top: 2px; }
+  body.in-game:has(.rg-surface) #menu,
+  body.in-game:has(.rg-surface) #btn-table-menu { min-height: 32px; padding: 4px 11px; font-size: 13.5px; }
+  .rg-bar { min-height: 36px; padding: 2px 92px 0; }
+  .rg-round-btn { font-size: 13.5px; min-height: 30px; padding: 3px 10px; }
+  .rg-seat { font-size: 13.5px; gap: 4px; }
+  .rg-actions { bottom: 6px; padding: 4px 8px; }
+  .rg-press, .rg-step { min-height: 36px; font-size: 13.5px; padding: 4px 14px; }
+  .rg-step { min-width: 34px; font-size: 20px; padding: 0; }
 
 }
 
@@ -349,6 +359,9 @@
   .fch-fan.fch-hand-focus .fch-card,
   input.switch,
   .switch::before,
-  .deck-preview .fch-card { transition: none; }
+  .deck-preview .fch-card,
+  .rg-pointer,
+  .rg-card,
+  .rg-card span { transition: none !important; animation: none !important; }
   .pitch-settings *, .pitch-settings *::before, .pitch-settings *::after { transition: none !important; animation: none !important; }
 }

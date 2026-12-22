@@ -14,6 +14,7 @@ struct HouseRulesSheetView: View {
     private let exampleTrump: WireSuit?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.personalPrefs) private var personalPrefs
     @State private var rules: HouseRules
     @State private var expanded: Bool
     @State private var invalidTarget = false
@@ -192,9 +193,10 @@ struct HouseRulesSheetView: View {
             RoomLine()
             number("Play to", "target_score", range: 1...999)
         case .rollingGreen:
-            number("Decks in the circle", "deck_count", range: 4...8)
+            number("Decks in the ring", "deck_count", range: 4...8)
             RoomLine()
-            number("Cards per hand", "hand_size", range: 1...13)
+            options("After you knock", "draw_on_knock", [(false, "You’re done"), (true, "Draw and discard")])
+            RollingGreenKnockExample(drawOnKnock: rules.flag("draw_on_knock"), prefs: personalPrefs ?? .default)
         }
     }
 
@@ -232,6 +234,7 @@ struct HouseRulesSheetView: View {
             number("Turn over", "flip_count", range: 1...3)
         case .rollingGreen:
             toggle("Include jokers", "include_jokers")
+            note("Jokers are always wild alongside the round’s rank.")
         }
     }
 
@@ -492,5 +495,61 @@ private struct CountAloudExample: View {
         }
         .frame(maxWidth: .infinity, minHeight: 126)
         .accessibilityHidden(true)
+    }
+}
+
+private struct RollingGreenKnockExample: View {
+    let drawOnKnock: Bool
+    let prefs: PersonalPrefs
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var displayPrefs: PersonalPrefs {
+        var copy = prefs
+        copy.handedness = .right
+        return copy
+    }
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 16) {
+            ZStack(alignment: .topLeading) {
+                PitchPaper(
+                    card: WireCard(id: 901, face: .standard(suit: .hearts, rank: .nine)),
+                    prefs: displayPrefs,
+                    equalJokers: true,
+                    width: 48,
+                    onTable: true
+                )
+                .rotationEffect(.degrees(-5))
+                .offset(x: 2, y: 2)
+
+                if drawOnKnock {
+                    PitchPaper(
+                        card: WireCard(id: 902, face: .standard(suit: .spades, rank: .four)),
+                        prefs: displayPrefs,
+                        equalJokers: true,
+                        width: 48,
+                        onTable: true
+                    )
+                    .rotationEffect(.degrees(5))
+                    .offset(x: 23, y: 2)
+                    .transition(.opacity.combined(with: .offset(x: 6, y: -4)))
+                }
+            }
+            .frame(width: 74, height: 76, alignment: .topLeading)
+            .accessibilityHidden(true)
+
+            Text(
+                drawOnKnock
+                    ? "May knocks, draws a four and discards it. You can take the four."
+                    : "May knocks and leaves the nine on top. You can take the nine."
+            )
+            .font(.subheadline)
+            .foregroundStyle(Room.muted)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.top, 6)
+        .padding(.bottom, 16)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: drawOnKnock)
     }
 }

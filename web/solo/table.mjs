@@ -11,6 +11,7 @@ import { renderBridge } from '../games/bridge.js';
 import { renderRollingGreen } from '../games/rolling_green.js';
 import { renderTiles } from '../games/tiles.js';
 import { renderNerts } from '../games/nerts.js';
+import { clearTableToast } from '../games/table.js';
 
 const renderers = {
   pitch: renderPitch, cribbage: renderCribbage, bridge: renderBridge,
@@ -43,6 +44,7 @@ async function start() {
   let clock, leaving = false;
 
   function draw(newGame = false) {
+    if (newGame) clearTableToast(root, { resetKey: true });
     const { view, seats } = game;
     const players = seats.map(id => ({ id, name: id === 'You' && prefs.display_name || id }));
     const summary = $('summary');

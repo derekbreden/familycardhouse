@@ -203,9 +203,9 @@ enum MultiRoundPadBuilders {
     }
 
     static func rollingGreenPad(state: RollingGreenSeatState, seatID: String, isFinished: Bool, tableSeats: TableSeatFormatting) -> (columns: [PaperScoreColumn], rows: [PaperScoreRow]) {
-        let maxScore = state.players.map(\.score).max() ?? 0
+        let minScore = state.players.map(\.score).min() ?? 0
         let winnerSet: Set<String> = isFinished
-            ? Set(state.players.filter { $0.score == maxScore }.map(\.seatID))
+            ? Set(state.players.filter { $0.score == minScore }.map(\.seatID))
             : []
         let cols = state.players.map { p in
             PaperScoreColumn(
@@ -219,25 +219,33 @@ enum MultiRoundPadBuilders {
         let lastIdx = history.count - 1
         let rows: [PaperScoreRow] = history.enumerated().map { idx, round in
             let isLatest = idx == lastIdx
+            let mult = round.multiplier > 1 ? " ×\(round.multiplier)" : ""
+            let roundLabel = "\(round.roundName)\(mult)"
             var cells: [String: PaperScoreCellValue] = [:]
-            for p in state.players {
+            for (pIdx, p) in state.players.enumerated() {
                 let cum = round.cumulativeScores[p.seatID] ?? p.score
                 let delta = round.roundScores[p.seatID]
+                let deltaText = delta.map { $0 == 0 ? "0" : "+\($0)" }
+                let note: String? = if pIdx == 0 {
+                    deltaText.map { "\(roundLabel) · \($0)" } ?? roundLabel
+                } else {
+                    deltaText
+                }
                 cells[p.seatID] = PaperScoreCellValue(
                     cumulative: cum,
                     delta: delta,
-                    note: delta.map { PitchScorePadBuilder.signed($0) },
+                    note: note,
                     isCrossedOff: !isLatest,
                     isWinnerScore: isLatest && winnerSet.contains(p.seatID)
                 )
             }
-            return PaperScoreRow(id: "rg_r\(round.round)_\(idx)", cells: cells)
+            return PaperScoreRow(id: "rg_r\(round.round)_\(idx)", marginLabel: roundLabel, cells: cells)
         }
         if rows.isEmpty {
             let zeros = Dictionary(uniqueKeysWithValues: state.players.map { p in
                 (p.seatID, PaperScoreCellValue(cumulative: p.score, isCrossedOff: false, isWinnerScore: false))
             })
-            return (cols, [PaperScoreRow(id: "rg_opening", cells: zeros)])
+            return (cols, [PaperScoreRow(id: "rg_opening", marginLabel: state.roundName, cells: zeros)])
         }
         return (cols, rows)
     }

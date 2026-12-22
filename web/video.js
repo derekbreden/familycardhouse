@@ -6,6 +6,8 @@
 // - Pinch-to-zoom / wheel-zoom on video tiles, draggable floating tiles, Picture-in-Picture,
 //   background-tab audio keep-alive and speaker selection.
 
+import { applyPlayerNameSizing } from './player-name.js';
+
 export class VideoHangout {
   constructor({
     gridEl,
@@ -67,8 +69,12 @@ export class VideoHangout {
       this.seatNames.clear();
       for (const s of seats) {
         this.seatNames.set(s.id, s.name);
-        const label = this.tiles.get(s.id)?.querySelector('.tile-label span');
-        if (label) label.textContent = s.id === this.mySeatId ? this.formatSelfLabel(s.name) : s.name;
+        const badge = this.tiles.get(s.id)?.querySelector('.tile-label');
+        const label = badge?.querySelector('span');
+        if (label) {
+          label.textContent = s.id === this.mySeatId ? this.formatSelfLabel(s.name) : s.name;
+          applyPlayerNameSizing(badge, s.name);
+        }
       }
     }
     if (Array.isArray(iceServers)) {
@@ -505,6 +511,8 @@ export class VideoHangout {
       const badge = document.createElement('div');
       badge.className = 'tile-label';
       badge.innerHTML = `<span>${escapeHtml(label)}</span>`;
+      const baseName = this.seatNames.get(seatId) || label.replace(/\s*\(you\)$/i, '');
+      applyPlayerNameSizing(badge, baseName);
 
       const resetBtn = document.createElement('button');
       resetBtn.type = 'button';

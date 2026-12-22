@@ -1,5 +1,6 @@
 import { renderCardEl } from './games/cards.js';
 import { clearActiveSelection } from './games/hand.js';
+import { attachPlayerNameInput, sanitizePlayerName } from './player-name.js';
 
 let inputModality = 'pointer';
 if (typeof window !== 'undefined') {
@@ -88,7 +89,7 @@ function preferences(raw) {
   for (const [name, list] of Object.entries({ index_size: sizes, handedness: hands, appearance: rooms, video_layout: layouts })) {
     if (list.some(([v]) => v === raw?.[name])) prefs[name] = raw[name];
   }
-  if (typeof raw?.display_name === 'string') prefs.display_name = raw.display_name.trim().slice(0, 32);
+  if (typeof raw?.display_name === 'string') prefs.display_name = sanitizePlayerName(raw.display_name);
   return prefs;
 }
 
@@ -254,12 +255,13 @@ export function openSettings({ prefs = loadPrefs(), kind, onChange, solo = false
     const input = element('input');
     input.type = 'text';
     input.name = 'display_name';
-    input.maxLength = 32;
     input.value = prefs.display_name;
     input.autocomplete = 'given-name';
+    const { sync: syncNameInput } = attachPlayerNameInput(input);
     input.onchange = () => {
       change('display_name', input.value);
       input.value = prefs.display_name;
+      syncNameInput();
     };
     name.append(element('span', '', 'Your name'), input);
     const reset = element('button', 'plain danger', 'Reset settings');
@@ -349,11 +351,20 @@ function guide(kind, rules, count) {
         ['Peg to 31', 'Take turns laying cards. Score for pairs, runs, fifteens and 31. Say Go if every card would take the count over 31.'],
         ['Count the hands', 'Count each hand with the starter, then the crib. First to ' + rules.target_score + ' wins.'],
       ];
-    case 'rolling_green':
+    case 'rolling_green': {
+      const wilds = rules.include_jokers
+        ? 'Each round’s rank and all jokers are wild.'
+        : 'Each round’s rank is wild.';
+      const afterKnock = rules.draw_on_knock
+        ? 'Empty your hand before drawing and knock on the table, then draw one card and discard it.'
+        : 'Empty your hand before drawing and knock on the table — your turn ends there and the top card stays put.';
       return [
-        ['Wash the cards', 'Move the face-down cards around the green together. Deal ' + rules.hand_size + ' cards apiece when you’re ready.'],
-        ['Draw and play', 'Draw from the circle or the top of the discard pile. Select three or more cards to lay down a group. Select one card to play to the center or discard.'],
+        ['Eleven hands, threes to kings', 'Push the face-down cards around the open ring, then deal three each on Threes, four on Fours, all the way up to thirteen on Kings. ' + wilds],
+        ['Lay down, then draw and discard', 'Before drawing, lay down groups of three or more of one rank or consecutive cards in one suit (aces run low only, like A♠ 2♠ 3♠). Take the top middle card or any face-down card in the ring, then discard one.'],
+        ['Knock and last turns', afterKnock + ' Everyone else gets one last turn and can lay down both before and after drawing, keeping one card to discard.'],
+        ['Scoring', 'Only cards left in hand count against you: aces 1, number cards face value, faces 10, and every wild 50. Queens double the hand and Kings triple it. Lowest total wins.'],
       ];
+    }
   }
 }
 
@@ -368,6 +379,12 @@ const menuMarks = {
   exit: 'M11 4H4v16h7m-1-8h12m-5-5 5 5-5 5',
   cards: 'M4 17 2 6l10-3M9 6l12 2-2 14-12-2Z',
   voice: 'M4 5h10q2 0 2 2v3l6-4v12l-6-4v3q0 2-2 2H4q-2 0-2-2V7q0-2 2-2Z',
+  shuffle: 'M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l5 5',
+  swap: 'M7 16V4m0 0L3 8m4-4 4 4M17 8v12m0 0 4-4m-4 4-4-4',
+  pass: 'M5 12h14m-6-6 6 6-6 6',
+  hand: 'M18 11V6a2 2 0 0 0-4 0v4m0-5a2 2 0 0 0-4 0v5m0-3a2 2 0 0 0-4 0v7a6 6 0 0 0 12 0v-3a2 2 0 0 0-2-2Z',
+  sort: 'M3 6h18M6 12h12M10 18h4',
+  swirl: 'M21 12a9 9 0 1 1-2.64-6.36M21 3v6h-6',
 };
 
 function menuMark(key) {
@@ -504,7 +521,16 @@ export function tableMenu(dialog, { solo = false, gamePiece, summarizeRules }) {
       for (const item of [nodes].flat().filter(Boolean)) {
         if (item.matches('button')) {
           item.classList.add('sheet-link');
-          item.prepend(menuMark(item.matches('.danger') ? 'flag' : 'cards'));
+          const iconKey = item.dataset.menuIcon && Object.hasOwn(menuMarks, item.dataset.menuIcon)
+            ? item.dataset.menuIcon
+            : (item.matches('.danger') ? 'flag' : 'cards');
+          if (item.dataset.menuDetail && !item.querySelector('.menu-row-title')) {
+            const label = element('span');
+            label.append(element('span', 'menu-row-title', item.textContent), element('small', 'muted', item.dataset.menuDetail));
+            item.replaceChildren(menuMark(iconKey), label);
+          } else {
+            item.prepend(menuMark(iconKey));
+          }
         } else if (item.matches('.tiles-dict-box')) {
           const detail = element('details');
           const summary = element('summary', '', title);

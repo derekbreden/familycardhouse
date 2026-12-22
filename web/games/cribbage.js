@@ -3,6 +3,7 @@ import {
   orderCribbageHand,
   renderCardEl,
 } from './cards.js';
+import { applyPlayerNameSizing, playerNameGroupHtml } from '../player-name.js';
 import {
   renderHeldFan,
   createCardChoice,
@@ -24,6 +25,7 @@ import {
   getRootState,
   lockActionButtons,
   mountTableScaffold,
+  showTableToast,
 } from './table.js';
 
 // Peg colors appear ONLY as small dots beside player names and on the walnut board (NEVER amber / video border!)
@@ -442,8 +444,11 @@ export function renderCribbage(root, view, ctx) {
         : Math.max(1.2, Math.min(fPct - 1.1, rawBackPct));
       const lane = document.createElement('div');
       lane.className = 'crib-lane';
+      const memberNames = laneData.members.length
+        ? laneData.members.map((sid) => seatName(seats, sid))
+        : [laneData.label];
       lane.innerHTML = `
-        <span class="crib-lane-name" title="${escapeHtml(laneData.label)}"><span class="crib-peg-dot" style="background:${laneData.color}"></span><span class="crib-lane-name-text">${escapeHtml(laneData.label)}</span></span>
+        <span class="crib-lane-name" title="${escapeHtml(laneData.label)}"><span class="crib-peg-dot" style="background:${laneData.color}"></span><span class="crib-lane-name-text">${playerNameGroupHtml(memberNames, escapeHtml, ' & ')}</span></span>
         <div class="crib-track${isShort ? ' is-short' : ''}">
           <span class="crib-peg back" style="left:${bPct.toFixed(2)}%;background:${laneData.color}"></span>
           <span class="crib-peg front" style="left:${fPct.toFixed(2)}%;background:${laneData.color}"></span>
@@ -481,7 +486,9 @@ export function renderCribbage(root, view, ctx) {
         slot.append(renderCardEl(rec.card, { compact: true }));
         const who = document.createElement('span');
         who.className = 'fch-felt-label';
-        who.textContent = rec.seat === me ? 'You' : seatName(seats, rec.seat);
+        const label = rec.seat === me ? 'You' : seatName(seats, rec.seat);
+        who.textContent = label;
+        applyPlayerNameSizing(who, label);
         slot.append(who);
         cutRow.append(slot);
       }
@@ -498,33 +505,33 @@ export function renderCribbage(root, view, ctx) {
       b.textContent = 'Cut Deck';
       b.onclick = () => sendLocked(b, { action: 'cut_for_dealer' });
       well.append(b);
+      centerEl.append(well);
     } else {
-      const m = document.createElement('span');
-      m.className = 'muted';
-      m.textContent = 'Waiting for dealer cut';
-      well.append(m);
+      showTableToast(root, 'Waiting for dealer cut', {
+        key: `crib:cutwait:${st.hand_number || 1}`,
+        duration: 3400,
+      });
     }
-    centerEl.append(well);
   } else if (view.phase === 'discard_to_crib') {
-    // Show last_cut_result briefly after the opening dealer cut resolves
     if ((st.hand_number || 1) === 1 && Array.isArray(st.last_cut_result) && st.last_cut_result.length) {
-      const cutStrip = document.createElement('div');
-      cutStrip.className = 'crib-cut-residue';
       const pieces = st.last_cut_result.map((rec) => {
         const who = rec.seat === me ? 'You' : cleanSeatLabel(seats, rec.seat, me);
         return `${who} ${cardShortLabel(rec.card)}`;
       });
       const dealerName = st.dealer === me ? 'You deal' : `${cleanSeatLabel(seats, st.dealer, me)} deals`;
-      cutStrip.textContent = `Cut: ${pieces.join(' · ')} — ${dealerName}`;
-      centerEl.append(cutStrip);
+      showTableToast(root, dealerName, {
+        key: `crib:cutres:${st.hand_number || 1}:${pieces.join(',')}`,
+        detail: `Cut: ${pieces.join(' · ')}`,
+        duration: 4400,
+      });
     }
 
     const need = discardNeed;
-    const well = document.createElement('div');
-    well.className = 'fch-panel bid-well';
     const cribOwner = st.dealer === me ? 'Your Crib' : `${seatName(seats, st.dealer)}'s Crib`;
     discardCribOwner = cribOwner;
     if (myTurn) {
+      const well = document.createElement('div');
+      well.className = 'fch-panel bid-well';
       const head = document.createElement('div');
       head.className = 'bid-well-head';
       const title = document.createElement('h3');
@@ -550,15 +557,18 @@ export function renderCribbage(root, view, ctx) {
       };
       discardBtnEl = b;
       well.append(b);
+      centerEl.append(well);
     } else {
-      well.innerHTML = '<span class="muted">Crib cards laid — waiting on opponent</span>';
+      showTableToast(root, 'Waiting for others to discard to crib', {
+        key: `crib:discwait:${st.hand_number || 1}`,
+        duration: 3400,
+      });
     }
-    centerEl.append(well);
   } else if (view.phase === 'cut_starter') {
-    const well = document.createElement('div');
-    well.className = 'fch-panel bid-well';
-    well.style.textAlign = 'center';
     if (myTurn) {
+      const well = document.createElement('div');
+      well.className = 'fch-panel bid-well';
+      well.style.textAlign = 'center';
       well.innerHTML = '<h3 style="margin-bottom:10px">Cut Starter Card</h3>';
       const b = document.createElement('button');
       b.type = 'button';
@@ -566,10 +576,13 @@ export function renderCribbage(root, view, ctx) {
       b.textContent = 'Cut Deck';
       b.onclick = () => sendLocked(b, { action: 'cut_starter' });
       well.append(b);
+      centerEl.append(well);
     } else {
-      well.innerHTML = '<span class="muted">Waiting for starter cut</span>';
+      showTableToast(root, 'Waiting for starter cut', {
+        key: `crib:starterwait:${st.hand_number || 1}`,
+        duration: 3400,
+      });
     }
-    centerEl.append(well);
   } else if (view.phase === 'pegging') {
     const pegRow = document.createElement('div');
     pegRow.className = 'fch-row crib-peg-row';
@@ -588,9 +601,16 @@ export function renderCribbage(root, view, ctx) {
     stockSlot.append(stack);
     const sLbl = document.createElement('span');
     sLbl.className = 'fch-felt-label';
-    sLbl.textContent = st.his_heels_event
-      ? `His Heels +${st.his_heels_event.points} (${st.his_heels_event.dealer === me ? 'You' : seatName(seats, st.his_heels_event.dealer)})`
-      : (st.starter ? 'Starter' : 'Stock');
+    sLbl.textContent = st.starter ? 'Starter' : 'Stock';
+    if (st.his_heels_event) {
+      const heelsDealer = st.his_heels_event.dealer === me ? 'You' : seatName(seats, st.his_heels_event.dealer);
+      showTableToast(root, `His Heels +${st.his_heels_event.points}`, {
+        key: `crib:heels:${st.hand_number || 1}`,
+        detail: heelsDealer,
+        tone: 'warning',
+        duration: 4200,
+      });
+    }
     stockSlot.append(sLbl);
     pegRow.append(stockSlot);
 
@@ -614,13 +634,17 @@ export function renderCribbage(root, view, ctx) {
         wrap.append(renderCardEl(item.card, { compact: true }));
         stream.append(wrap);
       }
-      const note = document.createElement('span');
-      note.className = 'crib-residue-note';
       const who = residue.winner_seat === me ? 'You' : seatName(seats, residue.winner_seat);
-      note.textContent = `${who} · ${(residue.reasons || []).join(', ') || `Count ${residue.count}`}`;
-      stream.append(note);
-    } else {
-      stream.innerHTML = '<span class="muted">Lead any card</span>';
+      const detail = (residue.reasons || []).join(', ') || `Count ${residue.count}`;
+      showTableToast(root, `${who} · ${detail}`, {
+        key: `crib:res:${st.hand_number || 1}:${residue.winner_seat}:${residue.count}:${residue.plays.length}`,
+        duration: 3200,
+      });
+    } else if (myTurn) {
+      showTableToast(root, 'Lead any card', {
+        key: `crib:lead:${st.hand_number || 1}:${st.running_count ?? 0}`,
+        duration: 2800,
+      });
     }
     pegRow.append(stream);
 
@@ -673,14 +697,15 @@ export function renderCribbage(root, view, ctx) {
         }
       }
 
-      // CountAloud claim status: clearly state who claimed what
+      // CountAloud claim status: announce as unobtrusive toast instead of persistent banner
       if (cur.claimed_points != null) {
         const who = cur.owner === me ? 'You' : seatName(seats, cur.owner);
         const pts = cur.claimed_points;
-        const claimNote = document.createElement('p');
-        claimNote.className = 'crib-claim-banner';
-        claimNote.innerHTML = `<strong>${escapeHtml(who)}</strong> claimed <strong>${pts}</strong> ${pts === 1 ? 'point' : 'points'} for ${cur.is_crib ? 'the crib' : 'this hand'}`;
-        stage.append(claimNote);
+        showTableToast(root, `${who} claimed ${pts} ${pts === 1 ? 'point' : 'points'}`, {
+          key: `crib:claim:${st.hand_number || 1}:${cur.owner}:${cur.is_crib ? 'c' : 'h'}:${pts}`,
+          detail: cur.is_crib ? 'For the crib' : 'For this hand',
+          duration: 4000,
+        });
       }
     }
 

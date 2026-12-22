@@ -1,6 +1,7 @@
 import { cardName, cardParts, pitchCardRole } from './cards.js';
 import { bindRootClear, prefersReducedMotion } from './hand.js';
-import { cleanSeatLabel, element, lockActionButtons, possessive, renderSeatPod, seatsClockwiseFrom } from './table.js';
+import { cleanSeatLabel, element, lockActionButtons, possessive, renderSeatPod, seatsClockwiseFrom, showTableToast } from './table.js';
+import { appendPlayerNameGroup, applyPlayerNameSizing } from '../player-name.js';
 import { back, face, pip } from './pitch-deck.js';
 
 export const pitchPace = {
@@ -250,10 +251,16 @@ function bidSlip(s, ctx, me) {
     suit.setAttribute('aria-label', s.trump);
   }
   if (s.going_alone) cell('Play', 'Alone');
-  else if (s.partner_revealed && s.partner_seat) cell('With', cleanSeatLabel(ctx.seats, s.partner_seat, me));
-  else if (s.partner_revealed && s.bidding_team?.length > 2) {
+  else if (s.partner_revealed && s.partner_seat) {
+    const partner = cleanSeatLabel(ctx.seats, s.partner_seat, me);
+    const valEl = cell('With', partner);
+    applyPlayerNameSizing(valEl, partner);
+  } else if (s.partner_revealed && s.bidding_team?.length > 2) {
     const others = s.bidding_team.filter(id => id !== a.high_bidder).map(id => cleanSeatLabel(ctx.seats, id, me));
-    if (others.length) cell('With', others.join(' · '));
+    if (others.length) {
+      const valEl = cell('With', '');
+      appendPlayerNameGroup(valEl, others, ' · ');
+    }
   }
   else if (s.called_partner_label) {
     const lbl = s.called_partner_label;
@@ -390,7 +397,9 @@ function faceAt(from, to) {
 function turnMarker(name, verb) {
   const who = name == null ? 'Your' : possessive(name);
   const beacon = element('span', 'pc-turn');
-  beacon.append(element('span', 'pc-actor', who), ' ', element('span', 'pc-verb', verb));
+  const actorEl = element('span', 'pc-actor', who);
+  applyPlayerNameSizing(actorEl, name == null ? 'You' : name);
+  beacon.append(actorEl, ' ', element('span', 'pc-verb', verb));
   beacon.setAttribute('role', 'status');
   return beacon;
 }
@@ -448,7 +457,7 @@ function placeKitty(field, deck, panel, holder, s, me) {
   return deck.getBoundingClientRect();
 }
 
-function kittyTable(field, hand, view, h, ctx, me, motion, waitingForCards) {
+function kittyTable(root, field, hand, view, h, ctx, me, motion, waitingForCards) {
   const s = view.state, batch = h.batch;
   const mine = s.your_exchange || {};
   const equal = s.rules?.first_joker_high ?? true;
@@ -499,22 +508,22 @@ function kittyTable(field, hand, view, h, ctx, me, motion, waitingForCards) {
   } else {
     h.lastWaste = null;
   }
-  const receipt = element('div', 'pc-trace');
-  receipt.setAttribute('role', 'status');
   const filled = !stock && !occupied && batch?.changes.find(c => c.seat !== me && c.turned);
-  if (filled && !filled.kept) {
-    receipt.append(cleanSeatLabel(ctx.seats, filled.seat, me) + ' kept none');
-  } else if (filled) {
-    const count = filled.kept;
-    const backs = element('span','pc-tally');
-    backs.innerHTML = back.repeat(count);
-    backs.setAttribute('role','img');
-    backs.setAttribute('aria-label', count + (count === 1 ? ' card' : ' cards'));
-    receipt.append(cleanSeatLabel(ctx.seats,filled.seat,me) + ' drew', backs);
-  }
-  if (view.phase !== 'kitty' && receipt.childNodes.length && hand) {
-    hand.append(receipt);
-    reveal(receipt, end);
+  if (view.phase !== 'kitty' && filled) {
+    const actorName = cleanSeatLabel(ctx.seats, filled.seat, me);
+    const traceMsg = filled.kept
+      ? `${actorName} drew ${filled.kept} ${filled.kept === 1 ? 'card' : 'cards'} from the kitty`
+      : `${actorName} kept none from the kitty`;
+    const fireTrace = () => {
+      if (field.isConnected) {
+        showTableToast(field.closest('#game-root') || field, traceMsg, {
+          key: `pitch:trace:${s.hand_number || 1}:${filled.seat}:${filled.kept || 0}`,
+          duration: 3200,
+        });
+      }
+    };
+    if (rolling && end > 0) setTimeout(fireTrace, end);
+    else fireTrace();
   }
   const panel = field.querySelector('.pc-kitty');
   let label = panel?.querySelector('.pc-remaining');
@@ -891,17 +900,23 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
   const history = remember(root, view, me, ctx.newGame);
   const motion = !prefersReducedMotion();
   let cleanUp, dealCleanUp;
+  function mountCamera(chair, id, name) {
+    const pod = renderSeatPod({ id, name }, {
+      isSelf: id === me,
+      isOnline: id === me || online.has(id),
+      mediaState: ctx.video?.getSeatMediaState?.(id),
+    });
+    const caption = pod.querySelector('.fch-seat-name');
+    caption.classList.add('pc-caption');
+    caption.querySelector('.fch-seat-name-text').classList.add('pc-name');
+    chair.append(pod);
+    return caption;
+  }
   opponents.forEach((seat, i) => {
     const chair = element('div','pc-chair');
     chair.dataset.place = i + 1;
     const name = cleanSeatLabel(ctx.seats, seat.id, me);
-    const pod = renderSeatPod(seat, {isOnline: online.has(seat.id), mediaState:ctx.video?.getSeatMediaState?.(seat.id)});
-    const frame = pod.querySelector('.fch-seat-video-frame');
-    pod.replaceChildren(frame);
-    frame.querySelector('.fch-seat-monogram')?.remove();
-    const caption = element('div','pc-caption');
-    caption.append(element('b','pc-name',name));
-    chair.append(pod,caption);
+    const caption = mountCamera(chair, seat.id, name);
     const n = phase === 'cut' ? 0 : s.hand_counts?.[seat.id] ?? 0;
     chair.append(backsFor(name, n));
     if (!scoring && s.out_hands?.some(p => p.seat === seat.id)) {
@@ -927,7 +942,9 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     if (contract) ownSeat.append(contract);
     const fan = backsFor('You', ordered.length);
     fan.setAttribute('aria-hidden', 'true');
-    ownSeat.append(element('b','pc-name','You'), fan);
+    const ownName = element('b', 'pc-name', 'You');
+    applyPlayerNameSizing(ownName, 'You');
+    ownSeat.append(ownName, fan);
     field.append(ownSeat);
   }
   const canDeclare = phase === 'play' && view.legal_actions?.allowed?.some(a => a.action === 'announce_out');
@@ -963,19 +980,20 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     tease.setAttribute('aria-label', cleanSeatLabel(ctx.seats,seat,me) + ' showing ' + cardName(card,true));
     const paper = pitchFace(card,true);
     paper.dataset.exposed = card.id;
-    tease.append(paper,element('strong','pc-shown-by',cleanSeatLabel(ctx.seats,seat,me)));
+    const shownName = cleanSeatLabel(ctx.seats, seat, me);
+    const shownEl = element('strong', 'pc-shown-by', shownName);
+    applyPlayerNameSizing(shownEl, shownName);
+    tease.append(paper, shownEl);
     field.append(tease);
   }
   const live = Boolean(ctx.video);
-  if (live && isSeated) {
-    const local = element('div','pc-chair pc-video-self');
-    const self = renderSeatPod({id:me,name:'You'}, {isSelf:true, mediaState:ctx.video.getSeatMediaState?.(me)});
-    self.replaceChildren(self.querySelector('.fch-seat-video-frame'));
-    self.querySelector('.fch-seat-monogram')?.remove();
-    local.append(self,element('div','pc-caption','You'));
+  if (isSeated) {
+    const local = element('div', 'pc-chair pc-video-self');
+    local.dataset.place = String(opponents.length + 1);
+    mountCamera(local, me, 'You');
     seats.append(local);
-    table.classList.add('pc-live');
-  } else if (live) {
+  }
+  if (live) {
     table.classList.add('pc-live');
   }
   center.className = 'pc-center';
@@ -1032,34 +1050,32 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     table.style.setProperty('--label', label+'px');
     // Base camera geometry on the viewport, independent of the phase, hand
     // count, media tracks and whose name occupies the caption.
-    const row = !short && (stacked || live || opponents.length > 4);
-    const leftCount = Math.floor(opponents.length / 2);
-    const rightCount = opponents.length - leftCount;
+    const count = seats.childElementCount;
+    const row = !short && (stacked || isSeated || live || opponents.length > 4);
+    const leftCount = Math.floor(count / 2);
+    const rightCount = count - leftCount;
     const maxRailCol = Math.max(leftCount, rightCount);
     const threeDeep = short && maxRailCol >= 3;
     table.classList.toggle('pc-rails',short);
-    const count = seats.childElementCount;
     const cameraW = Math.floor(short ? Math.min(w * .17,h * .35) : row ? Math.min((w - (count + 1)*4)/count, h*.31, 340)
       : Math.min(w*.222,h*.308,352));
     const head = row && !live ? 52 : 6;
-    const cap = threeDeep ? 18 : stacked && cameraW < 102 ? 34 : stacked || short ? 25 : Math.min(36, Math.max(28,cameraW*.14));
+    const backGap = Math.min(16, Math.max(6, Math.round(cameraW * .06)));
     const backW = Math.min(cameraW*.235, h*(stacked ? .026 : threeDeep ? .034 : short ? .043 : .044),46);
-    const railFilm = Math.max(28, (threeDeep ? h/maxRailCol - 5 : h/2 - 40) - cap - backW*1.55);
+    const railFilm = Math.max(28, (threeDeep ? h/maxRailCol - 5 : h/2 - 40) - backGap - backW*1.55);
     const lift = Math.min(14, Math.round(size * .1));
     const tab = label + lift + 6;
     const twoRows = Math.round(size * .96) + Math.ceil(size * .60 + tab) + tab;
     // Even a two-row hand needs a lane between the far hands and the bid.
-    const filmRoom = h - head - cap - backW*1.55 - twoRows - Math.min(26,h*.03) - 43 - 36 - 76;
-    const cameraH = Math.round(stacked ? Math.min(cameraW*1.6,h*(live ? .195 : .18),Math.max(48,filmRoom))
+    const filmRoom = h - head - backGap - backW*1.55 - twoRows - Math.min(26,h*.03) - 43 - 36 - 76;
+    const cameraH = Math.round(stacked ? Math.min(cameraW*1.6,h*(live ? .195 : .18),Math.max(68,filmRoom))
       : short ? Math.min(cameraW*.64,h*.21,railFilm) : Math.min(cameraW*.78,h*.235));
-    const bottom = head + cameraH + cap + backW*1.55;
+    const bottom = head + cameraH + backGap + backW*1.55;
     const low = decision ? 0 : short ? 36 : stacked ? 43 : phase === 'auction' ? 41 : 54;
     const lane = w * (row ? .95 : short ? .59 : .51);
     const caption = w < 740 || short ? 36 : 28;
     const maxTrick = Math.min(lane * .35,160);
-    const trace = batch?.closing && batch.changes.some(c => c.seat !== me && c.turned);
-    const headroom = phase === 'kitty' ? 30 : isPlaying ?
-      tab + (trace && !short ? 26 : 0) : extra ? 48 : 8;
+    const headroom = phase === 'kitty' ? 30 : isPlaying ? tab : extra ? 48 : 8;
     const fullHeight = bottom + low + caption + headroom + size * (1.4 + 1.46) + 14 + Math.min(26,h*.03);
     // Reserve the same row for peer bids throughout the auction. A short
     // window needs the exposed corners of the hand from the deal onward.
@@ -1089,14 +1105,20 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
         slip.style.removeProperty('left');
         slip.style.removeProperty('top');
         host.append(slip);
-        slip.firstChild.firstChild.nodeValue = tight ? possessive(bidder.querySelector('.pc-name').textContent) + ' bid' : 'Bid';
+        const bidderName = bidder.querySelector('.pc-name').textContent;
+        slip.firstChild.firstChild.nodeValue = tight ? possessive(bidderName) + ' bid' : 'Bid';
+        if (tight) applyPlayerNameSizing(slip.firstChild, bidderName);
+        else {
+          slip.firstChild.style.removeProperty('--player-name-min');
+          slip.firstChild.style.removeProperty('--player-name-scale');
+        }
       }
     }
     const flyout = slip && !tight;
     const captionSpace = phase === 'auction' ? (stacked ? 30 : 39) : flyout && row ? (stacked ? 40 : 48) : 0;
     const centerTop = short ? (live ? 3 : 55) : bottom + captionSpace + 3;
     const tray = phase === 'kitty' ? Math.max(low, myself.offsetHeight + 14) + reserve : low;
-    const vars = {cam:cameraW, film:cameraH, name:Math.min(21,cameraW*.16), cap, back:backW,
+    const vars = {cam:cameraW, film:cameraH, name:Math.max(12,Math.min(21,cameraW*.16)), 'back-gap':backGap, back:backW,
       'tray-top':centerTop,'tray-bottom':tray};
     for (const [key,value] of Object.entries(vars)) table.style.setProperty('--'+key,value+'px');
     table.classList.toggle('pc-row',row);
@@ -1195,7 +1217,7 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
       const dealerHere = dealer === me;
       const together = !s.current_trick?.length && s.last_trick && s.last_trick.winner !== me &&
         (opponents.findIndex(o => o.id === s.last_trick.winner) < leftCount) === !!leftSide;
-      const high = row || short ? top + 4 : Math.max(top, Math.max(118,h*.19) + cameraH + cap + backW*1.55) + 8;
+      const high = row || short ? top + 4 : Math.max(top, Math.max(118,h*.19) + cameraH + backGap + backW*1.55) + 8;
       const low = area - base - resting.offsetHeight - 8;
       resting.style.left = x + 'px';
       resting.style.top = (dealerHere || together ? Math.max(high, low) : high) + 'px';
@@ -1237,7 +1259,7 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
       entered = true;
       if (motion) dealCleanUp = dealAndBid(table,view,me,history,hand,seats,center,myself);
       if (opening(view) && !hasTrickPlays && s.rules?.points_mode !== 'three') {
-        cleanUp = kittyTable(field,hand,view,history,ctx,me,motion,waitingForCards);
+        cleanUp = kittyTable(root,field,hand,view,history,ctx,me,motion,waitingForCards);
       } else if (phase === 'play' && s.current_trick?.length === 1 && motion && history.lastWaste?.rect?.width) {
         // Smoothly fade the previous discard pile on Trick 1's opening lead without re-running kittyTable.
         const ghost = history.lastWaste;
