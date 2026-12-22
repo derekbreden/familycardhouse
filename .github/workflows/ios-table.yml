@@ -1,0 +1,44 @@
+name: iPhone and iPad
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  simulator:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim,aarch64-apple-darwin
+      - name: Build the native game engine
+        run: mobile/ios/scripts/build_xcframework.sh
+      - name: Build the app and its tests for both simulators
+        id: build
+        working-directory: mobile/ios
+        run: |
+          xcodebuild -version
+          command -v xcodegen || brew install xcodegen
+          xcodegen generate
+          xcodebuild -quiet -project FamilyCardHouse.xcodeproj -scheme FamilyCardHouse \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/ios" \
+            ARCHS=arm64 build-for-testing
+      - name: Test on iPhone and capture Light and Dark
+        run: bash tests/ios/run.sh iPhone
+      - name: Test on iPad and capture Light and Dark
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: bash tests/ios/run.sh iPad
+      - name: Collect screenshots and test summaries
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-table
+          path: artifacts/ios-table/
+          if-no-files-found: error
+      - name: Test the Swift package on macOS
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: swift test -j 2 --package-path mobile/ios/Packages/FCHMobileCore

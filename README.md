@@ -77,11 +77,14 @@ swift test -j 1 --package-path mobile/ios/Packages/FCHMobileCore
 npm --prefix mobile/android test
 ```
 
-On Windows, use `python` or `py -3`. Three GitHub Actions workflows run on demand:
+On Windows, use `python` or `py -3`. Run these GitHub Actions checks on demand. Select a pushed branch that contains the workflow in **Run workflow**, or use `gh workflow run <file> --ref <branch>`.
 
 * [Windows and macOS workspace](https://github.com/derekbreden/familycardhouse/actions/workflows/rehearse.yml) builds the workspace and runs Rust tests, `tests/table.py`, and `tests/full_house.py` on both platforms.
 * [Windows release in Edge](https://github.com/derekbreden/familycardhouse/actions/workflows/windows-table.yml) copies the standalone release `.exe` to a Unicode directory and drives five isolated Microsoft Edge sessions across both the two-trick rehearsal (`tests/windows/table.mjs`) and the full six-game house (`tests/windows/full-house.mjs`).
-* [Multi-platform release](https://github.com/derekbreden/familycardhouse/actions/workflows/release.yml) builds and signs Windows (MSI/NSIS), macOS (DMG/App), Android (AAB), and verifies iOS.
+* [Android phone and tablet](https://github.com/derekbreden/familycardhouse/actions/workflows/android-table.yml) runs the selected Pitch or Tiles flow in Light and Dark and saves screenshots for each device.
+* [iPhone and iPad](https://github.com/derekbreden/familycardhouse/actions/workflows/ios-table.yml) runs the app tests on both simulators and the Swift package tests on macOS. Download **ios-table** for test summaries and Light and Dark screenshots of the five built-in sample scenes. The check uses no store accounts or release keys.
+
+The separate [multi-platform release](https://github.com/derekbreden/familycardhouse/actions/workflows/release.yml) builds and signs Windows (MSI/NSIS), macOS (DMG/App), Android (AAB), and verifies iOS.
 
 Select **video** in the Windows release workflow to exercise camera and microphone permissions, returning to a call, and reopening a saved house with a fifth player arriving. Edge uses synthetic cameras and microphones.
 
