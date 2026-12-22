@@ -895,13 +895,13 @@ body.in-game:has(.tiles-layout) .workspace { padding: 0 6px; }
 @media (max-height: 759px) {
   .tiles-layout { padding-block: 4px; }
   .tiles-rack-row { margin-top: 11px; }
-  .tiles-sidebar { margin-top: 14px; min-height: 88px; gap: 6px; }
+  .tiles-sidebar { margin-top: 14px; min-height: 100px; gap: 6px; }
 }
 @media (max-height: 616px) {
   body.in-game:has(.tiles-layout) .topbar { min-height: 44px; }
   .tiles-scores { margin-bottom: 6px; }
   .tiles-score { min-height: 36px; padding-bottom: 2px; }
-  .tiles-sidebar { gap: 4px; margin-top: 12px; }
+  .tiles-sidebar { gap: 4px; margin-top: 12px; min-height: 96px; }
   .tiles-lookup-residue { gap: 3px; }
 }
 @media (max-height: 525px) and (orientation: landscape) {

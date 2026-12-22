@@ -394,16 +394,18 @@ function installTilesBoard(root, sc) {
   let lastSize = '', lastMove = '', lastFull, centerX = 7.5, centerY = 6;
   function positionBoard() {
     if (!layout.isConnected || !root.clientWidth) return;
-    const width = root.clientWidth;
     const height = document.documentElement.clientHeight;
-    const landscape = height <= 525 && width > height;
-    const phone = width <= 640;
+    const landscape = height <= 525 && window.innerWidth > height;
+    const phone = window.innerWidth <= 640;
+    // A vertical scrollbar must not change the board size and thereby remove itself.
+    const gutter = Math.max(0, window.innerWidth - document.documentElement.clientWidth);
+    const width = root.clientWidth + Math.min(gutter, 16);
     const full = sc.full;
     const pad = landscape ? 6 : phone ? 9 : 12;
     const seats = scores.row.offsetHeight;
     const space = Math.min(610, width - (landscape ? Math.min(348, width * .46) + 12 : phone ? 16 : 0));
     // Keep a place under the rack for the word and controls even before anyone plays.
-    const reserve = landscape ? 140 : phone ? (height < 617 ? 224 : 272) : height < 760 ? 310 : 348;
+    const reserve = landscape ? 140 : phone ? (height < 617 ? 249 : 280) : height < 760 ? 310 : 348;
     const available = Math.max(155, height - reserve - seats);
     const cols = landscape ? 13 : phone ? 9 : 11;
     const unit = Math.min((space - 2 * pad) / cols, available / 10);
