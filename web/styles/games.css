@@ -588,12 +588,22 @@ body.in-game:has(.rg-surface) #again {
   outline-offset: 2px;
 }
 .table-view:has(.rg-surface) .fch-table-toast {
-  top: max(4px, env(safe-area-inset-top));
-  right: 8px;
+  top: max(8px, env(safe-area-inset-top));
+  right: 10px;
   left: auto;
-  max-width: clamp(216px, 50vw - 130px, 460px);
+  max-width: clamp(200px, calc(100vw - 120px), 420px);
   transform: none;
-  padding: 5px 10px;
+  padding: 6px 12px;
+}
+@media (max-width: 640px) {
+  .table-view:has(.rg-surface) .fch-table-toast {
+    left: 106px;
+    right: 8px;
+    margin-inline: auto;
+    width: fit-content;
+    max-width: calc(100vw - 114px);
+    background: rgba(8, 26, 20, 0.96);
+  }
 }
 @media (hover: hover) and (pointer: fine) {
   .rg-round-btn:not(:disabled):hover {
@@ -1418,10 +1428,11 @@ body.in-game:has(.tiles-layout) .workspace { padding: 0 6px; }
 @media (max-width: 640px) {
   body.in-game:has(.tiles-layout) .topbar { padding: 0 8px; min-height: 50px; gap: 4px; }
   .table-view:has(.tiles-layout) .fch-table-toast {
-    left: 6px;
-    transform: none;
-    max-width: calc(100vw - 158px);
-    gap: 2px;
+    top: max(54px, calc(env(safe-area-inset-top) + 52px));
+    left: 50%;
+    transform: translate(-50%, 0);
+    max-width: calc(100vw - 24px);
+    gap: 4px;
   }
   .tiles-title { gap: 8px; }
   .tiles-title span { display: none; }

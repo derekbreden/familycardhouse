@@ -15,6 +15,7 @@ import {
   renderSeatPod,
   patchSeatPod,
   showTableToast,
+  clearTableToast,
 } from './table.js';
 
 const TAU = Math.PI * 2;
@@ -535,6 +536,7 @@ export function renderRollingGreen(root, view, ctx) {
     rgState.lastRoundKey = roundKey;
     rgState.pick = [];
     rgState.targetId = null;
+    clearTableToast(root);
     if (!isWash) stopGrandpaShuffle(rgState);
   }
 
@@ -1067,7 +1069,7 @@ export function renderRollingGreen(root, view, ctx) {
     }
 
     if (isWash) {
-      showTableToast(root, `Swirl the ring, then deal ${roundRank} each`, {
+      showTableToast(root, 'Swirl the ring, then deal', {
         key: `rg:wash:${st.round || 1}:${roundRank}`,
         duration: 3600,
       });

@@ -371,6 +371,7 @@ struct RollingGreenGameView: View {
         .onChange(of: snapshot.phase) { _, newPhase in
             clearLocalSelection()
             submittedVersion = nil
+            toastCenter?.clear()
             if newPhase != "wash" {
                 isShufflingWithGrandpa = false
             }
@@ -489,7 +490,7 @@ struct RollingGreenGameView: View {
         if isWash {
             toastCenter.post(
                 key: "rg:wash:\(state.round):\(state.roundRank)",
-                title: "Swirl the ring, then deal \(state.roundRank) each",
+                title: "Swirl the ring, then deal",
                 duration: 3.6
             )
             return

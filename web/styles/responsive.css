@@ -83,8 +83,10 @@
   .fch-score-peek { top: 56px; padding: 6px 3px 8px 9px; }
   .fch-score-peek.mode-teams { padding: 6px 9px 8px; }
   .fch-score-peek.mode-bridge { padding: 6px 8px 7px; }
+  body.in-game:has(#menu) .fch-score-peek { top: max(8px, env(safe-area-inset-top)); }
   .game-root:has(.fch-score-peek) .fch-context-bar { padding-right: 76px; min-height: 44px; }
-  .game-root:has(.fch-score-peek):not(:has(.fch-context-bar)) { padding-top: 52px; }
+  .game-root:has(.fch-score-peek):not(:has(.fch-context-bar)) { padding-top: 66px; }
+  body.in-game:has(#menu) .game-root:has(.fch-score-peek):not(:has(.fch-context-bar)) { padding-top: 20px; }
   .game-root:has(.crib-walnut) { padding-top: 8px; }
 
   /* Self-chair anchored at 7:30 shoulder above full-width hand fan */

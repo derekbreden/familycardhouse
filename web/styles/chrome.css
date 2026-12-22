@@ -407,7 +407,7 @@ body.in-game .workspace { width: 100%; max-width: 1240px; margin: 0 auto; paddin
   background: rgba(8, 26, 20, 0.90);
   border: 1px solid rgba(245, 239, 228, 0.22);
   color: #fff8e5;
-  font: 600 1rem/1.25 system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  font: 600 0.86rem/1.25 system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
   text-align: center;
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.36);
   backdrop-filter: blur(10px);
