@@ -59,8 +59,12 @@ async function playPitch(pages) {
       const edge = getComputedStyle(paper, '::before').content !== 'none';
       const tab = getComputedStyle(card.querySelector('.pc-play')).display !== 'none';
       const chosen = card.classList.contains('chosen');
+      const burning = card.classList.contains('pc-burning');
+      const dashed = getComputedStyle(paper, '::after').borderTopStyle === 'dashed';
+      const brightness = burning ? 0.72 : legal ? 1.028 : 0.855;
       if (edge !== (legal && !chosen) || tab !== (legal && chosen) ||
-          !getComputedStyle(paper).filter.includes(legal ? 'brightness(1.028)' : 'brightness(0.855)')) {
+          dashed !== burning || (burning && (!card.disabled || chosen)) ||
+          !getComputedStyle(paper).filter.includes(`brightness(${brightness})`)) {
         throw Error('Wrong cue for ' + card.getAttribute('aria-label'));
       }
       ready ||= legal;
