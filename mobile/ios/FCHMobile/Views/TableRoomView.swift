@@ -975,12 +975,12 @@ struct TableRoomView: View {
             } else if let toast = toastCenter.current {
                 let isWarning = toast.tone == .warning
                 HStack(spacing: 6) {
-                    Text(toast.title)
+                    Text(PlayingSuit.applyingTextPresentation(to: toast.title))
                         .font(.system(size: 16, weight: .semibold))
                     if let detail = toast.detail {
                         Text("·")
                             .opacity(0.55)
-                        Text(detail)
+                        Text(PlayingSuit.applyingTextPresentation(to: detail))
                             .font(.system(size: 16, weight: .medium))
                             .opacity(0.84)
                     }
@@ -1127,7 +1127,7 @@ struct QuickRulesContentView: View {
             return [
                 ("Wash the ring", "Everyone pushes the \(rules.count("deck_count")) face-down decks around the green together. Between hands the cards return near their seats with no extra shuffle."),
                 ("Threes to Kings", wildLine),
-                ("Before you draw", "Lay down three or more of one rank, or three or more consecutive cards of one suit. Aces run low only, as in A♠ 2♠ 3♠. Then take the top card or any face-down card in the ring, and finish by discarding one."),
+                ("Before you draw", "Lay down three or more of one rank, or three or more consecutive cards of one suit. Aces run low only, as in A♠\u{FE0E} 2♠\u{FE0E} 3♠\u{FE0E}. Then take the top card or any face-down card in the ring, and finish by discarding one."),
                 ("Knock", "Empty your hand before drawing and knock on the table. \(knockHouse) Everyone else gets one last turn and may lay down both before and after drawing, keeping one card to discard."),
                 ("Scoring", "Only cards left in hand count: aces are 1, number cards face value, faces 10, and every wild 50. Queens double the hand; Kings triple it. Lowest total after all eleven hands wins."),
             ]
@@ -1140,7 +1140,7 @@ struct QuickRulesContentView: View {
                     ("The show", "Count each hand with the starter, then count the crib. First to \(rules.target) wins.")]
                 + (rules["scoring_mode"] == "count_aloud" ? [("Muggins", "If someone counts too few, an opponent may claim the points they missed.")] : [])
         case .bridge:
-            return [("The auction", "A bid of 1♥ promises seven tricks with hearts as trump. 3NT promises nine tricks without trump."),
+            return [("The auction", "A bid of 1♥\u{FE0E} promises seven tricks with hearts as trump. 3NT promises nine tricks without trump."),
                     ("The opening lead", "Dummy lays down a hand after the opening lead. Declarer plays both hands. Follow suit whenever possible.")]
         case .tiles:
             return [("Lay a word", "The first word covers the center star. Build on letters already on the board."),

@@ -424,6 +424,7 @@ public enum WireSuit: String, CaseIterable, Codable, Equatable, Hashable, Sendab
     }
 
     public var symbol: String { playingSuit.symbol }
+    public var textPresentationSymbol: String { playingSuit.textPresentationSymbol }
     public var isRed: Bool { self == .diamonds || self == .hearts }
 
     public var sameColorPartner: WireSuit {
@@ -613,6 +614,14 @@ public struct WireCard: Codable, Equatable, Hashable, Identifiable, Sendable {
     public var shortLabel: String {
         switch face {
         case let .standard(suit, rank): return "\(rank.label)\(suit.symbol)"
+        case .joker(.high): return "Hi★"
+        case .joker(.low): return "Lo☆"
+        }
+    }
+
+    public var displayShortLabel: String {
+        switch face {
+        case let .standard(suit, rank): return "\(rank.label)\(suit.textPresentationSymbol)"
         case .joker(.high): return "Hi★"
         case .joker(.low): return "Lo☆"
         }

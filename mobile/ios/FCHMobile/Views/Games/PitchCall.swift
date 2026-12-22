@@ -95,15 +95,29 @@ struct PitchCall: View {
     }
 
     private var confirm: some View {
-        Button(action: accept) {
-            Text(actionTitle)
-                .font(.system(size: layout.inlineAction ? 16 : 19, weight: .bold))
-                .foregroundStyle(Color.white)
-                .lineLimit(1).minimumScaleFactor(0.76)
-                .padding(.horizontal, 4)
-                .frame(maxWidth: .infinity, minHeight: 46)
-                .background(canConfirm ? blue : Color.white.opacity(0.22), in: RoundedRectangle(cornerRadius: 8))
-                .contentShape(Rectangle())
+        let fontSize: CGFloat = layout.inlineAction ? 16 : 19
+        return Button(action: accept) {
+            Group {
+                if options != nil, !alone, let picked, let suit = picked.suit {
+                    CardActionLabel(
+                        verb: "Call",
+                        rank: picked.rank,
+                        suit: suit.playingSuit,
+                        fontSize: fontSize,
+                        weight: .bold,
+                        verbColor: .white
+                    )
+                } else {
+                    Text(actionTitle)
+                        .font(.system(size: fontSize, weight: .bold))
+                        .foregroundStyle(Color.white)
+                }
+            }
+            .lineLimit(1).minimumScaleFactor(0.76)
+            .padding(.horizontal, 4)
+            .frame(maxWidth: .infinity, minHeight: 46)
+            .background(canConfirm ? blue : Color.white.opacity(0.22), in: RoundedRectangle(cornerRadius: 8))
+            .contentShape(Rectangle())
         }
         .buttonStyle(TableControlButtonStyle(cornerRadius: 8))
         .accessibilityLabel(picked.map { "Call \($0.spoken)" } ?? actionTitle)

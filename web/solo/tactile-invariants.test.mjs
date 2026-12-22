@@ -11,6 +11,7 @@ const CSS_FILES = [
   'web/styles/cards.css',
   'web/styles/pitch.css',
   'web/styles/games.css',
+  'web/styles/between.css',
   'web/styles/responsive.css',
   'web/sunday.css',
   'web/solo/solo.css',
@@ -18,7 +19,29 @@ const CSS_FILES = [
   'site/home.css',
   'site/shelf-art.css',
   'site/two-tricks.css',
+  'site/solo/table.css',
   'mobile/android/web/companion.css',
+];
+
+const UI_SOURCE_FILES = [
+  'web/index.html',
+  'web/app.js',
+  'web/settings.js',
+  'web/rules-ui.js',
+  'web/games/pitch.js',
+  'web/games/pitch-table.js',
+  'web/games/rolling_green.js',
+  'web/games/cribbage.js',
+  'web/games/bridge.js',
+  'web/games/nerts.js',
+  'web/games/tiles.js',
+  'web/games/scorepad.js',
+  'web/games/hand.js',
+  'web/games/between.js',
+  'site/index.html',
+  'site/store.js',
+  'mobile/android/web/index.html',
+  'mobile/android/web/invites.js',
 ];
 
 async function readCss(relPath) {
@@ -70,6 +93,7 @@ function isHoverGuardMedia(prelude) {
   return queries.length > 0 && queries.every(
     q => !/^not\b/i.test(q)
       && /\(\s*hover\s*:\s*hover\s*\)/i.test(q)
+      && /\(\s*pointer\s*:\s*fine\s*\)/i.test(q)
       && !/\bnot\s*\(\s*hover\s*:\s*hover\s*\)/i.test(q)
   );
 }
@@ -329,4 +353,128 @@ test('tokens.css suppresses touch callouts and text selection on game surfaces',
 
   assert.ok(hasTouchCallout, `${rel} must set -webkit-touch-callout: none on game surfaces`);
   assert.ok(hasUserSelect, `${rel} must set user-select: none on game surfaces`);
+});
+
+test('never stamps autofocus or tabindex="-1" onto static headings or status paragraphs', async () => {
+  const violations = [];
+  for (const rel of UI_SOURCE_FILES) {
+    const src = await readCss(rel);
+    const lines = src.split('\n');
+    lines.forEach((line, idx) => {
+      const n = idx + 1;
+      if (/<(h[1-6]|p)\b[^>]*(?:\bautofocus\b|\btabindex\s*=\s*["']-1["'])/i.test(line)) {
+        violations.push(`  ${rel}:${n}  ${line.trim()}`);
+      }
+      if (/\bheading\.(?:tabIndex\s*=\s*-1|autofocus\s*=\s*true)\b/.test(line)) {
+        violations.push(`  ${rel}:${n}  ${line.trim()}`);
+      }
+    });
+  }
+  assert.equal(
+    violations.length,
+    0,
+    `Found static heading/paragraph autofocus or tabindex="-1" (causes Safari blue focus rings on unclicked text):\n${violations.join('\n')}`
+  );
+});
+
+test('global dialog and non-interactive focus-ring hygiene & branded textarea/input focus coverage', async () => {
+  const tokensRules = parseCssRules(await readCss('web/styles/tokens.css'), 'web/styles/tokens.css');
+  const companionRules = parseCssRules(await readCss('mobile/android/web/companion.css'), 'mobile/android/web/companion.css');
+  const homeRules = parseCssRules(await readCss('site/home.css'), 'site/home.css');
+
+  const suppressesDialogFocus = tokensRules.some(
+    rule => /\bdialog:focus\b/.test(rule.selector)
+      && /\bdialog:focus-visible\b/.test(rule.selector)
+      && /\boutline\s*:\s*none\b/i.test(rule.body)
+  );
+  assert.ok(suppressesDialogFocus, 'web/styles/tokens.css must suppress outline on dialog:focus and dialog:focus-visible');
+
+  const suppressesNegativeTabindexBoth = tokensRules.some(
+    rule => /\[tabindex="-1"\]/.test(rule.selector)
+      && /:focus-visible\b/.test(rule.selector)
+      && /\boutline\s*:\s*none\b/i.test(rule.body)
+  );
+  assert.ok(suppressesNegativeTabindexBoth, 'web/styles/tokens.css must suppress outline on [tabindex="-1"]:focus and :focus-visible');
+
+  const coversTextarea = tokensRules.some(
+    rule => /\btextarea\b/.test(rule.selector) && /:focus-visible\b/.test(rule.selector) && /\boutline\s*:/i.test(rule.body)
+  );
+  assert.ok(coversTextarea, 'web/styles/tokens.css must include textarea in branded :focus-visible rules');
+
+  const companionSuppressesDialog = companionRules.some(
+    rule => /\bdialog:focus\b/.test(rule.selector) && /\boutline\s*:\s*none\b/i.test(rule.body)
+  );
+  assert.ok(companionSuppressesDialog, 'mobile/android/web/companion.css must suppress outline on dialog:focus');
+
+  const homeCoversJoinInput = homeRules.some(
+    rule => /#join-table\s+input:focus-visible\b/.test(rule.selector) && /\boutline\s*:/i.test(rule.body)
+  );
+  assert.ok(homeCoversJoinInput, 'site/home.css must style #join-table input:focus-visible so Safari never shows a default blue ring');
+});
+
+test('all modal dialog backdrops apply backdrop blur consistently', async () => {
+  const dialogCssFiles = [
+    'web/styles/sheets.css',
+    'web/styles/cards.css',
+    'web/styles/games.css',
+    'mobile/android/web/companion.css',
+  ];
+  const violations = [];
+  for (const rel of dialogCssFiles) {
+    const rules = parseCssRules(await readCss(rel), rel);
+    for (const rule of rules) {
+      if (
+        /::backdrop\b/i.test(rule.selector)
+        && !/\bbackground\s*:\s*transparent\b/i.test(rule.body)
+        && !/backdrop-filter\s*:\s*blur\(/i.test(rule.body)
+      ) {
+        violations.push(`  ${rel}:${rule.line}  ${rule.selector}`);
+      }
+    }
+  }
+  assert.equal(
+    violations.length,
+    0,
+    `Found dialog ::backdrop rule(s) missing backdrop-filter: blur(...):\n${violations.join('\n')}`
+  );
+});
+
+test('responsive Trick Book grid rule never zeros .pt-pages margin-top outside :has(.pt-tally)', async () => {
+  const rel = 'web/styles/responsive.css';
+  const rules = parseCssRules(await readCss(rel), rel);
+  const unscoped = rules.filter(
+    rule => /\.pt-pages\b/.test(rule.selector)
+      && /\bmargin-top\s*:\s*0\b/i.test(rule.body)
+      && !/:has\(\s*\.pt-tally\s*\)/.test(rule.selector)
+  );
+  assert.equal(
+    unscoped.length,
+    0,
+    `Unscoped .pt-pages margin-top: 0 causes Done button to touch trick tabs mid-hand: ${unscoped.map(r => `${rel}:${r.line}`).join(', ')}`
+  );
+});
+
+test('Pitch primed Play tab uses structured gap spacing instead of collapsed trailing space in flex items', async () => {
+  const src = await readCss('web/games/pitch-table.js');
+  assert.ok(
+    !/<span class="pc-play-verb">(?:Play|Show)\s+<\/span>/.test(src),
+    'web/games/pitch-table.js must not rely on a trailing space inside a flex-item span (CSS flex trims it to PlayJ♥)'
+  );
+  const pitchCss = parseCssRules(await readCss('web/styles/pitch.css'), 'web/styles/pitch.css');
+  const cardsCss = parseCssRules(await readCss('web/styles/cards.css'), 'web/styles/cards.css');
+  const hasActionCardGap = [...cardsCss, ...pitchCss].some(
+    rule => /\.(?:fch-action-card|pc-play)\b/.test(rule.selector) && /\bgap\s*:\s*[0-9.]+(?:em|px|rem)/i.test(rule.body)
+  );
+  assert.ok(hasActionCardGap, 'cards.css / pitch.css must set explicit gap on .fch-action-card / .pc-play');
+});
+
+test('light mode sheets preserve readable contrast on disabled buttons', async () => {
+  const chromeRules = parseCssRules(await readCss('web/styles/chrome.css'), 'web/styles/chrome.css');
+  const hasLightSheetDisabled = chromeRules.some(
+    rule => /\[data-theme="light"\]/.test(rule.selector)
+      && /\.sheet\b/.test(rule.selector)
+      && /:disabled\b/.test(rule.selector)
+      && /\bcolor\s*:/i.test(rule.body)
+  );
+  assert.ok(hasLightSheetDisabled, 'web/styles/chrome.css must define high-contrast [data-theme="light"] .sheet button:disabled styling');
 });

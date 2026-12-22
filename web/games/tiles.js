@@ -1,4 +1,4 @@
-import { confirmChoice } from '../settings.js';
+import { confirmChoice, openModalDialog, isKeyboardModality } from '../settings.js';
 import { bindRootClear, prefersReducedMotion } from './hand.js';
 import {
   renderPaperScorePad,
@@ -150,7 +150,7 @@ function flyTile(layout, flights, id, face, from, to, kind, delay, target) {
     direction: kind === 'return' ? 'alternate' : kind === 'exchange' ? 'reverse' : 'normal',
     iterations: kind === 'return' ? 2 : 1, delay, fill: 'both', easing: 'cubic-bezier(.3,.08,.18,1)',
   });
-  const trace = kind === 'return' && face.animate([{ opacity: 0 }, {}], {
+  const trace = kind === 'return' && face.animate([{ opacity: 0 }, { opacity: 1 }], {
     delay: delay + 660, duration: 220, fill: 'backwards',
   });
   const conceal = node => {
@@ -191,10 +191,14 @@ function captureTileMotion(root, tState, view, ctx) {
     if (sc.layout !== layout) return settle();
     const after = tilePositions(layout);
     for (const [id, flight] of flights) {
+      if (typeof id !== 'string') {
+        if (id?.isConnected && !id.hidden && !advanced) continue;
+        flight.settle();
+        continue;
+      }
       const old = before.get(id);
       const next = after.get(id);
-      if (id.isConnected && !id.hidden && !advanced) continue;
-      if (old && old.place === next?.place && id !== String(drop?.tileId)
+      if (old && next && old.place === next.place && id !== String(drop?.tileId)
         && Math.hypot(old.rect.x - next.rect.x, old.rect.y - next.rect.y) < 1) {
         flight.conceal(next.node);
       } else {
@@ -212,8 +216,9 @@ function captureTileMotion(root, tState, view, ctx) {
     for (const [id, next] of after) {
       const old = before.get(id);
       const dragged = String(drop?.tileId) === id;
-      if (!dragged && old?.place === next.place) continue;
       const rack = typeof next.place === 'number';
+      const rackMoved = rack && old && Math.abs(old.rect.left - next.rect.left) > 1;
+      if (!dragged && old?.place === next.place && !rackMoved) continue;
       if (!rack && !visible(next.rect)) continue;
       if (!old && !advanced) continue;
       const lifting = !dragged && rack && old?.place === old?.node;
@@ -508,10 +513,20 @@ function installTilesBoard(root, sc) {
     resize.disconnect();
     cleanup.disconnect();
     window.removeEventListener('resize', positionBoard);
+    sc.cleanupBlankPicker?.();
     title.remove();
     zoomBtn.remove();
   });
   cleanup.observe(root, { childList: true });
+  // Prevent pointer clicks on inert/disabled board cells or board background from focusing boardWindow.
+  boardWindow.addEventListener('mousedown', (event) => {
+    if (event.target === boardWindow || event.target?.closest?.('.tiles-cell:disabled')) {
+      event.preventDefault();
+    }
+  });
+  boardWindow.addEventListener('focus', () => {
+    if (!isKeyboardModality()) boardWindow.blur();
+  });
   // The viewport can be dragged with a mouse; touch and trackpads scroll it natively.
   let origin;
   boardWindow.addEventListener('pointerdown', event => {
@@ -528,7 +543,10 @@ function installTilesBoard(root, sc) {
     boardWindow.scrollTop = origin.top - dy;
   });
   for (const event of ['pointerup','pointercancel','lostpointercapture']) {
-    boardWindow.addEventListener(event, () => { origin = null; });
+    boardWindow.addEventListener(event, () => {
+      origin = null;
+      if (!isKeyboardModality() && document.activeElement === boardWindow) boardWindow.blur();
+    });
   }
 }
 
@@ -538,6 +556,8 @@ function tilesStateFor(root) {
     selectedTileId: null,
     pendingPlacements: [],
     blankPickTarget: null,
+    blankPickerDialog: null,
+    blankPickerRerender: null,
     zoomed: false,
     swapMode: false,
     swapTileIds: new Set(),
@@ -1270,83 +1290,100 @@ export function renderTiles(root, view, ctx) {
     statusNodes.push(alternate);
   }
 
-  // Blank letter picker modal when placing a smooth blank tile
-  let blankPickerEl = null;
-  if (tState.blankPickTarget) {
-    const bp = element('dialog', 'tiles-blank-picker');
-    bp.setAttribute('aria-label', 'Choose the blank letter');
-    bp.addEventListener('cancel', () => { clearBlankPickerInPlace(); });
-    const bpHead = document.createElement('div');
-    bpHead.className = 'fch-row';
-    bpHead.style.justifyContent = 'space-between';
-    bpHead.style.marginBottom = '8px';
-    bpHead.innerHTML = '<strong>Choose a letter</strong>';
-    const cancelPick = document.createElement('button');
-    cancelPick.type = 'button';
-    cancelPick.className = 'btn subtle';
-    cancelPick.style.minHeight = '40px';
-    cancelPick.style.padding = '6px 12px';
-    cancelPick.textContent = 'Cancel';
-    cancelPick.onclick = () => { clearBlankPickerInPlace(); };
-    bpHead.append(cancelPick);
-    bp.append(bpHead);
-    const grid = document.createElement('div');
-    grid.className = 'fch-row tiles-blank-grid';
-    grid.style.gap = '6px';
-    grid.style.justifyContent = 'center';
-    for (const ch of ALPHABET) {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'btn subtle tiles-blank-letter';
-      b.style.minWidth = '40px';
-      b.style.minHeight = '42px';
-      b.style.padding = '4px';
-      b.style.fontWeight = '800';
-      b.textContent = ch;
-      b.onclick = () => {
-        if (!tState.blankPickTarget) return;
-        tState.pendingPlacements.push({
-          tile_id: tState.blankPickTarget.tile.id,
-          letter: null,
-          points: 0,
-          row: tState.blankPickTarget.row,
-          col: tState.blankPickTarget.col,
-          assigned_letter: ch,
-        });
-        tState.blankPickTarget = null;
-        tState.selectedTileId = null;
-        rerender();
-      };
-      grid.append(b);
+  // Blank letter picker modal mounted directly on document.body (outside fixed .tiles-sidebar)
+  // and tracked on tState so peer re-renders never tear down or re-call showModal().
+  const clearBlankPickerInPlace = () => {
+    const hadTarget = Boolean(tState.blankPickTarget);
+    const dlg = tState.blankPickerDialog;
+    tState.blankPickTarget = null;
+    tState.blankPickerDialog = null;
+    if (dlg) {
+      if (dlg.open) dlg.close();
+      dlg.remove();
+      return true;
     }
-    bp.append(grid);
-    blankPickerEl = bp;
-    statusNodes.push(bp);
-  }
+    return hadTarget;
+  };
+  sc.cleanupBlankPicker = () => {
+    const dlg = tState.blankPickerDialog;
+    tState.blankPickerDialog = null;
+    if (dlg) {
+      if (dlg.open) dlg.close();
+      dlg.remove();
+    }
+  };
+  tState.blankPickerRerender = rerender;
 
   sc.statusBox.replaceChildren(...statusNodes);
   sc.statusBox.hidden = statusNodes.length === 0;
   sc.statusBox.style.display = statusNodes.length ? 'flex' : 'none';
 
-  blankPickerEl?.showModal();
-
-  const clearBlankPickerInPlace = () => {
-    if (!tState.blankPickTarget && !blankPickerEl) return false;
-    tState.blankPickTarget = null;
-    if (blankPickerEl) {
-      blankPickerEl.close();
-      blankPickerEl.remove();
-      blankPickerEl = null;
-      const hasStatus = sc.statusBox.childNodes.length > 0;
-      sc.statusBox.hidden = !hasStatus;
-      sc.statusBox.style.display = hasStatus ? 'flex' : 'none';
-      const sidebar = sc.actRow.parentElement;
-      if (sidebar) {
-        sidebar.hidden = !(!sc.endgameBox.hidden || !sc.actRow.hidden || hasStatus);
+  if (tState.blankPickTarget) {
+    if (!tState.blankPickerDialog?.isConnected || !tState.blankPickerDialog.open) {
+      if (tState.blankPickerDialog) {
+        if (tState.blankPickerDialog.open) tState.blankPickerDialog.close();
+        tState.blankPickerDialog.remove();
+        tState.blankPickerDialog = null;
       }
+      const bp = element('dialog', 'tiles-blank-picker');
+      bp.setAttribute('aria-label', 'Choose the blank letter');
+      const bpHead = element('div', 'tiles-blank-head');
+      bpHead.innerHTML = '<strong>Choose a letter</strong>';
+      const cancelPick = element('button', 'btn subtle tiles-blank-cancel', 'Cancel');
+      cancelPick.type = 'button';
+      cancelPick.onclick = () => {
+        if (bp.open) bp.close();
+        else clearBlankPickerInPlace();
+      };
+      bpHead.append(cancelPick);
+      bp.append(bpHead);
+
+      const grid = element('div', 'tiles-blank-grid');
+      for (const ch of ALPHABET) {
+        const b = element('button', 'btn subtle tiles-blank-letter', ch);
+        b.type = 'button';
+        b.onclick = () => {
+          const target = tState.blankPickTarget;
+          if (!target) {
+            if (bp.open) bp.close();
+            return;
+          }
+          tState.pendingPlacements.push({
+            tile_id: target.tile.id,
+            letter: null,
+            points: 0,
+            row: target.row,
+            col: target.col,
+            assigned_letter: ch,
+          });
+          tState.blankPickTarget = null;
+          tState.selectedTileId = null;
+          if (tState.blankPickerDialog === bp) tState.blankPickerDialog = null;
+          if (bp.open) bp.close();
+          bp.remove();
+          tState.blankPickerRerender?.();
+        };
+        grid.append(b);
+      }
+      bp.append(grid);
+      document.body.append(bp);
+      tState.blankPickerDialog = bp;
+      openModalDialog(bp, {
+        dismissible: true,
+        initialFocus: cancelPick,
+        onClose: () => {
+          if (tState.blankPickerDialog === bp) tState.blankPickerDialog = null;
+          tState.blankPickTarget = null;
+          bp.remove();
+        },
+      });
     }
-    return true;
-  };
+  } else if (tState.blankPickerDialog) {
+    const stale = tState.blankPickerDialog;
+    tState.blankPickerDialog = null;
+    if (stale.open) stale.close();
+    stale.remove();
+  }
 
   // Single-row sculpted walnut rack resting directly on bare green baize
   const rackEl = document.createElement('div');

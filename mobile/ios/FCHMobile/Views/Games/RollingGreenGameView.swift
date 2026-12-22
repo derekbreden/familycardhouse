@@ -1672,11 +1672,25 @@ struct RollingGreenGameView: View {
                     .buttonStyle(RollingGreenPrimaryButtonStyle(compact: compact))
                     .disabled(isActionLocked)
                 } else if primedDiscard, let top = state.discardTop, state.legal.drawFromDiscard {
-                    Button("Take \(RollingGreenRingMath.rgCardText(top))") {
+                    Button {
                         commitDrawDiscard()
+                    } label: {
+                        let suitColor = !isActionLocked
+                            ? top.suit.map { RollingGreenPalette.goldSuitColor($0.playingSuit, highContrast: prefs.highContrast) }
+                            : nil
+                        CardActionLabel(
+                            verb: "Take",
+                            card: top,
+                            equalJokers: true,
+                            fontSize: compact ? 15 : 17,
+                            weight: .bold,
+                            suitSpacing: 1.75,
+                            suitColor: suitColor
+                        )
                     }
                     .buttonStyle(RollingGreenPrimaryButtonStyle(compact: compact))
                     .disabled(isActionLocked)
+                    .accessibilityLabel("Take \(top.accessibleName)")
                 } else if !selectedCardIDs.isEmpty {
                     let picked = selectedCardsInOrder
                     if isValidGroupSelection {
@@ -1686,11 +1700,25 @@ struct RollingGreenGameView: View {
                         .buttonStyle(RollingGreenPrimaryButtonStyle(compact: compact))
                         .disabled(isActionLocked)
                     } else if state.legal.discard && picked.count == 1, let single = picked.first {
-                        Button("Discard \(RollingGreenRingMath.rgCardText(single))") {
+                        Button {
                             commitDiscard(single)
+                        } label: {
+                            let suitColor = !isActionLocked
+                                ? single.suit.map { RollingGreenPalette.goldSuitColor($0.playingSuit, highContrast: prefs.highContrast) }
+                                : nil
+                            CardActionLabel(
+                                verb: "Discard",
+                                card: single,
+                                equalJokers: true,
+                                fontSize: compact ? 15 : 17,
+                                weight: .bold,
+                                suitSpacing: 1.75,
+                                suitColor: suitColor
+                            )
                         }
                         .buttonStyle(RollingGreenPrimaryButtonStyle(compact: compact))
                         .disabled(isActionLocked)
+                        .accessibilityLabel("Discard \(single.accessibleName)")
                     }
                 }
             }

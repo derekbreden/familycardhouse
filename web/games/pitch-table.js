@@ -1,4 +1,4 @@
-import { cardName, cardParts, pitchCardRole } from './cards.js';
+import { actionCardHtml, cardName, cardParts, pitchCardRole, suitChipHtml, withTextPresentation } from './cards.js';
 import { bindRootClear, prefersReducedMotion } from './hand.js';
 import { cleanSeatLabel, element, lockActionButtons, possessive, renderSeatPod, seatsClockwiseFrom, showTableToast } from './table.js';
 import { appendPlayerNameGroup, applyPlayerNameSizing } from '../player-name.js';
@@ -92,14 +92,8 @@ function heldCards(root, view, ctx, ordered, legal, trump) {
     if (aside.has(card.id)) button.classList.add('pc-burning');
     button.dataset.card = card.id;
     const tab = element('span', 'pc-play' + (p.isJoker ? ' is-joker' : ''));
-    if (p.isJoker) {
-      const full = equal ? 'Joker' : p.label + ' ★';
-      const compact = equal ? 'Jkr' : (p.isHighJoker ? 'Hi ★' : 'Lo ☆');
-      tab.innerHTML = `<span class="pc-play-verb">Play </span><span class="pc-play-full">${full}</span><span class="pc-play-short">${compact}</span>`;
-    } else {
-      tab.innerHTML = `<span class="pc-play-verb">Play </span><span class="pc-play-rank">${p.label}</span>${pip(p.suitKey)}`;
-    }
-    if (showing && legal.has(card.id)) tab.querySelector('.pc-play-verb').textContent = 'Show ';
+    const verb = showing && legal.has(card.id) ? 'Show' : 'Play';
+    tab.innerHTML = actionCardHtml(verb, card, { equalJokers: equal, compactJoker: p.isJoker });
     if (s.showing_off?.card.id === card.id) button.classList.add('pc-showing');
     button.append(tab, pitchFace(card, equal));
     buttons.push({button, card, label});
@@ -269,11 +263,20 @@ function bidSlip(s, ctx, me) {
   }
   else if (s.called_partner_label) {
     const lbl = s.called_partner_label;
-    const suitCls = lbl.includes('♥') ? 'red hearts'
-      : lbl.includes('♦') ? 'red diamonds'
-      : lbl.includes('♣') ? 'clubs'
-      : lbl.includes('♠') ? 'spades' : '';
-    cell('Call', lbl, suitCls);
+    const suitMatch = lbl.match(/^([A-Z0-9]+)\s*([♠♥♦♣])(.*)$/);
+    if (suitMatch) {
+      const [, rankStr, sym, rest] = suitMatch;
+      const suitKey = sym === '♥' ? 'hearts' : sym === '♦' ? 'diamonds' : sym === '♣' ? 'clubs' : 'spades';
+      const suitCls = suitKey === 'hearts' ? 'red hearts' : suitKey === 'diamonds' ? 'red diamonds' : suitKey;
+      const valEl = cell('Call', '', suitCls);
+      valEl.innerHTML = suitChipHtml(rankStr, suitKey) + (rest ? ` <span class="pc-call-note">${withTextPresentation(rest.trim())}</span>` : '');
+    } else {
+      const suitCls = lbl.includes('♥') ? 'red hearts'
+        : lbl.includes('♦') ? 'red diamonds'
+        : lbl.includes('♣') ? 'clubs'
+        : lbl.includes('♠') ? 'spades' : '';
+      cell('Call', withTextPresentation(lbl), suitCls);
+    }
   }
   return slip;
 }
@@ -764,7 +767,20 @@ function kittyTable(root, field, hand, view, h, ctx, me, motion, waitingForCards
       }
     }
     last.forEach((node,i)=>{
-      if (!inDock && i<base && base+excess) run(node,[backPose(i,base+excess),backPose(i,last.length)],190,660);
+      if (i<base && base+excess) {
+        if (inDock) {
+          const prevCount = base + excess;
+          const prevFanW = parseFloat(cards.style.width) || 82;
+          const cardW = parseFloat(cards.style.getPropertyValue('--dock-card-w')) || 21;
+          const span0 = Math.max(0, prevFanW - cardW - 4);
+          const x0 = prevCount === 1 ? prevFanW / 2 : (cardW / 2 + 2 + (i / (prevCount - 1)) * span0);
+          const off0 = i - (prevCount - 1) / 2;
+          const rot0 = `${off0 * Math.min(5, 18 / Math.max(prevCount, 1))}deg`;
+          run(node, [{ left: x0 + 'px', rotate: rot0 }, { left: node.style.left, rotate: node.style.rotate }], 190, 660);
+        } else {
+          run(node,[backPose(i,base+excess),backPose(i,last.length)],190,660);
+        }
+      }
       if (i>=base) {
         const time = begin + (end - begin)*(i-base+1)/change.kept - 510;
         const dest = node.getBoundingClientRect();
@@ -1160,7 +1176,7 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     const lane = rails ? Math.max(320, w - 2 * cameraW - 28) : w * (row ? .95 : .51);
     const caption = w < 740 || rails ? 36 : 28;
     const maxTrick = Math.min(lane * .35,160);
-    const headroom = phase === 'kitty' ? 30 : isPlaying ? tab : extra ? 48 : 8;
+    const headroom = phase === 'kitty' ? 30 : isPlaying ? tab : extra ? 54 : 8;
     const fullHeight = bottom + low + caption + headroom + size * (1.4 + 1.46) + 14 + Math.min(26,h*.03);
     // Reserve the same row for peer bids throughout the auction. A short
     // window needs the exposed corners of the hand from the deal onward.
@@ -1178,14 +1194,20 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     table.style.setProperty('--space', (scoring && !isHolding ? 0 : space)+'px');
     // Keep the next draw under the pointer as the seventh trump opens a new row.
     const reserve = phase === 'kitty' && !first && stacked ? Math.round(size * .74) : 0;
-    const lead = (isHolding ? s.last_trick?.plays : s.current_trick)?.[0]?.card.id;
+    const collectedShown = !s.current_trick?.length && Boolean(table.querySelector('.pc-trick.pc-collected'));
+    const lead = (isHolding || collectedShown ? s.last_trick?.plays : s.current_trick)?.[0]?.card.id;
     const layoutKey = [lead,w,h].join('/');
     const fixed = lead != null && history.trick?.key === layoutKey ? history.trick : null;
-    const tight = fixed ? fixed.tight : threeDeep || phase === 'kitty' && row && slip && field.clientHeight - bottom - reserve < 250 ||
+    const bidderSeatIdx = bidder ? [...seats.children].indexOf(bidder) : -1;
+    const bidderInTopTwoRow = twoRowSeats && bidderSeatIdx >= 0 && bidderSeatIdx < 3;
+    const tight = fixed ? fixed.tight : threeDeep || bidderInTopTwoRow || phase === 'kitty' && row && slip && field.clientHeight - bottom - reserve < 250 ||
       isPlaying && row && slip &&
       field.clientHeight - bottom < maxTrick * 1.46 + caption + low + 52;
     if (slip) {
       const host = !tight ? bidder : isPlaying ? field : myself;
+      const prevSlipRect = entered && motion
+        ? slip.getBoundingClientRect()
+        : (!entered && motion && history.slipRect?.width ? history.slipRect : null);
       if (host !== slip.parentElement) {
         slip.style.removeProperty('left');
         slip.style.removeProperty('top');
@@ -1196,6 +1218,19 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
         else {
           slip.firstChild.style.removeProperty('--player-name-min');
           slip.firstChild.style.removeProperty('--player-name-scale');
+        }
+      }
+      if (prevSlipRect?.width && !slip._fchGliding) {
+        const nextSlipRect = slip.getBoundingClientRect();
+        const sdx = prevSlipRect.left - nextSlipRect.left;
+        const sdy = prevSlipRect.top - nextSlipRect.top;
+        if (Math.hypot(sdx, sdy) > 12) {
+          slip._fchGliding = true;
+          const anim = slip.animate(
+            [{ transform: `translate(${sdx}px, ${sdy}px)` }, { transform: 'translate(0px, 0px)' }],
+            { duration: 280, easing: 'cubic-bezier(.22,.64,.27,1)' },
+          );
+          anim.finished.catch(() => {}).finally(() => { slip._fchGliding = false; });
         }
       }
     }
@@ -1224,10 +1259,11 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
         } else {
           fan.style.display = '';
           fan.classList.add('pc-dock-fan');
-          const hasTurn = Boolean(cap.querySelector('.pc-turn'));
-          const cardW = hasTurn ? 20 : 23;
-          const maxFanW = hasTurn ? Math.max(58, cameraW - 148) : Math.max(82, cameraW - 102);
-          const idealW = Math.round(cardW + Math.max(0, nCards - 1) * (nCards > 6 ? 11.5 : 13.5));
+          // Keep docked card width and horizontal anchor invariant across turn changes
+          // and landing/holding toggles so opponent hands never jump side-to-side.
+          const cardW = 21;
+          const maxFanW = Math.max(70, cameraW - 140);
+          const idealW = Math.round(cardW + Math.max(0, nCards - 1) * (nCards > 6 ? 11 : 12.5));
           const fanW = Math.min(maxFanW, Math.max(cardW + 4, idealW));
           fan.style.width = fanW + 'px';
           fan.style.setProperty('--dock-card-w', cardW + 'px');
@@ -1265,6 +1301,12 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
       extra.style.setProperty('--controls', Math.ceil(needed)+'px');
       extra.style.setProperty('--fan-inset', (rails ? cameraW + 12 : 0)+'px');
       table.style.setProperty('--space', extra.offsetHeight+'px');
+    }
+    if (slip?.isConnected) {
+      const r = slip.getBoundingClientRect();
+      if (r.width > 0) history.slipRect = { left: r.left, top: r.top, width: r.width };
+    } else {
+      history.slipRect = null;
     }
     if (phase === 'kitty') {
       const kit = center.querySelector('.pc-kitty');
@@ -1352,7 +1394,7 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
       const other = opponents.findIndex(o => o.id === dealer) + 1;
       const chair = seats.querySelector('[data-place="' + other + '"]');
       const leftSide = chair && parseFloat(chair.style.left) <= w/2;
-      const edge = row || rails ? rail + 5 : 15;
+      const edge = row || rails ? rail + 14 : 18;
       const x = leftSide ? edge : w - edge - resting.offsetWidth;
       const dealerHere = dealer === me;
       const together = !s.current_trick?.length && s.last_trick && s.last_trick.winner !== me &&
@@ -1361,6 +1403,7 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
       const low = area - base - resting.offsetHeight - 8;
       resting.style.left = x + 'px';
       resting.style.top = (dealerHere || together ? Math.max(high, low) : high) + 'px';
+      if (entered && motion) resting.classList.add('is-placed');
     }
     if (hand) {
       hand.style.height = height+'px';
@@ -1423,6 +1466,12 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
         fx.onfinish = () => fading.remove();
       }
     }
+    if (slip?.isConnected) {
+      const r = slip.getBoundingClientRect();
+      if (r.width > 0) history.slipRect = { left: r.left, top: r.top, width: r.width };
+    } else {
+      history.slipRect = null;
+    }
     if (phase === 'kitty') {
       history.pocket = {
         waste:field.querySelector('.pc-waste')?.getBoundingClientRect(),
@@ -1433,9 +1482,30 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
   table._relayout = layout;
   table._reorderHand = (nextOrdered, nextTrump) => {
     if (!reorder || !hand?.isConnected) return false;
+    const before = new Map();
+    if (motion) {
+      for (const btn of hand.querySelectorAll('.pc-held')) {
+        before.set(btn.dataset.card, btn.getBoundingClientRect());
+      }
+    }
     currentOrdered = nextOrdered;
     reorder(nextOrdered, nextTrump);
     layout();
+    if (before.size) {
+      for (const btn of hand.querySelectorAll('.pc-held')) {
+        const from = before.get(btn.dataset.card);
+        if (!from) continue;
+        const to = btn.getBoundingClientRect();
+        const dx = from.left - to.left;
+        const dy = from.top - to.top;
+        if (Math.hypot(dx, dy) > 1) {
+          btn.animate(
+            [{ transform: `translate(${dx}px, ${dy}px)` }, { transform: 'translate(0px, 0px)' }],
+            { duration: 240, easing: 'cubic-bezier(.22,.64,.27,1)' },
+          );
+        }
+      }
+    }
     return true;
   };
   // Position synchronously across all phases so the first paint is settled.

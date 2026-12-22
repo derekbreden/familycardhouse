@@ -47,7 +47,12 @@ body.companion textarea {
   -webkit-touch-callout: default;
 }
 
-body.companion [tabindex="-1"]:focus:not(:focus-visible) {
+body.companion [tabindex="-1"]:focus,
+body.companion [tabindex="-1"]:focus-visible,
+dialog:focus,
+dialog:focus-visible,
+:where(h1, h2, h3, h4, p, section, [tabindex="-1"]):focus,
+:where(h1, h2, h3, h4, p, section, [tabindex="-1"]):focus-visible {
   outline: none;
 }
 
@@ -1103,8 +1108,12 @@ body.companion[data-view="join"] .companion-stage {
   box-shadow: 0 16px 46px rgba(2, 18, 17, 0.56);
 }
 
-#invite-scanner::backdrop { background: #04231ece; }
-#invite-scanner h2 { margin-top: 0; color: #fff6df; }
+#invite-scanner::backdrop {
+  background: #04231ece;
+  backdrop-filter: blur(5px);
+  -webkit-backdrop-filter: blur(5px);
+}
+#invite-scanner h2 { margin-top: 0; margin-bottom: 14px; color: #fff6df; }
 #invite-scanner video {
   width: 100%;
   max-height: 50dvh;

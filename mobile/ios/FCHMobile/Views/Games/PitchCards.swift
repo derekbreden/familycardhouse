@@ -111,30 +111,39 @@ struct PitchHeldCard: View {
         let playable = tone == .choice
         let interactive = playable && !isLocked
         let verb = showOnly ? "Show" : "Play"
-        let value = paper.card.joker != nil && paper.equalJokers ? "Joker" : paper.card.shortLabel
         let showTab = selected && interactive && !isSwipingUp
         let marked = showTab || (interactive && isSwipingUp && -dragOffset > 44)
         let left = paper.prefs.handedness == .left
         let tabRadius = min(8, radius)
+        let baseTabFont = min(21, width * 0.17)
+        let estEm: CGFloat = paper.card.joker != nil ? (paper.equalJokers ? 5.6 : 7.0) : (paper.card.rank == .ten ? 5.0 : 4.5)
+        let tabFont = min(baseTabFont, max(10.5, (span - 8) / estEm))
 
         let cardContent = VStack(alignment: left ? .trailing : .leading, spacing: -2) {
             if showTab {
-                Text("\(verb) \(value)")
-                    .font(.system(size: min(21, width * 0.17), weight: .bold))
-                    .lineLimit(1).minimumScaleFactor(0.56)
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 4)
-                    .frame(width: span, height: labelHeight)
-                    .background(
-                        UnevenRoundedRectangle(
-                            topLeadingRadius: tabRadius,
-                            bottomLeadingRadius: 0,
-                            bottomTrailingRadius: 0,
-                            topTrailingRadius: tabRadius,
-                            style: .continuous
-                        )
-                        .fill(PitchHandTone.blue)
+                CardActionLabel(
+                    verb: verb,
+                    card: paper.card,
+                    equalJokers: paper.equalJokers,
+                    fontSize: tabFont,
+                    weight: .bold,
+                    suitSpacing: tabFont < 12 ? 1.5 : 1.75,
+                    verbColor: .white
+                )
+                .minimumScaleFactor(0.70)
+                .foregroundStyle(.white)
+                .padding(.horizontal, span < 56 ? 3 : 4)
+                .frame(width: span, height: labelHeight)
+                .background(
+                    UnevenRoundedRectangle(
+                        topLeadingRadius: tabRadius,
+                        bottomLeadingRadius: 0,
+                        bottomTrailingRadius: 0,
+                        topTrailingRadius: tabRadius,
+                        style: .continuous
                     )
+                    .fill(PitchHandTone.blue)
+                )
             }
             paper.inHand(tone, marked: marked)
                 .overlay {
@@ -247,6 +256,7 @@ struct PitchCamera: View {
     var dockOpening: PitchOpening? = nil
     var dockFromStock: CGSize = .zero
     var useDock: Bool = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let showDockCards = useDock && !isSelf && (dockOut || dockCount > 0 || dockOpening != nil)
@@ -296,6 +306,8 @@ struct PitchCamera: View {
                                    docked: true)
                     }
                 }
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.34), value: dockCount)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: turn != nil)
             } else if let turn {
                 let turnPreferred = max(10, min(width * (narrow ? 0.16 : 0.138), narrow ? 12 : 19))
                 let turnSize = max(floor, turnPreferred)

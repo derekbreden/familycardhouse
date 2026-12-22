@@ -18,13 +18,41 @@ function currentViewFromHash() {
 
 let keyboardNav = false;
 window.addEventListener('keydown', (event) => {
-  if (event.key === 'Tab' || event.key === 'Enter' || event.key === ' ' || event.key.startsWith('Arrow')) {
+  if (event.key === 'Tab') {
+    keyboardNav = true;
+    return;
+  }
+  const target = event.target;
+  const inField = target instanceof HTMLElement &&
+    (target.matches('input, textarea, select') || target.isContentEditable);
+  if (inField && (event.key === 'Enter' || event.key === ' ' || event.key.startsWith('Arrow'))) {
+    return;
+  }
+  if (event.key === 'Enter' || event.key === ' ' || event.key.startsWith('Arrow')) {
     keyboardNav = true;
   }
 }, true);
 window.addEventListener('pointerdown', () => {
   keyboardNav = false;
 }, true);
+
+function blurPointerFocus() {
+  if (keyboardNav) return;
+  const doBlur = () => {
+    if (keyboardNav) return;
+    const activeEl = document.activeElement;
+    if (
+      activeEl instanceof HTMLElement &&
+      activeEl !== document.body &&
+      !activeEl.matches('input, textarea, select') &&
+      !activeEl.isContentEditable
+    ) {
+      activeEl.blur();
+    }
+  };
+  doBlur();
+  queueMicrotask(doBlur);
+}
 
 function renderView(name) {
   if (name !== 'join' && $('invite-scanner').open) $('invite-scanner').close();
@@ -38,12 +66,11 @@ function renderView(name) {
   back.hidden = name === 'home';
   back.querySelector('span').textContent = name === 'family' ? 'Play' :
     history.state?.from === 'family' ? 'Back' : 'Home';
+  const view = VIEWS[active];
   if (keyboardNav) {
-    const headingId = VIEWS[active].getAttribute('aria-labelledby');
-    const heading = headingId ? $(headingId) : null;
-    if (heading) {
-      heading.tabIndex = -1;
-      heading.focus({ preventScroll: true });
+    if (view) {
+      view.tabIndex = -1;
+      view.focus({ preventScroll: true });
     }
   } else if (document.activeElement instanceof HTMLElement && document.activeElement !== document.body) {
     document.activeElement.blur();
@@ -265,9 +292,28 @@ function stopCamera() {
   preview.srcObject?.getTracks().forEach(track => track.stop());
   preview.srcObject = null;
 }
-scanner.onclose = stopCamera;
+scanner.onclose = () => {
+  stopCamera();
+  blurPointerFocus();
+};
+let downOnScannerBackdrop = false;
+function isScannerBackdropHit(event) {
+  if (event.target !== scanner) return false;
+  const rect = scanner.getBoundingClientRect();
+  return event.clientX < rect.left || event.clientX > rect.right ||
+    event.clientY < rect.top || event.clientY > rect.bottom;
+}
+scanner.addEventListener('pointerdown', (event) => {
+  downOnScannerBackdrop = event.isPrimary && event.button === 0 && isScannerBackdropHit(event);
+});
+scanner.addEventListener('pointercancel', () => {
+  downOnScannerBackdrop = false;
+});
 scanner.addEventListener('click', (event) => {
-  if (event.target === scanner) scanner.close();
+  const wasBackdrop = downOnScannerBackdrop;
+  downOnScannerBackdrop = false;
+  if (!wasBackdrop || !event.detail || !isScannerBackdropHit(event)) return;
+  if (scanner.open) scanner.close();
 });
 scanner.addEventListener('keydown', (event) => {
   if (event.key === 'Escape' && scanner.open) {
@@ -285,7 +331,13 @@ if (navigator.mediaDevices?.getUserMedia) {
 }
 $('scan-invite').onclick = async () => {
   $('error').textContent = '';
+  scanner.tabIndex = -1;
   scanner.showModal();
+  if (keyboardNav) {
+    $('scan-cancel').focus({ preventScroll: true });
+  } else {
+    scanner.focus({ preventScroll: true });
+  }
   const frame = document.createElement('canvas');
   scanning = frame;
   try {

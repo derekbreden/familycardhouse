@@ -1,7 +1,13 @@
-import { confirmChoice, bindDialogBackdrop, blurPointerFocus } from '../settings.js';
+import { confirmChoice, openModalDialog, isKeyboardModality } from '../settings.js';
 import { applyPlayerNameSizing } from '../player-name.js';
 import { nertsBack, face } from './pitch-deck.js';
-import { cardParts, orderRollingGreenHand } from './cards.js';
+import {
+  cardParts,
+  orderRollingGreenHand,
+  withTextPresentation,
+  cardTokenHtml as sharedCardTokenHtml,
+  actionCardHtml,
+} from './cards.js';
 import { bindRootClear, prefersReducedMotion } from './hand.js';
 import { renderPaperScorePad, openPaperPadOverlay } from './scorepad.js';
 import {
@@ -99,7 +105,7 @@ function roundMultiplier(roundRank) {
 function cardShortText(card) {
   const p = cardParts(card);
   if (p.isJoker) return 'Joker';
-  return p.label + (SUIT_SYM[p.suitKey] || p.suit || '');
+  return withTextPresentation(p.label + (SUIT_SYM[p.suitKey] || p.suit || ''));
 }
 
 function cardSpokenName(card) {
@@ -229,18 +235,19 @@ function openGroupsDialog(ownerSeatId, st, seats, me, highContrast) {
   dialog.className = 'rg-groups-dialog';
   dialog.setAttribute('aria-labelledby', 'rg-group-title');
 
-  const closeBtn = element('button', 'rg-dialog-close', '×');
-  closeBtn.type = 'button';
-  closeBtn.setAttribute('aria-label', 'Back to table');
-  closeBtn.onclick = () => dialog.close();
-
+  const head = element('div', 'rg-dialog-head');
   const label = cleanSeatLabel(seats, ownerSeatId, me);
   const heading = element('h2', '', ownerSeatId === me && label.toLowerCase() === 'you'
     ? 'Your cards'
     : `${possessive(label)} cards`);
   heading.id = 'rg-group-title';
-  heading.tabIndex = -1;
-  heading.autofocus = true;
+
+  const closeBtn = element('button', 'rg-dialog-close', 'Done');
+  closeBtn.type = 'button';
+  closeBtn.title = 'Back to table';
+  closeBtn.onclick = () => dialog.close();
+
+  head.append(heading, closeBtn);
 
   const rows = element('div', 'rg-groups-rows');
   const seatMelds = (st.melds || []).filter((m) => m.owner_seat === ownerSeatId);
@@ -273,14 +280,13 @@ function openGroupsDialog(ownerSeatId, st, seats, me, highContrast) {
     rows.append(spread(orderRollingGreenHand(revealed, 'bySuit').map((x) => x.card)));
   }
 
-  dialog.append(closeBtn, heading, rows);
-  bindDialogBackdrop(dialog, { dismissible: true });
-  dialog.addEventListener('close', () => {
-    dialog.remove();
-    blurPointerFocus();
-  }, { once: true });
+  dialog.append(head, rows);
   document.body.append(dialog);
-  dialog.showModal();
+  openModalDialog(dialog, {
+    dismissible: true,
+    initialFocus: closeBtn,
+    onClose: () => dialog.remove(),
+  });
 }
 
 function rgStateFor(root) {
@@ -403,10 +409,12 @@ function buildShell(root, orderedSeats, me, rgState) {
     keyHandler: null,
     pushes: new Map(),
     pendingSpawnRaf: null,
+    pendingSpawnSet: new Set(),
     destroy() {
       this.observer?.disconnect();
       if (this.keyHandler) document.removeEventListener('keydown', this.keyHandler);
       if (this.pendingSpawnRaf != null) cancelAnimationFrame(this.pendingSpawnRaf);
+      this.pendingSpawnSet.clear();
       for (const info of this.sprites.values()) clearTimeout(info.lowerTimer);
       this.sprites.clear();
       this.pushes.clear();
@@ -439,6 +447,12 @@ function buildShell(root, orderedSeats, me, rgState) {
     });
   };
 
+  sweep.onmousedown = (e) => {
+    e.preventDefault();
+  };
+  sweep.onfocus = () => {
+    if (!isKeyboardModality()) sweep.blur();
+  };
   sweep.onpointerdown = (e) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     audioReady();
@@ -463,8 +477,12 @@ function buildShell(root, orderedSeats, me, rgState) {
     const prev = shell.pushes.get(e.pointerId);
     if (prev && !prev.dragged) sendPush(prev.a, 0.48, 0.12, 0.58);
     shell.pushes.delete(e.pointerId);
+    if (!isKeyboardModality() && document.activeElement === sweep) sweep.blur();
   };
-  sweep.onpointercancel = (e) => shell.pushes.delete(e.pointerId);
+  sweep.onpointercancel = (e) => {
+    shell.pushes.delete(e.pointerId);
+    if (!isKeyboardModality() && document.activeElement === sweep) sweep.blur();
+  };
   sweep.onlostpointercapture = (e) => shell.pushes.delete(e.pointerId);
   sweep.onkeydown = (e) => {
     const dir = { ArrowLeft: Math.PI, ArrowUp: 1.5 * Math.PI, ArrowDown: 0.5 * Math.PI, ArrowRight: 0 };
@@ -652,20 +670,11 @@ export function renderRollingGreen(root, view, ctx) {
     return pad;
   };
 
-  const cardTokenHtml = (card) => {
-    const p = cardParts(card);
-    if (p.isJoker) return '<span class="rg-card-token">Joker</span>';
-    const sym = SUIT_SYM[p.suitKey] || p.suit || '';
-    let cls = 'rg-card-token';
-    if (highContrast) {
-      if (p.suitKey === 'hearts') cls += ' rg-suit-red';
-      else if (p.suitKey === 'diamonds') cls += ' rg-suit-blue';
-      else if (p.suitKey === 'clubs') cls += ' rg-suit-green';
-    } else if (p.suitKey === 'hearts' || p.suitKey === 'diamonds') {
-      cls += ' rg-suit-red';
-    }
-    return `<span class="${cls}">${escapeHtml(p.label + sym)}</span>`;
-  };
+  const cardTokenHtml = (card) => sharedCardTokenHtml(card, {
+    equalJokers: true,
+    showSuitColor: true,
+    className: 'rg-card-token',
+  });
 
   const buildRoundBreakdown = () => {
     if (!isScore || !st.revealed_hands) return null;
@@ -1059,8 +1068,11 @@ export function renderRollingGreen(root, view, ctx) {
     }
     visitSlot.hidden = !showVisit;
 
-    const setPrimary = (text, fn, disabled = false) => {
-      primaryBtn.textContent = text;
+    const setPrimary = (text, fn, disabled = false, { html = null, ariaLabel = null } = {}) => {
+      if (html != null) primaryBtn.innerHTML = html;
+      else primaryBtn.textContent = text;
+      if (ariaLabel) primaryBtn.setAttribute('aria-label', ariaLabel);
+      else primaryBtn.removeAttribute('aria-label');
       primaryBtn.disabled = disabled;
       shell.primaryAction = disabled ? null : fn;
       primaryBtn.hidden = false;
@@ -1176,7 +1188,15 @@ export function renderRollingGreen(root, view, ctx) {
     if (rgState.targetId != null) {
       const isDiscardTarget = Boolean(discardTop && rgState.targetId === discardTop.id);
       if (isDiscardTarget) {
-        setPrimary(`Take ${cardShortText(discardTop)}`, () => commitAction({ action: 'draw_from_discard' }));
+        setPrimary(
+          `Take ${cardShortText(discardTop)}`,
+          () => commitAction({ action: 'draw_from_discard' }),
+          false,
+          {
+            html: actionCardHtml('Take', discardTop, { equalJokers: true, showSuitColor: true }),
+            ariaLabel: `Take ${cardSpokenName(discardTop)}`,
+          },
+        );
       } else {
         setPrimary('Draw this card', () => commitAction({ action: 'draw_from_circle', card_id: rgState.targetId }));
       }
@@ -1195,7 +1215,15 @@ export function renderRollingGreen(root, view, ctx) {
             duration: 2400,
           });
         }
-        setPrimary(`Discard ${cardShortText(cards[0])}`, () => commitAction({ action: 'discard', card_id: cards[0].id }));
+        setPrimary(
+          `Discard ${cardShortText(cards[0])}`,
+          () => commitAction({ action: 'discard', card_id: cards[0].id }),
+          false,
+          {
+            html: actionCardHtml('Discard', cards[0], { equalJokers: true, showSuitColor: true }),
+            ariaLabel: `Discard ${cardSpokenName(cards[0])}`,
+          },
+        );
       } else {
         let hint = 'Same rank or a run in one suit.';
         if (cards.length === 1) hint = 'Select three or more.';
@@ -1425,7 +1453,6 @@ export function renderRollingGreen(root, view, ctx) {
     shell.geo = { W, H, short, stack, cx, cy, rx, ry, cw, own, my, ny, pw, top, mainW };
 
     const usedKeys = new Set();
-    const newlySpawned = [];
     const incremental = !skip && !reduced && rgState.lastVersion !== null && rgState.lastVersion !== view.version;
 
     const setPos = (el, x, y, w, h) => {
@@ -1511,8 +1538,14 @@ export function renderRollingGreen(root, view, ctx) {
         el.style.height = px((origin.w || w) * 1.4);
         el.style.transform = `translate3d(${px(origin.x)},${px(origin.y)},0) translate(-50%,-50%) rotate(0rad)`;
         el.style.zIndex = '1800';
-        newlySpawned.push({ info, finalTransform, w, up, z });
+        info.pendingSpawn = { finalTransform, w, up, z };
+        shell.pendingSpawnSet.add(info);
+      } else if (info.pendingSpawn && !skip && !reduced) {
+        info.pendingSpawn = { finalTransform, w, up, z };
+        shell.pendingSpawnSet.add(info);
       } else {
+        info.pendingSpawn = null;
+        shell.pendingSpawnSet.delete(info);
         el.style.transition = ms
           ? `transform ${ms}ms cubic-bezier(.2,.68,.22,1), width ${ms}ms, height ${ms}ms`
           : 'none';
@@ -1917,34 +1950,32 @@ export function renderRollingGreen(root, view, ctx) {
         });
       }
 
-      // Keep your hand cards at the end of pack DOM order so tab order matches visual overlap
-      const lastHandEl = shell.sprites.get(`c:${hand[hand.length - 1].id}`)?.el;
-      if (lastHandEl && pack.lastElementChild !== lastHandEl) {
-        for (const c of hand) {
-          const spriteEl = shell.sprites.get(`c:${c.id}`)?.el;
-          if (spriteEl) pack.append(spriteEl);
-        }
-      }
     }
 
     // Prune cards no longer present on the felt
     for (const [k, info] of [...shell.sprites.entries()]) {
       if (!usedKeys.has(k)) {
         clearTimeout(info.lowerTimer);
+        info.pendingSpawn = null;
+        shell.pendingSpawnSet.delete(info);
         info.el.remove();
         shell.sprites.delete(k);
       }
     }
 
-    // Trigger smooth flight for newly appeared opponent melds/discards
-    if (newlySpawned.length) {
+    // Trigger smooth flight for all queued newly-appeared opponent melds/discards without dropping prior spawns
+    if (shell.pendingSpawnSet.size) {
       if (shell.pendingSpawnRaf != null) cancelAnimationFrame(shell.pendingSpawnRaf);
       void cloth.offsetWidth;
       shell.pendingSpawnRaf = requestAnimationFrame(() => {
         shell.pendingSpawnRaf = null;
-        for (const item of newlySpawned) {
-          const { info, finalTransform, w, up, z } = item;
-          if (!info.el.isConnected) continue;
+        const batch = [...shell.pendingSpawnSet];
+        shell.pendingSpawnSet.clear();
+        for (const info of batch) {
+          const target = info.pendingSpawn;
+          info.pendingSpawn = null;
+          if (!target || !info.el.isConnected) continue;
+          const { finalTransform, w, up, z } = target;
           info.el.style.transition = 'transform 440ms cubic-bezier(.2,.68,.22,1), width 440ms, height 440ms';
           info.el.firstChild.style.removeProperty('transition');
           info.el.classList.toggle('face', up);

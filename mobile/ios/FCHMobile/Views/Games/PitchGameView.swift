@@ -198,7 +198,9 @@ struct PitchGameView: View {
                 if snapshot.phase != "play" {
                     try await Task.sleep(for: .milliseconds(PitchPace.linger))
                 }
-                trickClosing.collected = showingTrick.number
+                withAnimation(.easeOut(duration: 0.22)) {
+                    trickClosing.collected = showingTrick.number
+                }
             } catch { return }
         }
         .task(id: submitted) {
@@ -293,7 +295,7 @@ struct PitchGameView: View {
 
     private func postTrickToast(_ trick: PitchCompletedTrickWire) {
         guard let toastCenter, let final = trick.plays.last else { return }
-        let card = state.rules.firstJokerHigh && final.card.joker != nil ? "Joker" : final.card.shortLabel
+        let card = state.rules.firstJokerHigh && final.card.joker != nil ? "Joker" : final.card.displayShortLabel
         let title = final.seat == trick.winner
             ? "\(name(trick.winner)) won with \(card)"
             : "\(name(trick.winner)) won the trick"
@@ -328,7 +330,7 @@ struct PitchGameView: View {
                       called.lowercased() != "going alone" {
                 toastCenter.post(
                     key: "pitch:alone:\(state.handNumber)",
-                    title: "\(called) was in the kitty",
+                    title: "\(PlayingSuit.applyingTextPresentation(to: called)) was in the kitty",
                     detail: "Playing alone",
                     tone: .warning,
                     duration: 4.5
@@ -463,8 +465,27 @@ struct PitchGameView: View {
                                 }
                             }
                             .frame(minWidth: 74)
+                        } else if state.goingAlone {
+                            Text("Alone")
+                                .font(.system(size: size * 1.3, weight: .bold))
+                                .foregroundStyle(ScorePadPalette.inkHeader)
+                                .lineLimit(1).minimumScaleFactor(0.68)
+                                .frame(maxWidth: max(size * 6.5, 76))
+                        } else if let raw = state.calledPartnerLabel, let parsed = InlineCardToken.parseLabel(raw) {
+                            let ink = HousePalette.suitColor(for: parsed.suit, highContrast: prefs.highContrast)
+                            InlineCardToken(
+                                rank: parsed.rank,
+                                suit: parsed.suit,
+                                fontSize: size * 1.3,
+                                weight: .bold,
+                                suitSpacing: 1.75,
+                                rankColor: ink,
+                                suitColor: ink
+                            )
+                            .minimumScaleFactor(0.68)
+                            .frame(maxWidth: max(size * 6.5, 76))
                         } else {
-                            let value = state.goingAlone ? "Alone" : (state.calledPartnerLabel ?? "")
+                            let value = PlayingSuit.applyingTextPresentation(to: state.calledPartnerLabel ?? "")
                             Text(value)
                                 .font(.system(size: size * 1.3, weight: .bold))
                                 .foregroundStyle(paperSuitInk(for: value))
@@ -875,9 +896,11 @@ struct PitchGameView: View {
         let margin: CGFloat = cropped && !exchanging ? 0 : short || stacked ? 9 : 20
         let visible = card * (cropped ? 0.96 : 1.4)
         let peers = peerExchanges
-        let trick = PitchTrickLayout(state, viewer: seatID)
-        let reserveLane = play && (!state.currentTrick.isEmpty || state.lastTrick == nil ||
-                                   showingTrick != nil && trickClosing.sweeping != showingTrick?.number)
+        let closingTrick = showingTrick ?? (state.currentTrick.isEmpty && state.showingOff == nil ? state.lastTrick : nil)
+        let trickResult = closingTrick != nil && (trickClosing.revealed == closingTrick?.number || showingTrick == nil)
+        let trickGathered = trickResult && (trickClosing.sweeping == closingTrick?.number || showingTrick == nil)
+        let trick = PitchTrickLayout(state, viewer: seatID, gathered: trickGathered)
+        let reserveLane = play && (!state.currentTrick.isEmpty || state.lastTrick == nil || showingTrick != nil)
         let lift = reserveLane && trick.reserveDrawLift ? PitchHandPlaces.drawLift(card) : 0
         let above: CGFloat = play ? label + 6 + lift : snapshot.phase == "auction" ? 48 : snapshot.phase == "kitty" ? 28 : 8
         let rowTab: CGFloat = play ? label + 6 : snapshot.phase == "kitty" ? 27 : 0
@@ -1075,7 +1098,7 @@ struct PitchGameView: View {
                       belowH: belowH, tuckPx: tuckPx, useDock: useDock, scoring: scoring,
                       opening: motion, fromStock: fromStock)
                     .position(x: x, y: top + chairH / 2)
-                    .animation(bidMotion, value: actor)
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.34), value: bidMotion != nil ? actor : nil)
                 if seat != seatID && !scoring && !tight {
                     let below = row || rails || snapshot.phase == "auction"
                     let slipX = below || side ? x : x + (left ? -1 : 1) * (camera/2 + 98)
@@ -1172,6 +1195,7 @@ struct PitchGameView: View {
                         } else if let label = selfTurn {
                             PitchTurn(label: label, size: small ? 15 : 19, wraps: tight)
                                 .layoutPriority(1)
+                                .transition(reduceMotion ? .identity : .opacity)
                         }
                         if tight, let bidder = state.auction.highBidder {
                             let bidCap = max(72, signalWidth - (selfTurn != nil ? 86 : 4))
@@ -1183,7 +1207,7 @@ struct PitchGameView: View {
                 }
                 .frame(width: showingTrick == nil ? signalWidth : max(80, handWidth - 12))
                 .position(x: showingTrick != nil ? w / 2 : signalX, y: actorY)
-                .animation(bidMotion, value: actor)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.34), value: bidMotion != nil ? actor : nil)
                 if showSeat && showingTrick == nil {
                     Group {
                         if let motion, showingOpening || playingHere {
@@ -1202,6 +1226,7 @@ struct PitchGameView: View {
                                 .position(now.seatCenter)
                         }
                     }
+                    .transition(reduceMotion ? .identity : .opacity)
                 }
                 if exchanging && motion == nil {
                     twoTierExchangeFan(availableWidth: w - 20, profile: profile)
@@ -1635,7 +1660,7 @@ struct PitchGameView: View {
             let suit = off ? trump.sameColorPartner : trump
             guard !state.yourHand.contains(where: { $0.suit == suit && $0.rank == rank }) else { return }
             let id = (off ? "off_" : "") + rank.rawValue
-            cards.append(PitchCallChoice(id: id, rank: text, suit: suit, label: text + suit.symbol,
+            cards.append(PitchCallChoice(id: id, rank: text, suit: suit, label: text + suit.textPresentationSymbol,
                                          spoken: "\(rank.rawValue) of \(suit.rawValue)"))
         }
         add(.ace, "A")

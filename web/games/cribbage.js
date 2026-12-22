@@ -2,6 +2,7 @@ import {
   cardParts,
   orderCribbageHand,
   renderCardEl,
+  withTextPresentation,
 } from './cards.js';
 import { applyPlayerNameSizing, playerNameGroupHtml, playerNameHtml } from '../player-name.js';
 import {
@@ -103,7 +104,7 @@ function clearShowTimers(cState) {
 
 function cardShortLabel(card) {
   const p = cardParts(card);
-  return `${p.label}${p.suit}`;
+  return withTextPresentation(`${p.label}${p.suit}`);
 }
 
 // ============================================================================
@@ -772,7 +773,7 @@ function buildCribbageShowBreakdown(rawItems, handCards, starter) {
       points: pts,
       running,
       callout: `Fifteen-${numWord(running)}`,
-      chipLabel: cardsLabel ? `15 (${cardsLabel}) +${pts}` : it.label,
+      chipLabel: withTextPresentation(cardsLabel ? `15 (${cardsLabel}) +${pts}` : it.label),
       card_ids: it.card_ids || [],
     });
   }
@@ -798,7 +799,7 @@ function buildCribbageShowBreakdown(rawItems, handCards, starter) {
       kind = 'pair';
       callout = `Pair for ${numWord(running)}`;
       const pairCards = ids.map((id) => cardById.get(id)).filter(Boolean).map(cardShortLabel).join('+');
-      chipLabel = pairCards ? `Pair (${pairCards}) +${grp.points}` : (grp.items[0]?.label || `Pair +${grp.points}`);
+      chipLabel = withTextPresentation(pairCards ? `Pair (${pairCards}) +${grp.points}` : (grp.items[0]?.label || `Pair +${grp.points}`));
     }
     steps.push({
       kind,
@@ -827,7 +828,7 @@ function buildCribbageShowBreakdown(rawItems, handCards, starter) {
       points: pts,
       running,
       callout: `Run of ${numWord(pts)} for ${numWord(running)}`,
-      chipLabel: runLabels ? `Run (${runLabels}) +${pts}` : it.label,
+      chipLabel: withTextPresentation(runLabels ? `Run (${runLabels}) +${pts}` : it.label),
       card_ids: it.card_ids || [],
     });
   }
@@ -856,7 +857,7 @@ function buildCribbageShowBreakdown(rawItems, handCards, starter) {
       points: pts,
       running,
       callout: `His Nobs for ${numWord(running)}`,
-      chipLabel: jackCard ? `His Nobs (${cardShortLabel(jackCard)}) +1` : it.label,
+      chipLabel: withTextPresentation(jackCard ? `His Nobs (${cardShortLabel(jackCard)}) +1` : it.label),
       card_ids: [...nobsIds],
     });
   }
@@ -868,8 +869,8 @@ function buildCribbageShowBreakdown(rawItems, handCards, starter) {
       kind: 'other',
       points: pts,
       running,
-      callout: it.label || `+${pts}`,
-      chipLabel: it.label || `+${pts}`,
+      callout: withTextPresentation(it.label || `+${pts}`),
+      chipLabel: withTextPresentation(it.label || `+${pts}`),
       card_ids: it.card_ids || [],
     });
   }
@@ -1087,7 +1088,7 @@ function renderShowRow({
       const chip = document.createElement('button');
       chip.type = 'button';
       chip.className = 'crib-combo-chip';
-      chip.textContent = step.chipLabel;
+      chip.textContent = withTextPresentation(step.chipLabel);
       const isPinned = pinnedKey === chipKey;
       if (isPinned) {
         chip.classList.add('active');

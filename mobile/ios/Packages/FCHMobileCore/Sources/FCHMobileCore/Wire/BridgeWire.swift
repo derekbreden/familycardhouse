@@ -19,6 +19,13 @@ public enum BridgeStrainWire: String, CaseIterable, Codable, Equatable, Hashable
         }
     }
 
+    public var textPresentationSymbol: String {
+        switch self {
+        case .notrump: return "NT"
+        default: return symbol + "\u{FE0E}"
+        }
+    }
+
     public var trumpSuit: WireSuit? {
         switch self {
         case .clubs: return .clubs

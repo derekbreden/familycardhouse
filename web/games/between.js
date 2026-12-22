@@ -446,12 +446,14 @@ export function createShuffleDeck({
     stage._rightHalf.style.transform = `translate3d(${halfX.toFixed(1)}px, ${halfLift.toFixed(1)}px, 0) rotate(${halfRot.toFixed(2)}deg)`;
     stage._rightHalf.style.opacity = outerFade.toFixed(3);
 
-    const bridgeLift = progress >= 0.66 && progress <= 0.92
+    const bridgeLift = progress >= 0.66 && progress < 0.92
       ? Math.sin(clamp01((progress - 0.66) / 0.26) * Math.PI) * -9
       : 0;
-    const squarePress = progress >= 0.88
+    const squarePress = progress >= 0.88 && progress < 1
       ? Math.sin(settleT * Math.PI) * 1.8
       : 0;
+    // Smoothly converge final 15% of leaf stack Y offsets & opacities toward renderRestPose()
+    const convergeT = easeInOutQuad(clamp01((progress - 0.85) / 0.15));
 
     const totalLeaves = leaves.length;
     for (let i = 0; i < totalLeaves; i++) {
@@ -486,15 +488,21 @@ export function createShuffleDeck({
         leaf.el.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) rotate(${rot.toFixed(2)}deg)`;
         leaf.el.style.opacity = '1';
       } else {
-        // Bridge waterfall closing into one squared pack
+        // Bridge waterfall closing into one squared pack matching renderRestPose() at progress = 1
         const interX = side * (splitDist * 0.16) + leaf.jitterX;
         const interRot = side * 2.8 + leaf.jitterRot;
         const x = interX * (1 - bridgeT);
         const rot = interRot * (1 - bridgeT);
-        const y = (-i * 0.55) * (1 - bridgeT * 0.55) + bridgeLift * (0.45 + (i / totalLeaves) * 0.55) + squarePress;
+        const bridgeY = (-i * 0.55) * (1 - bridgeT * 0.55);
+        const restY = -Math.min(i, 5) * 0.45;
+        const baseY = bridgeY + (restY - bridgeY) * convergeT;
+        const y = baseY + bridgeLift * (0.45 + (i / totalLeaves) * 0.55) + squarePress;
         const scale = 1 - squarePress * 0.005;
-        leaf.el.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) rotate(${rot.toFixed(2)}deg) scale(${scale.toFixed(4)})`;
-        leaf.el.style.opacity = '1';
+        const restOpacity = i >= totalLeaves - 2 ? 1 : 0;
+        const opacity = 1 + (restOpacity - 1) * convergeT;
+        const scalePart = scale === 1 ? '' : ` scale(${scale.toFixed(4)})`;
+        leaf.el.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) rotate(${rot.toFixed(2)}deg)${scalePart}`;
+        leaf.el.style.opacity = opacity.toFixed(3);
       }
       leaf.el.style.zIndex = String(10 + i);
     }

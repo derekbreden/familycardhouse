@@ -209,7 +209,7 @@ if (section) {
       btn.classList.remove('picked');
       btn.style.setProperty('--x', '50%');
     }
-    status(lead ? 'You led the four' : 'You played ' + r + '♥');
+    status(lead ? 'You led the four' : 'You played ' + r + '♥\uFE0E');
     hint.textContent = '';
     if (lead) {
       for (const [seat, other] of [[0, '3'], [2, 'Q']]) {
@@ -225,7 +225,7 @@ if (section) {
       papers = Array.from(table.children);
     const won = papers.find((el) => el.dataset.owner === winner);
     const result = winner + ' won';
-    const last = lead ? 'Frank played Q♥' : 'You played ' + r + '♥';
+    const last = lead ? 'Frank played Q♥\uFE0E' : 'You played ' + r + '♥\uFE0E';
     status(last + ' · ' + result);
     won.classList.add('won');
     won.insertAdjacentHTML('beforeend', '<span class="tag">' + result + '</span>');

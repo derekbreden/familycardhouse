@@ -10,6 +10,58 @@ export const SUIT_SYMBOLS = {
   spades: '♠',
 };
 
+// Unicode text-presentation selector (\uFE0E) prevents Safari/iOS/Android from
+// hijacking playing-card suits into glossy Color Emoji that ignore CSS ink color.
+export const SUIT_TEXT_SYMBOLS = {
+  clubs: '♣\uFE0E',
+  diamonds: '♦\uFE0E',
+  hearts: '♥\uFE0E',
+  spades: '♠\uFE0E',
+};
+
+export function withTextPresentation(text) {
+  return String(text ?? '').replace(/([♠♥♦♣])(?!\uFE0E)/g, '$1\uFE0E');
+}
+
+export function formatCardText(card, equalJokers = false) {
+  return withTextPresentation(cardName(card, equalJokers));
+}
+
+export function suitChipHtml(rankText, suitKey, {
+  className = '',
+  showSuitColor = false,
+} = {}) {
+  const key = String(suitKey || '').toLowerCase();
+  const isRed = key === 'hearts' || key === 'diamonds';
+  const colorCls = showSuitColor ? ` is-suit-colored${isRed ? ' is-red' : ''}` : '';
+  const extra = className ? ` ${className}` : '';
+  return `<span class="fch-card-token ${escapeHtml(key)}${colorCls}${extra}"><span class="fch-card-rank">${escapeHtml(rankText)}</span>${pip(key)}</span>`;
+}
+
+export function cardTokenHtml(card, {
+  equalJokers = false,
+  compactJoker = false,
+  showSuitColor = false,
+  className = '',
+} = {}) {
+  const p = cardParts(card);
+  const extra = className ? ` ${className}` : '';
+  if (p.isJoker) {
+    const full = equalJokers ? 'Joker' : `${p.label} ★\uFE0E`;
+    const short = equalJokers ? 'Jkr' : (p.isHighJoker ? 'Hi ★\uFE0E' : 'Lo ☆\uFE0E');
+    if (compactJoker) {
+      return `<span class="fch-card-token is-joker${extra}"><span class="pc-play-full">${escapeHtml(full)}</span><span class="pc-play-short">${escapeHtml(short)}</span></span>`;
+    }
+    return `<span class="fch-card-token is-joker${extra}"><span class="fch-card-rank">${escapeHtml(full)}</span></span>`;
+  }
+  return suitChipHtml(p.label, p.suitKey, { showSuitColor, className });
+}
+
+export function actionCardHtml(verb, card, opts = {}) {
+  const verbSpan = `<span class="fch-action-verb">${escapeHtml(String(verb || '').trim())}</span>`;
+  return `<span class="fch-action-card">${verbSpan}${cardTokenHtml(card, opts)}</span>`;
+}
+
 export const SUIT_NAMES = {
   clubs: 'Clubs',
   diamonds: 'Diamonds',

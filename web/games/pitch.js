@@ -1,15 +1,18 @@
-import { focusIfKeyboard } from '../settings.js';
+import { focusIfKeyboard, openModalDialog } from '../settings.js';
 import { applyPlayerNameSizing, playerNameSpan } from '../player-name.js';
 import { back, pip } from './pitch-deck.js';
 import { mountPitch, pitchFace, pitchPace } from './pitch-table.js';
 import {
   SUIT_SYMBOLS,
+  SUIT_TEXT_SYMBOLS,
   SUIT_NAMES,
   cardParts,
   sameColorSuit,
   orderPitchHand,
   pitchExchangePartition,
   pitchCardRole,
+  suitChipHtml,
+  withTextPresentation,
   jesterHatSvg,
   jokerStarSvg,
 } from './cards.js';
@@ -150,7 +153,15 @@ function buildTrumpChoice(root, view, ctx, callPartner, options, pState, onSuitP
     const selected = options.find(opt => opt.key === pState.chosenPartnerRank);
     const alone = pState.chosenPartnerRank === 'alone';
     commit.disabled = !selected && !alone;
-    commit.textContent = alone ? 'Play alone' : selected ? 'Call ' + selected.label : 'Call a card';
+    if (alone) {
+      commit.textContent = 'Play alone';
+    } else if (selected && !selected.joker && selected.suit && selected.rank) {
+      commit.innerHTML = `<span class="fch-action-card"><span class="fch-action-verb">Call</span>${suitChipHtml(selected.rank, selected.suit)}</span>`;
+    } else if (selected) {
+      commit.textContent = 'Call ' + withTextPresentation(selected.label);
+    } else {
+      commit.textContent = 'Call a card';
+    }
     if (selected && !selected.joker) commit.setAttribute('aria-label', 'Call ' + selected.name);
     else commit.removeAttribute('aria-label');
     for (const b of group.children) b.setAttribute('aria-pressed', String(b.value === pState.chosenPartnerRank));
@@ -509,7 +520,7 @@ export function renderPitch(root, view, ctx) {
     const headline = element('div','pitch-felt-headline' + (ledger.bid_made ? '' : ' is-set'));
     const bid = element('span');
     bid.append(playerNameSpan(name(bidder)), ' bid ' + contract);
-    const suit = element('span','pitch-felt-suit ' + ledger.trump, SUIT_SYMBOLS[ledger.trump]);
+    const suit = element('span','pitch-felt-suit ' + ledger.trump, SUIT_TEXT_SYMBOLS[ledger.trump] || SUIT_SYMBOLS[ledger.trump]);
     suit.setAttribute('aria-label', 'Trump ' + SUIT_NAMES[ledger.trump]);
     bid.append(suit);
     headline.append(bid, element('strong','',(ledger.bid_made ? 'Made ' : 'Set ') + signedPoints(delta)));
@@ -786,7 +797,7 @@ export function renderPitch(root, view, ctx) {
         && auc.high_bidder === me
         && st.called_partner_label
         && String(st.called_partner_label).toLowerCase() !== 'going alone'
-        ? `${st.called_partner_label} was in the kitty`
+        ? `${withTextPresentation(st.called_partner_label)} was in the kitty`
         : '';
       if (kittyAloneNote) {
         showTableToast(root, kittyAloneNote, {
@@ -942,7 +953,7 @@ export function renderPitch(root, view, ctx) {
       b.dataset.suit = s;
       b.className = 'pitch-suit-dot ' + s + ((s === 'hearts' || s === 'diamonds') ? ' red' : '') + (pState.previewTrumpSuit === s ? ' active' : '');
       b.setAttribute('aria-pressed', String(pState.previewTrumpSuit === s));
-      b.textContent = SUIT_SYMBOLS[s];
+      b.textContent = SUIT_TEXT_SYMBOLS[s] || SUIT_SYMBOLS[s];
       b.title = `Preview ${SUIT_NAMES[s]} as trump`;
       b.onclick = () => {
         pState.previewTrumpSuit = pState.previewTrumpSuit === s ? null : s;
@@ -1037,6 +1048,7 @@ const handDetails = ['.pc-home .pc-backs', '.pc-home .pc-name', '.pc-slip'];
 function releasePositions(root, play, place) {
   const papers = new Map();
   const details = new Map();
+  const homeBacks = [];
   if (!place) {
     const lower = [...root.querySelectorAll('.pc-held:not(.pc-upper)')].map(el => el.getBoundingClientRect());
     for (const tile of root.querySelectorAll('.pc-held')) {
@@ -1048,6 +1060,9 @@ function releasePositions(root, play, place) {
       papers.set(Number(tile.dataset.card), from);
     }
     for (const selector of handDetails) details.set(selector, position(root.querySelector(selector)));
+    for (const backEl of root.querySelectorAll('.pc-home .pc-backs .back')) {
+      homeBacks.push(position(backEl));
+    }
   } else {
     const backs = root.querySelector('.pc-chair[data-place="' + place + '"] .pc-backs');
     const sourceEl = (backs && backs.clientWidth > 0)
@@ -1056,12 +1071,12 @@ function releasePositions(root, play, place) {
     const from = position(sourceEl);
     if (from) {
       from.width = backs?.classList.contains('pc-dock-fan')
-        ? (parseFloat(backs.style.getPropertyValue('--dock-card-w')) || 22)
+        ? (parseFloat(backs.style.getPropertyValue('--dock-card-w')) || 21)
         : (sourceEl === backs ? backs.clientHeight / 1.55 : 24);
       for (const card of [play.card, ...play.burned_cards || []]) papers.set(card.id, from);
     }
   }
-  return { papers, details, start:document.timeline.currentTime };
+  return { papers, details, homeBacks, start:document.timeline.currentTime };
 }
 
 // A view can be replaced by another seat's play or an ordinary refresh while a
@@ -1114,6 +1129,13 @@ function landPlay(spot, flight, table, hand) {
     for (const tile of hand?.querySelectorAll('.pc-held') || [])
       slide(tile, flight.papers.get(Number(tile.dataset.card)), tile.querySelector('.pc-paper'));
     for (const [selector,from] of flight.details) slide(table.querySelector(selector), from);
+    if (flight.homeBacks?.length) {
+      const nextBacks = [...table.querySelectorAll('.pc-home .pc-backs .back')];
+      nextBacks.forEach((backEl, i) => {
+        const prevPos = flight.homeBacks[i];
+        if (prevPos) slide(backEl, prevPos);
+      });
+    }
   }
   return animations;
 }
@@ -1167,6 +1189,8 @@ function pitchTricks(root, view, ctx, pState) {
       ? now + (handsDown ? 1350 : fresh ? duration + 520 : 520) : null),
     review: previous?.review, current: current.map(playKey), flights: new Map(),
     sweep: previous?.key === key ? previous?.sweep : null,
+    trickId: previous?.trickId ?? null,
+    trickPlaces: previous?.trickPlaces ?? 0,
   };
   pitchTables.set(root, snapshot);
   const isSeated = (s.seats || []).includes(me);
@@ -1254,7 +1278,9 @@ function pitchTricks(root, view, ctx, pState) {
   const describe = card => {
     const p = cardParts(card);
     const eqJ = s.rules?.first_joker_high ?? true;
-    return p.isJoker ? (eqJ ? 'Joker' : (p.isHighJoker ? 'High joker' : 'Low joker')) : p.label + p.suit;
+    return p.isJoker
+      ? (eqJ ? 'Joker' : (p.isHighJoker ? 'High joker' : 'Low joker'))
+      : p.label + (SUIT_TEXT_SYMBOLS[p.suitKey] || p.suit);
   };
 
   function spot(play, i, winner, review) {
@@ -1321,8 +1347,6 @@ function pitchTricks(root, view, ctx, pState) {
     const close = trickButton('Done', () => book.close());
     const header = element('div', 'pt-book-head');
     const heading = element('h2', '', 'Hand ' + s.hand_number);
-    heading.tabIndex = -1;
-    heading.autofocus = true;
     header.append(heading, close);
     const pages = element('div', 'pt-pages');
     const detail = element('div', 'pt-detail');
@@ -1408,23 +1432,23 @@ function pitchTricks(root, view, ctx, pState) {
     read(history.find(t => t.number === number) || last, selected);
     const returnFocusTo = source ?? book._source ?? null;
     book._source = returnFocusTo;
-    book.onclose = () => {
+    const handleBookClose = () => {
       snapshot.review = null;
       if (pState.bookDialog === book) pState.bookDialog = null;
       book.remove();
       if (book._source?.isConnected) focusIfKeyboard(book._source, { preventScroll: true });
     };
-    book.onclick = e => {
-      if (e.target !== book) return;
-      const b = book.getBoundingClientRect();
-      if (e.clientX < b.left || e.clientX > b.right || e.clientY < b.top || e.clientY > b.bottom) book.close();
-    };
     pState.bookDialog = book;
     if (existing) {
+      book._fchOnModalClose = handleBookClose;
       book.scrollTop = savedScroll;
     } else {
       document.body.append(book);
-      book.showModal();
+      openModalDialog(book, {
+        dismissible: true,
+        initialFocus: close,
+        onClose: handleBookClose,
+      });
     }
   }
 
@@ -1489,22 +1513,30 @@ function pitchTricks(root, view, ctx, pState) {
     function show(plays, won) {
       if (won && hand) hand.inert = true;
       const field = element('div', 'pc-trick');
+      const number = won ? last.number : s.trick_number;
+      const trickId = `${s.hand_number || 1}:${number}`;
       const pending = won ? [] : order.filter(seat =>
         s.hand_counts?.[seat] > 0 && !plays.some(p => p.seat === seat));
-      const places = plays.length + pending.length;
+      const livePlaces = plays.length + pending.length;
+      // Keep the trick's opening seat count stable while cards rest on the felt so an
+      // opponent declaring Out mid-trick never teleports already-played cards sideways.
+      const places = previous?.trickId === trickId && previous.trickPlaces
+        ? Math.max(livePlaces, previous.trickPlaces)
+        : livePlaces;
+      snapshot.trickId = trickId;
+      snapshot.trickPlaces = places;
       field.style.setProperty('--steps', Math.max(1, places - 1));
       if (won) {
         const wonByMe = isSeated && last.winner === me;
         const chairPlace = opponents.findIndex(o => o.id === last.winner) + 1;
         field.classList.toggle('pc-mine', wonByMe);
-        const chairs = [...root.querySelectorAll('.pc-seats > .pc-chair')];
-        const position = chairs.findIndex(chair => Number(chair.dataset.place) === chairPlace);
-        const denom = Math.max(1, chairs.length);
+        const oppChairs = [...root.querySelectorAll('.pc-seats > .pc-chair:not(.pc-video-self)')];
+        const position = oppChairs.findIndex(chair => Number(chair.dataset.place) === chairPlace);
+        const denom = Math.max(1, oppChairs.length);
         field.style.setProperty('--toward', wonByMe ? 0 : position < 0
           ? (chairPlace - .5) / Math.max(1, opponents.length) - .5
           : (position + .5) / denom - .5);
       }
-      const number = won ? last.number : s.trick_number;
       field.setAttribute('aria-label', 'Trick ' + number);
       field.setAttribute('role', 'group');
       // Reserve space for all surplus cards from public hand counts, even
@@ -1586,15 +1618,66 @@ function pitchTricks(root, view, ctx, pState) {
         snapshot.sweep ??= clock;
         const elapsed = clock - snapshot.sweep;
         const sweep = motion && holdUntil && elapsed < pitchPace.sweep;
-        const papers = sweep ? [...field.querySelectorAll('.pt-spot,.pc-under')] : [];
-        const from = papers.map(node => {
-          const {left, top, width, rotate} = getComputedStyle(node);
-          return node.classList.contains('pc-under') ? {left,top} : {left,top,width,rotate};
+        const spotNodes = sweep ? [...field.querySelectorAll('.pt-spot')] : [];
+        const beforeSpots = spotNodes.map((node) => {
+          const r = node.getBoundingClientRect();
+          const w = node.offsetWidth || r.width;
+          const rot = parseFloat(getComputedStyle(node).rotate) || 0;
+          const unders = [...node.querySelectorAll('.pc-under')].map((u) => ({
+            node: u,
+            left: u.offsetLeft,
+            top: u.offsetTop,
+          }));
+          return { node, cx: r.left + r.width / 2, cy: r.top + r.height / 2, w, rot, unders };
+        });
+        if (sweep) field.classList.add('pc-gathering');
+        // Center the collected mini-stack on actual played cards even if a seat went Out mid-trick.
+        const playedCount = cards.length;
+        cards.forEach((el, i) => {
+          el.style.setProperty('--delta', i - (playedCount - 1) / 2);
         });
         field.classList.add('pc-collected');
-        const moving = papers.map((node,i) => node.animate([from[i], {}], {
-          duration:pitchPace.sweep, delay:-elapsed, easing:'ease-in-out', fill:'backwards',
-        }));
+        // Compositor-driven FLIP with explicit endpoints avoids WebKit's layout/clamp() step jumps.
+        const moving = [];
+        for (const b of beforeSpots) {
+          const r1 = b.node.getBoundingClientRect();
+          const w1 = b.node.offsetWidth || r1.width || 1;
+          const cx1 = r1.left + r1.width / 2;
+          const cy1 = r1.top + r1.height / 2;
+          const rot1 = parseFloat(getComputedStyle(b.node).rotate) || 0;
+          const dx = b.cx - cx1;
+          const dy = b.cy - cy1;
+          const scale = b.w / w1;
+          moving.push(b.node.animate(
+            [
+              {
+                translate: `calc(-50% + ${dx}px) calc(-50% + ${dy}px)`,
+                scale: String(scale),
+                rotate: `${b.rot}deg`,
+              },
+              {
+                translate: '-50% -50%',
+                scale: '1',
+                rotate: `${rot1}deg`,
+              },
+            ],
+            { duration: pitchPace.sweep, delay: -elapsed, easing: 'ease-in-out', fill: 'backwards' },
+          ));
+          const invScale = w1 / (b.w || 1);
+          for (const u of b.unders) {
+            const ux = u.left * invScale - u.node.offsetLeft;
+            const uy = u.top * invScale - u.node.offsetTop;
+            if (Math.hypot(ux, uy) > 0.5) {
+              moving.push(u.node.animate(
+                [
+                  { translate: `${ux}px ${uy}px` },
+                  { translate: '0px 0px' },
+                ],
+                { duration: pitchPace.sweep, delay: -elapsed, easing: 'ease-in-out', fill: 'backwards' },
+              ));
+            }
+          }
+        }
         const winnerName = name(last.winner);
         const wonStrong = element('strong');
         wonStrong.append(element('span', 'pc-player-name', winnerName), ' won');
@@ -1602,6 +1685,7 @@ function pitchTricks(root, view, ctx, pState) {
         wonTag.replaceChildren(wonStrong);
         applyPlayerNameSizing(wonTag, winnerName);
         const mountReview = () => {
+          field.classList.remove('pc-gathering');
           if (!stage.isConnected || !winner.isConnected || winner.querySelector('.pc-open-trick')) return;
           const review = document.createElement('button');
           review.className = 'pc-open-trick';
@@ -1612,7 +1696,12 @@ function pitchTricks(root, view, ctx, pState) {
           winner.append(review);
         };
         if (moving.length) {
+          const midMs = Math.max(0, pitchPace.sweep * 0.55 - elapsed);
+          const liftTimer = setTimeout(() => {
+            if (field.isConnected) field.classList.remove('pc-gathering');
+          }, midMs);
           Promise.allSettled(moving.map(a => a.finished)).then(() => {
+            clearTimeout(liftTimer);
             if (!stage.isConnected || pitchTables.get(root) !== snapshot) return;
             mountReview();
             after(duration, resume);

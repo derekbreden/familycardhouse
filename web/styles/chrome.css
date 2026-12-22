@@ -58,6 +58,15 @@
   color: #dcebe3;
 }
 
+[data-theme="light"] .sheet :is(.btn, .btn.primary, .btn.subtle, .btn.accent, .btn.danger):disabled,
+[data-theme="light"] .door-card :is(.btn, .btn.primary, .btn.subtle):disabled,
+[data-theme="light"] .lobby :is(.btn, .btn.primary, .btn.subtle):disabled {
+  background: rgba(25, 46, 39, 0.12);
+  border-color: rgba(25, 46, 39, 0.22);
+  color: #3d564d;
+  opacity: 1;
+}
+
 :is(.sheet, .door-card, .lobby, .topbar) .btn { min-height: 44px; }
 :is(.sheet, .door-card, .lobby) .btn.primary {
   background: var(--accent);

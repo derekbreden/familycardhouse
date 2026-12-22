@@ -318,14 +318,14 @@ private struct ScoringSpread: View {
     private var legend: some View {
         let label = trump == nil ? "Hearts example" : "\(suit.rawValue.capitalized) trump"
         let deck = rules.hasJokers ? "54 cards  ·  Trump only" : "52 cards  ·  All four suits"
-        return Text("\(suit.symbol) \(label)  ·  \(deck)")
+        return Text("\(suit.textPresentationSymbol) \(label)  ·  \(deck)")
             .font(.footnote.weight(.medium)).foregroundStyle(.white.opacity(0.92))
             .accessibilityLabel("\(label). \(deck)")
     }
 
     private var footnote: some View {
-        let note = points == 13 ? "The off-jack (J\(off.symbol)) and off-three (3\(off.symbol)) are trump."
-            : points == 10 ? "J\(off.symbol) stays trump. 3\(off.symbol) plays as a plain \(off.rawValue.dropLast()) (0)."
+        let note = points == 13 ? "The off-jack (J\(off.textPresentationSymbol)) and off-three (3\(off.textPresentationSymbol)) are trump."
+            : points == 10 ? "J\(off.textPresentationSymbol) stays trump. 3\(off.textPresentationSymbol) plays as a plain \(off.rawValue.dropLast()) (0)."
             : "High and Low are the highest and lowest trump dealt. No jokers, off-jack or scoring threes."
         return Text(note).font(.footnote).foregroundStyle(.white.opacity(0.94)).fixedSize(horizontal: false, vertical: true)
     }
@@ -431,9 +431,9 @@ private struct GhostThree: View {
         ZStack(alignment: .topLeading) {
             outline.fill(.black.opacity(0.32))
             outline.strokeBorder(mint, style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
-            Text("3\n\(suit.symbol)").font(.system(size: width * 0.24, weight: .bold)).lineSpacing(-2).padding(3)
+            Text("3\n\(suit.textPresentationSymbol)").font(.system(size: width * 0.24, weight: .bold)).lineSpacing(-2).padding(3)
             VStack(spacing: 0) {
-                ForEach(0..<3, id: \.self) { _ in Text(suit.symbol).font(.system(size: width * 0.33)) }
+                ForEach(0..<3, id: \.self) { _ in Text(suit.textPresentationSymbol).font(.system(size: width * 0.33)) }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .foregroundStyle(mint.opacity(0.84))
@@ -483,7 +483,7 @@ private struct LowExample: View {
                   ? "May plays \(low). Pat wins the trick and gets the low point."
                   : "Pat’s ace wins the trick, but May gets the low point for playing \(low).") {
             HStack(spacing: 6) {
-                player("May", classic ? "plays low" : "plays 2\(suit.symbol)", scores: !toCaptor)
+                player("May", classic ? "plays low" : "plays 2\(suit.textPresentationSymbol)", scores: !toCaptor)
                 HStack(spacing: 6) {
                     paper(.standard(suit: suit, rank: .two), 44, prefs: prefs)
                     paper(.standard(suit: suit, rank: .ace), 44, prefs: prefs)

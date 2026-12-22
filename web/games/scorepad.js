@@ -1,6 +1,6 @@
 import { roadBack } from './pitch-deck.js';
 import { cleanSeatLabel, escapeHtml, seatName } from './table.js';
-import { bindDialogBackdrop, blurPointerFocus } from '../settings.js';
+import { bindDialogBackdrop, blurPointerFocus, openModalDialog } from '../settings.js';
 import { applyPlayerNameSizing, playerNameGroupHtml, playerNameHtml } from '../player-name.js';
 
 function splitNameList(value) {
@@ -344,15 +344,8 @@ export function openPaperPadOverlay(contentEls, previousGames) {
   const backdrop = document.createElement('dialog');
   backdrop.className = 'paper-pad-backdrop';
   backdrop.setAttribute('aria-label', 'Score Sheet');
-  backdrop.onclose = () => {
-    backdrop.remove();
-    blurPointerFocus();
-  };
-  bindDialogBackdrop(backdrop, { dismissible: true, fullViewportBackdrop: true });
   const modal = document.createElement('div');
   modal.className = 'paper-pad-modal';
-  modal.tabIndex = -1;
-  modal.autofocus = true;
   const done = document.createElement('button');
   done.type = 'button';
   done.className = 'paper-done';
@@ -368,7 +361,12 @@ export function openPaperPadOverlay(contentEls, previousGames) {
   if (previous) modal.append(previous);
   backdrop.append(modal);
   document.body.append(backdrop);
-  backdrop.showModal();
+  openModalDialog(backdrop, {
+    dismissible: true,
+    fullViewportBackdrop: true,
+    initialFocus: done,
+    onClose: () => backdrop.remove(),
+  });
 }
 
 export function openBridgeTPadOverlay(opts, previousGames) {

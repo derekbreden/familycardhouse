@@ -81,7 +81,7 @@ struct PitchTrickLayout {
     let handCount: Int
     let reserveDrawLift: Bool
 
-    init(_ state: PitchSeatState, viewer: String) {
+    init(_ state: PitchSeatState, viewer: String, gathered: Bool = false) {
         let closing = state.currentTrick.isEmpty && state.showingOff == nil ? state.lastTrick : nil
         let visible = closing?.plays ?? state.currentTrick
         plays = visible
@@ -91,8 +91,9 @@ struct PitchTrickLayout {
             return max(0, count - state.rules.keepCards)
         } : []
         // A hand put down this round still had a place when the lead landed.
+        // Once gathered into the winner's stack, drop those empty places so the stack centers cleanly.
         let round = closing?.number ?? state.completedTricks.count + 1
-        let outThisTrick = state.outHands.filter { $0.cards.count == state.rules.keepCards - round + 1 }
+        let outThisTrick = gathered ? [] : state.outHands.filter { $0.cards.count == state.rules.keepCards - round + 1 }
         burns = visible.map { $0.burnedCards.count } + pending + Array(repeating: 0, count: outThisTrick.count)
 
         // Size the lane for the hand just after the lead. The last reply and
@@ -433,9 +434,12 @@ struct PitchBacks: View {
     let fromStock: CGSize
     var docked: Bool = false
     var dockHeight: CGFloat = 27
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let isMoving = opening != nil && opening?.play == nil && (opening?.kind == .deal || opening?.kind == .exchange || opening?.before.counts[seat] != count)
+        let isOpeningMove = opening != nil && opening?.play == nil && (opening?.kind == .deal || opening?.kind == .exchange || opening?.before.counts[seat] != count)
+        let isPlayReflow = opening?.kind == .play && opening?.play?.seat == seat && (opening?.before.counts[seat] ?? count) > count
+        let isMoving = isOpeningMove || isPlayReflow
         let boxHeight: CGFloat = docked ? dockHeight : back * 1.55
         Group {
             if let opening, opening.burner == seat {
@@ -453,7 +457,7 @@ struct PitchBacks: View {
             }
         }
         .frame(width: width, height: boxHeight, alignment: docked ? .top : .center)
-        .modifier(DockClipModifier(active: docked && !isMoving))
+        .modifier(DockClipModifier(active: docked && !isOpeningMove))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(description)
         .allowsHitTesting(false)
@@ -481,12 +485,15 @@ struct PitchBacks: View {
         return delta * step + (index < (split ?? 0) ? -gap / 2 : gap / 2)
     }
 
-    private func card(_ index: Int, _ total: Int) -> some View {
-        let degrees = docked
+    private func degrees(_ index: Int, _ total: Int) -> Double {
+        docked
             ? (Double(index) - Double(total - 1) / 2) * min(5, 18 / Double(max(1, total)))
             : (Double(index) - Double(total - 1) / 2) * min(8, 32 / Double(max(1, total)))
-        return CardBackView(width: back)
-            .rotationEffect(.degrees(degrees))
+    }
+
+    private func card(_ index: Int, _ total: Int) -> some View {
+        CardBackView(width: back)
+            .rotationEffect(.degrees(degrees(index, total)))
             .offset(y: docked ? 2 : 0)
     }
 
@@ -496,6 +503,7 @@ struct PitchBacks: View {
                 card(index, count).offset(x: x(index, count, split: split))
             }
         }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.26), value: count)
     }
 
     @ViewBuilder private func moving(_ opening: PitchOpening, now: Date) -> some View {
@@ -508,6 +516,25 @@ struct PitchBacks: View {
                         .offset(x: x(index, count) * fraction + fromStock.width * (1 - fraction),
                                 y: fromStock.height * (1 - fraction))
                         .opacity(fraction == 0 ? 0 : 1)
+                }
+            }
+        } else if opening.kind == .play {
+            let removed = before / 2
+            let slide = opening.closeHand(now)
+            let drawn = summary?.drewFromKitty ?? 0
+            let beforeSplit = drawn > 0 && summary?.burnedTrumps == 0 && (summary?.keptInitial ?? 0) + drawn == before
+                ? summary?.keptInitial
+                : nil
+            ZStack {
+                ForEach(0..<count, id: \.self) { index in
+                    let oldIndex = index < removed ? index : index + 1
+                    let startX = x(oldIndex, before, split: beforeSplit)
+                    let endX = x(index, count)
+                    let startDeg = degrees(oldIndex, before)
+                    let endDeg = degrees(index, count)
+                    CardBackView(width: back)
+                        .rotationEffect(.degrees(startDeg + (endDeg - startDeg) * Double(slide)))
+                        .offset(x: startX + (endX - startX) * slide, y: docked ? 2 : 0)
                 }
             }
         } else if let summary {

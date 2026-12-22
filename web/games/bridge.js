@@ -1,10 +1,13 @@
+import { isKeyboardModality } from '../settings.js';
 import {
   SUIT_SYMBOLS,
+  actionCardHtml,
   cardAccessibleName,
-  cardParts,
   orderBridgeHand,
   bridgeDummyColumns,
   renderCardEl,
+  suitChipHtml,
+  withTextPresentation,
 } from './cards.js';
 import { applyPlayerNameSizing, playerNameHtml } from '../player-name.js';
 import {
@@ -64,6 +67,18 @@ function getAllowed(view, name) {
   return allowed.find((a) => a.action === name) || null;
 }
 
+function formatStrainChip(level, strain, { showSuitColor = true, className = '' } = {}) {
+  const key = String(strain || '').toLowerCase();
+  if (key === 'notrump') {
+    const extra = className ? ` ${className}` : '';
+    return `<span class="fch-card-token is-notrump${extra}"><span class="fch-card-rank">${escapeHtml(level)}NT</span></span>`;
+  }
+  if (SUIT_SYMBOLS[key]) {
+    return suitChipHtml(String(level), key, { showSuitColor, className });
+  }
+  return escapeHtml(withTextPresentation(`${level}${strain || ''}`));
+}
+
 function formatBidCall(entry) {
   if (!entry) return '';
   const c = entry.call && typeof entry.call === 'object' ? entry.call : entry;
@@ -74,31 +89,28 @@ function formatBidCall(entry) {
   const lvl = c.level ?? entry.level;
   const strain = c.strain ?? entry.strain;
   if (!lvl) return '';
-  const sym = strain === 'notrump' ? 'NT' : (SUIT_SYMBOLS[strain] || strain);
   const red = strain === 'hearts' || strain === 'diamonds';
-  return `<span class="bridge-bid-chip${red ? ' red' : ''}">${lvl}${sym}</span>`;
+  return `<span class="bridge-bid-chip${red ? ' red' : ''}">${formatStrainChip(lvl, strain, { showSuitColor: true })}</span>`;
 }
 
 function formatContractShort(c) {
   if (!c) return '';
   const sym = c.strain === 'notrump' ? 'NT' : (SUIT_SYMBOLS[c.strain] || c.strain);
   const dbl = c.doubling === 'redoubled' ? 'XX' : c.doubling === 'doubled' ? 'X' : '';
-  return `${c.level}${sym}${dbl}`;
+  return withTextPresentation(`${c.level}${sym}${dbl}`);
 }
 
 function formatContractHtml(c) {
   if (!c) return '';
-  const sym = c.strain === 'notrump' ? 'NT' : (SUIT_SYMBOLS[c.strain] || c.strain);
-  const isRed = c.strain === 'hearts' || c.strain === 'diamonds';
+  const key = String(c.strain || '').toLowerCase();
+  const isRed = key === 'hearts' || key === 'diamonds';
   const dbl = c.doubling === 'redoubled' ? 'XX' : c.doubling === 'doubled' ? 'X' : '';
-  const suitCls = `bridge-contract-suit${isRed ? ' is-red' : ''}${c.strain ? ` ${c.strain}` : ''}`;
-  return `${escapeHtml(c.level)}<span class="${suitCls}">${escapeHtml(sym)}</span>${escapeHtml(dbl)}`;
+  const suitCls = `bridge-contract-suit${isRed ? ' is-red' : ''}${key ? ` ${key}` : ''}`;
+  return `${formatStrainChip(c.level, key, { showSuitColor: false, className: suitCls })}${dbl ? `<span class="bridge-contract-dbl">${escapeHtml(dbl)}</span>` : ''}`;
 }
 
 function playButtonMarkup(card) {
-  const p = cardParts(card);
-  const suitCls = `bridge-play-suit${p.red ? ' is-red' : ''}${p.suitKey ? ` ${p.suitKey}` : ''}`;
-  return `Play ${escapeHtml(p.label)}<i class="${suitCls}">${escapeHtml(p.suit)}</i>`;
+  return actionCardHtml('Play', card, { showSuitColor: true });
 }
 
 function vulnerabilityLabel(vul) {
@@ -583,6 +595,7 @@ export function renderBridge(root, view, ctx) {
   const centerEl = document.createElement('div');
   centerEl.className = 'bridge-arena';
   let pendingBetweenMount = null;
+  let dummyColsEl = null;
 
   // Tabletop banners for pending_claim and pending_undo (never hidden only inside Table Menu)
   const tabletopBanners = [];
@@ -690,8 +703,9 @@ export function renderBridge(root, view, ctx) {
         btn.classList.toggle('active', active);
         btn.setAttribute('aria-pressed', String(active));
       }
-      for (const { strainKey, sym, btn } of strainBtns) {
-        btn.textContent = `${bState.selectedLevel}${sym}`;
+      for (const { strainKey, btn } of strainBtns) {
+        btn.innerHTML = formatStrainChip(bState.selectedLevel, strainKey, { showSuitColor: false });
+        btn.setAttribute('aria-label', `Bid ${bState.selectedLevel} ${strainKey === 'notrump' ? 'No Trump' : strainKey}`);
         btn.disabled = !legalBidSet.has(`${bState.selectedLevel}:${strainKey}`);
       }
     };
@@ -723,7 +737,8 @@ export function renderBridge(root, view, ctx) {
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'bridge-strain-btn' + (isRed ? ' red' : '') + ` strain-${strainKey}`;
-      b.textContent = `${bState.selectedLevel}${sym}`;
+      b.innerHTML = formatStrainChip(bState.selectedLevel, strainKey, { showSuitColor: false });
+      b.setAttribute('aria-label', `Bid ${bState.selectedLevel} ${strainKey === 'notrump' ? 'No Trump' : strainKey}`);
       b.disabled = !legalBidSet.has(`${bState.selectedLevel}:${strainKey}`);
       b.onclick = () => sendLocked(bidBox, { action: 'bid', level: bState.selectedLevel, strain: strainKey });
       strainBtns.push({ strainKey, sym, btn: b });
@@ -816,6 +831,7 @@ export function renderBridge(root, view, ctx) {
         dimCard.classList.remove('dimmed');
       }
       if (canPlayDummy) wireArrowKeyNavigation(dummyEl);
+      dummyColsEl = dummyEl;
       dummyWrap.append(dummyEl);
       playArea.append(dummyWrap);
     }
@@ -958,9 +974,9 @@ export function renderBridge(root, view, ctx) {
     if (bd) {
       const hdr = document.createElement('div');
       hdr.className = 'bridge-summary-head';
-      const bdContract = formatContractShort(bd.contract || contractObj);
+      const bdContractHtml = formatContractHtml(bd.contract || contractObj);
       hdr.innerHTML = `
-        <h3>${bd.passed_out ? `Deal ${bd.deal_number} · Passed Out` : `Deal ${bd.deal_number} · ${escapeHtml(bdContract)} ${bd.made ? 'Made' : `Down ${bd.undertricks ?? 0}`}`}</h3>
+        <h3>${bd.passed_out ? `Deal ${bd.deal_number} · Passed Out` : `Deal ${bd.deal_number} · ${bdContractHtml} ${bd.made ? 'Made' : `Down ${bd.undertricks ?? 0}`}`}</h3>
         ${!bd.passed_out ? `<div class="muted">Declarer won ${bd.declarer_tricks} of 13 tricks${bd.claimed ? ' (claimed)' : ''}</div>` : ''}
       `;
       wrap.append(hdr);
@@ -1017,7 +1033,7 @@ export function renderBridge(root, view, ctx) {
     else if (tag === 'redouble') lastCallBySeat.set(rec.seat, { text: 'XX', kind: 'alert' });
     else if (c.level) {
       const sym = c.strain === 'notrump' ? 'NT' : (SUIT_SYMBOLS[c.strain] || c.strain);
-      lastCallBySeat.set(rec.seat, { text: `${c.level}${sym}`, kind: 'brass' });
+      lastCallBySeat.set(rec.seat, { text: withTextPresentation(`${c.level}${sym}`), kind: 'brass' });
     }
   }
 
@@ -1124,7 +1140,7 @@ export function renderBridge(root, view, ctx) {
       if (selId != null) {
         const returnFocus = Boolean(document.activeElement?.classList?.contains('bridge-play-btn'));
         choice.clear();
-        if (returnFocus) {
+        if (returnFocus && isKeyboardModality()) {
           root.querySelector(`.fch-card.playable[data-card="${selId}"]`)?.focus({ preventScroll: true });
         }
         return true;
@@ -1160,12 +1176,13 @@ export function renderBridge(root, view, ctx) {
     prefs,
   });
 
-  // Smooth card flight into the trick + hand reflow on state updates
+  // Smooth card flight into the trick + hand & dummy column reflow on state updates
   if (prevPositions.size > 0 && view.phase === 'play') {
     for (const el of root.querySelectorAll('.bridge-trick-cascade .fch-card[data-card]')) {
       const from = prevPositions.get(String(el.dataset.card));
       if (from) animateCardFlight(el, from, { duration: 320 });
     }
     if (fanEl) animateHandReflow(fanEl, prevPositions, { duration: 240 });
+    if (dummyColsEl) animateHandReflow(dummyColsEl, prevPositions, { duration: 240 });
   }
 }

@@ -134,6 +134,10 @@ async function start() {
   });
   document.addEventListener('visibilitychange', schedule);
   menu.addEventListener('close', schedule);
+  // Resume bots promptly when any modal dialog (Trick Book, Score Sheet, Rolling Green spreads, etc.) closes.
+  document.addEventListener('close', (e) => {
+    if (e.target?.tagName === 'DIALOG') schedule();
+  }, true);
   draw(true);
   schedule();
 }

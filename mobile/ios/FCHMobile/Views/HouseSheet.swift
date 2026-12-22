@@ -477,6 +477,7 @@ struct InvitationEditor: View {
             .frame(maxWidth: .infinity)
             .background(HousePalette.brandFelt)
             .clipShape(RoundedRectangle(cornerRadius: 16))
+            .padding(.top, 12)
             if failed {
                 Text("Couldn’t update this invitation. Try again.").foregroundStyle(Room.warning)
             }

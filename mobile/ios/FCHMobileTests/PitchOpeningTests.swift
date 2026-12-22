@@ -499,4 +499,58 @@ final class PitchOpeningTests: XCTestCase {
         XCTAssertNotNil(coalescedPlay)
         XCTAssertTrue(coalescedPlay?.kind == .play || coalescedPlay?.kind == .burn)
     }
+
+    func testGatheredTrickLayoutExcludesOutHandsAndReviewMetricsFitsWrappedFourCardTricks() throws {
+        // 1. PitchScoreReviewPlays.metrics splits 4-play tricks on narrow iPhones (307pt stage) into 2 rows
+        //    and returns enough height for both stacked rows (never clipping at 165pt).
+        let trickJSON: JSONValue = [
+            "number": 1,
+            "led_suit": "hearts",
+            "winner": "You",
+            "plays": [
+                ["seat": "You", "card": ["id": 1, "deck_index": 0, "face": ["kind": "standard", "suit": "hearts", "rank": "ace"]]],
+                ["seat": "Grandpa", "card": ["id": 2, "deck_index": 0, "face": ["kind": "standard", "suit": "hearts", "rank": "king"]]],
+                ["seat": "May", "card": ["id": 3, "deck_index": 0, "face": ["kind": "standard", "suit": "hearts", "rank": "queen"]]],
+                ["seat": "Frank", "card": ["id": 4, "deck_index": 0, "face": ["kind": "standard", "suit": "hearts", "rank": "jack"]]],
+            ],
+        ]
+        let trick = try trickJSON.decode(PitchCompletedTrickWire.self)
+        let narrow = PitchScoreReviewPlays.metrics(for: trick, width: 307, hasSelection: false)
+        XCTAssertEqual(narrow.rowCount, 2)
+        XCTAssertEqual(narrow.split, 2)
+        XCTAssertGreaterThan(narrow.totalHeight, 250)
+
+        let wide = PitchScoreReviewPlays.metrics(for: trick, width: 420, hasSelection: false)
+        XCTAssertEqual(wide.rowCount, 1)
+        XCTAssertEqual(wide.split, 4)
+
+        // 2. PitchTrickLayout(..., gathered: true) drops outThisTrick empty slots so collected stacks center cleanly.
+        let players = Array(seats.prefix(5))
+        let game = try RustGameSession(kind: .pitch, seatIDs: players,
+                                       rules: HouseRules(.pitch, seats: 5).payload, seed: 7)
+        for _ in 0..<4 { try act(["action": "pass"], at: game) }
+        try act(["action": "bid", "amount": 7], at: game)
+        try act(["action": "choose_trump", "suit": "hearts", "call_partner_rank": "jack"], at: game)
+        for _ in 0..<17 {
+            let actor = try XCTUnwrap(game.view(for: nil).activeSeats.first)
+            let st = try XCTUnwrap(game.view(for: actor).pitchState())
+            if st.legal.canAnnounceOut {
+                try act(["action": "announce_out"], at: game)
+            } else {
+                let card = try XCTUnwrap(st.legal.playableCardIDs.first)
+                try act(["action": "play_card", "card_id": .from(card)], at: game)
+            }
+        }
+        let done = try XCTUnwrap(game.view(for: "You").pitchState())
+        let spreadLayout = PitchTrickLayout(done, viewer: "You", gathered: false)
+        let gatheredLayout = PitchTrickLayout(done, viewer: "You", gathered: true)
+        XCTAssertGreaterThan(spreadLayout.burns.count, gatheredLayout.burns.count)
+        XCTAssertEqual(gatheredLayout.burns.count, gatheredLayout.plays.count)
+
+        // 3. InlineCardToken parses rank+suit strings cleanly (with or without FE0E).
+        let parsed = try XCTUnwrap(InlineCardToken.parseLabel("J♥\u{FE0E}"))
+        XCTAssertEqual(parsed.rank, "J")
+        XCTAssertEqual(parsed.suit, .hearts)
+        XCTAssertNil(InlineCardToken.parseLabel("Going alone"))
+    }
 }

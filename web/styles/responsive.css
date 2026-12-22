@@ -12,9 +12,10 @@
     column-gap: 20px;
     row-gap: 15px;
   }
-  .pt-book-head { grid-column: 1 / -1; }
-  .pt-overview .pt-pages { margin-top: 0; }
-  .pt-tally { margin: 0; padding: 0 0 0 20px; border-top: none; border-left: 1px solid #577e70; }
+  .pt-book[open]:has(.pt-tally) .pt-book-head { grid-column: 1 / -1; }
+  .pt-book[open]:has(.pt-tally) .pt-overview .pt-pages { margin-top: 0; }
+  .pt-book[open]:has(.pt-tally) .pt-tally { margin: 0; padding: 0 0 0 20px; border-top: none; border-left: 1px solid #577e70; }
+  [data-theme="light"] .pt-book[open]:has(.pt-tally) .pt-tally { border-left-color: var(--line); }
   .pt-book .pt-award { padding-inline: 5px; }
 }
 
@@ -497,7 +498,7 @@
   .invite-pair { gap: 14px; grid-template-columns: minmax(0, 1fr) 42%; }
   .choice-row { padding-block: 13px; }
   .choice-row:has(.choices label:nth-child(3)) { align-items: start; flex-direction: column; }
-  .choice-row .choices { gap: 0; }
+  .choice-row .choices { gap: 4px; }
   .choices span { padding-inline: 9px; }
   .choice-row:has(.choices label:nth-child(3)) .choices { width: 100%; justify-content: space-between; }
   .paper-pad-backdrop { padding-inline: 10px; }

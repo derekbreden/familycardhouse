@@ -87,7 +87,242 @@ extension WireCard {
         switch face {
         case .joker(.high): return "High Joker"
         case .joker(.low): return "Low Joker"
-        case .standard: return shortLabel
+        case .standard: return displayShortLabel
+        }
+    }
+}
+
+private extension View {
+    @ViewBuilder
+    func optionalForegroundStyle(_ color: Color?) -> some View {
+        if let color {
+            self.foregroundStyle(color)
+        } else {
+            self
+        }
+    }
+}
+
+// MARK: - Inline Card Token & Action+Card Label (Crisp SF Symbol Suit Pips)
+
+/// Reusable inline card token (`J♥`, `10♠`, `1♣`, `Joker`) pairing rank typography with a
+/// vector SF Symbol suit pip (`fontSize * 0.80`) and `1.5pt`–`2pt` spacing so Apple Color Emoji
+/// never substitutes for suit symbols and cap-height alignment stays crisp.
+struct InlineCardToken: View {
+    let rank: String
+    let suit: PlayingSuit?
+    let fontSize: CGFloat
+    var weight: Font.Weight = .bold
+    var design: Font.Design = .default
+    var suitSpacing: CGFloat = 1.75
+    var rankColor: Color? = nil
+    var suitColor: Color? = nil
+    var suffix: String? = nil
+    var suffixColor: Color? = nil
+
+    init(
+        rank: String,
+        suit: PlayingSuit?,
+        fontSize: CGFloat,
+        weight: Font.Weight = .bold,
+        design: Font.Design = .default,
+        suitSpacing: CGFloat = 1.75,
+        rankColor: Color? = nil,
+        suitColor: Color? = nil,
+        suffix: String? = nil,
+        suffixColor: Color? = nil
+    ) {
+        self.rank = rank
+        self.suit = suit
+        self.fontSize = fontSize
+        self.weight = weight
+        self.design = design
+        self.suitSpacing = suitSpacing
+        self.rankColor = rankColor
+        self.suitColor = suitColor
+        self.suffix = suffix
+        self.suffixColor = suffixColor
+    }
+
+    init(
+        card: WireCard,
+        equalJokers: Bool = false,
+        fontSize: CGFloat,
+        weight: Font.Weight = .bold,
+        design: Font.Design = .default,
+        suitSpacing: CGFloat = 1.75,
+        rankColor: Color? = nil,
+        suitColor: Color? = nil
+    ) {
+        switch card.face {
+        case let .standard(wireSuit, wireRank):
+            self.init(
+                rank: wireRank.label,
+                suit: wireSuit.playingSuit,
+                fontSize: fontSize,
+                weight: weight,
+                design: design,
+                suitSpacing: suitSpacing,
+                rankColor: rankColor,
+                suitColor: suitColor
+            )
+        case .joker(.high):
+            self.init(
+                rank: equalJokers ? "Joker" : "High Joker",
+                suit: nil,
+                fontSize: fontSize,
+                weight: weight,
+                design: design,
+                suitSpacing: suitSpacing,
+                rankColor: rankColor,
+                suitColor: suitColor
+            )
+        case .joker(.low):
+            self.init(
+                rank: equalJokers ? "Joker" : "Low Joker",
+                suit: nil,
+                fontSize: fontSize,
+                weight: weight,
+                design: design,
+                suitSpacing: suitSpacing,
+                rankColor: rankColor,
+                suitColor: suitColor
+            )
+        }
+    }
+
+    /// Parses a wire rank+suit string such as `"J♥"` or `"10♠"` into rank and `PlayingSuit`.
+    static func parseLabel(_ raw: String) -> (rank: String, suit: PlayingSuit)? {
+        let trimmed = raw
+            .replacingOccurrences(of: "\u{FE0E}", with: "")
+            .replacingOccurrences(of: "\u{FE0F}", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let last = trimmed.last else { return nil }
+        let matchedSuit: PlayingSuit? = switch last {
+        case "♥": .hearts
+        case "♦": .diamonds
+        case "♣": .clubs
+        case "♠": .spades
+        default: nil
+        }
+        guard let suit = matchedSuit else { return nil }
+        let rank = String(trimmed.dropLast()).trimmingCharacters(in: .whitespaces)
+        guard !rank.isEmpty else { return nil }
+        return (rank, suit)
+    }
+
+    private var spokenLabel: String {
+        let base = suit.map { "\(rank) of \($0.spokenName)" } ?? rank
+        if let suffix, !suffix.isEmpty {
+            return "\(base) \(suffix)"
+        }
+        return base
+    }
+
+    var body: some View {
+        HStack(alignment: .center, spacing: suitSpacing) {
+            Text(rank)
+                .font(.system(size: fontSize, weight: weight, design: design))
+                .optionalForegroundStyle(rankColor)
+                .lineLimit(1)
+            if let suit {
+                Image(systemName: suit.sfSymbolName)
+                    .font(.system(size: fontSize * 0.80, weight: weight))
+                    .optionalForegroundStyle(suitColor ?? rankColor)
+            }
+            if let suffix, !suffix.isEmpty {
+                Text(suffix)
+                    .font(.system(size: fontSize * 0.86, weight: .heavy, design: design))
+                    .optionalForegroundStyle(suffixColor ?? rankColor)
+                    .padding(.leading, 1.5)
+                    .lineLimit(1)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(spokenLabel)
+    }
+}
+
+/// Reusable action+card button/tab label (`Play J♥`, `Call A♠`, `Take 7♦`, `Discard Q♣`)
+/// with a deliberate readable gap between the verb and `InlineCardToken`.
+struct CardActionLabel: View {
+    let verb: String
+    let token: InlineCardToken
+    let fontSize: CGFloat
+    var weight: Font.Weight = .bold
+    var design: Font.Design = .default
+    let verbSpacing: CGFloat
+    var verbColor: Color? = nil
+
+    init(
+        verb: String,
+        card: WireCard,
+        equalJokers: Bool = false,
+        fontSize: CGFloat,
+        weight: Font.Weight = .bold,
+        design: Font.Design = .default,
+        verbSpacing: CGFloat? = nil,
+        suitSpacing: CGFloat = 1.75,
+        verbColor: Color? = nil,
+        rankColor: Color? = nil,
+        suitColor: Color? = nil
+    ) {
+        self.verb = verb
+        self.fontSize = fontSize
+        self.weight = weight
+        self.design = design
+        self.verbSpacing = verbSpacing ?? max(3.5, round(fontSize * 0.28 * 2) / 2)
+        self.verbColor = verbColor
+        self.token = InlineCardToken(
+            card: card,
+            equalJokers: equalJokers,
+            fontSize: fontSize,
+            weight: weight,
+            design: design,
+            suitSpacing: suitSpacing,
+            rankColor: rankColor ?? verbColor,
+            suitColor: suitColor ?? rankColor ?? verbColor
+        )
+    }
+
+    init(
+        verb: String,
+        rank: String,
+        suit: PlayingSuit?,
+        fontSize: CGFloat,
+        weight: Font.Weight = .bold,
+        design: Font.Design = .default,
+        verbSpacing: CGFloat? = nil,
+        suitSpacing: CGFloat = 1.75,
+        verbColor: Color? = nil,
+        rankColor: Color? = nil,
+        suitColor: Color? = nil
+    ) {
+        self.verb = verb
+        self.fontSize = fontSize
+        self.weight = weight
+        self.design = design
+        self.verbSpacing = verbSpacing ?? max(3.5, round(fontSize * 0.28 * 2) / 2)
+        self.verbColor = verbColor
+        self.token = InlineCardToken(
+            rank: rank,
+            suit: suit,
+            fontSize: fontSize,
+            weight: weight,
+            design: design,
+            suitSpacing: suitSpacing,
+            rankColor: rankColor ?? verbColor,
+            suitColor: suitColor ?? rankColor ?? verbColor
+        )
+    }
+
+    var body: some View {
+        HStack(alignment: .center, spacing: verbSpacing) {
+            Text(verb)
+                .font(.system(size: fontSize, weight: weight, design: design))
+                .optionalForegroundStyle(verbColor)
+                .lineLimit(1)
+            token
         }
     }
 }
@@ -726,6 +961,7 @@ private struct HeldFanFocusCard: View {
     @State private var isDraggingUp = false
     @GestureState private var gestureActive = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.equalPitchJokers) private var equalJokers
 
     private var cardHeight: CGFloat { cardWidth * 1.404 }
     private var isPlayable: Bool { tone == .choice }
@@ -816,7 +1052,10 @@ private struct HeldFanFocusCard: View {
             } else {
                 let showTab = isSelected && !isDraggingUp
                 let marked = isSelected || (isDraggingUp && -dragOffset > 30)
-                let title = actionLabel?(item.card) ?? "Play \(item.card.shortLabel)"
+                let customTitle = actionLabel?(item.card)
+                let baseTabFont = min(17, max(11, cardWidth * 0.165))
+                let estEm: CGFloat = item.card.joker != nil ? (equalJokers ? 5.6 : 7.0) : (item.card.rank == .ten ? 5.0 : 4.5)
+                let tabFont = min(baseTabFont, max(10, (tabWidth - 8) / estEm))
                 let tabRadius = min(8, cardWidth * 0.08)
 
                 let playableButton = Button {
@@ -824,23 +1063,38 @@ private struct HeldFanFocusCard: View {
                 } label: {
                     VStack(alignment: isLeftHanded ? .trailing : .leading, spacing: -2) {
                         if showTab {
-                            Text(title)
-                                .font(.system(size: min(17, max(11, cardWidth * 0.165)), weight: .bold))
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.56)
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 4)
-                                .frame(width: tabWidth, height: tabHeight)
-                                .background(
-                                    UnevenRoundedRectangle(
-                                        topLeadingRadius: tabRadius,
-                                        bottomLeadingRadius: 0,
-                                        bottomTrailingRadius: 0,
-                                        topTrailingRadius: tabRadius,
-                                        style: .continuous
+                            Group {
+                                if let customTitle {
+                                    Text(PlayingSuit.applyingTextPresentation(to: customTitle))
+                                        .font(.system(size: baseTabFont, weight: .bold))
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.56)
+                                } else {
+                                    CardActionLabel(
+                                        verb: "Play",
+                                        card: item.card,
+                                        equalJokers: equalJokers,
+                                        fontSize: tabFont,
+                                        weight: .bold,
+                                        suitSpacing: tabFont < 12 ? 1.5 : 1.75,
+                                        verbColor: .white
                                     )
-                                    .fill(CardHandTone.blue)
+                                    .minimumScaleFactor(0.70)
+                                }
+                            }
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, tabWidth < 56 ? 3 : 4)
+                            .frame(width: tabWidth, height: tabHeight)
+                            .background(
+                                UnevenRoundedRectangle(
+                                    topLeadingRadius: tabRadius,
+                                    bottomLeadingRadius: 0,
+                                    bottomTrailingRadius: 0,
+                                    topTrailingRadius: tabRadius,
+                                    style: .continuous
                                 )
+                                .fill(CardHandTone.blue)
+                            )
                         }
                         cardFace(marked: marked)
                     }

@@ -19,6 +19,10 @@ main {
   background: radial-gradient(ellipse at 50% 39%, #136253, var(--felt) 67%, #052c32);
 }
 .felt:focus { outline: none; }
+:where(h1, h2, h3, h4, p, section, [tabindex="-1"]):focus,
+:where(h1, h2, h3, h4, p, section, [tabindex="-1"]):focus-visible {
+  outline: none;
+}
 .felt a { text-decoration: none; }
 .felt a:focus-visible { outline: 3px solid var(--cream); outline-offset: 5px; }
 .felt p { text-wrap: balance; }
@@ -106,7 +110,7 @@ body:has(#solo:target) { --ink: inherit; --red: inherit; }
   left: 50%;
   transform: translateX(-50%);
   width: min(calc(100% - 28px), var(--shelf-width));
-  display: flex; align-items: center; justify-content: space-between;
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
   z-index: 5;
 }
 #solo .shelf-heading { margin-top: -18px; }
@@ -242,6 +246,7 @@ body:has(#solo:target) { --ink: inherit; --red: inherit; }
   border-radius: 10px; padding: 8px 10px; min-height: 46px; min-width: 0; width: 13em;
 }
 #join-table input::placeholder { color: inherit; opacity: .78; }
+#join-table input:focus-visible { outline: 3px solid var(--gold); outline-offset: 3px; box-shadow: 0 0 0 2px var(--felt); }
 #join-table button {
   border: none; border-radius: 10px; color: var(--dark); background: var(--gold);
   font-weight: 700; padding: 8px 15px; min-height: 46px; box-shadow: 0 3px #c88534;
@@ -290,7 +295,6 @@ body:has(#solo:target) { --ink: inherit; --red: inherit; }
 #plans #apps a:focus-visible { outline: 3px solid var(--gold); outline-offset: 3px; box-shadow: 0 0 0 2px var(--felt); }
 #plans .choices article > a:active { opacity: .74; }
 #checkout-status:empty { display: none; }
-#checkout-status:focus { outline: none; }
 #checkout-status:not(:empty) {
   flex: none;
   margin: 16px auto 0;
@@ -318,6 +322,7 @@ body:has(#solo:target) { --ink: inherit; --red: inherit; }
   font-size: .95rem;
   font-weight: 700;
 }
+#checkout-status a:focus-visible,
 #checkout-status button:focus-visible { outline: 3px solid var(--dark); outline-offset: 3px; }
 #plans #apps { margin-top: 28px; max-width: 70ch; font-size: .94rem; }
 @media (prefers-color-scheme: dark) {

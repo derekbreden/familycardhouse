@@ -87,7 +87,7 @@ struct PitchHandTallySlipView: View {
         VStack(alignment: .leading, spacing: tight ? 5 : 8) {
             HStack(alignment: .firstTextBaseline, spacing: 2) {
                 Text("\(name(bidder)) bid \(contract)")
-                Text(ledger.trump.symbol)
+                Text(ledger.trump.textPresentationSymbol)
                     .foregroundStyle(ledger.trump.feltTint(highContrast: prefs.highContrast))
                     .accessibilityLabel("Trump \(ledger.trump.rawValue)")
                 Spacer(minLength: 5)
@@ -422,6 +422,7 @@ struct PitchTrickBookView: View {
 
     @State private var currentNumber: Int
     @State private var highlightedCardID: UInt32?
+    @State private var stageWidth: CGFloat = 0
 
     init(
         handNumber: Int,
@@ -528,6 +529,11 @@ struct PitchTrickBookView: View {
                             )
                             .frame(maxWidth: .infinity)
                         }
+                        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
+                            if abs(width - stageWidth) > 0.5 {
+                                stageWidth = width
+                            }
+                        }
                         .frame(height: trickStageHeight(for: trick))
 
                         if let next = nextLeader(after: trick), next != trick.winner {
@@ -547,7 +553,7 @@ struct PitchTrickBookView: View {
                                 VStack(spacing: 4) {
                                     ForEach(trickAwards, id: \.category) { award in
                                         let cardLabel = award.card.map {
-                                            $0.joker != nil && equalJokers ? "Joker" : $0.shortLabel
+                                            $0.joker != nil && equalJokers ? "Joker" : $0.displayShortLabel
                                         } ?? award.label
                                         let label = award.card != nil && award.card?.joker == nil
                                             ? "\(award.label) \(cardLabel)"
@@ -588,7 +594,7 @@ struct PitchTrickBookView: View {
                                 let found = award.card.flatMap { trickFor(cardID: $0.id) }
                                 let isSelected = award.card?.id != nil && highlightedCardID == award.card?.id
                                 let title = award.card.map { c in
-                                    c.joker != nil ? award.label : "\(award.label) \(c.shortLabel)"
+                                    c.joker != nil ? award.label : "\(award.label) \(c.displayShortLabel)"
                                 } ?? award.label
                                 let row = HStack(spacing: 8) {
                                     Text(title)
@@ -651,12 +657,22 @@ struct PitchTrickBookView: View {
     }
 
     private func trickStageHeight(for trick: PitchCompletedTrickWire) -> CGFloat {
-        let split = trick.plays.count > 4
-        return split ? 255 : 165
+        let width = stageWidth > 0 ? stageWidth : 307
+        let hasHighlight = highlightedCardID.map { id in
+            trick.plays.contains(where: { $0.card.id == id })
+        } ?? false
+        return PitchScoreReviewPlays.metrics(for: trick, width: width, hasSelection: hasHighlight).totalHeight
     }
 }
 
 struct PitchScoreReviewPlays: View {
+    struct LayoutMetrics {
+        let split: Int
+        let cardWidth: CGFloat
+        let rowCount: Int
+        let totalHeight: CGFloat
+    }
+
     let trick: PitchCompletedTrickWire
     let selectedID: UInt32
     let prefs: PersonalPrefs
@@ -664,22 +680,36 @@ struct PitchScoreReviewPlays: View {
     let name: (String) -> String
     let width: CGFloat
 
-    private func cardWidth(for plays: ArraySlice<PitchTrickPlayWire>) -> CGFloat {
-        let extra = CGFloat(max(0, plays.count - 1)) * 6
-        let span = plays.reduce(CGFloat.zero) { $0 + PitchReviewStack.span($1) }
-        return max(1, min(98, floor((width - extra) / max(1, span))))
+    static func metrics(for trick: PitchCompletedTrickWire, width: CGFloat, hasSelection: Bool) -> LayoutMetrics {
+        let plays = trick.plays
+        let safeW = max(120, width)
+        func cardW(for slice: ArraySlice<PitchTrickPlayWire>, cap: CGFloat) -> CGFloat {
+            let extra = CGFloat(max(0, slice.count - 1)) * 6
+            let span = slice.reduce(CGFloat.zero) { $0 + PitchReviewStack.span($1) }
+            return max(1, min(cap, floor((safeW - extra) / max(1, span))))
+        }
+        let minCaptionRowW = CGFloat(plays.count) * 74 + CGFloat(max(0, plays.count - 1)) * 6
+        let shouldSplit = cardW(for: plays[...], cap: 98) < 60 || minCaptionRowW > safeW
+        let split = shouldSplit ? (plays.count + 1) / 2 : plays.count
+        let first = plays.prefix(split)
+        let last = plays.dropFirst(split)
+        let cap: CGFloat = last.isEmpty ? 98 : 84
+        let card = last.isEmpty ? cardW(for: first, cap: cap) : min(cardW(for: first, cap: cap), cardW(for: last, cap: cap))
+        let rowCount = last.isEmpty ? 1 : 2
+        let rowHeight = ceil(card * 1.4) + 6 + 24 + (hasSelection ? 22 : 0)
+        let totalHeight = CGFloat(rowCount) * rowHeight + CGFloat(rowCount - 1) * 12
+        return LayoutMetrics(split: split, cardWidth: card, rowCount: rowCount, totalHeight: totalHeight)
     }
 
     var body: some View {
         let plays = trick.plays
-        let minCaptionRowW = CGFloat(plays.count) * 74 + CGFloat(max(0, plays.count - 1)) * 6
-        let split = (cardWidth(for: plays[...]) < 60 || minCaptionRowW > width) ? (plays.count + 1) / 2 : plays.count
-        let first = plays.prefix(split)
-        let last = plays.dropFirst(split)
-        let card = min(cardWidth(for: first), cardWidth(for: last))
+        let hasSelection = plays.contains(where: { $0.card.id == selectedID })
+        let layout = Self.metrics(for: trick, width: width, hasSelection: hasSelection)
+        let first = plays.prefix(layout.split)
+        let last = plays.dropFirst(layout.split)
         VStack(spacing: 12) {
-            row(first, width: card)
-            if !last.isEmpty { row(last, width: card) }
+            row(first, width: layout.cardWidth)
+            if !last.isEmpty { row(last, width: layout.cardWidth) }
         }
     }
 
@@ -724,25 +754,27 @@ struct PitchTrickReview: View, Identifiable {
         let widest = trick.plays.map { PitchReviewStack.span($0) }.max() ?? 1
         let cardWidth = min(62, 158 / widest)
         RoomSheet(title: "Trick \(trick.number)") {
-            ForEach(trick.plays) { play in
-                let won = play.seat == trick.winner
-                HStack(spacing: 16) {
-                    PitchReviewStack(play: play, won: won, prefs: prefs, equalJokers: equalJokers, width: cardWidth)
-                        .frame(width: widest * cardWidth, alignment: .trailing)
-                    VStack(alignment: .leading, spacing: 3) {
-                        let seatLabel = name(play.seat)
-                        let labelSize = CGFloat(PlayerName.displayFontSize(for: seatLabel, preferred: 16))
-                        Text(seatLabel)
-                            .font(.system(size: labelSize, weight: .semibold))
-                            .lineLimit(1)
-                            .minimumScaleFactor(CGFloat(PlayerName.minimumScaleFactor(for: seatLabel, nominalSize: Double(labelSize))))
-                        if won { Text("took the trick").foregroundStyle(Room.muted) }
+            VStack(alignment: .leading, spacing: 16) {
+                ForEach(trick.plays) { play in
+                    let won = play.seat == trick.winner
+                    HStack(spacing: 16) {
+                        PitchReviewStack(play: play, won: won, prefs: prefs, equalJokers: equalJokers, width: cardWidth)
+                            .frame(width: widest * cardWidth, alignment: .trailing)
+                        VStack(alignment: .leading, spacing: 3) {
+                            let seatLabel = name(play.seat)
+                            let labelSize = CGFloat(PlayerName.displayFontSize(for: seatLabel, preferred: 16))
+                            Text(seatLabel)
+                                .font(.system(size: labelSize, weight: .semibold))
+                                .lineLimit(1)
+                                .minimumScaleFactor(CGFloat(PlayerName.minimumScaleFactor(for: seatLabel, nominalSize: Double(labelSize))))
+                            if won { Text("took the trick").foregroundStyle(Room.muted) }
+                        }
+                        .fixedSize(horizontal: false, vertical: true)
                     }
-                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityElement(children: .combine)
                 }
-                .accessibilityElement(children: .combine)
-                .padding(.vertical, 8)
             }
+            .padding(.top, 14)
         }
     }
 }

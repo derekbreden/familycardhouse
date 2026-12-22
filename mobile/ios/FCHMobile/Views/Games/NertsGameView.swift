@@ -260,7 +260,7 @@ struct NertsGameView: View {
                 clearSelection()
                 if let lostCard {
                     let winner = contestedWinnerSeat(for: contestedIdx)
-                    triggerRaceRebound(cardID: lostCard.id, cardLabel: lostCard.shortLabel, winnerSeat: winner)
+                    triggerRaceRebound(cardID: lostCard.id, cardLabel: lostCard.displayShortLabel, winnerSeat: winner)
                 }
                 return
             }
@@ -828,9 +828,16 @@ struct NertsGameView: View {
                                     CardBackView(nerts: top.deckBack, width: profile.isCompact ? 12 : 15)
                                 }
                             }
-                            Text("K\(pile.suit.symbol)")
-                                .font(.system(size: profile.isCompact ? 11.5 : 13, weight: .black, design: .rounded))
-                                .foregroundStyle(suitColor)
+                            InlineCardToken(
+                                rank: "K",
+                                suit: pile.suit.playingSuit,
+                                fontSize: profile.isCompact ? 11.5 : 13,
+                                weight: .black,
+                                design: .rounded,
+                                suitSpacing: 1.5,
+                                rankColor: suitColor,
+                                suitColor: suitColor
+                            )
                         }
                         .frame(width: profile.isCompact ? 34 : 40, height: cardW * 1.15)
                         .background(HousePalette.chromeBg, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
@@ -911,7 +918,7 @@ struct NertsGameView: View {
             pendingAttempt = PendingFoundationAttempt(
                 source: source,
                 cardID: card.id,
-                cardLabel: card.shortLabel,
+                cardLabel: card.displayShortLabel,
                 foundationIndex: play.foundationIndex,
                 submittedAtVersion: snapshot.version
             )
@@ -982,7 +989,7 @@ struct NertsGameView: View {
                         },
                         onRaceLostWhileDragging: {
                             clearSelection()
-                            triggerRaceRebound(cardID: top.id, cardLabel: top.shortLabel, winnerSeat: contestedWinnerSeat(for: nil))
+                            triggerRaceRebound(cardID: top.id, cardLabel: top.displayShortLabel, winnerSeat: contestedWinnerSeat(for: nil))
                         },
                         onInertTap: {
                             clearSelection()
@@ -1185,7 +1192,7 @@ struct NertsGameView: View {
                             },
                             onRaceLostWhileDragging: {
                                 clearSelection()
-                                triggerRaceRebound(cardID: card.id, cardLabel: card.shortLabel, winnerSeat: contestedWinnerSeat(for: nil))
+                                triggerRaceRebound(cardID: card.id, cardLabel: card.displayShortLabel, winnerSeat: contestedWinnerSeat(for: nil))
                             },
                             onInertTap: {
                                 clearSelection()
@@ -1285,7 +1292,7 @@ struct NertsGameView: View {
                                     },
                                     onRaceLostWhileDragging: {
                                         clearSelection()
-                                        triggerRaceRebound(cardID: card.id, cardLabel: card.shortLabel, winnerSeat: contestedWinnerSeat(for: nil))
+                                        triggerRaceRebound(cardID: card.id, cardLabel: card.displayShortLabel, winnerSeat: contestedWinnerSeat(for: nil))
                                     },
                                     onInertTap: {
                                         clearSelection()

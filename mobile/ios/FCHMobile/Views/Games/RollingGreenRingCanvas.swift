@@ -10,7 +10,22 @@ enum RollingGreenPalette {
     static let goldPressed = Color(red: 1.0, green: 227.0 / 255.0, blue: 163.0 / 255.0)
     static let goldEdge = Color(red: 194.0 / 255.0, green: 138.0 / 255.0, blue: 67.0 / 255.0)
     static let goldInk = Color(red: 18.0 / 255.0, green: 47.0 / 255.0, blue: 41.0 / 255.0)
+    static let goldSuitRed = Color(red: 156.0 / 255.0, green: 36.0 / 255.0, blue: 30.0 / 255.0)
+    static let goldSuitDiamondHC = Color(red: 20.0 / 255.0, green: 72.0 / 255.0, blue: 143.0 / 255.0)
+    static let goldSuitClubHC = Color(red: 14.0 / 255.0, green: 90.0 / 255.0, blue: 50.0 / 255.0)
     static let goldRipple = Color(red: 1.0, green: 229.0 / 255.0, blue: 167.0 / 255.0)
+
+    static func goldSuitColor(_ suit: PlayingSuit, highContrast: Bool) -> Color {
+        if highContrast {
+            switch suit {
+            case .hearts: return goldSuitRed
+            case .diamonds: return goldSuitDiamondHC
+            case .clubs: return goldSuitClubHC
+            case .spades: return goldInk
+            }
+        }
+        return suit.isRedStandard ? goldSuitRed : goldInk
+    }
     static let darkSelectionRim = Color(red: 38.0 / 255.0, green: 62.0 / 255.0, blue: 65.0 / 255.0)
     static let cream = Color(red: 1.0, green: 246.0 / 255.0, blue: 220.0 / 255.0)
     static let captionCream = Color(red: 241.0 / 255.0, green: 245.0 / 255.0, blue: 222.0 / 255.0)
@@ -179,7 +194,7 @@ enum RollingGreenRingMath {
     static func rgCardText(_ card: WireCard) -> String {
         switch card.face {
         case let .standard(suit, rank):
-            return "\(rank.label)\(suit.symbol)"
+            return "\(rank.label)\(suit.textPresentationSymbol)"
         case .joker:
             return "Joker"
         }

@@ -7,7 +7,6 @@
 
   function showStatus(...children) {
     statusEl.replaceChildren(...children);
-    statusEl.focus({ preventScroll: true });
     statusEl.scrollIntoView({ block: 'center' });
   }
 

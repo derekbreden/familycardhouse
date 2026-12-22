@@ -34,14 +34,47 @@ export function focusIfKeyboard(node, opts) {
 }
 
 export function blurPointerFocus() {
-  if (isKeyboardModality()) return;
-  queueMicrotask(() => {
+  if (isKeyboardModality() || typeof document === 'undefined') return;
+  const doBlur = () => {
     if (isKeyboardModality() || typeof document === 'undefined') return;
     const ae = document.activeElement;
-    if (ae && ae !== document.body && ae.matches?.('button, a, summary, [role="button"]')) {
+    if (
+      ae
+      && ae !== document.body
+      && ae.matches?.('button, a, summary, [role="button"], [tabindex], dialog, input[type="radio"], input[type="checkbox"]')
+    ) {
       ae.blur();
     }
-  });
+  };
+  doBlur();
+  queueMicrotask(doBlur);
+}
+
+export function openModalDialog(dialog, {
+  dismissible = true,
+  fullViewportBackdrop = false,
+  initialFocus = null,
+  onClose = null,
+} = {}) {
+  if (!dialog) return;
+  dialog.tabIndex = -1;
+  bindDialogBackdrop(dialog, { dismissible, fullViewportBackdrop });
+  if (!dialog.dataset.fchModalCloseBound) {
+    dialog.dataset.fchModalCloseBound = '1';
+    dialog.addEventListener('close', () => {
+      blurPointerFocus();
+      dialog._fchOnModalClose?.();
+    });
+  }
+  if (onClose) dialog._fchOnModalClose = onClose;
+  if (!dialog.open) dialog.showModal();
+  if (isKeyboardModality()) {
+    const target = initialFocus?.isConnected ? initialFocus
+      : dialog.querySelector('button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled)');
+    (target || dialog).focus({ preventScroll: true });
+  } else {
+    dialog.focus({ preventScroll: true });
+  }
 }
 
 export function bindDialogBackdrop(dialog, { dismissible = true, fullViewportBackdrop = false } = {}) {
@@ -155,18 +188,26 @@ export function sheet(id, title, action = 'Done', { dismissible = true } = {}) {
   heading.id = id + '-title';
   const done = element('button', 'plain', action);
   done.type = 'button';
-  heading.tabIndex = -1;
-  heading.autofocus = true;
   done.onclick = () => dialog.close();
   const body = element('div', 'sheet-body');
   head.append(heading, done);
   dialog.append(head, body);
   document.body.append(dialog);
+  dialog.tabIndex = -1;
   bindDialogBackdrop(dialog, { dismissible });
   dialog.addEventListener('close', () => {
     dialog.remove();
     blurPointerFocus();
   }, { once: true });
+  const origShowModal = dialog.showModal.bind(dialog);
+  dialog.showModal = () => {
+    origShowModal();
+    if (isKeyboardModality()) {
+      done.focus({ preventScroll: true });
+    } else {
+      dialog.focus({ preventScroll: true });
+    }
+  };
   return { dialog, head, heading, done, body };
 }
 
@@ -365,7 +406,7 @@ function guide(kind, rules, count) {
         : 'Empty your hand before drawing and knock on the table — your turn ends there and the top card stays put.';
       return [
         ['Eleven hands, threes to kings', 'Push the face-down cards around the open ring, then deal three each on Threes, four on Fours, all the way up to thirteen on Kings. ' + wilds],
-        ['Lay down, then draw and discard', 'Before drawing, lay down groups of three or more of one rank or consecutive cards in one suit (aces run low only, like A♠ 2♠ 3♠). Take the top middle card or any face-down card in the ring, then discard one.'],
+        ['Lay down, then draw and discard', 'Before drawing, lay down groups of three or more of one rank or consecutive cards in one suit (aces run low only, like A♠\uFE0E 2♠\uFE0E 3♠\uFE0E). Take the top middle card or any face-down card in the ring, then discard one.'],
         ['Knock and last turns', afterKnock + ' Everyone else gets one last turn and can lay down both before and after drawing, keeping one card to discard.'],
         ['Scoring', 'Only cards left in hand count against you: aces 1, number cards face value, faces 10, and every wild 50. Queens double the hand and Kings triple it. Lowest total wins.'],
       ];
@@ -420,8 +461,6 @@ export function tableMenu(dialog, { solo = false, gamePiece, summarizeRules }) {
   const head = element('div', 'sheet-head');
   const heading = element('h2');
   heading.id = dialog.getAttribute('aria-labelledby');
-  heading.tabIndex = -1;
-  heading.autofocus = true;
   const art = element('div', 'menu-art');
   const identity = element('div', 'menu-identity');
   const sub = element('small');
@@ -462,6 +501,7 @@ export function tableMenu(dialog, { solo = false, gamePiece, summarizeRules }) {
   }
   body.append(exit, exitStatus);
   dialog.classList.add('table-menu');
+  dialog.tabIndex = -1;
   dialog.replaceChildren(head, body);
   bindDialogBackdrop(dialog, { dismissible: true });
   dialog.addEventListener('close', blurPointerFocus);
@@ -469,7 +509,7 @@ export function tableMenu(dialog, { solo = false, gamePiece, summarizeRules }) {
   return {
     open() {
       exitStatus.textContent = '';
-      if (!dialog.open) dialog.showModal();
+      openModalDialog(dialog, { dismissible: true, initialFocus: resume });
       body.scrollTop = 0;
     },
     setExitLabel,

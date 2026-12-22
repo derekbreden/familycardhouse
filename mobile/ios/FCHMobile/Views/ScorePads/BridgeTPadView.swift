@@ -395,14 +395,21 @@ struct BridgeCompassAuctionPadView: View {
                     .font(.system(size: 16, weight: .black))
                     .foregroundStyle(ScorePadPalette.suitCrimson)
             case let .bid(level, strain):
-                let isRed = strain == .hearts || strain == .diamonds
-                HStack(spacing: 1) {
-                    Text("\(level)")
+                if let suit = strain.trumpSuit?.playingSuit {
+                    InlineCardToken(
+                        rank: "\(level)",
+                        suit: suit,
+                        fontSize: 16.5,
+                        weight: .bold,
+                        suitSpacing: 1.75,
+                        rankColor: ScorePadPalette.inkPrimary,
+                        suitColor: suit.isRedStandard ? ScorePadPalette.suitCrimson : ScorePadPalette.inkPrimary
+                    )
+                } else {
+                    Text("\(level)NT")
+                        .font(.system(size: 16.5, weight: .bold))
                         .foregroundStyle(ScorePadPalette.inkPrimary)
-                    Text(strain.symbol)
-                        .foregroundStyle(isRed ? ScorePadPalette.suitCrimson : ScorePadPalette.inkPrimary)
                 }
-                .font(.system(size: 16.5, weight: .bold))
             }
         } else {
             Color.clear.frame(height: 20)

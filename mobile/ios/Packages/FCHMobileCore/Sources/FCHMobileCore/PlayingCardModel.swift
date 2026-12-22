@@ -16,6 +16,35 @@ public enum PlayingSuit: String, CaseIterable, Codable, Equatable, Hashable, Sen
         }
     }
 
+    /// Plain-text suit glyph with Unicode Variation Selector-15 (`\u{FE0E}`) so iOS text surfaces
+    /// never substitute Apple Color Emoji for card suits.
+    public var textPresentationSymbol: String {
+        symbol + "\u{FE0E}"
+    }
+
+    /// Appends `\u{FE0E}` after every suit glyph (`♥`, `♦`, `♣`, `♠`) in a plain-text string.
+    public static func applyingTextPresentation(to text: String) -> String {
+        let scalars = Array(text.unicodeScalars)
+        var out = String()
+        out.reserveCapacity(text.count + 4)
+        var i = 0
+        while i < scalars.count {
+            let s = scalars[i]
+            out.unicodeScalars.append(s)
+            if s == "♥" || s == "♦" || s == "♣" || s == "♠" {
+                let next = (i + 1 < scalars.count) ? scalars[i + 1] : nil
+                if next == "\u{FE0E}" || next == "\u{FE0F}" {
+                    out.unicodeScalars.append("\u{FE0E}")
+                    i += 2
+                    continue
+                }
+                out.unicodeScalars.append("\u{FE0E}")
+            }
+            i += 1
+        }
+        return out
+    }
+
     public var sfSymbolName: String {
         switch self {
         case .hearts: return "suit.heart.fill"
@@ -86,6 +115,14 @@ public enum PitchCard: Identifiable, Codable, Equatable, Hashable, Sendable {
     public var shortLabel: String {
         switch self {
         case let .standard(suit, _): return "\(rankLabel)\(suit.symbol)"
+        case .highJoker: return "Hi★"
+        case .lowJoker: return "Lo☆"
+        }
+    }
+
+    public var displayShortLabel: String {
+        switch self {
+        case let .standard(suit, _): return "\(rankLabel)\(suit.textPresentationSymbol)"
         case .highJoker: return "Hi★"
         case .lowJoker: return "Lo☆"
         }

@@ -593,7 +593,7 @@ struct SeatCalloutChip: View {
         case .brass:
             // Warm linen parchment felt token (`Bid 5`, `1♣`, `1♦`, `Bidder`) — ZERO amber border!
             let isRedSuitCallout = callout.text.contains("♥") || callout.text.contains("♦")
-            Text(callout.text)
+            Text(PlayingSuit.applyingTextPresentation(to: callout.text))
                 .font(.system(size: compact ? 10.5 : 12, weight: .bold))
                 .foregroundStyle(isRedSuitCallout ? HousePalette.cardCrimson : HousePalette.parchmentInk)
                 .lineLimit(1)

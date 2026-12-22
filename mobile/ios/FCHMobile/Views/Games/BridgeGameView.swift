@@ -601,25 +601,32 @@ struct BridgeGameView: View {
         return strainText(level: contract.level, strain: contract.strain, suffix: suffix, size: size)
     }
 
+    @ViewBuilder
     private func strainText(level: Int, strain: BridgeStrainWire, suffix: String, size: CGFloat) -> some View {
-        let suitColor: Color = {
-            if let suit = strain.trumpSuit {
-                return suit.feltTint(highContrast: prefs.highContrast)
-            }
-            return BridgePalette.ivory
-        }()
-        return HStack(spacing: 1) {
-            Text("\(level)")
-                .font(.system(size: size, weight: .bold, design: .serif))
-                .foregroundStyle(BridgePalette.ivory)
-            Text(strain.symbol)
-                .font(.system(size: size, weight: .bold, design: .serif))
-                .foregroundStyle(suitColor)
-            if !suffix.isEmpty {
-                Text(suffix)
-                    .font(.system(size: size * 0.86, weight: .heavy))
-                    .foregroundStyle(BridgePalette.sideNote)
-                    .padding(.leading, 1.5)
+        if let suit = strain.trumpSuit?.playingSuit {
+            InlineCardToken(
+                rank: "\(level)",
+                suit: suit,
+                fontSize: size,
+                weight: .bold,
+                design: .serif,
+                suitSpacing: 1.75,
+                rankColor: BridgePalette.ivory,
+                suitColor: suit.feltTint(highContrast: prefs.highContrast),
+                suffix: suffix.isEmpty ? nil : suffix,
+                suffixColor: BridgePalette.sideNote
+            )
+        } else {
+            HStack(spacing: 1.5) {
+                Text("\(level)NT")
+                    .font(.system(size: size, weight: .bold, design: .serif))
+                    .foregroundStyle(BridgePalette.ivory)
+                if !suffix.isEmpty {
+                    Text(suffix)
+                        .font(.system(size: size * 0.86, weight: .heavy))
+                        .foregroundStyle(BridgePalette.sideNote)
+                        .padding(.leading, 1.5)
+                }
             }
         }
     }
@@ -1381,15 +1388,29 @@ struct BridgeGameView: View {
                 .padding(.horizontal, compact ? 7 : 9)
                 .padding(.vertical, 2)
                 .background(HousePalette.alertCoral, in: Capsule(style: .circular))
-        case .bid:
-            let isRed = call.label.contains("♥") || call.label.contains("♦")
-            Text(call.label)
-                .font(.system(size: compact ? 11 : 12.5, weight: .bold))
-                .foregroundStyle(isRed ? HousePalette.cardCrimson : HousePalette.parchmentInk)
-                .padding(.horizontal, compact ? 7 : 9)
-                .padding(.vertical, 2)
-                .background(HousePalette.parchmentChip, in: Capsule(style: .circular))
-                .overlay(Capsule(style: .circular).strokeBorder(HousePalette.dealerDiscBorder, lineWidth: 0.9))
+        case let .bid(level, strain):
+            let badgeSize: CGFloat = compact ? 11 : 12.5
+            Group {
+                if let suit = strain.trumpSuit?.playingSuit {
+                    InlineCardToken(
+                        rank: "\(level)",
+                        suit: suit,
+                        fontSize: badgeSize,
+                        weight: .bold,
+                        suitSpacing: 1.5,
+                        rankColor: HousePalette.parchmentInk,
+                        suitColor: HousePalette.suitColor(for: suit, highContrast: prefs.highContrast)
+                    )
+                } else {
+                    Text("\(level)NT")
+                        .font(.system(size: badgeSize, weight: .bold))
+                        .foregroundStyle(HousePalette.parchmentInk)
+                }
+            }
+            .padding(.horizontal, compact ? 7 : 9)
+            .padding(.vertical, 2)
+            .background(HousePalette.parchmentChip, in: Capsule(style: .circular))
+            .overlay(Capsule(style: .circular).strokeBorder(HousePalette.dealerDiscBorder, lineWidth: 0.9))
         }
     }
 
@@ -1550,10 +1571,25 @@ struct BridgeGameView: View {
                                     "strain": .string(strain.rawValue),
                                 ])
                             } label: {
-                                Text("\(selectedLevel)\(strain.symbol)")
-                                    .font(.system(size: compact ? 13 : 15, weight: .heavy))
-                                    .foregroundStyle(legal ? strainColor : HousePalette.textSecondary)
-                                    .frame(maxWidth: .infinity)
+                                let btnSize: CGFloat = compact ? 13 : 15
+                                Group {
+                                    if let suit = strain.trumpSuit?.playingSuit {
+                                        InlineCardToken(
+                                            rank: "\(selectedLevel)",
+                                            suit: suit,
+                                            fontSize: btnSize,
+                                            weight: .heavy,
+                                            suitSpacing: 1.75,
+                                            rankColor: legal ? HousePalette.parchmentInk : HousePalette.textSecondary,
+                                            suitColor: legal ? strainColor : HousePalette.textSecondary
+                                        )
+                                    } else {
+                                        Text("\(selectedLevel)NT")
+                                            .font(.system(size: btnSize, weight: .heavy))
+                                            .foregroundStyle(legal ? HousePalette.parchmentInk : HousePalette.textSecondary)
+                                    }
+                                }
+                                .frame(maxWidth: .infinity)
                                     .frame(minHeight: profile.isPhoneLandscape ? 34 : (compact ? 38 : 42))
                                     .background(
                                         RoundedRectangle(cornerRadius: 9, style: .continuous)
@@ -1745,7 +1781,7 @@ struct BridgeGameView: View {
         let winnerName = trick.winner == seatID ? "You" : seatDisplayName(trick.winner)
         return RoomSheet(
             title: "Trick \(trick.number)",
-            subtitle: "Led \(trick.ledSuit.symbol) · Won by \(winnerName)"
+            subtitle: "Led \(trick.ledSuit.textPresentationSymbol) · Won by \(winnerName)"
         ) {
             VStack(alignment: .leading, spacing: 18) {
                 HStack(alignment: .top, spacing: 10) {
@@ -2074,24 +2110,19 @@ private struct BridgeFixedPlayButton: View {
 
     private var labelContent: some View {
         let size: CGFloat = compact ? 13 : 15
-        let pitchCard = card.toPitchCard()
-        return HStack(spacing: 3) {
-            Text("Play")
-                .foregroundStyle(BridgePalette.buttonInk)
-            switch pitchCard {
-            case let .standard(suit, _):
-                HStack(spacing: 0.5) {
-                    Text(pitchCard.rankLabel)
-                        .foregroundStyle(BridgePalette.buttonInk)
-                    Text(suit.symbol)
-                        .foregroundStyle(BridgePalette.buttonSuitColor(suit, highContrast: highContrast))
-                }
-            default:
-                Text(card.buttonLabel)
-                    .foregroundStyle(BridgePalette.buttonInk)
-            }
-        }
-        .font(.system(size: size, weight: .bold))
+        let suitColor = card.suit.map {
+            BridgePalette.buttonSuitColor($0.playingSuit, highContrast: highContrast)
+        } ?? BridgePalette.buttonInk
+        return CardActionLabel(
+            verb: "Play",
+            card: card,
+            fontSize: size,
+            weight: .bold,
+            suitSpacing: 1.75,
+            verbColor: BridgePalette.buttonInk,
+            rankColor: BridgePalette.buttonInk,
+            suitColor: suitColor
+        )
         .lineLimit(1)
         .fixedSize()
         .padding(.horizontal, compact ? 11 : 13)
@@ -2210,7 +2241,6 @@ private struct BridgeBrandCardSurface: View {
         let pitchCard = card.toPitchCard()
         let stripH = max(14, min(cardWidth * 0.36, cascadeStride + 2.5))
         let rankSize = max(10, min(cardWidth * 0.25, cascadeStride * 0.72))
-        let pipSize = rankSize * 0.92
         let isTen = pitchCard.rankLabel == "10"
         let ink: Color = {
             if case let .standard(suit, _) = pitchCard {
@@ -2228,9 +2258,8 @@ private struct BridgeBrandCardSurface: View {
                     .lineLimit(1)
                 Spacer(minLength: 1)
                 if case let .standard(suit, _) = pitchCard {
-                    Text(suit.symbol)
-                        .font(.system(size: pipSize, weight: .bold, design: .serif))
-                        .lineLimit(1)
+                    Image(systemName: suit.sfSymbolName)
+                        .font(.system(size: rankSize * 0.80, weight: .bold))
                 }
             }
             .foregroundStyle(ink)

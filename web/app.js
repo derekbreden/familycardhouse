@@ -1,5 +1,5 @@
 import { resolveGameRules, summarizeRules, openRules, gamePiece } from './rules-ui.js';
-import { applyPrefs, loadPrefs, savePrefs, openSettings, confirmChoice, element, tableMenu, bindDialogBackdrop, blurPointerFocus, focusIfKeyboard } from './settings.js';
+import { applyPrefs, loadPrefs, savePrefs, openSettings, confirmChoice, element, tableMenu, bindDialogBackdrop, blurPointerFocus, focusIfKeyboard, openModalDialog } from './settings.js';
 import { attachPlayerNameInput, playerNameSpan, sanitizePlayerName } from './player-name.js';
 import { linkQR } from './qr.js';
 import { VideoHangout } from './video.js';
@@ -1147,7 +1147,7 @@ async function refreshAdmin() {
 function openHouse() {
   el('host-link-status').textContent = el('host-status').textContent = el('backup-status').textContent = '';
   invitationForm();
-  if (!houseDialog.open) houseDialog.showModal();
+  openModalDialog(houseDialog, { dismissible: true, initialFocus: houseDialog.querySelector('.sheet-head button') });
   houseDialog.querySelector('.sheet-body').scrollTop = 0;
   refreshAdmin();
 }
@@ -1234,7 +1234,7 @@ function seatRow(seat, self, online) {
       el('device-note').textContent = 'Share this private link only with ' + name + '.';
       setLink('device', link.href);
       const dd = el('device-dialog');
-      if (!dd.open) dd.showModal();
+      openModalDialog(dd, { dismissible: true, initialFocus: dd.querySelector('.sheet-head button') });
     }),
     adminButton('Hand down the house', 'hand-down/' + seat.id, async submit => {
       if (!await confirmChoice({

@@ -465,6 +465,7 @@ struct TableMenuSheet: View {
         case .scores: TableScoresSheet(session: session)
         case .trick:
             if let pitch = view?.pitchState(), !pitch.completedTricks.isEmpty {
+                let showLedger = view?.phase == "hand_summary" || view?.phase == "game_over" || view?.finished == true
                 PitchTrickBookView(
                     handNumber: pitch.handNumber,
                     tricks: pitch.completedTricks,
@@ -472,7 +473,7 @@ struct TableMenuSheet: View {
                     seatID: view?.seat ?? "",
                     prefs: session.personalPrefs,
                     equalJokers: pitch.rules.firstJokerHigh,
-                    ledger: pitch.lastLedger,
+                    ledger: showLedger ? pitch.lastLedger : nil,
                     name: session.tableName
                 )
             } else if let bridge = view?.bridgeState(), let trick = bridge.lastTrick {
@@ -502,6 +503,7 @@ struct TableMenuSheet: View {
                             .padding(.vertical, 4)
                         }
                     }
+                    .padding(.top, 14)
                 }
             } else {
                 RoomSheet(title: "Previous trick", onFinish: { panel = nil }) {
@@ -515,6 +517,7 @@ struct TableMenuSheet: View {
                 RoomSheet(title: "Auction record") {
                     BridgeCompassAuctionPadView(history: bridge.auction.history, compassSeats: bridge.compassSeats,
                         seatID: view?.seat ?? "", compact: true)
+                        .padding(.top, 14)
                 }
             } else {
                 RoomSheet(title: "Auction record", onFinish: { panel = nil }) {

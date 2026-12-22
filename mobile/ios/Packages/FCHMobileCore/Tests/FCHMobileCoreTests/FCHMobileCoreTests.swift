@@ -1337,6 +1337,31 @@ final class FCHMobileCoreTests: XCTestCase {
         XCTAssertEqual(decodedHeels.points, 2)
         XCTAssertEqual(decodedHeels.starter.rank, .jack)
     }
+
+    func testSuitTextPresentationSymbolsAndDisplayShortLabelsPreserveLegacySymbols() {
+        XCTAssertEqual(PlayingSuit.hearts.symbol, "♥")
+        XCTAssertEqual(PlayingSuit.hearts.textPresentationSymbol, "♥\u{FE0E}")
+        XCTAssertEqual(PlayingSuit.diamonds.textPresentationSymbol, "♦\u{FE0E}")
+        XCTAssertEqual(PlayingSuit.clubs.textPresentationSymbol, "♣\u{FE0E}")
+        XCTAssertEqual(PlayingSuit.spades.textPresentationSymbol, "♠\u{FE0E}")
+
+        XCTAssertEqual(BridgeStrainWire.hearts.symbol, "♥")
+        XCTAssertEqual(BridgeStrainWire.hearts.textPresentationSymbol, "♥\u{FE0E}")
+        XCTAssertEqual(BridgeStrainWire.notrump.symbol, "NT")
+        XCTAssertEqual(BridgeStrainWire.notrump.textPresentationSymbol, "NT")
+
+        let pitchCard = PitchCard.standard(suit: .hearts, rank: 11)
+        XCTAssertEqual(pitchCard.shortLabel, "J♥")
+        XCTAssertEqual(pitchCard.displayShortLabel, "J♥\u{FE0E}")
+
+        let wireCard = WireCard(id: 1, face: .standard(suit: .spades, rank: .ten))
+        XCTAssertEqual(wireCard.shortLabel, "10♠")
+        XCTAssertEqual(wireCard.displayShortLabel, "10♠\u{FE0E}")
+
+        let normalized = PlayingSuit.applyingTextPresentation(to: "A♠ 2♠\u{FE0E} 3♥\u{FE0F} NT")
+        XCTAssertEqual(normalized, "A♠\u{FE0E} 2♠\u{FE0E} 3♥\u{FE0E} NT")
+        XCTAssertEqual(PlayingSuit.applyingTextPresentation(to: normalized), normalized)
+    }
 }
 
 // MARK: - Stub URLProtocol for LiveHouseClient Tests

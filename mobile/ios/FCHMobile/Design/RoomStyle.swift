@@ -189,7 +189,7 @@ struct RoomSheet<Content: View>: View {
             }
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 8) { stack; Spacer(minLength: 0); actions }
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 8) {
                     stack
                     HStack { Spacer(minLength: 0); actions }
                 }
@@ -368,7 +368,7 @@ struct RoomChoices<Option: Hashable>: View {
                 .font(.subheadline.weight(.medium)).foregroundStyle(Room.muted)
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 4) { choicesView(horizontal: true) }
-                VStack(alignment: .leading, spacing: 2) { choicesView(horizontal: false) }
+                VStack(alignment: .leading, spacing: 6) { choicesView(horizontal: false) }
             }
         }
         .padding(.vertical, 12)

@@ -1,6 +1,13 @@
 import { face, nertsBack } from './pitch-deck.js';
-import { cardName, cardParts, renderCardEl } from './cards.js';
-import { attachCardInteractions, bindRootClear, prefersReducedMotion } from './hand.js';
+import { cardParts, formatCardText, renderCardEl, suitChipHtml } from './cards.js';
+import {
+  animateCardFlight,
+  animateHandReflow,
+  attachCardInteractions,
+  bindRootClear,
+  captureCardPositions,
+  prefersReducedMotion,
+} from './hand.js';
 import { playerNameHtml } from '../player-name.js';
 import {
   renderPaperScorePad,
@@ -161,7 +168,7 @@ function notifyRaceLost(root, sc, nState, { source, cardId, card, foundationInde
   nState.raceSeq += 1;
   const title = beaterName ? `${beaterName} got there first` : 'Pile already taken';
   const detail = card
-    ? `Your ${cardName(card)} ${wasAttempt ? 'came back' : 'stayed put'}`
+    ? `Your ${formatCardText(card)} ${wasAttempt ? 'came back' : 'stayed put'}`
     : (wasAttempt ? 'Your card came back' : 'Selection cleared');
   showTableToast(root, title, {
     key: `nerts:race:${nState.raceSeq}`,
@@ -1065,8 +1072,43 @@ export function renderNerts(root, view, ctx) {
     st.last_foundation_play?.foundation_index ?? null,
     (legal.foundation_plays || []).map((o) => o.foundation_index),
   ]);
+  const tableauSig = myBoard
+    ? JSON.stringify([
+        myBoard.nerts_count,
+        myBoard.nerts_top?.id ?? null,
+        myBoard.work_piles?.map((p) => p.map((c) => c.id)),
+        legal.foundation_plays,
+        legal.work_moves,
+        Boolean(legal.can_call_nerts),
+      ])
+    : '';
 
-  if (sc.lastAceSig !== aceSig) {
+  const needsAceRebuild = sc.lastAceSig !== aceSig;
+  const isPulling = Boolean(root.querySelector('.pulling'));
+  const needsSplitRebuild = Boolean(myBoard) && sc.lastTableauSig !== tableauSig && !isPulling;
+  const canAnimate = !ctx.newGame && !sc.mountedFresh && !prefersReducedMotion() && !isPulling;
+  const prevPositions = canAnimate && (needsAceRebuild || needsSplitRebuild)
+    ? captureCardPositions(sc.centerCol)
+    : new Map();
+  const prevFoundationRects = new Map();
+  if (canAnimate && needsAceRebuild) {
+    for (const el of sc.riverRow.querySelectorAll('[data-foundation-index]')) {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) prevFoundationRects.set(el.dataset.foundationIndex, rect);
+    }
+  }
+
+  const animateRiverReflow = () => {
+    if (!needsAceRebuild || (!prevPositions.size && !prevFoundationRects.size)) return;
+    animateHandReflow(sc.riverRow, prevPositions, { duration: 220 });
+    for (const cardEl of sc.riverRow.querySelectorAll('[data-foundation-index]')) {
+      if (prevPositions.has(String(cardEl.dataset.card))) continue;
+      const prevRect = prevFoundationRects.get(cardEl.dataset.foundationIndex);
+      if (prevRect) animateCardFlight(cardEl, prevRect, { duration: 220 });
+    }
+  };
+
+  if (needsAceRebuild) {
     sc.lastAceSig = aceSig;
     const prevScroll = sc.riverRow.scrollLeft;
     sc.riverRow.replaceChildren();
@@ -1129,8 +1171,11 @@ export function renderNerts(root, view, ctx) {
       doneGroup.setAttribute('aria-label', `${completedBadges.length} completed foundation piles`);
       for (const { parts } of completedBadges) {
         const badge = document.createElement('span');
-        badge.className = 'nerts-completed-pile' + (parts.red ? ' red' : '');
-        badge.textContent = `✓ K${parts.suit}`;
+        badge.className = 'nerts-completed-pile'
+          + (parts.red ? ' red' : '')
+          + (parts.suitKey ? ` ${parts.suitKey}` : '');
+        badge.innerHTML = `<span class="nerts-completed-check" aria-hidden="true">✓</span>${suitChipHtml('K', parts.suitKey, { showSuitColor: true })}`;
+        badge.setAttribute('aria-label', `Completed King of ${parts.suitKey || parts.suit}`);
         doneGroup.append(badge);
       }
       sc.riverRow.append(doneGroup);
@@ -1140,6 +1185,7 @@ export function renderNerts(root, view, ctx) {
   }
 
   if (!myBoard) {
+    animateRiverReflow();
     bindRootClear(root, () => false);
     return;
   }
@@ -1184,15 +1230,6 @@ export function renderNerts(root, view, ctx) {
   };
 
   // Personal Tableau: rebuild ONLY when myBoard or legal moves change (never on local selection or mid-swipe!)
-  const tableauSig = JSON.stringify([
-    myBoard.nerts_count,
-    myBoard.nerts_top?.id ?? null,
-    myBoard.work_piles?.map((p) => p.map((c) => c.id)),
-    legal.foundation_plays,
-    legal.work_moves,
-    Boolean(legal.can_call_nerts),
-  ]);
-
   if (sc.lastTableauSig !== tableauSig) {
     if (sc.split.querySelector('.pulling')) {
       nState.deferredRerender = true;
@@ -1534,6 +1571,11 @@ export function renderNerts(root, view, ctx) {
   };
   latest.syncSelection = syncSelectionInPlace;
   syncSelectionInPlace();
+
+  animateRiverReflow();
+  if (needsSplitRebuild && prevPositions.size > 0) {
+    animateHandReflow(sc.split, prevPositions, { duration: 220 });
+  }
 
   if (lostRaceToAnimate) {
     notifyRaceLost(root, sc, nState, lostRaceToAnimate);

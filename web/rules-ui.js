@@ -1,6 +1,6 @@
 import { shortPrint } from './games/prints.js';
 import { face, pitchFan, nertsBack } from './games/pitch-deck.js';
-import { sameColorSuit, SUIT_NAMES, SUIT_SYMBOLS } from './games/common.js';
+import { sameColorSuit, SUIT_NAMES, SUIT_SYMBOLS, SUIT_TEXT_SYMBOLS } from './games/common.js';
 import { choice, element, focusIfKeyboard, sheet, toggle } from './settings.js';
 
 const pitchModes = {
@@ -234,7 +234,7 @@ function pitchSettings({ body, head, done, hasChanges, rules, readOnly, solo, se
   const declared = typeof trump === 'string' && Object.hasOwn(SUIT_NAMES, trump);
   const suit = declared ? trump : 'hearts';
   const off = sameColorSuit(suit);
-  const symbol = SUIT_SYMBOLS[suit], offSymbol = SUIT_SYMBOLS[off];
+  const symbol = SUIT_TEXT_SYMBOLS[suit] || SUIT_SYMBOLS[suit], offSymbol = SUIT_TEXT_SYMBOLS[off] || SUIT_SYMBOLS[off];
   const legend = declared || trump === undefined ? SUIT_NAMES[suit] + ' trump' : 'Hearts example';
   function card(rank, cardSuit = suit, second = false) {
     const key = rank === 'joker' ? rank : rank + SUIT_NAMES[cardSuit][0];
@@ -1137,7 +1137,7 @@ function pitchSettings({ body, head, done, hasChanges, rules, readOnly, solo, se
     } else if (variations.open) {
       event.preventDefault();
       variations.open = false;
-      $('summary').focus();
+      focusIfKeyboard($('summary'));
     }
   }
   document.addEventListener('keydown', escape);

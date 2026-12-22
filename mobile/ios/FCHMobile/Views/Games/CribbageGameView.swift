@@ -12,9 +12,22 @@ private enum CribbageBrandTone {
     static let rimBlue = Color(red: 76.0 / 255.0, green: 183.0 / 255.0, blue: 1.0)              // #4CB7FF
     static let playTabFill = Color(red: 210.0 / 255.0, green: 239.0 / 255.0, blue: 1.0)         // #D2EFFF
     static let playTabInk = Color(red: 8.0 / 255.0, green: 57.0 / 255.0, blue: 90.0 / 255.0)    // #08395A
+    static let playTabRed = Color(red: 163.0 / 255.0, green: 23.0 / 255.0, blue: 36.0 / 255.0)  // #A31724
     static let rimShadow = Color(red: 4.0 / 255.0, green: 64.0 / 255.0, blue: 105.0 / 255.0)    // #044069
     static let feltShade = Color(red: 1.0 / 255.0, green: 30.0 / 255.0, blue: 33.0 / 255.0)     // #011E21
     static let feltTextShadow = Color(red: 6.0 / 255.0, green: 41.0 / 255.0, blue: 31.0 / 255.0).opacity(0.45)
+
+    static func playTabSuitColor(_ suit: PlayingSuit, highContrast: Bool) -> Color {
+        if highContrast {
+            switch suit {
+            case .hearts: return playTabRed
+            case .diamonds: return Color(red: 16.0 / 255.0, green: 68.0 / 255.0, blue: 148.0 / 255.0)
+            case .clubs: return Color(red: 14.0 / 255.0, green: 92.0 / 255.0, blue: 52.0 / 255.0)
+            case .spades: return playTabInk
+            }
+        }
+        return suit.isRedStandard ? playTabRed : playTabInk
+    }
 }
 
 /// Brand-redesigned Cribbage table on iOS/iPadOS:
@@ -340,7 +353,7 @@ struct CribbageGameView: View {
         case "discard_to_crib":
             if state.handNumber == 1, !state.lastCutResult.isEmpty {
                 let pieces = state.lastCutResult.map { rec in
-                    "\(tableSeats.displayName(rec.seat, selfSeatID: seatID)) \(rec.card.shortLabel)"
+                    "\(tableSeats.displayName(rec.seat, selfSeatID: seatID)) \(rec.card.displayShortLabel)"
                 }.joined(separator: " · ")
                 let dealerText = state.dealer == seatID
                     ? "You deal"
@@ -1929,7 +1942,11 @@ private struct CribbagePeggingCardTile: View {
             } else {
                 let showUnifiedTab = isPrimed && !isDraggingUp
                 let swipePrimed = isDraggingUp && -dragOffset > 30
-                let tabText = cardWidth >= 88 ? "↑ Play \(card.shortLabel)" : "↑ Play"
+                let baseTabFont = min(15.5, max(11.5, cardWidth * 0.165))
+                let fitTabFont = min(baseTabFont, max(11, (cardWidth - 8) / (card.rank == .ten ? 6.2 : 5.6)))
+                let tabSuitColor = card.suit.map {
+                    CribbageBrandTone.playTabSuitColor($0.playingSuit, highContrast: prefs.highContrast)
+                } ?? CribbageBrandTone.playTabInk
 
                 Button {
                     if isPrimed { onCommit() } else { onPrime() }
@@ -1947,13 +1964,28 @@ private struct CribbagePeggingCardTile: View {
                         )
 
                         VStack(spacing: 0) {
-                            Text(tabText)
-                                .font(.system(size: min(15.5, max(11.5, cardWidth * 0.165)), weight: .bold))
-                                .foregroundStyle(CribbageBrandTone.playTabInk)
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.72)
-                                .padding(.horizontal, 4)
-                                .frame(width: cardWidth, height: tabHeight)
+                            Group {
+                                if cardWidth >= 88 {
+                                    CardActionLabel(
+                                        verb: "↑ Play",
+                                        card: card,
+                                        fontSize: fitTabFont,
+                                        weight: .bold,
+                                        suitSpacing: 1.75,
+                                        verbColor: CribbageBrandTone.playTabInk,
+                                        rankColor: CribbageBrandTone.playTabInk,
+                                        suitColor: tabSuitColor
+                                    )
+                                } else {
+                                    Text("↑ Play")
+                                        .font(.system(size: baseTabFont, weight: .bold))
+                                        .foregroundStyle(CribbageBrandTone.playTabInk)
+                                }
+                            }
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.72)
+                            .padding(.horizontal, 4)
+                            .frame(width: cardWidth, height: tabHeight)
 
                             CardPaperView(
                                 face: card.toPitchCard(),

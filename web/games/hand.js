@@ -2,9 +2,11 @@ import { pip } from './pitch-deck.js';
 import {
   SUIT_IS_RED,
   SUIT_SYMBOLS,
+  actionCardHtml,
   cardAccessibleName,
   cardName,
   cardParts,
+  formatCardText,
   renderCardEl,
 } from './cards.js';
 import { escapeHtml, lockActionButtons } from './table.js';
@@ -27,6 +29,21 @@ export function captureCardPositions(root, selector = '[data-card]') {
   return map;
 }
 
+function computedRotationDeg(el) {
+  if (!el || typeof getComputedStyle !== 'function') return 0;
+  const cs = getComputedStyle(el);
+  if (cs.rotate && cs.rotate !== 'none') {
+    const deg = parseFloat(cs.rotate);
+    if (!Number.isNaN(deg)) return deg;
+  }
+  const m = cs.transform;
+  if (!m || m === 'none') return 0;
+  const match = m.match(/matrix\(([^)]+)\)/);
+  if (!match) return 0;
+  const [a, b] = match[1].split(',').map(Number);
+  return Math.atan2(b, a) * (180 / Math.PI);
+}
+
 export function animateCardFlight(node, fromRect, {
   duration = 360,
   easing = 'cubic-bezier(.22,.64,.27,1)',
@@ -35,17 +52,32 @@ export function animateCardFlight(node, fromRect, {
   if (!node || !fromRect?.width || prefersReducedMotion() || typeof node.animate !== 'function') return null;
   const toRect = node.getBoundingClientRect();
   if (!toRect.width || !toRect.height) return null;
-  const dx = (fromRect.left + fromRect.width / 2) - (toRect.left + toRect.width / 2);
-  const dy = (fromRect.top + fromRect.height / 2) - (toRect.top + toRect.height / 2);
+  const screenDx = (fromRect.left + fromRect.width / 2) - (toRect.left + toRect.width / 2);
+  const screenDy = (fromRect.top + fromRect.height / 2) - (toRect.top + toRect.height / 2);
   const scale = fromRect.width / toRect.width;
-  if (Math.hypot(dx, dy) < 1 && Math.abs(scale - 1) < 0.02) return null;
-  return node.animate(
+  if (Math.hypot(screenDx, screenDy) < 1 && Math.abs(scale - 1) < 0.02) return null;
+  const parentRad = computedRotationDeg(node.parentElement) * (Math.PI / 180);
+  const cos = Math.cos(-parentRad);
+  const sin = Math.sin(-parentRad);
+  const dx = screenDx * cos - screenDy * sin;
+  const dy = screenDx * sin + screenDy * cos;
+  const cs = getComputedStyle(node);
+  const baseTransform = cs.transform && cs.transform !== 'none' ? cs.transform : '';
+  const fromTransform = `translate(${dx}px, ${dy}px) scale(${scale})${baseTransform ? ' ' + baseTransform : ''}`;
+  const toTransform = baseTransform || 'none';
+  const prevTransition = node.style.transition;
+  node.style.transition = 'none';
+  const anim = node.animate(
     [
-      { transform: `translate(${dx}px, ${dy}px) scale(${scale})` },
-      { transform: 'none' },
+      { transform: fromTransform },
+      { transform: toTransform },
     ],
     { duration, delay, easing, fill: delay > 0 ? 'backwards' : 'none' },
   );
+  anim.finished.catch(() => {}).finally(() => {
+    if (node.style.transition === 'none') node.style.transition = prevTransition;
+  });
+  return anim;
 }
 
 export function animateHandReflow(container, prevPositions, {
@@ -66,11 +98,7 @@ export function animateHandReflow(container, prevPositions, {
 
 function playTabMarkup(card, equalJokers = false, playLabel = null) {
   if (typeof playLabel === 'function') return playLabel(card, equalJokers);
-  const p = cardParts(card);
-  if (p.isJoker) {
-    return `<span class="fch-play-tab-text">Play ${escapeHtml(equalJokers ? 'Joker' : `${p.label} ★`)}</span>`;
-  }
-  return `<span class="fch-play-tab-text">Play ${escapeHtml(p.label)}</span>${pip(p.suitKey)}`;
+  return actionCardHtml('Play', card, { equalJokers });
 }
 
 // Multi-generation card input: slow click-click, fast double-click, and upward swipe
@@ -337,7 +365,7 @@ export function createCardChoice(root, view, ctx, cards, playableIds, {
     const cur = choice.id != null ? cardById.get(choice.id) : null;
     const ready = Boolean(cur && playable.has(cur.id) && !choice.locked);
     button.disabled = !ready;
-    button.textContent = ready ? `Play ${cardName(cur, eqJokers)}` : 'Play';
+    button.textContent = ready ? `Play ${formatCardText(cur, eqJokers)}` : 'Play';
     if (choice.fanEl && !showFallbackButton) button.hidden = true;
   }
 

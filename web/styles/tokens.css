@@ -163,16 +163,35 @@ h1, h2, h3, h4 {
 .row, .fch-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 
 /* Focus Rings & Touch Ergonomics */
-:where(button, a, select, summary, input):focus-visible, .choices input:focus-visible + span { outline: 3px solid var(--accent); outline-offset: 2px; }
+dialog:focus,
+dialog:focus-visible,
+:where(h1, h2, h3, h4, h5, h6, p, section, main, [tabindex="-1"]):focus,
+:where(h1, h2, h3, h4, h5, h6, p, section, main, [tabindex="-1"]):focus-visible {
+  outline: none;
+}
 
-:is(body.in-game, .pitch-surface, .fch-parlor-table) :where(button, a, select, summary, input):focus-visible {
+:where(button, a, summary, [role="button"], [tabindex="0"]):focus:not(:focus-visible) {
+  outline: none;
+}
+
+:where(button, a, select, summary, input, textarea, [role="button"]):focus-visible, .choices input:focus-visible + span {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+
+:is(body.in-game, .pitch-surface, .fch-parlor-table) :where(button, a, select, summary, input, textarea, [role="button"]):focus-visible {
   outline: 3px solid #f4e5b5;
   outline-offset: 2px;
 }
 
-:is(dialog.sheet, .paper-pad, .past-games) :where(button, a, select, summary, input):focus-visible {
+:is(dialog.sheet, .paper-pad, .past-games) :where(button, a, select, summary, input, textarea, [role="button"]):focus-visible {
   outline: 3px solid var(--accent);
   outline-offset: 2px;
+}
+
+dialog :where(h1, h2, h3, h4, .sheet-head, .pt-book-head, .rg-dialog-head) {
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 :where(.sheet, .door-card, .lobby, .topbar) :where(button, input, summary, select, a) {
