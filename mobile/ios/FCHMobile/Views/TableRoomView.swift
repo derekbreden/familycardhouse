@@ -13,6 +13,8 @@ struct TableRoomView: View {
     @State private var menuExtras = TableMenuExtras()
     @State private var showTableMenu = false
     @State private var showScores = false
+    @State private var tilesFullBoard = false
+    @Environment(\.colorScheme) private var scheme
     @State private var review: PitchTrickReview?
     @State private var afterMenu: (() -> Void)?
     private struct SheetRoom: Identifiable {
@@ -59,18 +61,18 @@ struct TableRoomView: View {
             switch session.activeTable {
             case .solo(let solo):
                 VStack(spacing: 0) {
-                    quietCornerBar(profile: profile, isSolo: true, liveRoom: nil)
+                    tableHeader(profile: profile, room: nil)
                     if let error = solo.lastError, error != dismissedSoloError {
                         errorBanner(error) { dismissedSoloError = error }
                     }
                     gameCanvas(snapshot: solo.view, seatID: solo.humanSeatID, presence: .solo)
                         .id(ObjectIdentifier(solo))
                 }
-                .background(FeltBackgroundView())
+                .background { tableGround }
             case .live(let room):
                 if let view = room.activeGame, room.isPlaying(view) {
                     VStack(spacing: 0) {
-                        quietCornerBar(profile: profile, isSolo: false, liveRoom: room)
+                        tableHeader(profile: profile, room: room)
                         if let error = room.lastError {
                             errorBanner(error) { room.lastError = nil }
                         }
@@ -99,7 +101,7 @@ struct TableRoomView: View {
                             .padding(.horizontal, 16).padding(.bottom, 10)
                         }
                     }
-                    .background(FeltBackgroundView())
+                    .background { tableGround }
                 } else {
                     liveLobbyView(room, profile: profile)
                 }
@@ -120,6 +122,7 @@ struct TableRoomView: View {
             houseSheetRoom = nil
             showLobbyRules = false
             showScores = false
+            tilesFullBoard = false
             if newGameID != nil { openGamesRoom = nil }
             review = nil
         }
@@ -197,6 +200,109 @@ struct TableRoomView: View {
                 }
             }
         }
+    }
+
+    @ViewBuilder
+    private var tableGround: some View {
+        if currentGameKind == .tiles { TilesFelt() }
+        else { FeltBackgroundView() }
+    }
+
+    @ViewBuilder
+    private func tableHeader(profile: TableLayoutProfile, room: LiveHouseRoomState?) -> some View {
+        if currentGameKind == .tiles {
+            tilesHeader(profile: profile, room: room)
+        } else {
+            quietCornerBar(profile: profile, isSolo: room == nil, liveRoom: room)
+        }
+    }
+
+    private func tilesHeader(profile: TableLayoutProfile, room: LiveHouseRoomState?) -> some View {
+        let dark = scheme == .dark
+        let ink = Color.tiles(dark ? 0xfff3d8 : 0x123e38)
+        let paper = Color.tiles(dark ? 0x092723 : 0xf9f0dc)
+        let mark: CGFloat = profile.isWide ? 36 : 31
+        return HStack(spacing: 0) {
+            Button {
+                HouseHaptics.light()
+                session.pauseSoloForMenu()
+                showTableMenu = true
+            } label: {
+                HStack(spacing: 9) {
+                    HouseAceMarkView()
+                        .frame(width: mark, height: mark)
+                        .background(Color.tiles(0x164440))
+                    if profile.isWide && room?.callers.isEmpty != false {
+                        Text("Family Card House").font(.custom("Georgia-Bold", fixedSize: 21)).kerning(-0.9)
+                        Divider().frame(height: 24).padding(.horizontal, 7)
+                        Text("Tiles").font(.system(size: 16, weight: .semibold))
+                    } else {
+                        Text("Tiles").font(.custom("Georgia-Bold", fixedSize: 23)).kerning(-0.7)
+                    }
+                    Image(systemName: "line.3.horizontal").font(.system(size: 15, weight: .medium))
+                }
+                .lineLimit(1)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .accessibilityLabel("Tiles, table menu")
+            if let room, room.isAdmin, !room.pending.isEmpty {
+                Button { openHouseSheet(for: room) } label: {
+                    Image(systemName: "door.left.hand.open").frame(width: 44, height: 44)
+                }
+                .accessibilityLabel("\(room.pending.count) waiting to join")
+            }
+            if let room, !room.callers.isEmpty {
+                visitingCameras(room, wide: profile.isWide)
+            } else {
+                Spacer(minLength: 0)
+            }
+            Button {
+                HouseHaptics.selection()
+                tilesFullBoard.toggle()
+            } label: {
+                Image(systemName: tilesFullBoard ? "arrow.down.right.and.arrow.up.left" : "viewfinder")
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .accessibilityLabel(tilesFullBoard ? "Look closer" : "Show the whole board")
+            Button {
+                HouseHaptics.light()
+                session.pauseSoloForMenu()
+                showScores = true
+            } label: {
+                Image(systemName: "list.number").frame(width: 44, height: 44).contentShape(Rectangle())
+            }
+            .accessibilityLabel("Score sheet")
+            if let room {
+                if room.inExternalCall {
+                    Button { showTableMenu = true } label: {
+                        Image(systemName: "phone.fill").frame(width: 44, height: 44).contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("On another call")
+                } else {
+                    Button {
+                        session.updateLiveMediaState(audio: !room.audioEnabled, externalCall: false)
+                    } label: {
+                        Image(systemName: room.audioEnabled ? "mic.fill" : "mic.slash.fill")
+                            .frame(width: 44, height: 44).contentShape(Rectangle())
+                    }
+                    .accessibilityLabel(room.audioEnabled ? "Mute microphone" : "Unmute microphone")
+                    Button {
+                        session.updateLiveMediaState(video: !room.videoEnabled, externalCall: false)
+                    } label: {
+                        Image(systemName: room.videoEnabled ? "video.fill" : "video.slash.fill")
+                            .frame(width: 44, height: 44).contentShape(Rectangle())
+                    }
+                    .accessibilityLabel(room.videoEnabled ? "Turn camera off" : "Turn camera on")
+                }
+            }
+        }
+        .buttonStyle(FeltChromePressStyle())
+        .font(.system(size: 18, weight: .medium))
+        .foregroundStyle(ink)
+        .padding(.leading, 12).padding(.trailing, 4)
+        .frame(minHeight: profile.isWide ? 58 : (profile.isPhoneLandscape ? 44 : 50))
+        .background(paper.ignoresSafeArea(edges: .top))
     }
 
     private func quietCornerBar(
@@ -721,21 +827,15 @@ struct TableRoomView: View {
             }
         case .tiles:
             if let state = snapshot.tilesState() {
-                VStack(spacing: 0) {
-                    if snapshot.countingTiles {
-                        CountAloudStrip(session: session, state: state, snapshot: snapshot) { showScores = true }
-                    }
-                    TilesGameView(
-                        snapshot: snapshot,
-                        state: snapshot.boardWithoutPointLabels(state),
-                        seatID: seatID,
-                        isSolo: presence.isSolo,
-                        presence: presence,
-                        prefs: session.personalPrefs,
-                        onAction: { session.submitTableAction($0) }
-                    )
-                    .environment(\.writableScoreSheet, snapshot.countingTiles ? $showScores : nil)
-                }
+                TilesGameView(
+                    snapshot: snapshot,
+                    state: state,
+                    seatID: seatID,
+                    presence: presence,
+                    fullBoard: $tilesFullBoard,
+                    onAction: { session.submitTableAction($0) }
+                )
+                .environment(\.writableScoreSheet, snapshot.countingTiles ? $showScores : nil)
             }
         }
     }

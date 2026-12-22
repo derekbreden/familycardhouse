@@ -203,7 +203,7 @@ final class FCHMobileTests: XCTestCase {
         XCTAssertTrue(game.submitHumanAction(move))
         XCTAssertTrue(game.view.countingTiles)
         let state = try XCTUnwrap(game.view.tilesState())
-        XCTAssertNil(game.view.boardWithoutPointLabels(state).lastChallengeLookup)
+        XCTAssertNil(TilesPlaySummary(state: state, counting: game.view.countingTiles, name: { $0 }).points)
         XCTAssertEqual(game.view.legalActions["can_record_score"], true)
         let turn = game.view.activeSeats
         let number = try XCTUnwrap(state.scoreHistory.first?.moveNumber)

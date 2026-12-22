@@ -54,7 +54,6 @@ struct TilesScoreRow: View {
     let seats: [TilesSeatScore]
     let presence: TablePresenceContext
     let width: CGFloat
-    let compact: Bool
     let short: Bool
     let openScores: () -> Void
 
@@ -63,7 +62,7 @@ struct TilesScoreRow: View {
     private var columns: Int { !short && width < CGFloat(seats.count) * 136 ? 2 : max(1, seats.count) }
     private var gap: CGFloat { short && seats.count > 2 ? 8 : (width < 330 ? 12 : 18) }
     private var seatWidth: CGFloat { (width + gap) / CGFloat(columns) - gap }
-    private var typeSize: CGFloat { min(compact ? 23 : 26, max(15, floor(seatWidth / 7))) }
+    private var typeSize: CGFloat { min(width < 330 ? 20 : 23, max(15, floor(seatWidth / 7))) }
     private var waitingInk: Color {
         Color(red: 241/255, green: 229/255, blue: 187/255)
             .opacity(contrast == .increased ? 0.96 : 64/255)
@@ -77,11 +76,12 @@ struct TilesScoreRow: View {
                 HStack(spacing: gap) {
                     ForEach(seats.dropFirst(start).prefix(columns)) { seat in
                         VStack(spacing: 0) {
-                            presenceRow(seat)
+                            if !presence.isSolo { camera(seat) }
                             Button(action: openScores) {
                                 score(seat)
                             }
                             .buttonStyle(FeltChromePressStyle(cornerRadius: 4))
+                            .anchorPreference(key: TilesFlightAnchors.self, value: .bounds) { [.player(seat.id): $0] }
                             .accessibilityLabel(seat.label)
                             .accessibilityHint("Opens the score sheet")
                         }
@@ -105,23 +105,21 @@ struct TilesScoreRow: View {
         }
     }
 
-    private func presenceRow(_ seat: TilesSeatScore) -> some View {
-        let layout = seatWidth < 118 ? AnyLayout(VStackLayout(spacing: 2)) : AnyLayout(HStackLayout(spacing: 9))
-        return layout {
-            if !presence.isSolo {
-                TableSeatPod(
-                    name: seat.name,
-                    videoState: seat.local ? presence.selfVideoState() : presence.videoState(for: seat.id),
-                    seatID: seat.id, isSelf: seat.local, compact: compact, horizontalCompact: true
-                ).smallVideoWindow
-            }
-            if let count = seat.rackCount {
-                Text(count == 1 ? "1 tile" : "\(count) tiles")
-                    .font(.system(size: compact ? 12 : 14, weight: .medium).monospacedDigit())
-                    .foregroundStyle(HousePalette.textSecondary)
-            }
+    private func camera(_ seat: TilesSeatScore) -> some View {
+        let video = seat.local ? presence.selfVideoState() : presence.videoState(for: seat.id)
+        let description = switch video {
+        case .liveCamera: "camera on"
+        case .liveOffline: "offline"
+        case .liveExternalCall: "on another call"
+        case .liveAudioOnly: "audio only"
+        case .soloStandIn: ""
         }
-        .accessibilityHidden(true)
+        return TableSeatPod(
+            name: seat.name, videoState: video,
+            seatID: seat.id, isSelf: seat.local, compact: true, horizontalCompact: true
+        ).smallVideoWindow
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(seat.name), \(description)")
     }
 
     private func score(_ seat: TilesSeatScore) -> some View {

@@ -48,6 +48,11 @@ struct TableScoresSheet: View {
         } else if let state = view.nertsState() {
             sheet(MultiRoundPadBuilders.nertsPad(state: state, seatID: seat, tableSeats: tableSeats))
         } else if let state = view.tilesState() {
+            let counts = TilesSeatScore.seats(snapshot: view, state: state, localSeat: seat, names: tableSeats)
+            Text(counts.compactMap { player in
+                player.rackCount.map { $0 == 1 ? "\(player.name) 1 tile" : "\(player.name) \($0) tiles" }
+            }.joined(separator: "  ·  "))
+            .font(.subheadline).foregroundStyle(Room.muted)
             if view.countingTiles {
                 runningTotals(view, state: state)
             } else {
@@ -144,86 +149,6 @@ struct TableScoresSheet: View {
 extension SeatViewSnapshot {
     var countingTiles: Bool {
         kind == .tiles && !finished && state["rules"]?["manual_count_aloud"]?.boolValue == true
-    }
-
-    /// The count-aloud strip owns word review while automatic points are withheld.
-    func boardWithoutPointLabels(_ original: TilesSeatState) -> TilesSeatState {
-        guard countingTiles, original.pendingChallenge != nil || original.lastChallengeLookup != nil else { return original }
-        var board = state
-        board["pending_challenge"] = nil
-        board["last_challenge_lookup"] = nil
-        guard var display = try? board.decode(TilesSeatState.self) else { return original }
-        display.legal = original.legal
-        return display
-    }
-}
-
-struct CountAloudStrip: View {
-    let session: HouseSessionModel
-    let state: TilesSeatState
-    let snapshot: SeatViewSnapshot
-    let openPad: () -> Void
-
-    var body: some View {
-        VStack(spacing: 3) {
-            if let play = state.pendingChallenge {
-                Text("\(session.tableName(play.playedBy)) · \(play.words.map(\.word).joined(separator: ", "))")
-                HStack(spacing: 12) {
-                    if state.legal.canChallenge {
-                        Button {
-                            HouseHaptics.light()
-                            session.submitTableAction(["action": "challenge"])
-                        } label: {
-                            Text("Challenge")
-                                .fontWeight(.semibold)
-                                .padding(.horizontal, 10)
-                                .frame(minHeight: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(FeltChromePressStyle())
-                    }
-                    if state.legal.canAccept {
-                        Button {
-                            HouseHaptics.light()
-                            session.submitTableAction(["action": "accept"])
-                        } label: {
-                            Text("Accept")
-                                .fontWeight(.semibold)
-                                .padding(.horizontal, 10)
-                                .frame(minHeight: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(FeltChromePressStyle())
-                    }
-                }
-            } else if let lookup = state.lastChallengeLookup {
-                let words = lookup.words.map(\.word).joined(separator: ", ")
-                HStack(spacing: 16) {
-                    if lookup.outcome == "valid_play" {
-                        Text("\(words) · Accepted")
-                        if snapshot.legalActions["can_record_score"]?.boolValue == true,
-                           snapshot.state["score_history"]?.arrayValue?.last?["written_total"]?.intValue == nil {
-                            Button {
-                                HouseHaptics.light()
-                                openPad()
-                            } label: {
-                                Label("Write total", systemImage: "pencil")
-                                    .fontWeight(.semibold)
-                                    .padding(.horizontal, 10)
-                                    .frame(minHeight: 44)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(FeltChromePressStyle())
-                        }
-                    } else {
-                        Text("\(words) · Returned to rack")
-                    }
-                }
-                .padding(.horizontal, 10)
-            }
-        }
-        .font(.subheadline)
-        .foregroundStyle(HousePalette.textPrimary)
     }
 }
 
