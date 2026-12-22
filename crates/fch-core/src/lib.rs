@@ -15,9 +15,9 @@ pub use engine::{
     ActionError, ActionResult, GameEngine, GameKind, GameMetadata, GameRulesConfig, SeatView,
 };
 pub use house::{
-    sanitize_player_name, AdmissionRequest, AdmissionStatus, ExportBundle, House, HouseError,
-    HouseRole, HouseStore, InviteLink, JoinOutcome, MatchRecord, Seat, SeatId,
-    MAX_PLAYER_NAME_LEN,
+    player_name_em_width, sanitize_player_name, AdmissionRequest, AdmissionStatus, ExportBundle,
+    House, HouseError, HouseRole, HouseStore, InviteLink, JoinOutcome, MatchRecord, Seat, SeatId,
+    MAX_PLAYER_NAME_LEN, PLAYER_NAME_BACKEND_MAX_EM, PLAYER_NAME_MAX_EM, PLAYER_NAME_TIER1_MAX_EM,
 };
 pub use prefs::{CardSortPref, Handedness, IndexSize, PersonalPrefs, VideoLayoutPref};
 pub use protocol::{ClientMessage, ConnectionMode, ServerMessage, SignalPayload, TelemetrySnapshot};

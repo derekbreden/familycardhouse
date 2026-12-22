@@ -505,7 +505,8 @@ export function renderPitch(root, view, ctx) {
     const contract = ledger.bid_moon ? 'Moon' : ledger.bid_amount;
     const delta = ledger.score_deltas?.[bidder] ?? 0;
     const headline = element('div','pitch-felt-headline' + (ledger.bid_made ? '' : ' is-set'));
-    const bid = element('span', '', name(bidder) + ' bid ' + contract);
+    const bid = element('span');
+    bid.append(playerNameSpan(name(bidder)), ' bid ' + contract);
     const suit = element('span','pitch-felt-suit ' + ledger.trump, SUIT_SYMBOLS[ledger.trump]);
     suit.setAttribute('aria-label', 'Trump ' + SUIT_NAMES[ledger.trump]);
     bid.append(suit);
@@ -519,7 +520,6 @@ export function renderPitch(root, view, ctx) {
       for (const pile of [out, ...st.laid_hands]) {
         if (!pile?.cards?.length) continue;
         const fan = element('div', 'pc-open-fan');
-        const caption = name(pile.seat) + (pile === out ? ' · Out' : '');
         if (pile === out) fan.classList.add('pc-away');
         const papers = element('div','pc-spread');
         for (const card of pile.cards) {
@@ -529,7 +529,10 @@ export function renderPitch(root, view, ctx) {
         }
         papers.setAttribute('role', 'img');
         papers.setAttribute('aria-label', pile.cards.map(c => cardParts(c).label + ' ' + (cardParts(c).suitKey || 'joker')).join(', '));
-        fan.append(papers,element('small','',caption));
+        const cap = element('small');
+        cap.append(playerNameSpan(name(pile.seat)));
+        if (pile === out) cap.append(' · Out');
+        fan.append(papers, cap);
         down.append(fan);
       }
       if (down.children.length) wrap.append(down);
@@ -537,8 +540,13 @@ export function renderPitch(root, view, ctx) {
     for (const side of pitchScoreSides(st)) {
       const group = element('section', 'pitch-felt-group');
       const line = element('div','pitch-felt-line');
-      line.append(element('span','',joinNames(side.members)),
-        element('b','',countPoints(side.points)));
+      const membersEl = element('span');
+      const sideLabels = side.members.map(name);
+      sideLabels.forEach((lbl, idx) => {
+        if (idx > 0) membersEl.append(idx === sideLabels.length - 1 ? ' & ' : ', ');
+        membersEl.append(playerNameSpan(lbl));
+      });
+      line.append(membersEl, element('b','',countPoints(side.points)));
       group.append(line);
       const marks = element('div','pitch-felt-marks');
       let total = 0;
@@ -1205,13 +1213,10 @@ function pitchTricks(root, view, ctx, pState) {
     if (under.length) flags.push('burned ' + under.map(describe).join(', '));
     el.setAttribute('role', 'img');
     el.setAttribute('aria-label', [who, describe(play.card), ...flags].join(', '));
-    const tag = element('span', 'pt-owner', who);
+    const tag = element('span', 'pt-owner fch-player-name', who);
     tag.title = who;
     applyPlayerNameSizing(tag, who);
-    if (won) {
-      el.classList.add('pt-won');
-      tag.textContent = '✓ ' + who;
-    }
+    if (won) el.classList.add('pt-won');
     if (i === 0) el.classList.add('pt-led');
     el.append(paper);
     if (under.length) {
@@ -1226,7 +1231,9 @@ function pitchTricks(root, view, ctx, pState) {
     }
     if (review) el.append(tag);
     if (!review) {
-      const playerLabel = element('span', 'pc-player', who + (i === 0 ? ' led' : ''));
+      const playerLabel = element('span', 'pc-player');
+      playerLabel.append(element('span', 'pc-player-name', who));
+      if (i === 0) playerLabel.append(element('span', 'pc-led-tag', ' led'));
       applyPlayerNameSizing(playerLabel, who);
       el.append(playerLabel);
     }
@@ -1329,8 +1336,11 @@ function pitchTricks(root, view, ctx, pState) {
           }
         }, 'pt-award') : element('div', 'pt-award');
         if (found) item.value = a.card.id;
+        const winnerSpan = element('span');
+        if (a.won_by) winnerSpan.append(playerNameSpan(name(a.won_by)));
+        else winnerSpan.textContent = 'Unclaimed';
         item.append(element('span', '', text),
-          element('span', '', a.won_by ? name(a.won_by) : 'Unclaimed'),
+          winnerSpan,
           element('b', '', a.won_by ? '+' + a.points : '–'),
           element('span', '', found ? `Trick ${found.number} ›` : down ? name(down.seat) + ' · Hand' : ''));
         tally.append(item);
@@ -1492,8 +1502,10 @@ function pitchTricks(root, view, ctx, pState) {
       }
       function reveal() {
         const tag = winner.querySelector('.pc-player');
+        const winnerName = name(last.winner);
         winner.classList.add('pt-won');
-        tag.textContent = name(last.winner);
+        tag.replaceChildren(element('span', 'pc-player-name', winnerName));
+        applyPlayerNameSizing(tag, winnerName);
         winner.setAttribute('aria-label', winner.getAttribute('aria-label') + ', won');
         const final = last.plays.at(-1);
         const toastTitle = final.seat === last.winner
@@ -1523,10 +1535,12 @@ function pitchTricks(root, view, ctx, pState) {
         const moving = papers.map((node,i) => node.animate([from[i], {}], {
           duration:pitchPace.sweep, delay:-elapsed, easing:'ease-in-out', fill:'backwards',
         }));
-        const final = last.plays.at(-1);
-        winner.querySelector('.pc-player').replaceChildren(
-          element('strong', '', name(last.winner) + ' won'),
-        );
+        const winnerName = name(last.winner);
+        const wonStrong = element('strong');
+        wonStrong.append(element('span', 'pc-player-name', winnerName), ' won');
+        const wonTag = winner.querySelector('.pc-player');
+        wonTag.replaceChildren(wonStrong);
+        applyPlayerNameSizing(wonTag, winnerName);
         const mountReview = () => {
           if (!stage.isConnected || !winner.isConnected || winner.querySelector('.pc-open-trick')) return;
           const review = document.createElement('button');

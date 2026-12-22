@@ -3,15 +3,24 @@ import { cleanSeatLabel, escapeHtml, seatName } from './table.js';
 import { bindDialogBackdrop, blurPointerFocus } from '../settings.js';
 import { applyPlayerNameSizing, playerNameGroupHtml, playerNameHtml } from '../player-name.js';
 
-function renderNameListHtml(text) {
-  const raw = String(text ?? '');
-  const sepMatch = raw.match(/\s(?:·|\/|&)\s/);
-  if (sepMatch) {
-    const sep = sepMatch[0];
-    const parts = raw.split(sep).filter(Boolean);
-    if (parts.length > 1) return playerNameGroupHtml(parts, escapeHtml, sep);
+function splitNameList(value) {
+  if (Array.isArray(value)) {
+    return value.map((v) => String(v ?? '').trim()).filter(Boolean);
   }
-  return playerNameHtml(raw, escapeHtml);
+  const raw = String(value ?? '').trim();
+  if (!raw) return [];
+  const parts = raw.split(/\s(?:·|\/|&)\s/).map((p) => p.trim()).filter(Boolean);
+  return parts.length > 1 ? parts : [raw];
+}
+
+function renderNameListHtml(value, { stack = true } = {}) {
+  const parts = splitNameList(value);
+  if (!parts.length) return '';
+  if (parts.length === 1) return playerNameHtml(parts[0], escapeHtml);
+  if (stack) {
+    return `<span class="fch-name-stack">${parts.map((n) => playerNameHtml(n, escapeHtml)).join('')}</span>`;
+  }
+  return playerNameGroupHtml(parts, escapeHtml, ' · ');
 }
 
 const SLASH_SVG = `<svg class="paper-slash-svg" viewBox="0 0 44 24" preserveAspectRatio="none" aria-hidden="true"><path d="M -2 19 Q 22 12 46 6" fill="none" stroke="rgba(78,68,58,0.82)" stroke-width="1.85" stroke-linecap="round"/></svg>`;
@@ -98,13 +107,18 @@ export function renderPeekingScoreEdge({
       ).join('');
       return `
         <span class="peek-col">
-          <span class="peek-hdr">${renderNameListHtml(lbl)}</span>
+          <span class="peek-hdr">${renderNameListHtml(lbl, { stack: true })}</span>
           ${pHtml}
           <span class="peek-num current">${cur ?? 0}</span>
         </span>
       `;
     };
     btn.innerHTML = `<span class="peek-cols">${renderCol(weLabel, wePriorScores, weScore)}${renderCol(theyLabel, theyPriorScores, theyScore)}</span>`;
+    const hdrs = btn.querySelectorAll('.peek-hdr');
+    [weLabel, theyLabel].forEach((lbl, idx) => {
+      const parts = splitNameList(lbl);
+      if (hdrs[idx] && parts.length === 1) applyPlayerNameSizing(hdrs[idx], parts[0]);
+    });
     return btn;
   }
 
@@ -112,7 +126,7 @@ export function renderPeekingScoreEdge({
   const myPriors = (myPriorScores || []).slice(-2);
   const myColHtml = `
     <span class="peek-col is-mine">
-      <span class="peek-hdr">${renderNameListHtml(myLabel)}</span>
+      <span class="peek-hdr">${renderNameListHtml(myLabel, { stack: false })}</span>
       ${myPriors.map((v) => `<span class="peek-num crossed">${v}${SLASH_SVG}</span>`).join('')}
       <span class="peek-num current">${myScore ?? 0}</span>
     </span>
@@ -120,12 +134,16 @@ export function renderPeekingScoreEdge({
   const bleedColHtml = nextLabel
     ? `
       <span class="peek-col is-bleed" aria-hidden="true">
-        <span class="peek-hdr">${renderNameListHtml(nextLabel)}</span>
+        <span class="peek-hdr">${renderNameListHtml(nextLabel, { stack: false })}</span>
       </span>
     `
     : '';
 
   btn.innerHTML = `<span class="peek-cols">${myColHtml}${bleedColHtml}</span>`;
+  const mineHdr = btn.querySelector('.peek-col.is-mine .peek-hdr');
+  if (mineHdr) applyPlayerNameSizing(mineHdr, myLabel);
+  const bleedHdr = btn.querySelector('.peek-col.is-bleed .peek-hdr');
+  if (bleedHdr && nextLabel) applyPlayerNameSizing(bleedHdr, nextLabel);
   return btn;
 }
 
@@ -144,11 +162,12 @@ export function renderPaperScorePad({
   const htr = document.createElement('tr');
   for (const col of columns) {
     const th = document.createElement('th');
-    const titleHtml = renderNameListHtml(col.title);
-    const subHtml = col.subtitle ? `<span class="paper-col-sub">${renderNameListHtml(col.subtitle)}</span>` : '';
+    const titleParts = splitNameList(col.title);
+    const titleHtml = renderNameListHtml(col.title, { stack: true });
+    const subHtml = col.subtitle ? `<span class="paper-col-sub">${renderNameListHtml(col.subtitle, { stack: true })}</span>` : '';
     th.innerHTML = `<span class="paper-col-name">${titleHtml}</span>${subHtml}`;
     const nameEl = th.querySelector('.paper-col-name');
-    if (nameEl) applyPlayerNameSizing(nameEl, col.title);
+    if (nameEl && titleParts.length === 1) applyPlayerNameSizing(nameEl, titleParts[0]);
     htr.append(th);
   }
   thead.append(htr);
@@ -269,9 +288,9 @@ export function renderBridgeTPad({ state, scores, seats, mySeatId, isFinished = 
   pad.className = 'paper-pad bridge-tpad';
   pad.innerHTML = `
     <div class="bridge-tpad-cols">
-      <div class="bridge-tpad-hdr"><strong>WE</strong><span class="bridge-tpad-names">${playerNameGroupHtml(weNameList, escapeHtml, ' · ')}</span></div>
+      <div class="bridge-tpad-hdr"><strong>WE</strong><span class="bridge-tpad-names">${renderNameListHtml(weNameList, { stack: true })}</span></div>
       <div class="bridge-tpad-vrule"></div>
-      <div class="bridge-tpad-hdr"><strong>THEY</strong><span class="bridge-tpad-names">${playerNameGroupHtml(theyNameList, escapeHtml, ' · ')}</span></div>
+      <div class="bridge-tpad-hdr"><strong>THEY</strong><span class="bridge-tpad-names">${renderNameListHtml(theyNameList, { stack: true })}</span></div>
     </div>
     <div class="bridge-tpad-cols">
       <div class="bridge-tpad-above-col">

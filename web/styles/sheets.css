@@ -24,21 +24,99 @@
   border-radius: 8px;
   padding: 8px 12px;
 }
-:where(.sheet, .door-card) input.fch-name-input {
-  height: 46px;
-  min-height: 46px;
+.fch-name-plate {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 96px;
+  height: 44px;
+  border-radius: 10px;
+  box-sizing: border-box;
+  transition: border-color 140ms ease, box-shadow 140ms ease, transform 130ms ease;
+}
+.fch-name-plate.is-settings {
+  box-sizing: content-box;
+  width: 96px;
+  height: 44px;
+  background: var(--room);
+  border: 1.5px solid var(--rail);
+}
+[data-theme="light"] .fch-name-plate.is-settings {
+  background: #fffef9;
+}
+.fch-name-plate.is-settings:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent);
+}
+.fch-name-plate.is-tock,
+input.fch-name-input.is-tock {
+  animation: fch-wall-tock 180ms cubic-bezier(.25, .9, .3, 1);
+  border-right-color: var(--beacon);
+  box-shadow: inset -3px 0 0 var(--beacon);
+}
+.fch-name-plate.is-settings.is-tock:focus-within {
+  box-shadow: inset -3px 0 0 var(--beacon), 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent);
+}
+@keyframes fch-wall-tock {
+  0% { transform: translateX(0); }
+  35% { transform: translateX(2.5px); }
+  100% { transform: translateX(0); }
+}
+:where(.sheet, .door-card) input.fch-name-input,
+.fch-name-plate > input.fch-name-input {
+  width: 96px;
+  max-width: 100%;
+  height: 44px;
+  min-height: 44px;
+  padding: 0 4px;
+  margin: 0;
+  box-sizing: border-box;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--ink);
+  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   font-size: var(--player-name-min, 16px);
   font-weight: 600;
   line-height: 1.24;
-  transition: font-size 140ms ease;
+  letter-spacing: 0;
+  text-align: center;
+  caret-color: currentColor;
+  transition: font-size 140ms cubic-bezier(.2, .68, .23, 1);
+}
+.fch-name-plate.is-settings > input.fch-name-input::placeholder {
+  color: var(--dim);
+  font-size: 14px;
+  font-weight: 500;
+  opacity: 0.72;
+}
+:is(.sheet, .door-card) .fch-name-plate input.fch-name-input:focus,
+:is(.sheet, .door-card) .fch-name-plate input.fch-name-input:focus-visible {
+  outline: none;
 }
 @media (prefers-reduced-motion: reduce) {
-  :where(.sheet, .door-card) input.fch-name-input { transition: none; }
+  .fch-name-plate,
+  :where(.sheet, .door-card) input.fch-name-input,
+  .fch-name-plate > input.fch-name-input { transition: none; }
+  .fch-name-plate.is-tock,
+  input.fch-name-input.is-tock { animation: none; }
 }
 .fch-player-name {
-  font-size: max(var(--player-name-min, 10px), calc(var(--player-name-nominal, 1em) * var(--player-name-scale, 1)));
+  display: inline-block;
+  font-size: max(var(--player-name-min, 12px), calc(var(--player-name-nominal, 1em) * var(--player-name-scale, 1)));
+  white-space: nowrap;
+  overflow-wrap: normal;
 }
 .fch-player-name-sep { font-weight: 500; opacity: 0.72; }
+.fch-name-stack {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  line-height: 1.16;
+}
 .sheet select { color: var(--accent); cursor: pointer; background-color: var(--sheet); }
 .sheet input::placeholder, .door-card input::placeholder { color: var(--dim); }
 
@@ -1084,6 +1162,11 @@ dialog.table-menu { --gutter: clamp(14px, 4vw, 24px); background: var(--room); }
 .pt-line .pt-spot > .pc-paper { width: 100%; height: auto; aspect-ratio: 5 / 7; border-radius: 7px; box-shadow: 0 2px 6px rgba(2, 20, 16, 0.45); }
 .pt-line .pc-under .paper { filter: brightness(.82) saturate(.68); }
 .pt-line .pt-picked > .pc-paper { outline: 3px solid #ffd47b; outline-offset: 1px; }
+.pt-book .pt-owner {
+  white-space: nowrap;
+  overflow-wrap: normal;
+  font-size: max(var(--player-name-min, 12px), calc(13px * var(--player-name-scale, 1)));
+}
 .pt-credit { color: #c1ebd7; line-height: 1.2; font-weight: 650; font-size: 13px; }
 .pt-next { text-align: center; margin-top: 12px; }
 .pt-tally { margin-top: 14px; border-top: 1px solid #577e70; padding-top: 16px; }

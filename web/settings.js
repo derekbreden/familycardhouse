@@ -252,18 +252,23 @@ export function openSettings({ prefs = loadPrefs(), kind, onChange, solo = false
 
   function draw() {
     const name = element('label', 'sheet-row');
+    const plate = element('span', 'fch-name-plate is-settings');
     const input = element('input');
     input.type = 'text';
     input.name = 'display_name';
     input.value = prefs.display_name;
     input.autocomplete = 'given-name';
+    input.autocapitalize = 'words';
+    input.spellcheck = false;
+    input.placeholder = 'Your name';
+    plate.append(input);
     const { sync: syncNameInput } = attachPlayerNameInput(input);
     input.onchange = () => {
       change('display_name', input.value);
       input.value = prefs.display_name;
       syncNameInput();
     };
-    name.append(element('span', '', 'Your name'), input);
+    name.append(element('span', '', 'Your name'), plate);
     const reset = element('button', 'plain danger', 'Reset settings');
     reset.type = 'button';
     reset.onclick = async () => {

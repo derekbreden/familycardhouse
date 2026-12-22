@@ -118,14 +118,12 @@ struct BridgePaperTPadView: View {
 
         return VStack(spacing: 0) {
             HStack(spacing: 0) {
-                VStack(spacing: 2) {
+                VStack(spacing: 3) {
                     Text("WE")
-                        .font(.system(size: compact ? 17 : 20, weight: .black, design: .serif))
+                        .font(.system(size: compact ? 18 : 21, weight: .black, design: .serif))
                         .tracking(1.0)
                         .foregroundStyle(ScorePadPalette.inkHeader)
-                    playerNameGroupText(weNameList, separator: " · ", preferred: compact ? 11.5 : 12.5, weight: .medium)
-                        .foregroundStyle(ScorePadPalette.inkMuted)
-                        .multilineTextAlignment(.center)
+                    partnerNameStack(weNameList)
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.top, compact ? 16 : 20)
@@ -135,14 +133,12 @@ struct BridgePaperTPadView: View {
                     .fill(ScorePadPalette.headerRule)
                     .frame(width: 2)
 
-                VStack(spacing: 2) {
+                VStack(spacing: 3) {
                     Text("THEY")
-                        .font(.system(size: compact ? 17 : 20, weight: .black, design: .serif))
+                        .font(.system(size: compact ? 18 : 21, weight: .black, design: .serif))
                         .tracking(1.0)
                         .foregroundStyle(ScorePadPalette.inkHeader)
-                    playerNameGroupText(theyNameList, separator: " · ", preferred: compact ? 11.5 : 12.5, weight: .medium)
-                        .foregroundStyle(ScorePadPalette.inkMuted)
-                        .multilineTextAlignment(.center)
+                    partnerNameStack(theyNameList)
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.top, compact ? 16 : 20)
@@ -218,6 +214,21 @@ struct BridgePaperTPadView: View {
         )
         .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
         .shadow(color: Color.black.opacity(0.42), radius: 18, x: 0, y: 8)
+    }
+
+    private func partnerNameStack(_ names: [String]) -> some View {
+        VStack(spacing: 1) {
+            ForEach(Array(names.enumerated()), id: \.offset) { _, partner in
+                let size = CGFloat(PlayerName.displayFontSize(for: partner, preferred: compact ? 12 : 13))
+                let minScale = CGFloat(PlayerName.minimumScaleFactor(for: partner, nominalSize: Double(size)))
+                Text(partner)
+                    .font(.system(size: size, weight: .medium))
+                    .foregroundStyle(ScorePadPalette.inkMuted)
+                    .lineLimit(1)
+                    .minimumScaleFactor(minScale)
+                    .frame(minHeight: 20)
+            }
+        }
     }
 
     private func aboveColumn(entries: [AboveEntry]) -> some View {
@@ -308,10 +319,13 @@ struct BridgeCompassAuctionPadView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: compact ? 8 : 14) {
+            HStack(spacing: compact ? 4 : 14) {
                 ForEach(order, id: \.self) { comp in
                     let seatName = seatForCompass(comp)
-                    VStack(spacing: 2) {
+                    let displayName = tableSeats.displayName(seatName, selfSeatID: seatID)
+                    let nameSize = CGFloat(PlayerName.displayFontSize(for: displayName, preferred: 16))
+                    let minScale = CGFloat(PlayerName.minimumScaleFactor(for: displayName, nominalSize: Double(nameSize)))
+                    VStack(spacing: 3) {
                         Text(comp)
                             .font(.system(size: compact ? 15 : 17, weight: .black, design: .serif))
                             .foregroundStyle(ScorePadPalette.inkHeader)
@@ -321,10 +335,13 @@ struct BridgeCompassAuctionPadView: View {
                                     .stroke(ScorePadPalette.inkHeader.opacity(0.72), style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
                                     .frame(height: 3)
                             }
-                        Text(tableSeats.displayName(seatName, selfSeatID: seatID))
-                            .font(.system(size: compact ? 9.5 : 10.5, weight: .medium))
+                        Text(displayName)
+                            .font(.system(size: nameSize, weight: .semibold))
+                            .tracking(compact ? -0.3 : 0)
                             .foregroundStyle(ScorePadPalette.inkMuted)
                             .lineLimit(1)
+                            .minimumScaleFactor(minScale)
+                            .frame(minHeight: 20)
                     }
                     .frame(maxWidth: .infinity)
                 }
@@ -335,7 +352,7 @@ struct BridgeCompassAuctionPadView: View {
             if !rows.isEmpty {
                 VStack(spacing: compact ? 6 : 8) {
                     ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                        HStack(spacing: compact ? 8 : 14) {
+                        HStack(spacing: compact ? 4 : 14) {
                             ForEach(0..<4, id: \.self) { cIdx in
                                 callCell(row[cIdx])
                                     .frame(maxWidth: .infinity)
@@ -347,7 +364,7 @@ struct BridgeCompassAuctionPadView: View {
 
             Spacer(minLength: rows.isEmpty ? 72 : 28)
         }
-        .padding(.horizontal, compact ? 16 : 24)
+        .padding(.horizontal, compact ? 8 : 24)
         .padding(.bottom, 14)
         .frame(maxWidth: .infinity)
         .background(

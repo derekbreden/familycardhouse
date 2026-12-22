@@ -49,6 +49,16 @@ func playerNameGroupText(
     return Text(attributed)
 }
 
+func splitPlayerNames(_ raw: String) -> [String] {
+    for sep in [" · ", " / ", " & "] where raw.contains(sep) {
+        let parts = raw.components(separatedBy: sep).filter { !$0.isEmpty }
+        if parts.count > 1 {
+            return parts
+        }
+    }
+    return raw.isEmpty ? [] : [raw]
+}
+
 func playerNameListText(
     _ raw: String,
     preferred: CGFloat,
@@ -292,34 +302,51 @@ struct PaperScorePadView: View {
     }
 
     private var padTableContent: some View {
-        let spacing: CGFloat = isDensePhoneGrid ? 6 : (compact ? 8 : 14)
+        let spacing: CGFloat = isDensePhoneGrid ? 3 : (compact ? 8 : 14)
+        let headerTracking: CGFloat = isDensePhoneGrid ? -0.45 : -0.25
         return VStack(spacing: 0) {
             HStack(alignment: .bottom, spacing: spacing) {
                 ForEach(columns) { col in
-                    let headerPreferred: CGFloat = isDensePhoneGrid ? 13 : (compact ? 15 : 17)
+                    let hasSub = !(col.subtitle?.isEmpty ?? true)
+                    let headerPreferred: CGFloat = hasSub ? (compact ? 17 : 19) : (isDensePhoneGrid ? 16 : (compact ? 16 : 17))
+                    let titleParts = splitPlayerNames(col.title)
                     VStack(spacing: 2) {
-                        playerNameListText(col.title, preferred: headerPreferred, weight: .bold, design: .serif)
-                            .foregroundStyle(ScorePadPalette.inkHeader)
-                            .multilineTextAlignment(.center)
-                            .lineLimit(2)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .padding(.bottom, 3)
-                            .overlay(alignment: .bottom) {
-                                HandDrawnUnderlineShape()
-                                    .stroke(
-                                        ScorePadPalette.inkHeader.opacity(0.72),
-                                        style: StrokeStyle(lineWidth: compact ? 1.3 : 1.5, lineCap: .round)
-                                    )
-                                    .frame(height: 3)
+                        VStack(spacing: 1) {
+                            ForEach(Array((titleParts.isEmpty ? [col.title] : titleParts).enumerated()), id: \.offset) { _, part in
+                                let size = CGFloat(PlayerName.displayFontSize(for: part, preferred: Double(headerPreferred)))
+                                let minScale = CGFloat(PlayerName.minimumScaleFactor(for: part, nominalSize: Double(size)))
+                                Text(part)
+                                    .font(.custom("IowanOldStyle-Bold", fixedSize: size))
+                                    .tracking(headerTracking)
+                                    .foregroundStyle(ScorePadPalette.inkHeader)
+                                    .lineLimit(1)
+                                    .minimumScaleFactor(minScale)
                             }
+                        }
+                        .padding(.bottom, 3)
+                        .overlay(alignment: .bottom) {
+                            HandDrawnUnderlineShape()
+                                .stroke(
+                                    ScorePadPalette.inkHeader.opacity(0.72),
+                                    style: StrokeStyle(lineWidth: compact ? 1.3 : 1.5, lineCap: .round)
+                                )
+                                .frame(height: 3)
+                        }
 
                         if let sub = col.subtitle, !sub.isEmpty {
-                            playerNameListText(sub, preferred: compact ? 11 : 12, weight: .medium)
-                                .foregroundStyle(ScorePadPalette.inkMuted)
-                                .multilineTextAlignment(.center)
-                                .lineLimit(2)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .padding(.top, 1)
+                            let subParts = splitPlayerNames(sub)
+                            VStack(spacing: 1) {
+                                ForEach(Array(subParts.enumerated()), id: \.offset) { _, partner in
+                                    let subSize = CGFloat(PlayerName.displayFontSize(for: partner, preferred: compact ? 12 : 13))
+                                    let subMinScale = CGFloat(PlayerName.minimumScaleFactor(for: partner, nominalSize: Double(subSize)))
+                                    Text(partner)
+                                        .font(.system(size: subSize, weight: .medium))
+                                        .foregroundStyle(ScorePadPalette.inkMuted)
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(subMinScale)
+                                }
+                            }
+                            .padding(.top, 1)
                         }
                     }
                     .frame(maxWidth: .infinity)
@@ -359,15 +386,15 @@ struct PaperScorePadView: View {
 
             if !pitchSummary { Spacer(minLength: rows.isEmpty ? (compact ? 86 : 112) : (compact ? 28 : 40)) }
         }
-        .padding(.horizontal, pitchSummary ? 8 : (isDensePhoneGrid ? 12 : (compact ? 18 : 28)))
+        .padding(.horizontal, pitchSummary ? 6 : (isDensePhoneGrid ? 6 : (compact ? 16 : 28)))
         .padding(.bottom, compact ? 10 : 14)
         .frame(maxWidth: .infinity)
     }
 
     var body: some View {
-        let horizontalPad = pitchSummary ? 16 : (isDensePhoneGrid ? 24 : (compact ? 36 : 56))
-        let colGap: CGFloat = isDensePhoneGrid ? 6 : (compact ? 8 : 14)
-        let minColWidth: CGFloat = compact ? 68 : 82
+        let horizontalPad = pitchSummary ? 12 : (isDensePhoneGrid ? 12 : (compact ? 32 : 56))
+        let colGap: CGFloat = isDensePhoneGrid ? 3 : (compact ? 8 : 14)
+        let minColWidth: CGFloat = compact ? 61 : 82
         let minNeededWidth = CGFloat(columns.count) * minColWidth
             + CGFloat(max(0, columns.count - 1)) * colGap
             + CGFloat(horizontalPad)
@@ -515,11 +542,18 @@ struct PeekingScoreSheetEdge: View {
         return Group {
             switch preview {
             case let .notebook(primaryTitle, primaryHistory, primaryCurrent, peekTitle, peekCurrent):
-                HStack(alignment: .top, spacing: compact ? 8 : 11) {
+                let primaryColW: CGFloat = compact ? 84 : 90
+                let primaryLabel = splitPlayerNames(primaryTitle).first ?? primaryTitle
+                let primarySize = CGFloat(PlayerName.displayFontSize(for: primaryLabel, preferred: 16))
+                let primaryMinScale = CGFloat(PlayerName.minimumScaleFactor(for: primaryLabel, nominalSize: Double(primarySize)))
+                HStack(alignment: .top, spacing: compact ? 6 : 9) {
                     VStack(spacing: compact ? 2 : 3) {
-                        playerNameListText(primaryTitle, preferred: compact ? 11 : 12, weight: .bold, design: .serif)
+                        Text(primaryLabel)
+                            .font(.custom("IowanOldStyle-Bold", fixedSize: primarySize))
+                            .tracking(-0.35)
                             .foregroundStyle(ScorePadPalette.inkHeader)
                             .lineLimit(1)
+                            .minimumScaleFactor(primaryMinScale)
                             .padding(.bottom, 1.5)
                             .overlay(alignment: .bottom) {
                                 HandDrawnUnderlineShape()
@@ -543,12 +577,17 @@ struct PeekingScoreSheetEdge: View {
                             .foregroundStyle(ScorePadPalette.inkPrimary)
                             .lineLimit(1)
                     }
-                    .frame(minWidth: compact ? 34 : 40)
+                    .frame(width: primaryColW)
 
                     if let peekTitle {
+                        let peekLabel = splitPlayerNames(peekTitle).first ?? peekTitle
+                        let peekSize = CGFloat(PlayerName.displayFontSize(for: peekLabel, preferred: 16))
                         VStack(alignment: .leading, spacing: compact ? 2 : 3) {
-                            playerNameListText(peekTitle, preferred: compact ? 11 : 12, weight: .bold, design: .serif)
+                            Text(peekLabel)
+                                .font(.custom("IowanOldStyle-Bold", fixedSize: peekSize))
+                                .tracking(-0.35)
                                 .foregroundStyle(ScorePadPalette.inkHeader.opacity(0.68))
+                                .lineLimit(1)
                                 .fixedSize(horizontal: true, vertical: false)
                                 .padding(.bottom, 1.5)
                                 .overlay(alignment: .bottom) {
@@ -568,12 +607,12 @@ struct PeekingScoreSheetEdge: View {
                                     .fixedSize(horizontal: true, vertical: false)
                             }
                         }
-                        .frame(width: compact ? 20 : 26, alignment: .leading)
+                        .frame(width: compact ? 16 : 22, alignment: .leading)
                         .clipped()
                     }
                 }
-                .padding(.leading, compact ? 10 : 12)
-                .padding(.trailing, peekTitle == nil ? (compact ? 10 : 12) : 0)
+                .padding(.leading, compact ? 8 : 10)
+                .padding(.trailing, peekTitle == nil ? (compact ? 8 : 10) : 0)
                 .padding(.vertical, compact ? 7 : 9)
 
             case let .bridgeTPad(weTotal, theyTotal, detail, detailRed):
@@ -721,7 +760,7 @@ struct TabletopPaperSheet<Content: View>: View {
                                 .frame(maxWidth: 620)
                                 .contentShape(Rectangle())
                                 .onTapGesture {}
-                                .padding(.horizontal, 18)
+                                .padding(.horizontal, 14)
                                 .padding(.bottom, 28)
                         }
                         .frame(maxWidth: .infinity, minHeight: geo.size.height, alignment: .top)

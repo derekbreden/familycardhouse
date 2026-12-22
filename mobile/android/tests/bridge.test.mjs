@@ -64,14 +64,23 @@ test("Settings start around the table and normalize only the supported equipment
   });
   assert.deepEqual(sanitized, DEFAULT_PERSONAL_PREFS);
 
-  // Hard player name length limit and tier scale stay aligned with Web/iOS/Rust.
-  assert.equal(MAX_PLAYER_NAME_LENGTH, 16);
+  // Hard rendered-width player name limit and 2-tier scale stay aligned with Web/iOS/Rust.
+  assert.equal(MAX_PLAYER_NAME_LENGTH, 24);
   const clamped = normalizePersonalPrefs({ display_name: "  Grandma Margaret Rose  " });
-  assert.equal(clamped.display_name, "Grandma Margaret");
+  assert.equal(clamped.display_name, "Grandma M");
+  assert.equal(normalizePersonalPrefs({ display_name: "Christopher" }).display_name, "Christopher");
+  assert.equal(normalizePersonalPrefs({ display_name: "Bredenstein" }).display_name, "Bredenstein");
+  assert.equal(normalizePersonalPrefs({ display_name: "WWWWWWWW" }).display_name, "WWWWWW");
+  assert.equal(normalizePersonalPrefs({ display_name: "iiiiiiiiiiii" }).display_name, "iiiiiiiiiiii");
   assert.equal(playerNameFontSize("May"), 16);
-  assert.equal(playerNameFontSize("Grandpa"), 14);
+  assert.equal(playerNameFontSize("Grandpa"), 16);
+  assert.equal(playerNameFontSize("Uncle Bill"), 16);
   assert.equal(playerNameFontSize("Uncle Bob"), 12);
-  assert.equal(playerNameFontSize("Grandma Margaret"), 10);
+  assert.equal(playerNameFontSize("GRANDPA"), 12);
+  assert.equal(playerNameFontSize("Christopher"), 12);
+  assert.equal(playerNameFontSize("Bredenstein"), 12);
+  assert.equal(playerNameFontSize("iiiiiiiiiiii"), 16);
+  assert.equal(playerNameFontSize("WWWWWW"), 12);
 });
 
 test("parseInviteLink accepts App Links, direct HTTPS IP:port, LAN/loopback, and custom scheme", () => {

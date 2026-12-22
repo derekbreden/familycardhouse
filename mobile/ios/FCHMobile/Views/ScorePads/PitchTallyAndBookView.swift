@@ -157,22 +157,30 @@ struct PitchHandTallySlipView: View {
         let taken = awards.compactMap(\.card).filter { !inHand.contains($0.id) }
         let low = awards.first { $0.category == "low" && !inHand.contains($0.card?.id ?? 0) }?.wonBy
         let lowName = low.map(name)
-        let lowSuffix = state.rules.lowToCaptor ? " took the two" : " kept the two"
-        let caption = lowName.map { $0 + lowSuffix }
-        let hasLabels = !hands.isEmpty || caption != nil
+        let lowSuffix = state.rules.lowToCaptor ? "took the two" : "kept the two"
+        let hasLabels = !hands.isEmpty || lowName != nil
         let groups = hands.count + (taken.isEmpty ? 0 : 1)
         let gaps = max(0, taken.count + hands.flatMap(\.cards).count - groups)
+        let minPileW: CGFloat = hasLabels ? min(countWidth, 76) : countCardWidth
+        let pileCardCounts: [Int] = (taken.isEmpty ? [] : [taken.count]) + hands.map(\.cards.count)
         let space = countWidth - CGFloat(groups) * countCardWidth - CGFloat(max(0, groups - 1)) * 12
         let step = min(countCardWidth + 3, floor(space / CGFloat(max(1, gaps))))
-        let separate = step < countCardWidth * 0.34
+        let projectedRowWidth = pileCardCounts.reduce(CGFloat(0)) { acc, cnt in
+            let cardsW = countCardWidth + CGFloat(max(0, cnt - 1)) * max(0, step)
+            return acc + max(minPileW, cardsW)
+        } + CGFloat(max(0, groups - 1)) * 12
+        let separate = step < countCardWidth * 0.34 || projectedRowWidth > countWidth + 0.5
         let layout = separate ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
                               : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
-        func pile(_ cards: [WireCard], caption: String?, floorName: String?, seat: String?) -> some View {
+        func pile(_ cards: [WireCard], caption: String?, subcaption: String? = nil, floorName: String?, seat: String?) -> some View {
             let stride = separate ? countCardWidth + 3 : max(0, step)
-            let span = min(countWidth, countCardWidth + CGFloat(max(0, cards.count - 1)) * stride)
-            return countPile(cards, seat: seat, caption: caption, floorName: floorName, labels: hasLabels,
+            let cardsSpan = countCardWidth + CGFloat(max(0, cards.count - 1)) * stride
+            let minW: CGFloat = (hasLabels && caption != nil) ? min(countWidth, 76) : countCardWidth
+            let span = min(countWidth, max(minW, cardsSpan))
+            return countPile(cards, seat: seat, caption: caption, subcaption: subcaption, floorName: floorName, labels: hasLabels,
                              moved: moved, complete: complete)
-                .frame(width: span)
+                .frame(minWidth: minW, alignment: .leading)
+                .frame(width: span, alignment: .leading)
         }
         return VStack(alignment: .leading, spacing: tight ? 3 : 6) {
             HStack(alignment: .firstTextBaseline) {
@@ -184,7 +192,7 @@ struct PitchHandTallySlipView: View {
             .font(.system(size: compact ? 16 : 18, weight: .semibold))
             .accessibilityElement(children: .combine)
             layout {
-                if !taken.isEmpty { pile(taken, caption: caption, floorName: lowName, seat: nil) }
+                if !taken.isEmpty { pile(taken, caption: lowName, subcaption: lowName != nil ? lowSuffix : nil, floorName: lowName, seat: nil) }
                 ForEach(hands, id: \.seat) { hand in
                     let seatName = name(hand.seat)
                     pile(hand.cards, caption: seatName, floorName: seatName, seat: hand.seat)
@@ -193,7 +201,7 @@ struct PitchHandTallySlipView: View {
         }
     }
 
-    private func countPile(_ cards: [WireCard], seat: String?, caption: String?, floorName: String?, labels: Bool,
+    private func countPile(_ cards: [WireCard], seat: String?, caption: String?, subcaption: String? = nil, floorName: String?, labels: Bool,
                            moved: Set<UInt32>, complete: Bool) -> some View {
         let width = countCardWidth
         let gaps = CGFloat(max(0, cards.count - 1))
@@ -256,10 +264,23 @@ struct PitchHandTallySlipView: View {
                 let captionSize = floorName != nil
                     ? CGFloat(PlayerName.displayFontSize(for: basis, preferred: compact ? 13 : 15))
                     : (compact ? 13 : 15)
-                Text(captionText)
-                    .font(.system(size: captionSize, weight: .medium))
-                    .lineLimit(1)
-                    .foregroundStyle(HousePalette.textSecondary)
+                let captionMinScale: CGFloat = floorName != nil
+                    ? CGFloat(PlayerName.minimumScaleFactor(for: basis, nominalSize: Double(captionSize)))
+                    : 1.0
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(captionText)
+                        .font(.system(size: captionSize, weight: .semibold))
+                        .lineLimit(1)
+                        .minimumScaleFactor(captionMinScale)
+                        .foregroundStyle(HousePalette.textSecondary)
+                    if let subcaption, !subcaption.isEmpty {
+                        Text(subcaption)
+                            .font(.system(size: compact ? 11 : 12, weight: .medium))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                            .foregroundStyle(HousePalette.textSecondary.opacity(0.85))
+                    }
+                }
             }
         }
     }
@@ -568,8 +589,12 @@ struct PitchTrickBookView: View {
                                         .foregroundStyle(isSelected ? Room.onAccent : Room.ink)
                                     Spacer(minLength: 4)
                                     let creditName = award.wonBy.map(name)
+                                    let creditSize: CGFloat = creditName.map { CGFloat(PlayerName.displayFontSize(for: $0, preferred: 15)) } ?? 15
+                                    let creditMinScale: CGFloat = creditName.map { CGFloat(PlayerName.minimumScaleFactor(for: $0, nominalSize: Double(creditSize))) } ?? 1.0
                                     Text(creditName ?? "Unclaimed")
-                                        .font(.system(size: creditName.map { CGFloat(PlayerName.displayFontSize(for: $0, preferred: 15)) } ?? 15))
+                                        .font(.system(size: creditSize, weight: .medium))
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(creditMinScale)
                                         .foregroundStyle(isSelected ? Room.onAccent.opacity(0.9) : Room.muted)
                                     Text(award.wonBy != nil ? "+\(award.points)" : "–")
                                         .font(.subheadline.bold().monospacedDigit())
@@ -640,7 +665,8 @@ struct PitchScoreReviewPlays: View {
 
     var body: some View {
         let plays = trick.plays
-        let split = cardWidth(for: plays[...]) < 60 ? (plays.count + 1) / 2 : plays.count
+        let minCaptionRowW = CGFloat(plays.count) * 74 + CGFloat(max(0, plays.count - 1)) * 6
+        let split = (cardWidth(for: plays[...]) < 60 || minCaptionRowW > width) ? (plays.count + 1) / 2 : plays.count
         let first = plays.prefix(split)
         let last = plays.dropFirst(split)
         let card = min(cardWidth(for: first), cardWidth(for: last))
@@ -658,12 +684,14 @@ struct PitchScoreReviewPlays: View {
                     PitchReviewStack(play: play, won: play.seat == trick.winner, prefs: prefs,
                                      equalJokers: equalJokers, width: width)
                     let seatLabel = name(play.seat)
-                    let reviewFloor = CGFloat(PlayerName.fontSize(for: seatLabel))
                     let reviewSize = CGFloat(PlayerName.displayFontSize(for: seatLabel, preferred: 14))
+                    let reviewMinScale = CGFloat(PlayerName.minimumScaleFactor(for: seatLabel, nominalSize: Double(reviewSize)))
                     Text(seatLabel).font(.system(size: reviewSize, weight: .semibold))
                         .foregroundStyle(play.seat == trick.winner ? CardHandTone.feltMint : .white)
                         .multilineTextAlignment(.center)
-                        .minimumScaleFactor(reviewFloor / reviewSize).lineLimit(2).frame(width: max(width, 62))
+                        .lineLimit(1)
+                        .minimumScaleFactor(reviewMinScale)
+                        .frame(width: max(width, 74))
                     if selected {
                         Image(systemName: "arrow.up")
                             .foregroundStyle(CardHandTone.feltMint)
@@ -695,7 +723,12 @@ struct PitchTrickReview: View, Identifiable {
                     PitchReviewStack(play: play, won: won, prefs: prefs, equalJokers: equalJokers, width: cardWidth)
                         .frame(width: widest * cardWidth, alignment: .trailing)
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(name(play.seat)).fontWeight(.semibold)
+                        let seatLabel = name(play.seat)
+                        let labelSize = CGFloat(PlayerName.displayFontSize(for: seatLabel, preferred: 16))
+                        Text(seatLabel)
+                            .font(.system(size: labelSize, weight: .semibold))
+                            .lineLimit(1)
+                            .minimumScaleFactor(CGFloat(PlayerName.minimumScaleFactor(for: seatLabel, nominalSize: Double(labelSize))))
                         if won { Text("took the trick").foregroundStyle(Room.muted) }
                     }
                     .fixedSize(horizontal: false, vertical: true)

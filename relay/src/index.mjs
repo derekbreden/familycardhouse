@@ -381,7 +381,68 @@ function safeClose(ws, code = 1000, reason = "") {
   }
 }
 
-const MAX_PLAYER_NAME_LEN = 16;
+const MAX_PLAYER_NAME_LEN = 24;
+const PLAYER_NAME_BACKEND_MAX_EM = 6.35;
+const PLAYER_NAME_CHAR_EM = {
+  " ": 0.25, "!": 0.30, "\"": 0.42, "#": 0.65, "$": 0.61, "%": 0.85, "&": 0.70, "'": 0.24,
+  "(": 0.35, ")": 0.35, "*": 0.48, "+": 0.63, ",": 0.28, "-": 0.41, ".": 0.28, "/": 0.35,
+  "0": 0.61, "1": 0.46, "2": 0.58, "3": 0.60, "4": 0.62, "5": 0.59, "6": 0.60, "7": 0.55,
+  "8": 0.61, "9": 0.60, ":": 0.29, ";": 0.29, "?": 0.52, "@": 0.88,
+  "A": 0.68, "B": 0.64, "C": 0.70, "D": 0.71, "E": 0.59, "F": 0.56, "G": 0.73, "H": 0.72,
+  "I": 0.28, "J": 0.52, "K": 0.65, "L": 0.55, "M": 0.86, "N": 0.72, "O": 0.75, "P": 0.62,
+  "Q": 0.75, "R": 0.64, "S": 0.62, "T": 0.61, "U": 0.71, "V": 0.66, "W": 0.96, "X": 0.65,
+  "Y": 0.64, "Z": 0.62, "_": 0.50,
+  "a": 0.55, "b": 0.60, "c": 0.53, "d": 0.60, "e": 0.56, "f": 0.35, "g": 0.59, "h": 0.58,
+  "i": 0.25, "j": 0.26, "k": 0.54, "l": 0.25, "m": 0.86, "n": 0.58, "o": 0.58, "p": 0.60,
+  "q": 0.60, "r": 0.37, "s": 0.50, "t": 0.36, "u": 0.58, "v": 0.53, "w": 0.77, "x": 0.52,
+  "y": 0.53, "z": 0.50,
+};
+
+function playerNameCharEm(ch) {
+  if (Object.prototype.hasOwnProperty.call(PLAYER_NAME_CHAR_EM, ch)) {
+    return PLAYER_NAME_CHAR_EM[ch];
+  }
+  const cp = ch.codePointAt(0) ?? 0;
+  if (cp >= 0x1100 && (
+    cp <= 0x115f || (cp >= 0x2e80 && cp <= 0xa4cf) ||
+    (cp >= 0xac00 && cp <= 0xd7a3) || (cp >= 0xf900 && cp <= 0xfaff) ||
+    (cp >= 0x1f300 && cp <= 0x1faff)
+  )) {
+    return 1.0;
+  }
+  return 0.58;
+}
+
+function sanitizePlayerName(raw, fallback) {
+  if (typeof raw !== "string") return fallback;
+  let cleaned = "";
+  let prevSpace = false;
+  for (const ch of raw) {
+    const cp = ch.codePointAt(0) ?? 0;
+    if (cp < 32 || cp === 127) continue;
+    if (/\s/.test(ch)) {
+      if (!cleaned.length || prevSpace) continue;
+      cleaned += " ";
+      prevSpace = true;
+    } else {
+      cleaned += ch;
+      prevSpace = false;
+    }
+  }
+  let out = "";
+  let em = 0;
+  let count = 0;
+  for (const ch of cleaned.trim()) {
+    if (count >= MAX_PLAYER_NAME_LEN) break;
+    const w = playerNameCharEm(ch);
+    if (em + w > PLAYER_NAME_BACKEND_MAX_EM + 0.005) break;
+    out += ch;
+    em += w;
+    count += 1;
+  }
+  const trimmed = out.trim();
+  return trimmed.length > 0 ? trimmed : fallback;
+}
 
 function sanitizeLabel(raw, fallback, maxLen = 64) {
   if (typeof raw !== "string") return fallback;
@@ -1168,7 +1229,7 @@ async function provisionManagedHouse(env, origin, opts) {
     "Family Card House",
     64,
   );
-  const hostName = sanitizeLabel(opts.hostName, "Host", MAX_PLAYER_NAME_LEN);
+  const hostName = sanitizePlayerName(opts.hostName, "Host");
   const adminToken = opts.adminToken || randomHex(24);
   const adminTokenHash = await sha256Hex(adminToken);
   const inviteCode = currentInvitation(opts.bundle?.house)?.code || "";
@@ -4529,7 +4590,7 @@ export class ManagedHouseRoom {
       (i.expires_at_ms == null || Date.now() < i.expires_at_ms))) {
       identity = {
         seat_id: `guest_${randomHex(6)}`,
-        name: sanitizeLabel(url.searchParams.get("name"), "Guest", MAX_PLAYER_NAME_LEN),
+        name: sanitizePlayerName(url.searchParams.get("name"), "Guest"),
         role: "spectator",
       };
     }

@@ -108,13 +108,14 @@ struct PitchBackTrace: View {
                     ? " kept none"
                     : (entry.draws > 0 ? " drew \(entry.draws)" : "") + (entry.burns > 0 ? " burned \(entry.burns)" : "")
                 let baseSize = min(19, max(13, width * 0.042))
-                let entryFloor = CGFloat(PlayerName.fontSize(for: entry.name))
                 let entrySize = CGFloat(PlayerName.displayFontSize(for: entry.name, preferred: Double(baseSize)))
+                let entryMinScale = CGFloat(PlayerName.minimumScaleFactor(for: entry.name, nominalSize: Double(entrySize)))
                 HStack(spacing: min(10, width * 0.017)) {
                     Text(entry.name)
                         .font(.system(size: entrySize, weight: .bold))
                         .lineLimit(1)
-                        .minimumScaleFactor(entryFloor / entrySize)
+                        .minimumScaleFactor(entryMinScale)
+                        .layoutPriority(1)
                     if keptNone {
                         Text("kept none").lineLimit(1).fixedSize()
                     } else {

@@ -52,26 +52,71 @@ final class FCHMobileCoreTests: XCTestCase {
     }
 
     func testPlayerNameHardLimitAndTieredSizingContract() {
-        XCTAssertEqual(PlayerName.maxLength, 16)
-        XCTAssertEqual(PlayerName.sanitize("  Grandma Margaret Rose  "), "Grandma Margaret")
-        XCTAssertEqual(PlayerName.clampTyping("Uncle "), "Uncle ")
-        XCTAssertEqual(PlayerName.clampTyping("Grandma Margaret Rose"), "Grandma Margaret")
+        XCTAssertEqual(PlayerName.inkWidth, 72)
+        XCTAssertEqual(PlayerName.tier1Size, 16)
+        XCTAssertEqual(PlayerName.tier2Size, 12)
+        XCTAssertEqual(PlayerName.tiers.count, 2)
+        XCTAssertEqual(PlayerName.tiers[0].fontSize, 16)
+        XCTAssertEqual(PlayerName.tiers[1].fontSize, 12)
+        XCTAssertEqual(PlayerName.tiers[1].scaleRatio, 0.75, accuracy: 0.0001)
 
+        // Proportional width drives tiering (NOT character count):
+        // 10 narrow chars ("Uncle Bill") stay Tier 1 (16pt), while 9 wider chars ("Uncle Bob") drop to Tier 2 (12pt).
         XCTAssertEqual(PlayerName.fontSize(for: ""), 16)
         XCTAssertEqual(PlayerName.fontSize(for: "May"), 16)
         XCTAssertEqual(PlayerName.fontSize(for: "Frank"), 16)
-        XCTAssertEqual(PlayerName.fontSize(for: "Arthur"), 14)
-        XCTAssertEqual(PlayerName.fontSize(for: "Grandpa"), 14)
-        XCTAssertEqual(PlayerName.fontSize(for: "Jennifer"), 14)
+        XCTAssertEqual(PlayerName.fontSize(for: "Lillian"), 16)
+        XCTAssertEqual(PlayerName.fontSize(for: "Grandpa"), 16)
+        XCTAssertEqual(PlayerName.fontSize(for: "Uncle Bill"), 16)
+        XCTAssertEqual(PlayerName.fontSize(for: "iiiiiiiiiiii"), 16)
+        XCTAssertEqual(PlayerName.tier(for: "Uncle Bill").index, 0)
+
+        XCTAssertEqual(PlayerName.fontSize(for: "GRANDPA"), 12)
         XCTAssertEqual(PlayerName.fontSize(for: "Uncle Bob"), 12)
         XCTAssertEqual(PlayerName.fontSize(for: "Christopher"), 12)
-        XCTAssertEqual(PlayerName.fontSize(for: "Grandmother"), 12)
-        XCTAssertEqual(PlayerName.fontSize(for: "Uncle Charlie"), 10)
-        XCTAssertEqual(PlayerName.fontSize(for: "Grandma Margaret"), 10)
+        XCTAssertEqual(PlayerName.fontSize(for: "Bredenstein"), 12)
+        XCTAssertEqual(PlayerName.tier(for: "Uncle Bob").index, 1)
 
-        for sample in ["May", "Grandpa", "Uncle Bob", "Grandma Margaret"] {
+        // Christopher, Bredenstein, and 6 W's fit in 72pt @ 12pt; 7 W's hit the wall.
+        XCTAssertTrue(PlayerName.fits("Christopher"))
+        XCTAssertTrue(PlayerName.fits("Bredenstein"))
+        XCTAssertEqual(PlayerName.sanitize("Christopher"), "Christopher")
+        XCTAssertEqual(PlayerName.sanitize("Bredenstein"), "Bredenstein")
+        XCTAssertTrue(PlayerName.fits("WWWWWW"))
+        XCTAssertFalse(PlayerName.fits("WWWWWWW"))
+        XCTAssertEqual(PlayerName.clampTyping("WWWWWWWW"), "WWWWWW")
+        XCTAssertEqual(PlayerName.clampTyping("iiiiiiiiiiii"), "iiiiiiiiiiii")
+        XCTAssertLessThan(PlayerName.clampTyping("WWWWWWWW").count, PlayerName.clampTyping("iiiiiiiiiiii").count)
+
+        // Wide multi-word names clamp strictly by width (shorter than 16 chars).
+        let clampedGrandma = PlayerName.clampTyping("Grandma Margaret")
+        XCTAssertEqual(clampedGrandma, "Grandma M")
+        XCTAssertLessThan(clampedGrandma.count, 16)
+        XCTAssertTrue(PlayerName.fits(clampedGrandma))
+        XCTAssertEqual(PlayerName.sanitize("  Grandma Margaret Rose  "), "Grandma M")
+
+        // Live space normalization: preserve single mid-word/trailing space while rejecting leading/double spaces.
+        XCTAssertEqual(PlayerName.clampTyping("   "), "")
+        XCTAssertEqual(PlayerName.clampTyping("  Uncle"), "Uncle")
+        XCTAssertEqual(PlayerName.clampTyping("Uncle "), "Uncle ")
+        XCTAssertEqual(PlayerName.clampTyping("Uncle   Bob"), "Uncle Bob")
+        XCTAssertEqual(PlayerName.clampTyping("Jo\nLee\t!"), "Jo Lee !")
+        XCTAssertEqual(PlayerName.sanitize("  Uncle  Bob  "), "Uncle Bob")
+
+        // Calibrated fallback em-width table tracks CoreText SF Pro Semibold within ~2.5% across canonical names.
+        for sample in ["Grandpa", "GRANDPA", "Lillian", "Uncle Bill", "Uncle Bob", "Christopher", "Bredenstein", "WWWWWW", "iiiiiiiiiiii", "Grandma M"] {
+            let ct16 = PlayerName.measureWidth(sample, fontSize: 16)
+            let est16 = PlayerName.estimateProportionalWidth(sample, fontSize: 16)
+            XCTAssertLessThanOrEqual(abs(est16 - ct16) / ct16, 0.025, "16pt fallback drift for '\(sample)'")
+            let ct12 = PlayerName.measureWidth(sample, fontSize: 12)
+            let est12 = PlayerName.estimateProportionalWidth(sample, fontSize: 12)
+            XCTAssertLessThanOrEqual(abs(est12 - ct12) / ct12, 0.025, "12pt fallback drift for '\(sample)'")
+        }
+
+        // Display size floor guarantee everywhere: >= tier size (16pt Tier 1, 12pt Tier 2).
+        for sample in ["May", "Grandpa", "Uncle Bill", "Uncle Bob", "Christopher", "Bredenstein", "Grandma M"] {
             let floor = PlayerName.fontSize(for: sample)
-            for preferred in [9.5, 11.0, 12.0, 15.0, 21.0] {
+            for preferred in [9.5, 11.0, 12.0, 15.0, 16.0, 21.0] {
                 let displayed = PlayerName.displayFontSize(for: sample, preferred: preferred)
                 XCTAssertGreaterThanOrEqual(displayed, floor)
                 let minRendered = displayed * PlayerName.minimumScaleFactor(for: sample, nominalSize: displayed)

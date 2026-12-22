@@ -920,29 +920,80 @@ impl HouseStore {
     }
 }
 
-/// Hard character limit for every player display name across all tables and devices.
-pub const MAX_PLAYER_NAME_LEN: usize = 16;
+/// Maximum safe Unicode codepoints accepted for a player display name (for ultra-narrow glyphs like `i`/`l`).
+pub const MAX_PLAYER_NAME_LEN: usize = 24;
+/// Canonical Tier 1 -> Tier 2 threshold in ems (`72px / 16px = 4.50em`).
+pub const PLAYER_NAME_TIER1_MAX_EM: f64 = 4.50;
+/// Canonical UI static-width ceiling in ems at Tier 2 (`72px / 12px = 6.00em`).
+pub const PLAYER_NAME_MAX_EM: f64 = 6.00;
+/// Cross-OS backend width ceiling (small +0.35em buffer for font kerning differences between SF Pro / Segoe UI / Roboto).
+pub const PLAYER_NAME_BACKEND_MAX_EM: f64 = 6.35;
+
+/// Empirically calibrated 600-weight proportional advance (in ems) matching Web/iOS SF Pro & Segoe UI.
+pub fn player_name_char_em(c: char) -> f64 {
+    match c {
+        ' ' => 0.246,
+        '!' => 0.322,
+        '\'' | '\u{2019}' | '.' => 0.311,
+        '-' => 0.460,
+        '&' => 0.714,
+        '_' => 0.593,
+        '0' => 0.647, '1' => 0.476, '2' => 0.610, '3' => 0.635, '4' => 0.653,
+        '5' => 0.629, '6' => 0.648, '7' => 0.573, '8' => 0.656, '9' => 0.648,
+        'A' => 0.693, 'B' => 0.662, 'C' => 0.713, 'D' => 0.721, 'E' => 0.594, 'F' => 0.569, 'G' => 0.736,
+        'H' => 0.750, 'I' => 0.282, 'J' => 0.561, 'K' => 0.673, 'L' => 0.566, 'M' => 0.876, 'N' => 0.740,
+        'O' => 0.762, 'P' => 0.641, 'Q' => 0.762, 'R' => 0.661, 'S' => 0.643, 'T' => 0.632, 'U' => 0.733,
+        'V' => 0.686, 'W' => 0.976, 'X' => 0.693, 'Y' => 0.671, 'Z' => 0.651,
+        'a' => 0.558, 'b' => 0.620, 'c' => 0.559, 'd' => 0.620, 'e' => 0.571, 'f' => 0.373, 'g' => 0.614,
+        'h' => 0.598, 'i' => 0.254, 'j' => 0.254, 'k' => 0.563, 'l' => 0.261, 'm' => 0.892, 'n' => 0.593,
+        'o' => 0.590, 'p' => 0.615, 'q' => 0.615, 'r' => 0.397, 's' => 0.533, 't' => 0.376, 'u' => 0.593,
+        'v' => 0.550, 'w' => 0.803, 'x' => 0.542, 'y' => 0.560, 'z' => 0.538,
+        c if ('\u{0300}'..='\u{036f}').contains(&c) || c == '\u{fe0f}' || c == '\u{200d}' => 0.0,
+        c if (c as u32) >= 0x2e80 => 1.0,
+        c if c.is_uppercase() => 0.680,
+        _ => 0.580,
+    }
+}
+
+pub fn player_name_em_width(s: &str) -> f64 {
+    s.chars().map(player_name_char_em).sum()
+}
 
 pub fn sanitize_player_name(raw: &str) -> String {
-    let cleaned: String = raw
-        .chars()
-        .filter_map(|c| {
-            if matches!(c, '\r' | '\n' | '\t') {
-                Some(' ')
-            } else if c.is_control() {
-                None
-            } else {
-                Some(c)
+    let mut normalized = String::new();
+    let mut prev_space = false;
+    for c in raw.chars() {
+        if c.is_control() {
+            if matches!(c, '\r' | '\n' | '\t') && !normalized.is_empty() && !prev_space {
+                normalized.push(' ');
+                prev_space = true;
             }
-        })
-        .collect();
-    cleaned
-        .trim()
-        .chars()
-        .take(MAX_PLAYER_NAME_LEN)
-        .collect::<String>()
-        .trim_end()
-        .to_string()
+            continue;
+        }
+        if c.is_whitespace() {
+            if normalized.is_empty() || prev_space {
+                continue;
+            }
+            normalized.push(' ');
+            prev_space = true;
+        } else {
+            normalized.push(c);
+            prev_space = false;
+        }
+    }
+    let mut out = String::new();
+    let mut width = 0.0;
+    let mut count = 0usize;
+    for c in normalized.trim().chars() {
+        let w = player_name_char_em(c);
+        if count + 1 > MAX_PLAYER_NAME_LEN || width + w > PLAYER_NAME_BACKEND_MAX_EM + 1e-6 {
+            break;
+        }
+        out.push(c);
+        width += w;
+        count += 1;
+    }
+    out.trim_end().to_string()
 }
 
 fn sanitize_name(raw: &str) -> String {
@@ -1201,16 +1252,25 @@ mod tests {
     }
 
     #[test]
-    fn player_names_enforce_hard_character_limit() {
-        assert_eq!(MAX_PLAYER_NAME_LEN, 16);
+    fn player_names_enforce_proportional_rendered_width_limit() {
         assert_eq!(sanitize_player_name("  Grandpa  "), "Grandpa");
-        assert_eq!(
-            sanitize_player_name("Grandma Margaret Rose"),
-            "Grandma Margaret"
-        );
+        assert_eq!(sanitize_player_name("Uncle Bill"), "Uncle Bill");
+        assert_eq!(sanitize_player_name("Uncle Bob"), "Uncle Bob");
+        assert_eq!(sanitize_player_name("Christopher"), "Christopher");
+        assert_eq!(sanitize_player_name("Bredenstein"), "Bredenstein");
         assert_eq!(sanitize_player_name("Jo\nLee\t!"), "Jo Lee !");
+        // Proportional width: wide W stops far earlier than narrow i
+        let w_cap = sanitize_player_name("WWWWWWWWWWWW");
+        let i_cap = sanitize_player_name("iiiiiiiiiiiiiiii");
+        assert!(w_cap.chars().count() < i_cap.chars().count());
+        assert_eq!(w_cap, "WWWWWW");
+        // Grandma Margaret is trimmed by rendered width (shorter than 16 chars)
+        let gm = sanitize_player_name("Grandma Margaret Rose");
+        assert!(gm.chars().count() < 16, "got {gm}");
+        assert!(player_name_em_width(&gm) <= PLAYER_NAME_BACKEND_MAX_EM + 1e-6);
+
         let mut house = House::new("Sunday House", "Grandfather Bartholomew");
-        assert_eq!(house.host_seat().unwrap().name, "Grandfather Bart");
+        assert!(player_name_em_width(&house.host_seat().unwrap().name) <= PLAYER_NAME_BACKEND_MAX_EM + 1e-6);
         open(&mut house, GameKind::Pitch);
         let code = house.create_invite("Open", false, None, None).code;
         let JoinOutcome::Seated(seat) = house
@@ -1219,7 +1279,7 @@ mod tests {
         else {
             panic!("expected seated guest");
         };
-        assert_eq!(seat.name, "Auntie Elizabeth");
-        assert_eq!(seat.name.chars().count(), MAX_PLAYER_NAME_LEN);
+        assert!(seat.name.chars().count() < 16, "got {}", seat.name);
+        assert!(player_name_em_width(&seat.name) <= PLAYER_NAME_BACKEND_MAX_EM + 1e-6);
     }
 }

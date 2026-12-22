@@ -133,6 +133,7 @@ const SAMPLES = [
   { name: 'Uncle Bill', note: '10 narrow · T1' },
   { name: 'Uncle Bob', note: '9 wide · T2' },
   { name: 'GRANDPA', note: '7 caps · T2' },
+  { name: 'Bredenstein', note: '11 · T2 edge' },
   { name: 'Christopher', note: '11 · T2 edge' },
   { name: 'Grandma Margaret', note: 'hits wall' },
   { name: 'WWWWWW', note: '6 wide · T2' },
@@ -255,12 +256,17 @@ function attachStaticWidthEditor(input) {
   let lastSelEnd = state.name.length;
   let composing = false;
 
+  const pinScroll = () => {
+    if (input.scrollLeft !== 0) input.scrollLeft = 0;
+  };
   const rememberSelection = () => {
     lastSelStart = input.selectionStart ?? input.value.length;
     lastSelEnd = input.selectionEnd ?? input.value.length;
+    pinScroll();
   };
 
   input.addEventListener('keydown', rememberSelection);
+  input.addEventListener('keyup', pinScroll);
   input.addEventListener('pointerup', rememberSelection);
   input.addEventListener('focus', () => {
     lastValid = state.name;
@@ -290,6 +296,7 @@ function attachStaticWidthEditor(input) {
       lastValid = normalized;
       rememberSelection();
       syncEditorVisuals(input);
+      pinScroll();
       renderAllPlaces();
       return;
     }
@@ -310,6 +317,7 @@ function attachStaticWidthEditor(input) {
       rememberSelection();
       triggerWallTock(input);
       syncEditorVisuals(input);
+      pinScroll();
       renderAllPlaces();
       return;
     }
@@ -321,6 +329,7 @@ function attachStaticWidthEditor(input) {
     input.setSelectionRange(clampedStart, clampedEnd);
     triggerWallTock(input);
     syncEditorVisuals(input);
+    pinScroll();
   }
 
   input.addEventListener('input', (e) => handleChange(e.inputType || ''));
@@ -332,6 +341,7 @@ function attachStaticWidthEditor(input) {
       syncEditorVisuals();
       renderAllPlaces();
     }
+    pinScroll();
   });
 }
 

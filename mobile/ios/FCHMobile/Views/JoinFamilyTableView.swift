@@ -7,6 +7,8 @@ struct JoinFamilyTableView: View {
     @State private var joinAudio = true
     @State private var joinCamera = true
     @State private var nameError: String? = nil
+    @State private var wallTock = false
+    @State private var wallTockToken = UUID()
     @State private var renaming: HouseBookmark?
     @State private var renameText = ""
     @State private var removing: HouseBookmark?
@@ -129,7 +131,10 @@ struct JoinFamilyTableView: View {
         .onChange(of: session.doorway?.id) { _, _ in syncDoorwayDefaults() }
         .onChange(of: name) { _, next in
             let clamped = PlayerName.clampTyping(next)
-            if clamped != next { name = clamped }
+            if clamped != next {
+                name = clamped
+                triggerWallTock()
+            }
             if nameError != nil { nameError = nil }
         }
         .alert("Rename saved table", isPresented: Binding(
@@ -267,6 +272,30 @@ struct JoinFamilyTableView: View {
         .padding(.bottom, 22)
     }
 
+    private func triggerWallTock() {
+        HouseHaptics.soft()
+        let token = UUID()
+        wallTockToken = token
+        if reduceMotion {
+            wallTock = true
+        } else {
+            withAnimation(.easeOut(duration: 0.08)) {
+                wallTock = true
+            }
+        }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(240))
+            guard wallTockToken == token else { return }
+            if reduceMotion {
+                wallTock = false
+            } else {
+                withAnimation(.easeOut(duration: 0.16)) {
+                    wallTock = false
+                }
+            }
+        }
+    }
+
     private func submit() { submit(callOnly: false) }
 
     private func submit(callOnly: Bool) {
@@ -299,35 +328,18 @@ struct JoinFamilyTableView: View {
             ProgressView("Opening your invitation…").tint(.white).padding(.top, 24)
         case let .readyToEnter(house, knock):
             game(context, house: house)
-            Text("Your name at the table").font(.body.weight(.semibold))
-                .frame(maxWidth: .infinity, alignment: .leading).padding(.bottom, 7)
-            let nameFontSize = CGFloat(PlayerName.fontSize(for: name))
-            let nameTier = PlayerName.tierIndex(for: name)
-            TextField("Your name", text: $name)
-                .font(.system(size: nameFontSize, weight: .semibold))
-                .animation(reduceMotion ? nil : .easeInOut(duration: 0.14), value: nameTier)
-                .autocorrectionDisabled().textFieldStyle(.plain).focused($focused, equals: .name)
-                .multilineTextAlignment(.leading)
-                .foregroundStyle(HousePalette.brandInk).tint(HousePalette.brandInk)
-                .padding(.horizontal, 12).frame(height: 50)
-                .background(HousePalette.brandCreamCard, in: RoundedRectangle(cornerRadius: 8))
-                .overlay(RoundedRectangle(cornerRadius: 8)
-                    .strokeBorder(
-                        nameError != nil ? Self.feltWarning : (focused == .name ? HousePalette.brandPlayGold : .clear),
-                        lineWidth: 3
-                    ))
-                .environment(\.colorScheme, .light)
-                .padding(.bottom, nameError == nil ? 12 : 6)
-                .submitLabel(.go).onSubmit(submit)
-                #if os(iOS)
-                .textContentType(.givenName)
-                #endif
+            Text("Your name at the table")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(HousePalette.brandCreamText)
+                .padding(.bottom, 10)
+            doorwaySelfSeatPreview
+                .padding(.bottom, nameError == nil ? 16 : 8)
             if let nameError {
                 Text(nameError)
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(Self.feltWarning)
-                    .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity)
                     .padding(.bottom, 12)
             }
             let destination = context.joinsGame ? context.invitation?.game.shortTitle ?? "game" : "the call"
@@ -402,6 +414,101 @@ struct JoinFamilyTableView: View {
             Text(message).foregroundStyle(HousePalette.brandSageText).padding(.bottom, 22)
             Button("Use another invitation") { session.cancelDoorway() }
                 .buttonStyle(InvitationButton())
+        }
+    }
+
+    private var doorwaySelfSeatPreview: some View {
+        let nameFontSize = CGFloat(PlayerName.fontSize(for: name))
+        let nameTier = PlayerName.tierIndex(for: name)
+        let frameShape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        let plateShape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+        let external = session.personalPrefs.videoLayout == .externalCall
+        let cameraOn = !external && joinCamera
+        let audioOnly = !external && !joinCamera && joinAudio
+        let iconName = external ? "phone.fill" : (cameraOn ? "video.fill" : "video.slash")
+        let plateBorderColor: Color = nameError != nil
+            ? Self.feltWarning
+            : (wallTock
+                ? HousePalette.brandPlayGold
+                : (focused == .name ? HousePalette.brandPlayGold : HousePalette.brandInk.opacity(0.24)))
+
+        return ZStack(alignment: .bottom) {
+            LinearGradient(
+                colors: [Color(red: 0.12, green: 0.21, blue: 0.18), Color(red: 0.06, green: 0.11, blue: 0.10)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+            .overlay {
+                HStack(spacing: 6) {
+                    Image(systemName: iconName)
+                    if audioOnly {
+                        Image(systemName: "mic.fill")
+                            .foregroundStyle(HousePalette.liveEmerald)
+                    }
+                }
+                .font(.system(size: 24, weight: .medium))
+                .foregroundStyle(.white.opacity(cameraOn ? 0.78 : 0.60))
+                .padding(.bottom, 30)
+                .accessibilityHidden(true)
+            }
+            .frame(width: 148, height: 111)
+            .clipShape(frameShape)
+            .overlay {
+                frameShape.strokeBorder(
+                    focused == .name ? HousePalette.brandPlayGold.opacity(0.75) : .white.opacity(0.26),
+                    style: StrokeStyle(
+                        lineWidth: focused == .name ? 1.6 : 1.1,
+                        dash: cameraOn ? [] : [4.5, 3.5]
+                    )
+                )
+            }
+            .shadow(color: .black.opacity(0.30), radius: 10, y: 4)
+
+            TextField(
+                "Your name",
+                text: $name,
+                prompt: Text("Your name")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(HousePalette.brandInk.opacity(0.45))
+            )
+            .font(.system(size: nameFontSize, weight: .semibold))
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.14), value: nameTier)
+            .autocorrectionDisabled()
+            .textFieldStyle(.plain)
+            .focused($focused, equals: .name)
+            .multilineTextAlignment(.center)
+            .foregroundStyle(HousePalette.brandInk)
+            .tint(HousePalette.brandInk)
+            .frame(width: 88, height: 34)
+            .frame(width: 96, height: 34)
+            .background(HousePalette.brandCreamCard, in: plateShape)
+            .overlay {
+                plateShape.strokeBorder(
+                    plateBorderColor,
+                    lineWidth: (nameError != nil || wallTock || focused == .name) ? 2 : 1
+                )
+            }
+            .overlay(alignment: .trailing) {
+                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                    .fill(HousePalette.brandPlayGold)
+                    .frame(width: 3, height: 22)
+                    .padding(.trailing, 2)
+                    .opacity(wallTock ? 1 : 0)
+                    .allowsHitTesting(false)
+            }
+            .environment(\.colorScheme, .light)
+            .offset(x: wallTock && !reduceMotion ? 1.5 : 0)
+            .padding(.bottom, 6)
+            .submitLabel(.go)
+            .onSubmit(submit)
+            #if os(iOS)
+            .textContentType(.givenName)
+            #endif
+        }
+        .frame(width: 148, height: 111)
+        .contentShape(frameShape)
+        .onTapGesture {
+            focused = .name
         }
     }
 

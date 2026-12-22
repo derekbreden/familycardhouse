@@ -1,6 +1,6 @@
 import { resolveGameRules, summarizeRules, openRules, gamePiece } from './rules-ui.js';
 import { applyPrefs, loadPrefs, savePrefs, openSettings, confirmChoice, element, tableMenu, bindDialogBackdrop, blurPointerFocus, focusIfKeyboard } from './settings.js';
-import { attachPlayerNameInput, sanitizePlayerName } from './player-name.js';
+import { attachPlayerNameInput, playerNameSpan, sanitizePlayerName } from './player-name.js';
 import { linkQR } from './qr.js';
 import { VideoHangout } from './video.js';
 import { roadBack } from './games/pitch-deck.js';
@@ -476,6 +476,12 @@ function prepareEntry(code, info, seat = null, isPrivate = false) {
   name.disabled = Boolean(seat);
   name.value = seat?.name || state.prefs.display_name;
   const { sync: syncGuestName } = attachPlayerNameInput(name);
+  const chairFrame = el('door-name')?.querySelector('.door-chair-frame');
+  if (chairFrame) {
+    chairFrame.onclick = e => {
+      if (!name.disabled && e.target !== name) name.focus();
+    };
+  }
   mic.checked = !external && state.prefs.auto_join_audio;
   cam.checked = !external && state.prefs.auto_join_camera && state.prefs.video_layout !== 'audio_only';
   const plan = info.invitation;
@@ -1124,10 +1130,11 @@ function adminButton(label, path, work, danger = false, status = 'host-status') 
 function seatRow(seat, self, online) {
   const item = element('li');
   const name = seat.name;
-  const display = name + (seat.id === self ? ' (you)' : '');
   const status = seat.role === 'host' && name.toLowerCase() !== 'host' ? 'Host'
     : seat.role === 'co_host' ? 'Co-host' : online || seat.id === self ? 'Here' : 'Away';
-  const title = element('span', '', display);
+  const title = element('span');
+  title.append(playerNameSpan(name));
+  if (seat.id === self) title.append(' (you)');
   const where = element('span', 'muted', status);
   if (seat.id === self || seat.role === 'host') {
     item.className = 'sheet-row';

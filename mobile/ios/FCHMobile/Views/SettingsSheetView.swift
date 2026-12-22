@@ -8,7 +8,33 @@ struct SettingsSheetView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var originalName: String?
     @State private var confirmingReset = false
+    @State private var wallTock = false
+    @State private var wallTockToken = UUID()
     @FocusState private var editingName: Bool
+
+    private func triggerWallTock() {
+        HouseHaptics.soft()
+        let token = UUID()
+        wallTockToken = token
+        if reduceMotion {
+            wallTock = true
+        } else {
+            withAnimation(.easeOut(duration: 0.08)) {
+                wallTock = true
+            }
+        }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(240))
+            guard wallTockToken == token else { return }
+            if reduceMotion {
+                wallTock = false
+            } else {
+                withAnimation(.easeOut(duration: 0.16)) {
+                    wallTock = false
+                }
+            }
+        }
+    }
 
     var body: some View {
         RoomSheet(title: "Settings") {
@@ -72,40 +98,63 @@ struct SettingsSheetView: View {
                 HStack(spacing: 12) {
                     Text("Your name")
                         .font(.body)
+                        .foregroundStyle(Room.ink)
                         .allowsHitTesting(false)
+                    Spacer(minLength: 8)
                     let nameFontSize = CGFloat(PlayerName.fontSize(for: session.personalPrefs.displayName))
                     let nameTier = PlayerName.tierIndex(for: session.personalPrefs.displayName)
+                    let plateShape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    let plateBorderColor: Color = wallTock
+                        ? HousePalette.brandPlayGold
+                        : (editingName ? Room.accent : Color(red: 194.0 / 255.0, green: 185.0 / 255.0, blue: 165.0 / 255.0))
                     TextField(
                         "Name",
                         text: $session.personalPrefs.displayName,
-                        prompt: Text("Name").foregroundStyle(Room.muted)
+                        prompt: Text("Name")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(HousePalette.brandInk.opacity(0.45))
                     )
                     .font(.system(size: nameFontSize, weight: .semibold))
                     .animation(reduceMotion ? nil : .easeInOut(duration: 0.14), value: nameTier)
                     .focused($editingName)
-                    .foregroundStyle(Room.ink)
-                    .tint(Room.accent)
+                    .foregroundStyle(HousePalette.brandInk)
+                    .tint(HousePalette.brandInk)
                     .textFieldStyle(.plain)
-                    .multilineTextAlignment(.trailing)
+                    .multilineTextAlignment(.center)
                     .autocorrectionDisabled()
                     .submitLabel(.done)
                     #if os(iOS)
                     .textContentType(.name)
                     #endif
+                    .frame(width: 88, height: 34)
+                    .frame(width: 96, height: 34)
+                    .background(HousePalette.brandCreamCard, in: plateShape)
+                    .overlay {
+                        plateShape.strokeBorder(
+                            plateBorderColor,
+                            lineWidth: (wallTock || editingName) ? 2 : 1.1
+                        )
+                    }
+                    .overlay(alignment: .trailing) {
+                        RoundedRectangle(cornerRadius: 2, style: .continuous)
+                            .fill(HousePalette.brandPlayGold)
+                            .frame(width: 3, height: 22)
+                            .padding(.trailing, 2)
+                            .opacity(wallTock ? 1 : 0)
+                            .allowsHitTesting(false)
+                    }
+                    .environment(\.colorScheme, .light)
+                    .offset(x: wallTock && !reduceMotion ? 1.5 : 0)
                     .onChange(of: session.personalPrefs.displayName) { _, next in
                         let clamped = PlayerName.clampTyping(next)
                         if clamped != next {
                             session.personalPrefs.displayName = clamped
+                            triggerWallTock()
                         }
                     }
                     .onSubmit { editingName = false }
                     .accessibilityLabel("Your name")
                     .accessibilityHidden(!editingName)
-                    Image(systemName: "pencil")
-                        .font(.body)
-                        .foregroundStyle(Room.accent)
-                        .accessibilityHidden(true)
-                        .allowsHitTesting(false)
                 }
                 .frame(height: 54)
                 .allowsHitTesting(editingName)

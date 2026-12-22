@@ -29,9 +29,17 @@
       <div id="door-art" aria-hidden="true"></div>
       <p id="door-rules"></p>
       <form id="join-form" class="join-form hidden">
-        <div id="door-name">
-          <label for="guest-name">Your name at the table</label>
-          <input id="guest-name" class="fch-name-input" type="text" maxlength="16" autocomplete="given-name" autocapitalize="words" spellcheck="false" required>
+        <div id="door-name" class="door-seat-editor">
+          <label class="door-seat-label" for="guest-name">Your name at the table</label>
+          <div class="door-chair-frame">
+            <div class="door-cam-stage" aria-hidden="true">
+              <svg class="door-cam-icon is-off" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.5 6H14a2 2 0 0 1 2 2v3.34l1 1L22 8v8"/><path d="M16 16a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h2"/><path d="m2 2 20 20"/></svg>
+              <svg class="door-cam-icon is-on" viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 10l6-4v12l-6-4"/><rect x="2" y="6" width="14" height="12" rx="2.2"/></svg>
+            </div>
+            <div class="fch-name-plate">
+              <input id="guest-name" class="fch-name-input" type="text" autocomplete="given-name" autocapitalize="words" spellcheck="false" placeholder="Your name" required>
+            </div>
+          </div>
         </div>
         <div class="door-media">
           <label><input id="door-auto-audio" type="checkbox" role="switch" aria-label="Join with microphone">Mic <b>off</b><span>on</span></label>

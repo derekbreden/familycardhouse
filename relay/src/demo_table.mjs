@@ -134,7 +134,7 @@ export function renderLiveDemoHtml() {
     .video-tile {
       position: relative;
       flex: 0 0 auto;
-      width: 118px;
+      width: 148px;
       aspect-ratio: 4 / 3;
       border-radius: 12px;
       background: radial-gradient(circle at 50% 35%, #165549, #09251f);
@@ -164,15 +164,15 @@ export function renderLiveDemoHtml() {
     }
     .video-label {
       grid-row: 2;
-      width: max-content;
+      width: 96px;
       max-width: 100%;
-      padding: 2px 7px;
-      border-radius: .34em .34em 0 0;
-      background: rgba(3, 18, 15, .78);
+      padding: 3px 6px;
+      border-radius: 8px 8px 0 0;
+      background: rgba(3, 18, 15, .82);
       color: var(--cream);
-      font: 620 max(var(--player-name-min, 10px), calc(13px * var(--player-name-scale, 1)))/1.24 system-ui, sans-serif;
+      font: 600 max(var(--player-name-min, 12px), calc(16px * var(--player-name-scale, 1)))/1.2 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
       text-align: center;
-      overflow-wrap: anywhere;
+      white-space: nowrap;
       pointer-events: none;
     }
     .video-state { position: absolute; top: 3px; right: 5px; color: #cadcd6; font-size: .7rem; }
@@ -498,11 +498,19 @@ export function renderLiveDemoHtml() {
       color: var(--ink);
     }
     .prefs-grid #pName {
+      width: 96px;
       height: 44px;
+      padding: 0 4px;
+      text-align: center;
+      font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
       font-size: var(--player-name-min, 16px);
       font-weight: 600;
-      line-height: 1.24;
-      transition: font-size 140ms ease;
+      line-height: 1.2;
+      transition: font-size 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+    }
+    .prefs-grid #pName.is-tock {
+      border-right-color: var(--gold);
+      box-shadow: inset -3px 0 0 var(--gold);
     }
     @media (prefers-reduced-motion: reduce) {
       .prefs-grid #pName { transition: none; }
@@ -577,7 +585,7 @@ export function renderLiveDemoHtml() {
       <p class="muted" style="margin:0">Personal preferences stay on your device across every house you visit without changing anyone’s house rules.</p>
       <div class="prefs-grid">
         <label style="grid-column:1 / -1">Your name at the table
-          <input id="pName" type="text" maxlength="16" placeholder="e.g. Sam">
+          <input id="pName" type="text" spellcheck="false" autocomplete="given-name" placeholder="Your name">
         </label>
         <label>Handedness
           <select id="pHand">
@@ -662,35 +670,72 @@ export function renderLiveDemoHtml() {
         mediaState.otherCall = mediaState.layout === "external_call";
       }
 
-      var MAX_PLAYER_NAME_LEN = 16;
+      var PLAYER_NAME_INK_WIDTH = 72;
       var PLAYER_NAME_TIERS = [
-        { max: 5, size: 16 },
-        { max: 8, size: 14 },
-        { max: 12, size: 12 },
-        { max: 16, size: 10 }
+        { tier: 1, size: 16, ratio: 1 },
+        { tier: 2, size: 12, ratio: 0.75 }
       ];
+      var PLAYER_NAME_FONT = 'system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+      var _nameMeasureCtx = null;
+      function measureNamePx(text, sizePx) {
+        if (!_nameMeasureCtx) {
+          var c = document.createElement("canvas");
+          _nameMeasureCtx = c && c.getContext ? c.getContext("2d") : null;
+        }
+        if (_nameMeasureCtx) {
+          _nameMeasureCtx.font = "600 " + sizePx + "px " + PLAYER_NAME_FONT;
+          return _nameMeasureCtx.measureText(String(text || "")).width;
+        }
+        return Array.from(String(text || "")).length * sizePx * 0.56;
+      }
+      function normalizeNameLive(raw) {
+        var clean = "";
+        var prevSpace = false;
+        for (var i = 0; i < String(raw || "").length; i++) {
+          var ch = String(raw || "")[i];
+          var code = ch.charCodeAt(0);
+          if (code < 32 || code === 127) continue;
+          if (/\\s/.test(ch)) {
+            if (!clean.length || prevSpace) continue;
+            clean += " ";
+            prevSpace = true;
+          } else {
+            clean += ch;
+            prevSpace = false;
+          }
+        }
+        return clean;
+      }
+      function evaluateName(raw) {
+        var text = normalizeNameLive(raw);
+        var w1 = measureNamePx(text, 16);
+        if (w1 <= PLAYER_NAME_INK_WIDTH + 0.05) {
+          return { text: text, tier: 1, size: 16, ratio: 1, fits: true };
+        }
+        var w2 = measureNamePx(text, 12);
+        return { text: text, tier: 2, size: 12, ratio: 0.75, fits: w2 <= PLAYER_NAME_INK_WIDTH + 0.05 };
+      }
       function clampNameTyping(raw) {
-        var cleaned = String(raw || "").replace(/[\r\n\t]+/g, " ").replace(/[\x00-\x1f\x7f]/g, "");
-        return Array.from(cleaned).slice(0, MAX_PLAYER_NAME_LEN).join("");
+        var norm = normalizeNameLive(raw);
+        if (evaluateName(norm).fits) return norm;
+        var out = "";
+        var chars = Array.from(norm);
+        for (var i = 0; i < chars.length; i++) {
+          var next = out + chars[i];
+          if (measureNamePx(next, 12) <= PLAYER_NAME_INK_WIDTH + 0.05) out = next;
+          else break;
+        }
+        return out.replace(/\\s+$/, "");
       }
       function sanitizePlayerName(raw) {
         return clampNameTyping(raw).trim();
       }
-      function playerNameTier(raw) {
-        var len = Array.from(clampNameTyping(raw).trimStart()).length;
-        for (var i = 0; i < PLAYER_NAME_TIERS.length; i++) {
-          if (len <= PLAYER_NAME_TIERS[i].max) {
-            return { index: i, size: PLAYER_NAME_TIERS[i].size, ratio: PLAYER_NAME_TIERS[i].size / 16 };
-          }
-        }
-        return { index: 3, size: 10, ratio: 10 / 16 };
-      }
       function applyNameSizing(el, raw) {
         if (!el) return;
-        var tier = playerNameTier(raw);
-        el.style.setProperty("--player-name-min", tier.size + "px");
-        el.style.setProperty("--player-name-scale", String(tier.ratio));
-        el.dataset.nameTier = String(tier.index);
+        var info = evaluateName(raw);
+        el.style.setProperty("--player-name-min", info.size + "px");
+        el.style.setProperty("--player-name-scale", String(info.ratio));
+        el.dataset.nameTier = String(info.tier);
       }
 
       function playerName() {
@@ -1745,12 +1790,38 @@ export function renderLiveDemoHtml() {
         persistPrefs({ video_layout: next });
       });
 
-      document.getElementById("pName").addEventListener("input", function (e) {
-        var clamped = clampNameTyping(e.target.value);
-        if (e.target.value !== clamped) e.target.value = clamped;
-        applyNameSizing(e.target, clamped);
-        persistPrefs({ display_name: sanitizePlayerName(clamped) });
-      });
+      (function wireDemoNameInput() {
+        var pNameEl = document.getElementById("pName");
+        var lastValid = "";
+        var pinScroll = function () { if (pNameEl.scrollLeft !== 0) pNameEl.scrollLeft = 0; };
+        pNameEl.addEventListener("focus", function () { lastValid = pNameEl.value; pinScroll(); });
+        pNameEl.addEventListener("keyup", pinScroll);
+        pNameEl.addEventListener("keydown", pinScroll);
+        pNameEl.addEventListener("input", function (e) {
+          var norm = normalizeNameLive(e.target.value);
+          var ev = evaluateName(norm);
+          var nextVal = ev.fits ? norm : (norm.length - lastValid.length > 1 ? clampNameTyping(norm) : lastValid);
+          if (!ev.fits) {
+            e.target.classList.remove("is-tock");
+            void e.target.offsetWidth;
+            e.target.classList.add("is-tock");
+            clearTimeout(e.target._tockT);
+            e.target._tockT = setTimeout(function () { e.target.classList.remove("is-tock"); }, 220);
+          }
+          if (e.target.value !== nextVal) e.target.value = nextVal;
+          lastValid = nextVal;
+          applyNameSizing(e.target, nextVal);
+          pinScroll();
+          persistPrefs({ display_name: sanitizePlayerName(nextVal) });
+        });
+        pNameEl.addEventListener("blur", function () {
+          var trimmed = sanitizePlayerName(pNameEl.value);
+          if (pNameEl.value !== trimmed) pNameEl.value = trimmed;
+          lastValid = trimmed;
+          applyNameSizing(pNameEl, trimmed);
+          pinScroll();
+        });
+      })();
       document.getElementById("pHand").addEventListener("change", function (e) { persistPrefs({ handedness: e.target.value }); });
       document.getElementById("pSort").addEventListener("change", function (e) { persistPrefs({ card_sort: e.target.value }); });
       document.getElementById("pSize").addEventListener("change", function (e) { persistPrefs({ index_size: e.target.value }); });

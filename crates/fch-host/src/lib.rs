@@ -1944,7 +1944,20 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(clamped["name"], "Grandma Margaret");
+        let clamped_name = clamped["name"].as_str().unwrap();
+        assert_eq!(clamped_name, fch_core::sanitize_player_name("Grandma Margaret Rose"));
+        assert!(clamped_name.chars().count() < 16);
+        assert!(fch_core::player_name_em_width(clamped_name) <= fch_core::PLAYER_NAME_BACKEND_MAX_EM + 1e-6);
+        let Json(edge) = api_seat_name(
+            State(host.clone()),
+            guest.clone(),
+            Json(SeatName {
+                name: "Bredenstein".into(),
+            }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(edge["name"], "Bredenstein");
         let Json(restored) = api_seat_name(
             State(host.clone()),
             guest.clone(),

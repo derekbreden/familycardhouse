@@ -1,144 +1,167 @@
+import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import test from 'node:test';
+import { join } from 'node:path';
 import {
-  MAX_PLAYER_NAME_LENGTH,
+  PLAYER_NAME_INK_WIDTH,
   PLAYER_NAME_TIERS,
+  PLAYER_NAME_TIER1_SIZE,
+  PLAYER_NAME_TIER2_SIZE,
   applyPlayerNameSizing,
   attachPlayerNameInput,
   clampPlayerNameInput,
+  evaluatePlayerName,
+  fitPlayerNameToWidth,
+  measurePlayerNameWidth,
   playerNameFontSize,
   playerNameTier,
   sanitizePlayerName,
 } from '../player-name.js';
 
-function fakeElement() {
+const ROOT = join(import.meta.dirname, '..', '..');
+
+test('2-tier proportional rendered-width cutoffs and hard stop depend on actual character widths', () => {
+  assert.equal(PLAYER_NAME_INK_WIDTH, 72);
+  assert.equal(PLAYER_NAME_TIERS.length, 2);
+  assert.equal(PLAYER_NAME_TIER1_SIZE, 16);
+  assert.equal(PLAYER_NAME_TIER2_SIZE, 12);
+
+  // Short and narrow names stay Tier 1 (16px)
+  for (const name of ['', 'Jo', 'May', 'Frank', 'Lillian', 'Wanda', 'Grandpa', 'Grandma', 'Elizabeth', 'Uncle Bill', 'iiiiiiiiiiii']) {
+    assert.equal(playerNameFontSize(name), 16, `expected "${name}" to stay Tier 1 (16px)`);
+    assert.equal(playerNameTier(name).tier, 1);
+  }
+
+  // Wider names drop to Tier 2 (12px) even with FEWER characters than Uncle Bill (10 chars)
+  for (const name of ['Uncle Bob', 'GRANDPA', 'Aunt Betty', 'Christopher', 'Bredenstein', 'WWWWWW']) {
+    assert.equal(playerNameFontSize(name), 12, `expected "${name}" to step to Tier 2 (12px)`);
+    assert.equal(playerNameTier(name).tier, 2);
+    assert.equal(sanitizePlayerName(name), name, `expected "${name}" to fit cleanly within 72px`);
+  }
+
+  // Variable glyph width proof: 10-char "Uncle Bill" < 9-char "Uncle Bob", 7-char "Lillian" < 5-char "Wanda"
+  assert.ok(measurePlayerNameWidth('Uncle Bill', 16) < measurePlayerNameWidth('Uncle Bob', 16));
+  assert.ok(measurePlayerNameWidth('Lillian', 16) < measurePlayerNameWidth('Wanda', 16));
+
+  // Hard limit is driven by rendered width, NOT fixed 16-char count
+  const wClamped = sanitizePlayerName('WWWWWWWWWWWW');
+  const iClamped = sanitizePlayerName('iiiiiiiiiiiiiiii');
+  assert.equal(wClamped, 'WWWWWW');
+  assert.equal(iClamped, 'iiiiiiiiiiiiiiii');
+  assert.ok(wClamped.length < iClamped.length);
+
+  // "Grandma Margaret" is cut off by rendered width well before 16 chars
+  const gm = sanitizePlayerName('Grandma Margaret');
+  assert.ok(gm.length < 'Grandma Margaret'.length, `expected Grandma Margaret to stop early, got "${gm}"`);
+  assert.ok(measurePlayerNameWidth(gm, 12) <= PLAYER_NAME_INK_WIDTH + 0.05);
+
+  // Live typing preserves single trailing space while collapsing double/leading spaces
+  assert.equal(clampPlayerNameInput('   Uncle  '), 'Uncle ');
+  assert.equal(sanitizePlayerName('  Jo\n\tLee  '), 'Jo Lee');
+});
+
+test('attachPlayerNameInput transitions live across 2 tiers and rejects overflow while keeping scrollLeft = 0', () => {
+  const listeners = new Map();
   const styles = new Map();
   const classes = new Set();
-  const listeners = new Map();
-  return {
+  const input = {
     value: '',
-    maxLength: 0,
+    maxLength: -1,
     selectionStart: 0,
+    selectionEnd: 0,
+    scrollLeft: 4,
     dataset: {},
     classList: {
       add: (c) => classes.add(c),
-      contains: (c) => classes.has(c),
+      remove: (c) => classes.delete(c),
     },
+    removeAttribute: () => {},
     style: {
-      setProperty: (k, v) => styles.set(k, v),
       getPropertyValue: (k) => styles.get(k) || '',
+      setProperty: (k, v) => styles.set(k, v),
     },
-    setSelectionRange(start) {
-      this.selectionStart = start;
+    setSelectionRange(s, e) {
+      this.selectionStart = s;
+      this.selectionEnd = e;
     },
     addEventListener(type, fn) {
-      const arr = listeners.get(type) || [];
-      arr.push(fn);
-      listeners.set(type, arr);
-    },
-    dispatchInput(nextValue) {
-      this.value = nextValue;
-      this.selectionStart = nextValue.length;
-      for (const fn of listeners.get('input') || []) fn({ target: this });
+      listeners.set(type, fn);
     },
   };
-}
 
-test('player name hard limit and tiered shrinking match across all tiers', () => {
-  assert.equal(MAX_PLAYER_NAME_LENGTH, 16);
-  assert.deepEqual(
-    PLAYER_NAME_TIERS.map((t) => [t.max, t.size]),
-    [[5, 16], [8, 14], [12, 12], [16, 10]],
-  );
+  attachPlayerNameInput(input);
+  assert.ok(classes.has('fch-name-input'));
+  assert.equal(styles.get('--player-name-min'), '16px');
+  assert.equal(input.scrollLeft, 0);
 
-  // Every length 0..20 maps monotonically and caps cleanly at 16 characters.
-  assert.equal(playerNameFontSize(''), 16);
-  assert.equal(playerNameFontSize('Jo'), 16);
-  assert.equal(playerNameFontSize('Frank'), 16);
-  assert.equal(playerNameFontSize('Arthur'), 14);
-  assert.equal(playerNameFontSize('Grandpa'), 14);
-  assert.equal(playerNameFontSize('Jennifer'), 14);
-  assert.equal(playerNameFontSize('Uncle Bob'), 12);
-  assert.equal(playerNameFontSize('Christopher'), 12);
-  assert.equal(playerNameFontSize('Cousin Sarah'), 12);
-  assert.equal(playerNameFontSize('Uncle Charlie'), 10);
-  assert.equal(playerNameFontSize('Aunt Elizabeth'), 10);
-  assert.equal(playerNameFontSize('Grandma Margaret'), 10);
-  assert.equal(playerNameFontSize('Grandma Margaret Rose'), 10);
+  const fireInput = (val, inputType = 'insertText') => {
+    input.value = val;
+    input.selectionStart = val.length;
+    input.selectionEnd = val.length;
+    listeners.get('input')?.({ inputType });
+  };
 
-  // Live typing preserves trailing spaces mid-word while enforcing hard cap and stripping control chars.
-  assert.equal(clampPlayerNameInput('Uncle '), 'Uncle ');
-  assert.equal(clampPlayerNameInput('Jo\nLee\t!'), 'Jo Lee !');
-  assert.equal(clampPlayerNameInput('Grandma Margaret Rose'), 'Grandma Margaret');
-  assert.equal(sanitizePlayerName('  Grandma Margaret Rose  '), 'Grandma Margaret');
-  assert.equal(sanitizePlayerName('   '), '');
-});
-
-test('attachPlayerNameInput shrinks live across tiers and blocks input past the hard limit', () => {
-  const input = fakeElement();
-  const seen = [];
-  const { sync } = attachPlayerNameInput(input, { onInput: (v) => seen.push(v) });
-
-  assert.equal(input.maxLength, 16);
-  assert.equal(input.classList.contains('fch-name-input'), true);
-  assert.equal(input.style.getPropertyValue('--player-name-min'), '16px');
+  fireInput('Uncle Bill');
+  assert.equal(input.value, 'Uncle Bill');
+  assert.equal(styles.get('--player-name-min'), '16px');
   assert.equal(input.dataset.nameTier, '0');
 
-  input.dispatchInput('Frank');
-  assert.equal(input.style.getPropertyValue('--player-name-min'), '16px');
-  assert.equal(input.dataset.nameTier, '0');
-
-  input.dispatchInput('Grandpa');
-  assert.equal(input.style.getPropertyValue('--player-name-min'), '14px');
+  fireInput('Uncle Bob');
+  assert.equal(input.value, 'Uncle Bob');
+  assert.equal(styles.get('--player-name-min'), '12px');
+  assert.equal(styles.get('--player-name-scale'), '0.75');
   assert.equal(input.dataset.nameTier, '1');
 
-  input.dispatchInput('Uncle Bob');
-  assert.equal(input.style.getPropertyValue('--player-name-min'), '12px');
-  assert.equal(input.dataset.nameTier, '2');
+  // Bulk paste past the physical wall keeps the longest prefix that fits
+  fireInput('Bredensteiner', 'insertFromPaste');
+  assert.equal(input.value, 'Bredenstein');
+  assert.equal(styles.get('--player-name-min'), '12px');
+  assert.equal(input.scrollLeft, 0);
 
-  input.dispatchInput('Uncle Charlie');
-  assert.equal(input.style.getPropertyValue('--player-name-min'), '10px');
-  assert.equal(input.dataset.nameTier, '3');
-
-  // Typing past 16 characters cannot make the name any longer.
-  input.dispatchInput('Grandma Margaret Rose Extra');
-  assert.equal(input.value, 'Grandma Margaret');
-  assert.equal(Array.from(input.value).length, 16);
-  assert.equal(input.style.getPropertyValue('--player-name-min'), '10px');
-  assert.equal(seen.at(-1), 'Grandma Margaret');
-
-  // Programmatic clear + sync resets cleanly back to tier 0 (16px).
-  input.value = '';
-  sync();
-  assert.equal(input.style.getPropertyValue('--player-name-min'), '16px');
-  assert.equal(input.dataset.nameTier, '0');
+  // Single keystroke past the physical wall reverts cleanly without shifting caret
+  input.selectionStart = 5;
+  input.selectionEnd = 5;
+  listeners.get('keydown')?.();
+  input.value = 'BredeXnstein';
+  input.selectionStart = 6;
+  input.selectionEnd = 6;
+  listeners.get('input')?.({ inputType: 'insertText' });
+  assert.equal(input.value, 'Bredenstein');
+  assert.equal(input.selectionStart, 5);
+  assert.equal(input.scrollLeft, 0);
 });
 
-test('applyPlayerNameSizing exposes both minimum floor and tier scale ratio', () => {
-  const el = fakeElement();
-  const tier = applyPlayerNameSizing(el, 'Grandpa');
-  assert.equal(tier.size, 14);
-  assert.equal(tier.ratio, 14 / 16);
-  assert.equal(el.style.getPropertyValue('--player-name-min'), '14px');
-  assert.equal(el.style.getPropertyValue('--player-name-scale'), String(14 / 16));
-  assert.equal(playerNameTier('Grandma Margaret').ratio, 10 / 16);
+test('applyPlayerNameSizing exposes exact 16px/12px floor and 1.0/0.75 ratio', () => {
+  const styles = new Map();
+  const el = {
+    dataset: {},
+    style: {
+      getPropertyValue: (k) => styles.get(k) || '',
+      setProperty: (k, v) => styles.set(k, v),
+    },
+  };
+  applyPlayerNameSizing(el, 'Uncle Bill');
+  assert.equal(styles.get('--player-name-min'), '16px');
+  assert.equal(styles.get('--player-name-scale'), '1');
+
+  applyPlayerNameSizing(el, 'Uncle Bob');
+  assert.equal(styles.get('--player-name-min'), '12px');
+  assert.equal(styles.get('--player-name-scale'), '0.75');
+
+  const fitted = fitPlayerNameToWidth('Grandma Margaret');
+  assert.equal(fitted.clipped, true);
+  assert.equal(evaluatePlayerName(fitted.value).fits, true);
 });
 
-test('all name inputs and display styles enforce the 16-char limit and minimum floor', () => {
-  const indexHtml = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-  assert.match(indexHtml, /id="guest-name"[^>]*maxlength="16"/);
+test('Web editors and styles enforce centered static-width input and >= 12px display floor', () => {
+  const sheetsCss = readFileSync(join(ROOT, 'web/styles/sheets.css'), 'utf8');
+  const chromeCss = readFileSync(join(ROOT, 'web/styles/chrome.css'), 'utf8');
+  const cardsCss = readFileSync(join(ROOT, 'web/styles/cards.css'), 'utf8');
+  const pitchCss = readFileSync(join(ROOT, 'web/styles/pitch.css'), 'utf8');
 
-  const chromeCss = readFileSync(new URL('../styles/chrome.css', import.meta.url), 'utf8');
-  assert.match(chromeCss, /\.tile-label,\s*\.fch-seat-name[\s\S]*?max\(var\(--player-name-min/);
-
-  const cardsCss = readFileSync(new URL('../styles/cards.css', import.meta.url), 'utf8');
-  assert.match(cardsCss, /\.pt-owner[\s\S]*?max\(var\(--player-name-min/);
-  assert.match(cardsCss, /\.paper-col-name[\s\S]*?max\(var\(--player-name-min/);
-
-  const pitchCss = readFileSync(new URL('../styles/pitch.css', import.meta.url), 'utf8');
-  assert.match(pitchCss, /\.pc-trick \.pc-player[\s\S]*?max\(var\(--player-name-min/);
-
-  const sheetsCss = readFileSync(new URL('../styles/sheets.css', import.meta.url), 'utf8');
-  assert.match(sheetsCss, /input\.fch-name-input[\s\S]*?font-size:\s*var\(--player-name-min/);
+  assert.match(sheetsCss, /\.fch-name-input\b[\s\S]*?text-align:\s*center/);
+  assert.match(sheetsCss, /\.fch-name-input\b[\s\S]*?font-size:\s*var\(--player-name-min,\s*16px\)/);
+  assert.match(chromeCss, /\.fch-seat-name\b[\s\S]*?max\(var\(--player-name-min,\s*12px\)/);
+  assert.match(cardsCss, /\.paper-col-name\b[\s\S]*?max\(var\(--player-name-min,\s*12px\)/);
+  assert.match(pitchCss, /\.pc-trick \.pc-player\b[\s\S]*?max\(var\(--player-name-min,\s*12px\)/);
 });

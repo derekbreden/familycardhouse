@@ -58,8 +58,7 @@ export class VideoHangout {
   formatSelfLabel(name) {
     const trimmed = String(name || '').trim();
     if (!trimmed || trimmed.toLowerCase() === 'you') return 'You';
-    if (/\(you\)$/i.test(trimmed)) return trimmed;
-    return `${trimmed} (You)`;
+    return trimmed;
   }
 
   configure({ mySeatId, myName, seats, iceServers, prefs }) {
@@ -69,11 +68,12 @@ export class VideoHangout {
       this.seatNames.clear();
       for (const s of seats) {
         this.seatNames.set(s.id, s.name);
+        const pureName = s.id === this.mySeatId ? this.formatSelfLabel(s.name) : String(s.name || '').trim();
         const badge = this.tiles.get(s.id)?.querySelector('.tile-label');
         const label = badge?.querySelector('span');
         if (label) {
-          label.textContent = s.id === this.mySeatId ? this.formatSelfLabel(s.name) : s.name;
-          applyPlayerNameSizing(badge, s.name);
+          label.textContent = pureName;
+          applyPlayerNameSizing(badge, pureName);
         }
       }
     }
@@ -508,11 +508,13 @@ export class VideoHangout {
       video.playsInline = true;
       video.muted = isSelf || this.inExternalCall;
 
+      const pureName = String(this.seatNames.get(seatId) || label || '').trim() || (isSelf ? 'You' : 'Family');
       const badge = document.createElement('div');
       badge.className = 'tile-label';
-      badge.innerHTML = `<span>${escapeHtml(label)}</span>`;
-      const baseName = this.seatNames.get(seatId) || label.replace(/\s*\(you\)$/i, '');
-      applyPlayerNameSizing(badge, baseName);
+      const labelSpan = document.createElement('span');
+      labelSpan.textContent = pureName;
+      badge.append(labelSpan);
+      applyPlayerNameSizing(badge, pureName);
 
       const resetBtn = document.createElement('button');
       resetBtn.type = 'button';
@@ -694,8 +696,4 @@ export class VideoHangout {
       }
     };
   }
-}
-
-function escapeHtml(s) {
-  return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
