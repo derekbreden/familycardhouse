@@ -261,6 +261,17 @@ final class HouseSessionModel {
     }
 
     private static let soloRulesKey = "com.familycardhouse.ios.soloRules"
+    private static let autoAdvanceActions: Set<String> = [
+        "next_hand",
+        "next_round",
+        "next_wash",
+    ]
+    private static let benignAutoAdvanceRejectionCodes: Set<String> = [
+        "illegal_move",
+        "stale_version",
+        "version_conflict",
+        "conflict",
+    ]
     private let defaults: UserDefaults
     private var soloRules: [String: HouseRules]
     var soloError: String?
@@ -295,6 +306,7 @@ final class HouseSessionModel {
     @ObservationIgnored private weak var pausedSolo: SoloTableSession?
     @ObservationIgnored private var pausedPitch: PitchSeatState?
     @ObservationIgnored private var currentSoloSeed: UInt64?
+    @ObservationIgnored private var lastLiveAutoAdvance: (gameID: String, submittedAt: ContinuousClock.Instant)?
     private var aiLoopTask: Task<Void, Never>?
     private var liveEventTask: Task<Void, Never>?
     private var doorwayTask: Task<Void, Never>?
@@ -666,6 +678,9 @@ final class HouseSessionModel {
         case .live(let live):
             guard let gameID = live.gameID, let view = live.activeGame, !view.finished,
                   live.isPlaying(view) else { return }
+            let actionName = action["action"]?.stringValue
+            let isAutoAdvance = actionName.map(Self.autoAdvanceActions.contains) ?? false
+            lastLiveAutoAdvance = isAutoAdvance ? (gameID: gameID, submittedAt: ContinuousClock.now) : nil
             let expectedVersion = view.version
             let actionID = UUID().uuidString
             Task { [weak self] in
@@ -693,6 +708,8 @@ final class HouseSessionModel {
                             guard live.gameID == gameID, updated.version >= (live.activeGame?.version ?? 0) else { return }
                             live.activeGame = updated
                             live.lastError = nil
+                        } catch LiveHouseError.httpError(statusCode: 409, _) where isAutoAdvance {
+                            self.lastLiveAutoAdvance = nil
                         } catch {
                             live.lastError = error.localizedDescription
                         }
@@ -1484,8 +1501,12 @@ final class HouseSessionModel {
             case .peerPresence(let onlineIDs):
                 room.onlineSeatIDs = onlineIDs
                 videoManager.syncOnlinePeers(onlineIDs)
-            case .actionRejected(_, let message):
-                room.lastError = message
+            case .actionRejected(let code, let message):
+                if shouldAbsorbAutoAdvanceRejection(code: code, for: room) {
+                    lastLiveAutoAdvance = nil
+                } else {
+                    room.lastError = message
+                }
             case let .signal(fromSeat, payload):
                 videoManager.handleSignal(fromSeat: fromSeat, payload: payload)
             case .pong, .chatNote:
@@ -1494,11 +1515,23 @@ final class HouseSessionModel {
         }
     }
 
+    private func shouldAbsorbAutoAdvanceRejection(code: String, for room: LiveHouseRoomState) -> Bool {
+        guard let pending = lastLiveAutoAdvance,
+              pending.gameID == room.gameID,
+              Self.benignAutoAdvanceRejectionCodes.contains(code),
+              pending.submittedAt.duration(to: ContinuousClock.now) < .seconds(3.5)
+        else {
+            return false
+        }
+        return true
+    }
+
     private func stopLiveRoomTasks() {
         // Cancelling this stream disconnects only its own socket. A later connect
         // replaces the previous socket synchronously on the connection actor.
         liveEventTask?.cancel()
         liveEventTask = nil
+        lastLiveAutoAdvance = nil
         videoManager.leave()
     }
 }

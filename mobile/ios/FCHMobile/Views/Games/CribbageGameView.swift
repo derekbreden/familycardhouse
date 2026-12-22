@@ -46,6 +46,7 @@ struct CribbageGameView: View {
     @State private var over31Hint: String? = nil
     @State private var claimedPoints: Int = 0
     @State private var showPegLogSheet = false
+    @GestureState private var holdingScore = false
     @State private var submittedVersion: UInt64? = nil
     @State private var inspectedShowIndex: Int? = nil
     @State private var highlightedComboKey: String? = nil
@@ -71,6 +72,25 @@ struct CribbageGameView: View {
 
     private var isActionLocked: Bool {
         submittedVersion == snapshot.version
+    }
+
+    private var isAnyOverlayOpen: Bool {
+        showPegLogSheet || holdingScore || (menuExtras?.isOverlayPresented ?? false)
+    }
+
+    private var nextDealerHeadline: String {
+        let nextHand = state.handNumber + 1
+        let nextSeat: String
+        if !state.seats.isEmpty {
+            let dealerIdx = state.dealer.flatMap { state.seats.firstIndex(of: $0) }
+            let nextIdx = dealerIdx.map { ($0 + 1) % state.seats.count } ?? 0
+            nextSeat = state.seats[nextIdx]
+        } else {
+            nextSeat = seatID
+        }
+        return nextSeat == seatID
+            ? "You deal Hand \(nextHand)"
+            : "\(tableSeats.displayName(nextSeat, selfSeatID: seatID)) deals Hand \(nextHand)"
     }
 
     private var orderedHand: [OrderedHandCard] {
@@ -1674,22 +1694,32 @@ struct CribbageGameView: View {
                         }
                     }
                     .padding(.horizontal, 4)
+                    .simultaneousGesture(
+                        LongPressGesture(minimumDuration: 600, maximumDistance: 24)
+                            .updating($holdingScore) { pressing, state, _ in
+                                state = pressing
+                            }
+                    )
 
-                    if state.legal.canNextHand && !snapshot.finished {
-                        Button {
-                            guard !isActionLocked else { return }
-                            HouseHaptics.medium()
-                            submittedVersion = snapshot.version
-                            onAction(["action": "next_hand"])
-                        } label: {
-                            Text("Deal Next Hand")
-                                .frame(maxWidth: profile.isCompact ? .infinity : 260)
-                        }
-                        .buttonStyle(IvoryCommitButtonStyle(compact: false))
-                        .disabled(isActionLocked)
+                    if !snapshot.finished && state.legal.canNextHand {
+                        BetweenHandsDealerStrip(
+                            transitionKey: "crib:h\(state.handNumber):v\(snapshot.version)",
+                            nextHeadline: nextDealerHeadline,
+                            settleDuration: 5.0,
+                            shuffleDuration: 2.2,
+                            isPaused: isAnyOverlayOpen,
+                            onAdvance: {
+                                guard !isActionLocked else { return }
+                                submittedVersion = snapshot.version
+                                onAction(["action": "next_hand"])
+                            }
+                        )
                     } else if snapshot.finished || state.winnerTeam != nil {
                         if let restart = menuExtras?.onStartNewGame {
                             DealAgainButton(restart: restart)
+                        }
+                        if snapshot.finished {
+                            WhileWeVisitView(compact: true)
                         }
                     }
                 }

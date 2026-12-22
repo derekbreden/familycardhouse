@@ -49,6 +49,10 @@ struct NertsGameView: View {
         submittedVersion == snapshot.version
     }
 
+    private var isAnyOverlayOpen: Bool {
+        showScoreSheet || (menuExtras?.isOverlayPresented ?? false)
+    }
+
     private var myBoard: NertsPlayerBoardWire? {
         state.board(for: seatID)
     }
@@ -1544,19 +1548,26 @@ struct NertsGameView: View {
                     }
 
                     if state.legal.canNextRound && !snapshot.finished {
-                        Button {
-                            guard !isActionLocked else { return }
-                            submittedVersion = snapshot.version
-                            HouseHaptics.medium()
-                            onAction(["action": "next_round"])
-                        } label: {
-                            Text("Next round")
-                                .frame(maxWidth: profile.isCompact ? .infinity : 260)
+                        BetweenHandsDealerStrip(
+                            transitionKey: "nerts:r\(state.round):v\(snapshot.version)",
+                            nextHeadline: "Round \(state.round + 1)",
+                            settleDuration: 6.0,
+                            shuffleDuration: 2.2,
+                            isPaused: isAnyOverlayOpen,
+                            deckBackIndex: myBoard?.deckIndex ?? 0,
+                            onAdvance: {
+                                guard !isActionLocked else { return }
+                                submittedVersion = snapshot.version
+                                onAction(["action": "next_round"])
+                            }
+                        )
+                        .padding(.top, 4)
+                    } else if snapshot.finished {
+                        if let restart = menuExtras?.onStartNewGame {
+                            DealAgainButton(restart: restart)
                         }
-                        .buttonStyle(IvoryCommitButtonStyle(compact: false))
-                        .disabled(isActionLocked)
-                    } else if snapshot.finished, let restart = menuExtras?.onStartNewGame {
-                        DealAgainButton(restart: restart)
+                        WhileWeVisitView(compact: true, deckBackIndex: myBoard?.deckIndex)
+                            .padding(.top, 4)
                     }
                 }
                 .frame(maxWidth: profile.isLandscape && showHomecoming ? 1040 : (state.players.count >= 6 ? 760 : 580))

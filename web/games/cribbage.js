@@ -18,6 +18,7 @@ import {
   openPaperPadOverlay,
   replayOnTable,
 } from './scorepad.js';
+import { mountBetweenHands, cleanupBetweenHands, mountWhileWeVisit } from './between.js';
 import {
   seatName,
   cleanSeatLabel,
@@ -90,6 +91,7 @@ function cribStateFor(root) {
     lastVersion: -1,
     showTimers: [],
     autoAdvancedKey: '',
+    visitCtrl: null,
   }), 'cribbage');
 }
 
@@ -1260,6 +1262,14 @@ export function renderCribbage(root, view, ctx) {
   const cState = cribStateFor(root);
   clearShowTimers(cState);
   cState.comboClearers = [];
+  if (cState.visitCtrl) {
+    cState.visitCtrl.destroy();
+    cState.visitCtrl = null;
+  }
+  const canBetweenHands = Boolean(isSummaryPhase && legal.can_next_hand && !view.finished);
+  if (!canBetweenHands) {
+    cleanupBetweenHands(root);
+  }
 
   const phaseKey = `${me}:${st.hand_number || 0}:${view.phase}:${st.current_show?.owner || ''}:${st.current_show?.is_crib ? 'c' : 'h'}:${st.current_show?.claimed_points ?? ''}`;
   const versionChanged = cState.lastVersion !== view.version;
@@ -1420,6 +1430,7 @@ export function renderCribbage(root, view, ctx) {
 
   const centerEl = document.createElement('div');
   centerEl.className = 'crib-center';
+  let pendingBetweenMount = null;
   let discardCountEl = null;
   let discardBtnEl = null;
   let discardCribOwner = '';
@@ -1877,15 +1888,44 @@ export function renderCribbage(root, view, ctx) {
     }
 
     centerEl.append(feltSummary);
-    if (legal.can_next_hand) {
-      const next = document.createElement('button');
-      next.type = 'button';
-      next.className = 'btn primary crib-next-hand';
-      next.textContent = 'Deal Next Hand';
-      next.onclick = () => sendLocked(next, { action: 'next_hand' });
-      centerEl.append(next);
+    if (canBetweenHands) {
+      const dealerIdx = orderedSeats.indexOf(st.dealer);
+      const nextDealerId = orderedSeats.length
+        ? orderedSeats[(dealerIdx >= 0 ? dealerIdx + 1 : 0) % orderedSeats.length]
+        : me;
+      const nextName = cleanSeatLabel(seats, nextDealerId, me);
+      const nextHandNum = (st.hand_number || 1) + 1;
+      const nextLabel = nextDealerId === me
+        ? `You deal Hand ${nextHandNum}`
+        : `${nextName} deals Hand ${nextHandNum}`;
+      const onlineSet = new Set(onlineSeatIds || []);
+      const shouldLeadAdvance = !ctx.video || nextDealerId === me || !onlineSet.has(nextDealerId);
+      pendingBetweenMount = () => {
+        const betweenCtrl = mountBetweenHands(centerEl, {
+          root,
+          transitionKey: `crib:h${st.hand_number || 1}:v${view.version}`,
+          nextLabel,
+          shufflingLabel: `Shuffling · ${nextLabel}`,
+          settleMs: 5200,
+          readSurface: feltSummary,
+          shouldLeadAdvance,
+          onAdvance: () => {
+            clearShowTimers(cState);
+            sendAction({ action: 'next_hand' });
+          },
+        });
+        feltSummary.addEventListener('click', (e) => {
+          if (e.target.closest?.('.crib-combo-chip')) {
+            betweenCtrl.extend(2800);
+          }
+        });
+      };
+    } else {
+      replayOnTable(centerEl, view, ctx);
+      if (view.finished) {
+        cState.visitCtrl = mountWhileWeVisit(centerEl, { compact: true, showToggle: true });
+      }
     }
-    replayOnTable(centerEl, view, ctx);
   }
 
   // Calm human turn labels (Brand's "• Your turn" / "• Grandpa leads" voice, never screaming ALL-CAPS)
@@ -1909,6 +1949,7 @@ export function renderCribbage(root, view, ctx) {
   })();
 
   sc.parlor.arenaCenter.replaceChildren(centerEl);
+  pendingBetweenMount?.();
   sc.parlor.patchOpponents({
     seats,
     orderedSeatIds: orderedSeats,
@@ -1964,7 +2005,7 @@ export function renderCribbage(root, view, ctx) {
     }
   };
 
-  fanEl = orderedHand.length
+  fanEl = !isSummaryPhase && orderedHand.length
     ? renderHeldFan(orderedHand, {
         prefs,
         playableIds: isDiscard ? discardPlayableSet : (isPeg ? pegPlayableSet : new Set()),

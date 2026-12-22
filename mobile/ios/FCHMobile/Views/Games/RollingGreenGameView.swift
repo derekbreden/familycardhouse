@@ -48,6 +48,15 @@ struct RollingGreenGameView: View {
     private var isActionLocked: Bool { submittedVersion == snapshot.version }
     private var isMyTurn: Bool { isPlay && state.turnSeat == seatID }
     private var showPeekingScore: Bool { !isSummary && !snapshot.finished }
+    private var isAnyOverlayOpen: Bool {
+        showScoreSheet || inspectedSeat != nil || (menuExtras?.isOverlayPresented ?? false)
+    }
+    private var showsBetweenHandsStrip: Bool {
+        isSummary && !snapshot.finished && state.legal.nextWash
+    }
+    private var showsFinishedVisitPanel: Bool {
+        isSummary && snapshot.finished
+    }
 
     private var mySeatIndex: Int {
         state.players.firstIndex(where: { $0.seatID == seatID }) ?? 0
@@ -632,12 +641,13 @@ struct RollingGreenGameView: View {
         let handMetrics = handCardMetrics(width: W, height: H, cardCount: displayHandCards.count, isStack: true, isShort: false)
         let twoRowCardW: CGFloat = useTwoRows ? min(80, H * 0.122, (W * 0.92) / (1.0 + 0.54 * CGFloat(max(0, (displayHandCards.count + 1) / 2 - 1)))) : 0
         let bottomReserve: CGFloat = isWash ? 66 : 10
+        let betweenReserve: CGFloat = showsBetweenHandsStrip ? 98 : 0
         let topBarClearance: CGFloat = showPeekingScore ? (compact ? 42 : 48) : (compact ? 32 : 38)
         let galleryH: CGFloat = CGFloat(rows) * (camH + rowMeta) + CGFloat(max(0, rows - 1)) * 6 + 6
         let handSectionH: CGFloat = !hasHand
             ? 0
             : (useTwoRows ? (twoRowCardW * 1.404 + twoRowCardW * 0.68 + 22) : (handMetrics.cardWidth * 1.404 + 22))
-        let ringFreeH = max(126, H - topBarClearance - galleryH - handSectionH - bottomReserve - 6)
+        let ringFreeH = max(112, H - topBarClearance - galleryH - handSectionH - betweenReserve - bottomReserve - 6)
         let rx = isWash
             ? min(W * 0.375, ringFreeH * 0.45)
             : min(W * 0.378, ringFreeH * 0.52)
@@ -658,47 +668,108 @@ struct RollingGreenGameView: View {
             .padding(.horizontal, marginX)
             .frame(height: galleryH, alignment: .top)
 
-            RollingGreenRingArena(
-                state: state,
-                phase: snapshot.phase,
-                seatID: seatID,
-                prefs: prefs,
-                compact: compact,
-                rx: rx,
-                ry: ry,
-                ringCardWidth: ringCardW,
-                mainCardWidth: mainCardW,
-                angleOffset: ringAngleOffset,
-                isActionLocked: isActionLocked,
-                isCounting: isSummary,
-                primedRingCardID: primedRingCardID,
-                primedDiscard: primedDiscard,
-                onPushWash: sendWashPush,
-                onPrimeRingCard: { id in
-                    primedRingCardID = id
-                    primedDiscard = false
-                    selectedCardIDs.removeAll()
-                },
-                onCommitRingDraw: commitDrawRing,
-                onTapDiscard: handleTapDiscard,
-                onSwipeCommitDiscard: commitDrawDiscard,
-                onInspectMyMelds: { inspectedSeat = InspectedSeat(id: seatID) },
-                onClearSelection: clearLocalSelection
-            )
-            .frame(maxWidth: .infinity)
-            .frame(height: ringFreeH)
+            if showsFinishedVisitPanel {
+                ScrollView(showsIndicators: false) {
+                    VStack(spacing: compact ? 10 : 14) {
+                        let finishedRingH = max(120, min(176, (H - topBarClearance - galleryH) * 0.36))
+                        let finishedRx = min(W * 0.34, finishedRingH * 0.52)
+                        let finishedRy = min(finishedRingH * 0.36, finishedRx * 0.96)
+                        let finishedRingCardW = max(22, min(finishedRx * 0.20, finishedRy * 0.26, compact ? 36 : 44))
+                        let finishedMainCardW = max(34, min(finishedRx * 0.50, finishedRy * 0.72, compact ? 68 : 88))
 
-            if hasHand {
-                if useTwoRows {
-                    twoRowPortraitHand(width: W, cardWidth: max(50, twoRowCardW))
-                        .frame(height: handSectionH)
-                } else {
-                    playerHandRow(metrics: handMetrics, isShort: false)
-                        .frame(height: handSectionH)
+                        RollingGreenRingArena(
+                            state: state,
+                            phase: snapshot.phase,
+                            seatID: seatID,
+                            prefs: prefs,
+                            compact: compact,
+                            rx: finishedRx,
+                            ry: finishedRy,
+                            ringCardWidth: finishedRingCardW,
+                            mainCardWidth: finishedMainCardW,
+                            angleOffset: ringAngleOffset,
+                            isActionLocked: isActionLocked,
+                            isCounting: true,
+                            primedRingCardID: nil,
+                            primedDiscard: false,
+                            onPushWash: sendWashPush,
+                            onPrimeRingCard: { _ in },
+                            onCommitRingDraw: { _ in },
+                            onTapDiscard: {},
+                            onSwipeCommitDiscard: {},
+                            onInspectMyMelds: { inspectedSeat = InspectedSeat(id: seatID) },
+                            onClearSelection: clearLocalSelection
+                        )
+                        .frame(maxWidth: .infinity)
+                        .frame(height: finishedRingH)
+
+                        if hasHand {
+                            if useTwoRows {
+                                twoRowPortraitHand(width: W, cardWidth: max(50, twoRowCardW))
+                                    .frame(height: handSectionH)
+                            } else {
+                                playerHandRow(metrics: handMetrics, isShort: false)
+                                    .frame(height: handSectionH)
+                            }
+                        }
+
+                        finishedVisitSection(compact: compact)
+                            .padding(.horizontal, 12)
+                            .padding(.bottom, 14)
+                    }
+                    .frame(maxWidth: .infinity)
                 }
-            }
+                .scrollBounceBehavior(.basedOnSize)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                RollingGreenRingArena(
+                    state: state,
+                    phase: snapshot.phase,
+                    seatID: seatID,
+                    prefs: prefs,
+                    compact: compact,
+                    rx: rx,
+                    ry: ry,
+                    ringCardWidth: ringCardW,
+                    mainCardWidth: mainCardW,
+                    angleOffset: ringAngleOffset,
+                    isActionLocked: isActionLocked,
+                    isCounting: isSummary,
+                    primedRingCardID: primedRingCardID,
+                    primedDiscard: primedDiscard,
+                    onPushWash: sendWashPush,
+                    onPrimeRingCard: { id in
+                        primedRingCardID = id
+                        primedDiscard = false
+                        selectedCardIDs.removeAll()
+                    },
+                    onCommitRingDraw: commitDrawRing,
+                    onTapDiscard: handleTapDiscard,
+                    onSwipeCommitDiscard: commitDrawDiscard,
+                    onInspectMyMelds: { inspectedSeat = InspectedSeat(id: seatID) },
+                    onClearSelection: clearLocalSelection
+                )
+                .frame(maxWidth: .infinity)
+                .frame(height: ringFreeH)
 
-            Spacer().frame(height: bottomReserve)
+                if hasHand {
+                    if useTwoRows {
+                        twoRowPortraitHand(width: W, cardWidth: max(50, twoRowCardW))
+                            .frame(height: handSectionH)
+                    } else {
+                        playerHandRow(metrics: handMetrics, isShort: false)
+                            .frame(height: handSectionH)
+                    }
+                }
+
+                if showsBetweenHandsStrip {
+                    betweenHandsStrip()
+                        .padding(.horizontal, 12)
+                        .frame(height: betweenReserve)
+                }
+
+                Spacer().frame(height: bottomReserve)
+            }
         }
     }
 
@@ -776,9 +847,10 @@ struct RollingGreenGameView: View {
         let hasHand = !isWash && !displayHandCards.isEmpty
         let handMetrics = handCardMetrics(width: centerAreaW, height: H, cardCount: displayHandCards.count, isStack: false, isShort: isShort)
         let bottomReserve: CGFloat = isWash ? (isShort ? 50 : 62) : (isShort ? 4 : 10)
+        let betweenReserve: CGFloat = showsBetweenHandsStrip ? (isShort ? 92 : 102) : 0
         let topRowH: CGFloat = topPlayers.isEmpty ? (isShort ? 8 : 18) : (camH + 22)
         let handSectionH: CGFloat = hasHand ? (handMetrics.cardWidth * 1.404 + (isShort ? 10 : 18)) : 0
-        let ringFreeH = max(116, H - topRowH - handSectionH - bottomReserve - 8)
+        let ringFreeH = max(106, H - topRowH - handSectionH - betweenReserve - bottomReserve - 8)
         let rx = isWash
             ? min(centerAreaW * 0.42, ringFreeH * (isShort ? 1.05 : 0.60))
             : min(centerAreaW * 0.43, ringFreeH * (isShort ? 1.20 : 0.78))
@@ -811,42 +883,101 @@ struct RollingGreenGameView: View {
                     Spacer().frame(height: topRowH)
                 }
 
-                RollingGreenRingArena(
-                    state: state,
-                    phase: snapshot.phase,
-                    seatID: seatID,
-                    prefs: prefs,
-                    compact: isShort,
-                    rx: rx,
-                    ry: ry,
-                    ringCardWidth: ringCardW,
-                    mainCardWidth: mainCardW,
-                    angleOffset: ringAngleOffset,
-                    isActionLocked: isActionLocked,
-                    isCounting: isSummary,
-                    primedRingCardID: primedRingCardID,
-                    primedDiscard: primedDiscard,
-                    onPushWash: sendWashPush,
-                    onPrimeRingCard: { id in
-                        primedRingCardID = id
-                        primedDiscard = false
-                        selectedCardIDs.removeAll()
-                    },
-                    onCommitRingDraw: commitDrawRing,
-                    onTapDiscard: handleTapDiscard,
-                    onSwipeCommitDiscard: commitDrawDiscard,
-                    onInspectMyMelds: { inspectedSeat = InspectedSeat(id: seatID) },
-                    onClearSelection: clearLocalSelection
-                )
-                .frame(maxWidth: .infinity)
-                .frame(height: ringFreeH)
+                if showsFinishedVisitPanel {
+                    ScrollView(showsIndicators: false) {
+                        VStack(spacing: isShort ? 8 : 12) {
+                            if !isShort {
+                                let availH = max(240, H - topRowH)
+                                let finishedRingH = max(140, min(260, availH * 0.38))
+                                let finishedRx = min(centerAreaW * 0.40, finishedRingH * 0.72)
+                                let finishedRy = min(finishedRingH * 0.36, finishedRx * 0.76)
+                                let finishedRingCardW = max(24, min(finishedRx * 0.16, finishedRy * 0.26, 44))
+                                let finishedMainCardW = max(36, min(finishedRx * 0.46, finishedRy * 0.74, 88))
 
-                if hasHand {
-                    playerHandRow(metrics: handMetrics, isShort: isShort)
-                        .frame(height: handSectionH)
+                                RollingGreenRingArena(
+                                    state: state,
+                                    phase: snapshot.phase,
+                                    seatID: seatID,
+                                    prefs: prefs,
+                                    compact: false,
+                                    rx: finishedRx,
+                                    ry: finishedRy,
+                                    ringCardWidth: finishedRingCardW,
+                                    mainCardWidth: finishedMainCardW,
+                                    angleOffset: ringAngleOffset,
+                                    isActionLocked: isActionLocked,
+                                    isCounting: true,
+                                    primedRingCardID: nil,
+                                    primedDiscard: false,
+                                    onPushWash: sendWashPush,
+                                    onPrimeRingCard: { _ in },
+                                    onCommitRingDraw: { _ in },
+                                    onTapDiscard: {},
+                                    onSwipeCommitDiscard: {},
+                                    onInspectMyMelds: { inspectedSeat = InspectedSeat(id: seatID) },
+                                    onClearSelection: clearLocalSelection
+                                )
+                                .frame(maxWidth: .infinity)
+                                .frame(height: finishedRingH)
+
+                                if hasHand {
+                                    playerHandRow(metrics: handMetrics, isShort: false)
+                                        .frame(height: handSectionH)
+                                }
+                            }
+
+                            finishedVisitSection(compact: isShort || profile.isCompact)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, isShort ? 6 : 8)
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    RollingGreenRingArena(
+                        state: state,
+                        phase: snapshot.phase,
+                        seatID: seatID,
+                        prefs: prefs,
+                        compact: isShort,
+                        rx: rx,
+                        ry: ry,
+                        ringCardWidth: ringCardW,
+                        mainCardWidth: mainCardW,
+                        angleOffset: ringAngleOffset,
+                        isActionLocked: isActionLocked,
+                        isCounting: isSummary,
+                        primedRingCardID: primedRingCardID,
+                        primedDiscard: primedDiscard,
+                        onPushWash: sendWashPush,
+                        onPrimeRingCard: { id in
+                            primedRingCardID = id
+                            primedDiscard = false
+                            selectedCardIDs.removeAll()
+                        },
+                        onCommitRingDraw: commitDrawRing,
+                        onTapDiscard: handleTapDiscard,
+                        onSwipeCommitDiscard: commitDrawDiscard,
+                        onInspectMyMelds: { inspectedSeat = InspectedSeat(id: seatID) },
+                        onClearSelection: clearLocalSelection
+                    )
+                    .frame(maxWidth: .infinity)
+                    .frame(height: ringFreeH)
+
+                    if hasHand {
+                        playerHandRow(metrics: handMetrics, isShort: isShort)
+                            .frame(height: handSectionH)
+                    }
+
+                    if showsBetweenHandsStrip {
+                        betweenHandsStrip()
+                            .padding(.horizontal, 8)
+                            .frame(height: betweenReserve)
+                    }
+
+                    Spacer().frame(height: bottomReserve)
                 }
-
-                Spacer().frame(height: bottomReserve)
             }
             .frame(maxWidth: .infinity)
 
@@ -1455,14 +1586,52 @@ struct RollingGreenGameView: View {
         return "\(winners.joined(separator: " & ")) · \(minScore) overall"
     }
 
+    // MARK: - Between-Rounds Ring Wash & Endgame While-We-Visit
+
+    private func betweenHandsStrip() -> some View {
+        let nextName = RollingGreenValidation.roundName(for: state.roundRank + 1).lowercased()
+        return BetweenHandsDealerStrip(
+            transitionKey: "rg:r\(state.roundRank):v\(snapshot.version)",
+            nextHeadline: "Gathering for \(nextName)",
+            settleDuration: 5.2,
+            shuffleDuration: 1.8,
+            isPaused: isAnyOverlayOpen,
+            isRingWash: true,
+            onAdvance: {
+                submitLockedAction(["action": "next_wash"])
+            }
+        )
+    }
+
+    private func finishedVisitSection(compact: Bool) -> some View {
+        VStack(spacing: compact ? 10 : 12) {
+            if let banner = finalWinnerBanner {
+                Text(banner)
+                    .font(.system(size: compact ? 17 : 20, weight: .bold, design: .serif))
+                    .foregroundStyle(RollingGreenPalette.cream)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.85)
+            }
+
+            if let restart = menuExtras?.onStartNewGame {
+                Button("Play again") {
+                    HouseHaptics.medium()
+                    restart()
+                }
+                .buttonStyle(RollingGreenPrimaryButtonStyle(compact: compact))
+            }
+
+            WhileWeVisitView(compact: true)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
     // MARK: - Non-Reflowing Floating Active-Choice Commit Pill (zero reserved height at rest)
 
     private var hasFloatingCommitBar: Bool {
         if isWash { return state.legal.startDeal }
-        if isSummary {
-            return (state.legal.nextWash && !snapshot.finished)
-                || (snapshot.finished && menuExtras?.onStartNewGame != nil)
-        }
+        if isSummary { return false }
         guard isMyTurn else { return false }
         if state.legal.knock { return true }
         if primedRingCardID != nil && state.legal.drawFromCircle { return true }
@@ -1487,22 +1656,6 @@ struct RollingGreenGameView: View {
                         }
                         .buttonStyle(RollingGreenPrimaryButtonStyle(compact: compact))
                         .disabled(isActionLocked)
-                    }
-                } else if isSummary {
-                    if state.legal.nextWash && !snapshot.finished {
-                        let nextName = RollingGreenValidation.roundName(for: state.roundRank + 1).lowercased()
-                        Button("Gather for \(nextName)") {
-                            HouseHaptics.medium()
-                            submitLockedAction(["action": "next_wash"])
-                        }
-                        .buttonStyle(RollingGreenPrimaryButtonStyle(compact: compact))
-                        .disabled(isActionLocked)
-                    } else if snapshot.finished, let restart = menuExtras?.onStartNewGame {
-                        Button("Play again") {
-                            HouseHaptics.medium()
-                            restart()
-                        }
-                        .buttonStyle(RollingGreenPrimaryButtonStyle(compact: compact))
                     }
                 } else if state.legal.knock {
                     Button("Knock") {

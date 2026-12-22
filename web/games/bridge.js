@@ -22,6 +22,7 @@ import {
   openBridgeTPadOverlay,
   replayOnTable,
 } from './scorepad.js';
+import { mountBetweenHands, cleanupBetweenHands, mountWhileWeVisit } from './between.js';
 import {
   seatName,
   cleanSeatLabel,
@@ -53,6 +54,7 @@ function bridgeStateFor(root) {
     reviewingLastTrick: false,
     claimOpen: false,
     claimTricks: null,
+    visitCtrl: null,
   }), 'bridge');
 }
 
@@ -305,6 +307,15 @@ export function renderBridge(root, view, ctx) {
   const me = view.seat || mySeatId;
   const activeSeats = view.active_seats || [];
   const bState = bridgeStateFor(root);
+  if (bState.visitCtrl) {
+    bState.visitCtrl.destroy();
+    bState.visitCtrl = null;
+  }
+  const isSummaryPhase = view.phase === 'hand_summary' || view.phase === 'game_over';
+  const canBetweenHands = Boolean(isSummaryPhase && getAllowed(view, 'next_hand') && !view.finished);
+  if (!canBetweenHands) {
+    cleanupBetweenHands(root);
+  }
   const dealKey = `${me}:${st.deal_number || 1}`;
   const contractObj = st.contract || null;
   const declarerSeat = contractObj?.declarer || st.declarer;
@@ -571,6 +582,7 @@ export function renderBridge(root, view, ctx) {
 
   const centerEl = document.createElement('div');
   centerEl.className = 'bridge-arena';
+  let pendingBetweenMount = null;
 
   // Tabletop banners for pending_claim and pending_undo (never hidden only inside Table Menu)
   const tabletopBanners = [];
@@ -954,23 +966,45 @@ export function renderBridge(root, view, ctx) {
       wrap.append(hdr);
     }
 
-    wrap.append(renderBridgeTPad({
+    const tPad = renderBridgeTPad({
       state: st,
       scores: view.scores || {},
       seats,
       mySeatId: me,
       isFinished: Boolean(view.finished),
-    }));
+    });
+    wrap.append(tPad);
 
-    if (getAllowed(view, 'next_hand')) {
-      const next = document.createElement('button');
-      next.type = 'button';
-      next.className = 'btn primary bridge-next-deal-btn';
-      next.textContent = 'Deal Next Deal';
-      next.onclick = () => sendLocked(next, { action: 'next_hand' });
-      wrap.append(next);
+    if (canBetweenHands) {
+      const dealerIdx = orderedSeats.indexOf(st.dealer);
+      const nextDealerId = orderedSeats.length
+        ? orderedSeats[(dealerIdx >= 0 ? dealerIdx + 1 : 0) % orderedSeats.length]
+        : me;
+      const nextName = cleanSeatLabel(seats, nextDealerId, me);
+      const nextDealNum = (st.deal_number || 1) + 1;
+      const nextLabel = nextDealerId === me
+        ? `You deal Deal ${nextDealNum}`
+        : `${nextName} deals Deal ${nextDealNum}`;
+      const onlineSet = new Set(onlineSeatIds || []);
+      const shouldLeadAdvance = !ctx.video || nextDealerId === me || !onlineSet.has(nextDealerId);
+      pendingBetweenMount = () => {
+        mountBetweenHands(wrap, {
+          root,
+          transitionKey: `bridge:d${st.deal_number || 1}:v${view.version}`,
+          nextLabel,
+          shufflingLabel: `Shuffling · ${nextLabel}`,
+          settleMs: 5400,
+          readSurface: tPad,
+          shouldLeadAdvance,
+          onAdvance: () => sendAction({ action: 'next_hand' }),
+        });
+      };
+    } else {
+      replayOnTable(wrap, view, ctx);
+      if (view.finished) {
+        bState.visitCtrl = mountWhileWeVisit(wrap, { compact: true, showToggle: true });
+      }
     }
-    replayOnTable(wrap, view, ctx);
     centerEl.append(wrap);
   }
 
@@ -988,6 +1022,7 @@ export function renderBridge(root, view, ctx) {
   }
 
   sc.parlor.arenaCenter.replaceChildren(centerEl);
+  pendingBetweenMount?.();
   sc.parlor.patchOpponents({
     seats,
     orderedSeatIds: orderedSeats,

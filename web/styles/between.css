@@ -1,0 +1,493 @@
+/* ============================================================================
+   BETWEEN HANDS & "WHILE WE VISIT" — PHYSICAL RIFFLE DECK & KING TUCK BOX
+   Tactile Honesty: 0 unguarded :hover, cursor: default on disabled, reduced-motion safe
+   ============================================================================ */
+
+/* --- Seamless Mid-Game Between-Hands Dealer Strip --- */
+.fch-between-strip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+  padding: 10px 18px 10px 14px;
+  margin-top: 4px;
+  border-radius: 16px;
+  background: rgba(7, 26, 20, 0.34);
+  border: 1px solid rgba(255, 240, 206, 0.14);
+  box-shadow: inset 0 1px 0 rgba(255, 250, 232, 0.06);
+  max-width: min(440px, 100%);
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  transition: background-color 200ms ease, border-color 200ms ease;
+}
+
+[data-theme="light"] .fch-between-strip {
+  background: rgba(11, 46, 35, 0.24);
+  border-color: rgba(255, 244, 218, 0.24);
+}
+
+.fch-between-strip[data-stage="shuffling"],
+.fch-between-strip[data-stage="dealing"] {
+  background: rgba(8, 30, 23, 0.52);
+  border-color: rgba(255, 218, 136, 0.34);
+}
+
+.fch-between-info {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 7px;
+  min-width: 0;
+}
+
+.fch-between-caption {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font: 540 clamp(13.5px, 1.55vw, 15.5px)/1.22 Georgia, ui-serif, serif;
+  color: #fff6e2;
+  text-shadow: 0 1px 4px rgba(4, 24, 17, 0.45);
+  white-space: nowrap;
+}
+
+.fch-between-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #ffda88;
+  box-shadow: 0 0 0 3px rgba(255, 218, 136, 0.18);
+  flex: none;
+  transition: opacity 200ms ease, transform 200ms ease;
+}
+
+.fch-between-strip.is-paused .fch-between-dot {
+  opacity: 0.45;
+  transform: scale(0.84);
+}
+
+.fch-between-strip[data-stage="shuffling"] .fch-between-dot {
+  box-shadow: 0 0 0 4px rgba(255, 218, 136, 0.32);
+}
+
+.fch-between-hair {
+  width: min(176px, 44vw);
+  height: 2px;
+  border-radius: 999px;
+  background: rgba(255, 242, 212, 0.16);
+  overflow: hidden;
+}
+
+.fch-between-hair-fill {
+  width: 100%;
+  height: 100%;
+  background: linear-gradient(90deg, rgba(255, 218, 136, 0.58), #ffdf92);
+  transform-origin: left center;
+  transform: scaleX(0);
+  will-change: transform;
+}
+
+.fch-between-strip.is-paused .fch-between-hair-fill {
+  opacity: 0.5;
+}
+
+/* Compact physical deck sizing inside the mid-game strip */
+.fch-between-strip .fch-shuffle-deck {
+  --deck-w: 50px;
+  --deck-h: 70px;
+  padding: 4px 24px;
+}
+
+.fch-between-strip .fch-shuffle-deck.mode-ring {
+  --deck-w: 74px;
+  --deck-h: 64px;
+  padding: 4px 8px;
+}
+
+/* --- Physical Multi-Leaf Riffle Shuffle Deck --- */
+.fch-shuffle-deck {
+  --deck-w: 112px;
+  --deck-h: 156px;
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 58px 4px;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.fch-deck-stage {
+  position: relative;
+  width: var(--deck-w);
+  height: var(--deck-h);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  outline: none;
+  transform: rotate(3deg);
+  transition: transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.fch-deck-stage:disabled,
+.fch-deck-stage[aria-disabled="true"] {
+  cursor: default;
+}
+
+.fch-deck-stage:focus-visible {
+  outline: 3px solid #ffda88;
+  outline-offset: 8px;
+  border-radius: 10px;
+}
+
+.fch-shuffle-deck.is-holding .fch-deck-stage {
+  transform: rotate(2deg) translateY(-2px);
+}
+
+@media (hover: hover) {
+  .fch-deck-stage:not(:disabled):not([aria-disabled="true"]):hover {
+    transform: rotate(2.2deg) translateY(-2px);
+  }
+}
+
+.fch-deck-shadow {
+  position: absolute;
+  inset: 6px -6px -10px -6px;
+  border-radius: 12px;
+  background: radial-gradient(ellipse at center, rgba(2, 14, 10, 0.56) 0%, rgba(2, 14, 10, 0) 74%);
+  pointer-events: none;
+  transition: transform 180ms ease, opacity 180ms ease;
+}
+
+.fch-shuffle-deck.is-shuffling .fch-deck-shadow {
+  transform: scaleX(1.65) translateY(3px);
+  opacity: 0.72;
+}
+
+.fch-deck-stack {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.fch-riffle-half,
+.fch-riffle-card {
+  position: absolute;
+  inset: 0;
+  border-radius: calc(var(--deck-w) * 0.08);
+  will-change: transform, opacity;
+  pointer-events: none;
+}
+
+.fch-riffle-half > svg,
+.fch-riffle-card > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+}
+
+/* Layered linen card-edge thickness under each deck half */
+.fch-deck-edges {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow:
+    0 1.5px 0 #eadab7,
+    0 3px 0 #d9c499,
+    0 4.5px 0 #ebe0c4,
+    0 6px 0 #cbb58a,
+    0 8px 14px rgba(2, 15, 11, 0.44);
+  pointer-events: none;
+}
+
+.fch-between-strip .fch-deck-edges {
+  box-shadow:
+    0 1px 0 #eadab7,
+    0 2px 0 #d5bf94,
+    0 3px 0 #ebe0c4,
+    0 5px 10px rgba(2, 15, 11, 0.42);
+}
+
+.fch-riffle-card {
+  box-shadow: 0 2px 6px rgba(2, 14, 10, 0.34);
+}
+
+.fch-shuffle-deck.mode-ring .fch-deck-stage {
+  transform: none;
+}
+
+.fch-shuffle-deck.mode-ring .fch-riffle-card.is-ring-card {
+  width: 34px;
+  height: 47px;
+  left: 50%;
+  top: 50%;
+  margin-left: -17px;
+  margin-top: -23.5px;
+  border-radius: 4px;
+}
+
+.fch-deck-caption {
+  font: 600 13.5px/1.2 system-ui, -apple-system, sans-serif;
+  color: #e6f0e9;
+  letter-spacing: 0.01em;
+  text-shadow: 0 1px 3px rgba(3, 18, 13, 0.45);
+}
+
+.fch-shuffle-deck.is-reduced-pulse .fch-deck-stage {
+  transform: rotate(1deg) scale(1.04);
+}
+
+/* --- King of Hearts Tuck Box with "Double Take" Eyes --- */
+.fch-king-tuck-box {
+  width: clamp(114px, 16vw, 154px);
+  flex: none;
+  transform: rotate(-6deg);
+  filter: drop-shadow(0 12px 18px rgba(2, 16, 12, 0.48));
+  transition: transform 240ms cubic-bezier(0.2, 0.85, 0.25, 1);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.fch-tuck-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.fch-king-double-take-eyes {
+  opacity: 0;
+  transition: opacity 150ms ease;
+}
+
+.fch-king-tuck-box.is-double-take.is-reacting {
+  transform: rotate(-4.5deg) translateY(-2px);
+}
+
+.fch-king-tuck-box.is-double-take.is-reacting .fch-king-double-take-eyes {
+  opacity: 1;
+}
+
+/* --- "While we visit" Stage (Finished Games & Live Lobby) --- */
+.fch-visit-stage {
+  width: min(640px, 100%);
+  margin: 8px auto 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.fch-visit-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  padding: 0 4px;
+}
+
+.fch-visit-title {
+  margin: 0;
+  font: 600 clamp(17px, 2.2vw, 22px)/1.18 Georgia, ui-serif, serif;
+  color: #fff6e2;
+  letter-spacing: -0.015em;
+}
+
+.fch-visit-toggle {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(6, 22, 17, 0.52);
+  border: 1px solid rgba(255, 240, 206, 0.18);
+  margin-left: auto;
+}
+
+.fch-visit-opt {
+  border: 0;
+  background: transparent;
+  color: #cfe0d7;
+  font: 600 12px/1 system-ui, -apple-system, sans-serif;
+  padding: 7px 12px;
+  border-radius: 999px;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.fch-visit-opt.is-active {
+  background: #fff5dd;
+  color: #102a22;
+}
+
+@media (hover: hover) {
+  .fch-visit-opt:not(.is-active):not(:disabled):hover {
+    color: #fff8e8;
+    background: rgba(255, 246, 224, 0.08);
+  }
+}
+
+.fch-visit-opt:focus-visible {
+  outline: 2px solid #ffda88;
+  outline-offset: 2px;
+}
+
+.fch-visit-felt {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(18px, 6vw, 68px);
+  padding: clamp(18px, 3vw, 28px) clamp(14px, 3vw, 28px);
+  border-radius: 18px;
+  background:
+    radial-gradient(ellipse at 50% 32%, rgba(36, 102, 78, 0.44) 0%, rgba(12, 46, 36, 0.54) 76%),
+    rgba(8, 30, 23, 0.36);
+  border: 1px solid rgba(255, 240, 206, 0.14);
+  box-shadow: inset 0 1px 0 rgba(255, 250, 232, 0.08), 0 12px 28px rgba(3, 18, 13, 0.32);
+  overflow: hidden;
+}
+
+[data-theme="light"] .fch-visit-felt {
+  background:
+    radial-gradient(ellipse at 50% 32%, rgba(38, 108, 82, 0.36) 0%, rgba(16, 58, 45, 0.46) 76%),
+    rgba(12, 46, 35, 0.24);
+  border-color: rgba(255, 244, 218, 0.24);
+}
+
+.fch-visit-hint {
+  margin: 0;
+  font: 400 13px/1.35 system-ui, -apple-system, sans-serif;
+  color: #cde0d6;
+  text-align: center;
+}
+
+/* Compact variant for post-game score screens and live house lobby */
+.fch-visit-stage.is-compact {
+  width: min(500px, 100%);
+  gap: 6px;
+}
+
+.fch-visit-stage.is-compact .fch-visit-felt {
+  padding: 12px 16px;
+  gap: clamp(14px, 4vw, 44px);
+  border-radius: 14px;
+}
+
+.fch-visit-stage.is-compact .fch-king-tuck-box {
+  width: clamp(78px, 12vw, 102px);
+}
+
+.fch-visit-stage.is-compact .fch-shuffle-deck {
+  --deck-w: 76px;
+  --deck-h: 106px;
+  padding: 6px 38px 2px;
+  gap: 6px;
+}
+
+.fch-visit-stage.is-compact .fch-deck-caption {
+  font-size: 12px;
+}
+
+.fch-visit-stage.is-compact .fch-visit-hint {
+  font-size: 12px;
+}
+
+.fch-visit-stage.is-compact .fch-visit-opt {
+  font-size: 11px;
+  padding: 5px 10px;
+}
+
+/* Live Lobby placement */
+.lobby-visit-slot {
+  margin-top: 12px;
+  display: flex;
+  justify-content: center;
+}
+.lobby-visit-slot:empty {
+  display: none;
+}
+
+[data-theme="light"] body:not(.in-game) .lobby-visit-slot .fch-visit-title {
+  color: var(--ink);
+}
+[data-theme="light"] body:not(.in-game) .lobby-visit-slot .fch-visit-hint {
+  color: var(--dim);
+}
+[data-theme="light"] body:not(.in-game) .lobby-visit-slot .fch-visit-toggle {
+  background: rgba(16, 56, 43, 0.08);
+  border-color: var(--line);
+}
+[data-theme="light"] body:not(.in-game) .lobby-visit-slot .fch-visit-opt {
+  color: var(--dim);
+}
+[data-theme="light"] body:not(.in-game) .lobby-visit-slot .fch-visit-opt.is-active {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+[data-theme="light"] body:not(.in-game) .lobby-visit-slot .fch-visit-felt {
+  background: radial-gradient(ellipse at 50% 32%, #246850 0%, #154938 78%);
+  border-color: rgba(16, 56, 43, 0.24);
+  box-shadow: inset 0 1px 0 rgba(255, 250, 232, 0.14), 0 10px 24px rgba(10, 38, 28, 0.20);
+}
+@media (hover: hover) {
+  [data-theme="light"] body:not(.in-game) .lobby-visit-slot .fch-visit-opt:not(.is-active):not(:disabled):hover {
+    color: var(--ink);
+    background: rgba(16, 56, 43, 0.08);
+  }
+}
+
+/* Phone Portrait (<= 640px) */
+@media (max-width: 640px) {
+  .fch-between-strip {
+    gap: 12px;
+    padding: 8px 14px 8px 10px;
+  }
+  .fch-between-strip .fch-shuffle-deck {
+    --deck-w: 44px;
+    --deck-h: 62px;
+    padding: 2px 18px;
+  }
+  .fch-between-caption {
+    font-size: 13px;
+  }
+  .fch-visit-felt {
+    gap: 14px;
+    padding: 14px 10px;
+  }
+  .fch-king-tuck-box {
+    width: 96px;
+  }
+  .fch-shuffle-deck {
+    --deck-w: 84px;
+    --deck-h: 118px;
+    padding: 6px 36px 2px;
+  }
+  .fch-visit-stage.is-compact .fch-king-tuck-box {
+    width: 72px;
+  }
+  .fch-visit-stage.is-compact .fch-shuffle-deck {
+    --deck-w: 66px;
+    --deck-h: 92px;
+    padding: 4px 28px 2px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fch-king-tuck-box,
+  .fch-king-double-take-eyes,
+  .fch-deck-stage,
+  .fch-deck-shadow {
+    transition: none;
+  }
+}

@@ -1138,6 +1138,7 @@ button.pitch-point-chip:focus-visible { outline: 2px solid #ffdf97; outline-offs
   }
   .paper-summary-stack:has(.deal-again) > * { grid-column: 1; }
   .paper-summary-stack:has(.deal-again) .deal-again { grid-column: 2; grid-row: 2; }
+  .paper-summary-stack:has(.deal-again) .fch-visit-stage { grid-column: 1 / -1; }
 }
 @container (max-width: 740px) {
   .paper-summary-stack .deal-again { display: flex; gap: 14px; min-height: 52px; padding: 4px 12px 12px; }
@@ -1180,7 +1181,8 @@ button.pitch-point-chip:focus-visible { outline: 2px solid #ffdf97; outline-offs
   .pc-center .paper-summary-stack .pc-victory { grid-column: 1 / -1; grid-row: 1; }
   .pc-center .paper-summary-stack .pitch-felt-summary { grid-column: 1; grid-row: 2 / 4; }
   .pc-center .paper-summary-stack .paper-pad { grid-column: 2; grid-row: 2; align-self: end; }
-  .pitch-surface .pc-center .paper-summary-stack :is(.pitch-next-hand-btn, .deal-again) { grid-column: 2; grid-row: 3; align-self: start; }
+  .pitch-surface .pc-center .paper-summary-stack :is(.pitch-next-hand-btn, .fch-between-strip, .deal-again) { grid-column: 2; grid-row: 3; align-self: start; }
+  .pitch-surface .pc-center .paper-summary-stack .fch-visit-stage { grid-column: 1 / -1; }
 }
 @container pitch-score (width >= 735px) and (height < 580px) {
   .pitch-surface .pc-center .paper-summary-stack .deal-again { display: flex; flex-direction: row; min-height: 56px; }

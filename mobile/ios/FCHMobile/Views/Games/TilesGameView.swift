@@ -991,6 +991,9 @@ struct TilesGameView: View {
                             .buttonStyle(IvoryCommitButtonStyle(compact: false))
                     }
                 }
+
+                WhileWeVisitView(compact: true)
+                    .padding(.top, 4)
             }
             .frame(maxWidth: 560)
             .padding(profile.isWide ? 22 : 14)

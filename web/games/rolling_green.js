@@ -17,6 +17,11 @@ import {
   showTableToast,
   clearTableToast,
 } from './table.js';
+import {
+  mountBetweenHands,
+  cleanupBetweenHands,
+  mountWhileWeVisit,
+} from './between.js';
 
 const TAU = Math.PI * 2;
 const ROUND_NAMES = [
@@ -293,6 +298,7 @@ function rgStateFor(root) {
     paired: false,
     shuffleTimer: null,
     shuffleStep: 0,
+    visitCtrl: null,
     latest: null,
   }), 'rolling_green');
 }
@@ -362,7 +368,11 @@ function buildShell(root, orderedSeats, me, rgState) {
   nextBtn.hidden = true;
   nextBtn.setAttribute('aria-label', 'Next card in the ring');
   ctrl.append(prevBtn, primaryBtn, nextBtn);
-  actions.append(ctrl);
+  const betweenSlot = element('div', 'rg-between-slot');
+  betweenSlot.hidden = true;
+  const visitSlot = element('div', 'rg-visit-slot');
+  visitSlot.hidden = true;
+  actions.append(ctrl, betweenSlot, visitSlot);
 
   surface.append(bar, cloth, whoSr, actions);
   root.replaceChildren(surface);
@@ -379,6 +389,8 @@ function buildShell(root, orderedSeats, me, rgState) {
     pack,
     pointer,
     actions,
+    betweenSlot,
+    visitSlot,
     whoSr,
     ctrl,
     prevBtn,
@@ -561,11 +573,23 @@ export function renderRollingGreen(root, view, ctx) {
     || !root.contains(rgState.shell.surface);
   if (needsShell) {
     stopGrandpaShuffle(rgState);
+    cleanupBetweenHands(root);
+    rgState.visitCtrl?.destroy();
+    rgState.visitCtrl = null;
     rgState.shell?.destroy();
     rgState.shell = buildShell(root, orderedSeats, me, rgState);
     rgState.rosterKey = rosterKey;
     rgState.lastKnockSeq = st.last_action?.kind === 'knock' ? st.last_action.seq : null;
     rgState.lastVersion = null;
+  }
+  if (!isScore || view.finished) {
+    cleanupBetweenHands(root);
+  }
+  if (!isScore || !view.finished) {
+    if (rgState.visitCtrl) {
+      rgState.visitCtrl.destroy();
+      rgState.visitCtrl = null;
+    }
   }
   const shell = rgState.shell;
 
@@ -1014,10 +1038,26 @@ export function renderRollingGreen(root, view, ctx) {
   }
 
   function syncControls() {
-    const { prevBtn, primaryBtn, nextBtn, actions, whoSr } = shell;
+    const { prevBtn, primaryBtn, nextBtn, actions, betweenSlot, visitSlot, whoSr } = shell;
     prevBtn.hidden = primaryBtn.hidden = nextBtn.hidden = true;
     primaryBtn.disabled = prevBtn.disabled = nextBtn.disabled = false;
     shell.primaryAction = null;
+
+    const showBetween = Boolean(isScore && !view.finished && legal.next_wash);
+    const showVisit = Boolean(isScore && view.finished);
+    if (!showBetween) {
+      cleanupBetweenHands(root);
+      betweenSlot.replaceChildren();
+    }
+    betweenSlot.hidden = !showBetween;
+    if (!showVisit) {
+      if (rgState.visitCtrl) {
+        rgState.visitCtrl.destroy();
+        rgState.visitCtrl = null;
+      }
+      visitSlot.replaceChildren();
+    }
+    visitSlot.hidden = !showVisit;
 
     const setPrimary = (text, fn, disabled = false) => {
       primaryBtn.textContent = text;
@@ -1027,7 +1067,9 @@ export function renderRollingGreen(root, view, ctx) {
     };
 
     const finishActionsVisibility = () => {
-      actions.hidden = prevBtn.hidden && primaryBtn.hidden && nextBtn.hidden;
+      actions.classList.toggle('is-between', !betweenSlot.hidden);
+      actions.classList.toggle('is-finished', !visitSlot.hidden);
+      actions.hidden = prevBtn.hidden && primaryBtn.hidden && nextBtn.hidden && betweenSlot.hidden && visitSlot.hidden;
     };
 
     // Screen-reader turn announcement
@@ -1058,11 +1100,26 @@ export function renderRollingGreen(root, view, ctx) {
         if (ctx.playAgain) {
           setPrimary(ctx.video ? 'Next game' : 'Play again', () => ctx.playAgain());
         }
-      } else {
-        if (legal.next_wash) {
-          const nextName = (ROUND_NAMES[roundRank + 1] || 'next hand').toLowerCase();
-          setPrimary(`Gather for ${nextName}`, () => commitAction({ action: 'next_wash' }));
+        if (!rgState.visitCtrl || !rgState.visitCtrl.el.isConnected || !visitSlot.contains(rgState.visitCtrl.el)) {
+          rgState.visitCtrl?.destroy();
+          visitSlot.replaceChildren();
+          rgState.visitCtrl = mountWhileWeVisit(visitSlot, { compact: true, showToggle: true });
         }
+      } else if (legal.next_wash) {
+        const nextName = (ROUND_NAMES[roundRank + 1] || 'next hand').toLowerCase();
+        mountBetweenHands(betweenSlot, {
+          root,
+          deckMode: 'ring',
+          deckIndices: [0, 1, 2, 3],
+          transitionKey: `rg:r${roundRank}:v${view.version}`,
+          nextLabel: `Gathering for ${nextName}`,
+          shufflingLabel: `Gathering the ring · ${nextName}`,
+          settleMs: 5400,
+          shufflePasses: 1,
+          shufflePassMs: 1350,
+          shouldLeadAdvance: !ctx.video || st.dealer_seat === me || !onlineSet.has(st.dealer_seat),
+          onAdvance: () => rgState.latest?.commitAction({ action: 'next_wash' }),
+        });
       }
       finishActionsVisibility();
       return;
@@ -1343,6 +1400,7 @@ export function renderRollingGreen(root, view, ctx) {
 
     cloth.style.setProperty('--rg-film-height', px(filmHeight));
     cloth.style.setProperty('--rg-film-width', px(filmWidth));
+    shell.surface.style.setProperty('--rg-center-lane', px(Math.floor(stack ? W : centerLaneW)));
 
     const pwBase = Math.min(
       stack ? W * 0.08 : W * 0.044,
@@ -1927,6 +1985,7 @@ export function renderRollingGreen(root, view, ctx) {
     legal,
     angleOffset,
     openScore,
+    commitAction,
     layout,
     cycleRing,
     touchSprite,

@@ -34,6 +34,7 @@ struct PitchHandTallySlipView: View {
     let tight: Bool
     let countWidth: CGFloat
     let arrival: ((String, WireCard) -> (CGPoint, CGFloat))?
+    var onReviewPresentedChanged: ((Bool) -> Void)? = nil
     @State private var handsDown = false
 
     private var familyCount: Bool { state.seats.count == 5 && state.rules.pointsMode == "thirteen" }
@@ -143,6 +144,12 @@ struct PitchHandTallySlipView: View {
             )
             .presentationDetents([.medium, .large])
             .presentationDragIndicator(.visible)
+        }
+        .onChange(of: review != nil) { _, isOpen in
+            onReviewPresentedChanged?(isOpen)
+        }
+        .onDisappear {
+            onReviewPresentedChanged?(false)
         }
     }
 

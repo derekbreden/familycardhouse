@@ -1219,6 +1219,72 @@
   gap: 12px;
 }
 
+/* Compact hand-summary recap keeps the curved wood pegboard and Between-Hands shuffle strip on one screen */
+.crib-felt-summary .crib-show-list {
+  gap: 8px;
+}
+
+.crib-felt-summary .crib-show-row {
+  grid-template-columns: auto minmax(150px, 1fr);
+  justify-items: start;
+  align-items: center;
+  gap: 12px;
+  padding: 2px 6px;
+}
+
+.crib-felt-summary .crib-show-cards {
+  gap: 3px;
+}
+
+.crib-felt-summary .crib-show-cards .fch-card {
+  width: clamp(42px, 4.4vw, 56px);
+}
+
+.crib-felt-summary .crib-starter-sep {
+  height: 40px;
+  margin: 0 2px;
+}
+
+.crib-felt-summary .crib-show-copy {
+  align-items: flex-start;
+  text-align: left;
+  gap: 2px;
+}
+
+.crib-felt-summary .crib-show-head {
+  font-size: clamp(16px, 1.8vw, 20px);
+}
+
+.crib-felt-summary .crib-show-callout {
+  font-size: 13px;
+}
+
+.crib-felt-summary .crib-combo-list {
+  justify-content: flex-start;
+  gap: 4px;
+}
+
+.crib-felt-summary .crib-combo-chip {
+  min-height: 28px;
+  padding: 3px 9px;
+  font-size: 11px;
+}
+
+@media (max-width: 640px) {
+  .crib-felt-summary .crib-show-row {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: center;
+    gap: 4px;
+  }
+  .crib-felt-summary .crib-show-copy {
+    align-items: center;
+    text-align: center;
+  }
+  .crib-felt-summary .crib-combo-list {
+    justify-content: center;
+  }
+}
+
 .crib-show-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -2941,6 +3007,67 @@ body.in-game:has(.rg-surface) #again {
   gap: 10px;
 }
 .rg-ctrl:not(:has(button:not([hidden]))) { display: none; }
+.rg-actions.is-between {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+  max-width: min(440px, calc(var(--rg-center-lane, 100%) - 12px), calc(100% - 16px));
+}
+.rg-actions.is-between .fch-between-strip {
+  margin-top: 0;
+  background: rgba(8, 26, 20, 0.88);
+  border-color: rgba(245, 239, 228, 0.22);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
+  backdrop-filter: blur(10px);
+}
+.rg-actions.is-finished {
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 20px;
+  width: min(400px, calc(var(--rg-center-lane, 100%) - 16px), calc(100% - 16px));
+  max-width: calc(100% - 16px);
+}
+.rg-between-slot,
+.rg-visit-slot {
+  display: flex;
+  justify-content: center;
+  width: 100%;
+}
+.rg-between-slot[hidden],
+.rg-visit-slot[hidden] {
+  display: none;
+}
+.rg-visit-slot .fch-visit-stage {
+  margin-top: 0;
+  width: 100%;
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  .rg-actions.is-finished {
+    padding: 8px 10px;
+    gap: 6px;
+    border-radius: 16px;
+  }
+  .rg-visit-slot .fch-visit-stage.is-compact .fch-visit-felt {
+    padding: 8px 12px;
+    gap: 16px;
+  }
+  .rg-visit-slot .fch-visit-stage.is-compact .fch-king-tuck-box {
+    width: 54px;
+  }
+  .rg-visit-slot .fch-visit-stage.is-compact .fch-shuffle-deck {
+    --deck-w: 50px;
+    --deck-h: 70px;
+    padding: 2px 24px;
+    gap: 3px;
+  }
+  .rg-visit-slot .fch-visit-stage.is-compact .fch-visit-hint {
+    display: none;
+  }
+}
 
 .rg-press,
 .rg-step {
@@ -3568,6 +3695,8 @@ body.in-game:has(.tiles-layout) .workspace { padding: 0 6px; }
 .tiles-endgame-title { font-family: var(--book); font-size: .96rem; color: var(--parchment); }
 .tiles-endgame-list { display: grid; gap: 4px; }
 .tiles-endgame-row { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: .86rem; font-variant-numeric: tabular-nums; }
+.tiles-visit-slot { width: 100%; display: flex; justify-content: center; }
+.tiles-visit-slot[hidden] { display: none; }
 @media (hover: hover) and (pointer: fine) {
   .tiles-zoom-btn:enabled:not([aria-disabled="true"]):hover { background: #7e937d35; }
   .tiles-sidebar .btn:enabled:not([aria-disabled="true"]):hover { filter: brightness(1.08); background-color: #fff8e518; }

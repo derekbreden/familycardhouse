@@ -15,6 +15,7 @@ import {
   mountTableScaffold,
   showTableToast,
 } from './table.js';
+import { mountWhileWeVisit } from './between.js';
 
 const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
 const BONUS_LABELS = { start: '★', dl: '2L', tl: '3L', dw: '2W', tw: '3W' };
@@ -541,6 +542,7 @@ function tilesStateFor(root) {
     swapMode: false,
     swapTileIds: new Set(),
     lastBoardKey: '',
+    visitCtrl: null,
   }), 'tiles');
 }
 
@@ -582,6 +584,8 @@ export function renderTiles(root, view, ctx) {
   if (ctx.newGame) {
     tState.rackOrderIds = [];
     tState.zoomed = false;
+    tState.visitCtrl?.destroy();
+    tState.visitCtrl = null;
   }
   if (ctx.newGame || boardKey !== tState.lastBoardKey) {
     tState.lastBoardKey = boardKey;
@@ -879,6 +883,7 @@ export function renderTiles(root, view, ctx) {
       rackRow: null,
       actRow: null,
       endgameBox: null,
+      visitSlot: null,
       latest: null,
     };
 
@@ -924,12 +929,17 @@ export function renderTiles(root, view, ctx) {
     endgameBox.hidden = true;
     sidebar.append(endgameBox);
 
+    const visitSlot = element('div', 'tiles-visit-slot');
+    visitSlot.hidden = true;
+    sidebar.append(visitSlot);
+
     layout.append(sidebar);
 
     shell.statusBox = statusBox;
     shell.rackRow = rackRow;
     shell.actRow = actRow;
     shell.endgameBox = endgameBox;
+    shell.visitSlot = visitSlot;
     return shell;
   }, { key: rosterKey, reset: Boolean(ctx.newGame) });
 
@@ -1507,10 +1517,26 @@ export function renderTiles(root, view, ctx) {
     endgameNodes.push(buildTilesPad());
   }
   sc.endgameBox.replaceChildren(...endgameNodes);
-  if (view.finished) replayOnTable(sc.endgameBox, view, ctx);
-  const hasEndgame = sc.endgameBox.childNodes.length > 0;
-  sc.endgameBox.hidden = !hasEndgame;
-  sc.endgameBox.style.display = hasEndgame ? 'contents' : 'none';
+  if (view.finished) {
+    replayOnTable(sc.endgameBox, view, ctx);
+    sc.visitSlot.hidden = false;
+    if (!tState.visitCtrl || !tState.visitCtrl.el.isConnected || !sc.visitSlot.contains(tState.visitCtrl.el)) {
+      tState.visitCtrl?.destroy();
+      sc.visitSlot.replaceChildren();
+      tState.visitCtrl = mountWhileWeVisit(sc.visitSlot, { compact: true, showToggle: true });
+    }
+  } else {
+    if (tState.visitCtrl) {
+      tState.visitCtrl.destroy();
+      tState.visitCtrl = null;
+    }
+    sc.visitSlot.replaceChildren();
+    sc.visitSlot.hidden = true;
+  }
+  const hasEndgameBox = sc.endgameBox.childNodes.length > 0;
+  const hasEndgame = hasEndgameBox || !sc.visitSlot.hidden;
+  sc.endgameBox.hidden = !hasEndgameBox;
+  sc.endgameBox.style.display = hasEndgameBox ? 'contents' : 'none';
   sc.layout.classList.toggle('is-finished', Boolean(view.finished));
   const sidebar = sc.actRow.parentElement;
   if (sidebar) {

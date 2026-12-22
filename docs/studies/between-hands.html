@@ -1,0 +1,1669 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Between Hands &amp; While We Visit · Family Card House</title>
+<link rel="icon" href="../../site/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../../web/styles/tokens.css">
+<link rel="stylesheet" href="../../web/styles/cards.css">
+<link rel="stylesheet" href="../../web/styles/between.css">
+<style>
+/* ============================================================================
+   BETWEEN HANDS & "WHILE WE VISIT" — INTERACTIVE TABLETOP STUDY
+   Tactile Honesty Contract:
+   - Zero unguarded :hover rules outside @media (hover: hover)
+   - cursor: default on disabled controls
+   - -webkit-tap-highlight-color: transparent & user-select: none on controls/felt
+   - Full Light + Dark contrast & Reduced Motion preview parity
+   ============================================================================ */
+
+:root {
+  --sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --study-shadow: 0 22px 54px rgba(2, 14, 10, 0.50);
+  --felt-border: rgba(245, 239, 228, 0.14);
+}
+
+[data-theme="light"] {
+  --study-shadow: 0 18px 44px rgba(17, 45, 36, 0.16);
+  --felt-border: rgba(255, 244, 218, 0.28);
+}
+
+/* Player name sizing helpers matching web/styles/sheets.css for real scorepad.js nodes */
+.fch-player-name {
+  display: inline-block;
+  font-size: max(var(--player-name-min, 12px), calc(var(--player-name-nominal, 1em) * var(--player-name-scale, 1)));
+  white-space: nowrap;
+  overflow-wrap: normal;
+}
+.fch-player-name-sep { font-weight: 500; opacity: 0.72; }
+.fch-name-stack {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  line-height: 1.16;
+}
+
+body {
+  padding-bottom: 84px;
+  overflow-x: hidden;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+button:disabled,
+button[aria-disabled="true"] {
+  cursor: default;
+}
+
+/* --- Sticky Top Study Bar --- */
+.study-bar {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  padding: 10px clamp(16px, 4vw, 40px);
+  background: color-mix(in srgb, var(--sheet) 92%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--line);
+}
+
+.study-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  margin-right: auto;
+  font: 600 1.08rem/1.1 var(--book);
+  letter-spacing: -0.025em;
+  color: var(--ink);
+  min-width: 0;
+}
+
+.study-brand img {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  display: block;
+  flex: none;
+}
+
+.study-brand small {
+  display: block;
+  font: 600 10.5px/1.2 var(--sans);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+
+.bar-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.seg {
+  display: inline-flex;
+  padding: 3px;
+  gap: 2px;
+  border-radius: 10px;
+  background: var(--wash);
+  border: 1px solid var(--line);
+}
+
+.seg button {
+  border: 0;
+  background: transparent;
+  color: var(--dim);
+  padding: 6px 11px;
+  min-height: 34px;
+  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 600;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.seg button[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+@media (hover: hover) {
+  .seg button:not([aria-pressed="true"]):not(:disabled):hover {
+    color: var(--ink);
+  }
+}
+
+.bar-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--dim);
+  padding: 6px 12px;
+  min-height: 40px;
+  border-radius: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.bar-toggle-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--rail);
+  transition: background-color 140ms ease;
+}
+
+.bar-toggle[aria-pressed="true"] {
+  background: var(--wash);
+  border-color: var(--accent);
+  color: var(--ink);
+}
+
+.bar-toggle[aria-pressed="true"] .bar-toggle-dot {
+  background: var(--accent);
+}
+
+@media (hover: hover) {
+  .bar-toggle:not(:disabled):hover {
+    border-color: var(--accent);
+    color: var(--ink);
+  }
+}
+
+/* --- Main Editorial Container --- */
+main {
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: clamp(22px, 3.6vw, 38px) clamp(14px, 4vw, 40px) 0;
+  display: flex;
+  flex-direction: column;
+  gap: clamp(32px, 5vw, 52px);
+}
+
+.hero-head {
+  display: grid;
+  gap: 10px;
+  max-width: 720px;
+}
+
+.kicker {
+  font: 700 11px/1.2 var(--sans);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+.hero-head h1 {
+  font: 600 clamp(1.9rem, 4.2vw, 2.9rem)/1.06 var(--book);
+  letter-spacing: -0.035em;
+  color: var(--ink);
+}
+
+.hero-lead {
+  margin: 0;
+  font-size: 1.02rem;
+  line-height: 1.54;
+  color: var(--dim);
+  max-width: 62ch;
+}
+
+/* --- Stage Sections --- */
+.stage-section {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.stage-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px 20px;
+}
+
+.stage-head-copy {
+  display: grid;
+  gap: 5px;
+  max-width: 62ch;
+}
+
+.stage-head h2 {
+  font: 600 clamp(1.42rem, 2.6vw, 1.9rem)/1.12 var(--book);
+  letter-spacing: -0.025em;
+  color: var(--ink);
+}
+
+.stage-head p {
+  margin: 0;
+  font-size: 14.5px;
+  line-height: 1.48;
+  color: var(--dim);
+}
+
+.quiet-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 40px;
+  padding: 8px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--sheet);
+  color: var(--ink);
+  font-size: 13.5px;
+  font-weight: 600;
+  transition: border-color 140ms ease, background-color 140ms ease, transform 110ms ease;
+}
+
+.quiet-btn svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  opacity: 0.85;
+}
+
+.quiet-btn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+@media (hover: hover) {
+  .quiet-btn:not(:disabled):hover {
+    border-color: var(--accent);
+    background: var(--wash);
+  }
+}
+
+/* --- Game Switcher Pills --- */
+.game-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.game-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 38px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--sheet);
+  color: var(--dim);
+  font-size: 13.5px;
+  font-weight: 600;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease, transform 110ms ease;
+}
+
+.game-pill[aria-pressed="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+
+.game-pill:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+@media (hover: hover) {
+  .game-pill:not([aria-pressed="true"]):not(:disabled):hover {
+    border-color: var(--accent);
+    color: var(--ink);
+  }
+}
+
+/* --- Authentic Parlor Felt Stages --- */
+.felt-stage {
+  position: relative;
+  border-radius: 22px;
+  padding: clamp(20px, 3.2vw, 34px) clamp(14px, 3.2vw, 32px);
+  background:
+    radial-gradient(ellipse 84% 72% at 50% 40%, rgba(244, 224, 178, 0.055), transparent 72%),
+    radial-gradient(ellipse at 50% 44%, var(--baize-center) 0%, var(--baize-mid) 54%, var(--baize-edge) 100%);
+  border: 1px solid var(--felt-border);
+  box-shadow: var(--study-shadow), inset 0 1px 0 rgba(255, 250, 232, 0.08);
+  color: #f7f2e8;
+  overflow: hidden;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+[data-theme="light"] .felt-stage {
+  --baize-center: #2e6c53;
+  --baize-mid: #225640;
+  --baize-edge: #174231;
+}
+
+.felt-stage.is-rg-felt {
+  background:
+    radial-gradient(ellipse 80% 70% at 50% 38%, rgba(244, 224, 178, 0.05), transparent 72%),
+    radial-gradient(ellipse at 50% 40%, #31644e 1%, #1d4e3d 38%, #123c31 70%, #0a2d27 96%);
+}
+
+[data-theme="light"] .felt-stage.is-rg-felt {
+  background:
+    radial-gradient(ellipse 80% 70% at 50% 38%, rgba(244, 224, 178, 0.06), transparent 72%),
+    radial-gradient(ellipse at 50% 40%, #3d775e 1%, #28624d 40%, #1b4f3f 72%, #133e33 96%);
+}
+
+.felt-stage :where(button, a):focus-visible {
+  outline: 3px solid #f4e5b5;
+  outline-offset: 2px;
+}
+
+/* --- Stage 1 Layout inside Felt --- */
+.between-stage-inner {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  min-height: 410px;
+  justify-content: center;
+}
+
+.hand-top-meta {
+  width: min(540px, 100%);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 16px;
+}
+
+.hand-headline {
+  margin: 0;
+  font: 600 clamp(1.18rem, 2.2vw, 1.48rem)/1.2 var(--book);
+  color: #fff6e2;
+  letter-spacing: -0.02em;
+  text-shadow: 0 1px 6px rgba(3, 18, 13, 0.44);
+}
+
+.hand-subline {
+  font: 500 13px/1.3 var(--sans);
+  color: #d0e3d9;
+}
+
+/* Reading surface wrapping the settled score pad & game visuals */
+.read-surface {
+  width: min(540px, 100%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  border-radius: 14px;
+  padding: 4px;
+  transition: box-shadow 180ms ease, transform 180ms ease;
+}
+
+.read-surface.is-reading {
+  box-shadow: 0 0 0 2px rgba(255, 218, 136, 0.52);
+}
+
+.read-surface .paper-pad {
+  margin: 0 auto;
+}
+
+/* Cribbage show hand above the paper tally */
+.crib-show-card {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px 14px;
+  border-radius: 12px;
+  background: rgba(6, 24, 18, 0.34);
+  border: 1px solid rgba(255, 240, 206, 0.14);
+}
+
+.crib-show-cards {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+}
+
+.crib-show-cards .fch-card {
+  width: clamp(50px, 11.5vw, 68px);
+  border-radius: 7px;
+  flex: none;
+}
+
+.crib-show-cards .fch-card.is-scored {
+  box-shadow: 0 0 0 2.2px #ffda88, -4px 6px 14px rgba(3, 16, 12, 0.46);
+  transform: translateY(-4px);
+}
+
+.crib-cut-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  margin-left: 10px;
+  padding-left: 10px;
+  border-left: 1px solid rgba(255, 240, 206, 0.22);
+}
+
+.crib-cut-tag {
+  font: 700 10px/1 var(--sans);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #cfe0d7;
+}
+
+.crib-callout {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  font: 600 15.5px/1.25 var(--book);
+  color: #fff6e2;
+}
+
+.crib-callout strong {
+  font: 700 13.5px/1 var(--sans);
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgba(255, 218, 136, 0.20);
+  border: 1px solid rgba(255, 218, 136, 0.42);
+  color: #ffe3a1;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Nerts sorted patterned-back stacks */
+.nerts-backs-strip {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  padding: 12px 10px 10px;
+  border-radius: 12px;
+  background: rgba(6, 24, 18, 0.34);
+  border: 1px solid rgba(255, 240, 206, 0.14);
+}
+
+.nerts-back-pile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.nerts-mini-stack {
+  position: relative;
+  width: clamp(42px, 9.5vw, 54px);
+  aspect-ratio: 104 / 146;
+}
+
+.nerts-mini-card {
+  position: absolute;
+  inset: 0;
+  border-radius: 5px;
+  overflow: hidden;
+  box-shadow: 0 2px 6px rgba(2, 14, 10, 0.44);
+}
+
+.nerts-mini-card > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.nerts-back-meta {
+  text-align: center;
+  line-height: 1.2;
+}
+
+.nerts-back-meta strong {
+  display: block;
+  font: 600 12.5px/1.15 var(--sans);
+  color: #fff6e2;
+}
+
+.nerts-back-meta span {
+  display: block;
+  font: 500 11.5px/1.2 var(--sans);
+  font-variant-numeric: tabular-nums;
+  color: #cde0d6;
+}
+
+/* Rolling Green scorepad adjustments matching web/styles/games.css */
+.paper-pad.rg-paper-pad {
+  width: 100%;
+  max-width: 540px;
+}
+
+.rg-pad-note {
+  margin: 0 0 11px;
+  text-align: center;
+  font: 550 12.5px/1.35 var(--sans);
+  color: #5c5347;
+  text-wrap: balance;
+}
+
+.paper-pad-table th.rg-pad-round {
+  width: 68px;
+  text-align: left;
+  font: 600 13px/1.25 var(--sans);
+  color: #5c5347;
+  padding: 0 6px 6px 2px;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+
+/* Between-hands real strip slot & reading status whisper */
+.between-slot {
+  display: flex;
+  justify-content: center;
+  width: 100%;
+  min-height: 92px;
+  align-items: center;
+}
+
+.stage-whisper {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 24px;
+  font: 500 13px/1.35 var(--sans);
+  color: #cde0d6;
+  text-align: center;
+  transition: color 160ms ease;
+}
+
+.stage-whisper-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: rgba(205, 224, 214, 0.45);
+  flex: none;
+  transition: background-color 160ms ease, box-shadow 160ms ease;
+}
+
+.stage-whisper.is-reading {
+  color: #ffe3a1;
+  font-weight: 600;
+}
+
+.stage-whisper.is-reading .stage-whisper-dot {
+  background: #f4b942;
+  box-shadow: 0 0 0 4px rgba(244, 185, 66, 0.24);
+}
+
+.stage-whisper.is-shuffling {
+  color: #fff6e2;
+}
+
+.stage-whisper.is-shuffling .stage-whisper-dot {
+  background: #96dbb7;
+  box-shadow: 0 0 0 4px rgba(150, 219, 183, 0.22);
+}
+
+/* Smooth Dealt Next-Hand Banner */
+.dealt-banner {
+  width: min(480px, 100%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  padding: 26px 22px 24px;
+  border-radius: 18px;
+  background: rgba(7, 26, 20, 0.48);
+  border: 1px solid rgba(255, 218, 136, 0.32);
+  box-shadow: inset 0 1px 0 rgba(255, 250, 232, 0.08), 0 14px 32px rgba(2, 14, 10, 0.36);
+  text-align: center;
+  animation: dealt-enter 280ms cubic-bezier(0.2, 0.85, 0.25, 1) both;
+}
+
+@keyframes dealt-enter {
+  from { opacity: 0; transform: translateY(8px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.dealt-fan {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 76px;
+}
+
+.dealt-fan-card {
+  width: 48px;
+  aspect-ratio: 104 / 146;
+  border-radius: 5px;
+  overflow: hidden;
+  margin: 0 -10px;
+  transform: rotate(var(--tilt, 0deg)) translateY(var(--drop, 0px));
+  box-shadow: 0 5px 12px rgba(2, 14, 10, 0.44);
+}
+
+.dealt-fan-card > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.dealt-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: 700 11px/1 var(--sans);
+  letter-spacing: 0.10em;
+  text-transform: uppercase;
+  color: #ffda88;
+}
+
+.dealt-kicker::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #f4b942;
+  box-shadow: 0 0 0 3px rgba(244, 185, 66, 0.24);
+}
+
+.dealt-title {
+  margin: 0;
+  font: 600 clamp(1.32rem, 2.6vw, 1.72rem)/1.18 var(--book);
+  color: #fff6e2;
+  letter-spacing: -0.02em;
+}
+
+.dealt-detail {
+  margin: -6px 0 2px;
+  font: 400 14px/1.4 var(--sans);
+  color: #cde0d6;
+}
+
+.felt-replay-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 42px;
+  padding: 9px 18px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 240, 206, 0.30);
+  background: rgba(255, 246, 224, 0.10);
+  color: #fff6e2;
+  font: 600 13.5px/1 var(--sans);
+  transition: background-color 140ms ease, border-color 140ms ease, transform 110ms ease;
+}
+
+.felt-replay-btn svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+
+.felt-replay-btn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+@media (hover: hover) {
+  .felt-replay-btn:not(:disabled):hover {
+    background: rgba(255, 246, 224, 0.18);
+    border-color: rgba(255, 218, 136, 0.62);
+  }
+}
+
+/* --- Stage 2 ("While we visit.") --- */
+.visit-stage-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+}
+
+.visit-stage-wrap .fch-visit-stage {
+  margin-top: 0;
+}
+
+.visit-status-bar {
+  width: min(640px, 100%);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: rgba(6, 22, 17, 0.34);
+  border: 1px solid rgba(255, 240, 206, 0.12);
+  font: 500 12.5px/1.35 var(--sans);
+  color: #cde0d6;
+}
+
+[data-theme="light"] .visit-status-bar {
+  background: rgba(11, 46, 35, 0.24);
+  border-color: rgba(255, 244, 218, 0.22);
+}
+
+.visit-audio-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.visit-audio-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: rgba(205, 224, 214, 0.45);
+  flex: none;
+  transition: background-color 160ms ease, box-shadow 160ms ease;
+}
+
+.visit-audio-note.is-live .visit-audio-dot {
+  background: #96dbb7;
+  box-shadow: 0 0 0 3px rgba(150, 219, 183, 0.22);
+}
+
+.visit-audio-note.is-live {
+  color: #edf6f1;
+}
+
+.visit-metrics {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.visit-reaction-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 246, 224, 0.08);
+  border: 1px solid rgba(255, 240, 206, 0.14);
+  color: #d6e6de;
+  font-size: 11.5px;
+  font-weight: 600;
+  transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+}
+
+.visit-reaction-pill.is-active {
+  background: rgba(255, 218, 136, 0.18);
+  border-color: rgba(255, 218, 136, 0.48);
+  color: #ffe3a1;
+}
+
+.visit-count {
+  font-weight: 600;
+  color: #fff6e2;
+}
+
+/* --- Responsive (down to 390px phone with 0 horizontal overflow) --- */
+@media (max-width: 640px) {
+  .study-bar {
+    padding: 9px 14px;
+    gap: 8px 10px;
+  }
+  .study-brand {
+    font-size: 1rem;
+  }
+  .seg button {
+    padding: 6px 9px;
+    font-size: 12.5px;
+  }
+  .bar-toggle {
+    padding: 6px 10px;
+    font-size: 12.5px;
+    min-height: 36px;
+  }
+  .game-pills {
+    gap: 6px;
+  }
+  .game-pill {
+    padding: 6px 11px;
+    font-size: 13px;
+    min-height: 36px;
+  }
+  .felt-stage {
+    border-radius: 18px;
+    padding: 18px 12px;
+  }
+  .between-stage-inner {
+    min-height: 360px;
+    gap: 13px;
+  }
+  .paper-pad {
+    padding: 15px 10px 18px;
+  }
+  .paper-pad.bridge-tpad {
+    padding: 15px 14px 18px;
+  }
+  .paper-pad-table th.rg-pad-round {
+    width: 52px;
+    font-size: 11.5px;
+    padding-right: 4px;
+  }
+  .paper-score-num {
+    font-size: 19px;
+    padding: 1px 4px;
+  }
+  .paper-score-num.crossed {
+    font-size: 14.5px;
+    min-width: 22px;
+  }
+  .nerts-backs-strip {
+    gap: 5px;
+    padding: 10px 6px 8px;
+  }
+  .stage-whisper {
+    font-size: 12px;
+    gap: 6px;
+  }
+  .visit-status-bar {
+    padding: 9px 12px;
+  }
+  .visit-metrics {
+    margin-left: 0;
+    width: 100%;
+    justify-content: space-between;
+  }
+}
+
+/* --- Reduced Motion (OS preference + live study preview toggle) --- */
+@media (prefers-reduced-motion: reduce) {
+  .dealt-banner { animation: none; }
+  .seg button,
+  .bar-toggle,
+  .bar-toggle-dot,
+  .quiet-btn,
+  .game-pill,
+  .read-surface,
+  .stage-whisper,
+  .stage-whisper-dot,
+  .felt-replay-btn,
+  .visit-audio-dot,
+  .visit-reaction-pill {
+    transition: none;
+  }
+}
+
+[data-reduced-motion="true"] .dealt-banner { animation: none; }
+[data-reduced-motion="true"] .fch-king-tuck-box,
+[data-reduced-motion="true"] .fch-king-double-take-eyes,
+[data-reduced-motion="true"] .fch-deck-stage,
+[data-reduced-motion="true"] .fch-deck-shadow,
+[data-reduced-motion="true"] .seg button,
+[data-reduced-motion="true"] .bar-toggle,
+[data-reduced-motion="true"] .quiet-btn,
+[data-reduced-motion="true"] .game-pill,
+[data-reduced-motion="true"] .read-surface,
+[data-reduced-motion="true"] .felt-replay-btn {
+  transition: none !important;
+}
+</style>
+</head>
+<body>
+
+<header class="study-bar">
+  <div class="study-brand">
+    <img src="../../site/icon.svg" alt="" width="28" height="28">
+    <div>
+      Family Card House
+      <small>Between Hands · Interactive Study</small>
+    </div>
+  </div>
+  <div class="bar-controls">
+    <div class="seg" role="group" aria-label="Room lighting">
+      <button type="button" id="theme-dark" aria-pressed="true">Dark parlor</button>
+      <button type="button" id="theme-light" aria-pressed="false">Light card room</button>
+    </div>
+    <button type="button" class="bar-toggle" id="reduced-toggle" aria-pressed="false">
+      <span class="bar-toggle-dot" aria-hidden="true"></span>
+      <span>Reduced motion</span>
+    </button>
+  </div>
+</header>
+
+<main>
+  <section class="hero-head">
+    <span class="kicker">Tabletop Rhythm</span>
+    <h1>Between hands &amp; while we visit</h1>
+    <p class="hero-lead">
+      During a game, the computer is the dealer: let the score settle, watch the cards riffle right on the felt, and step straight into the next hand with no blocking buttons. When a game finishes or the family is still visiting on the call, the open King of Hearts box and woven red House Deck stay out to shuffle.
+    </p>
+  </section>
+
+  <!-- ======================================================================
+       STAGE 1: SEAMLESS BETWEEN HANDS (ACTIVE GAME — COMPUTER AS DEALER)
+       ====================================================================== -->
+  <section class="stage-section" aria-labelledby="stage1-heading">
+    <div class="stage-head">
+      <div class="stage-head-copy">
+        <span class="kicker">Stage 1 · Active Game · Computer as Dealer</span>
+        <h2 id="stage1-heading">Seamless between hands</h2>
+        <p>
+          Pick any card game to watch its settled score flow through an observable shuffle straight into the next deal. Hover or hold the score pad to pause while reading, or tap the deck to shuffle immediately.
+        </p>
+      </div>
+      <button type="button" class="quiet-btn" id="header-replay-btn">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/>
+          <path d="M3 3v5h5"/>
+        </svg>
+        <span>Replay hand finish</span>
+      </button>
+    </div>
+
+    <div class="game-pills" role="group" aria-label="Card game" id="game-pills">
+      <button type="button" class="game-pill" data-game="pitch" aria-pressed="true">Pitch</button>
+      <button type="button" class="game-pill" data-game="cribbage" aria-pressed="false">Cribbage</button>
+      <button type="button" class="game-pill" data-game="bridge" aria-pressed="false">Bridge</button>
+      <button type="button" class="game-pill" data-game="nerts" aria-pressed="false">Nerts</button>
+      <button type="button" class="game-pill" data-game="rolling_green" aria-pressed="false">Rolling Green Shuffle</button>
+    </div>
+
+    <div class="felt-stage" id="stage1-felt">
+      <div class="between-stage-inner" id="stage1-inner">
+        <!-- Populated dynamically with real scorepad.js + between.js -->
+      </div>
+    </div>
+  </section>
+
+  <!-- ======================================================================
+       STAGE 2: "WHILE WE VISIT." (BETWEEN GAMES & FINISHED TABLES)
+       ====================================================================== -->
+  <section class="stage-section" aria-labelledby="stage2-heading">
+    <div class="stage-head">
+      <div class="stage-head-copy">
+        <span class="kicker">Stage 2 · Finished Table &amp; Live Lobby</span>
+        <h2 id="stage2-heading">While we visit.</h2>
+        <p>
+          Full-size parlor stage for finished tables and live lobbies. Tap the woven red House Deck once for a crisp riffle, or press and hold to keep shuffling while Great-Grandpa Gary peeks over his glasses.
+        </p>
+      </div>
+    </div>
+
+    <div class="felt-stage">
+      <div class="visit-stage-wrap">
+        <div id="stage2-visit-slot" style="width: 100%; display: flex; justify-content: center;"></div>
+        <div class="visit-status-bar" aria-live="polite">
+          <span class="visit-audio-note" id="visit-audio-note">
+            <span class="visit-audio-dot" aria-hidden="true"></span>
+            <span id="visit-audio-text">Click or tap the deck once to enable soft linen shuffle audio</span>
+          </span>
+          <span class="visit-metrics">
+            <span class="visit-reaction-pill" id="visit-reaction-pill">Resting smile</span>
+            <span class="visit-count" id="visit-count">0 shuffles</span>
+          </span>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script type="module">
+// Install a clean matchMedia preview hook BEFORE importing/running transitions so the REAL
+// prefersReducedMotion() helper in web/games/hand.js & web/games/between.js honors the top-bar toggle.
+const nativeMatchMedia = window.matchMedia.bind(window);
+let previewReducedMotion = nativeMatchMedia('(prefers-reduced-motion: reduce)').matches;
+
+window.matchMedia = (query) => {
+  const mql = nativeMatchMedia(query);
+  if (typeof query === 'string' && query.includes('prefers-reduced-motion') && query.includes('reduce')) {
+    return new Proxy(mql, {
+      get(target, prop) {
+        if (prop === 'matches') return previewReducedMotion;
+        const val = Reflect.get(target, prop);
+        return typeof val === 'function' ? val.bind(target) : val;
+      },
+    });
+  }
+  return mql;
+};
+
+import {
+  mountBetweenHands,
+  cleanupBetweenHands,
+  mountWhileWeVisit,
+} from '../../web/games/between.js';
+import {
+  renderPaperScorePad,
+  renderBridgeTPad,
+} from '../../web/games/scorepad.js';
+import { renderCardEl } from '../../web/games/cards.js';
+import { roadBack, nertsBack } from '../../web/games/pitch-deck.js';
+
+const REPLAY_ICON = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>`;
+
+// ============================================================================
+// REALISTIC SETTLED HAND FIXTURES (ALL 5 CARD GAMES)
+// ============================================================================
+
+const GAMES = {
+  pitch: {
+    name: 'Pitch',
+    headline: 'Hand 3 · We made 7',
+    subline: 'Bid 7 in ♠ · High, Low, Jack, Joker & 3♠',
+    nextLabel: 'Hand 4 · Next deal',
+    shufflingLabel: 'Shuffling · Hand 4',
+    shufflingWhisper: 'Riffling the House Deck for Hand 4…',
+    deckMode: 'house',
+    deckIndices: [0, 0],
+    shufflePasses: 2,
+    settleMs: 5200,
+    dealtKicker: 'Hand 4 dealt',
+    dealtTitle: 'Hand 4 dealt — Your bid',
+    dealtDetail: 'Ruth dealt 9 cards each · 13-point Pitch',
+    dealtBacks: () => [roadBack, roadBack, roadBack],
+    buildSummary() {
+      return renderPaperScorePad({
+        columns: [
+          { id: 'we', title: 'We', subtitle: 'You · Ruth' },
+          { id: 'they', title: 'They', subtitle: 'Gary · Sam' },
+        ],
+        rows: [
+          {
+            cells: {
+              we: { cumulative: 6, note: 'Made 6', isCrossedOff: true },
+              they: { cumulative: 3, note: '+3', isCrossedOff: true },
+            },
+          },
+          {
+            cells: {
+              we: { cumulative: 12, note: '+6', isCrossedOff: true },
+              they: { cumulative: 9, note: 'Made 6', isCrossedOff: true },
+            },
+          },
+          {
+            cells: {
+              we: { cumulative: 19, note: 'Made 7' },
+              they: { cumulative: 12, note: '+3' },
+            },
+          },
+        ],
+      });
+    },
+  },
+
+  cribbage: {
+    name: 'Cribbage',
+    headline: "Deal 1 · Gary's crib",
+    subline: 'Three kings for six · Pegging & show complete',
+    nextLabel: 'Deal 2 · Your crib',
+    shufflingLabel: 'Shuffling · Deal 2',
+    shufflingWhisper: 'Riffling the House Deck for Deal 2…',
+    deckMode: 'house',
+    deckIndices: [0, 0],
+    shufflePasses: 2,
+    settleMs: 5200,
+    dealtKicker: 'Deal 2 dealt',
+    dealtTitle: 'Deal 2 dealt — Pick two for your crib',
+    dealtDetail: '6 cards dealt · Your crib this hand',
+    dealtBacks: () => [roadBack, roadBack, roadBack],
+    buildSummary() {
+      const frag = document.createDocumentFragment();
+
+      const show = document.createElement('div');
+      show.className = 'crib-show-card';
+
+      const cardsRow = document.createElement('div');
+      cardsRow.className = 'crib-show-cards';
+      const handCards = [
+        { id: 'kh', rank: 'king', suit: 'hearts', scored: true },
+        { id: 'kc', rank: 'king', suit: 'clubs', scored: true },
+        { id: 'kd', rank: 'king', suit: 'diamonds', scored: true },
+        { id: '2s', rank: 'two', suit: 'spades', scored: false },
+      ];
+      for (const c of handCards) {
+        const el = renderCardEl(c, { compact: true });
+        if (c.scored) el.classList.add('is-scored');
+        cardsRow.append(el);
+      }
+
+      const cutWrap = document.createElement('div');
+      cutWrap.className = 'crib-cut-wrap';
+      const cutTag = document.createElement('span');
+      cutTag.className = 'crib-cut-tag';
+      cutTag.textContent = 'Cut';
+      const cutCard = renderCardEl({ id: '8c', rank: 'eight', suit: 'clubs' }, { compact: true });
+      cutWrap.append(cutTag, cutCard);
+      cardsRow.append(cutWrap);
+
+      const callout = document.createElement('div');
+      callout.className = 'crib-callout';
+      callout.innerHTML = `<span>Three kings for six</span><strong>+6</strong>`;
+
+      show.append(cardsRow, callout);
+
+      const pad = renderPaperScorePad({
+        columns: [
+          { id: 'you', title: 'You' },
+          { id: 'gary', title: 'Gary' },
+        ],
+        rows: [
+          {
+            cells: {
+              you: { cumulative: 4, note: 'Peg +4', isCrossedOff: true },
+              gary: { cumulative: 2, note: 'Peg +2', isCrossedOff: true },
+            },
+          },
+          {
+            cells: {
+              you: { cumulative: 16, note: 'Hand +12' },
+              gary: { cumulative: 8, note: 'Crib +6' },
+            },
+          },
+        ],
+      });
+
+      frag.append(show, pad);
+      return frag;
+    },
+  },
+
+  bridge: {
+    name: 'Bridge',
+    headline: 'Deal 1 · 2♠ Made',
+    subline: 'South declared 2♠ · Made 8 tricks (+110)',
+    nextLabel: 'Deal 2 · Next deal',
+    shufflingLabel: 'Shuffling · Deal 2',
+    shufflingWhisper: 'Riffling the House Deck for Deal 2…',
+    deckMode: 'house',
+    deckIndices: [0, 0],
+    shufflePasses: 2,
+    settleMs: 5200,
+    dealtKicker: 'Deal 2 dealt',
+    dealtTitle: 'Deal 2 dealt — Gary opens the bidding',
+    dealtDetail: '13 cards each · Chicago 4-deal set',
+    dealtBacks: () => [roadBack, roadBack, roadBack],
+    buildSummary() {
+      const seats = [
+        { id: 'south', name: 'You' },
+        { id: 'north', name: 'Ruth' },
+        { id: 'west', name: 'Gary' },
+        { id: 'east', name: 'Sam' },
+      ];
+      return renderBridgeTPad({
+        state: {
+          partnerships: { NS: ['north', 'south'], EW: ['east', 'west'] },
+          compass_seats: { north: 'north', south: 'south', east: 'east', west: 'west' },
+          rules: { scoring_mode: 'chicago' },
+          deal_history: [
+            {
+              awarded_to: 'NS',
+              made: true,
+              passed_out: false,
+              contract_trick_score: 60,
+              part_score_bonus: 50,
+            },
+          ],
+        },
+        scores: { NS: 110, EW: 0 },
+        seats,
+        mySeatId: 'south',
+      });
+    },
+  },
+
+  nerts: {
+    name: 'Nerts',
+    headline: 'Round 1 · Ruth called Nerts!',
+    subline: 'Center cards sorted by patterned back',
+    nextLabel: 'Round 2 · Shuffling packs',
+    shufflingLabel: 'Shuffling packs · Round 2',
+    shufflingWhisper: 'Riffling patterned packs for Round 2…',
+    deckMode: 'nerts',
+    deckIndices: [0, 2],
+    shufflePasses: 2,
+    settleMs: 5200,
+    dealtKicker: 'Round 2 live',
+    dealtTitle: 'Round 2 live — Flip your Nerts stack',
+    dealtDetail: 'Fresh 13-card Nerts piles & 4 work columns ready',
+    dealtBacks: () => [nertsBack(0), nertsBack(1), nertsBack(2), nertsBack(3)],
+    buildSummary() {
+      const frag = document.createDocumentFragment();
+
+      const strip = document.createElement('div');
+      strip.className = 'nerts-backs-strip';
+      const piles = [
+        { name: 'You', idx: 0, center: 14, left: 2 },
+        { name: 'Ruth', idx: 1, center: 19, left: 0 },
+        { name: 'Gary', idx: 2, center: 11, left: 3 },
+        { name: 'Sam', idx: 3, center: 9, left: 4 },
+      ];
+      for (const p of piles) {
+        const col = document.createElement('div');
+        col.className = 'nerts-back-pile';
+
+        const stack = document.createElement('div');
+        stack.className = 'nerts-mini-stack';
+        stack.setAttribute('aria-hidden', 'true');
+        const art = nertsBack(p.idx);
+        for (let layer = 0; layer < 3; layer++) {
+          const card = document.createElement('div');
+          card.className = 'nerts-mini-card';
+          const dx = (layer - 1) * 2.2;
+          const dy = -layer * 2.2;
+          const rot = (layer - 1) * 2.4;
+          card.style.transform = `translate(${dx}px, ${dy}px) rotate(${rot}deg)`;
+          card.innerHTML = art;
+          stack.append(card);
+        }
+
+        const meta = document.createElement('div');
+        meta.className = 'nerts-back-meta';
+        meta.innerHTML = `<strong>${p.name}</strong><span>${p.center} center</span>`;
+
+        col.append(stack, meta);
+        strip.append(col);
+      }
+
+      const pad = renderPaperScorePad({
+        columns: [
+          { id: 'you', title: 'You' },
+          { id: 'ruth', title: 'Ruth' },
+          { id: 'gary', title: 'Gary' },
+          { id: 'sam', title: 'Sam' },
+        ],
+        rows: [
+          {
+            cells: {
+              you: { cumulative: 10, note: '14 − 4' },
+              ruth: { cumulative: 19, note: 'Nerts +19' },
+              gary: { cumulative: 5, note: '11 − 6' },
+              sam: { cumulative: 1, note: '9 − 8' },
+            },
+          },
+        ],
+      });
+
+      frag.append(strip, pad);
+      return frag;
+    },
+  },
+
+  rolling_green: {
+    name: 'Rolling Green Shuffle',
+    headline: 'Threes · Ruth went out',
+    subline: 'Round penalties recorded · Gathering ring for Fours',
+    nextLabel: 'Gathering ring · Fours',
+    shufflingLabel: 'Swirling ring · Fours',
+    shufflingWhisper: 'Swirling the ring gather for Fours…',
+    deckMode: 'ring',
+    deckIndices: [0, 1, 2, 3],
+    shufflePasses: 1,
+    settleMs: 5200,
+    isRollingGreen: true,
+    dealtKicker: 'Wash open',
+    dealtTitle: 'Wash open for Fours',
+    dealtDetail: '4 cards each · Fours & jokers wild (50 pts)',
+    dealtBacks: () => [nertsBack(0), nertsBack(1), nertsBack(2), nertsBack(3)],
+    buildSummary() {
+      const pad = renderPaperScorePad({
+        columns: [
+          { id: 'you', title: 'You' },
+          { id: 'ruth', title: 'Ruth' },
+          { id: 'gary', title: 'Gary' },
+          { id: 'sam', title: 'Sam' },
+        ],
+        rows: [
+          {
+            cells: {
+              you: { cumulative: 15, note: '+15' },
+              ruth: { cumulative: 0, note: '0' },
+              gary: { cumulative: 35, note: '+35' },
+              sam: { cumulative: 20, note: '+20' },
+            },
+          },
+        ],
+      });
+      pad.classList.add('rg-paper-pad');
+      const note = document.createElement('p');
+      note.className = 'rg-pad-note';
+      note.textContent = 'Threes & jokers wild (50 pts) · Lowest total after kings wins';
+      pad.prepend(note);
+
+      const headTr = pad.querySelector('thead tr');
+      if (headTr) {
+        const stub = document.createElement('th');
+        stub.className = 'rg-pad-round';
+        headTr.prepend(stub);
+      }
+      const bodyTr = pad.querySelector('tbody tr');
+      if (bodyTr) {
+        const roundTh = document.createElement('th');
+        roundTh.className = 'rg-pad-round';
+        roundTh.scope = 'row';
+        roundTh.textContent = 'Threes';
+        bodyTr.prepend(roundTh);
+      }
+      return pad;
+    },
+  },
+};
+
+// ============================================================================
+// STAGE 1: MOUNT & OBSERVE REAL mountBetweenHands(...)
+// ============================================================================
+
+const stage1Felt = document.getElementById('stage1-felt');
+const stage1Inner = document.getElementById('stage1-inner');
+const pillsWrap = document.getElementById('game-pills');
+const headerReplayBtn = document.getElementById('header-replay-btn');
+
+let activeGameKey = 'pitch';
+let runSerial = 0;
+let stripObserver = null;
+
+function disconnectStripObserver() {
+  if (stripObserver) {
+    stripObserver.disconnect();
+    stripObserver = null;
+  }
+}
+
+function renderDealtBanner(game) {
+  disconnectStripObserver();
+  cleanupBetweenHands(stage1Inner);
+  stage1Inner.innerHTML = '';
+
+  const banner = document.createElement('div');
+  banner.className = 'dealt-banner';
+
+  const backs = game.dealtBacks();
+  const fan = document.createElement('div');
+  fan.className = 'dealt-fan';
+  fan.setAttribute('aria-hidden', 'true');
+  backs.forEach((svg, idx) => {
+    const mid = (backs.length - 1) / 2;
+    const card = document.createElement('div');
+    card.className = 'dealt-fan-card';
+    card.style.setProperty('--tilt', `${((idx - mid) * 11).toFixed(1)}deg`);
+    card.style.setProperty('--drop', `${(Math.abs(idx - mid) * 3.5).toFixed(1)}px`);
+    card.innerHTML = svg;
+    fan.append(card);
+  });
+
+  const kicker = document.createElement('span');
+  kicker.className = 'dealt-kicker';
+  kicker.textContent = game.dealtKicker;
+
+  const title = document.createElement('h3');
+  title.className = 'dealt-title';
+  title.textContent = game.dealtTitle;
+
+  const detail = document.createElement('p');
+  detail.className = 'dealt-detail';
+  detail.textContent = game.dealtDetail;
+
+  const replayBtn = document.createElement('button');
+  replayBtn.type = 'button';
+  replayBtn.className = 'felt-replay-btn';
+  replayBtn.innerHTML = `${REPLAY_ICON}<span>Replay hand finish</span>`;
+  replayBtn.onclick = () => mountStage1(activeGameKey);
+
+  banner.append(fan, kicker, title, detail, replayBtn);
+  stage1Inner.append(banner);
+}
+
+function mountStage1(gameKey) {
+  activeGameKey = gameKey;
+  const game = GAMES[gameKey] || GAMES.pitch;
+  const mySerial = ++runSerial;
+
+  for (const btn of pillsWrap.querySelectorAll('.game-pill')) {
+    btn.setAttribute('aria-pressed', String(btn.dataset.game === gameKey));
+  }
+  stage1Felt.classList.toggle('is-rg-felt', Boolean(game.isRollingGreen));
+
+  disconnectStripObserver();
+  cleanupBetweenHands(stage1Inner);
+  stage1Inner.innerHTML = '';
+
+  const topMeta = document.createElement('div');
+  topMeta.className = 'hand-top-meta';
+  topMeta.innerHTML = `
+    <h3 class="hand-headline">${game.headline}</h3>
+    <span class="hand-subline">${game.subline}</span>
+  `;
+
+  const readSurface = document.createElement('div');
+  readSurface.className = 'read-surface';
+  readSurface.append(game.buildSummary());
+
+  const betweenSlot = document.createElement('div');
+  betweenSlot.className = 'between-slot';
+
+  const whisper = document.createElement('div');
+  whisper.className = 'stage-whisper';
+  whisper.setAttribute('role', 'status');
+  whisper.setAttribute('aria-live', 'polite');
+  const whisperDot = document.createElement('span');
+  whisperDot.className = 'stage-whisper-dot';
+  whisperDot.setAttribute('aria-hidden', 'true');
+  const whisperText = document.createElement('span');
+  whisperText.textContent = 'Hold score pad to pause · Tap deck to shuffle now';
+  whisper.append(whisperDot, whisperText);
+
+  stage1Inner.append(topMeta, readSurface, betweenSlot, whisper);
+
+  const ctrl = mountBetweenHands(betweenSlot, {
+    root: stage1Inner,
+    transitionKey: `${gameKey}-${mySerial}`,
+    nextLabel: game.nextLabel,
+    shufflingLabel: game.shufflingLabel,
+    settleMs: game.settleMs,
+    shufflePasses: game.shufflePasses,
+    deckMode: game.deckMode,
+    deckIndices: game.deckIndices,
+    readSurface,
+    shouldLeadAdvance: true,
+    onAdvance: () => {
+      if (mySerial !== runSerial) return;
+      renderDealtBanner(game);
+    },
+  });
+
+  // Mirror real strip classes/attributes cleanly for the reading-protection whisper line
+  const syncWhisper = () => {
+    const el = ctrl.el;
+    const stage = el.dataset.stage || 'settle';
+    const reading = el.classList.contains('is-reading');
+    readSurface.classList.toggle('is-reading', reading && stage === 'settle');
+    whisper.classList.toggle('is-reading', reading && stage === 'settle');
+    whisper.classList.toggle('is-shuffling', stage === 'shuffling' || stage === 'dealing');
+
+    if (stage === 'shuffling') {
+      whisperText.textContent = previewReducedMotion
+        ? 'Quiet reduced-motion pulse before dealing…'
+        : game.shufflingWhisper;
+    } else if (stage === 'dealing') {
+      whisperText.textContent = 'Dealing straight into the next hand…';
+    } else if (reading) {
+      whisperText.textContent = 'Paused while reading the score';
+    } else {
+      whisperText.textContent = 'Hold score pad to pause · Tap deck to shuffle now';
+    }
+  };
+
+  stripObserver = new MutationObserver(syncWhisper);
+  stripObserver.observe(ctrl.el, {
+    attributes: true,
+    attributeFilter: ['class', 'data-stage'],
+  });
+  syncWhisper();
+}
+
+for (const btn of pillsWrap.querySelectorAll('.game-pill')) {
+  btn.onclick = () => mountStage1(btn.dataset.game);
+}
+headerReplayBtn.onclick = () => mountStage1(activeGameKey);
+
+// ============================================================================
+// STAGE 2: MOUNT & OBSERVE REAL mountWhileWeVisit(...)
+// ============================================================================
+
+const stage2Slot = document.getElementById('stage2-visit-slot');
+const audioNoteEl = document.getElementById('visit-audio-note');
+const audioTextEl = document.getElementById('visit-audio-text');
+const reactionPillEl = document.getElementById('visit-reaction-pill');
+const countEl = document.getElementById('visit-count');
+
+const visitCtrl = mountWhileWeVisit(stage2Slot, {
+  compact: false,
+  showToggle: true,
+  headline: 'While we visit.',
+  hint: 'Tap once for a crisp riffle, or press and hold to keep shuffling.',
+});
+
+let audioUnlocked = false;
+let shuffleCount = 0;
+let wasShuffling = false;
+let holdCountTimer = null;
+
+function syncVisitFooter() {
+  const isShuffling = visitCtrl.deck.el.classList.contains('is-shuffling');
+  const isHolding = visitCtrl.deck.el.classList.contains('is-holding');
+  const isDoubleTake = visitCtrl.kingBox.el.classList.contains('is-double-take');
+  const isReacting = visitCtrl.kingBox.el.classList.contains('is-reacting');
+
+  if (previewReducedMotion) {
+    audioNoteEl.classList.remove('is-live');
+    audioTextEl.textContent = 'Reduced motion preview · Quiet pulse, audio muted, serene portrait';
+  } else if (audioUnlocked) {
+    audioNoteEl.classList.add('is-live');
+    audioTextEl.textContent = 'Soft linen shuffle audio active';
+  } else {
+    audioNoteEl.classList.remove('is-live');
+    audioTextEl.textContent = 'Click or tap the deck once to enable soft linen shuffle audio';
+  }
+
+  countEl.textContent = shuffleCount === 1 ? '1 shuffle' : `${shuffleCount} shuffles`;
+
+  if (isReacting) {
+    reactionPillEl.classList.add('is-active');
+    reactionPillEl.textContent = isHolding ? 'Riffling · Eyes wide' : 'Double take!';
+  } else if (isShuffling) {
+    reactionPillEl.classList.remove('is-active');
+    reactionPillEl.textContent = previewReducedMotion
+      ? 'Quiet pulse'
+      : (isDoubleTake ? 'Riffling…' : 'Riffling · Still portrait');
+  } else {
+    reactionPillEl.classList.remove('is-active');
+    reactionPillEl.textContent = isDoubleTake && !previewReducedMotion
+      ? 'Resting smile'
+      : 'Still portrait';
+  }
+}
+
+function clearHoldCountTimer() {
+  if (holdCountTimer != null) {
+    clearInterval(holdCountTimer);
+    holdCountTimer = null;
+  }
+}
+
+const markAudioGesture = () => {
+  if (!previewReducedMotion && !audioUnlocked) {
+    audioUnlocked = true;
+    syncVisitFooter();
+  }
+};
+
+visitCtrl.deck.button.addEventListener('pointerdown', markAudioGesture);
+visitCtrl.deck.button.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' || e.key === ' ') markAudioGesture();
+});
+
+const visitObserver = new MutationObserver(() => {
+  const isShuffling = visitCtrl.deck.el.classList.contains('is-shuffling');
+  const isHolding = visitCtrl.deck.el.classList.contains('is-holding');
+
+  if (isShuffling && !wasShuffling) {
+    shuffleCount += 1;
+  }
+  wasShuffling = isShuffling;
+
+  if (isHolding && isShuffling && holdCountTimer == null) {
+    const passCadenceMs = previewReducedMotion ? 520 : 1150;
+    holdCountTimer = window.setInterval(() => {
+      if (visitCtrl.deck.el.classList.contains('is-holding') && visitCtrl.deck.el.classList.contains('is-shuffling')) {
+        shuffleCount += 1;
+        syncVisitFooter();
+      } else {
+        clearHoldCountTimer();
+      }
+    }, passCadenceMs);
+  } else if (!isHolding || !isShuffling) {
+    clearHoldCountTimer();
+  }
+
+  syncVisitFooter();
+});
+
+visitObserver.observe(visitCtrl.deck.el, { attributes: true, attributeFilter: ['class'] });
+visitObserver.observe(visitCtrl.kingBox.el, { attributes: true, attributeFilter: ['class'] });
+
+// ============================================================================
+// TOP BAR: LIGHT / DARK PARLOR & REDUCED MOTION PREVIEW
+// ============================================================================
+
+const darkBtn = document.getElementById('theme-dark');
+const lightBtn = document.getElementById('theme-light');
+const reducedBtn = document.getElementById('reduced-toggle');
+
+function setTheme(theme) {
+  document.documentElement.dataset.theme = theme;
+  darkBtn.setAttribute('aria-pressed', String(theme === 'dark'));
+  lightBtn.setAttribute('aria-pressed', String(theme === 'light'));
+}
+
+darkBtn.onclick = () => setTheme('dark');
+lightBtn.onclick = () => setTheme('light');
+
+function syncReducedMotionUI({ remount = false } = {}) {
+  reducedBtn.setAttribute('aria-pressed', String(previewReducedMotion));
+  if (previewReducedMotion) {
+    document.documentElement.dataset.reducedMotion = 'true';
+  } else {
+    delete document.documentElement.dataset.reducedMotion;
+  }
+  visitCtrl.kingBox.setReacting(false);
+  syncVisitFooter();
+  if (remount) {
+    mountStage1(activeGameKey);
+  }
+}
+
+reducedBtn.onclick = () => {
+  previewReducedMotion = !previewReducedMotion;
+  syncReducedMotionUI({ remount: true });
+};
+
+// Optional URL query params (?theme=light&game=nerts&reduced=1) for quick inspection
+const params = new URLSearchParams(location.search);
+if (params.get('theme') === 'light') setTheme('light');
+if (params.get('reduced') === '1') previewReducedMotion = true;
+const initialGame = GAMES[params.get('game')] ? params.get('game') : 'pitch';
+
+syncReducedMotionUI({ remount: false });
+mountStage1(initialGame);
+syncVisitFooter();
+</script>
+</body>
+</html>

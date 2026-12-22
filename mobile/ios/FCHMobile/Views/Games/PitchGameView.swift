@@ -31,6 +31,8 @@ struct PitchGameView: View {
     @State private var presentation: PitchPresentation?
     @State private var openingFinished: Date?
     @State private var trickBookSelection: TrickBookSelection?
+    @State private var tallyReviewOpen = false
+    @GestureState private var holdingScore = false
     @Namespace private var turnSpot
     @State private var autoPreselectedHand: Int = -1
 
@@ -248,6 +250,7 @@ struct PitchGameView: View {
             swipe = nil
             swipingCardID = nil
             trickBookSelection = nil
+            tallyReviewOpen = false
             selectedDiscardIDs.removeAll()
             inspectedCardID = nil
             autoPreselectedHand = -1
@@ -508,6 +511,18 @@ struct PitchGameView: View {
     private var nextDealer: String? {
         guard let dealer = state.seats.firstIndex(of: state.dealer) else { return nil }
         return state.seats[(dealer + 1) % state.seats.count]
+    }
+
+    private var nextDealerHeadline: String {
+        let nextHand = state.handNumber + 1
+        let next = nextDealer ?? state.seats.first ?? seatID
+        return next == seatID
+            ? "You deal Hand \(nextHand)"
+            : "\(tableSeats.displayName(next, selfSeatID: seatID)) deals Hand \(nextHand)"
+    }
+
+    private var isAnyOverlayOpen: Bool {
+        trickBookSelection != nil || tallyReviewOpen || holdingScore || (menuExtras?.isOverlayPresented ?? false)
     }
 
     private func chair(_ seat: String, width: CGFloat, height: CGFloat, gap: CGFloat, back: CGFloat,
@@ -820,7 +835,7 @@ struct PitchGameView: View {
         let w = size.width, h = size.height
         let short = h < 470 && w > h
         let stacked = !short && (w < 740 || w < 965 && h > w * 1.24)
-        let scoring = showingTrick == nil && (snapshot.phase == "hand_summary" || snapshot.phase == "game_over")
+        let scoring = showingTrick == nil && (snapshot.phase == "hand_summary" || snapshot.phase == "game_over" || snapshot.finished)
         let play = snapshot.phase == "play" || showingTrick != nil
         let exchanging = snapshot.phase == "exchange" && state.legal.canDiscard
         let count = orderedHand.count
@@ -1488,20 +1503,32 @@ struct PitchGameView: View {
                 moonShotColumnID: moonColID,
                 pitchSummary: true
             )
-            if state.legal.canNextHand {
-                Button {
-                    guard submitted != snapshot.version else { return }
-                    submitted = snapshot.version
-                    HouseHaptics.medium()
-                    onAction(["action": "next_hand"])
-                } label: {
-                    Text("Deal Next Hand")
-                        .frame(maxWidth: profile.isCompact ? .infinity : 260)
+            .simultaneousGesture(
+                LongPressGesture(minimumDuration: 600, maximumDistance: 24)
+                    .updating($holdingScore) { pressing, state, _ in
+                        state = pressing
+                    }
+            )
+            if !snapshot.finished && state.legal.canNextHand && showingTrick == nil {
+                BetweenHandsDealerStrip(
+                    transitionKey: "pitch:h\(state.handNumber):v\(snapshot.version)",
+                    nextHeadline: nextDealerHeadline,
+                    settleDuration: 5.2,
+                    shuffleDuration: 2.2,
+                    isPaused: isAnyOverlayOpen,
+                    onAdvance: {
+                        guard submitted != snapshot.version else { return }
+                        submitted = snapshot.version
+                        onAction(["action": "next_hand"])
+                    }
+                )
+            } else if snapshot.finished || state.winner != nil {
+                if let restart = menuExtras?.onStartNewGame {
+                    DealAgainButton(restart: restart)
                 }
-                .buttonStyle(IvoryCommitButtonStyle(compact: tight))
-                .disabled(submitted == snapshot.version)
-            } else if let restart = menuExtras?.onStartNewGame, state.winner != nil || snapshot.finished {
-                DealAgainButton(restart: restart)
+                if snapshot.finished {
+                    WhileWeVisitView(compact: true)
+                }
             }
         }
         let layout = split ? AnyLayout(HStackLayout(spacing: 22)) : AnyLayout(VStackLayout(spacing: tight ? 7 : 13))
@@ -1525,7 +1552,8 @@ struct PitchGameView: View {
                         countWidth: split ? (sheetWidth - 22) / 2 : sheetWidth,
                         arrival: release.map { motion in
                             { seat, card in motion.source(card, seat: seat, chair: sourceFor(seat)) }
-                        }
+                        },
+                        onReviewPresentedChanged: { tallyReviewOpen = $0 }
                     )
                     .frame(maxWidth: .infinity)
                 }

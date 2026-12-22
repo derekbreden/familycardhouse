@@ -18,6 +18,7 @@ struct TableMenuAction: Identifiable {
 final class TableMenuExtras {
     var onStartNewGame: (() -> Void)? = nil
     var gameActions: [TableMenuAction] = []
+    var isOverlayPresented: Bool = false
 }
 
 struct TableRoomView: View {
@@ -68,6 +69,17 @@ struct TableRoomView: View {
     private var tableSeats: TableSeatFormatting {
         if case .live(let room) = session.activeTable { return TableSeatFormatting(room.seats) }
         return TableSeatFormatting()
+    }
+
+    private var isAnyTableOverlayOpen: Bool {
+        showTableMenu
+            || showScores
+            || review != nil
+            || houseSheetRoom != nil
+            || openGamesRoom != nil
+            || showLobbyRules
+            || session.showPrefsSheet
+            || session.incomingInvite != nil
     }
 
     var body: some View {
@@ -172,6 +184,9 @@ struct TableRoomView: View {
             if isOpen {
                 session.pauseSoloForMenu()
             }
+        }
+        .onChange(of: isAnyTableOverlayOpen, initial: true) { _, isOpen in
+            menuExtras.isOverlayPresented = isOpen
         }
         .alert(session.activeTable?.isSolo == true ? "End this solo game?" : "Leave this table?",
                isPresented: Binding(get: { session.incomingInvite != nil },
@@ -652,6 +667,9 @@ struct TableRoomView: View {
                             Divider().overlay(HousePalette.brandSageText.opacity(0.45))
                             lobbyGame(room, rules: rules)
                         }
+                        Divider().overlay(HousePalette.brandSageText.opacity(0.30))
+                            .padding(.top, 2)
+                        WhileWeVisitView(compact: true)
                     }
                     .padding(.horizontal, 20)
                     .frame(maxWidth: 456)

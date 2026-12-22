@@ -18,6 +18,11 @@ import {
   mountTableScaffold,
   showTableToast,
 } from './table.js';
+import {
+  mountBetweenHands,
+  cleanupBetweenHands,
+  mountWhileWeVisit,
+} from './between.js';
 
 const MAX_HOMECOMING_CARDS = 16;
 
@@ -35,6 +40,7 @@ function nertsStateFor(root) {
     hcTimers: [],
     hcObserver: null,
     hcAutoPlayedKey: null,
+    visitCtrl: null,
   }), 'nerts');
 }
 
@@ -510,6 +516,9 @@ export function renderNerts(root, view, ctx) {
     nState.deferredRerender = false;
     nState.hcAutoPlayedKey = null;
     clearHomecomingEffects(nState);
+    cleanupBetweenHands(root);
+    nState.visitCtrl?.destroy();
+    nState.visitCtrl = null;
   }
 
   // Detect lost foundation races (either in-flight attempt or beaten primed selection)
@@ -950,6 +959,8 @@ export function renderNerts(root, view, ctx) {
     ]);
     if (sc.lastSummarySig !== summarySig) {
       sc.lastSummarySig = summarySig;
+      nState.visitCtrl?.destroy();
+      nState.visitCtrl = null;
       sc.summaryWrap.replaceChildren();
       if (latestRound?.caller_seat) {
         const caller = latestRound.caller_seat === me ? 'You' : cleanSeatLabel(seats, latestRound.caller_seat, me);
@@ -970,28 +981,57 @@ export function renderNerts(root, view, ctx) {
       });
       if (homecoming) sc.summaryWrap.append(homecoming);
 
-      sc.summaryWrap.append(buildNertsPad());
-      if (legal.next_round) {
-        const next = document.createElement('button');
-        next.type = 'button';
-        next.className = 'btn primary nerts-next-round-btn';
-        next.textContent = 'Deal Next Round';
-        next.onclick = () => {
-          nState.pick = null;
-          nState.pendingRace = null;
-          clearHomecomingEffects(nState);
-          lockActionButtons(next);
-          nState.latest.ctx.sendAction({ action: 'next_round' });
-        };
-        sc.summaryWrap.append(next);
+      const pad = buildNertsPad();
+      sc.summaryWrap.append(pad);
+
+      if (legal.next_round && !view.finished) {
+        const nextRoundNum = (st.round || 1) + 1;
+        const betweenCtrl = mountBetweenHands(sc.summaryWrap, {
+          root,
+          deckMode: 'nerts',
+          deckIndices: [
+            myBoard?.deck_index ?? 0,
+            opponents[0] ? (boardBySeat.get(opponents[0].id)?.deck_index ?? 1) : 1,
+          ],
+          transitionKey: `nerts:r${st.round || 1}:v${view.version}`,
+          nextLabel: `Round ${nextRoundNum}`,
+          shufflingLabel: `Shuffling packs · Round ${nextRoundNum}`,
+          settleMs: 6200,
+          readSurface: pad,
+          shouldLeadAdvance: !ctx.video || orderedIds[0] === me || !onlineSet.has(orderedIds[0]),
+          onAdvance: () => {
+            nState.pick = null;
+            nState.pendingRace = null;
+            clearHomecomingEffects(nState);
+            nState.latest.ctx.sendAction({ action: 'next_round' });
+          },
+        });
+        const hcToggle = homecoming?.querySelector('.nerts-hc-toggle');
+        if (hcToggle) {
+          hcToggle.addEventListener('click', () => betweenCtrl.extend(3000));
+        }
+      } else {
+        cleanupBetweenHands(root);
       }
       replayOnTable(sc.summaryWrap, view, ctx);
+      if (view.finished) {
+        nState.visitCtrl = mountWhileWeVisit(sc.summaryWrap, { compact: true, showToggle: true });
+      }
     }
     return;
   }
 
-  // Playing phase — clean up any summary homecoming observers/timers
+  // Playing phase — clean up any summary homecoming observers/timers & between-hands choreography
   clearHomecomingEffects(nState);
+  cleanupBetweenHands(root);
+  if (nState.visitCtrl) {
+    nState.visitCtrl.destroy();
+    nState.visitCtrl = null;
+  }
+  if (sc.lastSummarySig) {
+    sc.summaryWrap.replaceChildren();
+    sc.lastSummarySig = '';
+  }
   sc.summaryWrap.hidden = true;
   sc.aceArea.hidden = false;
   sc.split.hidden = false;

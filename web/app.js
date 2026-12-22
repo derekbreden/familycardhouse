@@ -5,6 +5,7 @@ import { linkQR } from './qr.js';
 import { VideoHangout } from './video.js';
 import { roadBack } from './games/pitch-deck.js';
 import { renderSeatPod, openPaperPadOverlay, clearTableToast } from './games/common.js';
+import { mountWhileWeVisit, cleanupBetweenHands } from './games/between.js';
 import { renderPitch } from './games/pitch.js';
 import { renderTiles } from './games/tiles.js';
 import { renderNerts } from './games/nerts.js';
@@ -25,10 +26,13 @@ const menu = el('table-menu-dialog');
 const tools = tableMenu(menu, { gamePiece, summarizeRules });
 const houseDialog = el('host-dialog');
 const reconnecting = 'Reconnecting…';
+const AUTO_ADVANCE_ACTIONS = new Set(['next_hand', 'next_round', 'next_wash']);
+let lobbyVisitCtrl = null;
 
 const state = {
   token: null, house: null, selectedGame: null, activeView: null,
   viewingLobby: false, ws: null, reconnectTimer: null, prefs: loadPrefs(), joining: new Map(),
+  lastAutoAdvanceAt: 0,
 };
 const inGame = () => state.activeView && !state.viewingLobby;
 const selected = () => state.house.catalog.find(g => g.kind === state.selectedGame);
@@ -107,6 +111,22 @@ function syncMediaUI() {
   }
 }
 
+function syncLobbyVisit(visible) {
+  const slot = el('lobby-visit');
+  if (!slot) return;
+  if (visible) {
+    if (!lobbyVisitCtrl || !lobbyVisitCtrl.el.isConnected || !slot.contains(lobbyVisitCtrl.el)) {
+      lobbyVisitCtrl?.destroy();
+      slot.replaceChildren();
+      lobbyVisitCtrl = mountWhileWeVisit(slot, { compact: true, headline: 'While we visit.', showToggle: true });
+    }
+  } else if (lobbyVisitCtrl || slot.childNodes.length) {
+    lobbyVisitCtrl?.destroy();
+    lobbyVisitCtrl = null;
+    slot.replaceChildren();
+  }
+}
+
 function syncModeChrome() {
   const playing = Boolean(inGame());
   document.body.classList.toggle('in-game', playing);
@@ -117,6 +137,7 @@ function syncModeChrome() {
   show('return-to-hand', !playing && state.activeView);
   show('btn-previous-games', !playing && Boolean(state.house?.history?.length) &&
     (!state.activeView?.finished || state.house.history.length > 1));
+  syncLobbyVisit(!playing);
 
   if (!playing) {
     const view = state.activeView;
@@ -137,6 +158,8 @@ function sendWs(message) {
 
 async function sendAction(view, game_id, action) {
   if (!game_id || state.house.game_id !== game_id || state.activeView !== view) return;
+  const isAutoAdvance = AUTO_ADVANCE_ACTIONS.has(action?.action);
+  state.lastAutoAdvanceAt = isAutoAdvance ? Date.now() : 0;
   const payload = {
     game_id, action, action_id: Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 8),
     expected_version: ['nerts', 'rolling_green'].includes(view.kind) ? null : view.version,
@@ -147,6 +170,7 @@ async function sendAction(view, game_id, action) {
     const data = await json('/api/game/action', 'POST', payload);
     if (data.view && state.activeView === view) renderGameView(data.view);
   } catch (err) {
+    if (isAutoAdvance && err.status === 409) return;
     el('table-feedback').textContent = err.message;
   }
 }
@@ -425,6 +449,7 @@ async function waitForHost(claim) {
 }
 
 async function showDoorway(code, note = '', privateSeat = null) {
+  syncLobbyVisit(false);
   document.body.classList.remove('in-game');
   show('app-shell', false);
   show('doorway', true);
@@ -642,6 +667,10 @@ function connectWs() {
         renderGameView(msg);
         break;
       case 'action_rejected':
+        if (state.lastAutoAdvanceAt && msg.code === 'illegal_move' && Date.now() - state.lastAutoAdvanceAt < 3000) {
+          state.lastAutoAdvanceAt = 0;
+          break;
+        }
         el('table-feedback').textContent = msg.message || 'Choose a different move.';
         break;
       case 'signal':
@@ -676,6 +705,7 @@ function connectWs() {
           video.leave();
           rememberSeat(null);
           document.querySelectorAll('dialog[open]').forEach(d => d.close());
+          cleanupBetweenHands(el('game-root'));
           el('game-root').replaceChildren();
           return showDoorway(null, 'This seat is no longer on this device. Ask the host for a fresh link.');
         }
@@ -708,6 +738,7 @@ function renderHouse(house) {
   if (house.invitation?.game) state.selectedGame = house.invitation.game;
   if (!house.active_game) {
     if (state.activeView) {
+      cleanupBetweenHands(el('game-root'));
       clearTableToast(el('game-root'), { resetKey: true });
       el('game-root').replaceChildren();
       el('visitors').replaceChildren();
@@ -971,6 +1002,8 @@ async function leaveTable() {
   state.ws?.close();
   state.ws = null;
   for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
+  syncLobbyVisit(false);
+  cleanupBetweenHands(el('game-root'));
   el('game-root').replaceChildren();
   state.activeView = null;
   show('app-shell', false);

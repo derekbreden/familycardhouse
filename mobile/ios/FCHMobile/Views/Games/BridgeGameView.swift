@@ -71,6 +71,7 @@ struct BridgeGameView: View {
     @State private var submittedVersion: UInt64? = nil
     @State private var showLastTrickSheet = false
     @State private var showClaimSheet = false
+    @GestureState private var holdingScore = false
     @State private var claimTricksCount: Int = 1
 
     private var compassOrder: [String] { ["N", "E", "S", "W"] }
@@ -185,6 +186,25 @@ struct BridgeGameView: View {
 
     private var isActionLocked: Bool {
         submittedVersion == snapshot.version
+    }
+
+    private var isAnyOverlayOpen: Bool {
+        showLastTrickSheet || showClaimSheet || holdingScore || (menuExtras?.isOverlayPresented ?? false)
+    }
+
+    private var nextDealerHeadline: String {
+        let nextDeal = state.dealNumber + 1
+        let nextSeat: String
+        if !state.seats.isEmpty {
+            let dealerIdx = state.seats.firstIndex(of: state.dealer)
+            let nextIdx = dealerIdx.map { ($0 + 1) % state.seats.count } ?? 0
+            nextSeat = state.seats[nextIdx]
+        } else {
+            nextSeat = seatID
+        }
+        return nextSeat == seatID
+            ? "You deal Deal \(nextDeal)"
+            : "\(seatDisplayName(nextSeat)) deals Deal \(nextDeal)"
     }
 
     private var iAmExposedDummy: Bool {
@@ -1959,19 +1979,29 @@ struct BridgeGameView: View {
                 isFinished: snapshot.finished,
                 compact: profile.isCompact
             )
+            .simultaneousGesture(
+                LongPressGesture(minimumDuration: 600, maximumDistance: 24)
+                    .updating($holdingScore) { pressing, state, _ in
+                        state = pressing
+                    }
+            )
 
-            if state.legal.canNextHand && !snapshot.finished {
-                Button {
-                    HouseHaptics.medium()
-                    submitLockedAction(["action": "next_hand"])
-                } label: {
-                    Text("Next Deal")
-                        .frame(maxWidth: profile.isCompact ? .infinity : 240)
+            if !snapshot.finished && state.legal.canNextHand {
+                BetweenHandsDealerStrip(
+                    transitionKey: "bridge:d\(state.dealNumber):v\(snapshot.version)",
+                    nextHeadline: nextDealerHeadline,
+                    settleDuration: 5.2,
+                    shuffleDuration: 2.2,
+                    isPaused: isAnyOverlayOpen,
+                    onAdvance: {
+                        submitLockedAction(["action": "next_hand"])
+                    }
+                )
+            } else if snapshot.finished {
+                if let restart = menuExtras?.onStartNewGame {
+                    DealAgainButton(restart: restart)
                 }
-                .buttonStyle(IvoryCommitButtonStyle(compact: false))
-                .disabled(isActionLocked)
-            } else if snapshot.finished, let restart = menuExtras?.onStartNewGame {
-                DealAgainButton(restart: restart)
+                WhileWeVisitView(compact: true)
             }
         }
 

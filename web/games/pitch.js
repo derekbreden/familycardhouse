@@ -15,6 +15,7 @@ import {
 } from './cards.js';
 import { renderHeldFan, prefersReducedMotion } from './hand.js';
 import { renderPaperScorePad, openPaperPadOverlay, replayOnTable } from './scorepad.js';
+import { mountBetweenHands, cleanupBetweenHands, mountWhileWeVisit } from './between.js';
 import {
   seatsClockwiseFrom,
   seatName,
@@ -389,6 +390,7 @@ export function renderPitch(root, view, ctx) {
 
   const tricks = pitchTricks(root, view, ctx, pState);
   mountedTables.get(root)?.();
+  cleanupBetweenHands(root);
   root.replaceChildren();
 
   const seatList = st.seats || seats.map((s) => s.id);
@@ -607,6 +609,8 @@ export function renderPitch(root, view, ctx) {
   centerEl.style.alignItems = 'center';
   centerEl.style.gap = '10px';
   let extra = null;
+  let mountPendingBetween = null;
+  let visitCtrl = null;
 
   if (view.phase === 'cut') {
     const well = document.createElement('div');
@@ -867,21 +871,58 @@ export function renderPitch(root, view, ctx) {
     }
     const feltSummary = buildPitchFeltSummary(ledger);
     if (feltSummary) summaryStack.append(feltSummary);
-    summaryStack.append(buildPitchPad(true));
+    const padEl = buildPitchPad(true);
+    summaryStack.append(padEl);
 
-    if (getAllowedAction(view, 'next_hand')) {
+    const canNextHand = Boolean(!view.finished && getAllowedAction(view, 'next_hand'));
+    if (canNextHand && ctx.nextHandLabel) {
       const next = document.createElement('button');
       next.type = 'button';
       next.className = 'btn primary pitch-next-hand-btn';
-      next.textContent = ctx.nextHandLabel || 'Deal Next Hand';
+      next.textContent = ctx.nextHandLabel;
       next.onclick = () => {
         if (next.disabled || next.dataset.pending === 'true' || !next.isConnected) return;
         lockActionButtons(next);
         sendAction({ action: 'next_hand' });
       };
       summaryStack.append(next);
+    } else if (canNextHand) {
+      const nextHandNum = (st.hand_number || 1) + 1;
+      const dealerIdx = seatList.indexOf(st.dealer);
+      const nextDealerId = seatList.length
+        ? seatList[(dealerIdx >= 0 ? dealerIdx + 1 : 0) % seatList.length]
+        : me;
+      const nextDealerName = cleanSeatLabel(seats, nextDealerId, me);
+      const nextLabel = nextDealerId === me
+        ? `You deal Hand ${nextHandNum}`
+        : `${nextDealerName} deals Hand ${nextHandNum}`;
+      const onlineSet = new Set(ctx.onlineSeatIds || []);
+      const shouldLeadAdvance = !ctx.video || nextDealerId === me || !onlineSet.has(nextDealerId);
+      mountPendingBetween = (extraSettleMs = 0) => {
+        if (!summaryStack.isConnected) return;
+        const surface = summaryStack.closest('.pitch-surface');
+        if (surface?.classList.contains('pc-holding')) return;
+        mountBetweenHands(summaryStack, {
+          root,
+          transitionKey: `pitch:h${st.hand_number || 1}:v${view.version}`,
+          nextLabel,
+          shufflingLabel: `Shuffling · ${nextLabel}`,
+          settleMs: 5400 + Math.min(7000, Math.max(0, Math.round(extraSettleMs))),
+          extraDeckClass: 'pitch-next-hand-btn',
+          readSurface: padEl,
+          shouldLeadAdvance,
+          onAdvance: () => sendAction({ action: 'next_hand' }),
+        });
+      };
     } else {
       replayOnTable(summaryStack, view, ctx);
+      if (view.finished) {
+        visitCtrl = mountWhileWeVisit(summaryStack, {
+          compact: true,
+          showToggle: true,
+          hint: 'Tap the deck once, or hold to keep shuffling.',
+        });
+      }
     }
     centerEl.append(summaryStack);
   }
@@ -963,9 +1004,11 @@ export function renderPitch(root, view, ctx) {
   if (feedback) rejected.observe(feedback, {childList: true});
   mountedTables.set(root, () => {
     if (rejected) rejected.disconnect();
+    cleanupBetweenHands(root);
+    visitCtrl?.destroy();
     unmount();
   });
-  tricks.mount(centerEl);
+  tricks.mount(centerEl, mountPendingBetween);
 }
 
 // A closing play moves straight from the player's hand into completed_tricks.
@@ -1376,13 +1419,15 @@ function pitchTricks(root, view, ctx, pState) {
   }
 
   function countAlong(center) {
-    if (!scoring || !motion || !snapshot.countAt) return;
+    if (!scoring || !motion || !snapshot.countAt) return 0;
     const elapsed = performance.now() - snapshot.countAt;
     const interval = 830;
+    let maxRemaining = 0;
     for (const side of center.querySelectorAll('.pitch-felt-group')) {
       const marks = [...side.querySelectorAll('.pitch-point-chip[data-running]')];
       const label = side.querySelector('.pitch-felt-line b');
       if (!marks.length || !label || elapsed >= marks.length * interval) continue;
+      maxRemaining = Math.max(maxRemaining, marks.length * interval - elapsed);
       const settled = label.textContent;
       label.setAttribute('aria-label', settled);
       const stack = side.closest('.paper-summary-stack');
@@ -1406,8 +1451,9 @@ function pitchTricks(root, view, ctx, pState) {
       }
       tick();
     }
+    return maxRemaining;
   }
-  function mount(center) {
+  function mount(center, onScoreVisible = null) {
     const content = Array.from(center.childNodes);
     if (last) {
       if (ctx.setTableMenuContent) {
@@ -1569,7 +1615,8 @@ function pitchTricks(root, view, ctx, pState) {
         if (!inPlay) {
           if (motion) content[0]?.classList.add('pitch-counting');
           center.replaceChildren(...content);
-          countAlong(center);
+          const countMs = countAlong(center);
+          onScoreVisible?.(countMs);
         }
         table._relayout?.();
       }
@@ -1577,7 +1624,10 @@ function pitchTricks(root, view, ctx, pState) {
       else after(landMs, reveal);
     } else if (inPlay) {
       show(current, false);
-    } else countAlong(center);
+    } else {
+      const countMs = countAlong(center);
+      onScoreVisible?.(countMs);
+    }
     lowerHands(table);
   }
   function linkAwards(slip) {
