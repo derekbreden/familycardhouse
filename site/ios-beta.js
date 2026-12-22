@@ -35,15 +35,26 @@
   const fromTable = new URLSearchParams(location.search).get('from') === 'table';
   if (returnNote && fromTable) returnNote.hidden = false;
 
+  function isPublicLinkLive() {
+    const liveUrl = TESTFLIGHT_PUBLIC_URL.trim();
+    return /^https:\/\/testflight\.apple\.com\/join\/[A-Za-z0-9]+$/i.test(liveUrl);
+  }
+
   function syncPublicLink() {
     const liveUrl = TESTFLIGHT_PUBLIC_URL.trim();
-    const isLive = /^https:\/\/testflight\.apple\.com\/join\/[A-Za-z0-9]+$/i.test(liveUrl);
+    const isLive = isPublicLinkLive();
     if (step2Pending) step2Pending.hidden = isLive;
     if (step2Live) step2Live.hidden = !isLive;
     if (openDisabledBtn) openDisabledBtn.hidden = isLive;
     if (openLiveLink) {
       openLiveLink.href = isLive ? liveUrl : '#';
       openLiveLink.hidden = !isLive;
+    }
+    if (switchToTestflight) {
+      switchToTestflight.textContent = isLive ? '← Back to TestFlight' : 'Join directly through TestFlight';
+    }
+    if (switchToDerek) {
+      switchToDerek.textContent = isLive ? 'Have Derek email me an invite' : '← Have Derek invite me instead';
     }
   }
 
@@ -72,7 +83,8 @@
 
   function goToDerek(e) {
     if (e) e.preventDefault();
-    history.pushState(null, '', location.pathname + location.search);
+    const hash = isPublicLinkLive() ? '#add-me' : '';
+    history.pushState(null, '', location.pathname + location.search + hash);
     renderView('derek');
     if (!sentEmail && emailInput) emailInput.focus();
   }
@@ -80,15 +92,18 @@
   function syncFromHash() {
     if (location.hash === '#testflight') {
       renderView('testflight');
-    } else {
+    } else if (location.hash === '#add-me') {
       renderView('derek');
+    } else {
+      renderView(isPublicLinkLive() ? 'testflight' : 'derek');
     }
   }
 
   if (switchToTestflight) {
     switchToTestflight.addEventListener('click', (e) => {
       e.preventDefault();
-      history.pushState(null, '', location.pathname + location.search + '#testflight');
+      const hash = isPublicLinkLive() ? '' : '#testflight';
+      history.pushState(null, '', location.pathname + location.search + hash);
       renderView('testflight');
     });
   }
