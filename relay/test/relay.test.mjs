@@ -2317,6 +2317,182 @@ test("iOS TestFlight beta request queue stays isolated from Android, validates e
   assert.equal((await pendingAfter.json()).count, 0);
 });
 
+test("iOS TestFlight auto-invite signs real ES256 ASC JWT, handles 201/409/500, deduplicates, and rate limits", async () => {
+  const keyPair = await crypto.subtle.generateKey(
+    { name: "ECDSA", namedCurve: "P-256" },
+    true,
+    ["sign", "verify"],
+  );
+  const pkcs8 = new Uint8Array(await crypto.subtle.exportKey("pkcs8", keyPair.privateKey));
+  const pem = `-----BEGIN PRIVATE KEY-----\n${Buffer.from(pkcs8).toString("base64")}\n-----END PRIVATE KEY-----`;
+
+  const ascCalls = [];
+  let failNextCreate = false;
+  const mockFetch = async (url, init = {}) => {
+    const auth = init.headers?.Authorization || init.headers?.authorization || "";
+    assert.ok(auth.startsWith("Bearer "), "ASC request must include Bearer JWT");
+    const token = auth.slice("Bearer ".length);
+    const [hdrB64, payB64, sigB64] = token.split(".");
+    const hdr = JSON.parse(Buffer.from(hdrB64, "base64url").toString("utf8"));
+    const pay = JSON.parse(Buffer.from(payB64, "base64url").toString("utf8"));
+    assert.equal(hdr.alg, "ES256");
+    assert.equal(hdr.kid, "TESTKEY123");
+    assert.equal(pay.iss, "issuer-uuid-test");
+    assert.equal(pay.aud, "appstoreconnect-v1");
+    assert.equal(pay.exp - pay.iat, 900);
+    const sigOk = await crypto.subtle.verify(
+      { name: "ECDSA", hash: "SHA-256" },
+      keyPair.publicKey,
+      Buffer.from(sigB64, "base64url"),
+      textEncoder.encode(`${hdrB64}.${payB64}`),
+    );
+    assert.equal(sigOk, true, "ASC ES256 JWT signature must verify");
+
+    const parsedBody = init.body ? JSON.parse(init.body) : null;
+    ascCalls.push({ method: init.method || "GET", url, body: parsedBody });
+
+    if (url === "https://api.appstoreconnect.apple.com/v1/betaTesters" && init.method === "POST") {
+      const email = parsedBody?.data?.attributes?.email;
+      assert.equal(parsedBody?.data?.relationships?.betaGroups?.data?.[0]?.id, "group-uuid-test");
+      if (failNextCreate) {
+        failNextCreate = false;
+        return new NativeResponse(JSON.stringify({ errors: [{ status: "500" }] }), { status: 500 });
+      }
+      if (email === "existing@icloud.com") {
+        return new NativeResponse(
+          JSON.stringify({ errors: [{ code: "ENTITY_ERROR.ATTRIBUTE.INVALID", detail: "already exists" }] }),
+          { status: 409 },
+        );
+      }
+      return new NativeResponse(JSON.stringify({ data: { id: "tester-new-1", type: "betaTesters" } }), {
+        status: 201,
+      });
+    }
+    if (url.startsWith("https://api.appstoreconnect.apple.com/v1/betaTesters?filter%5Bemail%5D=")) {
+      return new NativeResponse(JSON.stringify({ data: [{ id: "tester-existing-42", type: "betaTesters" }] }), {
+        status: 200,
+      });
+    }
+    if (url === "https://api.appstoreconnect.apple.com/v1/betaGroups/group-uuid-test/relationships/betaTesters") {
+      assert.equal(parsedBody?.data?.[0]?.id, "tester-existing-42");
+      return new NativeResponse(null, { status: 204 });
+    }
+    if (url === "https://api.appstoreconnect.apple.com/v1/betaTesterInvitations") {
+      assert.equal(parsedBody?.data?.relationships?.app?.data?.id, "6849717246");
+      assert.equal(parsedBody?.data?.relationships?.betaTester?.data?.id, "tester-existing-42");
+      return new NativeResponse(JSON.stringify({ data: { id: "inv-1", type: "betaTesterInvitations" } }), {
+        status: 201,
+      });
+    }
+    throw new Error(`Unexpected ASC URL: ${url}`);
+  };
+
+  const { env } = createHarness({
+    LICENSE_SIGNING_SECRET: "beta_admin_test_token",
+    ASC_KEY_ID: "TESTKEY123",
+    ASC_ISSUER_ID: "issuer-uuid-test",
+    ASC_PRIVATE_KEY_PEM: pem,
+    ASC_BETA_GROUP_ID: "group-uuid-test",
+    ASC_APP_ID: "6849717246",
+    __TEST_FETCH: mockFetch,
+    __TEST_NOW_SEC: 1_800_000_000,
+    __TEST_MAX_IOS_INVITES_PER_HOUR: 2,
+  });
+
+  // 1. Transient Apple 500 returns 502 and does not falsely mark added
+  failNextCreate = true;
+  const errRes = await worker.fetch(
+    new Request("https://relay.familycardhouse.com/v1/ios-beta/request", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "grandma@icloud.com" }),
+    }),
+    env,
+  );
+  assert.equal(errRes.status, 502);
+  assert.equal((await errRes.json()).error, "apple_invite_failed");
+  assert.equal(ascCalls.length, 1);
+
+  // 2. Retry succeeds (201) and records status=added immediately
+  const okRes = await worker.fetch(
+    new Request("https://relay.familycardhouse.com/v1/ios-beta/request", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "  Grandma@iCloud.com " }),
+    }),
+    env,
+  );
+  assert.equal(okRes.status, 201);
+  assert.deepEqual(await okRes.json(), {
+    ok: true,
+    email: "grandma@icloud.com",
+    status: "added",
+    invited: true,
+    already_requested: false,
+  });
+  assert.equal(ascCalls.length, 2);
+
+  // 3. Duplicate submission is idempotent and does NOT call Apple again
+  const dupRes = await worker.fetch(
+    new Request("https://relay.familycardhouse.com/v1/ios-beta/request", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "grandma@icloud.com" }),
+    }),
+    env,
+  );
+  assert.equal(dupRes.status, 200);
+  assert.deepEqual(await dupRes.json(), {
+    ok: true,
+    email: "grandma@icloud.com",
+    status: "added",
+    invited: true,
+    already_requested: true,
+  });
+  assert.equal(ascCalls.length, 2);
+
+  // 4. Existing ASC tester (409) looks up ID, attaches to group, and resends invitation
+  const existingRes = await worker.fetch(
+    new Request("https://relay.familycardhouse.com/v1/ios-beta/request", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "existing@icloud.com" }),
+    }),
+    env,
+  );
+  assert.equal(existingRes.status, 200);
+  assert.deepEqual(await existingRes.json(), {
+    ok: true,
+    email: "existing@icloud.com",
+    status: "added",
+    invited: true,
+    already_requested: false,
+  });
+  assert.equal(ascCalls.length, 6);
+
+  // 5. Hourly rate limit blocks 3rd fresh email before calling Apple API
+  const limitedRes = await worker.fetch(
+    new Request("https://relay.familycardhouse.com/v1/ios-beta/request", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "third@icloud.com" }),
+    }),
+    env,
+  );
+  assert.equal(limitedRes.status, 429);
+  assert.equal((await limitedRes.json()).error, "rate_limited");
+  assert.equal(ascCalls.length, 6);
+
+  // Admin list shows both testers already marked added
+  const addedList = await worker.fetch(
+    new Request("https://relay.familycardhouse.com/v1/ios-beta/requests?status=added", {
+      headers: { Authorization: "Bearer beta_admin_test_token" },
+    }),
+    env,
+  );
+  assert.equal((await addedList.json()).count, 2);
+});
+
 // ===========================================================================
 // 8. Apple StoreKit 2 (Real X.509/ES256 JWS), App Store Notifications v2,
 //    Google Play Billing (OAuth2 RS256 + Test Secret + RTDN), & SQLite Migration

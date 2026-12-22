@@ -29,9 +29,9 @@
       </div>
 
       <div class="beta-card">
-        <div id="panel-derek" class="beta-panel">
-          <h3>Have Derek invite you</h3>
-          <p class="beta-copy">Derek will email your Apple TestFlight invite.</p>
+        <div id="panel-email" class="beta-panel" hidden>
+          <h3>Get an invite by email</h3>
+          <p class="beta-copy">Apple TestFlight emails the invite straight to your inbox.</p>
           <form id="beta-form" class="beta-form" novalidate>
             <label class="beta-label" for="beta-email">Email</label>
             <input
@@ -43,20 +43,20 @@
               placeholder="name@example.com"
               required
             >
-            <button type="submit" class="beta-submit" id="beta-submit">Send to Derek</button>
+            <button type="submit" class="beta-submit" id="beta-submit">Send invite</button>
           </form>
           <p id="beta-error" class="beta-error" role="alert" aria-live="polite" hidden></p>
         </div>
 
         <div id="panel-sent" class="beta-panel" hidden>
-          <h3>Sent to Derek</h3>
-          <p class="beta-copy">Derek has <strong id="beta-sent-email"></strong>. Watch your inbox for an Apple TestFlight email, install <a class="beta-card-link" href="https://apps.apple.com/app/testflight/id899247664" target="_blank" rel="noopener">Apple’s free TestFlight app ↗</a> if you don’t have it yet, and tap <strong>Accept</strong>.</p>
+          <h3>Invite sent</h3>
+          <p class="beta-copy">An Apple TestFlight email is on its way to <strong id="beta-sent-email"></strong>. Open it on your iPhone or iPad, install <a class="beta-card-link" href="https://apps.apple.com/app/testflight/id899247664" target="_blank" rel="noopener">TestFlight ↗</a> if needed, and tap <strong>Accept</strong>.</p>
           <p class="beta-reset-row">
-            <button type="button" class="beta-inline-link" id="beta-reset">Send a different email</button>
+            <button type="button" class="beta-inline-link" id="beta-reset">Send to a different email</button>
           </p>
         </div>
 
-        <div id="panel-testflight" class="beta-panel" hidden>
+        <div id="panel-testflight" class="beta-panel">
           <h3>Join through TestFlight</h3>
           <ol class="beta-steps">
             <li>
@@ -71,21 +71,21 @@
               <span class="beta-step-num" aria-hidden="true">2</span>
               <div class="beta-step-body">
                 <strong>Open Family Card House in TestFlight</strong>
-                <p id="testflight-step2-pending">Self-serve invite opens soon. You can install TestFlight now, or <button type="button" class="beta-card-link" id="step2-ask-derek">ask Derek for an email invite</button>.</p>
-                <p id="testflight-step2-live" hidden>Tap below on your iPhone or iPad, then tap Accept and Install. TestFlight delivers future updates automatically.</p>
-                <span class="beta-pending-note" id="testflight-open-disabled">Public TestFlight link opens soon</span>
-                <a class="beta-btn" id="testflight-open-link" href="#" target="_blank" rel="noopener" hidden>Open in TestFlight ↗</a>
+                <p id="testflight-step2-pending" hidden>Self-serve invite opens soon. Install TestFlight now, or <button type="button" class="beta-card-link" id="step2-email-invite">get an invite by email</button>.</p>
+                <p id="testflight-step2-live">Tap below on your iPhone or iPad, then tap Accept and Install. TestFlight delivers future updates automatically.</p>
+                <span class="beta-pending-note" id="testflight-open-disabled" hidden>Public TestFlight link opens soon</span>
+                <a class="beta-btn" id="testflight-open-link" href="https://testflight.apple.com/join/HebAV6gC" target="_blank" rel="noopener">Open in TestFlight ↗</a>
               </div>
             </li>
           </ol>
         </div>
       </div>
 
-      <p class="beta-alt" id="alt-to-testflight">
-        <a href="#testflight" id="switch-to-testflight">Join directly through TestFlight</a>
+      <p class="beta-alt" id="alt-to-testflight" hidden>
+        <a href="#testflight" id="switch-to-testflight">← Back to TestFlight</a>
       </p>
-      <p class="beta-alt" id="alt-to-derek" hidden>
-        <a href="#add-me" id="switch-to-derek">← Have Derek invite me instead</a>
+      <p class="beta-alt" id="alt-to-email">
+        <a href="#email-invite" id="switch-to-email">Get an invite by email</a>
       </p>
       <p class="beta-cross">On Android? <a href="android-beta.html">Get the Android beta</a></p>
     </section>

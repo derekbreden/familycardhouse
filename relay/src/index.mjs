@@ -35,6 +35,9 @@ const BETA_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const MAX_BETA_BODY_BYTES = 1024;
 const MAX_BETA_EMAIL_LEN = 254;
 const MAX_BETA_REQUESTS = 2000;
+const ASC_API_BASE = "https://api.appstoreconnect.apple.com";
+const MAX_IOS_INVITES_PER_HOUR = 20;
+const IOS_INVITE_RATE_WINDOW_MS = 3600 * 1000;
 const ANDROID_BETA_DO_KEY = "$internal:android-beta-requests";
 const IOS_BETA_DO_KEY = "$internal:ios-beta-requests";
 const BETA_PLATFORMS = {
@@ -2872,6 +2875,181 @@ function getBetaStub(env, platform) {
   return env.MANAGED_HOUSE.get(env.MANAGED_HOUSE.idFromName(cfg.doKey));
 }
 
+function isAppleTestFlightConfigured(env) {
+  return Boolean(
+    typeof env?.ASC_KEY_ID === "string" &&
+      env.ASC_KEY_ID.trim() &&
+      typeof env?.ASC_ISSUER_ID === "string" &&
+      env.ASC_ISSUER_ID.trim() &&
+      typeof env?.ASC_PRIVATE_KEY_PEM === "string" &&
+      env.ASC_PRIVATE_KEY_PEM.trim() &&
+      typeof env?.ASC_BETA_GROUP_ID === "string" &&
+      env.ASC_BETA_GROUP_ID.trim(),
+  );
+}
+
+async function createAppleConnectJwt(env) {
+  const keyId = env.ASC_KEY_ID.trim();
+  const issuerId = env.ASC_ISSUER_ID.trim();
+  const pkcs8Der = pemToDerBytes(env.ASC_PRIVATE_KEY_PEM.replace(/\\n/g, "\n"));
+  if (!pkcs8Der) {
+    return { ok: false, status: 503, error: "invalid_asc_private_key" };
+  }
+  let privateKey;
+  try {
+    privateKey = await crypto.subtle.importKey(
+      "pkcs8",
+      pkcs8Der,
+      { name: "ECDSA", namedCurve: "P-256" },
+      false,
+      ["sign"],
+    );
+  } catch {
+    return { ok: false, status: 503, error: "invalid_asc_private_key" };
+  }
+
+  const nowSec = getNowSec(env);
+  const headerB64u = bytesToBase64Url(
+    textEncoder.encode(JSON.stringify({ alg: "ES256", kid: keyId, typ: "JWT" })),
+  );
+  const claimsB64u = bytesToBase64Url(
+    textEncoder.encode(
+      JSON.stringify({
+        iss: issuerId,
+        iat: nowSec,
+        exp: nowSec + 900,
+        aud: "appstoreconnect-v1",
+      }),
+    ),
+  );
+  const signingInput = textEncoder.encode(`${headerB64u}.${claimsB64u}`);
+  const sigBuf = await crypto.subtle.sign(
+    { name: "ECDSA", hash: "SHA-256" },
+    privateKey,
+    signingInput,
+  );
+  return {
+    ok: true,
+    token: `${headerB64u}.${claimsB64u}.${bytesToBase64Url(new Uint8Array(sigBuf))}`,
+  };
+}
+
+async function inviteAppleTestFlightTester(email, env) {
+  const jwtRes = await createAppleConnectJwt(env);
+  if (!jwtRes.ok) return jwtRes;
+
+  const betaGroupId = env.ASC_BETA_GROUP_ID.trim();
+  const appId = typeof env?.ASC_APP_ID === "string" ? env.ASC_APP_ID.trim() : "";
+  const fetcher = getFetcher(env);
+  const headers = {
+    Authorization: `Bearer ${jwtRes.token}`,
+    "Content-Type": "application/json",
+    Accept: "application/json",
+  };
+
+  let res;
+  try {
+    res = await fetcher(`${ASC_API_BASE}/v1/betaTesters`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        data: {
+          type: "betaTesters",
+          attributes: { email },
+          relationships: {
+            betaGroups: {
+              data: [{ type: "betaGroups", id: betaGroupId }],
+            },
+          },
+        },
+      }),
+    });
+  } catch {
+    return { ok: false, status: 502, error: "apple_invite_failed" };
+  }
+
+  if (res.ok) {
+    return { ok: true, status: 201, already_tester: false };
+  }
+
+  let errBody = null;
+  try {
+    errBody = await res.json();
+  } catch {
+    errBody = null;
+  }
+  const errDetail = Array.isArray(errBody?.errors)
+    ? errBody.errors.map((e) => `${e?.code || ""} ${e?.title || ""} ${e?.detail || ""}`).join(" ")
+    : "";
+
+  // Tester already exists in App Store Connect — ensure group membership and resend invite if still pending.
+  if (res.status === 409 || (res.status === 422 && /already|exist/i.test(errDetail))) {
+    let lookupRes;
+    try {
+      lookupRes = await fetcher(
+        `${ASC_API_BASE}/v1/betaTesters?filter%5Bemail%5D=${encodeURIComponent(email)}&limit=1`,
+        {
+          method: "GET",
+          headers: { Authorization: `Bearer ${jwtRes.token}`, Accept: "application/json" },
+        },
+      );
+    } catch {
+      return { ok: false, status: 502, error: "apple_invite_failed" };
+    }
+    if (!lookupRes.ok) {
+      return { ok: false, status: 502, error: "apple_invite_failed" };
+    }
+    const lookupJson = await lookupRes.json().catch(() => null);
+    const testerId = lookupJson?.data?.[0]?.id;
+    if (!testerId) {
+      return { ok: false, status: 502, error: "apple_invite_failed" };
+    }
+
+    let attachRes;
+    try {
+      attachRes = await fetcher(
+        `${ASC_API_BASE}/v1/betaGroups/${encodeURIComponent(betaGroupId)}/relationships/betaTesters`,
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ data: [{ type: "betaTesters", id: testerId }] }),
+        },
+      );
+    } catch {
+      return { ok: false, status: 502, error: "apple_invite_failed" };
+    }
+    if (!attachRes.ok && attachRes.status !== 409) {
+      return { ok: false, status: 502, error: "apple_invite_failed" };
+    }
+
+    if (appId) {
+      try {
+        await fetcher(`${ASC_API_BASE}/v1/betaTesterInvitations`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            data: {
+              type: "betaTesterInvitations",
+              relationships: {
+                app: { data: { type: "apps", id: appId } },
+                betaTester: { data: { type: "betaTesters", id: testerId } },
+              },
+            },
+          }),
+        });
+      } catch {
+        // Non-fatal: tester is in the group; resend fails only if already accepted or transient.
+      }
+    }
+    return { ok: true, status: 200, already_tester: true };
+  }
+
+  if (res.status === 400 || res.status === 422) {
+    return { ok: false, status: 400, error: "invalid_email" };
+  }
+  return { ok: false, status: 502, error: "apple_invite_failed" };
+}
+
 async function handleBetaRequest(request, env, platform) {
   if (request.method !== "POST") {
     return jsonResponse({ ok: false, error: "method_not_allowed" }, 405);
@@ -2895,11 +3073,83 @@ async function handleBetaRequest(request, env, platform) {
   if (!email) {
     return jsonResponse({ ok: false, error: "invalid_email" }, 400);
   }
+
+  const nowMs = getNowMs(env);
+  const autoInviteIos = platform === "ios" && isAppleTestFlightConfigured(env);
+
+  if (autoInviteIos) {
+    const maxPerHour =
+      Number.isInteger(env?.__TEST_MAX_IOS_INVITES_PER_HOUR) && env.__TEST_MAX_IOS_INVITES_PER_HOUR > 0
+        ? env.__TEST_MAX_IOS_INVITES_PER_HOUR
+        : MAX_IOS_INVITES_PER_HOUR;
+    const checkRes = await stub.fetch(
+      new Request(`https://internal.fch${cfg.internalPrefix}/check`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email,
+          now_ms: nowMs,
+          window_ms: IOS_INVITE_RATE_WINDOW_MS,
+          max_per_window: maxPerHour,
+        }),
+      }),
+    );
+    const checkData = await checkRes.json();
+    if (!checkRes.ok) {
+      return jsonResponse(checkData, checkRes.status);
+    }
+    if (checkData.already_added) {
+      return jsonResponse({
+        ok: true,
+        email,
+        status: "added",
+        invited: true,
+        already_requested: true,
+      });
+    }
+
+    const inviteRes = await inviteAppleTestFlightTester(email, env);
+    if (!inviteRes.ok) {
+      return jsonResponse({ ok: false, error: inviteRes.error }, inviteRes.status);
+    }
+
+    const recordRes = await stub.fetch(
+      new Request(`https://internal.fch${cfg.internalPrefix}/request`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, initial_status: "added", now_ms: nowMs }),
+      }),
+    );
+    const recordData = await recordRes.json();
+    if (recordRes.ok && !recordData.already_requested && env?.BETA_NOTIFY_WEBHOOK_URL) {
+      try {
+        const fetcher = getFetcher(env);
+        await fetcher(env.BETA_NOTIFY_WEBHOOK_URL, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ event: cfg.webhookEvent, email, invited: true }),
+        });
+      } catch {
+        // Invite succeeded and is recorded even if optional webhook fails.
+      }
+    }
+    return jsonResponse(
+      {
+        ok: true,
+        email,
+        status: "added",
+        invited: true,
+        already_requested: false,
+      },
+      inviteRes.status,
+    );
+  }
+
   const res = await stub.fetch(
     new Request(`https://internal.fch${cfg.internalPrefix}/request`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ email }),
+      body: JSON.stringify({ email, now_ms: nowMs }),
     }),
   );
   const data = await res.json();
@@ -4176,6 +4426,9 @@ export class ManagedHouseRoom {
     if (url.pathname === "/internal/subscription-status" && request.method === "POST") {
       return this._handleInternalSubscriptionStatus(request);
     }
+    if (url.pathname === "/internal/android-beta/check" && request.method === "POST") {
+      return this._handleInternalBetaCheck(request, "android_beta_requests");
+    }
     if (url.pathname === "/internal/android-beta/request" && request.method === "POST") {
       return this._handleInternalBetaRequest(request, "android_beta_requests");
     }
@@ -4184,6 +4437,9 @@ export class ManagedHouseRoom {
     }
     if (url.pathname === "/internal/android-beta/mark-added" && request.method === "POST") {
       return this._handleInternalBetaMarkAdded(request, "android_beta_requests");
+    }
+    if (url.pathname === "/internal/ios-beta/check" && request.method === "POST") {
+      return this._handleInternalBetaCheck(request, "ios_beta_requests");
     }
     if (url.pathname === "/internal/ios-beta/request" && request.method === "POST") {
       return this._handleInternalBetaRequest(request, "ios_beta_requests");
@@ -4344,14 +4600,59 @@ export class ManagedHouseRoom {
     return jsonResponse({ ok: true, house_id: meta.house_id, status: body.status || meta.status });
   }
 
+  async _handleInternalBetaCheck(request, table) {
+    this._ensureSchema();
+    const { email, now_ms, window_ms, max_per_window } = await request.json();
+    const sql = this.state.storage.sql;
+    const existing = sql
+      .exec(`SELECT email, status FROM ${table} WHERE email = ?`, email)
+      .toArray();
+    if (existing.length > 0 && existing[0].status === "added") {
+      return jsonResponse({ ok: true, already_added: true });
+    }
+    const countRow = sql.exec(`SELECT COUNT(*) AS n FROM ${table}`).toArray()[0];
+    if (existing.length === 0 && (countRow?.n ?? 0) >= MAX_BETA_REQUESTS) {
+      return jsonResponse({ ok: false, error: "beta_queue_full" }, 503);
+    }
+    if (Number.isFinite(window_ms) && Number.isFinite(max_per_window) && max_per_window > 0) {
+      const nowMs = Number.isFinite(now_ms) ? now_ms : Date.now();
+      const recentRow = sql
+        .exec(
+          `SELECT COUNT(*) AS n FROM ${table} WHERE requested_at_ms >= ? OR (added_at_ms IS NOT NULL AND added_at_ms >= ?)`,
+          nowMs - window_ms,
+          nowMs - window_ms,
+        )
+        .toArray()[0];
+      if ((recentRow?.n ?? 0) >= max_per_window) {
+        return jsonResponse({ ok: false, error: "rate_limited" }, 429);
+      }
+    }
+    return jsonResponse({ ok: true, already_added: false });
+  }
+
   async _handleInternalBetaRequest(request, table) {
     this._ensureSchema();
-    const { email } = await request.json();
+    const { email, initial_status, now_ms } = await request.json();
+    const targetStatus = initial_status === "added" ? "added" : "pending";
+    const nowMs = Number.isFinite(now_ms) ? now_ms : Date.now();
     const sql = this.state.storage.sql;
     const existing = sql
       .exec(`SELECT email, status, requested_at_ms FROM ${table} WHERE email = ?`, email)
       .toArray();
     if (existing.length > 0) {
+      if (targetStatus === "added" && existing[0].status !== "added") {
+        sql.exec(
+          `UPDATE ${table} SET status = 'added', added_at_ms = ? WHERE email = ?`,
+          nowMs,
+          email,
+        );
+        return jsonResponse({
+          ok: true,
+          email,
+          status: "added",
+          already_requested: false,
+        });
+      }
       return jsonResponse({
         ok: true,
         email,
@@ -4363,17 +4664,18 @@ export class ManagedHouseRoom {
     if ((countRow?.n ?? 0) >= MAX_BETA_REQUESTS) {
       return jsonResponse({ ok: false, error: "beta_queue_full" }, 503);
     }
-    const nowMs = Date.now();
     sql.exec(
-      `INSERT INTO ${table} (email, status, requested_at_ms, added_at_ms) VALUES (?, 'pending', ?, NULL)`,
+      `INSERT INTO ${table} (email, status, requested_at_ms, added_at_ms) VALUES (?, ?, ?, ?)`,
       email,
+      targetStatus,
       nowMs,
+      targetStatus === "added" ? nowMs : null,
     );
     return jsonResponse(
       {
         ok: true,
         email,
-        status: "pending",
+        status: targetStatus,
         already_requested: false,
       },
       201,

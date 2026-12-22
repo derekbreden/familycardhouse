@@ -5,11 +5,11 @@
   const TESTFLIGHT_PUBLIC_URL = 'https://testflight.apple.com/join/HebAV6gC';
   const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
-  const panelDerek = document.getElementById('panel-derek');
+  const panelEmail = document.getElementById('panel-email');
   const panelSent = document.getElementById('panel-sent');
   const panelTestflight = document.getElementById('panel-testflight');
   const altToTestflight = document.getElementById('alt-to-testflight');
-  const altToDerek = document.getElementById('alt-to-derek');
+  const altToEmail = document.getElementById('alt-to-email');
 
   const form = document.getElementById('beta-form');
   const emailInput = document.getElementById('beta-email');
@@ -18,8 +18,8 @@
   const sentEmailEl = document.getElementById('beta-sent-email');
   const resetBtn = document.getElementById('beta-reset');
   const switchToTestflight = document.getElementById('switch-to-testflight');
-  const switchToDerek = document.getElementById('switch-to-derek');
-  const step2AskDerek = document.getElementById('step2-ask-derek');
+  const switchToEmail = document.getElementById('switch-to-email');
+  const step2EmailInvite = document.getElementById('step2-email-invite');
   const returnNote = document.getElementById('beta-return-note');
 
   const step2Pending = document.getElementById('testflight-step2-pending');
@@ -50,8 +50,8 @@
     if (switchToTestflight) {
       switchToTestflight.textContent = isLive ? '← Back to TestFlight' : 'Join directly through TestFlight';
     }
-    if (switchToDerek) {
-      switchToDerek.textContent = isLive ? 'Have Derek email me an invite' : '← Have Derek invite me instead';
+    if (switchToEmail) {
+      switchToEmail.textContent = isLive ? 'Get an invite by email' : '← Get an invite by email instead';
     }
   }
 
@@ -72,27 +72,27 @@
 
     panelTestflight.hidden = !showTestflight;
     panelSent.hidden = !showSent;
-    panelDerek.hidden = showTestflight || showSent;
+    panelEmail.hidden = showTestflight || showSent;
 
     altToTestflight.hidden = showTestflight;
-    altToDerek.hidden = !showTestflight;
+    altToEmail.hidden = !showTestflight;
   }
 
-  function goToDerek(e) {
+  function goToEmail(e) {
     if (e) e.preventDefault();
-    const hash = isPublicLinkLive() ? '#add-me' : '';
+    const hash = isPublicLinkLive() ? '#email-invite' : '';
     history.pushState(null, '', location.pathname + location.search + hash);
-    renderView('derek');
+    renderView('email');
     if (!sentEmail && emailInput) emailInput.focus();
   }
 
   function syncFromHash() {
     if (location.hash === '#testflight') {
       renderView('testflight');
-    } else if (location.hash === '#add-me') {
-      renderView('derek');
+    } else if (location.hash === '#email-invite' || location.hash === '#add-me') {
+      renderView('email');
     } else {
-      renderView(isPublicLinkLive() ? 'testflight' : 'derek');
+      renderView(isPublicLinkLive() ? 'testflight' : 'email');
     }
   }
 
@@ -105,14 +105,14 @@
     });
   }
 
-  if (switchToDerek) switchToDerek.addEventListener('click', goToDerek);
-  if (step2AskDerek) step2AskDerek.addEventListener('click', goToDerek);
+  if (switchToEmail) switchToEmail.addEventListener('click', goToEmail);
+  if (step2EmailInvite) step2EmailInvite.addEventListener('click', goToEmail);
 
   if (resetBtn) {
     resetBtn.addEventListener('click', () => {
       sentEmail = '';
       setError('');
-      renderView('derek');
+      renderView('email');
       if (emailInput) {
         emailInput.value = '';
         emailInput.focus();
@@ -146,12 +146,20 @@
         if (res.ok && data.ok) {
           sentEmail = data.email || email;
           if (sentEmailEl) sentEmailEl.textContent = sentEmail;
-          renderView('derek');
+          renderView('email');
           return;
         }
-        setError('Could not send just now — try again in a moment.');
+        if (res.status === 429) {
+          setError('Too many invites sent just now — try again shortly, or join directly through TestFlight.');
+          return;
+        }
+        if (data.error === 'invalid_email') {
+          setError('Enter a valid email address.');
+          return;
+        }
+        setError('Could not send just now — try again, or join directly through TestFlight.');
       } catch {
-        setError('Could not reach the server — try again in a moment.');
+        setError('Could not reach the server — try again, or join directly through TestFlight.');
       } finally {
         submitBtn.disabled = false;
         submitBtn.textContent = prevLabel;

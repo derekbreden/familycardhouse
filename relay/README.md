@@ -20,7 +20,7 @@ Cloudflare Worker and SQLite Durable Objects service powered by the same Rust ga
    - `/v1/managed/:house_id/api/*` (house, join, admission, game and host operations)
    - `WS /v1/managed/:house_id/ws?token=<session>` (presence, private hands, game actions and WebRTC signaling)
 5. **Stripe commerce & licensing** (`POST /v1/checkout`, `POST /v1/portal`, `POST /v1/stripe/webhook`) — `$20` once (`desktop_once`) and `$20/month` (`managed_monthly`), mode-matched Stripe keys, idempotency keys, constant-time HMAC-SHA256 webhook verification, signed offline-verifiable desktop license receipts, and automatic managed-house provisioning.
-6. **Mobile beta request queues** (`POST /v1/android-beta/request` and `POST /v1/ios-beta/request`, plus Bearer-authenticated `GET /v1/<platform>-beta/requests` and `POST /v1/<platform>-beta/mark-added`) — collects Google Play and Apple TestFlight invite requests from `familycardhouse.com/android-beta` and `familycardhouse.com/ios-beta`.
+6. **Mobile beta invites & queues** (`POST /v1/ios-beta/request` and `POST /v1/android-beta/request`, plus Bearer-authenticated `GET /v1/<platform>-beta/requests` and `POST /v1/<platform>-beta/mark-added`) — automatically sends Apple TestFlight invites via App Store Connect API (`ES256` JWT + `POST /v1/betaTesters`) when `ASC_*` secrets are configured, with hourly rate limiting and SQLite deduplication.
 
 ## Health
 
@@ -92,4 +92,5 @@ Configure via `wrangler secret put <NAME>`:
 - `LICENSE_SIGNING_SECRET` — HMAC secret or P-256 ECDSA private JWK for offline-verifiable desktop license receipts
 - `APPLE_BUNDLE_ID`, `APPLE_CLOUD_PRODUCT_ID` — optional overrides for StoreKit 2 bundle/product validation (defaults: `com.familycardhouse.ios`, `com.familycardhouse.ios.cloud_house.monthly`)
 - `APPLE_ALLOW_TEST_ROOT`, `APPLE_TRUSTED_ROOT_SHA256` — optional test/Xcode StoreKit root pin override (production pins Apple Root CA - G3 exclusively)
+- `ASC_KEY_ID`, `ASC_ISSUER_ID`, `ASC_PRIVATE_KEY_PEM`, `ASC_BETA_GROUP_ID`, `ASC_APP_ID` — App Store Connect API key and external TestFlight group for automatic iOS email invites via `POST /v1/ios-beta/request`
 - `GOOGLE_PLAY_SERVICE_ACCOUNT_JSON`, `GOOGLE_RTDN_TOKEN`, `GOOGLE_PACKAGE_NAME`, `GOOGLE_CLOUD_PRODUCT_ID` — Google Play Developer API v3 service account credentials and Pub/Sub RTDN verification token (defaults: `com.familycardhouse.android`, `fch_cloud_house_monthly`)
