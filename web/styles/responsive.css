@@ -246,15 +246,15 @@
 
   .bridge-dummy-columns { gap: 7px; }
   .bridge-dummy-stack {
-    --dummy-w: clamp(50px, 16vw, 62px);
-    --dummy-max-h: clamp(134px, 22dvh, 184px);
-    --stride-base: clamp(18px, 2.8dvh, 24px);
+    --dummy-w: clamp(46px, 14.5vw, 56px);
+    --dummy-max-h: clamp(112px, 17.5dvh, 148px);
+    --stride-base: clamp(15px, 2.2dvh, 20px);
   }
   .bridge-dummy-columns .fch-card.playable.selected:not(.pulling) { transform: translateX(7px); }
   .bridge-play .pt-field.fch-trick-cascade.bridge-trick-cascade {
-    --w: min(20cqw, 8.6svh, 72px);
+    --w: min(17cqw, 7.6svh, 64px);
     gap: 6px;
-    min-height: calc(var(--h) + 24px);
+    min-height: calc(var(--h) + 18px);
   }
 
   .fch-player-dock.bridge-dock:not(.no-self-slot) {
@@ -280,12 +280,15 @@
   .fch-player-dock.bridge-dock .fch-fan {
     --paper: calc(74px * var(--card-scale));
     --lift: 12px;
-    padding-top: 18px;
+    padding-top: 14px;
   }
   .fch-player-dock.bridge-dock .fch-fan.count-13 {
-    --paper: calc(68px * var(--card-scale));
-    padding-top: 10px;
-    padding-bottom: 18px;
+    --paper: min(calc(62px * var(--card-scale)), 65px);
+    padding-top: 6px;
+    padding-bottom: 28px;
+  }
+  .fch-player-dock.bridge-dock .fch-fan.count-13 .fch-fan-slot {
+    margin-bottom: -26px;
   }
 }
 
