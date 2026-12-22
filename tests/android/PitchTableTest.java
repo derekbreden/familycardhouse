@@ -52,6 +52,7 @@ public class PitchTableTest {
                 waitFor("typeof window.jsQR === 'function' && !$('#invite-scanner').open && $('#error').textContent");
                 js("delete navigator.mediaDevices.getUserMedia");
                 // The camera fallback opens the keyboard, which owns the first Back.
+                device.getUiAutomation().waitForIdle(500, 5000);
                 tap("#nav-back");
                 waitFor("document.body.dataset.view === 'home'");
                 tap("#open-play");
@@ -361,13 +362,14 @@ public class PitchTableTest {
         String target = "(" + query + ".closest('label') || " + query + ")";
         js(target + ".scrollIntoView({block:'nearest',behavior:'instant'})");
         waitForPaint();
-        String hitTest = "(() => {const el=" + query + ";"
-            + "if(!el || el.disabled || el.closest('[inert], [data-pending=true]')) return null;"
+        // A raised card can cover its neighbor entirely. Pick a reachable matching card.
+        String hitTest = "(() => {for(const el of document.querySelectorAll(" + JSONObject.quote(selector) + ")){"
+            + "if(el.disabled || el.closest('[inert], [data-pending=true]')) continue;"
             + "const e=el.closest('label') || el, b=e.getBoundingClientRect();"
-            + "for (const dx of [.5,.2,.8]) for (const dy of [.5,.2,.8]) {"
+            + "for (const dx of [.5,.2,.8,.08,.92]) for (const dy of [.5,.2,.8]) {"
             + "const x=b.left+b.width*dx,y=b.top+b.height*dy;"
             + "if (e.contains(document.elementFromPoint(x,y))) return [x*devicePixelRatio,y*devicePixelRatio];"
-            + "} return null;})()";
+            + "}} return null;})()";
         long deadline = SystemClock.uptimeMillis() + 5000;
         String point = js(hitTest);
         while ("null".equals(point) && SystemClock.uptimeMillis() < deadline) {
