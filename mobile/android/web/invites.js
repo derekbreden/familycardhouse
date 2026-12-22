@@ -280,7 +280,7 @@ $('scan-cancel').onclick = () => scanner.close();
 if (navigator.mediaDevices?.getUserMedia) {
   $('scan-invite').hidden = false;
   $('camera-hint').hidden = true;
-  $('invite-label').textContent = 'Or paste an invite link';
+  $('invite-label').textContent = 'Paste an invite link';
   updateLinkActions();
 }
 $('scan-invite').onclick = async () => {

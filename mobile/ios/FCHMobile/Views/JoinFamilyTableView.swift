@@ -30,99 +30,59 @@ struct JoinFamilyTableView: View {
 
     var body: some View {
         GeometryReader { geo in
+            let valleyHeight = max(
+                geo.size.width * 316 / 1440,
+                min(198, geo.size.width * 0.315, geo.size.height * 0.25)
+            )
             ScrollView {
-                if let context = session.doorway {
-                    VStack(spacing: 0) {
-                        ValleyHeader()
-                            .frame(height: max(geo.size.width * 316 / 1440, min(198, geo.size.width * 0.315, geo.size.height * 0.25)))
-                            .overlay(alignment: .topLeading) {
-                                Button {
-                                    HouseHaptics.light()
-                                    session.cancelDoorway()
-                                } label: {
-                                    Image(systemName: "chevron.left")
-                                        .font(.headline)
-                                        .frame(width: 34, height: 34)
-                                        .background(HousePalette.brandFelt, in: Circle())
-                                        .frame(width: 48, height: 48)
-                                        .contentShape(Rectangle())
-                                }
-                                .buttonStyle(FeltChromePressStyle(cornerRadius: 24))
-                                .accessibilityLabel("Back")
-                                .padding(6)
-                            }
-                        VStack(spacing: 0) {
-                            doorway(context)
-                        }
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: 364)
-                        .padding(.horizontal, 28)
-                        .padding(.top, 8)
-                        .padding(.bottom, 26)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .foregroundStyle(HousePalette.brandCreamText)
-                } else {
-                    VStack(spacing: 0) {
-                        HStack {
+                VStack(spacing: 0) {
+                    ValleyHeader()
+                        .frame(height: valleyHeight)
+                        .overlay(alignment: .topLeading) {
                             Button {
                                 HouseHaptics.light()
-                                dismiss()
+                                if session.doorway != nil {
+                                    session.cancelDoorway()
+                                } else {
+                                    dismiss()
+                                }
                             } label: {
-                                Label("Back", systemImage: "chevron.backward")
-                                    .font(.body.weight(.medium))
+                                Image(systemName: "chevron.left")
+                                    .font(.headline.weight(.semibold))
                                     .foregroundStyle(HousePalette.brandCreamText)
-                                    .padding(.horizontal, 8)
-                                    .frame(minHeight: 44)
+                                    .frame(width: 34, height: 34)
+                                    .background(HousePalette.brandFelt, in: Circle())
+                                    .frame(width: 48, height: 48)
                                     .contentShape(Rectangle())
                             }
-                            .buttonStyle(FeltChromePressStyle())
-                            Spacer()
+                            .buttonStyle(FeltChromePressStyle(cornerRadius: 24))
+                            .accessibilityLabel("Back")
+                            .padding(6)
                         }
-                        .padding(.horizontal, 20)
-                        .padding(.top, 10)
-
-                        Spacer(minLength: 14)
-
-                        VStack(alignment: .leading, spacing: 0) {
-                            HStack(spacing: 10) {
-                                HouseAceMarkView().frame(width: 32, height: 32)
-                                    .background(HousePalette.brandFelt, in: RoundedRectangle(cornerRadius: 8))
-                                Text("Family Card House").font(.body.weight(.semibold)).foregroundStyle(Room.accent)
-                            }
+                    VStack(spacing: 0) {
+                        if let context = session.doorway {
+                            doorway(context)
+                        } else {
                             invitation
                             if !session.savedHouses.isEmpty {
-                                Text("Saved tables")
-                                    .font(.system(.title2, design: .serif, weight: .semibold))
-                                    .padding(.top, 30).padding(.bottom, 12)
-                                ForEach(session.savedHouses) { house in
-                                    RoomLine()
-                                    bookmark(house)
-                                }
+                                savedTablesSection
                             }
                         }
-                        .padding(geo.size.width >= 600 ? 34 : 22)
-                        .frame(maxWidth: 430, alignment: .leading)
-                        .background {
-                            RoundedRectangle(cornerRadius: 22)
-                                .fill(Room.sheet)
-                                .shadow(color: .black.opacity(0.12), radius: 16, y: 6)
-                        }
-                        .padding(.horizontal, 16)
-
-                        Spacer(minLength: 24)
                     }
-                    .frame(maxWidth: .infinity, minHeight: geo.size.height)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 364)
+                    .padding(.horizontal, 28)
+                    .padding(.top, 8)
+                    .padding(.bottom, 30)
                 }
+                .frame(maxWidth: .infinity)
+                .foregroundStyle(HousePalette.brandCreamText)
             }
             .scrollBounceBehavior(.basedOnSize)
             .scrollDismissesKeyboard(.interactively)
         }
-        .background {
-            if session.doorway == nil { FeltBackgroundView(style: .house) }
-            else { HousePalette.brandFelt.ignoresSafeArea() }
-        }
-        .foregroundStyle(Room.ink)
+        .background(HousePalette.brandFelt.ignoresSafeArea())
+        .foregroundStyle(HousePalette.brandCreamText)
         .onAppear {
             name = session.personalPrefs.displayName
             syncDoorwayDefaults()
@@ -161,44 +121,91 @@ struct JoinFamilyTableView: View {
 
     private func heading(_ text: String) -> some View {
         Text(text).font(.system(.largeTitle, design: .serif, weight: .semibold))
+            .foregroundStyle(HousePalette.brandCreamText)
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityAddTraits(.isHeader)
-            .padding(.top, 18).padding(.bottom, 24)
+            .padding(.top, 4).padding(.bottom, 18)
     }
 
-    private func fieldBorder(_ field: Field) -> some View {
-        RoundedRectangle(cornerRadius: 9)
-            .fill(Room.ground)
-            .overlay(RoundedRectangle(cornerRadius: 9)
-                .strokeBorder(focused == field ? Room.accent : Room.muted.opacity(0.8), lineWidth: focused == field ? 2 : 1))
+    private func inviteFieldBackground(_ isFocused: Bool) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 11, style: .continuous)
+        return shape
+            .fill(HousePalette.brandCreamCard)
+            .overlay(
+                shape.strokeBorder(
+                    isFocused ? HousePalette.brandPlayGold : HousePalette.brandInk.opacity(0.16),
+                    lineWidth: isFocused ? 2.5 : 1
+                )
+            )
+            .shadow(
+                color: isFocused ? HousePalette.brandPlayGold.opacity(0.38) : .black.opacity(0.24),
+                radius: isFocused ? 8 : 10,
+                y: isFocused ? 0 : 4
+            )
     }
 
     private var guestNote: some View {
         Text("Guests play free. No account needed.")
-            .font(.subheadline).foregroundStyle(Room.muted).multilineTextAlignment(.center)
-            .frame(maxWidth: .infinity).padding(.top, 16)
+            .font(.subheadline)
+            .foregroundStyle(HousePalette.brandSageText)
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
+            .padding(.top, 18)
     }
 
     @ViewBuilder private var invitation: some View {
-        heading("Join a family table")
+        Text("Family Card House")
+            .font(.headline)
+            .foregroundStyle(HousePalette.brandSageText)
+            .padding(.top, 4)
+
+        Text("Join a family table")
+            .font(.system(.largeTitle, design: .serif, weight: .semibold))
+            .foregroundStyle(HousePalette.brandCreamText)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityAddTraits(.isHeader)
+            .padding(.top, 4)
+            .padding(.bottom, 26)
+
         Button {
             focused = nil
             session.showQRScanner = true
         } label: {
             Label("Scan the host’s QR code", systemImage: "qrcode.viewfinder")
+                .frame(maxWidth: .infinity)
         }
-        .buttonStyle(RoomButton(expanded: true))
-        Text("Or paste an invite link").font(.body.weight(.medium))
-            .padding(.top, 24).padding(.bottom, 8)
-        HStack(spacing: 6) {
+        .buttonStyle(InvitationButton())
+
+        HStack(spacing: 12) {
+            Rectangle()
+                .fill(HousePalette.brandCreamText.opacity(0.20))
+                .frame(height: 1)
+            Text("or")
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(HousePalette.brandSageText)
+            Rectangle()
+                .fill(HousePalette.brandCreamText.opacity(0.20))
+                .frame(height: 1)
+        }
+        .padding(.vertical, 22)
+
+        Text("Paste an invite link")
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(HousePalette.brandCreamText.opacity(0.92))
+            .padding(.bottom, 10)
+
+        HStack(spacing: 8) {
             TextField(
                 "Invite link",
                 text: $session.inviteInput,
-                prompt: Text("Invite link").foregroundStyle(Room.muted)
+                prompt: Text("Invite link")
+                    .foregroundStyle(HousePalette.brandInk.opacity(0.50))
             )
-            .textFieldStyle(.plain).focused($focused, equals: .invite)
-            .foregroundStyle(Room.ink)
-            .tint(Room.accent)
+            .textFieldStyle(.plain)
+            .focused($focused, equals: .invite)
+            .multilineTextAlignment(.leading)
+            .foregroundStyle(HousePalette.brandInk)
+            .tint(HousePalette.brandFelt)
             .autocorrectionDisabled()
             #if os(iOS)
             .keyboardType(.URL).textInputAutocapitalization(.never)
@@ -206,12 +213,14 @@ struct JoinFamilyTableView: View {
             .submitLabel(.go)
             .onSubmit { session.joinFromInput() }
             .onChange(of: session.inviteInput) { _, _ in session.inviteErrorMessage = nil }
+
             if session.inviteInput.isEmpty {
                 PasteButton(payloadType: String.self) { values in
                     session.inviteInput = values.first?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
                 }
-                .tint(Room.accent)
-                .foregroundStyle(Room.onAccent)
+                .buttonBorderShape(.roundedRectangle(radius: 8))
+                .tint(HousePalette.brandFelt)
+                .foregroundStyle(HousePalette.brandCreamText)
                 .fixedSize()
             } else {
                 Button {
@@ -219,7 +228,7 @@ struct JoinFamilyTableView: View {
                     focused = .invite
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(Room.muted)
+                        .foregroundStyle(HousePalette.brandInk.opacity(0.55))
                         .frame(minWidth: 44, minHeight: 44)
                         .contentShape(Rectangle())
                 }
@@ -227,17 +236,55 @@ struct JoinFamilyTableView: View {
                 .accessibilityLabel("Clear link")
             }
         }
-        .padding(.leading, 12).padding(.trailing, 6)
+        .padding(.leading, 14).padding(.trailing, 7)
         .frame(minHeight: 52)
-        .background(fieldBorder(.invite))
+        .background(inviteFieldBackground(focused == .invite))
+        .environment(\.colorScheme, .light)
+
         if let error = session.inviteErrorMessage {
-            Text(error).foregroundStyle(Room.warning).padding(.vertical, 12)
+            Text(error)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(Self.feltWarning)
+                .multilineTextAlignment(.center)
+                .padding(.top, 12)
         }
-        if !session.inviteInput.isEmpty {
+
+        if !session.inviteInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             Button("Open invitation") { session.joinFromInput() }
-                .buttonStyle(RoomButton(expanded: true)).padding(.top, 12)
-        } else {
-            guestNote
+                .buttonStyle(InvitationButton())
+                .padding(.top, 14)
+        }
+
+        guestNote
+    }
+
+    private var savedTablesSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Saved tables")
+                .font(.system(.title3, design: .serif, weight: .semibold))
+                .foregroundStyle(HousePalette.brandCreamText)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 28)
+
+            VStack(spacing: 0) {
+                ForEach(Array(session.savedHouses.enumerated()), id: \.element.id) { idx, house in
+                    if idx > 0 {
+                        Rectangle()
+                            .fill(HousePalette.brandCreamText.opacity(0.14))
+                            .frame(height: 1)
+                            .padding(.horizontal, 14)
+                    }
+                    bookmark(house)
+                }
+            }
+            .background(
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(Color.black.opacity(0.22))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(HousePalette.brandCreamText.opacity(0.16), lineWidth: 1)
+                    )
+            )
         }
     }
 
@@ -343,7 +390,9 @@ struct JoinFamilyTableView: View {
                     .padding(.bottom, 12)
             }
             let destination = context.joinsGame ? context.invitation?.game.shortTitle ?? "game" : "the call"
-            entry(knock ? "Knock to join \(destination)" : "Join \(destination)")
+            let cleanName = PersonalPrefs.sanitizeDisplayName(name)
+            let asSuffix = cleanName.isEmpty ? "" : " as \(cleanName)"
+            entry(knock ? "Knock to join \(destination)\(asSuffix)" : "Join \(destination)\(asSuffix)")
             if context.joinsGame {
                 Button { submit(callOnly: true) } label: {
                     Text(knock ? "Knock to join the call only" : "Just join the call")
@@ -420,21 +469,25 @@ struct JoinFamilyTableView: View {
     private var doorwaySelfSeatPreview: some View {
         let nameFontSize = CGFloat(PlayerName.fontSize(for: name))
         let nameTier = PlayerName.tierIndex(for: name)
-        let frameShape = RoundedRectangle(cornerRadius: 12, style: .continuous)
-        let plateShape = RoundedRectangle(cornerRadius: 7, style: .continuous)
+        let frameShape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        let plateShape = UnevenRoundedRectangle(
+            topLeadingRadius: 9,
+            bottomLeadingRadius: 0,
+            bottomTrailingRadius: 0,
+            topTrailingRadius: 9,
+            style: .continuous
+        )
         let external = session.personalPrefs.videoLayout == .externalCall
         let cameraOn = !external && joinCamera
         let audioOnly = !external && !joinCamera && joinAudio
         let iconName = external ? "phone.fill" : (cameraOn ? "video.fill" : "video.slash")
-        let plateBorderColor: Color = nameError != nil
+        let outerBorderColor: Color = nameError != nil
             ? Self.feltWarning
-            : (wallTock
-                ? HousePalette.brandPlayGold
-                : (focused == .name ? HousePalette.brandPlayGold : HousePalette.brandInk.opacity(0.24)))
+            : (focused == .name ? HousePalette.brandPlayGold : HousePalette.brandCreamText.opacity(0.28))
 
         return ZStack(alignment: .bottom) {
             LinearGradient(
-                colors: [Color(red: 0.12, green: 0.21, blue: 0.18), Color(red: 0.06, green: 0.11, blue: 0.10)],
+                colors: [Color(red: 0.12, green: 0.24, blue: 0.20), Color(red: 0.04, green: 0.13, blue: 0.11)],
                 startPoint: .topLeading,
                 endPoint: .bottomTrailing
             )
@@ -446,23 +499,11 @@ struct JoinFamilyTableView: View {
                             .foregroundStyle(HousePalette.liveEmerald)
                     }
                 }
-                .font(.system(size: 24, weight: .medium))
-                .foregroundStyle(.white.opacity(cameraOn ? 0.78 : 0.60))
-                .padding(.bottom, 30)
+                .font(.system(size: 22, weight: .medium))
+                .foregroundStyle(.white.opacity(cameraOn ? 0.80 : 0.60))
+                .padding(.bottom, 34)
                 .accessibilityHidden(true)
             }
-            .frame(width: 148, height: 111)
-            .clipShape(frameShape)
-            .overlay {
-                frameShape.strokeBorder(
-                    focused == .name ? HousePalette.brandPlayGold.opacity(0.75) : .white.opacity(0.26),
-                    style: StrokeStyle(
-                        lineWidth: focused == .name ? 1.6 : 1.1,
-                        dash: cameraOn ? [] : [4.5, 3.5]
-                    )
-                )
-            }
-            .shadow(color: .black.opacity(0.30), radius: 10, y: 4)
 
             TextField(
                 "Your name",
@@ -479,26 +520,19 @@ struct JoinFamilyTableView: View {
             .multilineTextAlignment(.center)
             .foregroundStyle(HousePalette.brandInk)
             .tint(HousePalette.brandInk)
-            .frame(width: 88, height: 34)
-            .frame(width: 96, height: 34)
+            .frame(width: 88, height: 38)
+            .frame(width: 96, height: 38)
             .background(HousePalette.brandCreamCard, in: plateShape)
-            .overlay {
-                plateShape.strokeBorder(
-                    plateBorderColor,
-                    lineWidth: (nameError != nil || wallTock || focused == .name) ? 2 : 1
-                )
-            }
             .overlay(alignment: .trailing) {
                 RoundedRectangle(cornerRadius: 2, style: .continuous)
                     .fill(HousePalette.brandPlayGold)
-                    .frame(width: 3, height: 22)
+                    .frame(width: 3, height: 24)
                     .padding(.trailing, 2)
                     .opacity(wallTock ? 1 : 0)
                     .allowsHitTesting(false)
             }
             .environment(\.colorScheme, .light)
             .offset(x: wallTock && !reduceMotion ? 1.5 : 0)
-            .padding(.bottom, 6)
             .submitLabel(.go)
             .onSubmit(submit)
             #if os(iOS)
@@ -506,6 +540,21 @@ struct JoinFamilyTableView: View {
             #endif
         }
         .frame(width: 148, height: 111)
+        .clipShape(frameShape)
+        .overlay {
+            frameShape.strokeBorder(
+                outerBorderColor,
+                style: StrokeStyle(
+                    lineWidth: (focused == .name || nameError != nil) ? 2 : 1.25,
+                    dash: (cameraOn || focused == .name || nameError != nil) ? [] : [4.5, 3.5]
+                )
+            )
+        }
+        .shadow(
+            color: focused == .name ? HousePalette.brandPlayGold.opacity(0.38) : .black.opacity(0.36),
+            radius: focused == .name ? 10 : 12,
+            y: focused == .name ? 0 : 5
+        )
         .contentShape(frameShape)
         .onTapGesture {
             focused = .name
@@ -514,11 +563,36 @@ struct JoinFamilyTableView: View {
 
     private func bookmark(_ house: HouseBookmark) -> some View {
         let status = session.houseLiveStatus[house.id] ?? .offline
-        return HStack(spacing: 12) {
-            RoomRow(title: house.name, detail: status == .online ? "Open" : status == .checking ? "Checking…" : "Closed",
-                    symbol: "house") {
+        return HStack(spacing: 10) {
+            Button {
+                HouseHaptics.light()
                 session.openSavedBookmark(house)
+            } label: {
+                HStack(spacing: 12) {
+                    Circle()
+                        .fill(status == .online ? HousePalette.liveEmerald : HousePalette.brandSageText.opacity(0.45))
+                        .frame(width: 9, height: 9)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(house.name)
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(HousePalette.brandCreamText)
+                            .lineLimit(1)
+                        Text(status == .online ? "Open" : status == .checking ? "Checking…" : "Closed")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(status == .online ? HousePalette.liveEmerald : HousePalette.brandSageText)
+                    }
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.right")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(HousePalette.brandPlayGold.opacity(0.85))
+                }
+                .padding(.vertical, 12)
+                .padding(.leading, 14)
+                .padding(.trailing, 4)
+                .contentShape(Rectangle())
             }
+            .buttonStyle(FeltChromePressStyle(cornerRadius: 10))
+
             Menu {
                 Button("Rename") {
                     renameText = house.name
@@ -527,6 +601,7 @@ struct JoinFamilyTableView: View {
                 Button("Forget table", role: .destructive) { removing = house }
             } label: {
                 Image(systemName: "ellipsis")
+                    .foregroundStyle(HousePalette.brandSageText)
                     .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
             }
@@ -582,24 +657,32 @@ struct InvitationSwitch: View {
     @Binding var enabled: Bool
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
         Button {
             HouseHaptics.selection()
             enabled.toggle()
         } label: {
             HStack(spacing: 4) {
                 Text(title)
-                Text(enabled ? "on" : "off").bold()
-                    .foregroundStyle(enabled ? HousePalette.brandSageText : HousePalette.brandPlayGold)
+                Text(enabled ? "on" : "off")
             }
-            .padding(.horizontal, 6)
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(enabled ? Color(red: 1.0, green: 223.0 / 255.0, blue: 148.0 / 255.0) : HousePalette.brandCreamText)
+            .padding(.horizontal, 8)
             .frame(maxWidth: .infinity, minHeight: 46)
-            .contentShape(Rectangle())
-            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .strokeBorder(HousePalette.brandCreamText.opacity(enabled ? 0.44 : 0.95)))
+            .background(
+                shape.fill(enabled ? HousePalette.brandPlayGold.opacity(0.15) : Color.clear)
+            )
+            .overlay(
+                shape.strokeBorder(
+                    enabled ? HousePalette.brandPlayGold : HousePalette.brandCreamText.opacity(0.38),
+                    lineWidth: enabled ? 1.25 : 1
+                )
+            )
+            .contentShape(shape)
         }
-        .font(.body.weight(.medium))
         .accessibilityLabel(title)
         .accessibilityValue(enabled ? "On" : "Off")
-        .buttonStyle(TableControlButtonStyle(cornerRadius: 8))
+        .buttonStyle(TableControlButtonStyle(cornerRadius: 10))
     }
 }

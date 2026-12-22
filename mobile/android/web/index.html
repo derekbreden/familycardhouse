@@ -158,21 +158,28 @@
     <section id="join" class="view view-join" aria-labelledby="family-heading" hidden>
       <div class="join-panel">
         <div class="join-landscape" aria-hidden="true"></div>
-        <h2 id="family-heading">Join a family table</h2>
-        <button type="button" class="join-submit" id="scan-invite" hidden>Scan the host’s QR code</button>
-        <form id="join-form" novalidate>
-          <label for="invite" id="invite-label">Paste an invite link</label>
-          <div class="join-form-row">
-            <input id="invite" type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" required placeholder="Invite link" aria-describedby="error">
-            <button type="button" id="invite-paste" hidden>Paste</button>
-            <button type="button" id="invite-clear" hidden aria-label="Clear link">×</button>
-          </div>
-          <button type="submit" id="open-invite" class="join-submit">Open invitation</button>
-        </form>
-        <p id="error" class="join-error" role="alert"></p>
-        <p id="camera-hint" class="join-sub">Or scan the host’s QR code with your camera app.</p>
-        <p class="join-sub">Guests play free. No account needed.</p>
-        <div id="saved-houses" class="saved-houses"></div>
+        <div class="join-body">
+          <p class="join-eyebrow">Family Card House</p>
+          <h2 id="family-heading">Join a family table</h2>
+          <button type="button" class="join-submit" id="scan-invite" hidden>
+            <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8V6a2 2 0 0 1 2-2h2M4 16v2a2 2 0 0 0 2 2h2M16 4h2a2 2 0 0 1 2 2v2M16 20h2a2 2 0 0 0 2-2v-2"/><rect x="8" y="8" width="3" height="3" rx=".5"/><rect x="13" y="8" width="3" height="3" rx=".5"/><rect x="8" y="13" width="3" height="3" rx=".5"/><path d="M13 13h3v3"/></svg>
+            <span>Scan the host’s QR code</span>
+          </button>
+          <div class="join-or" aria-hidden="true"><span>or</span></div>
+          <form id="join-form" novalidate>
+            <label for="invite" id="invite-label">Paste an invite link</label>
+            <div class="join-form-row">
+              <input id="invite" type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" required placeholder="Invite link" aria-describedby="error">
+              <button type="button" id="invite-paste" hidden>Paste</button>
+              <button type="button" id="invite-clear" hidden aria-label="Clear link">×</button>
+            </div>
+            <button type="submit" id="open-invite" class="join-submit">Open invitation</button>
+          </form>
+          <p id="error" class="join-error" role="alert"></p>
+          <p id="camera-hint" class="join-sub">Or scan the host’s QR code with your camera app.</p>
+          <p class="join-sub">Guests play free. No account needed.</p>
+          <div id="saved-houses" class="saved-houses"></div>
+        </div>
       </div>
       <dialog id="invite-scanner" aria-labelledby="scan-title">
         <h2 id="scan-title">Scan invitation</h2>

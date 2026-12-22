@@ -475,7 +475,23 @@ function prepareEntry(code, info, seat = null, isPrivate = false) {
   show('door-other', Boolean(seat && code && !isPrivate));
   name.disabled = Boolean(seat);
   name.value = seat?.name || state.prefs.display_name;
-  const { sync: syncGuestName } = attachPlayerNameInput(name);
+  const plan = info.invitation;
+  const seated = seat && info.playing_seat_ids?.includes(seat.id);
+  const canJoin = plan && !plan.in_progress && !plan.full && !seated && seat?.role !== 'spectator';
+  show('door-call', canJoin);
+  const action = canJoin ? 'Join ' + gameTitles[plan.game] : 'Join call';
+  const baseCta = info.require_host_admission
+    ? 'Knock to join' + (canJoin ? ' ' + gameTitles[plan.game] : ' call')
+    : action;
+  const updateDoorCta = () => {
+    if (seat) {
+      button.textContent = (canJoin ? action : 'Return') + ' as ' + seat.name;
+      return;
+    }
+    const typed = sanitizePlayerName(name.value);
+    button.textContent = typed ? `${baseCta} as ${typed}` : baseCta;
+  };
+  const { sync: syncGuestName } = attachPlayerNameInput(name, { onInput: updateDoorCta });
   const chairFrame = el('door-name')?.querySelector('.door-chair-frame');
   if (chairFrame) {
     chairFrame.onclick = e => {
@@ -484,13 +500,7 @@ function prepareEntry(code, info, seat = null, isPrivate = false) {
   }
   mic.checked = !external && state.prefs.auto_join_audio;
   cam.checked = !external && state.prefs.auto_join_camera && state.prefs.video_layout !== 'audio_only';
-  const plan = info.invitation;
-  const seated = seat && info.playing_seat_ids?.includes(seat.id);
-  const canJoin = plan && !plan.in_progress && !plan.full && !seated && seat?.role !== 'spectator';
-  show('door-call', canJoin);
-  const action = canJoin ? 'Join ' + gameTitles[plan.game] : 'Join call';
-  button.textContent = seat ? (canJoin ? action : 'Return') + ' as ' + seat.name
-    : info.require_host_admission ? 'Knock to join' + (canJoin ? ' ' + gameTitles[plan.game] : ' call') : action;
+  updateDoorCta();
   if (!seated && plan?.full && !plan.in_progress) el('door-status').textContent = 'All seats are taken. You can still join the call.';
   el('door-other').onclick = e => attempt(e.currentTarget, 'door-status', async () => {
     await openInvitation(code);
