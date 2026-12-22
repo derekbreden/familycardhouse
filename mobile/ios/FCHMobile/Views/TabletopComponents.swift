@@ -459,7 +459,7 @@ struct TableSeatPod: View {
     }
 
     @ViewBuilder
-    private var smallVideoWindow: some View {
+    var smallVideoWindow: some View {
         let radius: CGFloat = compact ? 9 : 11
 
         ZStack {

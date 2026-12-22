@@ -1,15 +1,9 @@
 import SwiftUI
 import FCHMobileCore
 
-/// Phase 2 Sunday Parlor Arc — Tiles (15×15 Crossword Board).
-/// Full-bleed radial baize, symmetric 4:3 Opponent & Self chairs wearing the ONE exclusive
-/// `#F4B942` Turn Beacon, pinch-and-toggle zoomable 15×15 tabletop board with readable point
-/// subscripts & underlying bonus markers, dynamically fitted single-row sculpted walnut rack
-/// with waiting-turn shade + active focus rim, high-contrast Light/Dark blank picker,
-/// shared dictionary lookup surfacing, endgame rack adjustments, safe post-finish board inspection,
-/// and dedicated iPhone Landscape layout.
 struct TilesGameView: View {
     @Environment(\.tableSeats) private var tableSeats
+    @Environment(\.writableScoreSheet) private var openWritableSheet
     let snapshot: SeatViewSnapshot
     let state: TilesSeatState
     let seatID: String
@@ -42,14 +36,6 @@ struct TilesGameView: View {
     @GestureState private var pinchScale: CGFloat = 1.0
     @State private var visibleDictionaryCheckKey: String? = nil
 
-    private var opponents: [String] {
-        state.seats.filter { $0 != seatID }
-    }
-
-    private var isMyTurn: Bool {
-        snapshot.activeSeats.contains(seatID)
-    }
-
     private var isActionLocked: Bool {
         submittedVersion == snapshot.version
     }
@@ -78,15 +64,6 @@ struct TilesGameView: View {
         return out
     }
 
-    private var myTurnLabel: String {
-        if state.pendingChallenge != nil { return "REVIEW" }
-        return "YOUR TURN"
-    }
-
-    private var showPeekingScore: Bool {
-        !(snapshot.finished && !showBoardAfterFinish)
-    }
-
     private var dictionaryCheckKey: String? {
         guard let check = state.lastDictionaryCheck else { return nil }
         return "\(check.requestedBy)|\(check.word.uppercased())|\(check.valid)"
@@ -97,14 +74,6 @@ struct TilesGameView: View {
             && state.pendingChallenge == nil
             && state.lastDictionaryCheck != nil
             && visibleDictionaryCheckKey == dictionaryCheckKey
-    }
-
-    private var hasTopBanner: Bool {
-        if state.pendingChallenge != nil { return true }
-        if let lookup = state.lastChallengeLookup, !lookup.words.isEmpty, !(snapshot.finished && !showBoardAfterFinish) {
-            return true
-        }
-        return showingDictionaryCheckBar
     }
 
     private var effectiveZoom: CGFloat {
@@ -133,49 +102,15 @@ struct TilesGameView: View {
                         clearTransientSelection()
                     }
 
-                VStack(spacing: 0) {
-                    floatingStatusBar(profile: profile)
-
-                    if let pending = state.pendingChallenge {
-                        pendingChallengeBar(pending, profile: profile)
-                            .padding(.leading, profile.isWide ? 20 : 12)
-                            .padding(.trailing, showPeekingScore ? (profile.isCompact ? 76 : 92) : (profile.isWide ? 20 : 12))
-                            .padding(.bottom, 4)
-                    } else if showingDictionaryCheckBar, let check = state.lastDictionaryCheck {
-                        dictionaryCheckToastBar(check, profile: profile)
-                            .padding(.leading, profile.isWide ? 20 : 12)
-                            .padding(.trailing, showPeekingScore ? (profile.isCompact ? 76 : 92) : (profile.isWide ? 20 : 12))
-                            .padding(.bottom, 4)
-                    } else if let lookup = state.lastChallengeLookup, !lookup.words.isEmpty, !(snapshot.finished && !showBoardAfterFinish) {
-                        lastChallengeLookupBar(lookup, profile: profile)
-                            .padding(.leading, profile.isWide ? 20 : 12)
-                            .padding(.trailing, showPeekingScore ? (profile.isCompact ? 76 : 92) : (profile.isWide ? 20 : 12))
-                            .padding(.bottom, 4)
-                    }
-
-                    if snapshot.finished && !showBoardAfterFinish {
-                        tilesFinishedPadView(profile: profile)
-                    } else if profile.isPhoneLandscape {
-                        phoneLandscapeLayout(size: geo.size, profile: profile)
-                    } else if profile.isLandscape {
-                        landscapeLayout(size: geo.size, profile: profile)
-                    } else {
-                        portraitLayout(size: geo.size, profile: profile)
-                    }
+                if snapshot.finished && !showBoardAfterFinish {
+                    tilesFinishedPadView(profile: profile)
+                } else if (profile.isPhoneLandscape || profile.isLandscape) && geo.size.width >= 520 {
+                    sideBySide(size: geo.size, profile: profile)
+                } else {
+                    portrait(size: geo.size, profile: profile)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .overlay(alignment: .topTrailing) {
-                if showPeekingScore {
-                    PeekingScoreSheetEdge(
-                        preview: MultiRoundPadBuilders.tilesPeek(state: state, scores: snapshot.scores, seatID: seatID, tableSeats: tableSeats),
-                        compact: profile.isCompact
-                    ) {
-                        showScoreSheet = true
-                    }
-                    .padding(.top, profile.isCompact ? 4 : 8)
-                }
-            }
             .peekingPaperOverlay(isPresented: $showScoreSheet) {
                 let built = MultiRoundPadBuilders.tilesWordPad(state: state, scores: snapshot.scores, seatID: seatID, isFinished: snapshot.finished, tableSeats: tableSeats)
                 PaperScorePadView(
@@ -274,244 +209,127 @@ struct TilesGameView: View {
             }
             .padding(.leading, 2)
 
-            if !(snapshot.finished && !showBoardAfterFinish) {
-                Button {
-                    HouseHaptics.selection()
-                    withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
-                        boardZoom = zoomed ? 1.0 : 1.65
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: zoomed ? "minus.magnifyingglass" : "plus.magnifyingglass")
-                            .font(.system(size: 11, weight: .bold))
-                        Text(zoomed ? "1×" : "Zoom")
-                            .font(.system(size: 11.5, weight: .bold))
-                    }
-                    .foregroundStyle(zoomed ? HousePalette.selectedChipInk : HousePalette.textPrimary)
-                    .padding(.horizontal, 11)
-                    .frame(minHeight: 36)
-                    .background(
-                        zoomed ? HousePalette.selectedChipBg : HousePalette.chromeBg,
-                        in: Capsule()
-                    )
-                    .overlay(
-                        Capsule().strokeBorder(
-                            zoomed ? HousePalette.dealerDiscBorder : HousePalette.chromeHairline,
-                            lineWidth: 1
-                        )
-                    )
-                    .contentShape(Capsule())
+            Button {
+                HouseHaptics.selection()
+                withAnimation(.spring(response: 0.24, dampingFraction: 0.82)) {
+                    boardZoom = zoomed ? 1.0 : 1.65
                 }
-                .buttonStyle(FeltChromePressStyle(cornerRadius: 18))
-                .accessibilityLabel(zoomed ? "Reset board zoom to 1x" : "Zoom in on board")
-            }
-
-            Spacer(minLength: 6)
-        }
-        .padding(.leading, profile.isWide ? 18 : 12)
-        .padding(.trailing, showPeekingScore ? (profile.isCompact ? 76 : 94) : (profile.isWide ? 18 : 12))
-        .padding(.top, 2)
-        .padding(.bottom, profile.isPhoneLandscape ? 2 : 4)
-    }
-
-    // MARK: - Responsive Board + Chairs + Single-Row Walnut Rack
-
-    /// Dedicated iPhone Landscape layout (`height < 470 && width > height`):
-    /// Scrollable opponents on left, dynamically fitted zoomable board in center,
-    /// self-chair + actions + dynamically fitted rack on right!
-    private func phoneLandscapeLayout(size: CGSize, profile: TableLayoutProfile) -> some View {
-        let oppRailW: CGFloat = 86
-        let topReserve: CGFloat = hasTopBanner ? 84 : 36
-        let boardSide = max(180, min(size.height - topReserve, size.width * 0.42))
-        let rightRailW = max(210, size.width - oppRailW - boardSide - 34)
-
-        return HStack(alignment: .center, spacing: 10) {
-            ScrollView(.vertical, showsIndicators: false) {
-                VStack(spacing: 10) {
-                    ForEach(opponents, id: \.self) { opp in
-                        opponentPod(opp, direction: .trailing, compact: true, horizontalCompact: true)
-                    }
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: zoomed ? "minus.magnifyingglass" : "plus.magnifyingglass")
+                        .font(.system(size: 11, weight: .bold))
+                    Text(zoomed ? "1×" : "Zoom")
+                        .font(.system(size: 11.5, weight: .bold))
                 }
-                .padding(.vertical, 4)
+                .foregroundStyle(zoomed ? HousePalette.selectedChipInk : HousePalette.textPrimary)
+                .padding(.horizontal, 11)
+                .frame(minHeight: 36)
+                .background(zoomed ? HousePalette.selectedChipBg : HousePalette.chromeBg, in: Capsule())
+                .overlay(Capsule().strokeBorder(
+                    zoomed ? HousePalette.dealerDiscBorder : HousePalette.chromeHairline, lineWidth: 1
+                ))
+                .contentShape(Capsule())
             }
-            .frame(width: oppRailW)
-
-            zoomableCrosswordBoard(baseSide: boardSide)
-
-            VStack(spacing: 8) {
-                if snapshot.finished && showBoardAfterFinish {
-                    Spacer(minLength: 4)
-                    postFinishInspectionBar(compact: true, vertical: true)
-                    Spacer(minLength: 4)
-                } else {
-                    HStack(alignment: .center, spacing: 8) {
-                        TableSeatPod(
-                            name: tableSeats.displayName(seatID, selfSeatID: seatID),
-                            videoState: presence.selfVideoState(isActiveTurn: isMyTurn),
-                            seatID: seatID,
-                            isSelf: true,
-                            stat: "\(snapshot.scores[seatID] ?? 0) pts",
-                            isActiveTurn: isMyTurn,
-                            turnLabel: myTurnLabel,
-                            beaconDirection: .leading,
-                            compact: true,
-                            horizontalCompact: true
-                        )
-                        Spacer(minLength: 2)
-                    }
-
-                    rackActionButtons(compact: true, vertical: false)
-
-                    Spacer(minLength: 2)
-
-                    walnutRackRow(availableWidth: rightRailW, compact: true)
-                }
-            }
-            .frame(width: rightRailW)
-            .padding(.bottom, 4)
-        }
-        .padding(.horizontal, 10)
-        .frame(maxHeight: .infinity)
-    }
-
-    private func landscapeLayout(size: CGSize, profile: TableLayoutProfile) -> some View {
-        let boardReserve: CGFloat = (hasTopBanner ? 216 : 168)
-        let boardSide = max(220, min(size.height - boardReserve, size.width * 0.56))
-
-        return VStack(spacing: 8) {
-            HStack(alignment: .center, spacing: 20) {
-                // Scrollable Left Opponent Column (fits 3 opponents cleanly on any iPad height!)
-                ScrollView(.vertical, showsIndicators: false) {
-                    VStack(spacing: 14) {
-                        ForEach(opponents, id: \.self) { opp in
-                            opponentPod(opp, direction: .trailing, compact: false)
-                        }
-                    }
-                    .padding(.vertical, 6)
-                }
-                .frame(width: 120)
-
-                Spacer(minLength: 6)
-
-                zoomableCrosswordBoard(baseSide: boardSide)
-
-                Spacer(minLength: 6)
-
-                // Right Column: Self-Chair + Action Stack
-                VStack(spacing: 14) {
-                    TableSeatPod(
-                        name: tableSeats.displayName(seatID, selfSeatID: seatID),
-                        videoState: presence.selfVideoState(isActiveTurn: isMyTurn),
-                        seatID: seatID,
-                        isSelf: true,
-                        stat: "\(snapshot.scores[seatID] ?? 0) pts",
-                        isActiveTurn: isMyTurn,
-                        turnLabel: myTurnLabel,
-                        beaconDirection: .leading,
-                        compact: false
-                    )
-
-                    if !(snapshot.finished && showBoardAfterFinish) {
-                        rackActionButtons(compact: false, vertical: true)
-                    }
-                }
-                .frame(width: 154)
-            }
-            .padding(.horizontal, 20)
-            .frame(maxHeight: .infinity)
-
-            if snapshot.finished && showBoardAfterFinish {
-                postFinishInspectionBar(compact: false, vertical: false)
-                    .padding(.bottom, 12)
-            } else {
-                walnutRackRow(availableWidth: size.width, compact: false)
-                    .padding(.bottom, 10)
-            }
+            .buttonStyle(FeltChromePressStyle(cornerRadius: 18))
+            .accessibilityLabel(zoomed ? "Reset board zoom to 1x" : "Zoom in on board")
         }
     }
 
-    private func portraitLayout(size: CGSize, profile: TableLayoutProfile) -> some View {
-        let bannerReserve: CGFloat = hasTopBanner ? (profile.isCompact ? 56 : 52) : 0
-        let chromeReserve: CGFloat = (snapshot.finished && showBoardAfterFinish)
-            ? (profile.isCompact ? 176 : 210)
-            : (profile.isCompact ? 278 : 300)
-        let maxBoardByHeight = size.height - bannerReserve - chromeReserve
-        let maxBoardByWidth = size.width - (profile.isCompact ? 14 : 56)
-        let boardSide = max(200, min(maxBoardByWidth, maxBoardByHeight))
-        let trailingClearance: CGFloat = showPeekingScore ? (profile.isCompact ? 76 : 94) : (profile.isCompact ? 10 : 20)
+    // MARK: - Board, scores and private rack
 
-        return VStack(spacing: profile.isCompact ? 5 : 10) {
-            // Top Opponent Chairs (scrollable with safe trailing clearance for 3-4P portrait!)
-            let chairs = HStack(spacing: profile.isCompact ? 12 : 30) {
-                ForEach(opponents, id: \.self) { opp in
-                    opponentPod(opp, direction: .down, compact: profile.isCompact)
-                }
-            }
-            .padding(.top, 4)
-
-            if opponents.count >= 3 && profile.isCompact {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    chairs
-                        .padding(.leading, 10)
-                        .padding(.trailing, trailingClearance)
-                }
-            } else {
-                HStack(spacing: 0) {
-                    Spacer(minLength: 4)
-                    chairs
-                    Spacer(minLength: 4)
-                }
-                .padding(.leading, 8)
-                .padding(.trailing, trailingClearance)
-            }
-
-            zoomableCrosswordBoard(baseSide: boardSide)
-
-            Spacer(minLength: 2)
-
-            if snapshot.finished && showBoardAfterFinish {
-                postFinishInspectionBar(compact: profile.isCompact, vertical: false)
-                    .padding(.horizontal, 14)
-                    .padding(.bottom, profile.isCompact ? 10 : 16)
-            } else {
-                // Bottom Self-Chair + Action Bar + Dynamically Fitted Walnut Tile Rack
-                VStack(spacing: profile.isCompact ? 6 : 10) {
-                    HStack(alignment: .center, spacing: 8) {
-                        TableSeatPod(
-                            name: tableSeats.displayName(seatID, selfSeatID: seatID),
-                            videoState: presence.selfVideoState(isActiveTurn: isMyTurn),
-                            seatID: seatID,
-                            isSelf: true,
-                            stat: "\(snapshot.scores[seatID] ?? 0) pts",
-                            isActiveTurn: isMyTurn,
-                            turnLabel: myTurnLabel,
-                            beaconDirection: .up,
-                            compact: profile.isCompact
-                        )
-                        Spacer(minLength: 4)
-                        rackActionButtons(compact: profile.isCompact, vertical: false)
-                    }
-                    .padding(.horizontal, profile.isWide ? 24 : 10)
-
-                    walnutRackRow(availableWidth: size.width, compact: profile.isCompact)
-                }
-                .padding(.bottom, profile.isCompact ? 8 : 14)
-            }
+    private func scores(width: CGFloat, compact: Bool, short: Bool = false) -> some View {
+        TilesScoreRow(
+            seats: TilesSeatScore.seats(snapshot: snapshot, state: state, localSeat: seatID, names: tableSeats),
+            presence: presence, width: width, compact: compact, short: short
+        ) {
+            HouseHaptics.light()
+            if let openWritableSheet { openWritableSheet.wrappedValue = true }
+            else { showScoreSheet = true }
         }
     }
 
-    /// Prominent, impossible-to-miss bottom bar when inspecting the final board after finish.
     @ViewBuilder
-    private func postFinishInspectionBar(compact: Bool, vertical: Bool) -> some View {
-        let buttons = Group {
+    private func review(profile: TableLayoutProfile) -> some View {
+        if let pending = state.pendingChallenge {
+            pendingChallengeBar(pending, profile: profile)
+        } else if showingDictionaryCheckBar, let check = state.lastDictionaryCheck {
+            dictionaryCheckToastBar(check, profile: profile)
+        } else if let lookup = state.lastChallengeLookup, !lookup.words.isEmpty {
+            lastChallengeLookupBar(lookup, profile: profile)
+        }
+    }
+
+    @ViewBuilder
+    private func rack(width: CGFloat, compact: Bool) -> some View {
+        if snapshot.finished {
+            postFinishInspectionBar(compact: compact)
+        } else {
+            if snapshot.phase != "pending_final_challenge" {
+                rackActionButtons(compact: compact)
+            }
+            walnutRackRow(availableWidth: width, compact: compact)
+        }
+    }
+
+    private func portrait(size: CGSize, profile: TableLayoutProfile) -> some View {
+        let compact = profile.isCompact
+        let width = max(1, size.width - (compact ? 20 : 56))
+        let short = size.height < 620
+        return VStack(spacing: short ? 4 : compact ? 7 : 12) {
+            floatingStatusBar(profile: profile)
+            Spacer(minLength: 0)
+            scores(width: width, compact: compact, short: short)
+            GeometryReader { area in
+                zoomableCrosswordBoard(baseSide: min(area.size.width, area.size.height))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .aspectRatio(1, contentMode: .fit)
+            .frame(maxWidth: width)
+            Spacer(minLength: 0)
+            review(profile: profile).frame(maxWidth: width)
+            rack(width: size.width, compact: compact)
+        }
+        .padding(.vertical, short ? 4 : compact ? 6 : 12)
+    }
+
+    private func sideBySide(size: CGSize, profile: TableLayoutProfile) -> some View {
+        let inset: CGFloat = profile.isPhoneLandscape ? 8 : 16
+        let short = profile.isPhoneLandscape && (size.height < 320 || state.seats.count > 2 || state.pendingChallenge != nil)
+        let reserve = max(294, min(520, size.width * 0.42))
+        let side = max(1, min(size.height - 2 * inset - (short ? 40 : 0), size.width - 3 * inset - reserve))
+        let width = size.width - 3 * inset - side
+        let compact = profile.isPhoneLandscape || width < 440
+        let controls = VStack(spacing: short ? 4 : (compact ? 7 : 14)) {
+            if !short { floatingStatusBar(profile: profile) }
+            scores(width: width, compact: compact, short: short)
+            review(profile: compact ? .phoneLandscape : profile)
+            rack(width: width, compact: compact)
+        }
+        .frame(width: width)
+
+        return HStack(spacing: inset) {
+            VStack(spacing: 4) {
+                if short { floatingStatusBar(profile: profile) }
+                zoomableCrosswordBoard(baseSide: side)
+            }
+            ViewThatFits(in: .vertical) {
+                controls
+                ScrollView { controls }
+            }
+            .frame(width: width)
+        }
+        .padding(inset)
+    }
+
+    private func postFinishInspectionBar(compact: Bool) -> some View {
+        HStack(spacing: 10) {
             Button {
                 HouseHaptics.light()
                 showBoardAfterFinish = false
             } label: {
                 Label("Back to scores", systemImage: "list.bullet.rectangle")
-                    .frame(maxWidth: vertical ? .infinity : nil)
             }
-            .buttonStyle(IvoryCommitButtonStyle(compact: false))
+            .buttonStyle(IvoryCommitButtonStyle(compact: compact))
 
             if let restart = menuExtras?.onStartNewGame {
                 Button {
@@ -520,44 +338,14 @@ struct TilesGameView: View {
                     restart()
                 } label: {
                     Text("Play again")
-                        .frame(maxWidth: vertical ? .infinity : nil)
                 }
                 .buttonStyle(FeltRaisedButtonStyle())
-            }
-        }
-
-        Group {
-            if vertical {
-                VStack(spacing: 10) { buttons }
-            } else {
-                HStack(spacing: 10) { buttons }
             }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .background(HousePalette.chromeBg, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(HousePalette.chromeHairline, lineWidth: 1))
-    }
-
-    private func opponentPod(
-        _ opp: String,
-        direction: BeaconLightDirection,
-        compact: Bool,
-        horizontalCompact: Bool = false
-    ) -> some View {
-        let active = snapshot.activeSeats.contains(opp)
-        return TableSeatPod(
-            name: tableSeats.displayName(opp, selfSeatID: seatID),
-            videoState: presence.videoState(for: opp, isActiveTurn: active),
-            seatID: opp,
-            isSelf: false,
-            stat: "\(snapshot.scores[opp] ?? 0) pts · \(state.rackCounts[opp] ?? 7) tiles",
-            isActiveTurn: active,
-            turnLabel: state.pendingChallenge == nil ? "PLAYING" : "REVIEW",
-            beaconDirection: direction,
-            compact: compact,
-            horizontalCompact: horizontalCompact
-        )
     }
 
     // MARK: - Pinch-Zoomable 15×15 Crossword Board (ZERO Live Validity Checking!)
@@ -1032,9 +820,8 @@ struct TilesGameView: View {
         .padding(.horizontal, outerPad)
     }
 
-    @ViewBuilder
-    private func rackActionButtons(compact: Bool, vertical: Bool) -> some View {
-        let content = Group {
+    private func rackActionButtons(compact: Bool) -> some View {
+        HStack(spacing: 7) {
             if exchangeMode {
                 Button("Swap \(exchangeTileIDs.count)") {
                     guard !exchangeTileIDs.isEmpty, !isActionLocked else { return }
@@ -1101,12 +888,6 @@ struct TilesGameView: View {
                     .buttonStyle(FeltRaisedButtonStyle())
                 }
             }
-        }
-
-        if vertical {
-            VStack(spacing: 8) { content }
-        } else {
-            HStack(spacing: 7) { content }
         }
     }
 

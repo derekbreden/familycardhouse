@@ -177,6 +177,7 @@ public struct TilesScoreEntryWire: Codable, Equatable, Sendable {
     public let points: Int
     public let cumulativeScore: Int
     public let cumulativeScores: [String: Int]
+    public let writtenTotal: Int?
     public let isEndgame: Bool
 
     public enum CodingKeys: String, CodingKey {
@@ -184,6 +185,7 @@ public struct TilesScoreEntryWire: Codable, Equatable, Sendable {
         case moveNumber = "move_number"
         case cumulativeScore = "cumulative_score"
         case cumulativeScores = "cumulative_scores"
+        case writtenTotal = "written_total"
         case isEndgame = "is_endgame"
     }
 
@@ -195,6 +197,7 @@ public struct TilesScoreEntryWire: Codable, Equatable, Sendable {
         points = try c.decode(Int.self, forKey: .points)
         cumulativeScore = try c.decode(Int.self, forKey: .cumulativeScore)
         cumulativeScores = try c.decode([String: Int].self, forKey: .cumulativeScores)
+        writtenTotal = try c.decodeIfPresent(Int.self, forKey: .writtenTotal)
         isEndgame = try c.decodeIfPresent(Bool.self, forKey: .isEndgame) ?? false
     }
 }

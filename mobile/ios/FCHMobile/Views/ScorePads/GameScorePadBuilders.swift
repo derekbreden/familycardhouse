@@ -307,21 +307,6 @@ enum MultiRoundPadBuilders {
         return (cols, rows)
     }
 
-    static func tilesPeek(state: TilesSeatState, scores: [String: Int], seatID: String, tableSeats: TableSeatFormatting) -> PeekingScorePreview {
-        let myTitle = tableSeats.displayName(seatID, selfSeatID: seatID)
-        let myEntries = state.scoreHistory.filter { $0.seat == seatID }.map(\.cumulativeScore)
-        let priorTotals = myEntries.count > 1 ? Array(myEntries.dropLast()) : []
-        let myCurrent = scores[seatID] ?? myEntries.last ?? 0
-        let neighbor = state.seats.first(where: { $0 != seatID })
-        return .notebook(
-            primaryTitle: myTitle,
-            primaryHistory: priorTotals,
-            primaryCurrent: myCurrent,
-            peekTitle: neighbor.map { tableSeats.displayName($0, selfSeatID: seatID) },
-            peekCurrent: neighbor.map { scores[$0] ?? 0 }
-        )
-    }
-
     static func cribbagePegPad(state: CribbageSeatState, seatID: String, tableSeats: TableSeatFormatting) -> (columns: [PaperScoreColumn], rows: [PaperScoreRow]) {
         let cols = state.tracks.map { track in
             let names = track.members.map { tableSeats.displayName($0, selfSeatID: seatID) }

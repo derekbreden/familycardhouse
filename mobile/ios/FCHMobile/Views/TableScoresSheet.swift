@@ -68,8 +68,6 @@ struct TableScoresSheet: View {
 
     private func runningTotals(_ snapshot: SeatViewSnapshot, state: TilesSeatState) -> some View {
         let canWrite = snapshot.legalActions["can_record_score"]?.boolValue == true
-        let history = snapshot.state["score_history"]?.arrayValue ?? []
-        let totals = history.map { $0["written_total"]?.intValue }
         return VStack(alignment: .leading, spacing: 16) {
             Text("Count aloud and write each player’s running total. The table checks the scores at the end.")
                 .foregroundStyle(Room.muted)
@@ -78,10 +76,9 @@ struct TableScoresSheet: View {
             }
             ForEach(state.scoreHistory.indices.reversed(), id: \.self) { index in
                 let entry = state.scoreHistory[index]
-                let written = totals.indices.contains(index) ? totals[index] : nil
-                let crossedOut = state.scoreHistory.indices.contains { later in
-                    later > index && state.scoreHistory[later].seat == entry.seat
-                        && totals.indices.contains(later) && totals[later] != nil
+                let written = entry.writtenTotal
+                let crossedOut = state.scoreHistory.dropFirst(index + 1).contains { later in
+                    later.seat == entry.seat && later.writtenTotal != nil
                 }
                 let name = session.tableName(entry.seat)
                 HStack {
