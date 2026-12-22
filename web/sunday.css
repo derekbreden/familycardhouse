@@ -404,7 +404,45 @@
 #rules-summary, #rules-partners { display: inline; color: var(--dim); margin: 0; font-size: 1rem; font-weight: 530; }
 #rules-partners:not(:empty)::before { content: ' · '; }
 .deal-controls, .lobby-knock { text-align: center; max-width: 100%; }
+.deal-controls:has(.pc-lobby-deal-medallion) {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px 18px;
+}
+.deal-controls:has(.pc-lobby-deal-medallion) #deal-status {
+  flex: 1 0 100%;
+}
 #btn-start-game { min-width: 144px; font-size: 1.15rem; min-height: 50px; }
+.lobby-table-rim #btn-start-game.pc-lobby-deal-medallion:enabled,
+.lobby #btn-start-game.pc-lobby-deal-medallion:disabled {
+  background: transparent;
+  border: 0;
+  color: #162822;
+  padding: 0;
+}
+.lobby-table-rim #btn-start-game.pc-lobby-deal-medallion:enabled {
+  box-shadow:
+    0 8px 18px rgba(2, 13, 9, 0.50),
+    0 2px 5px rgba(2, 13, 9, 0.36),
+    0 0 0 1px rgba(68, 46, 12, 0.56);
+}
+.lobby-table-rim #btn-start-game.pc-lobby-deal-medallion:active:enabled:not([aria-disabled="true"]):not([data-pending="true"]) {
+  transform: scale(0.965);
+  box-shadow:
+    0 3px 9px rgba(2, 13, 9, 0.54),
+    0 1px 2px rgba(2, 13, 9, 0.42);
+}
+@media (hover: hover) and (pointer: fine) {
+  .lobby-table-rim #btn-start-game.pc-lobby-deal-medallion:enabled:not([aria-disabled="true"]):not([data-pending="true"]):hover {
+    background: transparent;
+    transform: translateY(-2px) scale(1.022);
+    box-shadow:
+      0 14px 26px rgba(2, 13, 9, 0.54),
+      0 4px 10px rgba(2, 13, 9, 0.34);
+  }
+}
 #deal-status { margin: 4px auto; color: var(--dim); font-size: 1rem; }
 .lobby-knock { gap: 6px 15px; }
 .lobby-knock + .lobby-knock { margin-top: 12px; }
@@ -412,8 +450,18 @@
 .lobby-knock .btn { max-width: 100%; overflow-wrap: anywhere; }
 .lobby-knock .danger { color: #ffcab6; }
 #admissions-box { width: min(100%, 15.5rem); }
-.rules-panel:has(#admissions-box:not(.hidden)) #btn-start-game, #btn-start-game:not(.primary) {
+.rules-panel:has(#admissions-box:not(.hidden)) #btn-start-game:not(.pc-lobby-deal-medallion), #btn-start-game:not(.primary):not(.pc-lobby-deal-medallion) {
   background: none; color: var(--ink); font-weight: 550; box-shadow: none; border: 1px solid #fff3dc66;
+}
+.rules-panel:has(#admissions-box:not(.hidden)) #btn-start-game.pc-lobby-deal-medallion {
+  width: 118px;
+  height: 118px;
+  min-width: 118px;
+  min-height: 118px;
+  opacity: 0.84;
+}
+.rules-panel:has(#admissions-box:not(.hidden)) #btn-start-game.pc-lobby-deal-medallion .pc-deal-word {
+  font-size: 22px;
 }
 .lobby-table-head { width: 88%; margin: 6px auto 0; justify-content: space-between; }
 #return-label { font-weight: 550; }
@@ -434,6 +482,13 @@
   .rules-title-row { flex: 1 0 100%; gap: 16px; }
   .lobby-table-head { gap: 5px; }
   .lobby-table-head #return-to-hand { order: 1; flex: 1 0 100%; }
+  #btn-start-game.pc-lobby-deal-medallion {
+    width: 124px;
+    height: 124px;
+    min-width: 124px;
+    min-height: 124px;
+  }
+  #btn-start-game.pc-lobby-deal-medallion .pc-deal-word { font-size: 23px; }
 }
 @container gathering (max-width: 420px) {
   .lobby-table-rim .sunset { height: 31cqw; }

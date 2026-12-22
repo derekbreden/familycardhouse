@@ -3,6 +3,7 @@ import { bindRootClear, prefersReducedMotion } from './hand.js';
 import { cleanSeatLabel, element, lockActionButtons, possessive, renderSeatPod, seatsClockwiseFrom, showTableToast } from './table.js';
 import { appendPlayerNameGroup, applyPlayerNameSizing } from '../player-name.js';
 import { back, face, pip } from './pitch-deck.js';
+import { MEDALLION_EASE, mountParlorMedallion } from './medallion.js';
 
 export const pitchPace = {
   deal: 2400, bid: 1800, winner: 2400, drop: 1000, pass: 700, flip: 850, settle: 1800, land: 1500, read: 2850, sweep: 700, linger: 6000,
@@ -229,56 +230,32 @@ function heldCards(root, view, ctx, ordered, legal, trump) {
   };
 }
 
-function bidSlip(s, ctx, me) {
-  const a = s.auction;
-  const slip = element('div', 'pc-slip');
-  function cell(title, value, cls = '') {
-    const field = element('span', cls, title);
-    field.append(element('b', '', value));
-    slip.append(field);
-    return field.lastChild;
-  }
-  cell('Bid', a.high_bid_moon ? 'Moon' : a.high_bid);
-  if (s.trump) {
-    const suit = cell('Trump');
-    suit.innerHTML = pip(s.trump);
-    suit.setAttribute('aria-label', s.trump);
-  }
-  if (s.going_alone) cell('Play', 'Alone');
-  else if (s.partner_revealed && s.partner_seat) {
-    const partner = cleanSeatLabel(ctx.seats, s.partner_seat, me);
-    const valEl = cell('With', partner);
-    applyPlayerNameSizing(valEl, partner);
-  } else if (s.partner_revealed && s.bidding_team?.length > 2) {
-    const others = s.bidding_team.filter(id => id !== a.high_bidder).map(id => cleanSeatLabel(ctx.seats, id, me));
-    if (others.length) {
-      const valEl = cell('With', '');
-      valEl.classList.add('pc-slip-partners');
-      for (const partnerName of others) {
-        const span = element('span', 'fch-player-name', partnerName);
-        applyPlayerNameSizing(span, partnerName);
-        valEl.append(span);
-      }
-    }
-  }
-  else if (s.called_partner_label) {
-    const lbl = s.called_partner_label;
-    const suitMatch = lbl.match(/^([A-Z0-9]+)\s*([♠♥♦♣])(.*)$/);
-    if (suitMatch) {
-      const [, rankStr, sym, rest] = suitMatch;
-      const suitKey = sym === '♥' ? 'hearts' : sym === '♦' ? 'diamonds' : sym === '♣' ? 'clubs' : 'spades';
-      const suitCls = suitKey === 'hearts' ? 'red hearts' : suitKey === 'diamonds' ? 'red diamonds' : suitKey;
-      const valEl = cell('Call', '', suitCls);
-      valEl.innerHTML = suitChipHtml(rankStr, suitKey) + (rest ? ` <span class="pc-call-note">${withTextPresentation(rest.trim())}</span>` : '');
+function seatScoreInfo(view, seatId) {
+  const s = view.state || {};
+  const seats = s.seats || [];
+  const scores = view.scores || {};
+  const value = scores[seatId] ?? s.last_ledger?.cumulative_scores?.[seatId] ?? 0;
+  let isWinner = false;
+  if (s.winner) {
+    const fixed = seats.length === 4 || seats.length === 6;
+    const pairs = seats.length === 6 && s.rules?.six_player_teams === '2v2v2';
+    const wIdx = seats.indexOf(s.winner);
+    const sIdx = seats.indexOf(seatId);
+    if (fixed && wIdx >= 0 && sIdx >= 0) {
+      isWinner = sIdx % (pairs ? 3 : 2) === wIdx % (pairs ? 3 : 2);
     } else {
-      const suitCls = lbl.includes('♥') ? 'red hearts'
-        : lbl.includes('♦') ? 'red diamonds'
-        : lbl.includes('♣') ? 'clubs'
-        : lbl.includes('♠') ? 'spades' : '';
-      cell('Call', withTextPresentation(lbl), suitCls);
+      isWinner = s.winner === seatId;
     }
   }
-  return slip;
+  return { value, isWinner };
+}
+
+function createChairScoreBadge(view, seatId) {
+  const { value, isWinner } = seatScoreInfo(view, seatId);
+  const badge = element('span', 'pc-chair-score' + (isWinner ? ' is-winner' : ''), String(value));
+  badge.dataset.scoreSeat = seatId;
+  badge.setAttribute('aria-label', 'Score ' + value);
+  return badge;
 }
 
 function fitDecision(well, available) {
@@ -584,7 +561,9 @@ function kittyTable(root, field, hand, view, h, ctx, me, motion, waitingForCards
       const slot = document.createComment('lead');
       next.replaceWith(slot);
       const marker = turnMarker(cleanSeatLabel(ctx.seats, filled.seat, me), 'kitty');
-      caption.prepend(marker);
+      const nameNode = caption.querySelector('.pc-name');
+      if (nameNode) nameNode.after(marker);
+      else caption.prepend(marker);
       restoreTurn = () => { marker.remove(); slot.replaceWith(next); };
     }
     const count = element('span','pc-last-count');
@@ -596,7 +575,11 @@ function kittyTable(root, field, hand, view, h, ctx, me, motion, waitingForCards
     if (lead) {
       const caption = lead.parentElement;
       lead.remove();
-      restoreTurn = () => caption.prepend(lead);
+      restoreTurn = () => {
+        const nameNode = caption.querySelector('.pc-name');
+        if (nameNode) nameNode.after(lead);
+        else caption.prepend(lead);
+      };
     }
   }
   if (label && batch.turned) {
@@ -808,7 +791,7 @@ function kittyTable(root, field, hand, view, h, ctx, me, motion, waitingForCards
 }
 
 
-function dealAndBid(table, view, me, h, hand, seats, center, myself) {
+function dealAndBid(table, view, me, h, hand, seats, center, myself, medallion, relayout) {
   const s = view.state;
   const now = performance.now();
   const chairs = new Map();
@@ -828,88 +811,112 @@ function dealAndBid(table, view, me, h, hand, seats, center, myself) {
   const dealing = view.phase === 'auction' && !h.bids && Number.isFinite(elapsed) && elapsed < pitchPace.deal;
   let dealTimer = null;
   const wait = (node, delay) => {
-    if (node && delay > 0) node.animate([{ opacity: 0, visibility: 'hidden' }, { opacity: 0, visibility: 'hidden' }],
-      {duration:delay});
+    if (!node || delay <= 0) return null;
+    return node.animate([{ opacity: 0, visibility: 'hidden' }, { opacity: 0, visibility: 'hidden' }],
+      { duration: delay });
   };
   if (dealing) {
     const dealer = players.indexOf(s.dealer);
-    const dealerChair = chairs.get(s.dealer);
-    const dealerBacks = dealerChair?.querySelector('.pc-backs');
-    const sourceNode = (dealerBacks && dealerBacks.getBoundingClientRect().width > 0 ? dealerBacks : dealerChair?.querySelector('.fch-seat-video-frame')) || hand || seats;
-    const source = sourceNode.getBoundingClientRect();
-    const origin = { x:source.left + source.width / 2, y: source.top + 20 };
+    const pause = Math.max(0, pitchPace.deal - elapsed);
+    // Stage 1: Center Brass Dealer Ring framing the live riffling House Deck
+    medallion?.startDealing(players.length, pause);
+    const origin = medallion
+      ? medallion.getDeckCenter()
+      : (() => {
+          const area = table.getBoundingClientRect();
+          return { x: area.left + area.width / 2, y: area.top + area.height * 0.48 };
+        })();
     const count = Math.max(1, players.length * (s.your_hand?.length || s.rules?.deal_cards || 9) - 1);
     const flights = [];
+    const leadIn = Math.min(360, pause * 0.16);
+    const span = Math.max(240, pitchPace.deal - 560 - leadIn);
     for (const [id, chair] of chairs) {
       const held = id === me;
       const cards = held ? (hand?.querySelectorAll('.pc-held') || []) : chair.querySelectorAll('.pc-backs .back');
       const place = (players.indexOf(id) - dealer - 1 + players.length) % players.length;
       cards.forEach((card, i) => {
         const index = i * players.length + place;
-        const delay = index / count * (pitchPace.deal - 490) - elapsed;
-        if (delay < -470) return;
+        const delay = leadIn + (index / count) * span - elapsed;
+        if (delay < -520) return;
         const end = card.getBoundingClientRect();
-        const x = origin.x - end.left - (held ? 14 : end.width / 2);
-        const y = origin.y - end.top;
-        flights.push([card, delay, 'translate(' + x + 'px,' + y + 'px) scale(' + (held ? .24 : .85) + ')']);
+        const x = origin.x - (end.left + end.width / 2);
+        const y = origin.y - (end.top + end.height / 2);
+        flights.push([card, held, delay, x, y]);
       });
     }
-    for (const [card, delay, transform] of flights)
-      card.animate([{ transform, opacity:0 }, { opacity:1, offset:.25 }, { transform:'none', opacity:1 }],
-        { delay, duration:470, fill:'backwards', easing:'cubic-bezier(.22,.64,.27,1)' });
-    const pause = pitchPace.deal - elapsed;
-    wait(center, pause);
+    for (const [card, held, delay, x, y] of flights) {
+      if (held) {
+        card.animate(
+          [
+            { transform: `perspective(900px) translate(${x.toFixed(1)}px,${y.toFixed(1)}px) scale(0.32) rotateY(165deg)`, opacity: 0 },
+            { transform: `perspective(900px) translate(${(x * 0.55).toFixed(1)}px,${(y * 0.55 - 16).toFixed(1)}px) scale(0.68) rotateY(88deg)`, opacity: 1, offset: 0.36 },
+            { transform: 'perspective(900px) translate(0px,0px) scale(1) rotateY(0deg)', opacity: 1 },
+          ],
+          { delay, duration: 540, fill: 'backwards', easing: MEDALLION_EASE.reveal },
+        );
+      } else {
+        card.animate(
+          [
+            { transform: `translate(${x.toFixed(1)}px,${y.toFixed(1)}px) scale(0.85)`, opacity: 0 },
+            { opacity: 1, offset: 0.22 },
+            { transform: 'none', opacity: 1 },
+          ],
+          { delay, duration: 500, fill: 'backwards', easing: MEDALLION_EASE.reveal },
+        );
+      }
+    }
+    const dealStartedAt = performance.now();
+    const centerWait = wait(center, pause);
     wait(table.querySelector('.pitch-preview-bar'), pause);
+    let settledDeal = false;
+    const settleDeal = (finishedEarly = false) => {
+      if (settledDeal) return;
+      settledDeal = true;
+      if (dealTimer != null) {
+        clearTimeout(dealTimer);
+        dealTimer = null;
+      }
+      if (!table.isConnected) return;
+      table.classList.remove('pc-dealing');
+      medallion?.finishDealing(() => relayout?.(), { instant: finishedEarly });
+    };
     if (pause > 0) {
       table.classList.add('pc-dealing');
-      dealTimer = window.setTimeout(() => {
-        if (table.isConnected) table.classList.remove('pc-dealing');
-      }, pause);
+      if (centerWait) {
+        centerWait.onfinish = () => {
+          const early = (performance.now() - dealStartedAt) < (pause - 90);
+          settleDeal(early);
+        };
+      }
+      dealTimer = window.setTimeout(() => settleDeal(false), pause + 20);
     }
   }
   const bid = h.bid;
   const note = chairs.get(bid?.seat)?.querySelector('.pc-bid');
   if (note && now - bid.time < 380)
     note.animate([{opacity:0,transform:'translateY(-11px)'},{opacity:1,transform:'none'}],
-      {delay:bid.time-now,duration:380,easing:'ease-out'});
+      {delay:bid.time-now,duration:380,easing:MEDALLION_EASE.cardPlay});
   if (s.auction?.high_bidder && view.phase === 'auction') {
     h.high = table.querySelector('.pc-bid.leading')?.getBoundingClientRect();
     h.highBidder = s.auction.high_bidder;
   }
-  if (view.phase.startsWith('choose_trump') && now - h.won < 500) {
-    const win = table.querySelector('.pc-slip') || table.querySelector('.pc-amount');
-    const bidder = s.auction?.high_bidder;
-    // Anchor to the actual winning bidder's chair when Moon or dealer wins on the final call.
-    const bidderChair = bidder ? chairs.get(bidder) : null;
-    const fromRect = (h.highBidder === bidder && h.high?.width)
-      ? h.high
-      : (bidderChair?.querySelector('.pc-caption') || bidderChair)?.getBoundingClientRect();
-    if (win && fromRect?.width) {
-      const dest = win.getBoundingClientRect();
-      if (dest.width) {
-        win.style.transformOrigin = 'top left';
-        win.animate([{transform:faceAt(fromRect, dest)},{transform:'none'}],
-          {duration:500,delay:h.won-now,easing:'ease-out'});
-      }
-    }
-  }
   if (spot && previous && !dealing && (note || now - h.won < 500) &&
       Math.hypot(spot.left - previous.left, spot.top - previous.top) > 20) {
     // Move only the turn pip. Names, video and bid slips stay at their chairs.
-    const pip = element('span','pc-travel');
+    const pipNode = element('span','pc-travel');
     const area = table.getBoundingClientRect();
-    table.append(pip);
+    table.append(pipNode);
     const point = box => 'translate(' + (box.left-area.left) + 'px,' + (box.bottom-area.top-13) + 'px)';
-    const travel = pip.animate([{transform:point(previous)}, {transform:point(spot)}],
-      {duration:370, easing:'ease-in-out'});
+    const travel = pipNode.animate([{transform:point(previous)}, {transform:point(spot)}],
+      {duration:370, easing:MEDALLION_EASE.glide});
     current.classList.add('pc-arriving');
-    travel.onfinish = () => { pip.remove(); current.classList.remove('pc-arriving'); };
+    travel.onfinish = () => { pipNode.remove(); current.classList.remove('pc-arriving'); };
   }
   return () => { if (dealTimer != null) clearTimeout(dealTimer); };
 }
 
 
-export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bids, partnerStep, extra, openScore, holding }) {
+export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bids, partnerStep, chosenSuit, extra, openScore, holding }) {
   const { state:s, phase, active_seats:active = [] } = view;
   const me = view.seat || ctx.mySeatId;
   const { opponents } = seatsClockwiseFrom(ctx.seats, s.seats, me);
@@ -940,8 +947,8 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     if (phase === 'auction' && bids.has(id)) {
       const bid = bids.get(id);
       chair.append(element('span', 'pc-bid' + (a.high_bidder === id ? ' leading' : ''), bid.text));
-    } else if ((!scoring || holding) && a.high_bidder === id && phase !== 'cut') {
-      chair.append(bidSlip(s, ctx, me));
+    } else if ((!scoring || holding) && a.high_bidder === id && phase !== 'cut' && phase !== 'auction') {
+      chair.classList.add('pc-bidder');
     }
   }
   if (a.high_bidder && !['cut','auction'].includes(phase)) {
@@ -965,6 +972,7 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
   opponents.forEach((seat, i) => {
     const chair = element('div','pc-chair');
     chair.dataset.place = i + 1;
+    chair.dataset.seat = seat.id;
     const name = cleanSeatLabel(ctx.seats, seat.id, me);
     const caption = mountCamera(chair, seat.id, name);
     const n = phase === 'cut' ? 0 : s.hand_counts?.[seat.id] ?? 0;
@@ -976,7 +984,7 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
       fan.setAttribute('aria-label', name + ' is out, 0 cards left');
     }
     details(seat.id, chair, caption, name);
-    if (chair.querySelector('.pc-slip')) chair.classList.add('pc-bidder');
+    caption.append(createChairScoreBadge(view, seat.id));
     seats.append(chair);
   });
   const decision = center.querySelector('.pc-decision');
@@ -989,8 +997,6 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
   } else details(me, myself, myself, 'You');
   const ownSeat = playing && isSeated ? element('div','pc-home') : null;
   if (ownSeat) {
-    const contract = myself.querySelector('.pc-slip');
-    if (contract) ownSeat.append(contract);
     const fan = backsFor('You', ordered.length);
     fan.setAttribute('aria-hidden', 'true');
     const ownName = element('b', 'pc-name', 'You');
@@ -1041,7 +1047,12 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
   if (isSeated) {
     const local = element('div', 'pc-chair pc-video-self');
     local.dataset.place = String(opponents.length + 1);
-    mountCamera(local, me, 'You');
+    local.dataset.seat = me;
+    const selfCap = mountCamera(local, me, 'You');
+    selfCap.append(createChairScoreBadge(view, me));
+    if ((!scoring || holding) && a.high_bidder === me && phase !== 'cut' && phase !== 'auction') {
+      local.classList.add('pc-bidder');
+    }
     seats.append(local);
   }
   if (live) {
@@ -1079,8 +1090,15 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
   }
   bindRootClear(root, !scoring && hand ? clear : () => false);
   root.append(table);
+
+  // Mount persistent Heirloom Brushed Antique Brass Parlor Medallion
+  const medallion = mountParlorMedallion(root, table, {
+    view, ctx, me, holding, partnerStep, chosenSuit, motion, newGame: Boolean(ctx.newGame),
+  });
+  table._medallion = medallion;
+
   const bidder = seats.querySelector('.pc-bidder');
-  const slip = bidder?.querySelector('.pc-slip');
+  const hasContractCoin = Boolean((!scoring || holding) && a.high_bidder && !['cut', 'auction', 'choose_trump', 'choose_trump_and_partner'].includes(phase));
   function layout() {
     if (!table.isConnected) return;
     const isHolding = table.classList.contains('pc-holding');
@@ -1133,9 +1151,6 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     );
     const baseBelowH = baseBackGap + baseBackW * 1.55;
     const isNarrowSeat = twoRowSeats || stacked || short;
-    // Wide tiles (>= 210px) fit our 72px static nameplate + cropped hand cards side-by-side in the bottom dock;
-    // narrow tiles (< 210px — phones and narrow windows) tuck the fan behind the video bottom rim so cards hang
-    // cleanly over the felt without cramping names.
     const useDock = baseCameraW >= 210 || (row && !isNarrowSeat && (w - (count + 1) * 4) / count >= 210);
     const tuckMult = isNarrowSeat ? 0.56 : 0.70;
     const belowH = useDock ? 0 : Math.max(12, baseBackW * (1.55 - tuckMult));
@@ -1154,7 +1169,6 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     const lift = Math.min(14, Math.round(size * .1));
     const tab = label + lift + 6;
     const twoRows = Math.round(size * .96) + Math.ceil(size * .60 + tab) + tab;
-    // Even a two-row hand needs a lane between the far hands and the bid.
     const baseFilmRoom = h - head - baseBelowH - twoRows - Math.min(26, h * .03) - 43 - 36 - 76;
     const baseCameraH = Math.round(
       sixRails ? Math.min(baseCameraW * 0.75, baseRailFilm, 186)
@@ -1170,7 +1184,7 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
         : short ? Math.min(cameraW * 0.82, h * 0.27, railFilm)
         : Math.min(cameraW * 0.95, baseCameraH + saved),
     );
-    const rowPitch = cameraH + belowH + (twoRowSeats ? 10 : 0);
+    const rowPitch = cameraH + belowH + (twoRowSeats ? (phase === 'auction' && h >= 720 ? 24 : 10) : 0);
     const bottom = head + (twoRowSeats ? rowPitch * 2 - 6 : cameraH + belowH);
     const low = decision ? 0 : rails ? 36 : stacked ? 43 : phase === 'auction' ? 41 : 54;
     const lane = rails ? Math.max(320, w - 2 * cameraW - 28) : w * (row ? .95 : .51);
@@ -1178,21 +1192,16 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     const maxTrick = Math.min(lane * .35,160);
     const headroom = phase === 'kitty' ? 30 : isPlaying ? tab : extra ? 54 : 8;
     const fullHeight = bottom + low + caption + headroom + size * (1.4 + 1.46) + 14 + Math.min(26,h*.03);
-    // Reserve the same row for peer bids throughout the auction. A short
-    // window needs the exposed corners of the hand from the deal onward.
     const bidRoom = h - bottom - 42 - 41 - 48 - size*1.4 - Math.min(26,h*.03);
     const crop = stacked || short || bidRoom < 100 || isPlaying && h < 950 && h < fullHeight ||
       phase === 'kitty' && h - bottom - size * 1.4 < 280;
     table.classList.toggle('pc-cropped',crop);
-    // Only the part inside the hand is a target. The entire paper emerges as
-    // the player pulls a card onto the felt.
     const lowerHeight = crop ? Math.round(size * .96) : size * 1.4;
     const upperHeight = !first ? 0 : phase === 'play'
       ? Math.ceil(size * .60 + tab) : Math.round(size * .74);
     const height = lowerHeight + upperHeight;
     const space = phase === 'cut' || (!currentOrdered.length && !isSeated) ? 0 : height + headroom;
     table.style.setProperty('--space', (scoring && !isHolding ? 0 : space)+'px');
-    // Keep the next draw under the pointer as the seventh trump opens a new row.
     const reserve = phase === 'kitty' && !first && stacked ? Math.round(size * .74) : 0;
     const collectedShown = !s.current_trick?.length && Boolean(table.querySelector('.pc-trick.pc-collected'));
     const lead = (isHolding || collectedShown ? s.last_trick?.plays : s.current_trick)?.[0]?.card.id;
@@ -1200,70 +1209,40 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     const fixed = lead != null && history.trick?.key === layoutKey ? history.trick : null;
     const bidderSeatIdx = bidder ? [...seats.children].indexOf(bidder) : -1;
     const bidderInTopTwoRow = twoRowSeats && bidderSeatIdx >= 0 && bidderSeatIdx < 3;
-    const tight = fixed ? fixed.tight : threeDeep || bidderInTopTwoRow || phase === 'kitty' && row && slip && field.clientHeight - bottom - reserve < 250 ||
-      isPlaying && row && slip &&
-      field.clientHeight - bottom < maxTrick * 1.46 + caption + low + 52;
-    if (slip) {
-      const host = !tight ? bidder : isPlaying ? field : myself;
-      const prevSlipRect = entered && motion
-        ? slip.getBoundingClientRect()
-        : (!entered && motion && history.slipRect?.width ? history.slipRect : null);
-      if (host !== slip.parentElement) {
-        slip.style.removeProperty('left');
-        slip.style.removeProperty('top');
-        host.append(slip);
-        const bidderName = bidder.querySelector('.pc-name').textContent;
-        slip.firstChild.firstChild.nodeValue = tight ? possessive(bidderName) + ' bid' : 'Bid';
-        if (tight) applyPlayerNameSizing(slip.firstChild, bidderName);
-        else {
-          slip.firstChild.style.removeProperty('--player-name-min');
-          slip.firstChild.style.removeProperty('--player-name-scale');
-        }
-      }
-      if (prevSlipRect?.width && !slip._fchGliding) {
-        const nextSlipRect = slip.getBoundingClientRect();
-        const sdx = prevSlipRect.left - nextSlipRect.left;
-        const sdy = prevSlipRect.top - nextSlipRect.top;
-        if (Math.hypot(sdx, sdy) > 12) {
-          slip._fchGliding = true;
-          const anim = slip.animate(
-            [{ transform: `translate(${sdx}px, ${sdy}px)` }, { transform: 'translate(0px, 0px)' }],
-            { duration: 280, easing: 'cubic-bezier(.22,.64,.27,1)' },
-          );
-          anim.finished.catch(() => {}).finally(() => { slip._fchGliding = false; });
-        }
-      }
-    }
-    const flyout = slip && !tight;
-    const captionSpace = phase === 'auction' ? (stacked ? 30 : 39) : flyout && row ? (stacked ? 40 : 48) : 0;
+    const tight = fixed ? fixed.tight : threeDeep || short || bidderInTopTwoRow
+      || phase === 'kitty' && row && hasContractCoin && field.clientHeight - bottom - reserve < 235
+      || isPlaying && row && hasContractCoin && field.clientHeight - bottom < 220;
+    const flyout = hasContractCoin && !tight && Boolean(bidder);
+    const captionSpace = phase === 'auction' ? (stacked ? 30 : 39) : flyout && row ? (stacked ? 42 : 46) : 0;
     const centerTop = rails ? (live ? 6 : 55) : bottom + captionSpace + 3;
     const tray = phase === 'kitty' ? Math.max(low, myself.offsetHeight + 14) + reserve : low;
     const vars = {cam:cameraW, film:cameraH, name:Math.max(16,Math.min(21,cameraW*.16)), 'back-gap':backGap, back:backW,
       'below-h':Math.round(belowH), 'tuck-px':Math.round(backW * tuckMult),
       'tray-top':centerTop,'tray-bottom':tray};
     for (const [key,value] of Object.entries(vars)) table.style.setProperty('--'+key,value+'px');
-    // Mount opponent hand fans inside the bottom dock on wide tiles, or tucked behind the video bottom edge on narrow tiles.
+    // Mount opponent hand fans inside the bottom dock on wide tiles (before .pc-chair-score!), or tucked behind video on narrow tiles.
     for (const chair of seats.querySelectorAll('.pc-chair:not(.pc-video-self)')) {
       const cap = chair.querySelector('.pc-caption');
       const fan = chair.querySelector('.pc-backs');
       if (!cap || !fan) continue;
+      const scoreEl = cap.querySelector('.pc-chair-score');
       const nCards = Number(fan.dataset.cards || 0);
       const isOut = fan.classList.contains('is-out');
       cap.querySelector('.pc-dock-out')?.remove();
       if (useDock) {
         if (isOut) {
           fan.style.display = 'none';
-          cap.append(element('span', 'pc-dock-out', 'Out'));
+          const outTag = element('span', 'pc-dock-out', 'Out');
+          if (scoreEl) cap.insertBefore(outTag, scoreEl);
+          else cap.append(outTag);
         } else if (nCards === 0) {
           fan.style.display = 'none';
         } else {
           fan.style.display = '';
           fan.classList.add('pc-dock-fan');
-          // Keep docked card width and horizontal anchor invariant across turn changes
-          // and landing/holding toggles so opponent hands never jump side-to-side.
-          const cardW = 21;
-          const maxFanW = Math.max(70, cameraW - 140);
-          const idealW = Math.round(cardW + Math.max(0, nCards - 1) * (nCards > 6 ? 11 : 12.5));
+          const cardW = cameraW < 236 ? 19 : 21;
+          const maxFanW = Math.max(48, cameraW - 148);
+          const idealW = Math.round(cardW + Math.max(0, nCards - 1) * (nCards > 6 ? 10 : 12));
           const fanW = Math.min(maxFanW, Math.max(cardW + 4, idealW));
           fan.style.width = fanW + 'px';
           fan.style.setProperty('--dock-card-w', cardW + 'px');
@@ -1275,7 +1254,10 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
             svg.style.left = x + 'px';
             svg.style.rotate = `${off * Math.min(5, 18 / Math.max(kids.length, 1))}deg`;
           });
-          if (fan.parentElement !== cap) cap.append(fan);
+          if (fan.parentElement !== cap) {
+            if (scoreEl) cap.insertBefore(fan, scoreEl);
+            else cap.append(fan);
+          }
         }
       } else {
         fan.style.display = '';
@@ -1287,7 +1269,7 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
           kids.forEach((svg, idx) => Object.assign(svg.style, backPose(idx, kids.length)));
         }
         if (fan.parentElement !== chair) {
-          const bid = chair.querySelector('.pc-bid, .pc-slip');
+          const bid = chair.querySelector('.pc-bid');
           if (bid) chair.insertBefore(fan, bid);
           else chair.append(fan);
         }
@@ -1296,17 +1278,10 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     table.classList.toggle('pc-row',row);
     table.classList.toggle('pc-narrow',cameraW < 102 && stacked);
     if (isManualExchange) {
-      // Reserve the confirmation and turn before fitting a full kitty into the hand.
       const needed = centerTop + Math.max(tray, myself.offsetHeight + 10) + (center.firstElementChild?.offsetHeight || 0) + 7;
       extra.style.setProperty('--controls', Math.ceil(needed)+'px');
       extra.style.setProperty('--fan-inset', (rails ? cameraW + 12 : 0)+'px');
       table.style.setProperty('--space', extra.offsetHeight+'px');
-    }
-    if (slip?.isConnected) {
-      const r = slip.getBoundingClientRect();
-      if (r.width > 0) history.slipRect = { left: r.left, top: r.top, width: r.width };
-    } else {
-      history.slipRect = null;
     }
     if (phase === 'kitty') {
       const kit = center.querySelector('.pc-kitty');
@@ -1321,17 +1296,29 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     }
     const pack = center.querySelector('.pc-deck .back');
     if (pack) pack.style.maxWidth = Math.max(20, (center.clientHeight - 39)/1.4) + 'px';
+    const medSlot = center.querySelector('.pc-medallion-slot');
     const offers = center.querySelector('.pc-offers');
+    if (medSlot && medSlot.dataset.slot === 'bidding') {
+      const room = center.clientHeight;
+      const needCompact = offers ? room < 214 : room < 138;
+      const needMedium = !needCompact && (offers ? room < 264 : room < 186);
+      medSlot.classList.toggle('is-compact', needCompact);
+      medSlot.classList.toggle('is-medium', needMedium);
+    }
     if (offers) {
       const slots = offers.querySelectorAll('.bid-btn').length;
       const width = Math.min(548,Math.floor(center.getBoundingClientRect().width));
-      const room = center.clientHeight;
+      const slotH = medSlot ? (medSlot.offsetHeight + (medSlot.classList.contains('is-compact') ? 6 : 10)) : 0;
+      const room = Math.max(66, center.clientHeight - slotH);
       const rows = slots > Math.floor((width + 5) / 49) && room >= 139 ? 2 : 1;
       const columns = Math.max(1,Math.ceil(slots/rows));
       offers.style.setProperty('--number', Math.min(85,Math.floor((width+4)/columns)-4)+'px');
-      offers.style.setProperty('--choice', Math.min(60,Math.floor((room+3)/(rows+1))-4)+'px');
+      offers.style.setProperty('--choice', Math.max(32, Math.min(56, Math.floor((room+2)/(rows+1))-4))+'px');
     }
-    if (decision) fitDecision(decision, field.getBoundingClientRect().height - centerTop - 1);
+    if (decision) {
+      const slotReserve = medSlot ? (medSlot.offsetHeight + 10) : 0;
+      fitDecision(decision, Math.max(120, field.getBoundingClientRect().height - centerTop - slotReserve - 1));
+    }
     const area = field.clientHeight;
     [...seats.children].forEach((chair,i) => {
       const edge = i === 0 || i === count-1;
@@ -1351,19 +1338,12 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
         : (colCount === 2 ? (colIdx === 0 ? railTop : railTop + railSpan * .5) : railTop + railSpan * .25);
       const sideTop = Math.max(118, h * .19);
       chair.style.top = (rails ? railY : twoRowSeats ? head + gridRow * rowPitch : row || !edge ? head : sideTop) + 'px';
-      const slip = chair.querySelector('.pc-slip');
-      if (slip) {
-        const width = slip.offsetWidth;
-        const origin = rails || row || edge ? x : i < count/2 ? x-(cameraW+width)/2-7 : x+(cameraW+width)/2+7;
-        slip.style.left = Math.max(4,Math.min(w-width-4,origin-width/2)) - x + cameraW/2+'px';
-        const byBidder = Math.min(49,sideTop-head-slip.offsetHeight-15);
-        slip.style.top = (rails || row ? (twoRowSeats ? cameraH + belowH + 2 : bottom - head + 2) : edge ? -slip.offsetHeight-5 : byBidder)+'px';
-      }
     });
     const top = rails ? centerTop : bottom + (row && flyout ? captionSpace : 0) + 5;
     const rail = rails ? cameraW + (sixRails ? 18 : 9) : 6;
     table.style.setProperty('--result-left',rail+'px');
     let base = low;
+    const contractSize = hasContractCoin ? medallion.measureContractSize(Math.min(252, w - 16)) : null;
     if (ownSeat) {
       const room = area - top - caption - 6;
       const side = !row && !rails;
@@ -1373,7 +1353,7 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
       const edge = rails ? cameraW + (sixRails ? 18 : 9) : Math.min(32, Math.max(9,w*.024));
       ownSeat.style.right = edge+'px';
       const right = edge + ownSeat.offsetWidth + 8;
-      const left = slip && tight ? rail + slip.offsetWidth + 5 : rail;
+      const left = hasContractCoin && tight && contractSize ? rail + contractSize.width + 8 : rail;
       table.style.setProperty('--turn-center',(left + (w - right - left) / 2) + 'px');
       table.style.setProperty('--result-right', (w / 2 - right < 166 ? right : rail) + 'px');
       if (!side) base = Math.max(base, ownSeat.offsetHeight + 5);
@@ -1385,12 +1365,9 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
       'trick-top':top+6, 'trick-bottom':top+available-caption-5,
       'trick-mini': Math.min(trickW * .62, w < 740 ? 47 : 63),
     };
-    // A reply can empty a hand, close its upper row or open scoring. Only
-    // a resized table gets to change the footprint of a trick in progress.
     history.trick = fixed || {key:layoutKey, geometry, tight};
     for (const [key,value] of Object.entries(history.trick.geometry)) table.style.setProperty('--'+key,value+'px');
     if (resting) {
-      // Leave the won trick and its caption clear, even if its winner deals next.
       const other = opponents.findIndex(o => o.id === dealer) + 1;
       const chair = seats.querySelector('[data-place="' + other + '"]');
       const leftSide = chair && parseFloat(chair.style.left) <= w/2;
@@ -1400,29 +1377,29 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
       const together = !s.current_trick?.length && s.last_trick && s.last_trick.winner !== me &&
         (opponents.findIndex(o => o.id === s.last_trick.winner) < leftCount) === !!leftSide;
       const high = row || rails ? top + 4 : Math.max(top, Math.max(118,h*.19) + cameraH + belowH) + 8;
-      const low = area - base - resting.offsetHeight - 8;
+      const lowPos = area - base - resting.offsetHeight - 8;
       resting.style.left = x + 'px';
-      resting.style.top = (dealerHere || together ? Math.max(high, low) : high) + 'px';
+      resting.style.top = (dealerHere || together ? Math.max(high, lowPos) : high) + 'px';
       if (entered && motion) resting.classList.add('is-placed');
     }
     if (hand) {
       hand.style.height = height+'px';
       const handWidth = rails ? w - 2 * cameraW - (sixRails ? 32 : 16) : w;
       hand.querySelectorAll('.pc-held').forEach((btn,i) => {
-        const top = i < first, total = top ? first : currentOrdered.length-first;
+        const topRow = i < first, total = topRow ? first : currentOrdered.length-first;
         const inset = stacked ? Math.max(3, Math.min(10,(handWidth - size - (total-1)*44)/2)) : 10;
         const step = Math.min(size*1.16,(handWidth - 2*inset - size)/Math.max(total-1,1));
-        const offset = i - (top ? 0 : first);
+        const offset = i - (topRow ? 0 : first);
         const index = ctx.prefs?.handedness === 'left' ? total - 1 - offset : offset;
         const exposed = Math.min(size, offset === total - 1 ? size : step);
-        btn.classList.toggle('pc-upper',top);
+        btn.classList.toggle('pc-upper',topRow);
         btn.classList.toggle('splayed',offset < total-1 && step < size - 4);
         btn.classList.toggle('pc-tight-tab', exposed < 70);
         btn.style.setProperty('--exposed', exposed + 'px');
         const rise = btn.classList.contains('pc-arrived') ? lift : 0;
-        btn.style.height = (rise + (top ? upperHeight : lowerHeight))+'px';
+        btn.style.height = (rise + (topRow ? upperHeight : lowerHeight))+'px';
         btn.style.left = (w-size)/2 + (index - (total-1)/2)*step + 'px';
-        btn.style.bottom = top ? lowerHeight+'px' : '0';
+        btn.style.bottom = topRow ? lowerHeight+'px' : '0';
       });
       if ((!s.trump || opening(view)) && (!entered || !batch || batch.done)) {
         for (const btn of hand.querySelectorAll('.pc-held')) {
@@ -1430,6 +1407,58 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
         }
       }
     }
+
+    // Position the persistent Parlor Medallion across every stage!
+    const tr = table.getBoundingClientRect();
+    if (!medallion.isDealing && tr.width > 0) {
+      if (medSlot && medSlot.offsetWidth > 0 && (!scoring || !isHolding)) {
+        const sr = medSlot.getBoundingClientRect();
+        const isCompactSlot = medSlot.classList.contains('is-compact') || medSlot.dataset.slot === 'choosing-me';
+        const radius = medSlot.dataset.slot === 'scoring' || isCompactSlot
+          ? '999px'
+          : `${Math.min(48, Math.round(sr.height / 2))}px`;
+        medallion.placeRect({
+          left: sr.left - tr.left,
+          top: sr.top - tr.top,
+          width: sr.width,
+          height: sr.height,
+          radius,
+        }, { pose: medSlot.dataset.slot === 'scoring' ? 'scoring' : medallion.pose, compact: isCompactSlot });
+      } else if (hasContractCoin && contractSize) {
+        const mh = contractSize.height;
+        const mw = contractSize.width;
+        if (!tight && bidder) {
+          const frameEl = bidder.querySelector('.fch-seat-video-frame') || bidder;
+          const fr = frameEl.getBoundingClientRect();
+          const hasHangingBacks = !useDock && !bidder.classList.contains('pc-video-self')
+            && Boolean(bidder.querySelector('.pc-backs:not(.pc-dock-fan)'));
+          const clearBelow = hasHangingBacks ? (belowH + 4) : 5;
+          const rawLeft = (fr.left - tr.left) + (fr.width - mw) / 2;
+          const clampedLeft = Math.max(6, Math.min(w - mw - 6, rawLeft));
+          const dockTop = Math.min(field.clientHeight - mh - 4, (fr.bottom - tr.top) + clearBelow);
+          medallion.placeRect({
+            left: clampedLeft,
+            top: dockTop,
+            width: mw,
+            height: mh,
+            radius: '999px',
+          }, { pose: 'playing' });
+        } else {
+          // Tight / mobile 2-row / short landscape: dock cleanly at bottom-left of .pc-field (never overlapping videos or trick!)
+          const fieldR = field.getBoundingClientRect();
+          const dockLeft = Math.max(6, rail + 2);
+          const dockTop = Math.max(bottom + 4, (fieldR.bottom - tr.top) - mh - 2);
+          medallion.placeRect({
+            left: Math.min(w - mw - 6, dockLeft),
+            top: dockTop,
+            width: mw,
+            height: mh,
+            radius: '999px',
+          }, { pose: 'playing' });
+        }
+      }
+    }
+
     if (entered && (phase === 'kitty' || phase === 'play')) {
       const deck = field.querySelector('.pc-stock');
       if (deck && deck.style.visibility !== 'hidden') {
@@ -1440,11 +1469,11 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     }
     if (!entered && w && h) {
       entered = true;
-      if (motion) dealCleanUp = dealAndBid(table,view,me,history,hand,seats,center,myself);
+      if (motion) dealCleanUp = dealAndBid(table,view,me,history,hand,seats,center,myself,medallion,layout);
+      if (!medallion.isDealing) medallion.runPendingGlide();
       if (opening(view) && !hasTrickPlays && s.rules?.points_mode !== 'three') {
         cleanUp = kittyTable(root,field,hand,view,history,ctx,me,motion,waitingForCards);
       } else if (phase === 'play' && s.current_trick?.length === 1 && motion && history.lastWaste?.rect?.width) {
-        // Smoothly fade the previous discard pile on Trick 1's opening lead without re-running kittyTable.
         const ghost = history.lastWaste;
         history.lastWaste = null;
         const fieldBox = field.getBoundingClientRect();
@@ -1466,16 +1495,10 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
         fx.onfinish = () => fading.remove();
       }
     }
-    if (slip?.isConnected) {
-      const r = slip.getBoundingClientRect();
-      if (r.width > 0) history.slipRect = { left: r.left, top: r.top, width: r.width };
-    } else {
-      history.slipRect = null;
-    }
     if (phase === 'kitty') {
       history.pocket = {
         waste:field.querySelector('.pc-waste')?.getBoundingClientRect(),
-        slip:field.querySelector('.pc-slip')?.getBoundingClientRect(),
+        slip:medallion.el.getBoundingClientRect(),
       };
     }
   }

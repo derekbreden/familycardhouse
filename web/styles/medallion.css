@@ -1,0 +1,1384 @@
+/* ============================================================================
+   PARLOR MEDALLION — HEIRLOOM ANTIQUE BRASS MEDALLION, CHAIR SCORES,
+   TAILORED MOTION CURVES, SCORING MAT & BUOYANT SCORE CHIPS
+   Tactile Honesty:
+   - Zero :hover outside @media (hover: hover) and (pointer: fine)
+   - cursor: default on disabled/inert controls
+   - -webkit-tap-highlight-color: transparent & user-select: none on UI
+   - Full @media (prefers-reduced-motion: reduce) instant-settle parity
+   ============================================================================ */
+
+:root {
+  /* Six tailored physical easing curves */
+  --ease-glide: cubic-bezier(0.38, 0.04, 0.22, 1.0);
+  --ease-card-play: cubic-bezier(0.22, 0.06, 0.18, 1.0);
+  --ease-reveal: cubic-bezier(0.28, 0.08, 0.20, 1.0);
+  --ease-sweep: cubic-bezier(0.45, 0.05, 0.30, 1.0);
+  --ease-float: cubic-bezier(0.32, 0.04, 0.28, 1.0);
+  --ease-verdict: cubic-bezier(0.34, 1.18, 0.42, 1.0);
+
+  /* Calm Table (1x) canonical live durations */
+  --dur-morph: 820ms;
+  --dur-glide: 1650ms;
+  --dur-converge: 1500ms;
+  --dur-return: 1450ms;
+  --dur-lift: 200ms;
+  --dur-mat: 620ms;
+}
+
+/* ============================================================================
+   LIVE CHAIR SCORE BADGES (.pc-chair-score — inside .pc-caption)
+   ============================================================================ */
+
+.pc-chair-score {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  min-width: 24px;
+  padding: 2px 5.5px;
+  border-radius: 5px;
+  font: 700 12px/1.1 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-variant-numeric: tabular-nums;
+  color: #f3ead6;
+  background: rgba(8, 24, 18, 0.90);
+  border: 1px solid rgba(245, 239, 228, 0.24);
+  box-shadow: inset 0 1px 0 rgba(255, 250, 232, 0.08);
+  transition:
+    background-color 240ms ease,
+    color 240ms ease,
+    border-color 240ms ease,
+    transform 280ms var(--ease-verdict),
+    box-shadow 260ms ease;
+}
+
+.pitch-surface[data-card-dock="tuck"] .pc-chair-score {
+  min-width: 20px;
+  padding: 1.5px 4.5px;
+  font-size: 11px;
+  border-radius: 4px;
+}
+
+.pc-narrow .pc-chair-score {
+  min-width: 17px;
+  padding: 1px 3.5px;
+  font-size: 10.5px;
+}
+
+.pc-chair-score.tick-up {
+  background: #f4b942;
+  color: #191206;
+  border-color: #ffe59e;
+  transform: scale(1.22);
+  box-shadow: 0 0 10px rgba(244, 185, 66, 0.45);
+}
+
+.pc-chair-score.tick-down {
+  background: #d63d38;
+  color: #fff8f6;
+  border-color: #ffa39d;
+  transform: scale(1.22);
+  box-shadow: 0 0 10px rgba(214, 61, 56, 0.48);
+}
+
+.pc-chair-score.is-winner {
+  background: linear-gradient(180deg, #f8cb61 0%, #dfa02c 100%);
+  color: #1a1204;
+  border-color: #fff2c6;
+  box-shadow: 0 0 10px rgba(244, 185, 66, 0.48);
+}
+
+.pc-chair.is-score-gain .fch-seat-video-frame {
+  border-style: solid;
+  border-color: rgba(244, 185, 66, 0.72);
+  box-shadow: 0 0 0 2px rgba(244, 185, 66, 0.24), 0 4px 12px rgba(2, 16, 12, 0.44);
+}
+
+.pc-chair.is-score-set .fch-seat-video-frame {
+  border-style: solid;
+  border-color: rgba(226, 86, 78, 0.80);
+  box-shadow: 0 0 0 2px rgba(226, 86, 78, 0.26), 0 4px 12px rgba(2, 16, 12, 0.44);
+}
+
+/* ============================================================================
+   PERSISTENT HEIRLOOM BRUSHED ANTIQUE BRASS PARLOR MEDALLION (.pc-medallion)
+   ============================================================================ */
+
+.pc-medallion {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 158px;
+  height: 158px;
+  border-radius: 999px;
+  z-index: 6;
+  pointer-events: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  transform-origin: center center;
+  box-shadow:
+    0 6px 14px rgba(2, 13, 9, 0.52),
+    0 2px 4px rgba(2, 13, 9, 0.36),
+    0 0 0 1px rgba(68, 46, 12, 0.55);
+  transition: box-shadow 320ms ease, opacity 220ms ease;
+}
+
+.pc-medallion.is-hidden {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.pc-medallion.is-lifted {
+  z-index: 16;
+  box-shadow:
+    0 22px 38px rgba(2, 12, 9, 0.56),
+    0 9px 16px rgba(2, 12, 9, 0.34),
+    0 0 0 1px rgba(255, 240, 196, 0.38);
+}
+
+.pc-medallion.is-verdict-bloom {
+  animation: pc-verdict-bloom 620ms var(--ease-verdict);
+}
+
+@keyframes pc-verdict-bloom {
+  0%   { transform: scale(0.94); }
+  55%  { transform: scale(1.06); }
+  100% { transform: scale(1); }
+}
+
+/* Shared Heirloom Brushed Antique Brass Layers (used by .pc-medallion & .pc-deal-medallion) */
+.pc-medallion-bezel {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background:
+    radial-gradient(ellipse 90% 60% at 32% 16%, rgba(255, 250, 224, 0.52), transparent 56%),
+    conic-gradient(
+      from 32deg,
+      #e8cc84 0deg,
+      #b88834 46deg,
+      #7f591c 92deg,
+      #c99c49 140deg,
+      #fbf0c7 188deg,
+      #c3923e 232deg,
+      #785318 286deg,
+      #d7af5d 328deg,
+      #e8cc84 360deg
+    );
+  box-shadow:
+    inset 0 1px 1.5px rgba(255, 252, 232, 0.68),
+    inset 0 -1.5px 2px rgba(56, 36, 8, 0.52);
+  pointer-events: none;
+}
+
+.pc-medallion-sheen {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.pc-medallion-sheen::after {
+  content: "";
+  position: absolute;
+  top: -30%;
+  left: -65%;
+  width: 48%;
+  height: 160%;
+  background: linear-gradient(
+    105deg,
+    transparent 0%,
+    rgba(255, 250, 226, 0.14) 36%,
+    rgba(255, 252, 238, 0.54) 50%,
+    rgba(255, 250, 226, 0.12) 64%,
+    transparent 100%
+  );
+  transform: skewX(-18deg) translateX(0);
+  opacity: 0;
+}
+
+.is-sheening > .pc-medallion-sheen::after {
+  animation: pc-brass-sheen 1100ms cubic-bezier(0.28, 0.05, 0.25, 1) forwards;
+}
+
+@keyframes pc-brass-sheen {
+  0%   { transform: skewX(-18deg) translateX(0%); opacity: 0; }
+  14%  { opacity: 0.95; }
+  82%  { opacity: 0.72; }
+  100% { transform: skewX(-18deg) translateX(460%); opacity: 0; }
+}
+
+.pc-medallion-enamel {
+  position: absolute;
+  inset: 4.5px;
+  border-radius: inherit;
+  background: radial-gradient(ellipse at 36% 24%, #fdf7e8 0%, #f5ead2 56%, #e8d8b5 100%);
+  color: #162822;
+  box-shadow:
+    0 0 0 1px rgba(74, 49, 12, 0.42),
+    inset 0 0 0 1px rgba(255, 252, 240, 0.74),
+    inset 0 0 0 3px rgba(176, 132, 54, 0.20),
+    inset 0 3px 7px rgba(46, 30, 8, 0.18);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  transition: background 420ms ease, color 340ms ease, box-shadow 380ms ease;
+}
+
+.pc-medallion[data-pose="playing"] .pc-medallion-enamel {
+  inset: 3px;
+}
+
+.pc-medallion[data-pose="choosing-me"] .pc-medallion-enamel,
+.pc-medallion.is-compact .pc-medallion-enamel {
+  inset: 3px;
+}
+
+/* Stage 1 · Recessed Emerald Baize Dealer Ring */
+.pc-medallion[data-pose="dealing"] .pc-medallion-enamel {
+  inset: 5px;
+  background: radial-gradient(circle at 50% 42%, #174c37 0%, #0d3224 68%, #082319 100%);
+  color: #faf2e0;
+  box-shadow:
+    0 0 0 1px rgba(74, 49, 12, 0.55),
+    inset 0 0 0 1.5px rgba(246, 218, 148, 0.28),
+    inset 0 6px 16px rgba(2, 12, 8, 0.55);
+}
+
+/* Stage 4 · Verdicts inside Antique Brass Bezel */
+.pc-medallion[data-verdict="made"] .pc-medallion-enamel {
+  background: linear-gradient(155deg, #fff6d4 0%, #f1c154 55%, #cf9025 100%);
+  color: #1c1304;
+  box-shadow:
+    0 0 0 1px rgba(96, 64, 14, 0.45),
+    inset 0 1px 2px rgba(255, 253, 240, 0.85),
+    inset 0 0 0 2.5px rgba(255, 245, 206, 0.35);
+}
+
+.pc-medallion[data-verdict="made"] .pc-m-v-pill {
+  background: #143628;
+  color: #ffeaac;
+}
+
+.pc-medallion[data-verdict="short"] .pc-medallion-enamel {
+  background: linear-gradient(158deg, #fdf0d2 0%, #ebc57d 100%);
+  color: #4b2406;
+  box-shadow:
+    0 0 0 1px rgba(126, 72, 16, 0.45),
+    inset 0 1px 2px rgba(255, 250, 232, 0.72),
+    inset 0 0 0 2px rgba(176, 102, 22, 0.24);
+}
+
+.pc-medallion[data-verdict="short"] .pc-m-v-pill {
+  background: rgba(142, 62, 14, 0.16);
+  color: #6b2908;
+  border: 1px solid rgba(142, 62, 14, 0.28);
+}
+
+.pc-medallion[data-verdict="set"] .pc-medallion-enamel {
+  background: linear-gradient(155deg, #d73f38 0%, #9b1c18 100%);
+  color: #fff7f4;
+  box-shadow:
+    0 0 0 1px rgba(84, 16, 14, 0.55),
+    inset 0 1px 2px rgba(255, 214, 208, 0.34),
+    inset 0 0 0 2.5px rgba(255, 218, 206, 0.18);
+}
+
+.pc-medallion[data-verdict="set"] .pc-m-v-pill {
+  background: #fff6f2;
+  color: #9b1c18;
+  box-shadow: 0 2px 6px rgba(42, 6, 6, 0.28);
+}
+
+/* Engraved Compass Suit Pips + Watch-Dial Hairline (Deal Medallion Pose) */
+.pc-medallion-compass {
+  position: absolute;
+  inset: 8px;
+  pointer-events: none;
+}
+
+.pc-medallion-compass::before {
+  content: "";
+  position: absolute;
+  inset: 13px;
+  border-radius: 999px;
+  border: 1px solid rgba(168, 124, 46, 0.24);
+  box-shadow: inset 0 0 0 1px rgba(255, 252, 240, 0.48);
+}
+
+.pc-medallion-compass .pc-cp {
+  position: absolute;
+  width: 11px;
+  height: 11px;
+  display: grid;
+  place-items: center;
+  opacity: 0.54;
+}
+
+.pc-medallion-compass .pc-cp svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.pc-medallion-compass .p-n { top: 1px; left: 50%; transform: translateX(-50%); color: #1a2d26; }
+.pc-medallion-compass .p-s { bottom: 1px; left: 50%; transform: translateX(-50%); color: #1a2d26; }
+.pc-medallion-compass .p-e { right: 3px; top: 50%; transform: translateY(-50%); color: #b51f2b; }
+.pc-medallion-compass .p-w { left: 3px; top: 50%; transform: translateY(-50%); color: #b51f2b; }
+
+/* Internal Medallion Faces */
+.pc-m-face {
+  position: absolute;
+  inset: 0;
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 6px 12px;
+  text-align: center;
+}
+
+.pc-m-face.is-active {
+  display: flex;
+}
+
+/* Face 1: Dealing Ring (Live House Deck + Gold Pulse Caption) */
+.pc-m-face-dealing {
+  gap: 3px;
+  padding: 4px;
+}
+
+.pc-m-deck-host .fch-shuffle-deck {
+  --deck-w: 56px;
+  --deck-h: 78px;
+  padding: 4px 24px 0;
+  gap: 0;
+}
+
+.pc-m-deck-host .fch-deck-stage {
+  transform: rotate(2deg);
+}
+
+.pc-m-dealing-caption {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font: 600 11px/1.15 system-ui, -apple-system, sans-serif;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  margin-top: 2px;
+  color: #f6eed9;
+}
+
+.pc-m-pulse {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #f4b942;
+  margin-right: 5px;
+  flex: none;
+}
+
+.pc-medallion[data-pose="dealing"] .pc-m-pulse {
+  animation: pc-pulse-soft 1.15s ease-in-out 3;
+}
+
+@keyframes pc-pulse-soft {
+  0%, 100% { transform: scale(0.85); opacity: 0.65; }
+  50% { transform: scale(1.22); opacity: 1; }
+}
+
+/* Face 2: Bidding Auction & Choose Trump Medallion */
+.pc-m-face-bidding {
+  gap: 3px;
+  padding: 8px 16px;
+}
+
+.pc-m-kicker {
+  font: 700 10px/1 system-ui, -apple-system, sans-serif;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  color: rgba(22, 41, 34, 0.66);
+}
+
+.pc-m-bid-main {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 6px;
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.pc-m-bid-value {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-family: var(--book);
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.05;
+  letter-spacing: -0.02em;
+  color: #162822;
+}
+
+.pc-m-bid-value .pip {
+  width: 0.86em;
+  height: 0.86em;
+  display: inline-block;
+  flex: none;
+}
+
+.pc-m-bid-value .pip.hearts,
+.pc-m-bid-value .pip.diamonds {
+  color: var(--red);
+}
+
+[data-contrast="true"] .pc-m-bid-value .pip.diamonds { color: var(--blue-suit); }
+[data-contrast="true"] .pc-m-bid-value .pip.clubs { color: var(--green-suit); }
+
+.pc-m-bid-holder {
+  font: 600 13px/1 system-ui, -apple-system, sans-serif;
+  color: rgba(22, 40, 34, 0.80);
+}
+
+.pc-m-bid-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 3px;
+}
+
+.pc-m-bid-dot {
+  width: 6.5px;
+  height: 6.5px;
+  border-radius: 50%;
+  background: #162822;
+  opacity: 0.22;
+  transition: transform 240ms var(--ease-verdict), opacity 200ms ease, background-color 200ms ease;
+}
+
+.pc-m-bid-dot.is-done { opacity: 0.45; }
+.pc-m-bid-dot.is-now {
+  opacity: 1;
+  background: #cf8c17;
+  transform: scale(1.38);
+}
+
+/* Compact 1-row Bidding / Choose-Trump Medallion on short or phone viewports */
+.pc-medallion.is-compact .pc-m-face-bidding,
+.pc-medallion[data-pose="choosing-me"] .pc-m-face-bidding {
+  flex-direction: row;
+  gap: 8px;
+  padding: 4px 14px;
+}
+
+.pc-medallion.is-compact .pc-m-kicker,
+.pc-medallion[data-pose="choosing-me"] .pc-m-kicker {
+  font-size: 9.5px;
+}
+
+.pc-medallion.is-compact .pc-m-bid-value,
+.pc-medallion[data-pose="choosing-me"] .pc-m-bid-value {
+  font-size: 16px;
+}
+
+.pc-medallion.is-compact .pc-m-bid-holder,
+.pc-medallion[data-pose="choosing-me"] .pc-m-bid-holder {
+  font-size: 12px;
+}
+
+.pc-medallion.is-compact .pc-m-bid-dots,
+.pc-medallion[data-pose="choosing-me"] .pc-m-bid-dots {
+  margin-top: 0;
+  gap: 4px;
+}
+
+.pc-medallion.is-compact .pc-m-bid-dot {
+  width: 5px;
+  height: 5px;
+}
+
+/* Face 3: Docked Contract Coin (carries .pc-slip & .fch-card-token) */
+.pc-m-face-contract {
+  flex-direction: row;
+  padding: 2px 10px;
+}
+
+.pc-medallion .pc-slip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  width: auto;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  box-shadow: none;
+  border-radius: 0;
+  color: #162822;
+  font: 700 12.5px/1 system-ui, -apple-system, sans-serif;
+  white-space: nowrap;
+}
+
+.pc-medallion .pc-slip > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0;
+  border: 0;
+  line-height: 1;
+}
+
+.pc-medallion .pc-slip > span + span {
+  border-left: 0;
+}
+
+.pc-medallion .pc-slip > span + span::before {
+  content: "·";
+  opacity: 0.38;
+  margin-right: 4px;
+  font-weight: 700;
+}
+
+.pc-medallion .pc-slip > span:first-child b::before {
+  content: none;
+}
+
+.pc-medallion .pc-slip .pc-c-who {
+  font: 700 12px/1 system-ui, -apple-system, sans-serif;
+  color: rgba(22, 40, 34, 0.78);
+}
+
+.pc-medallion .pc-slip .pc-c-bid {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-family: var(--book);
+  font-size: 14.5px;
+  font-weight: 700;
+  line-height: 1;
+  color: #142620;
+}
+
+.pc-medallion .pc-slip .pc-c-bid .pip {
+  width: 0.92em;
+  height: 0.92em;
+  display: inline-block;
+  flex: none;
+}
+
+.pc-medallion .pc-slip .pc-c-bid .pip.hearts,
+.pc-medallion .pc-slip .pc-c-bid .pip.diamonds,
+.pc-medallion .pc-slip .pc-c-call.red,
+.pc-medallion .pc-slip .pc-c-call .hearts,
+.pc-medallion .pc-slip .pc-c-call .diamonds {
+  color: var(--red);
+}
+
+[data-contrast="true"] .pc-medallion .pc-slip .diamonds,
+[data-contrast="true"] .pc-medallion .pc-slip .pip.diamonds {
+  color: var(--blue-suit);
+}
+
+[data-contrast="true"] .pc-medallion .pc-slip .clubs,
+[data-contrast="true"] .pc-medallion .pc-slip .pip.clubs {
+  color: var(--green-suit);
+}
+
+.pc-medallion .pc-slip .fch-card-token {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.08em;
+  font: 700 12.5px/1 system-ui, -apple-system, sans-serif;
+}
+
+.pc-medallion .pc-slip .fch-card-token .pip {
+  width: 0.84em;
+  height: 0.84em;
+  display: inline-block;
+  flex: none;
+  transform: none;
+}
+
+.pc-medallion .pc-slip .pc-c-partner {
+  font: 650 12px/1 system-ui, -apple-system, sans-serif;
+  color: #1a4736;
+}
+
+/* Face 4: Stage 4 Scoring Verdict */
+.pc-m-face-verdict {
+  flex-direction: row;
+  gap: 9px;
+  padding: 4px 14px;
+  white-space: nowrap;
+}
+
+.pc-m-v-lead {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-family: var(--book);
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.05;
+}
+
+.pc-m-v-lead .pip {
+  width: 0.9em;
+  height: 0.9em;
+  display: inline-block;
+  flex: none;
+}
+
+.pc-medallion:not([data-verdict="set"]) .pc-m-v-lead .pip.hearts,
+.pc-medallion:not([data-verdict="set"]) .pc-m-v-lead .pip.diamonds {
+  color: var(--red);
+}
+
+.pc-medallion[data-verdict="set"] .pc-m-v-lead .pip {
+  color: #fff3ef;
+}
+
+.pc-m-v-pill {
+  font: 800 12.5px/1 system-ui, -apple-system, sans-serif;
+  padding: 4.5px 9px;
+  border-radius: 999px;
+  letter-spacing: 0.01em;
+  background: rgba(20, 54, 40, 0.12);
+  color: #143628;
+  font-variant-numeric: tabular-nums;
+  transition: background-color 260ms ease, color 260ms ease, transform 280ms var(--ease-verdict);
+}
+
+/* Medallion Layout Anchors (participate in flow so controls never collide) */
+.pc-medallion-slot {
+  flex: none;
+  pointer-events: none;
+  width: 282px;
+  max-width: 92%;
+  height: 96px;
+}
+
+.pc-medallion-slot[data-slot="bidding"].is-medium {
+  height: 76px;
+}
+
+.pc-medallion-slot[data-slot="bidding"].is-compact,
+.pc-medallion-slot[data-slot="choosing-me"] {
+  width: min(312px, 94%);
+  height: 36px;
+}
+
+.pc-center:has(.pc-medallion-slot[data-slot="bidding"].is-compact) {
+  gap: 5px;
+}
+
+.pc-medallion-slot[data-slot="choosing-wait"] {
+  width: min(286px, 90%);
+  height: 84px;
+}
+
+.pc-medallion-slot[data-slot="scoring"] {
+  flex: 0 1 258px;
+  min-width: 164px;
+  width: 258px;
+  height: 52px;
+}
+
+/* ============================================================================
+   CIRCULAR HEIRLOOM BRUSHED-BRASS DEAL MEDALLION BUTTON
+   (Used for Live Lobby #btn-start-game.pc-lobby-deal-medallion & Game Win .deal-again)
+   ============================================================================ */
+
+.pc-deal-medallion,
+#btn-start-game.pc-lobby-deal-medallion {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 148px;
+  height: 148px;
+  min-width: 148px;
+  min-height: 148px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: #162822;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+  -webkit-user-select: none;
+  box-shadow:
+    0 8px 18px rgba(2, 13, 9, 0.50),
+    0 2px 5px rgba(2, 13, 9, 0.36),
+    0 0 0 1px rgba(68, 46, 12, 0.56);
+  transition: transform 160ms var(--ease-card-play), box-shadow 220ms ease, filter 180ms ease;
+}
+
+.pc-deal-medallion:focus-visible,
+#btn-start-game.pc-lobby-deal-medallion:focus-visible {
+  outline: 3px solid #f4e5b5;
+  outline-offset: 4px;
+}
+
+.pc-deal-medallion:active:enabled:not([aria-disabled="true"]):not([data-pending="true"]),
+#btn-start-game.pc-lobby-deal-medallion:active:enabled:not([aria-disabled="true"]):not([data-pending="true"]) {
+  transform: scale(0.965);
+  box-shadow:
+    0 3px 9px rgba(2, 13, 9, 0.54),
+    0 1px 2px rgba(2, 13, 9, 0.42);
+}
+
+.pc-deal-medallion:disabled,
+#btn-start-game.pc-lobby-deal-medallion:disabled {
+  cursor: default;
+  opacity: 0.56;
+  filter: saturate(0.45);
+  transform: none;
+  box-shadow: 0 3px 8px rgba(2, 13, 9, 0.30);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .pc-deal-medallion:enabled:not([aria-disabled="true"]):not([data-pending="true"]):hover,
+  #btn-start-game.pc-lobby-deal-medallion:enabled:not([aria-disabled="true"]):not([data-pending="true"]):hover {
+    transform: translateY(-2px) scale(1.022);
+    box-shadow:
+      0 14px 26px rgba(2, 13, 9, 0.54),
+      0 4px 10px rgba(2, 13, 9, 0.34);
+  }
+}
+
+.pc-deal-medallion-body {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 12px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.pc-deal-word {
+  font-family: var(--book);
+  font-size: 27px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1;
+  color: #162922;
+}
+
+.pc-deal-sub {
+  font: 700 10px/1.15 system-ui, -apple-system, sans-serif;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: rgba(22, 41, 34, 0.66);
+  max-width: 108px;
+}
+
+/* ============================================================================
+   STAGE 4 · PARLOR SCORING MAT, CONVERGED WON TRICKS & FULL-ART POINT CARDS
+   ============================================================================ */
+
+.pc-scoring-mat {
+  position: relative;
+  width: min(640px, 100%);
+  padding: 14px 18px 16px;
+  border-radius: 20px;
+  background: radial-gradient(ellipse at 50% 20%, rgba(12, 44, 33, 0.66) 0%, rgba(5, 22, 16, 0.72) 100%);
+  border: 1px solid rgba(236, 204, 134, 0.26);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 248, 224, 0.12),
+    inset 0 0 0 4px rgba(4, 16, 12, 0.16),
+    0 16px 34px rgba(2, 12, 9, 0.38);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  transition: opacity var(--dur-mat) var(--ease-glide), transform var(--dur-mat) var(--ease-glide);
+}
+
+[data-theme="light"] .pc-scoring-mat {
+  background: radial-gradient(ellipse at 50% 20%, rgba(14, 54, 40, 0.68) 0%, rgba(7, 30, 22, 0.76) 100%);
+  border-color: rgba(244, 216, 152, 0.34);
+}
+
+.pc-scoring-mat.is-clearing {
+  opacity: 0;
+  transform: scale(0.97);
+}
+
+.pc-score-converge-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  flex-wrap: nowrap;
+}
+
+/* Converged Physical Won Tricks Packet */
+.pc-won-pile-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+}
+
+.pc-won-pile {
+  position: relative;
+  width: 48px;
+  height: 66px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: default;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  transform-origin: center center;
+  transform: rotate(-2.5deg);
+  transition: transform 220ms var(--ease-card-play), opacity 240ms ease;
+}
+
+button.pc-won-pile {
+  cursor: pointer;
+}
+
+button.pc-won-pile:disabled {
+  cursor: default;
+  opacity: 0.76;
+}
+
+button.pc-won-pile:focus-visible {
+  outline: 3px solid #f4e5b5;
+  outline-offset: 5px;
+  border-radius: 7px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  button.pc-won-pile:enabled:not([aria-disabled="true"]):not([data-pending="true"]):hover {
+    transform: rotate(-1.5deg) translateY(-2px) scale(1.04);
+  }
+}
+
+.pc-won-pile-card {
+  position: absolute;
+  inset: 0;
+  border-radius: 5px;
+  overflow: hidden;
+  box-shadow: 0 3px 8px rgba(2, 14, 10, 0.48);
+  pointer-events: none;
+}
+
+.pc-won-pile-card > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.pc-won-pile-card:nth-child(1) { transform: translate(-2.5px, 2.5px) rotate(-4.5deg); }
+.pc-won-pile-card:nth-child(2) { transform: translate(1.8px, 1px) rotate(3deg); }
+.pc-won-pile-card:nth-child(3) { transform: translate(0, 0) rotate(0deg); }
+
+.pc-won-pile-caption {
+  font: 600 11px/1.15 system-ui, -apple-system, sans-serif;
+  color: rgba(246, 239, 224, 0.88);
+  background: rgba(6, 20, 15, 0.68);
+  padding: 3px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+  max-width: 152px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pc-won-pile-progress {
+  width: 96px;
+  height: 2.5px;
+  border-radius: 999px;
+  background: rgba(255, 242, 212, 0.16);
+  overflow: hidden;
+}
+
+.pc-won-pile-progress-fill {
+  width: 100%;
+  height: 100%;
+  background: linear-gradient(90deg, rgba(255, 218, 136, 0.62), #f4b942);
+  transform-origin: left center;
+  transform: scaleX(0);
+  will-change: transform;
+}
+
+.pc-won-pile-wrap.is-paused .pc-won-pile-progress-fill {
+  opacity: 0.48;
+}
+
+/* Sides Layout inside Parlor Scoring Mat */
+.pc-score-sides {
+  width: 100%;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.pc-score-divider {
+  width: 1px;
+  align-self: stretch;
+  min-height: 76px;
+  background: linear-gradient(180deg, transparent, rgba(236, 204, 134, 0.30), transparent);
+  flex: none;
+}
+
+.pc-scoring-mat .pitch-felt-group {
+  flex: 1 1 180px;
+  min-width: 0;
+  padding: 0;
+  border-top: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.pc-scoring-mat .pitch-felt-line {
+  width: 100%;
+  justify-content: center;
+  gap: 7px;
+  font-size: 13.5px;
+  color: rgba(246, 239, 224, 0.90);
+}
+
+.pc-scoring-mat .pitch-felt-line b {
+  color: #ffe39c;
+  font-variant-numeric: tabular-nums;
+}
+
+.pc-scoring-mat .pitch-felt-marks {
+  margin-top: 0;
+  margin-inline: 0;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: flex-end;
+  gap: 12px 7px;
+  padding-bottom: 12px;
+}
+
+/* Real Full-Art House Deck Point Cards inside Scoring Mat */
+.pc-scoring-mat .pitch-point-chip {
+  position: relative;
+  flex: 0 0 auto;
+  width: var(--score-card-w, 56px);
+  padding: 0;
+  gap: 0;
+  overflow: visible;
+  transition: transform 320ms var(--ease-card-play), opacity 380ms ease;
+}
+
+.pc-scoring-mat.has-three-sides .pitch-point-chip {
+  --score-card-w: 46px;
+}
+
+.pc-scoring-mat .pitch-mark-face {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 5 / 7;
+  padding: 0;
+  border-radius: 7px;
+  overflow: hidden;
+  background: linear-gradient(155deg, var(--trump-top), var(--trump-bot));
+  border: 1px solid rgba(26, 30, 28, 0.24);
+  box-shadow: -2px 3px 9px rgba(4, 14, 10, 0.42), 0 1px 3px rgba(0, 0, 0, 0.24);
+  transition: box-shadow 220ms ease;
+}
+
+.pc-scoring-mat .pitch-mark-face .pc-paper,
+.pc-scoring-mat .pitch-mark-face .pc-paper .paper,
+.pc-scoring-mat .pitch-mark-face > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* Classic 4-point "Game" Emblem Card (no single card face) */
+.pc-scoring-mat .pitch-game-point .pitch-mark-face {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 4px;
+  background: linear-gradient(155deg, #fdf7e8 0%, #ede0c0 100%);
+  color: #162822;
+  font-family: var(--book);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.pc-scoring-mat .pitch-mark-value {
+  position: absolute;
+  left: 50%;
+  bottom: -10px;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2.5px 6.5px;
+  border-radius: 999px;
+  background: #0d2b20;
+  color: #f6eedc;
+  border: 1px solid rgba(255, 240, 200, 0.38);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.36);
+  font: 800 10.5px/1 system-ui, -apple-system, sans-serif;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  text-decoration: none;
+  z-index: 2;
+  transition: background-color 220ms ease, color 220ms ease, transform 240ms var(--ease-verdict);
+}
+
+.pc-scoring-mat button.pitch-point-chip .pitch-mark-value {
+  text-decoration: none;
+}
+
+.pc-scoring-mat .pitch-point-chip.is-counting {
+  transform: translateY(-9px) scale(1.07);
+  z-index: 4;
+}
+
+.pc-scoring-mat .pitch-point-chip.is-counting .pitch-mark-face {
+  box-shadow: 0 0 0 2.5px #f4b942, 0 12px 24px rgba(244, 185, 66, 0.36);
+}
+
+.pc-scoring-mat .pitch-point-chip.is-counting .pitch-mark-value {
+  background: #f4b942;
+  color: #191206;
+  border-color: #fff2c4;
+  transform: translateX(-50%) scale(1.12);
+}
+
+.pc-scoring-mat .pitch-point-chip.is-muted-set {
+  opacity: 0.48;
+}
+
+.pc-scoring-mat .pitch-point-chip.is-muted-set .pitch-mark-value {
+  background: rgba(112, 34, 32, 0.90);
+  color: #ffd5d0;
+  border-color: rgba(255, 175, 168, 0.36);
+}
+
+.pc-scoring-mat .pitch-point-chip.pitch-combined {
+  flex-direction: column;
+  width: var(--score-card-w, 56px);
+}
+
+.pc-scoring-mat .pitch-point-chip.pitch-combined .pitch-mark-face {
+  width: 100%;
+}
+
+.pc-scoring-mat .pitch-point-chip.pitch-combined .pitch-mark-value {
+  display: inline-flex;
+  gap: 4px;
+  font-size: 9.5px;
+  padding: 2px 5px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .pc-scoring-mat button.pitch-point-chip:not(:disabled):not([aria-disabled="true"]):hover .pitch-mark-face {
+    transform: translateY(-2px);
+    box-shadow: 0 0 0 2px rgba(255, 223, 151, 0.90), 0 6px 14px rgba(2, 16, 12, 0.50);
+  }
+  .pc-scoring-mat button.pitch-point-chip:not(:disabled):not([aria-disabled="true"]):hover .pitch-mark-value {
+    border-color: #ffe39c;
+    color: #fff5d4;
+  }
+}
+
+.pc-scoring-mat .pitch-felt-note {
+  font-size: 12px;
+  color: #d6e8dc;
+  text-align: center;
+  margin-top: 0;
+}
+
+.pc-scoring-mat > .pitch-felt-note {
+  border-top: 1px solid rgba(236, 204, 134, 0.18);
+  padding-top: 7px;
+  width: 100%;
+}
+
+.pc-scoring-mat .pc-hands-down {
+  margin: 0 0 2px;
+}
+
+.pc-scoring-mat:has(.pc-hands-down) {
+  padding: 10px 16px 12px;
+  gap: 8px;
+}
+
+.pc-scoring-mat:has(.pc-hands-down) .pitch-point-chip {
+  --score-card-w: 48px;
+}
+
+.pc-scoring-mat .pc-hands-down .pc-open-fan {
+  --size: clamp(22px, 6cqw, 34px);
+}
+
+.pc-scoring-mat .pc-hands-down .pc-open-fan.pc-away {
+  --size: clamp(18px, 5cqw, 26px);
+}
+
+/* Calm Gold Game-Win Banner */
+.pc-victory.pc-victory-pill {
+  font-family: var(--book);
+  font-size: clamp(16px, 2.2vw, 20px);
+  font-weight: 700;
+  color: #ffe9aa;
+  background: rgba(7, 25, 19, 0.78);
+  border: 1px solid rgba(232, 190, 99, 0.44);
+  border-radius: 999px;
+  padding: 5px 16px;
+  box-shadow: 0 6px 18px rgba(2, 14, 10, 0.34);
+  letter-spacing: -0.01em;
+}
+
+/* ============================================================================
+   3D PHYSICAL FLIGHT LAYER & BUOYANT FLOATING SCORE CHIPS
+   ============================================================================ */
+
+.pc-fx-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.pc-phys-card {
+  position: absolute;
+  left: 0;
+  top: 0;
+  perspective: 900px;
+  transform-origin: center center;
+  will-change: transform;
+}
+
+.pc-phys-flipper {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  transform-style: preserve-3d;
+  will-change: transform;
+}
+
+.pc-phys-side {
+  position: absolute;
+  inset: 0;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  border-radius: 7px;
+  overflow: hidden;
+}
+
+.pc-phys-side.is-front {
+  transform: rotateY(0deg);
+}
+
+.pc-phys-side.is-back {
+  transform: rotateY(180deg);
+}
+
+.pc-phys-side > svg,
+.pc-phys-side .pc-paper,
+.pc-phys-side .pc-paper .paper {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.pc-float-chip {
+  position: absolute;
+  left: 0;
+  top: 0;
+  font: 800 13.5px/1 system-ui, -apple-system, sans-serif;
+  font-variant-numeric: tabular-nums;
+  padding: 4.5px 10px;
+  border-radius: 999px;
+  white-space: nowrap;
+  box-shadow: 0 8px 18px rgba(0, 0, 0, 0.40);
+  will-change: transform, opacity;
+  z-index: 24;
+}
+
+.pc-float-chip.is-plus3 {
+  background: linear-gradient(180deg, #ffe291 0%, #efb035 100%);
+  color: #1c1304;
+  border: 1.5px solid #fff7d8;
+}
+
+.pc-float-chip.is-plus1 {
+  background: #fbf6ea;
+  color: #113025;
+  border: 1.5px solid #cde9d9;
+}
+
+.pc-float-chip.is-minus {
+  background: linear-gradient(180deg, #e74c45 0%, #b31f1b 100%);
+  color: #fff8f6;
+  border: 1.5px solid #ffc4be;
+  font-size: 15px;
+  padding: 5.5px 12px;
+}
+
+.pc-float-chip.is-celebrate {
+  background: linear-gradient(180deg, #ffeaab 0%, #dfa024 100%);
+  color: #1c1202;
+  border: 1.5px solid #fff9e4;
+  font-size: 13.5px;
+  padding: 5px 12px;
+}
+
+/* ============================================================================
+   RESPONSIVE COMPACTNESS FOR SCORING MAT & DEAL MEDALLION
+   ============================================================================ */
+
+@container pitch-score (max-width: 560px) {
+  .pc-scoring-mat {
+    padding: 9px 11px 11px;
+    gap: 7px;
+    border-radius: 16px;
+  }
+  .pc-score-converge-row {
+    gap: 10px;
+  }
+  .pc-score-divider {
+    display: none;
+  }
+  .pc-scoring-mat .pitch-felt-marks {
+    gap: 10px 5px;
+    padding-bottom: 10px;
+  }
+  .pc-scoring-mat .pitch-point-chip {
+    --score-card-w: 42px;
+  }
+  .pc-scoring-mat:has(.pc-hands-down) .pitch-point-chip {
+    --score-card-w: 39px;
+  }
+  .pc-scoring-mat .pc-hands-down {
+    font-size: 12.5px;
+    gap: 8px;
+  }
+  .pc-scoring-mat .pc-hands-down .pc-open-fan {
+    --size: 25px;
+  }
+  .pc-scoring-mat .pc-hands-down .pc-open-fan.pc-away {
+    --size: 21px;
+  }
+  .pc-won-pile {
+    width: 36px;
+    height: 50px;
+  }
+  .pc-won-pile-caption {
+    font-size: 9.5px;
+    padding: 2px 6px;
+    max-width: 142px;
+  }
+  .pc-won-pile-progress {
+    width: 78px;
+  }
+  .pc-medallion-slot[data-slot="scoring"] {
+    flex: 1 1 176px;
+    min-width: 156px;
+    max-width: 230px;
+    height: 44px;
+  }
+  .pc-medallion[data-pose="scoring"] .pc-m-face-verdict {
+    gap: 6px;
+    padding: 3px 10px;
+  }
+  .pc-medallion[data-pose="scoring"] .pc-m-v-lead {
+    font-size: 13px;
+  }
+  .pc-medallion[data-pose="scoring"] .pc-m-v-pill {
+    font-size: 11px;
+    padding: 3.5px 7px;
+  }
+  .pc-deal-medallion {
+    width: 114px;
+    height: 114px;
+    min-width: 114px;
+    min-height: 114px;
+  }
+  .pc-deal-medallion .pc-deal-word {
+    font-size: 21px;
+  }
+}
+
+@container pitch-score (max-height: 460px) {
+  .pc-scoring-mat {
+    padding: 8px 12px 10px;
+    gap: 6px;
+  }
+  .pc-scoring-mat .pitch-point-chip {
+    --score-card-w: 40px;
+  }
+  .pc-won-pile {
+    width: 36px;
+    height: 50px;
+  }
+  .pc-medallion-slot[data-slot="scoring"] {
+    height: 44px;
+  }
+  .pc-deal-medallion {
+    width: 106px;
+    height: 106px;
+    min-width: 106px;
+    min-height: 106px;
+  }
+  .pc-deal-medallion .pc-deal-word {
+    font-size: 20px;
+  }
+}
+
+/* ============================================================================
+   REDUCED MOTION PARITY
+   ============================================================================ */
+
+@media (prefers-reduced-motion: reduce) {
+  .pc-medallion,
+  .pc-medallion-enamel,
+  .pc-deal-medallion,
+  #btn-start-game.pc-lobby-deal-medallion,
+  .pc-chair-score,
+  .pc-scoring-mat,
+  .pc-won-pile,
+  .pc-scoring-mat .pitch-point-chip,
+  .pc-scoring-mat .pitch-mark-value,
+  .pc-m-bid-dot,
+  .pc-m-v-pill {
+    transition-duration: 0.01ms !important;
+  }
+  .pc-medallion[data-pose="dealing"] .pc-m-pulse,
+  .is-sheening > .pc-medallion-sheen::after,
+  .pc-medallion.is-verdict-bloom {
+    animation: none !important;
+  }
+}

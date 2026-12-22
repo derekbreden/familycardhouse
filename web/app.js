@@ -6,6 +6,7 @@ import { VideoHangout } from './video.js';
 import { roadBack } from './games/pitch-deck.js';
 import { renderSeatPod, openPaperPadOverlay, clearTableToast } from './games/common.js';
 import { mountWhileWeVisit, cleanupBetweenHands } from './games/between.js';
+import { renderDealMedallionContent, cleanupMedallion } from './games/medallion.js';
 import { renderPitch } from './games/pitch.js';
 import { renderTiles } from './games/tiles.js';
 import { renderNerts } from './games/nerts.js';
@@ -919,8 +920,25 @@ function refreshDealBar() {
   const verb = ['tiles', 'rolling_green'].includes(g.kind) ? 'Start' : 'Deal';
   const arrangement = { 4: 'Fixed partners', 5: 'Call a partner', 6: rules?.six_player_teams === '2v2v2' ? 'Three teams of 2' : 'Two teams of 3' };
   el('rules-partners').textContent = g.kind === 'pitch' && arrangement[players] || (live ? '' : playerRange(g));
-  show('btn-start-game', host && open && !live && need <= 0);
-  el('btn-start-game').textContent = verb + ' for ' + count;
+  const canDeal = host && open && !live && need <= 0;
+  show('btn-start-game', canDeal);
+  const startBtn = el('btn-start-game');
+  const dealLabel = verb + ' for ' + count;
+  if (g.kind === 'pitch' && canDeal) {
+    startBtn.classList.add('pc-lobby-deal-medallion');
+    startBtn.dataset.dealLabel = dealLabel;
+    renderDealMedallionContent(startBtn, {
+      word: 'Deal',
+      sub: `${count}-handed Pitch`,
+      ariaLabel: dealLabel,
+    });
+  } else {
+    startBtn.classList.remove('pc-lobby-deal-medallion');
+    delete startBtn.dataset.medallionKey;
+    delete startBtn.dataset.dealLabel;
+    startBtn.removeAttribute('aria-label');
+    startBtn.textContent = dealLabel;
+  }
   updateDealAvailability();
   let status = '';
   if (live) status = 'In progress';
@@ -1004,6 +1022,7 @@ async function leaveTable() {
   for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
   syncLobbyVisit(false);
   cleanupBetweenHands(el('game-root'));
+  cleanupMedallion(el('game-root'));
   el('game-root').replaceChildren();
   state.activeView = null;
   show('app-shell', false);
@@ -1025,7 +1044,7 @@ async function deal() {
     if (state.joining.size) {
       if (!await confirmChoice({
         title: 'Start ' + name + ' for ' + seats.length + '?',
-        action: el('btn-start-game').textContent, message: joiningNotice() + ' They won’t be in this deal.',
+        action: el('btn-start-game').dataset.dealLabel || el('btn-start-game').textContent, message: joiningNotice() + ' They won’t be in this deal.',
       })) return refreshDealBar();
       const current = playingSeats();
       if (game_id !== state.house.game_id || current.length !== seats.length ||

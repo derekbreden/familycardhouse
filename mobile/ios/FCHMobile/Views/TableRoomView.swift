@@ -127,7 +127,7 @@ struct TableRoomView: View {
                                 }
                             }
                         }
-                        if view.finished {
+                        if view.finished && view.kind != .pitch {
                             Button(room.isAdmin ? "Next game" : "Back to everyone") {
                                 HouseHaptics.light()
                                 session.returnToLobbyAfterGame()
@@ -751,10 +751,23 @@ struct TableRoomView: View {
             if room.openGame != nil {
                 let eligible = room.seats.first(where: { $0.id == room.yourSeatID })?.role.canPlay == true
                 if room.isAdmin && ready {
-                    let action = kind == .tiles || kind == .rollingGreen ? "Start" : "Deal"
-                    Button("\(action) for \(players.count)") { session.startLiveGame(in: room) }
-                        .buttonStyle(InvitationButton())
+                    if kind == .pitch {
+                        LobbyDealMedallionButton(
+                            title: "Deal",
+                            subtitle: "\(players.count)-handed Pitch",
+                            diameter: 148,
+                            accessibilityLabel: "Deal for \(players.count)"
+                        ) {
+                            session.startLiveGame(in: room)
+                        }
                         .disabled(!room.isConnected || room.updatingGame)
+                        .padding(.vertical, 6)
+                    } else {
+                        let action = kind == .tiles || kind == .rollingGreen ? "Start" : "Deal"
+                        Button("\(action) for \(players.count)") { session.startLiveGame(in: room) }
+                            .buttonStyle(InvitationButton())
+                            .disabled(!room.isConnected || room.updatingGame)
+                    }
                 } else if room.hasSeat && !ready {
                     let count = kind.minPlayers - players.count
                     Text(count == 1 ? "Waiting for one more player" : "Waiting for \(count) more players")
@@ -815,6 +828,11 @@ struct TableRoomView: View {
         switch snapshot.kind {
         case .pitch:
             if let state = snapshot.pitchState() {
+                let liveFinish: PitchLiveFinishAction? = presence.isSolo ? nil : PitchLiveFinishAction(
+                    title: liveRoom?.isAdmin == true ? "Next game" : "Back to everyone",
+                    subtitle: liveRoom?.isAdmin == true ? "Return to lobby" : "Back to the call",
+                    perform: { session.returnToLobbyAfterGame() }
+                )
                 PitchGameView(
                     snapshot: snapshot,
                     state: state,
@@ -827,6 +845,7 @@ struct TableRoomView: View {
                         review = PitchTrickReview(trick: trick, prefs: session.personalPrefs,
                                                   equalJokers: state.rules.firstJokerHigh, name: session.tableName)
                     },
+                    liveFinishAction: liveFinish,
                     onAction: { session.submitTableAction($0) }
                 )
             }

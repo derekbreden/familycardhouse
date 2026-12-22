@@ -19,12 +19,237 @@ struct PitchCount {
     }
 }
 
+// MARK: - Parlor Scoring Plan (All Modes: 4p, 5p + Laid Hands, 6p 3v3, 6p 2v2v2; 13pt / 10pt / 4pt)
+
+struct ParlorScoringCardEntry: Identifiable, Equatable {
+    let key: String
+    let groupIndex: Int
+    let isBiddingSide: Bool
+    let members: [String]
+    let card: WireCard?
+    let fallbackLabel: String
+    let points: Int
+    let isLaidHand: Bool
+    let laidSeat: String?
+    let trickNumber: Int?
+    let category: String
+
+    var id: String { key }
+}
+
+struct ParlorLaidHandGroup: Identifiable, Equatable {
+    let seat: String
+    let displayName: String
+    let cards: [ParlorScoringCardEntry]
+
+    var id: String { seat }
+}
+
+struct ParlorScoringGroup: Identifiable, Equatable {
+    let id: Int
+    let isBiddingSide: Bool
+    let members: [String]
+    let title: String
+    let takenCards: [ParlorScoringCardEntry]
+    let laidHands: [ParlorLaidHandGroup]
+    let totalPoints: Int
+    let detailNote: String?
+
+    var allPeelCards: [ParlorScoringCardEntry] { takenCards }
+    var allPointCards: [ParlorScoringCardEntry] {
+        takenCards + laidHands.flatMap { $0.cards.filter { $0.points > 0 } }
+    }
+    var allRenderedCards: [ParlorScoringCardEntry] {
+        takenCards + laidHands.flatMap(\.cards)
+    }
+}
+
+struct ParlorScoringPlan: Equatable {
+    let groups: [ParlorScoringGroup]
+    let deadLabels: [String]
+    let peelOrder: [ParlorScoringCardEntry]
+    let countOrder: [ParlorScoringCardEntry]
+
+    static func build(
+        state: PitchSeatState,
+        ledger: PitchHandLedgerWire,
+        tricks: [PitchCompletedTrickWire],
+        seatID: String,
+        tableSeats: TableSeatFormatting
+    ) -> ParlorScoringPlan {
+        func seatName(_ id: String) -> String {
+            id == seatID ? "You" : tableSeats.displayName(id, selfSeatID: seatID)
+        }
+
+        func joinNames(_ ids: [String]) -> String {
+            let words = ids.map(seatName)
+            if words.count < 3 { return words.joined(separator: " & ") }
+            return words.dropLast().joined(separator: ", ") + " & " + (words.last ?? "")
+        }
+
+        func pips(for members: [String]) -> Int? {
+            guard !tricks.isEmpty, ledger.awards.contains(where: { $0.category == "game" }) else { return nil }
+            let plays = tricks.filter { members.contains($0.winner) }.flatMap(\.plays)
+            let values: [WireRank: Int] = [.ten: 10, .ace: 4, .king: 3, .queen: 2, .jack: 1]
+            return plays.reduce(0) { total, play in
+                total + (play.card.rank.flatMap { values[$0] } ?? 0)
+            }
+        }
+
+        let teams = PitchScorePadBuilder.columns(for: state, seatID: seatID, tableSeats: tableSeats)
+        let teamArrays = teams.columns.compactMap { teams.teamMembers[$0.id] }
+        let bidder = ledger.highBidder
+        let partners = state.seats.count == 5
+            ? [ledger.partner].compactMap { $0 }
+            : (teamArrays.first { $0.contains(bidder) } ?? []).filter { $0 != bidder }
+        let bidders = [bidder] + partners
+        let others = teamArrays.filter { !$0.contains(where: bidders.contains) }
+        let rawGroups: [[String]] = [bidders] + (state.seats.count == 5 ? [others.flatMap { $0 }] : others)
+
+        let categoryRank = ["three", "off_three", "high", "jack", "off_jack", "high_joker", "low_joker", "ten", "low", "game"]
+        func sortOrder(_ award: PitchPointAwardWire) -> (Int, Int) {
+            let idx = categoryRank.firstIndex(of: award.category) ?? 99
+            return (-award.points, idx)
+        }
+
+        var builtGroups: [ParlorScoringGroup] = []
+        for (groupIdx, members) in rawGroups.enumerated() {
+            let isBid = groupIdx == 0
+            let memberAwards = ledger.awards
+                .filter { $0.wonBy.map(members.contains) == true }
+                .sorted { sortOrder($0) < sortOrder($1) }
+
+            let groupLaidHands = state.laidHands.filter { members.contains($0.seat) }
+            let laidCardIDs = Set(groupLaidHands.flatMap(\.cards).map(\.id))
+
+            // Deduplicate awards sharing one physical card (e.g. classic 4-point High + Jack)
+            var seenCardIDs = Set<UInt32>()
+            var takenEntries: [ParlorScoringCardEntry] = []
+            var pointsByCardID: [UInt32: (points: Int, category: String)] = [:]
+
+            for award in memberAwards {
+                if let cid = award.card?.id {
+                    let prev = pointsByCardID[cid]
+                    pointsByCardID[cid] = ((prev?.points ?? 0) + award.points, prev?.category ?? award.category)
+                }
+            }
+
+            for award in memberAwards {
+                if let card = award.card {
+                    guard seenCardIDs.insert(card.id).inserted else { continue }
+                    guard !laidCardIDs.contains(card.id) else { continue }
+                    let combinedPts = pointsByCardID[card.id]?.points ?? award.points
+                    let trickNum = tricks.first(where: { $0.plays.contains(where: { $0.card.id == card.id }) })?.number
+                    takenEntries.append(ParlorScoringCardEntry(
+                        key: "g\(groupIdx)-c\(card.id)",
+                        groupIndex: groupIdx,
+                        isBiddingSide: isBid,
+                        members: members,
+                        card: card,
+                        fallbackLabel: award.label,
+                        points: combinedPts,
+                        isLaidHand: false,
+                        laidSeat: nil,
+                        trickNumber: trickNum,
+                        category: award.category
+                    ))
+                } else {
+                    takenEntries.append(ParlorScoringCardEntry(
+                        key: "g\(groupIdx)-cat-\(award.category)",
+                        groupIndex: groupIdx,
+                        isBiddingSide: isBid,
+                        members: members,
+                        card: nil,
+                        fallbackLabel: award.label,
+                        points: award.points,
+                        isLaidHand: false,
+                        laidSeat: nil,
+                        trickNumber: nil,
+                        category: award.category
+                    ))
+                }
+            }
+
+            // Re-sort taken entries strictly by combined point value desc (3-pt first!)
+            takenEntries.sort { lhs, rhs in
+                if lhs.points != rhs.points { return lhs.points > rhs.points }
+                let li = categoryRank.firstIndex(of: lhs.category) ?? 99
+                let ri = categoryRank.firstIndex(of: rhs.category) ?? 99
+                return li < ri
+            }
+
+            let laidGroups: [ParlorLaidHandGroup] = groupLaidHands.map { hand in
+                let entries = hand.cards.map { card in
+                    let info = pointsByCardID[card.id]
+                    return ParlorScoringCardEntry(
+                        key: "g\(groupIdx)-laid-\(hand.seat)-c\(card.id)",
+                        groupIndex: groupIdx,
+                        isBiddingSide: isBid,
+                        members: members,
+                        card: card,
+                        fallbackLabel: "",
+                        points: info?.points ?? 0,
+                        isLaidHand: true,
+                        laidSeat: hand.seat,
+                        trickNumber: nil,
+                        category: info?.category ?? "laid"
+                    )
+                }
+                return ParlorLaidHandGroup(seat: hand.seat, displayName: seatName(hand.seat), cards: entries)
+            }
+
+            let totalPts = memberAwards.reduce(0) { $0 + $1.points }
+            let lowOwner = memberAwards.first { $0.category == "low" }?.wonBy
+            let lowText = lowOwner.map { seatName($0) + (state.rules.lowToCaptor ? " took the two" : " kept the two") }
+            let pipText = pips(for: members).map { "\($0) " + ($0 == 1 ? "pip" : "pips") }
+            let note = [lowText, pipText].compactMap { $0 }.joined(separator: " · ")
+
+            builtGroups.append(ParlorScoringGroup(
+                id: groupIdx,
+                isBiddingSide: isBid,
+                members: members,
+                title: joinNames(members),
+                takenCards: takenEntries,
+                laidHands: laidGroups,
+                totalPoints: totalPts,
+                detailNote: note.isEmpty ? nil : note
+            ))
+        }
+
+        let dead = ledger.awards.filter { $0.wonBy == nil }.map { "\($0.label) (\($0.points))" }
+        let peel = builtGroups.flatMap(\.allPeelCards)
+
+        // Made: count bidding side first, then defenders.
+        // Set: count defenders first (bidding side stays uncounted and mutes in warning amber -> Set).
+        let countSeq: [ParlorScoringCardEntry] = {
+            if ledger.bidMade {
+                return builtGroups.flatMap { group in
+                    group.allPointCards.sorted { $0.points > $1.points }
+                }
+            } else {
+                return builtGroups.filter { !$0.isBiddingSide }.flatMap { group in
+                    group.allPointCards.sorted { $0.points > $1.points }
+                }
+            }
+        }()
+
+        return ParlorScoringPlan(
+            groups: builtGroups,
+            deadLabels: dead,
+            peelOrder: peel,
+            countOrder: countSeq
+        )
+    }
+}
+
+// MARK: - Real House Deck Point Cards Mat (Replaces Flat Chips Across All Modes)
+
 struct PitchHandTallySlipView: View {
     @Environment(\.tableSeats) private var tableSeats
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var counted = false
-    @State private var countedThrough = 0
     @State private var review: Selection?
+    @State private var handsDown = false
+
     let state: PitchSeatState
     let ledger: PitchHandLedgerWire
     let tricks: [PitchCompletedTrickWire]
@@ -35,11 +260,16 @@ struct PitchHandTallySlipView: View {
     let countWidth: CGFloat
     let arrival: ((String, WireCard) -> (CGPoint, CGFloat))?
     var onReviewPresentedChanged: ((Bool) -> Void)? = nil
-    @State private var handsDown = false
 
-    private var familyCount: Bool { state.seats.count == 5 && state.rules.pointsMode == "thirteen" }
-    private var followsCount: Bool { familyCount && arrival != nil && !reduceMotion }
-    private var countCardWidth: CGFloat { tight ? 40 : compact ? 46 : 58 }
+    // Optional Parlor Medallion Stage 4 orchestration hooks
+    var embedInParlorMat: Bool = false
+    var planOverride: ParlorScoringPlan? = nil
+    var landedCardKeys: Set<String>? = nil
+    var countingCardKey: String? = nil
+    var countedCardKeys: Set<String> = []
+    var muteBiddersForSet: Bool = false
+    var runningGroupTotals: [Int: Int]? = nil
+    var showGroupChrome: Bool = true
 
     private struct Selection: Identifiable {
         let trick: PitchCompletedTrickWire
@@ -47,87 +277,101 @@ struct PitchHandTallySlipView: View {
         var id: UInt32 { card.id }
     }
 
+    private var plan: ParlorScoringPlan {
+        planOverride ?? ParlorScoringPlan.build(
+            state: state,
+            ledger: ledger,
+            tricks: tricks,
+            seatID: seatID,
+            tableSeats: tableSeats
+        )
+    }
+
     private func name(_ id: String) -> String {
         id == seatID ? "You" : tableSeats.displayName(id, selfSeatID: seatID)
     }
 
-    private func names(_ ids: [String]) -> String {
-        let words = ids.map(name)
-        if words.count < 3 { return words.joined(separator: " & ") }
-        return words.dropLast().joined(separator: ", ") + " & " + (words.last ?? "")
+    private var cardWidth: CGFloat {
+        if tight { return 42 }
+        if compact { return 48 }
+        return 54
     }
 
-    private var groups: [[String]] {
-        let teams = PitchScorePadBuilder.columns(for: state, seatID: seatID, tableSeats: tableSeats)
-        let ids = teams.columns.compactMap { teams.teamMembers[$0.id] }
-        let bidder = ledger.highBidder
-        let partners = state.seats.count == 5 ? [ledger.partner].compactMap { $0 }
-            : (ids.first { $0.contains(bidder) } ?? []).filter { $0 != bidder }
-        let bidders = [bidder] + partners
-        let other = ids.filter { !$0.contains(where: bidders.contains) }
-        return [bidders] + (state.seats.count == 5 ? [other.flatMap { $0 }] : other)
+    private var sideBySide: Bool {
+        guard plan.groups.count == 2 else { return false }
+        let hasLaid = plan.groups.contains { !$0.laidHands.isEmpty }
+        guard !hasLaid else { return false }
+        let totalCards = plan.groups.reduce(0) { $0 + $1.takenCards.count }
+        let needed = CGFloat(max(1, totalCards)) * (cardWidth + 5) + 44
+        return countWidth >= max(336, needed)
     }
-
-    private func pips(for members: [String]) -> Int? {
-        guard !tricks.isEmpty, ledger.awards.contains(where: { $0.category == "game" }) else { return nil }
-        let plays = tricks.filter { members.contains($0.winner) }.flatMap(\.plays)
-        let values: [WireRank: Int] = [.ten: 10, .ace: 4, .king: 3, .queen: 2, .jack: 1]
-        return plays.reduce(0) { total, play in
-            total + (play.card.rank.flatMap { values[$0] } ?? 0)
-        }
-    }
-
-    private func points(_ n: Int) -> String { "\(n) " + (n == 1 ? "point" : "points") }
 
     var body: some View {
-        let bidder = ledger.highBidder
-        let contract = ledger.bidMoon ? "Moon" : String(ledger.bidAmount)
-        let delta = ledger.scoreDeltas[bidder] ?? 0
-        let dead = ledger.awards.filter { $0.wonBy == nil }.map { "\($0.label) (\($0.points))" }
-        VStack(alignment: .leading, spacing: tight ? 5 : 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 2) {
-                Text("\(name(bidder)) bid \(contract)")
-                Text(ledger.trump.textPresentationSymbol)
-                    .foregroundStyle(ledger.trump.feltTint(highContrast: prefs.highContrast))
-                    .accessibilityLabel("Trump \(ledger.trump.rawValue)")
-                Spacer(minLength: 5)
-                Text((ledger.bidMade ? "Made " : "Set ") + PitchScorePadBuilder.signed(delta))
-                    .foregroundStyle(ledger.bidMade ? Color(red: 1, green: 0.87, blue: 0.59) : Color(red: 1, green: 0.67, blue: 0.66))
-                    .fixedSize()
+        let scoringPlan = plan
+        VStack(alignment: sideBySide ? .center : .leading, spacing: tight ? 8 : 12) {
+            if !embedInParlorMat {
+                standaloneHeader
             }
-            .font(.system(size: compact ? 19 : 24, weight: .bold, design: .serif))
-            .accessibilityElement(children: .combine)
-            ForEach(Array(groups.enumerated()), id: \.offset) { i, members in
-                Rectangle().fill(Color.white.opacity(0.24)).frame(height: 1)
-                if familyCount {
-                    countingSide(members)
-                } else {
-                    side(members)
-                        .opacity(counted || reduceMotion ? 1 : 0.55)
-                        .offset(y: counted || reduceMotion ? 0 : -4)
-                        .animation(reduceMotion ? nil : .easeOut(duration: 0.36).delay(Double(i) * 0.22), value: counted)
+
+            if sideBySide, scoringPlan.groups.count == 2 {
+                HStack(alignment: .bottom, spacing: compact ? 12 : 16) {
+                    teamGroupView(scoringPlan.groups[0], availableWidth: (countWidth - 28) / 2, centered: true)
+                    Rectangle()
+                        .fill(
+                            LinearGradient(
+                                colors: [.clear, ParlorMedallionPalette.antiqueBorder.opacity(0.32), .clear],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        )
+                        .frame(width: 1, height: cardWidth * 1.4 + 14)
+                        .padding(.bottom, 22)
+                        .opacity(showGroupChrome ? 1 : 0)
+                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.36), value: showGroupChrome)
+                    teamGroupView(scoringPlan.groups[1], availableWidth: (countWidth - 28) / 2, centered: true)
                 }
+                .frame(maxWidth: .infinity)
+            } else {
+                VStack(alignment: .center, spacing: tight ? 10 : 14) {
+                    ForEach(Array(scoringPlan.groups.enumerated()), id: \.element.id) { idx, group in
+                        if idx > 0 {
+                            Rectangle()
+                                .fill(
+                                    LinearGradient(
+                                        colors: [.clear, ParlorMedallionPalette.antiqueBorder.opacity(0.28), .clear],
+                                        startPoint: .leading,
+                                        endPoint: .trailing
+                                    )
+                                )
+                                .frame(height: 1)
+                                .padding(.horizontal, 12)
+                                .opacity(showGroupChrome ? 1 : 0)
+                                .animation(reduceMotion ? nil : .easeInOut(duration: 0.34), value: showGroupChrome)
+                        }
+                        teamGroupView(group, availableWidth: countWidth, centered: true)
+                    }
+                }
+                .frame(maxWidth: .infinity)
             }
-            if !dead.isEmpty {
-                Text("Unclaimed · " + dead.joined(separator: ", "))
-                    .font(.system(size: compact ? 14 : 16, weight: .medium))
-                    .foregroundStyle(HousePalette.textSecondary)
+
+            if !scoringPlan.deadLabels.isEmpty {
+                Text("Unclaimed · " + scoringPlan.deadLabels.joined(separator: ", "))
+                    .font(.system(size: compact ? 12 : 13.5, weight: .medium))
+                    .foregroundStyle(HousePalette.textSecondary.opacity(0.86))
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity)
+                    .opacity(showGroupChrome ? 1 : 0)
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.32), value: showGroupChrome)
             }
         }
         .foregroundStyle(HousePalette.textPrimary)
         .onAppear {
-            counted = true
-            if followsCount {
-                withAnimation(.easeInOut(duration: 0.65)) { handsDown = true }
-            }
-        }
-        .task(id: review?.id) {
-            guard followsCount, review == nil else { return }
-            let longest = groups.map { PitchCount(ledger.awards, members: $0).ordered.count }.max() ?? 0
-            while countedThrough < longest {
-                do { try await Task.sleep(for: .milliseconds(countedThrough == 0 ? 1050 : 830)) }
-                catch { return }
-                countedThrough += 1
+            if arrival != nil && !reduceMotion {
+                withAnimation(ParlorMotion.cardToss(duration: 0.65, reduceMotion: false)) {
+                    handsDown = true
+                }
+            } else {
+                handsDown = true
             }
         }
         .sheet(item: $review) { selected in
@@ -153,256 +397,236 @@ struct PitchHandTallySlipView: View {
         }
     }
 
-    private func countingSide(_ members: [String]) -> some View {
-        let steps = PitchCount(ledger.awards, members: members)
-        let progress = followsCount ? countedThrough : steps.ordered.count
-        let moved = Set(steps.ordered.prefix(progress).compactMap { $0.card?.id })
-        let complete = progress >= steps.ordered.count
-        let awards = steps.ordered
-        let hands = state.laidHands.filter { members.contains($0.seat) }
-        let inHand = Set(hands.flatMap(\.cards).map(\.id))
-        let taken = awards.compactMap(\.card).filter { !inHand.contains($0.id) }
-        let low = awards.first { $0.category == "low" && !inHand.contains($0.card?.id ?? 0) }?.wonBy
-        let lowName = low.map(name)
-        let lowSuffix = state.rules.lowToCaptor ? "took the two" : "kept the two"
-        let hasLabels = !hands.isEmpty || lowName != nil
-        let groups = hands.count + (taken.isEmpty ? 0 : 1)
-        let gaps = max(0, taken.count + hands.flatMap(\.cards).count - groups)
-        let minPileW: CGFloat = hasLabels ? min(countWidth, 76) : countCardWidth
-        let pileCardCounts: [Int] = (taken.isEmpty ? [] : [taken.count]) + hands.map(\.cards.count)
-        let space = countWidth - CGFloat(groups) * countCardWidth - CGFloat(max(0, groups - 1)) * 12
-        let step = min(countCardWidth + 3, floor(space / CGFloat(max(1, gaps))))
-        let projectedRowWidth = pileCardCounts.reduce(CGFloat(0)) { acc, cnt in
-            let cardsW = countCardWidth + CGFloat(max(0, cnt - 1)) * max(0, step)
-            return acc + max(minPileW, cardsW)
-        } + CGFloat(max(0, groups - 1)) * 12
-        let separate = step < countCardWidth * 0.34 || projectedRowWidth > countWidth + 0.5
-        let layout = separate ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
-                              : AnyLayout(HStackLayout(alignment: .top, spacing: 12))
-        func pile(_ cards: [WireCard], caption: String?, subcaption: String? = nil, floorName: String?, seat: String?) -> some View {
-            let stride = separate ? countCardWidth + 3 : max(0, step)
-            let cardsSpan = countCardWidth + CGFloat(max(0, cards.count - 1)) * stride
-            let minW: CGFloat = (hasLabels && caption != nil) ? min(countWidth, 76) : countCardWidth
-            let span = min(countWidth, max(minW, cardsSpan))
-            return countPile(cards, seat: seat, caption: caption, subcaption: subcaption, floorName: floorName, labels: hasLabels,
-                             moved: moved, complete: complete)
-                .frame(minWidth: minW, alignment: .leading)
-                .frame(width: span, alignment: .leading)
+    private var standaloneHeader: some View {
+        let bidder = ledger.highBidder
+        let contract = ledger.bidMoon ? "Moon" : String(ledger.bidAmount)
+        let delta = ledger.scoreDeltas[bidder] ?? 0
+        return HStack(alignment: .firstTextBaseline, spacing: 2) {
+            Text("\(name(bidder)) bid \(contract)")
+            Text(ledger.trump.textPresentationSymbol)
+                .foregroundStyle(ledger.trump.feltTint(highContrast: prefs.highContrast))
+                .accessibilityLabel("Trump \(ledger.trump.rawValue)")
+            Spacer(minLength: 5)
+            Text((ledger.bidMade ? "Made " : "Set ") + PitchScorePadBuilder.signed(delta))
+                .foregroundStyle(ledger.bidMade ? Color(red: 1, green: 0.87, blue: 0.59) : Color(red: 1, green: 0.67, blue: 0.66))
+                .fixedSize()
         }
-        return VStack(alignment: .leading, spacing: tight ? 3 : 6) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(names(members))
-                Spacer(minLength: 2)
-                Text(points(steps.total(through: progress)))
-                    .bold().monospacedDigit().fixedSize()
-            }
-            .font(.system(size: compact ? 16 : 18, weight: .semibold))
-            .accessibilityElement(children: .combine)
-            layout {
-                if !taken.isEmpty { pile(taken, caption: lowName, subcaption: lowName != nil ? lowSuffix : nil, floorName: lowName, seat: nil) }
-                ForEach(hands, id: \.seat) { hand in
-                    let seatName = name(hand.seat)
-                    pile(hand.cards, caption: seatName, floorName: seatName, seat: hand.seat)
-                }
-            }
-        }
+        .font(.system(size: compact ? 19 : 24, weight: .bold, design: .serif))
+        .accessibilityElement(children: .combine)
     }
 
-    private func countPile(_ cards: [WireCard], seat: String?, caption: String?, subcaption: String? = nil, floorName: String?, labels: Bool,
-                           moved: Set<UInt32>, complete: Bool) -> some View {
-        let width = countCardWidth
-        let gaps = CGFloat(max(0, cards.count - 1))
-        let rise: CGFloat = tight ? 6 : 9
-        return VStack(alignment: .leading, spacing: 0) {
-            GeometryReader { box in
-                let step = min(width + 3, (box.size.width - width) / max(1, gaps))
-                let corner = box.frame(in: .named("pitchTable")).origin
-                ForEach(Array(cards.enumerated()), id: \.element.id) { i, card in
-                    let movedCard = moved.contains(card.id)
-                    let x = width / 2 + CGFloat(i) * step
-                    let y = width * 0.7 + rise
-                    let origin = handsDown ? nil : seat.flatMap { arrival?($0, card) }
-                    let award = ledger.awards.first { $0.card?.id == card.id }
-                    let face = PitchPaper(card: card, prefs: prefs, equalJokers: state.rules.firstJokerHigh,
-                                          width: width, onTable: true)
-                    let spoken = face.spokenName + (award.map { ", " + points($0.points) } ?? "")
-                    let paper = face
-                        .overlay(RoundedRectangle(cornerRadius: width * 0.08)
-                            .fill(.black.opacity(complete || movedCard ? 0 : 0.26))
-                            .transaction { $0.animation = nil })
-                        .accessibilityLabel(spoken)
-                    Group {
-                        if let trick = tricks.first(where: { $0.plays.contains(where: { $0.card.id == card.id }) }) {
-                            let shape = RoundedRectangle(cornerRadius: width * 0.08, style: .continuous)
-                            Button {
-                                HouseHaptics.light()
-                                review = Selection(trick: trick, card: card)
-                            } label: {
-                                paper
-                                    .overlay {
-                                        VStack(spacing: 0) {
-                                            Spacer(minLength: 0)
-                                            CardHandTone.feltMint.opacity(0.88)
-                                                .frame(height: 2.5)
-                                        }
-                                        .clipShape(shape)
-                                        .allowsHitTesting(false)
-                                    }
-                                    .overlay(shape.strokeBorder(CardHandTone.feltMint.opacity(0.55), lineWidth: 1))
+    private func teamGroupView(_ group: ParlorScoringGroup, availableWidth: CGFloat, centered: Bool) -> some View {
+        let displayedPoints: Int = {
+            if let running = runningGroupTotals?[group.id] {
+                return running
+            }
+            return group.totalPoints
+        }()
+        let ptsSuffix: String = {
+            if muteBiddersForSet && group.isBiddingSide {
+                return "Only \(group.totalPoints) " + (group.totalPoints == 1 ? "pt" : "pts")
+            }
+            return "\(displayedPoints) " + (displayedPoints == 1 ? "pt" : "pts")
+        }()
+
+        let hasTaken = !group.takenCards.isEmpty
+        let hasLaid = !group.laidHands.isEmpty
+
+        return VStack(alignment: centered ? .center : .leading, spacing: tight ? 10 : 14) {
+            if hasTaken || hasLaid {
+                let pilesWidth = max(cardWidth, availableWidth)
+                if hasLaid {
+                    VStack(alignment: .center, spacing: 10) {
+                        if hasTaken {
+                            cardsRow(group.takenCards, maxWidth: pilesWidth, showPipTags: true)
+                        }
+                        HStack(alignment: .top, spacing: 12) {
+                            ForEach(group.laidHands) { laid in
+                                VStack(spacing: 4) {
+                                    cardsRow(laid.cards, maxWidth: max(cardWidth, (pilesWidth - 12) / CGFloat(max(1, group.laidHands.count))), showPipTags: true)
+                                    Text(laid.displayName)
+                                        .font(.system(size: compact ? 11 : 12, weight: .semibold))
+                                        .foregroundStyle(HousePalette.textSecondary)
+                                        .lineLimit(1)
+                                }
                             }
-                            .buttonStyle(DirectTableButtonStyle())
-                            .accessibilityHint("Review trick \(trick.number)")
-                        } else {
-                            paper.accessibilityValue("In hand, " + (caption ?? ""))
                         }
-                    }
-                    .rotationEffect(.degrees(Double((i % 3) - 1) * 2))
-                    .offset(y: movedCard ? -rise : 0)
-                    .animation(reduceMotion ? nil : .easeOut(duration: 0.3), value: movedCard)
-                    .scaleEffect((origin?.1 ?? width) / width)
-                    .position(x: origin.map { $0.0.x - corner.x } ?? x,
-                              y: origin.map { $0.0.y - corner.y } ?? y)
-                }
-            }
-            .frame(height: width * 1.4 + rise + 3)
-            if labels {
-                let captionText = caption ?? " "
-                let basis = floorName ?? captionText
-                let captionSize = floorName != nil
-                    ? CGFloat(PlayerName.displayFontSize(for: basis, preferred: compact ? 13 : 15))
-                    : (compact ? 13 : 15)
-                let captionMinScale: CGFloat = floorName != nil
-                    ? CGFloat(PlayerName.minimumScaleFactor(for: basis, nominalSize: Double(captionSize)))
-                    : 1.0
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(captionText)
-                        .font(.system(size: captionSize, weight: .semibold))
-                        .lineLimit(1)
-                        .minimumScaleFactor(captionMinScale)
-                        .foregroundStyle(HousePalette.textSecondary)
-                    if let subcaption, !subcaption.isEmpty {
-                        Text(subcaption)
-                            .font(.system(size: compact ? 11 : 12, weight: .medium))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.85)
-                            .foregroundStyle(HousePalette.textSecondary.opacity(0.85))
-                    }
-                }
-            }
-        }
-    }
-
-    private func side(_ members: [String]) -> some View {
-        let order = ["high", "jack", "off_jack", "high_joker", "low_joker", "ten", "three", "off_three", "low", "game"]
-        let awards = ledger.awards.filter { $0.wonBy.map(members.contains) == true }
-            .sorted { (order.firstIndex(of: $0.category) ?? 0) < (order.firstIndex(of: $1.category) ?? 0) }
-        // In classic Pitch one card can earn both Jack and High or Low.
-        let marks = Dictionary(grouping: awards) { $0.card?.id }
-        let visible = awards.filter { marks[$0.card?.id]?.first == $0 }
-        let total = awards.reduce(0) { $0 + $1.points }
-        let low = awards.first { $0.category == "low" }?.wonBy
-        let kept = low.map { name($0) + (state.rules.lowToCaptor ? " took Low" : " kept Low") }
-        let count = pips(for: members).map { "\($0) " + ($0 == 1 ? "pip" : "pips") }
-        let detail = [kept, count].compactMap { $0 }.joined(separator: " · ")
-        return VStack(alignment: .leading, spacing: tight ? 3 : 5) {
-            HStack(alignment: .firstTextBaseline) {
-                Text(names(members))
-                Spacer(minLength: 2)
-                Text(points(total)).bold().fixedSize()
-            }
-            .font(.system(size: compact ? 16 : 18, weight: .semibold))
-            .accessibilityElement(children: .combine)
-            if !awards.isEmpty {
-                HStack(alignment: .top, spacing: 0) {
-                    ForEach(visible, id: \.category) { award in
-                        let credits = marks[award.card?.id] ?? [award]
-                        if let card = award.card,
-                           let trick = tricks.first(where: { $0.plays.contains(where: { $0.card.id == card.id }) }) {
-                            Button {
-                                HouseHaptics.light()
-                                review = Selection(trick: trick, card: card)
-                            } label: {
-                                mark(award, credits: credits, isInteractive: true)
-                            }
-                            .buttonStyle(TableControlButtonStyle(scale: 0.96, cornerRadius: 7))
-                            .accessibilityHint("Review trick \(trick.number)")
-                        } else {
-                            mark(award, credits: credits, isInteractive: false)
-                        }
-                    }
-                }
-            }
-            if !detail.isEmpty {
-                let lowSize: CGFloat = low.map { CGFloat(PlayerName.displayFontSize(for: name($0), preferred: compact ? 14 : 16)) } ?? (compact ? 14 : 16)
-                Text(detail)
-                    .font(.system(size: lowSize, weight: .medium))
-                    .foregroundStyle(HousePalette.textSecondary)
-            }
-        }
-    }
-
-    private func mark(_ award: PitchPointAwardWire, credits: [PitchPointAwardWire], isInteractive: Bool) -> some View {
-        let classic = state.rules.pointsMode == "three"
-        let size: CGFloat = tight ? 18 : compact ? 20 : 23
-        let title = award.card.map { $0.joker != nil && state.rules.firstJokerHigh ? "Joker" : $0.accessibleName } ?? award.label
-        let credit = award.wonBy.map { " to " + name($0) } ?? ""
-        let combined = credits.count > 1
-        let total = credits.reduce(0) { $0 + $1.points }
-        let layout = combined ? AnyLayout(HStackLayout(spacing: 5)) : AnyLayout(VStackLayout(spacing: 3))
-        let chipShape = RoundedRectangle(cornerRadius: 5, style: .continuous)
-        return layout {
-            Group {
-                if let card = award.card {
-                    if let suit = card.suit, let rank = card.rank {
-                        VStack(spacing: 0) {
-                            Text(rank.label).font(.system(size: size, weight: .bold))
-                            Image(systemName: suit.playingSuit.sfSymbolName).font(.system(size: size * 0.81))
-                        }
-                        .foregroundStyle(HousePalette.suitColor(for: suit.playingSuit, highContrast: prefs.highContrast))
-                    } else {
-                        let filled = state.rules.firstJokerHigh || card.joker == .high
-                        VStack(spacing: 1) {
-                            JesterHatIcon(isHigh: filled, size: size)
-                            Image(systemName: filled ? "star.fill" : "star").font(.system(size: size * 0.77, weight: .bold))
-                        }
-                        .foregroundStyle(filled ? HousePalette.jokerHighPlum : HousePalette.jokerLowTeal)
                     }
                 } else {
-                    Text(award.label).font(.system(size: 14, weight: .bold)).foregroundStyle(ScorePadPalette.inkPrimary)
+                    cardsRow(group.takenCards, maxWidth: pilesWidth, showPipTags: true)
+                }
+            } else {
+                Text("No points")
+                    .font(.system(size: compact ? 12 : 13, weight: .medium, design: .serif).italic())
+                    .foregroundStyle(HousePalette.textMuted)
+                    .frame(height: cardWidth * 1.4 * 0.55)
+            }
+
+            VStack(spacing: 2) {
+                Text("\(group.title) · \(ptsSuffix)")
+                    .font(.system(size: compact ? 11.5 : 12.5, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(Color(red: 244 / 255, green: 238 / 255, blue: 224 / 255).opacity(0.88))
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
+                    .minimumScaleFactor(0.82)
+                if let detail = group.detailNote, !detail.isEmpty {
+                    Text(detail)
+                        .font(.system(size: compact ? 10.5 : 11.5, weight: .medium))
+                        .foregroundStyle(HousePalette.textSecondary.opacity(0.80))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.82)
                 }
             }
-            .frame(maxWidth: combined ? 42 : .infinity)
-            .frame(height: tight ? 42 : compact ? 48 : 56)
-            .background(isInteractive ? ScorePadPalette.paperTop : ScorePadPalette.paperTop.opacity(0.88), in: chipShape)
-            .overlay {
-                if isInteractive {
-                    chipShape.strokeBorder(CardHandTone.feltMint.opacity(0.72), lineWidth: 1.2)
-                }
-            }
-            VStack(alignment: .leading, spacing: 4) {
-                ForEach(Array(credits.enumerated()), id: \.element.category) { idx, item in
-                    let value = classic && item.card != nil ? item.label + " " + String(item.points) : String(item.points)
-                    HStack(spacing: 2) {
-                        Text(value)
-                            .font(.system(size: classic ? 14 : 16, weight: .semibold))
-                            .underline(isInteractive && idx == 0, color: CardHandTone.feltMint.opacity(0.75))
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
-                        if isInteractive && idx == 0 {
-                            Image(systemName: "chevron.forward")
-                                .font(.system(size: 8.5, weight: .bold))
-                                .foregroundStyle(CardHandTone.feltMint)
-                                .accessibilityHidden(true)
-                        }
-                    }
-                }
+            .opacity(showGroupChrome ? 1 : 0)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.36), value: showGroupChrome)
+        }
+        .accessibilityElement(children: .contain)
+    }
+
+    private func cardsRow(_ entries: [ParlorScoringCardEntry], maxWidth: CGFloat, showPipTags: Bool) -> some View {
+        let n = entries.count
+        let naturalGap: CGFloat = 5
+        let naturalW = CGFloat(n) * cardWidth + CGFloat(max(0, n - 1)) * naturalGap
+        let step: CGFloat = {
+            if n <= 1 || naturalW <= maxWidth { return cardWidth + naturalGap }
+            return max(cardWidth * 0.44, (maxWidth - cardWidth) / CGFloat(n - 1))
+        }()
+        let overlapSpacing = step - cardWidth
+
+        return HStack(spacing: overlapSpacing) {
+            ForEach(entries) { entry in
+                pointCardSlot(entry, showPipTag: showPipTags && entry.points > 0)
             }
         }
-        .padding(.horizontal, 2)
-        .frame(maxWidth: combined ? 106 : classic ? 61 : compact ? 46 : 56)
-        .contentShape(Rectangle())
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(title), \(points(total))\(credit)")
+        .padding(.top, 11)
+        .padding(.bottom, showPipTags ? 11 : 2)
+    }
+
+    @ViewBuilder
+    private func pointCardSlot(_ entry: ParlorScoringCardEntry, showPipTag: Bool) -> some View {
+        let isLanded = landedCardKeys == nil || (landedCardKeys?.contains(entry.key) == true)
+        let isCounting = countingCardKey == entry.key
+        let isMuted = muteBiddersForSet && entry.isBiddingSide
+        let isDimWaiting = countingCardKey != nil && !isCounting && !countedCardKeys.contains(entry.key) && entry.points > 0
+        let cardH = cardWidth * 1.4
+        let radius = cardWidth * 0.08
+        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+
+        let pipText: String = {
+            if entry.isBiddingSide && !ledger.bidMade {
+                return "\(entry.points)"
+            }
+            return "+\(entry.points)"
+        }()
+
+        let faceView = Group {
+            if let card = entry.card {
+                PitchPaper(
+                    card: card,
+                    prefs: prefs,
+                    equalJokers: state.rules.firstJokerHigh,
+                    width: cardWidth,
+                    onTable: true
+                )
+            } else {
+                ParlorGamePointCardView(label: entry.fallbackLabel, width: cardWidth)
+            }
+        }
+        .overlay {
+            if isDimWaiting && !isMuted {
+                shape.fill(Color.black.opacity(0.20)).allowsHitTesting(false)
+            }
+        }
+        .overlay {
+            if isCounting {
+                shape.strokeBorder(ParlorMedallionPalette.pulseGold, lineWidth: 2.5)
+                    .allowsHitTesting(false)
+            } else if entry.trickNumber != nil {
+                shape.strokeBorder(CardHandTone.feltMint.opacity(0.45), lineWidth: 1)
+                    .allowsHitTesting(false)
+            }
+        }
+        .shadow(
+            color: isCounting ? ParlorMedallionPalette.pulseGold.opacity(0.42) : .clear,
+            radius: isCounting ? 10 : 0,
+            y: isCounting ? 4 : 0
+        )
+
+        let slotWithTag = ZStack(alignment: .bottom) {
+            faceView
+            if showPipTag {
+                Text(pipText)
+                    .font(.system(size: compact ? 9.5 : 10.5, weight: .heavy).monospacedDigit())
+                    .foregroundStyle(
+                        isCounting ? Color(red: 25 / 255, green: 18 / 255, blue: 6 / 255)
+                            : isMuted ? Color(red: 1, green: 213 / 255, blue: 208 / 255)
+                            : Color(red: 246 / 255, green: 238 / 255, blue: 220 / 255)
+                    )
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(
+                        isCounting ? ParlorMedallionPalette.pulseGold
+                            : isMuted ? Color(red: 112 / 255, green: 34 / 255, blue: 32 / 255).opacity(0.90)
+                            : Color(red: 13 / 255, green: 43 / 255, blue: 32 / 255),
+                        in: Capsule(style: .circular)
+                    )
+                    .overlay(
+                        Capsule(style: .circular).strokeBorder(
+                            isCounting ? Color(red: 1, green: 242 / 255, blue: 196 / 255)
+                                : isMuted ? Color(red: 1, green: 175 / 255, blue: 168 / 255).opacity(0.35)
+                                : Color(red: 1, green: 240 / 255, blue: 200 / 255).opacity(0.36),
+                            lineWidth: 1
+                        )
+                    )
+                    .shadow(color: .black.opacity(0.34), radius: 3, y: 1.5)
+                    .scaleEffect(isCounting && !reduceMotion ? 1.14 : 1.0)
+                    .offset(y: 9)
+                    .animation(ParlorMotion.weightedVerdict(duration: 0.28, reduceMotion: reduceMotion), value: isCounting)
+            }
+        }
+        .frame(width: cardWidth, height: cardH)
+        .background {
+            GeometryReader { geo in
+                Color.clear.preference(
+                    key: ParlorPointCardFrameKey.self,
+                    value: [entry.key: geo.frame(in: .named("pitchTable"))]
+                )
+            }
+        }
+        .scaleEffect(isCounting && !reduceMotion ? 1.08 : 1.0)
+        .offset(y: isCounting ? -10 : 0)
+        .animation(ParlorMotion.cardToss(duration: 0.34, reduceMotion: reduceMotion), value: isCounting)
+        .saturation(isMuted ? 0.58 : 1.0)
+        .opacity(isLanded ? (isMuted ? 0.50 : 1.0) : 0.0)
+        .transaction { tx in
+            if !isMuted {
+                // Zero opacity transition on peel landing -> guaranteed 0ms flicker pixel handoff
+                tx.disablesAnimations = !isCounting && !isLanded
+            }
+        }
+        .zIndex(isCounting ? 6 : 1)
+
+        if let card = entry.card,
+           let trickNumber = entry.trickNumber,
+           let trick = tricks.first(where: { $0.number == trickNumber }) {
+            Button {
+                HouseHaptics.light()
+                review = Selection(trick: trick, card: card)
+            } label: {
+                slotWithTag
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(DirectTableButtonStyle())
+            .accessibilityLabel("\(PitchPaper(card: card, prefs: prefs, equalJokers: state.rules.firstJokerHigh, width: cardWidth).spokenName), \(entry.points) \(entry.points == 1 ? "point" : "points")")
+            .accessibilityHint("Review trick \(trick.number)")
+        } else {
+            slotWithTag
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(entry.card.map {
+                    PitchPaper(card: $0, prefs: prefs, equalJokers: state.rules.firstJokerHigh, width: cardWidth).spokenName
+                } ?? entry.fallbackLabel)
+                .accessibilityValue(entry.points > 0 ? "\(entry.points) \(entry.points == 1 ? "point" : "points")" : "")
+        }
     }
 }
 

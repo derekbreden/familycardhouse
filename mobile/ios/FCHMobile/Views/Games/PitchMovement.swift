@@ -367,7 +367,8 @@ struct PitchOpening {
         let place = index * count + (player + count - dealer - 1) % count
         let last = max(1, before.counts.values.reduce(0, +) - 1)
         let delay = Double(place) / Double(last) * (Double(PitchPace.deal) / 1000 - 0.49)
-        return progress(now, delay, delay + 0.44)
+        let raw = min(1, max(0, (now.timeIntervalSince(start) - delay) / 0.44))
+        return CGFloat(ParlorMotion.sample(.deckPeel, t: raw))
     }
 
     func looksFinished(_ now: Date) -> Int {
@@ -503,7 +504,7 @@ struct PitchBacks: View {
                 card(index, count).offset(x: x(index, count, split: split))
             }
         }
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.26), value: count)
+        .animation(ParlorMotion.cardToss(duration: 0.36, reduceMotion: reduceMotion), value: count)
     }
 
     @ViewBuilder private func moving(_ opening: PitchOpening, now: Date) -> some View {

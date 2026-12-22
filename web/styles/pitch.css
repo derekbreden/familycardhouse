@@ -153,24 +153,25 @@ body.in-game:has(.pc-rails) .topbar:has(#hand-controls) { left: 22%; }
 .pc-seats .fch-seat-video-inner { background: linear-gradient(153deg, #263d34, #162921); }
 .pc-seats .fch-seat-media-badge svg { width: min(32px, calc(var(--film) * .3)); height: auto; }
 
-/* Wide tiles (>= 210px): Side-by-Side Dock (static-width name + cropped cards in flush dark bottom island) */
+/* Wide tiles (>= 210px): Side-by-Side Dock (static-width name + cropped cards + live score in flush dark bottom island) */
 .pitch-surface[data-card-dock="dock"] .pc-seats .pc-caption {
   --seat-name-size: 16px;
   --seat-name-pad: 9px;
-  min-height: 30px;
-  padding: 0 9px;
-  background: rgba(3, 18, 15, 0.88);
-  border-radius: 8px 8px 0 0;
-}
-.pitch-surface[data-card-dock="dock"] .pc-seats .pc-caption:has(.pc-dock-fan) {
   display: flex;
   width: 100%;
+  min-height: 30px;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
   gap: 6px;
-  padding: 0 8px 0 10px;
+  padding: 0 7px 0 9px;
+  background: rgba(3, 18, 15, 0.88);
   border-radius: 0;
   max-width: 100%;
+}
+.pitch-surface[data-card-dock="dock"] .pc-seats .pc-caption > .pc-name,
+.pitch-surface[data-card-dock="dock"] .pc-seats .pc-caption > .pc-turn {
+  margin-right: auto;
+  min-width: 0;
 }
 .pitch-surface[data-card-dock="dock"] .pc-seats .pc-turn {
   font-size: max(var(--player-name-min, 12px), 14.5px);
@@ -204,6 +205,13 @@ body.in-game:has(.pc-rails) .topbar:has(#hand-controls) { left: 22%; }
 }
 
 /* Narrow tiles (< 210px — phones & narrow windows): Tucked Hanging-Below behind the opaque video frame */
+.pitch-surface[data-card-dock="tuck"] .pc-seats .pc-caption {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  max-width: 100%;
+}
 .pitch-surface[data-card-dock="tuck"] .pc-seats .fch-seat-pod {
   position: relative;
   z-index: 3;
@@ -371,6 +379,7 @@ body:has(dialog[open]) .pc-self { opacity: 0.2; }
 .pc-center {
   position: absolute;
   inset: var(--tray-top) 24% var(--tray-bottom);
+  gap: 10px;
   justify-content: safe center;
   max-width: 52%;
   overflow-y: auto;
@@ -632,9 +641,9 @@ body:has(dialog[open]) .pc-self { opacity: 0.2; }
 /* Pitch Trick Lane, Tucked Cards & Collected Tricks */
 .pc-center:has(.pt-stage) { inset: 0; max-width: 100%; overflow: visible; }
 .pitch-surface[data-phase="score"]:not(.pc-holding) .pc-field { bottom: 0; }
-.pitch-surface[data-phase="score"]:not(.pc-holding, .pc-short) .pc-center { top: calc(var(--tray-top) - var(--back) * 1.55); }
+.pitch-surface[data-phase="score"][data-card-dock="tuck"]:not(.pc-holding, .pc-short) .pc-center { top: calc(var(--tray-top) - var(--below-h, 0px)); }
 .pitch-surface[data-phase="score"]:not(.pc-holding) .pc-center { bottom: 0; padding: 6px 4px; }
-.pitch-surface[data-phase="score"]:not(.pc-holding) :is(.pc-backs, .pc-home, .pc-slip) { visibility: hidden; }
+.pitch-surface[data-phase="score"]:not(.pc-holding) :is(.pc-backs, .pc-home) { visibility: hidden; }
 .pitch-surface[data-phase="score"]:not(.pc-holding) :is(.pc-dock-fan, .pc-dock-out) { display: none; }
 
 .pc-center .pt-stage, .pc-trick { position: absolute; inset: 0; padding: 0; container-type: size; }
@@ -966,7 +975,8 @@ body:has(dialog[open]) .pc-self { opacity: 0.2; }
 .pc-narrow .pc-seats .pc-actor + .pc-verb { margin-left: 0; }
 
 /* Choose Trump & Partner Decision Panel */
-.pc-choosing .pc-center { overflow: visible; }
+.pc-choosing .pc-center { overflow: visible; gap: 6px; }
+.pc-choosing .pc-center:has(.pc-medallion-slot) .pc-decision-head .pc-amount { display: none; }
 .pitch-surface.pc-choosing .pc-center .pc-decision {
   width: min(100%, 530px);
   display: flex;
@@ -1095,11 +1105,11 @@ body:has(dialog[open]) .pc-self { opacity: 0.2; }
 
 /* Pitch Point Count & Score Summary */
 .paper-summary-stack {
-  width: min(540px, 100%);
+  width: min(640px, 100%);
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: clamp(9px, 1.6vh, 16px);
+  gap: clamp(8px, 1.5vh, 14px);
 }
 .pc-center:has(.paper-summary-stack) { container: pitch-score / size; }
 .pc-victory { margin: 0; text-align: center; color: inherit; font: bold clamp(20px, 4.7vw, 26px) Georgia, serif; }
@@ -1213,21 +1223,35 @@ button.pitch-point-chip:focus-visible { outline: 2px solid #ffdf97; outline-offs
 
 @keyframes pitch-tally { from { opacity: .45; transform: translateY(-4px); } }
 
+@container pitch-score (width >= 780px) {
+  .paper-summary-stack:has(.deal-again.pc-deal-medallion) {
+    display: grid;
+    width: min(820px, 100%);
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 22px;
+    row-gap: 10px;
+    align-items: center;
+    justify-items: center;
+  }
+  .paper-summary-stack:has(.deal-again.pc-deal-medallion) > .pc-victory { grid-column: 1 / -1; grid-row: 1; }
+  .paper-summary-stack:has(.deal-again.pc-deal-medallion) > .pitch-felt-summary { grid-column: 1; grid-row: 2; }
+  .paper-summary-stack:has(.deal-again.pc-deal-medallion) > .deal-again.pc-deal-medallion { grid-column: 2; grid-row: 2; align-self: center; }
+}
 @container (width > 740px) {
-  .paper-summary-stack:has(.deal-again) {
+  .paper-summary-stack:has(.deal-again:not(.pc-deal-medallion)) {
     display: grid;
     width: min(690px, 100%);
     grid-template-columns: minmax(0, 1fr) auto;
     column-gap: 24px;
     justify-items: center;
   }
-  .paper-summary-stack:has(.deal-again) > * { grid-column: 1; }
-  .paper-summary-stack:has(.deal-again) .deal-again { grid-column: 2; grid-row: 2; }
-  .paper-summary-stack:has(.deal-again) .fch-visit-stage { grid-column: 1 / -1; }
+  .paper-summary-stack:has(.deal-again:not(.pc-deal-medallion)) > * { grid-column: 1; }
+  .paper-summary-stack:has(.deal-again:not(.pc-deal-medallion)) .deal-again { grid-column: 2; grid-row: 2; }
+  .paper-summary-stack:has(.deal-again:not(.pc-deal-medallion)) .fch-visit-stage { grid-column: 1 / -1; }
 }
 @container (max-width: 740px) {
-  .paper-summary-stack .deal-again { display: flex; gap: 14px; min-height: 52px; padding: 4px 12px 12px; }
-  .paper-summary-stack .deal-again .back { width: 35px; }
+  .paper-summary-stack .deal-again:not(.pc-deal-medallion) { display: flex; gap: 14px; min-height: 52px; padding: 4px 12px 12px; }
+  .paper-summary-stack .deal-again:not(.pc-deal-medallion) .back { width: 35px; }
 }
 @container (width < 390px) {
   .paper-summary-stack .paper-col-name { --paper-col-size: 13px; }
@@ -1236,26 +1260,26 @@ button.pitch-point-chip:focus-visible { outline: 2px solid #ffdf97; outline-offs
 @container (height < 720px) {
   .paper-summary-stack { gap: 8px; }
   .paper-summary-stack > .paper-pad { max-height: 133px; }
-  .paper-summary-stack .pitch-felt-summary { gap: 4px; }
+  .paper-summary-stack .pitch-felt-summary { gap: 8px; }
 }
 @container pitch-score (height < 616px) {
-  .pitch-felt-summary:has(.pitch-felt-group:nth-of-type(3)) { --mark: 41px; }
-  .pitch-felt-summary:has(.pitch-felt-group:nth-of-type(3)) .pitch-felt-group { padding-block: 4px; }
-  .pitch-felt-summary:has(.pitch-felt-group:nth-of-type(3)) .pitch-mark-face { height: var(--mark); font-size: 18px; }
-  .pitch-felt-summary:has(.pitch-felt-group:nth-of-type(3)) .pitch-point-chip { gap: 2px; }
+  .pitch-felt-summary:not(.pc-scoring-mat):has(.pitch-felt-group:nth-of-type(3)) { --mark: 41px; }
+  .pitch-felt-summary:not(.pc-scoring-mat):has(.pitch-felt-group:nth-of-type(3)) .pitch-felt-group { padding-block: 4px; }
+  .pitch-felt-summary:not(.pc-scoring-mat):has(.pitch-felt-group:nth-of-type(3)) .pitch-mark-face { height: var(--mark); font-size: 18px; }
+  .pitch-felt-summary:not(.pc-scoring-mat):has(.pitch-felt-group:nth-of-type(3)) .pitch-point-chip { gap: 2px; }
 }
 @container pitch-score (height < 555px) {
-  .paper-summary-stack { gap: 9px; }
-  .pitch-felt-group { padding-block: 6px; }
-  .pitch-felt-headline { font-size: 20px; margin-bottom: 6px; }
-  .pitch-felt-line { font-size: 16px; }
-  .pitch-felt-note { font-size: 14px; }
-  .pitch-mark-face { height: 46px; font-size: 20px; }
-  .pitch-point-chip { flex-basis: 44px; font-size: 15px; }
-  .pitch-felt-marks { margin-top: 4px; }
+  .paper-summary-stack { gap: 8px; }
+  .pitch-felt-summary:not(.pc-scoring-mat) .pitch-felt-group { padding-block: 6px; }
+  .pitch-felt-summary:not(.pc-scoring-mat) .pitch-felt-headline { font-size: 20px; margin-bottom: 6px; }
+  .pitch-felt-summary:not(.pc-scoring-mat) .pitch-felt-line { font-size: 16px; }
+  .pitch-felt-summary:not(.pc-scoring-mat) .pitch-felt-note { font-size: 14px; }
+  .pitch-felt-summary:not(.pc-scoring-mat) .pitch-mark-face { height: 46px; font-size: 20px; }
+  .pitch-felt-summary:not(.pc-scoring-mat) .pitch-point-chip { flex-basis: 44px; font-size: 15px; }
+  .pitch-felt-summary:not(.pc-scoring-mat) .pitch-felt-marks { margin-top: 4px; }
 }
 @container pitch-score ((height < 580px) and (width >= 735px)) or ((height < 360px) and (width >= 490px)) {
-  .pitch-surface .pc-center .paper-summary-stack {
+  .pitch-surface .pc-center .paper-summary-stack:has(.paper-pad) {
     display: grid;
     width: min(100%, 990px);
     grid-template-columns: 1fr 1fr;
@@ -1263,38 +1287,38 @@ button.pitch-point-chip:focus-visible { outline: 2px solid #ffdf97; outline-offs
     column-gap: 16px;
     justify-items: center;
   }
-  .pc-center .paper-summary-stack .pc-victory { grid-column: 1 / -1; grid-row: 1; }
-  .pc-center .paper-summary-stack .pitch-felt-summary { grid-column: 1; grid-row: 2 / 4; }
-  .pc-center .paper-summary-stack .paper-pad { grid-column: 2; grid-row: 2; align-self: end; }
-  .pitch-surface .pc-center .paper-summary-stack :is(.pitch-next-hand-btn, .fch-between-strip, .deal-again) { grid-column: 2; grid-row: 3; align-self: start; }
-  .pitch-surface .pc-center .paper-summary-stack .fch-visit-stage { grid-column: 1 / -1; }
+  .pc-center .paper-summary-stack:has(.paper-pad) .pc-victory { grid-column: 1 / -1; grid-row: 1; }
+  .pc-center .paper-summary-stack:has(.paper-pad) .pitch-felt-summary { grid-column: 1; grid-row: 2 / 4; }
+  .pc-center .paper-summary-stack:has(.paper-pad) .paper-pad { grid-column: 2; grid-row: 2; align-self: end; }
+  .pitch-surface .pc-center .paper-summary-stack:has(.paper-pad) :is(.pitch-next-hand-btn, .fch-between-strip, .deal-again) { grid-column: 2; grid-row: 3; align-self: start; }
+  .pitch-surface .pc-center .paper-summary-stack:has(.paper-pad) .fch-visit-stage { grid-column: 1 / -1; }
 }
 @container pitch-score (width >= 735px) and (height < 580px) {
-  .pitch-surface .pc-center .paper-summary-stack .deal-again { display: flex; flex-direction: row; min-height: 56px; }
-  .pitch-surface .pc-center .paper-summary-stack .deal-again .back { width: 42px; }
+  .pitch-surface .pc-center .paper-summary-stack .deal-again:not(.pc-deal-medallion) { display: flex; flex-direction: row; min-height: 56px; }
+  .pitch-surface .pc-center .paper-summary-stack .deal-again:not(.pc-deal-medallion) .back { width: 42px; }
 }
 @container pitch-score (height < 425px) {
   .paper-summary-stack { gap: 6px; }
-  .pitch-felt-group { padding-block: 4px; }
-  .pitch-felt-headline { font-size: 17px; margin-bottom: 4px; }
-  .pitch-felt-line { font-size: 14px; }
-  .pitch-felt-note { font-size: 13px; }
-  .pitch-point-chip { gap: 2px; font-size: 14px; }
-  .pitch-mark-face { height: 40px; font-size: 17px; }
+  .pitch-felt-summary:not(.pc-scoring-mat) .pitch-felt-group { padding-block: 4px; }
+  .pitch-felt-summary:not(.pc-scoring-mat) .pitch-felt-headline { font-size: 17px; margin-bottom: 4px; }
+  .pitch-felt-summary:not(.pc-scoring-mat) .pitch-felt-line { font-size: 14px; }
+  .pitch-felt-summary:not(.pc-scoring-mat) .pitch-felt-note { font-size: 13px; }
+  .pitch-felt-summary:not(.pc-scoring-mat) .pitch-point-chip { gap: 2px; font-size: 14px; }
+  .pitch-felt-summary:not(.pc-scoring-mat) .pitch-mark-face { height: 40px; font-size: 17px; }
   .paper-summary-stack > .paper-pad:has(.paper-cell-note) { padding-block: 6px; }
   .paper-summary-stack .paper-col-name { --paper-col-size: 13px; }
   .paper-summary-stack .paper-score-num { font-size: 18px; }
   .paper-summary-stack .paper-score-num.crossed { font-size: 15px; }
 }
 @container pitch-score (height < 350px) {
-  .pitch-felt-summary:has(.pitch-felt-group:nth-of-type(3)) { --mark: 38px; }
-  .pitch-felt-summary .pitch-felt-group { padding-block: 3px; }
-  .pitch-felt-marks { margin-top: 3px; }
+  .pitch-felt-summary:not(.pc-scoring-mat):has(.pitch-felt-group:nth-of-type(3)) { --mark: 38px; }
+  .pitch-felt-summary:not(.pc-scoring-mat) .pitch-felt-group { padding-block: 3px; }
+  .pitch-felt-summary:not(.pc-scoring-mat) .pitch-felt-marks { margin-top: 3px; }
 }
 @container pitch-score (height < 325px) {
   .pc-hands-down { margin-block: 4px; }
   .pc-hands-down .pc-open-fan { --size: 26px; }
   .pc-hands-down .pc-spread { margin-bottom: 3px; }
-  .pitch-felt-summary:has(.pc-hands-down) .pitch-felt-group { padding-block: 2px; }
-  .pitch-felt-summary:has(.pc-hands-down) .pitch-felt-marks { margin-top: 1px; }
+  .pitch-felt-summary:not(.pc-scoring-mat):has(.pc-hands-down) .pitch-felt-group { padding-block: 2px; }
+  .pitch-felt-summary:not(.pc-scoring-mat):has(.pc-hands-down) .pitch-felt-marks { margin-top: 1px; }
 }
