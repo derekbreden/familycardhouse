@@ -1050,9 +1050,14 @@ function releasePositions(root, play, place) {
     for (const selector of handDetails) details.set(selector, position(root.querySelector(selector)));
   } else {
     const backs = root.querySelector('.pc-chair[data-place="' + place + '"] .pc-backs');
-    const from = position(backs);
+    const sourceEl = (backs && backs.clientWidth > 0)
+      ? backs
+      : root.querySelector('.pc-chair[data-place="' + place + '"] .fch-seat-video-frame');
+    const from = position(sourceEl);
     if (from) {
-      from.width = backs.clientHeight / 1.55;
+      from.width = backs?.classList.contains('pc-dock-fan')
+        ? (parseFloat(backs.style.getPropertyValue('--dock-card-w')) || 22)
+        : (sourceEl === backs ? backs.clientHeight / 1.55 : 24);
       for (const card of [play.card, ...play.burned_cards || []]) papers.set(card.id, from);
     }
   }
@@ -1184,12 +1189,21 @@ function pitchTricks(root, view, ctx, pState) {
   if (motion && previous) {
     function reveal(seat, card, delay) {
       const place = isSeated ? order.indexOf(seat) : order.indexOf(seat) + 1;
-      const from = previous.shown === card.id ? root.querySelector('.pc-off-ace .pc-paper')
+      const rawFrom = previous.shown === card.id ? root.querySelector('.pc-off-ace .pc-paper')
         : place ? root.querySelector('.pc-chair[data-place="' + place + '"] .pc-backs')
         : root.querySelector('.pc-held[data-card="' + card.id + '"] .pc-paper');
+      const from = (rawFrom && rawFrom.clientWidth === 0 && place)
+        ? root.querySelector('.pc-chair[data-place="' + place + '"] .fch-seat-video-frame')
+        : rawFrom;
       const origin = position(from);
       if (!origin) return;
-      if (from.classList.contains('pc-backs')) origin.width = from.clientHeight / 1.55;
+      if (from.classList.contains('pc-dock-fan')) {
+        origin.width = parseFloat(from.style.getPropertyValue('--dock-card-w')) || 22;
+      } else if (from.classList.contains('pc-backs')) {
+        origin.width = from.clientHeight / 1.55;
+      } else if (from.classList.contains('fch-seat-video-frame')) {
+        origin.width = 24;
+      }
       exposed.set(card.id, {origin, delay});
     }
     if (s.showing_off && previous.shown !== snapshot.shown)

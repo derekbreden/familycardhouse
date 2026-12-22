@@ -139,7 +139,7 @@ body.in-game:has(.pc-rails) .topbar:has(#hand-controls) { left: 22%; }
 .pc-seats .fch-seat-video-frame {
   width: 100%;
   height: var(--film);
-  background: rgba(10, 29, 22, 0.56);
+  background: #173026;
   border: 1px dashed rgba(245, 239, 228, 0.24);
   overflow: hidden;
   box-shadow: 0 2px 6px #021a135c;
@@ -152,6 +152,75 @@ body.in-game:has(.pc-rails) .topbar:has(#hand-controls) { left: 22%; }
 }
 .pc-seats .fch-seat-video-inner { background: linear-gradient(153deg, #263d34, #162921); }
 .pc-seats .fch-seat-media-badge svg { width: min(32px, calc(var(--film) * .3)); height: auto; }
+
+/* Wide tiles (>= 210px): Side-by-Side Dock (static-width name + cropped cards in flush dark bottom island) */
+.pitch-surface[data-card-dock="dock"] .pc-seats .pc-caption {
+  --seat-name-size: 16px;
+  --seat-name-pad: 9px;
+  min-height: 30px;
+  padding: 0 9px;
+  background: rgba(3, 18, 15, 0.88);
+  border-radius: 8px 8px 0 0;
+}
+.pitch-surface[data-card-dock="dock"] .pc-seats .pc-caption:has(.pc-dock-fan) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 0 8px 0 10px;
+  max-width: 100%;
+}
+.pitch-surface[data-card-dock="dock"]:not(.pc-dealing):not(.pc-holding):not(.pc-landing) .pc-seats .pc-caption:has(.pc-turn):has(.pc-dock-fan) {
+  width: 100%;
+  justify-content: space-between;
+  border-radius: 0;
+  gap: 6px;
+  padding: 0 7px;
+}
+.pitch-surface[data-card-dock="dock"] .pc-seats .pc-turn {
+  font-size: max(var(--player-name-min, 12px), 14.5px);
+  flex-wrap: nowrap;
+}
+.pitch-surface[data-card-dock="dock"] .pc-seats .pc-dock-fan {
+  position: relative;
+  margin-top: 0;
+  align-self: flex-end;
+  height: 27px;
+  flex: 0 0 auto;
+  overflow: visible;
+}
+.pitch-surface[data-card-dock="dock"] .pc-seats .pc-dock-fan .back {
+  top: 2px;
+  width: var(--dock-card-w, 22px);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
+}
+.pitch-surface[data-card-dock="dock"] .pc-chair .pc-bid { margin-top: 3px; }
+.pc-dock-out {
+  font: italic 600 0.82em/1 Georgia, serif;
+  color: rgba(255, 245, 220, 0.74);
+  margin-left: 5px;
+  padding-left: 6px;
+  border-left: 1px solid rgba(255, 250, 235, 0.24);
+}
+
+/* Narrow tiles (< 210px — phones & narrow windows): Tucked Hanging-Below behind the opaque video frame */
+.pitch-surface[data-card-dock="tuck"] .pc-seats .fch-seat-pod {
+  position: relative;
+  z-index: 3;
+}
+.pitch-surface[data-card-dock="tuck"] .pc-seats .fch-seat-video-frame {
+  box-shadow: 0 4px 10px rgba(2, 18, 13, 0.56), 0 1px 0 rgba(0, 0, 0, 0.34);
+}
+.pitch-surface[data-card-dock="tuck"] .pc-chair > .pc-backs {
+  position: relative;
+  z-index: 1;
+  margin-top: calc(var(--tuck-px, 12px) * -1);
+  height: calc(var(--back) * 1.50);
+}
+.pitch-surface[data-card-dock="tuck"] .pc-chair > .pc-backs.is-out {
+  margin-top: 2px;
+  height: var(--below-h, 16px);
+}
 
 .pc-caption {
   --seat-name-size: var(--name);
@@ -561,6 +630,7 @@ body.in-game:has(.pc-rails) .topbar:has(#hand-controls) { left: 22%; }
 .pitch-surface[data-phase="score"]:not(.pc-holding, .pc-short) .pc-center { top: calc(var(--tray-top) - var(--back) * 1.55); }
 .pitch-surface[data-phase="score"]:not(.pc-holding) .pc-center { bottom: 0; padding: 6px 4px; }
 .pitch-surface[data-phase="score"]:not(.pc-holding) :is(.pc-backs, .pc-home, .pc-slip) { visibility: hidden; }
+.pitch-surface[data-phase="score"]:not(.pc-holding) :is(.pc-dock-fan, .pc-dock-out) { display: none; }
 
 .pc-center .pt-stage, .pc-trick { position: absolute; inset: 0; padding: 0; container-type: size; }
 .pc-trick {
@@ -867,9 +937,11 @@ body.in-game:has(.pc-rails) .topbar:has(#hand-controls) { left: 22%; }
 .pc-rails .pc-bid { font-size: 12px; }
 .pc-rails .pc-center .bid-well { padding: 3px; }
 .pc-rails .pc-center .btn { min-height: 34px; }
-.pc-rails[data-count="6"] .pc-chair, .pc-rails[data-count="6"] .pc-caption { font-size: 12px; }
-.pc-rails[data-count="6"] .pc-chair:has(.pc-bid) .pc-backs { width: 56%; }
-.pc-rails[data-count="6"] .pc-chair .pc-bid { position: absolute; bottom: 0; right: 0; font-size: 11px; line-height: 1.3; padding: 0 3px; }
+.pc-rails[data-count="6"]:not([data-card-dock="dock"]) .pc-chair,
+.pc-rails[data-count="6"]:not([data-card-dock="dock"]) .pc-caption { font-size: 12px; }
+.pc-rails[data-count="6"]:not([data-card-dock="dock"]) .pc-chair:has(.pc-bid) .pc-backs { width: 56%; }
+.pc-rails[data-count="6"]:not([data-card-dock="dock"]) .pc-chair .pc-bid { position: absolute; bottom: 0; right: 0; font-size: 11px; line-height: 1.3; padding: 0 3px; }
+.pc-rails[data-count="6"][data-card-dock="dock"] .pc-chair .pc-bid { position: static; margin-top: 2px; font-size: 11.5px; line-height: 1.25; }
 
 .pc-live .pc-chair.pc-video-self { opacity: .94; }
 .pc-live.pc-stacked .pc-slip { font-size: 10px; }

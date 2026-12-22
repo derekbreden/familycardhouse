@@ -431,14 +431,18 @@ struct PitchBacks: View {
     let width: CGFloat
     let back: CGFloat
     let fromStock: CGSize
+    var docked: Bool = false
+    var dockHeight: CGFloat = 27
 
     var body: some View {
+        let isMoving = opening != nil && opening?.play == nil && (opening?.kind == .deal || opening?.kind == .exchange || opening?.before.counts[seat] != count)
+        let boxHeight: CGFloat = docked ? dockHeight : back * 1.55
         Group {
             if let opening, opening.burner == seat {
                 TimelineView(.animation(minimumInterval: 1.0 / 30)) { tick in
                     fan(count + opening.waitingToBurn(at: tick.date), divideAt: nil)
                 }
-            } else if let opening, opening.play == nil, opening.kind == .deal || opening.kind == .exchange || opening.before.counts[seat] != count {
+            } else if let opening, isMoving {
                 TimelineView(.animation(minimumInterval: 1.0 / 30)) { tick in
                     moving(opening, now: tick.date)
                 }
@@ -448,7 +452,8 @@ struct PitchBacks: View {
                 fan(count, divideAt: split ? summary?.keptInitial : nil)
             }
         }
-        .frame(width: width, height: back * 1.55)
+        .frame(width: width, height: boxHeight, alignment: docked ? .top : .center)
+        .modifier(DockClipModifier(active: docked && !isMoving))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(description)
         .allowsHitTesting(false)
@@ -464,6 +469,12 @@ struct PitchBacks: View {
     }
 
     private func x(_ index: Int, _ total: Int, split: Int? = nil) -> CGFloat {
+        if docked {
+            if total <= 1 { return 0 }
+            let span = max(0, width - back - 4)
+            let ratio = CGFloat(index) / CGFloat(total - 1) - 0.5
+            return ratio * span
+        }
         let delta = CGFloat(index) - CGFloat(total - 1) / 2
         let gap: CGFloat = split == nil || split == 0 ? 0 : back * 0.45
         let step = min(back * 0.66, (width - 1.32 * back - gap) / CGFloat(max(1, total - 1)))
@@ -471,8 +482,12 @@ struct PitchBacks: View {
     }
 
     private func card(_ index: Int, _ total: Int) -> some View {
-        let degrees = (Double(index) - Double(total - 1) / 2) * min(8, 32 / Double(max(1, total)))
-        return CardBackView(width: back).rotationEffect(.degrees(degrees))
+        let degrees = docked
+            ? (Double(index) - Double(total - 1) / 2) * min(5, 18 / Double(max(1, total)))
+            : (Double(index) - Double(total - 1) / 2) * min(8, 32 / Double(max(1, total)))
+        return CardBackView(width: back)
+            .rotationEffect(.degrees(degrees))
+            .offset(y: docked ? 2 : 0)
     }
 
     private func fan(_ count: Int, divideAt split: Int?) -> some View {
@@ -530,5 +545,17 @@ struct PitchBacks: View {
         return card(index, count)
             .offset(x: current, y: (1 - arrived) * fromStock.height)
             .opacity(Double(arrived))
+    }
+}
+
+private struct DockClipModifier: ViewModifier {
+    let active: Bool
+
+    func body(content: Content) -> some View {
+        if active {
+            content.clipped()
+        } else {
+            content
+        }
     }
 }

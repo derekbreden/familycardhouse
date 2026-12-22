@@ -525,29 +525,55 @@ struct PitchGameView: View {
         trickBookSelection != nil || tallyReviewOpen || holdingScore || (menuExtras?.isOverlayPresented ?? false)
     }
 
-    private func chair(_ seat: String, width: CGFloat, height: CGFloat, gap: CGFloat, back: CGFloat,
+    @ViewBuilder
+    private func chair(_ seat: String, width: CGFloat, height: CGFloat, back: CGFloat,
+                       belowH: CGFloat, tuckPx: CGFloat, useDock: Bool, scoring: Bool,
                        opening: PitchOpening?, fromStock: CGSize) -> some View {
         let count = state.handCounts[seat] ?? 0
         let exchange = exchangeVisible || opening?.play != nil ? state.seatExchange[seat] : nil
         let turnText = turnLabel(for: seat, during: opening)
         let local = seat == seatID
-        return VStack(spacing: 0) {
-            PitchCamera(name: name(seat), seat: seat, isSelf: local,
-                        video: local ? presence.selfVideoState() : presence.videoState(for: seat),
-                        turn: local ? nil : turnText, width: width, height: height)
-                .padding(.bottom, gap)
-            if local {
-                Color.clear.frame(width: width, height: back * 1.55)
-            } else if state.outHands.contains(where: { $0.seat == seat }) && snapshot.phase == "play" {
-                Text("Out")
-                    .font(.system(size: min(17, back * 0.85), weight: .medium, design: .serif).italic())
-                    .foregroundStyle(.white)
-                    .frame(width: width, height: back * 1.55)
-                    .accessibilityLabel("\(name(seat)) is out, 0 cards left")
-            } else {
-                PitchBacks(seat: seat, name: name(seat), count: count, summary: exchange,
-                           opening: opening, width: width, back: back, fromStock: fromStock)
+        let isOut = !local && state.outHands.contains(where: { $0.seat == seat }) && snapshot.phase == "play"
+        if useDock {
+            let showDockCards = !local && !scoring
+            PitchCamera(
+                name: name(seat), seat: seat, isSelf: local,
+                video: local ? presence.selfVideoState() : presence.videoState(for: seat),
+                turn: local ? nil : turnText, width: width, height: height,
+                dockOut: showDockCards && isOut,
+                dockCount: showDockCards && !isOut ? count : 0,
+                dockSummary: exchange,
+                dockOpening: showDockCards ? opening : nil,
+                dockFromStock: fromStock,
+                useDock: true
+            )
+        } else {
+            ZStack(alignment: .top) {
+                if !local && !scoring {
+                    if isOut {
+                        Text("Out")
+                            .font(.system(size: min(16, back * 0.85), weight: .medium, design: .serif).italic())
+                            .foregroundStyle(.white)
+                            .frame(width: width, height: belowH)
+                            .offset(y: height)
+                            .accessibilityLabel("\(name(seat)) is out, 0 cards left")
+                            .zIndex(1)
+                    } else if count > 0 || opening != nil {
+                        PitchBacks(seat: seat, name: name(seat), count: count, summary: exchange,
+                                   opening: opening, width: width, back: back, fromStock: fromStock)
+                            .offset(y: height - tuckPx)
+                            .zIndex(1)
+                    }
+                }
+                PitchCamera(
+                    name: name(seat), seat: seat, isSelf: local,
+                    video: local ? presence.selfVideoState() : presence.videoState(for: seat),
+                    turn: local ? nil : turnText, width: width, height: height
+                )
+                .shadow(color: .black.opacity(0.32), radius: 5, x: 0, y: 3)
+                .zIndex(2)
             }
+            .frame(width: width, height: height + belowH, alignment: .top)
         }
     }
 
@@ -871,14 +897,35 @@ struct PitchGameView: View {
         let n = CGFloat(max(1, chairs.count))
         let rail = sixRails ? min(244, w * 0.194) : min(w * 0.17, h * 0.37)
         let gap: CGFloat = phone ? 4 : 6
-        let camera = max(
+        let baseCamera = max(
             24,
             rails ? rail
                 : twoRowSeats ? floor((w - 24) / 3)
                 : row ? min((w - (n + 1) * gap) / n, h * 0.31, 340)
                 : min(w * 0.222, h * 0.32, 352)
         )
-        let cardGap = min(16, max(4, camera * (sixRails || twoRowSeats ? 0.03 : 0.06)))
+        let isNarrowSeat = twoRowSeats || stacked || short
+        let useDock = baseCamera >= 210 || (row && !isNarrowSeat && (w - (n + 1) * gap) / n >= 210)
+        let baseCardGap = min(16, max(4, baseCamera * (sixRails || twoRowSeats ? 0.03 : 0.06)))
+        let baseBack = max(
+            12,
+            min(
+                baseCamera * (sixRails ? 0.16 : 0.235),
+                h * (twoRowSeats ? 0.021 : stacked ? 0.029 : sixRails ? 0.028 : threeDeep ? 0.034 : short ? 0.043 : 0.048),
+                sixRails ? 24 : 46
+            )
+        )
+        let baseBelowH = baseCardGap + baseBack * 1.55
+        let tuckMult: CGFloat = isNarrowSeat ? 0.56 : 0.70
+        let belowH: CGFloat = useDock ? 0 : max(12, baseBack * (1.55 - tuckMult))
+        let saved = max(0, baseBelowH - belowH)
+        let camera = max(
+            24,
+            rails ? rail
+                : twoRowSeats ? floor((w - 24) / 3)
+                : row ? min((w - (n + 1) * gap) / n, h * (useDock ? 0.33 : 0.31), 340)
+                : min(w * (useDock ? 0.24 : 0.222), h * (useDock ? 0.34 : 0.32), 352)
+        )
         let back = max(
             12,
             min(
@@ -887,13 +934,20 @@ struct PitchGameView: View {
                 sixRails ? 24 : 46
             )
         )
-        let railFilm = max(38, (threeDeep ? h / CGFloat(maxRailCount) - (sixRails ? 14 : 29) : h / 2 - 47) - cardGap - back * 1.55)
-        let film = sixRails ? min(camera * 0.75, railFilm, 183)
-            : twoRowSeats ? min(camera * 0.85, h * 0.125)
-            : stacked ? min(camera * 1.6, h * 0.195)
-            : short ? min(camera * 0.78, h * 0.25, railFilm)
-            : min(camera * 0.78, h * 0.235)
-        let chairH = film + cardGap + back * 1.55
+        let tuckPx = useDock ? 0 : max(0, back * 1.55 - belowH)
+        let baseRailFilm = max(38, (threeDeep ? h / CGFloat(maxRailCount) - (sixRails ? 14 : 29) : h / 2 - 47) - baseBelowH)
+        let railFilm = max(38, (threeDeep ? h / CGFloat(maxRailCount) - (sixRails ? (useDock ? 32 : 14) : 29) : h / 2 - 47) - belowH)
+        let baseFilm = sixRails ? min(baseCamera * 0.75, baseRailFilm, 183)
+            : twoRowSeats ? min(baseCamera * 0.85, h * 0.125)
+            : stacked ? min(baseCamera * 1.6, h * 0.195)
+            : short ? min(baseCamera * 0.78, h * 0.25, baseRailFilm)
+            : min(baseCamera * 0.78, h * 0.235)
+        let film = sixRails ? min(camera * 0.90, railFilm, 224)
+            : twoRowSeats ? min(camera * 1.04, baseFilm + saved)
+            : stacked ? min(camera * 1.72, baseFilm + saved)
+            : short ? min(camera * 0.82, baseFilm + saved, railFilm)
+            : min(camera * 0.95, baseFilm + saved)
+        let chairH = film + belowH
         let twoRowPitch = chairH + 8
         let totalHeaderH = twoRowSeats ? twoRowPitch * 2 : chairH
         let hasBid = state.auction.highBidder != nil && state.auction.highBidder != seatID
@@ -989,7 +1043,10 @@ struct PitchGameView: View {
                 return CGPoint(x: seatX, y: actorY)
             }
             let point = chairTop(i)
-            return CGPoint(x: point.x, y: point.y + chairH - back * 0.775)
+            return CGPoint(
+                x: useDock ? point.x + camera * 0.16 : point.x,
+                y: useDock ? point.y + film - 14 : point.y + chairH - back * 0.775
+            )
         }
         let pileWidth = min(45, max(21, min(camera * 0.36, film * 0.58)))
         func pileLocation() -> CGPoint {
@@ -1011,8 +1068,12 @@ struct PitchGameView: View {
                 let point = chairTop(i)
                 let x = point.x, top = point.y
                 let from = motion?.kind == .deal ? CGPoint(x: stage.midX, y: stage.midY) : piles.stock
-                let fromStock = CGSize(width: from.x - x, height: from.y - (top + chairH - back * 0.775))
-                chair(seat, width: camera, height: film, gap: cardGap, back: back, opening: motion, fromStock: fromStock)
+                let handAnchorX = useDock ? x + camera * 0.16 : x
+                let handAnchorY = useDock ? top + film - 14 : top + chairH - back * 0.775
+                let fromStock = CGSize(width: from.x - handAnchorX, height: from.y - handAnchorY)
+                chair(seat, width: camera, height: film, back: back,
+                      belowH: belowH, tuckPx: tuckPx, useDock: useDock, scoring: scoring,
+                      opening: motion, fromStock: fromStock)
                     .position(x: x, y: top + chairH / 2)
                     .animation(bidMotion, value: actor)
                 if seat != seatID && !scoring && !tight {
@@ -1038,7 +1099,7 @@ struct PitchGameView: View {
                 EmptyView()
             } else if scoring {
                 let sheetWidth = row ? w : (short ? handWidth : w * 0.53)
-                let sheetTop = short || !state.outHands.isEmpty ? controlTop : max(0, controlTop - 1.55 * back)
+                let sheetTop = short || !state.outHands.isEmpty ? controlTop : max(0, controlTop - belowH)
                 let sheet = CGSize(width: sheetWidth, height: h - sheetTop)
                 summaryPhase(size: sheet, profile: profile, release: release, sourceFor: handPosition)
                     .frame(width: sheetWidth, height: sheet.height)

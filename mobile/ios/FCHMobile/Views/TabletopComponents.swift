@@ -155,6 +155,8 @@ struct TableCamera<Caption: View>: View {
     let typeSize: CGFloat
     var playerName: String? = nil
     var highlight: Color? = nil
+    var fullWidthDock: Bool = false
+    var docked: Bool = false
     @ViewBuilder let caption: () -> Caption
 
     @Environment(LiveVideoManager.self) private var videoManager: LiveVideoManager?
@@ -209,7 +211,7 @@ struct TableCamera<Caption: View>: View {
         } ?? 0.8
         let cornerRadius = min(10, width * 0.11)
         let frame = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        let fullWidthBar = playerName != nil && width < 116
+        let fullWidthBar = (playerName != nil && width < 116) || fullWidthDock
         let islandRadius = min(7, resolvedTypeSize * 0.34)
         let plateShape = UnevenRoundedRectangle(
             topLeadingRadius: fullWidthBar ? 0 : islandRadius,
@@ -219,7 +221,11 @@ struct TableCamera<Caption: View>: View {
             style: .continuous
         )
         let outerPad: CGFloat = fullWidthBar ? 0 : min(10, width * 0.05)
-        let innerPad: CGFloat = fullWidthBar ? (width < 78 ? 2 : 3) : min(resolvedTypeSize * 0.48, 10)
+        let innerPad: CGFloat = docked
+            ? (fullWidthDock ? 7 : 8)
+            : (fullWidthBar ? (width < 78 ? 2 : 3) : min(resolvedTypeSize * 0.48, 10))
+        let verticalPad: CGFloat = docked ? 0 : max(2, resolvedTypeSize * 0.12)
+        let plateOpacity: Double = docked ? 0.84 : 0.80
         feed
             .frame(width: width, height: height)
             .clipShape(frame)
@@ -232,12 +238,13 @@ struct TableCamera<Caption: View>: View {
                     .minimumScaleFactor(resolvedMinScale)
                     .foregroundStyle(Color(red: 1, green: 0.98, blue: 0.93))
                     .padding(.horizontal, innerPad)
-                    .padding(.vertical, max(2, resolvedTypeSize * 0.12))
+                    .padding(.vertical, verticalPad)
                     .frame(
                         minWidth: fullWidthBar ? width : min(width - outerPad * 2, 84),
-                        maxWidth: fullWidthBar ? width : nil
+                        maxWidth: fullWidthBar ? width : nil,
+                        minHeight: docked ? 30 : nil
                     )
-                    .background(Color(red: 0.012, green: 0.071, blue: 0.059).opacity(0.80), in: plateShape)
+                    .background(Color(red: 0.012, green: 0.071, blue: 0.059).opacity(plateOpacity), in: plateShape)
                     .padding(.horizontal, outerPad)
                     .allowsHitTesting(false)
             }

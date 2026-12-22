@@ -411,6 +411,7 @@ function turnMarker(name, verb) {
 
 function backsFor(name, n) {
   const cards = element('div', 'pc-backs');
+  cards.dataset.cards = String(n);
   cards.setAttribute('role', 'img');
   cards.setAttribute('aria-label', name + (name === 'You' ? ' have ' : ' has ') + n + (n === 1 ? ' card' : ' cards') + ' left');
   cards.innerHTML = back.repeat(n);
@@ -433,7 +434,9 @@ function placeKitty(field, deck, panel, holder, s, me) {
   const area = field.getBoundingClientRect();
   const near = holder && holder !== me && handAt(field, holder, s, me);
   if (near) {
-    const backs = near.getBoundingClientRect();
+    const rawRect = near.getBoundingClientRect();
+    const anchor = rawRect.width > 0 ? near : (near.closest('.pc-chair')?.querySelector('.fch-seat-video-frame') || near);
+    const backs = anchor.getBoundingClientRect();
     const box = deck.getBoundingClientRect();
     // A partner can empty the pack while filling. The first trick's field
     // already spans the videos, so use the felt below the hands for that pass.
@@ -573,12 +576,12 @@ function kittyTable(root, field, hand, view, h, ctx, me, motion, waitingForCards
   let restoreTurn;
   if (filled && !batch?.initial && deck && elapsed < end) {
     const next = field.querySelector('.pc-turn');
-    const caption = handAt(field, filled.seat, s, me)?.parentElement.querySelector('.pc-caption');
+    const caption = handAt(field, filled.seat, s, me)?.closest('.pc-chair')?.querySelector('.pc-caption');
     if (next && caption) {
       const slot = document.createComment('lead');
       next.replaceWith(slot);
       const marker = turnMarker(cleanSeatLabel(ctx.seats, filled.seat, me), 'kitty');
-      caption.append(marker);
+      caption.prepend(marker);
       restoreTurn = () => { marker.remove(); slot.replaceWith(next); };
     }
     const count = element('span','pc-last-count');
@@ -590,7 +593,7 @@ function kittyTable(root, field, hand, view, h, ctx, me, motion, waitingForCards
     if (lead) {
       const caption = lead.parentElement;
       lead.remove();
-      restoreTurn = () => caption.append(lead);
+      restoreTurn = () => caption.prepend(lead);
     }
   }
   if (label && batch.turned) {
@@ -719,25 +722,49 @@ function kittyTable(root, field, hand, view, h, ctx, me, motion, waitingForCards
     const source = element('span', '');
     source.innerHTML = back.repeat(excess);
     const fan = cards.getBoundingClientRect();
-    const start = 35 * Number(cards.parentElement.dataset.place);
+    const chairEl = cards.closest('.pc-chair');
+    const inDock = cards.classList.contains('pc-dock-fan');
+    const hostEl = inDock && chairEl ? chairEl : cards;
+    const hostRect = hostEl.getBoundingClientRect();
+    const start = 35 * Number(chairEl?.dataset.place || 0);
     for (const [i, node] of [...source.children].entries()) {
       if (!wasteRect || elapsed >= start + 810) break;
-      cards.append(node);
+      hostEl.append(node);
       moving.push(node);
       const pose = backPose(i+base,excess+base);
-      Object.assign(node.style,pose,{opacity:0});
-      const x = wasteRect.left + wasteRect.width/2 - fan.left - fan.width/2;
-      const y = wasteRect.top + wasteRect.height/2 - fan.top;
-      const packet = { left:'50%', rotate:'0deg', opacity:1 };
-      const stacked = { ...packet, transform:`translate(${x}px,calc(${y}px - 50%))` };
-      run(node, [
-        {...pose, opacity:1, transform:'none'},
-        {...packet, transform:'translateY(80%)', offset:.37},
-        {...stacked, offset:.91}, {...stacked, opacity:0},
-      ], start, 810);
+      const x = wasteRect.left + wasteRect.width/2 - (inDock ? hostRect.left + hostRect.width/2 : fan.left + fan.width/2);
+      const y = wasteRect.top + wasteRect.height/2 - (inDock ? fan.top : fan.top);
+      if (inDock) {
+        Object.assign(node.style, {
+          position: 'absolute',
+          left: (fan.left + fan.width / 2 - hostRect.left) + 'px',
+          top: (fan.top - hostRect.top) + 'px',
+          width: (parseFloat(cards.style.getPropertyValue('--dock-card-w')) || 22) + 'px',
+          height: 'auto',
+          pointerEvents: 'none',
+          translate: '-50% 0',
+          zIndex: '6',
+          opacity: '0',
+        });
+        const stacked = { transform:`translate(${wasteRect.left + wasteRect.width/2 - (fan.left + fan.width/2)}px,calc(${y}px - 50%))`, rotate:'0deg', opacity:1 };
+        run(node, [
+          { transform:'none', opacity:1 },
+          { transform:'translateY(80%)', opacity:1, offset:.37 },
+          { ...stacked, offset:.91 }, { ...stacked, opacity:0 },
+        ], start, 810);
+      } else {
+        Object.assign(node.style,pose,{opacity:0});
+        const packet = { left:'50%', rotate:'0deg', opacity:1 };
+        const stacked = { ...packet, transform:`translate(${x}px,calc(${y}px - 50%))` };
+        run(node, [
+          {...pose, opacity:1, transform:'none'},
+          {...packet, transform:'translateY(80%)', offset:.37},
+          {...stacked, offset:.91}, {...stacked, opacity:0},
+        ], start, 810);
+      }
     }
     last.forEach((node,i)=>{
-      if (i<base && base+excess) run(node,[backPose(i,base+excess),backPose(i,last.length)],190,660);
+      if (!inDock && i<base && base+excess) run(node,[backPose(i,base+excess),backPose(i,last.length)],190,660);
       if (i>=base) {
         const time = begin + (end - begin)*(i-base+1)/change.kept - 510;
         const dest = node.getBoundingClientRect();
@@ -790,7 +817,9 @@ function dealAndBid(table, view, me, h, hand, seats, center, myself) {
   };
   if (dealing) {
     const dealer = players.indexOf(s.dealer);
-    const sourceNode = chairs.get(s.dealer)?.querySelector('.pc-backs') || hand || seats;
+    const dealerChair = chairs.get(s.dealer);
+    const dealerBacks = dealerChair?.querySelector('.pc-backs');
+    const sourceNode = (dealerBacks && dealerBacks.getBoundingClientRect().width > 0 ? dealerBacks : dealerChair?.querySelector('.fch-seat-video-frame')) || hand || seats;
     const source = sourceNode.getBoundingClientRect();
     const origin = { x:source.left + source.width / 2, y: source.top + 20 };
     const count = Math.max(1, players.length * (s.your_hand?.length || s.rules?.deal_cards || 9) - 1);
@@ -926,6 +955,7 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     chair.append(backsFor(name, n));
     if (!scoring && s.out_hands?.some(p => p.seat === seat.id)) {
       const fan = chair.querySelector('.pc-backs');
+      fan.classList.add('is-out');
       fan.append(element('span','pc-out','Out'));
       fan.setAttribute('aria-label', name + ' is out, 0 cards left');
     }
@@ -1071,7 +1101,7 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     const maxRailCol = Math.max(leftCount, rightCount);
     const threeDeep = rails && maxRailCol >= 3;
     table.classList.toggle('pc-rails', rails);
-    const cameraW = Math.floor(
+    const baseCameraW = Math.floor(
       sixRails ? Math.min(248, w * 0.194)
         : short ? Math.min(w * .17, h * .35)
         : twoRowSeats ? Math.floor((w - 24) / 3)
@@ -1079,29 +1109,53 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
         : Math.min(w * .222, h * .308, 352),
     );
     const head = row && !live ? 52 : 6;
-    const backGap = Math.min(16, Math.max(4, Math.round(cameraW * (sixRails || twoRowSeats ? .03 : .06))));
-    const backW = Math.min(
-      cameraW * (sixRails ? .16 : .235),
+    const baseBackGap = Math.min(16, Math.max(4, Math.round(baseCameraW * (sixRails || twoRowSeats ? .03 : .06))));
+    const baseBackW = Math.min(
+      baseCameraW * (sixRails ? .16 : .235),
       h * (twoRowSeats ? .021 : stacked ? .026 : sixRails ? .028 : threeDeep ? .034 : short ? .043 : .044),
       sixRails ? 24 : 46,
     );
+    const baseBelowH = baseBackGap + baseBackW * 1.55;
+    const isNarrowSeat = twoRowSeats || stacked || short;
+    // Wide tiles (>= 210px) fit our 72px static nameplate + cropped hand cards side-by-side in the bottom dock;
+    // narrow tiles (< 210px — phones and narrow windows) tuck the fan behind the video bottom rim so cards hang
+    // cleanly over the felt without cramping names.
+    const useDock = baseCameraW >= 210 || (row && !isNarrowSeat && (w - (count + 1) * 4) / count >= 210);
+    const tuckMult = isNarrowSeat ? 0.56 : 0.70;
+    const belowH = useDock ? 0 : Math.max(12, baseBackW * (1.55 - tuckMult));
+    const saved = Math.max(0, baseBelowH - belowH);
+    table.dataset.cardDock = useDock ? 'dock' : 'tuck';
+
+    const cameraW = (row && !isNarrowSeat && !sixRails)
+      ? Math.floor(Math.min((w - (count + 1) * 4) / count, h * .31 + saved * 0.85, 340))
+      : baseCameraW;
+    const backGap = 0;
+    const backW = baseBackW;
     const railTop = sixRails ? (live ? 6 : 52) : 2;
     const railSpan = sixRails ? (h - railTop - 6) : h;
-    const railFilm = Math.max(28, (threeDeep ? railSpan / maxRailCol - (sixRails ? 10 : 5) : h / 2 - 40) - backGap - backW * 1.55);
+    const baseRailFilm = Math.max(28, (threeDeep ? railSpan / maxRailCol - (sixRails ? 10 : 5) : h / 2 - 40) - baseBelowH);
+    const railFilm = Math.max(28, (threeDeep ? railSpan / maxRailCol - (sixRails ? (useDock ? 26 : 10) : 5) : h / 2 - 40) - belowH);
     const lift = Math.min(14, Math.round(size * .1));
     const tab = label + lift + 6;
     const twoRows = Math.round(size * .96) + Math.ceil(size * .60 + tab) + tab;
     // Even a two-row hand needs a lane between the far hands and the bid.
-    const filmRoom = h - head - backGap - backW * 1.55 - twoRows - Math.min(26, h * .03) - 43 - 36 - 76;
-    const cameraH = Math.round(
-      sixRails ? Math.min(cameraW * 0.75, railFilm, 186)
-        : twoRowSeats ? Math.min(cameraW * 0.85, h * 0.125, Math.max(66, (filmRoom - 34) / 2))
-        : stacked ? Math.min(cameraW * 1.6, h * (live ? .20 : .19), Math.max(68, filmRoom))
-        : short ? Math.min(cameraW * .64, h * .21, railFilm)
-        : Math.min(cameraW * .78, h * .235),
+    const baseFilmRoom = h - head - baseBelowH - twoRows - Math.min(26, h * .03) - 43 - 36 - 76;
+    const baseCameraH = Math.round(
+      sixRails ? Math.min(baseCameraW * 0.75, baseRailFilm, 186)
+        : twoRowSeats ? Math.min(baseCameraW * 0.85, h * 0.125, Math.max(66, (baseFilmRoom - 34) / 2))
+        : stacked ? Math.min(baseCameraW * 1.6, h * (live ? .20 : .19), Math.max(68, baseFilmRoom))
+        : short ? Math.min(baseCameraW * .64, h * .21, baseRailFilm)
+        : Math.min(baseCameraW * .78, h * .235),
     );
-    const rowPitch = cameraH + backGap + backW * 1.55 + (twoRowSeats ? 10 : 0);
-    const bottom = head + (twoRowSeats ? rowPitch * 2 - 6 : cameraH + backGap + backW * 1.55);
+    const cameraH = Math.round(
+      sixRails ? Math.min(cameraW * 0.90, railFilm, 224)
+        : twoRowSeats ? Math.min(cameraW * 1.04, baseCameraH + saved)
+        : stacked ? Math.min(cameraW * 1.72, baseCameraH + saved)
+        : short ? Math.min(cameraW * 0.82, h * 0.27, railFilm)
+        : Math.min(cameraW * 0.95, baseCameraH + saved),
+    );
+    const rowPitch = cameraH + belowH + (twoRowSeats ? 10 : 0);
+    const bottom = head + (twoRowSeats ? rowPitch * 2 - 6 : cameraH + belowH);
     const low = decision ? 0 : rails ? 36 : stacked ? 43 : phase === 'auction' ? 41 : 54;
     const lane = rails ? Math.max(320, w - 2 * cameraW - 28) : w * (row ? .95 : .51);
     const caption = w < 740 || rails ? 36 : 28;
@@ -1150,8 +1204,59 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     const centerTop = rails ? (live ? 6 : 55) : bottom + captionSpace + 3;
     const tray = phase === 'kitty' ? Math.max(low, myself.offsetHeight + 14) + reserve : low;
     const vars = {cam:cameraW, film:cameraH, name:Math.max(16,Math.min(21,cameraW*.16)), 'back-gap':backGap, back:backW,
+      'below-h':Math.round(belowH), 'tuck-px':Math.round(backW * tuckMult),
       'tray-top':centerTop,'tray-bottom':tray};
     for (const [key,value] of Object.entries(vars)) table.style.setProperty('--'+key,value+'px');
+    // Mount opponent hand fans inside the bottom dock on wide tiles, or tucked behind the video bottom edge on narrow tiles.
+    for (const chair of seats.querySelectorAll('.pc-chair:not(.pc-video-self)')) {
+      const cap = chair.querySelector('.pc-caption');
+      const fan = chair.querySelector('.pc-backs');
+      if (!cap || !fan) continue;
+      const nCards = Number(fan.dataset.cards || 0);
+      const isOut = fan.classList.contains('is-out');
+      cap.querySelector('.pc-dock-out')?.remove();
+      if (useDock) {
+        if (isOut) {
+          fan.style.display = 'none';
+          cap.append(element('span', 'pc-dock-out', 'Out'));
+        } else if (nCards === 0) {
+          fan.style.display = 'none';
+        } else {
+          fan.style.display = '';
+          fan.classList.add('pc-dock-fan');
+          const hasTurn = Boolean(cap.querySelector('.pc-turn'));
+          const cardW = hasTurn ? 20 : 23;
+          const maxFanW = hasTurn ? Math.max(58, cameraW - 148) : Math.max(82, cameraW - 102);
+          const idealW = Math.round(cardW + Math.max(0, nCards - 1) * (nCards > 6 ? 11.5 : 13.5));
+          const fanW = Math.min(maxFanW, Math.max(cardW + 4, idealW));
+          fan.style.width = fanW + 'px';
+          fan.style.setProperty('--dock-card-w', cardW + 'px');
+          const kids = [...fan.querySelectorAll(':scope > .back')];
+          kids.forEach((svg, idx) => {
+            const span = Math.max(0, fanW - cardW - 4);
+            const x = kids.length === 1 ? fanW / 2 : (cardW / 2 + 2 + (idx / (kids.length - 1)) * span);
+            const off = idx - (kids.length - 1) / 2;
+            svg.style.left = x + 'px';
+            svg.style.rotate = `${off * Math.min(5, 18 / Math.max(kids.length, 1))}deg`;
+          });
+          if (fan.parentElement !== cap) cap.append(fan);
+        }
+      } else {
+        fan.style.display = '';
+        if (fan.classList.contains('pc-dock-fan')) {
+          fan.classList.remove('pc-dock-fan');
+          fan.style.width = '';
+          fan.style.removeProperty('--dock-card-w');
+          const kids = [...fan.querySelectorAll(':scope > .back')];
+          kids.forEach((svg, idx) => Object.assign(svg.style, backPose(idx, kids.length)));
+        }
+        if (fan.parentElement !== chair) {
+          const bid = chair.querySelector('.pc-bid, .pc-slip');
+          if (bid) chair.insertBefore(fan, bid);
+          else chair.append(fan);
+        }
+      }
+    }
     table.classList.toggle('pc-row',row);
     table.classList.toggle('pc-narrow',cameraW < 102 && stacked);
     if (isManualExchange) {
@@ -1210,7 +1315,7 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
         const origin = rails || row || edge ? x : i < count/2 ? x-(cameraW+width)/2-7 : x+(cameraW+width)/2+7;
         slip.style.left = Math.max(4,Math.min(w-width-4,origin-width/2)) - x + cameraW/2+'px';
         const byBidder = Math.min(49,sideTop-head-slip.offsetHeight-15);
-        slip.style.top = (rails || row ? (twoRowSeats ? cameraH + backGap + backW * 1.55 : bottom - head) : edge ? -slip.offsetHeight-5 : byBidder)+'px';
+        slip.style.top = (rails || row ? (twoRowSeats ? cameraH + belowH + 2 : bottom - head + 2) : edge ? -slip.offsetHeight-5 : byBidder)+'px';
       }
     });
     const top = rails ? centerTop : bottom + (row && flyout ? captionSpace : 0) + 5;
@@ -1252,7 +1357,7 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
       const dealerHere = dealer === me;
       const together = !s.current_trick?.length && s.last_trick && s.last_trick.winner !== me &&
         (opponents.findIndex(o => o.id === s.last_trick.winner) < leftCount) === !!leftSide;
-      const high = row || rails ? top + 4 : Math.max(top, Math.max(118,h*.19) + cameraH + backGap + backW*1.55) + 8;
+      const high = row || rails ? top + 4 : Math.max(top, Math.max(118,h*.19) + cameraH + belowH) + 8;
       const low = area - base - resting.offsetHeight - 8;
       resting.style.left = x + 'px';
       resting.style.top = (dealerHere || together ? Math.max(high, low) : high) + 'px';

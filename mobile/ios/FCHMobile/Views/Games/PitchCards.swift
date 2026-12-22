@@ -241,16 +241,62 @@ struct PitchCamera: View {
     let turn: String?
     let width: CGFloat
     let height: CGFloat
+    var dockOut: Bool = false
+    var dockCount: Int = 0
+    var dockSummary: PitchSeatExchangeSummaryWire? = nil
+    var dockOpening: PitchOpening? = nil
+    var dockFromStock: CGSize = .zero
+    var useDock: Bool = false
 
     var body: some View {
+        let showDockCards = useDock && !isSelf && (dockOut || dockCount > 0 || dockOpening != nil)
         let narrow = width < 102
-        let preferred = max(10.5, min(21, width * 0.16))
+        let preferred: CGFloat = showDockCards ? 16 : max(10.5, min(21, width * 0.16))
         let floor = CGFloat(PlayerName.fontSize(for: name))
         let effective = CGFloat(PlayerName.displayFontSize(for: name, preferred: Double(preferred)))
         let minScale = CGFloat(PlayerName.minimumScaleFactor(for: name, nominalSize: Double(effective)))
+        let fullWidthDock = showDockCards && turn != nil
         TableCamera(seatID: seat, isSelf: isSelf, videoState: video,
-                    width: width, height: height, typeSize: preferred, playerName: name) {
-            if let turn {
+                    width: width, height: height, typeSize: preferred, playerName: name,
+                    fullWidthDock: fullWidthDock, docked: showDockCards) {
+            if showDockCards {
+                HStack(alignment: .bottom, spacing: turn != nil ? 6 : 8) {
+                    Group {
+                        if let turn {
+                            PitchTurn(label: turn, size: effective, wraps: false, minScale: 1)
+                        } else {
+                            Text(name)
+                                .font(.system(size: effective, weight: .semibold))
+                                .minimumScaleFactor(minScale)
+                        }
+                    }
+                    .frame(minHeight: 30)
+                    if turn != nil {
+                        Spacer(minLength: 2)
+                    }
+                    if dockOut {
+                        HStack(spacing: 5) {
+                            Rectangle()
+                                .fill(.white.opacity(0.24))
+                                .frame(width: 1, height: 13)
+                            Text("Out")
+                                .font(.system(size: 12, weight: .medium, design: .serif).italic())
+                                .foregroundStyle(.white.opacity(0.84))
+                        }
+                        .frame(minHeight: 30)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("\(name) is out, 0 cards left")
+                    } else if dockCount > 0 || dockOpening != nil {
+                        let cardW: CGFloat = turn != nil ? 20 : 23
+                        let maxFanW: CGFloat = turn != nil ? max(58, width - 148) : max(82, width - 102)
+                        let idealW = round(cardW + CGFloat(max(0, dockCount - 1)) * (dockCount > 6 ? 11.5 : 13.5))
+                        let fanW = min(maxFanW, max(cardW + 4, idealW))
+                        PitchBacks(seat: seat, name: name, count: dockCount, summary: dockSummary,
+                                   opening: dockOpening, width: fanW, back: cardW, fromStock: dockFromStock,
+                                   docked: true)
+                    }
+                }
+            } else if let turn {
                 let turnPreferred = max(10, min(width * (narrow ? 0.16 : 0.138), narrow ? 12 : 19))
                 let turnSize = max(floor, turnPreferred)
                 PitchTurn(label: turn, size: turnSize, wraps: narrow, minScale: floor / turnSize)
