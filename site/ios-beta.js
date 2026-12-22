@@ -2,10 +2,7 @@
   'use strict';
 
   const RELAY_BASE = 'https://fch-relay.derekbreden.workers.dev';
-  // Paste the live Apple TestFlight External Public Link (https://testflight.apple.com/join/...)
-  // once Beta App Review approves the first external build. Leaving this empty keeps the final
-  // "Open in TestFlight" button cleanly disabled while Step 1 (Get TestFlight) and email invites work.
-  const TESTFLIGHT_PUBLIC_URL = '';
+  const TESTFLIGHT_PUBLIC_URL = 'https://testflight.apple.com/join/HebAV6gC';
   const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
   const panelDerek = document.getElementById('panel-derek');
