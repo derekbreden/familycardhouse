@@ -159,6 +159,9 @@ public class PitchTableTest {
         waitFor("document.documentElement.dataset.theme === " + theme
             + " && count('.tiles-scores button.tiles-score') === 2 && count('.tile-piece:enabled') === 7");
         checkTableBounds();
+        waitFor("count('.tiles-slot') === 7 && count('.tiles-cell') === 225"
+            + " && $('.tile-rack').getBoundingClientRect().top > $('.tiles-board-wrap').getBoundingClientRect().bottom"
+            + " && $('.tiles-bag').getBoundingClientRect().left > $('.tile-rack').getBoundingClientRect().right");
         checkTilesTurn("You");
         capture("03-rack");
         for (int turn = 0; turn < 2; turn++) {

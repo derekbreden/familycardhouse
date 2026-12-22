@@ -17,7 +17,27 @@ async function waitForUrl(host) {
 }
 
 async function playTiles(pages) {
-  for (const page of pages) await page.locator('.tiles-score.is-self').waitFor();
+  for (const page of pages) {
+    await page.locator('.tiles-score.is-self').waitFor();
+    const table = await page.evaluate(() => {
+      const box = selector => document.querySelector(selector).getBoundingClientRect();
+      const board = box('.tiles-board-wrap'), rack = box('.tile-rack'), bag = box('.tiles-bag');
+      const center = (rack.left + bag.right) / 2;
+      return {
+        slots: document.querySelectorAll('.tiles-slot').length,
+        rackUnderBoard: rack.top > board.bottom && Math.abs(center - (board.left + board.right) / 2) < 2,
+        bagBesideRack: bag.left > rack.right && bag.top < rack.bottom,
+        startClose: box('.tiles-board').width > board.width,
+      };
+    });
+    assert.deepEqual(table, { slots: 7, rackUnderBoard: true, bagBesideRack: true, startClose: true });
+    await page.locator('.tiles-zoom-btn').click();
+    await page.waitForFunction(() => {
+      const frame = document.querySelector('.tiles-board-window');
+      return frame.scrollWidth <= frame.clientWidth + 1 && frame.scrollHeight <= frame.clientHeight + 1;
+    });
+    await page.locator('.tiles-zoom-btn').click();
+  }
   const pass = page => page.locator('.tiles-rack-actions button[aria-pressed]');
   const first = (await pass(pages[0]).count()) ? 0 : 1;
   for (const player of [first, 1 - first]) {

@@ -59,6 +59,10 @@ The web and Apple tables offer **Practice deal**. Their [open differences](game-
 
 ### The active name and the selected card
 
+**The whole Tiles table.** Look from the score to the crossing and down to the same seven spaces on the rack. Keep the green board in its wooden rim directly above the rack, with the bag and its count at the right. Start close enough to read the letters. Pan to an edge and open the full 15×15 board, then come back without losing a draft. Check a short window, portrait and landscape with a real rack and both camera and solo play.
+
+Placing a tile leaves a hole. Lifting it brings it back to that space. Only the submitted play can change the bag count and bring a replacement. Slide EX from one E to the other without entering the word again. A gold marker can identify an alternative crossing for the player's own draft. It must never give away a word or predict the dictionary verdict.
+
 In Tiles, the **turn** controls the entire mark. The gold arrow moves to the player who can act. That player’s name, total and underline brighten together. Every waiting player’s name and total match the dim line beneath them, even above their own rack. Both chairs see the same indication. Keep each score in seat order. A final review may have multiple eligible players. The finished game has no arrow and shows all totals clearly.
 
 **The glance over a shoulder.** EX takes 12 to 29 and returns the turn to the other player on 0. Look back at the same rack after the replacement tile arrives. The 29 is dim, the 0 is bright and the arrow points to the player on 0. The result must hold with motion reduced. Show the crossed-out 12 where it fits. Either score opens the shared sheet. During a hand count show only what players have written until the final count.

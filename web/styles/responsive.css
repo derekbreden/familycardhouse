@@ -3,10 +3,6 @@
    ============================================================================ */
 
 /* Desktop / Wide Breakpoints */
-@media (min-width: 921px) {
-  .game-root:has(.tiles-layout) .tiles-layout { max-width: 1080px; width: 100%; margin: 0 auto; }
-}
-
 @media (min-width: 900px) {
   .pt-book[open]:has(.pt-tally) {
     width: min(1060px, 96vw);
@@ -24,7 +20,7 @@
 
 /* Tablet & Medium Breakpoints */
 @media (max-width: 920px) {
-  .tiles-layout, .bridge-auction-split, .nerts-board-split { grid-template-columns: 1fr; }
+  .bridge-auction-split, .nerts-board-split { grid-template-columns: 1fr; }
 }
 
 @media (max-width: 900px) {
@@ -187,28 +183,6 @@
   /* Rolling Green phone portrait */
   .rg-meld-fan .fch-card + .fch-card { margin-left: -38px; }
 
-  /* Tiles phone portrait */
-  .tiles-layout { grid-template-columns: minmax(0, 1fr); gap: 8px; }
-  .tiles-board-wrap { padding: 0; }
-  .tiles-top { width: min(100%, 370px); }
-  .tiles-board-head, .tiles-rack-actions { gap: 5px; }
-  .tiles-board-head .pill, .tiles-rack-area .btn { padding: 7px 10px; font-size: 13px; min-height: 40px; }
-  .tiles-board-head .muted { font-size: 13px; }
-  .tiles-sidebar { gap: 8px; }
-  .tiles-board:not(.zoomed) { width: min(100%, 370px); grid-template-columns: repeat(15, minmax(0, 1fr)); }
-  .tiles-board:not(.zoomed) .tiles-cell.has-tile { font-size: 12.5px; padding: 0 3px 3px 0; }
-  .tiles-board:not(.zoomed) .tiles-cell .pts { font-size: 7.5px; bottom: 0.5px; right: 1px; opacity: 0.95; }
-  .tiles-rack-row { flex-wrap: nowrap; gap: 6px; padding-inline: 2px; }
-  .tile-rack { flex: 1 1 auto; min-width: 0; max-width: 100%; padding: 6px 5px; gap: 3px; }
-  .tile-rack .tile-piece {
-    flex: 1 1 0;
-    min-width: 0;
-    width: auto;
-    max-width: calc(40px * var(--card-scale));
-    height: clamp(36px, 10.5vw, calc(44px * var(--card-scale)));
-    font-size: clamp(15px, 4.8vw, calc(20px * var(--card-scale)));
-  }
-  .tiles-recall-btn { padding: 6px 9px; font-size: 12.5px; }
 }
 
 /* Short Phone Portrait Bridge (<= 640px wide & <= 809px tall) */
@@ -356,31 +330,6 @@
   .nerts-work-col .fch-card { width: 52px; }
   .nerts-board-split { gap: 8px; }
 
-  /* Tiles landscape */
-  .tiles-layout {
-    grid-template-columns: minmax(0, 1fr) minmax(260px, 1fr);
-    grid-template-rows: auto 1fr;
-    gap: 5px 12px;
-    max-width: 830px;
-    margin: 0 auto;
-  }
-  .tiles-tabletop { display: contents; }
-  .tiles-board-wrap { grid-row: 1 / 3; grid-column: 1; }
-  .tiles-top { width: 100%; }
-  .tiles-top .tiles-board-head { margin-bottom: 4px; }
-  .tiles-scores, .tiles-board-head { width: 100%; margin-bottom: 0; }
-  .tiles-scores { column-gap: 12px; }
-  .tiles-place .fch-seat-identity { gap: 6px; }
-  .tiles-score { font-size: 18px; min-height: 34px; padding-bottom: 2px; }
-  .tiles-board:not(.zoomed) {
-    width: min(100%, calc(100dvh - 65px));
-    grid-template-columns: repeat(15, minmax(0, 1fr));
-    padding: 3px;
-  }
-  .tiles-board:not(.zoomed) .tiles-cell.has-tile { font-size: 11px; }
-  .tiles-sidebar, .tiles-rack-area { gap: 6px; }
-  .tiles-rack-actions { gap: 5px; }
-  .tiles-rack-actions .btn { padding-inline: 7px; font-size: 12px; min-height: 40px; }
 }
 
 /* Motion Preferences */

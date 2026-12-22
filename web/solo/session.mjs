@@ -100,6 +100,9 @@ export function soloTable(kind, ask, { rules = {}, seatCount } = {}) {
       ) {
         return Math.max(0, (reduced ? 900 : 1850) - elapsed);
       }
+      if (kind === 'tiles' && view.state.last_challenge_lookup?.move_number === view.state.move_number) {
+        return Math.max(0, (reduced ? 1550 : 2300) - elapsed);
+      }
       if (view.phase === 'show') return Math.max(0, (reduced ? 900 : 1850) - elapsed);
       if (view.phase === 'exchange' || view.phase === 'kitty') return reduced ? 350 : 550;
       return reduced ? 550 : 950;
