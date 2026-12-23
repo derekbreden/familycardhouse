@@ -10,6 +10,10 @@ on:
         description: Exercise delayed permissions, camera controls and returning on video
         type: boolean
         default: false
+      rolling:
+        description: Capture the draw and discard from both seats in Rolling Green
+        type: boolean
+        default: false
 permissions:
   contents: read
 
@@ -26,6 +30,14 @@ jobs:
       - run: cargo +stable test --workspace --release --locked
       - name: Install the isolated test driver
         run: npm ci --prefix tests/windows --ignore-scripts --no-audit --no-fund
+      - name: Play Rolling Green with a desktop and phone in Edge
+        if: inputs.rolling
+        run: node tests/windows/full-house.mjs target/release/family-card-house.exe --rolling
+      - uses: actions/upload-artifact@v4
+        if: inputs.rolling
+        with:
+          name: rolling-green-edge
+          path: artifacts/rolling/
       - name: Check Pitch movement frame by frame
         if: inputs.motion
         run: node tests/windows/pitch-motion.mjs

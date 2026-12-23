@@ -208,6 +208,46 @@ async function playPitch(pages) {
   console.log('Pitch auction, partner call, camera order, slow second click and trick review passed.');
 }
 
+async function playRollingGreen(pages, capture = false) {
+  await pages[0].getByRole('button', { name: 'Deal 3 each' }).click();
+  const top = '.rg-card[data-zone=top]:enabled';
+  const mine = '.rg-card[data-zone=mine]';
+  const drawn = mine + '[aria-label$="just drawn"]';
+  await Promise.all(pages.map(p => p.locator(mine).nth(2).waitFor()));
+  const player = (await pages[0].locator(top).count()) ? pages[0] : pages[1];
+  const other = pages.find(p => p !== player);
+  await player.locator(top).click();
+  await player.locator('.rg-press', { hasText: 'Take' }).click();
+  await player.locator(drawn).waitFor();
+  assert.equal(await player.locator(mine).count(), 4);
+  assert.equal(await other.locator(drawn).count(), 0);
+  assert.equal(await other.locator(mine + ':disabled').count(), 3);
+  await player.locator(mine + ':not([aria-label$="just drawn"])').first().click();
+  const discard = player.locator('.rg-press', { hasText: 'Discard' });
+  await discard.waitFor();
+  await player.locator(drawn).click();
+  const lifted = player.locator(drawn + '[aria-pressed=true]');
+  await lifted.waitFor();
+  assert.equal(await player.locator(mine + '[aria-pressed=true]').count(), 1);
+  const name = (await lifted.getAttribute('aria-label')).split(',')[0];
+  assert.equal(await discard.getAttribute('aria-label'), 'Discard ' + name);
+  await player.waitForTimeout(700);
+  if (capture) await player.screenshot({ path: 'artifacts/rolling/choice.png' });
+  const button = await discard.boundingBox();
+  for (const card of await player.locator(mine).all()) {
+    assert.ok((await card.boundingBox()).y > button.y + button.height);
+  }
+  await lifted.click();
+  await other.locator(top).waitFor();
+  assert.equal(await other.locator(top).getAttribute('aria-label'), 'Take ' + name + ' from the middle');
+  if (capture) {
+    await other.waitForTimeout(650);
+    await other.screenshot({ path: 'artifacts/rolling/next-seat.png' });
+  }
+  await player.locator(drawn).waitFor({ state: 'detached' });
+  assert.equal(await player.locator(mine + ':disabled').count(), 3);
+}
+
 async function main() {
   const dir = await mkdtemp(join(tmpdir(), 'Family Card House – Full '));
   const exe = join(dir, 'Family Card House.exe');
@@ -238,7 +278,8 @@ async function main() {
 
     const channel = process.platform === 'darwin' ? 'chrome' : 'msedge';
     browser = await chromium.launch({ channel, headless: true });
-    console.log('Five-seat rehearsal', process.platform, process.arch, channel, browser.version());
+    const rolling = process.argv.includes('--rolling');
+    console.log(rolling ? 'Rolling Green rehearsal' : 'Five-seat rehearsal', process.platform, process.arch, channel, browser.version());
 
     const errors = [];
     const openContextPage = async (viewport) => {
@@ -253,6 +294,7 @@ async function main() {
     const hostSeat = await openContextPage({ width: 1280, height: 860 });
     await hostSeat.page.goto(baseUrl);
     await hostSeat.page.locator('#house-title', { hasText: 'Sunday Windows House' }).waitFor();
+    if (rolling) await hostSeat.page.locator('.game-card', { hasText: 'Rolling Green Shuffle' }).click();
     await hostSeat.page.locator('#btn-open-game').click();
     await hostSeat.page.locator('#btn-invite').click();
     await hostSeat.page.locator('#server-role-note', { hasText: 'host computer awake' }).waitFor();
@@ -261,11 +303,11 @@ async function main() {
     assert.ok(inviteUrl.includes('/join/'), 'Expected a guest invite');
     await hostSeat.page.locator('#host-dialog').getByRole('button', { name: 'Done' }).click();
 
-    // Seats 1..4: 4 isolated guests (seat 4 on mobile 360x760!) sit down via invite link
-    const guestNames = ['May', 'Frank', 'Jo', 'Sam'];
+    // The last guest joins on a phone.
+    const guestNames = rolling ? ['May'] : ['May', 'Frank', 'Jo', 'Sam'];
     const guests = [];
     for (let i = 0; i < guestNames.length; i++) {
-      const vp = i === 3 ? { width: 360, height: 760 } : { width: 1280, height: 800 };
+      const vp = i === guestNames.length - 1 ? { width: 360, height: 760 } : { width: 1280, height: 800 };
       const g = await openContextPage(vp);
       await g.page.goto(inviteUrl);
       await g.page.locator('#doorway').waitFor();
@@ -275,6 +317,13 @@ async function main() {
       await g.page.locator('#btn-sit').click();
       await g.page.locator('#app-shell').waitFor();
       guests.push(g);
+    }
+    if (rolling) {
+      await hostSeat.page.locator('#btn-start-game', { hasText: 'for 2' }).click();
+      await playRollingGreen([hostSeat.page, guests[0].page], true);
+      assert.deepEqual(errors, []);
+      console.log('Rolling Green draw, change of mind, slow second click and handoff passed.');
+      return;
     }
     console.log('All five people joined through the invitation.');
 
@@ -351,6 +400,7 @@ async function main() {
         if (gameName === 'Nerts') await checkCameraNames(mobile, count);
       }
       if (gameName === 'Tiles') await playTiles([desk, guests[0].page]);
+      if (gameName === 'Rolling Green Shuffle') await playRollingGreen([desk, guests[0].page]);
       if (gameName === 'Pitch') await playPitch([desk, ...guests.map(g => g.page)]);
       await desk.locator('#btn-table-menu').click();
       await menu.getByRole('button', { name: 'Back to table', exact: true }).waitFor();

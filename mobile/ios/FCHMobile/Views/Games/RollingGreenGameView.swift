@@ -1059,7 +1059,7 @@ struct RollingGreenGameView: View {
             .overlay(alignment: .leading) {
                 if active {
                     RollingGreenTurnTriangle(compact: true)
-                        .offset(x: -14)
+                        .offset(x: 5)
                 }
             }
             .shadow(color: Color.black.opacity(0.28), radius: 2.5, y: 1)

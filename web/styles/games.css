@@ -2920,9 +2920,9 @@ body.in-game:has(.rg-surface) #again {
 
 .rg-pointer {
   position: absolute;
-  translate: -100% -50%;
-  width: 15px;
-  height: 18px;
+  translate: 0 -50%;
+  width: 12px;
+  height: 14px;
   clip-path: polygon(8% 1%, 100% 50%, 8% 99%);
   background: var(--rg-gold, #ffd17e);
   z-index: 9;

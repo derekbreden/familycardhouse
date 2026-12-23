@@ -1790,6 +1790,12 @@ export function renderRollingGreen(root, view, ctx) {
           peerW,
           (limit * privSpace) / (1 + Math.max(0, handItems.length - 1) * (revealed ? 0.34 : 0.16)),
         );
+        // Keep the far end of a long fan clear of the next player's packet.
+        if (wideWings && hand.length && isPlay) {
+          const allowance = backW * (peerMelds.length ? 2.2 : 0.8) + 8;
+          cardAnchorY = Math.min(cardAnchorY, handTop - allowance);
+          seatAnchors.set(sid, { x: cardAnchorX, y: cardAnchorY, w: backW });
+        }
         placeRow(
           handItems,
           cardAnchorX,
@@ -1988,12 +1994,7 @@ export function renderRollingGreen(root, view, ctx) {
       const b = activeEntry.pod.getBoundingClientRect();
       const base = cloth.getBoundingClientRect();
       if (b.width > 0 && base.width > 0) {
-        const pxLeft = b.left - base.left - (stack ? 5 : 8);
-        if (pxLeft < 8) {
-          pointer.hidden = true;
-        } else {
-          setPos(pointer, pxLeft, b.top - base.top + b.height / 2);
-        }
+        setPos(pointer, b.left - base.left + 5, b.top - base.top + b.height / 2);
       }
     }
 

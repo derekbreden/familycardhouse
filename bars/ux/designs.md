@@ -58,6 +58,8 @@ Keep the ring open through the [deal, knock and last turns](../../docs/games.md#
 
 **One draw, two turns to compare.** With three queens, 7♥, 8♥ and K♣, lay the queens and take 9♥. On an ordinary turn the player can discard K♣ and keep the hearts. After a knock the player can put down the hearts immediately and discard K♣. Walk away during the draw. Does the table still make that choice clear? Can someone remember which rank is wild from the deal and remind a neighbor without the app choosing for them?
 
+**The fourteenth card.** Leave the draw beside the sorted rows, on the side of the playing hand. A gold lift and the named action show which card is going out. In a phone read with no walkthrough, a reader distinguished the draw, both pairs and the chosen discard, then hesitated over changing it. Try this with a family player. Can they switch from one ten to its twin after a pause, then let go of an unfinished swipe without losing either? Check the turn arrow at the outside chairs as well. The corner of the Apple score sheet drew a second look over the neighboring camera. Check that separately during a call.
+
 The Rust engine, web table, Solo, Desktop, Android, and Apple tables implement the full eleven-hand (`Threes` through `Kings`) persistent open-ring game with specific face-down ring card draws (`card_id`), Ace-low validation, knock rules (`You’re done` default + `Draw and discard` option with visual consequence card in House Rules), lowest-total scoring, and Queens ×2 / Kings ×3 multipliers.
 
 ### The active name and the selected card
