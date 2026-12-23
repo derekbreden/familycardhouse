@@ -2988,6 +2988,11 @@ body.in-game:has(.rg-surface) #again {
   transform: rotateY(180deg);
   background-color: #fff6e1;
 }
+/* In WebKit the paper can paint over the patterned back even with backface-visibility. */
+.rg-card:not(.face) i + i { visibility: hidden; }
+@media (prefers-reduced-motion: no-preference) {
+  .rg-card:not(.face) i + i { transition: visibility 0s .105s; }
+}
 .rg-card.face span { transform: rotateY(180deg); }
 .rg-card[data-zone="ring"] span { box-shadow: 0 1px #d4af82, 0 2px 3px #0c1e1891; }
 .rg-card[data-zone="mine"] span,
