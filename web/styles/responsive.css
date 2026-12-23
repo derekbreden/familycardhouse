@@ -492,7 +492,6 @@
   .paper-pad:has(th:nth-child(5)) .paper-score-num.crossed { font-size: clamp(12.5px, 3.6vw, 15px); min-width: 20px; }
   .paper-pad:has(th:nth-child(6)) .paper-pad-table { table-layout: auto; }
   .paper-pad:has(th:nth-child(6)) :is(th, td) { min-width: 68px; padding-inline: 3px; }
-  .deck-preview .fch-card { margin-inline: calc(-19px * var(--card-scale)); }
   .sheet .switch-row { font-size: .95rem; gap: 8px; }
 }
 

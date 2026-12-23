@@ -379,9 +379,27 @@ async function main() {
 
     const mobile = guests[3].page;
     const deck = mobile.locator('#prefs-dialog');
+    const viewport = mobile.viewportSize();
+    await mobile.setViewportSize({ ...viewport, width: 320 });
     await mobile.locator('#btn-prefs').click();
-    await deck.getByRole('radio', { name: 'Left' }).check();
     await deck.getByRole('radio', { name: 'Extra Large' }).check();
+    const preview = deck.locator('.deck-preview');
+    const previewPrint = () => preview.evaluate(async fan => {
+      await Promise.all(fan.getAnimations({ subtree: true }).map(a => a.finished));
+      const felt = fan.getBoundingClientRect();
+      return Array.from(fan.querySelectorAll('.fch-card'), card => {
+        const box = card.getBoundingClientRect();
+        if (box.left < felt.left || box.right > felt.right || box.top < felt.top || box.bottom > felt.bottom) {
+          throw new Error('Settings clipped the ' + card.getAttribute('aria-label'));
+        }
+        return card.querySelector('.paper').outerHTML;
+      });
+    });
+    const before = await previewPrint();
+    assert.equal(before.length, 5);
+    await deck.getByRole('radio', { name: 'Left' }).check();
+    assert.deepEqual(await previewPrint(), before, 'Changing hands must preserve the preview deck');
+    await mobile.setViewportSize(viewport);
     await deck.getByRole('radio', { name: '4-Color' }).check();
     await deck.locator('input[name=appearance][value=dark]').check();
     await deck.getByRole('button', { name: 'Done' }).click();

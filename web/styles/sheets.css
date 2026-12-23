@@ -1386,9 +1386,11 @@ dialog.sheet.pitch-rules {
   box-shadow: inset 0 1px 0 rgba(255, 245, 223, 0.12), 0 6px 16px rgba(4, 24, 20, 0.18);
 }
 .deck-preview .fch-card {
+  /* Fit four overlapping steps and the tilted end card inside the felt. */
+  --preview-width: min(28%, 83px * var(--card-scale));
   flex: none;
-  width: calc(83px * var(--card-scale));
-  margin: 0 calc(-17px * var(--card-scale));
+  width: var(--preview-width);
+  margin: 0 calc(-0.22 * var(--preview-width));
   transform: rotate(calc(var(--tilt) * var(--spread))) translateY(var(--drop));
   box-shadow: -2px 4px 9px #07171238, 0 1px 3px #07171226;
 }
