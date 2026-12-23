@@ -1407,7 +1407,7 @@ struct RollingGreenGameView: View {
         return seatVideo(for: player, compact: compact || isShort)
     }
 
-    // MARK: - Responsive Player Hand Fan (3–13 Cards, Gold Selection, Drawn-Card Gap, 2nd-Tap & Swipe-Up)
+    // MARK: - Hand and draw
 
     private func handLayout(width: CGFloat, limit: CGFloat, stacked: Bool, short: Bool) -> RollingGreenHandLayout {
         let cards = displayHandCards
@@ -1711,60 +1711,56 @@ private struct RollingGreenHandCardView: View {
             y: highlighted ? 7 : 0
         )
 
-        Group {
-            if isInteractive {
-                Button(action: onTap) {
-                    visual
-                        .padding(.bottom, isSelected ? liftAmount : 0)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(DirectTableButtonStyle())
-                .accessibilityLabel(card.accessibleName + (isJustDrawn ? ", just drawn" : ""))
-                .accessibilityAddTraits(isSelected ? .isSelected : [])
-                .highPriorityGesture(
-                    DragGesture(minimumDistance: 28, coordinateSpace: .global)
-                        .updating($isGestureActive) { _, active, _ in active = true }
-                        .onChanged { value in
-                            let t = value.translation
-                            if isUpwardDominant(t) {
-                                isSwipingUp = true
-                                dragOffset = max(-64, t.height)
-                            } else if isSwipingUp {
-                                if t.height < -6 && -t.height > abs(t.width) * 0.85 {
-                                    dragOffset = max(-64, t.height)
-                                } else {
-                                    isSwipingUp = false
-                                    withAnimation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.82)) {
-                                        dragOffset = 0
-                                    }
-                                }
+        Button(action: onTap) {
+            visual
+                .padding(.bottom, isSelected ? liftAmount : 0)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(DirectTableButtonStyle())
+        .disabled(!isInteractive)
+        .allowsHitTesting(isInteractive)
+        .accessibilityRemoveTraits(isInteractive ? [] : .isButton)
+        .accessibilityLabel(card.accessibleName + (isJustDrawn ? ", just drawn" : ""))
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .highPriorityGesture(
+            DragGesture(minimumDistance: 28, coordinateSpace: .global)
+                .updating($isGestureActive) { _, active, _ in active = true }
+                .onChanged { value in
+                    let t = value.translation
+                    if isUpwardDominant(t) {
+                        isSwipingUp = true
+                        dragOffset = max(-64, t.height)
+                    } else if isSwipingUp {
+                        if t.height < -6 && -t.height > abs(t.width) * 0.85 {
+                            dragOffset = max(-64, t.height)
+                        } else {
+                            isSwipingUp = false
+                            withAnimation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.82)) {
+                                dragOffset = 0
                             }
                         }
-                        .onEnded { value in
-                            let shouldCommit = isSwipingUp && commitsSwipe(value.translation)
-                            isSwipingUp = false
-                            if shouldCommit {
-                                dragOffset = 0
-                                onSwipeUp()
-                            } else {
-                                withAnimation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.82)) {
-                                    dragOffset = 0
-                                }
-                            }
-                        },
-                    including: canSwipeUp ? .all : .subviews
-                )
-                .onChange(of: isGestureActive) { _, active in
-                    if !active && (isSwipingUp || dragOffset != 0) {
-                        isSwipingUp = false
+                    }
+                }
+                .onEnded { value in
+                    let shouldCommit = isSwipingUp && commitsSwipe(value.translation)
+                    isSwipingUp = false
+                    if shouldCommit {
+                        dragOffset = 0
+                        onSwipeUp()
+                    } else {
                         withAnimation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.82)) {
                             dragOffset = 0
                         }
                     }
+                },
+            including: canSwipeUp ? .all : .subviews
+        )
+        .onChange(of: isGestureActive) { _, active in
+            if !active && (isSwipingUp || dragOffset != 0) {
+                isSwipingUp = false
+                withAnimation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.82)) {
+                    dragOffset = 0
                 }
-            } else {
-                visual
-                    .accessibilityLabel(card.accessibleName)
             }
         }
         .offset(y: canSwipeUp ? dragOffset : 0)
