@@ -36,7 +36,7 @@ targets:
         PRODUCT_NAME: FamilyCardHouse
         PRODUCT_BUNDLE_IDENTIFIER: com.familycardhouse.ios
         MARKETING_VERSION: "0.4.9"
-        CURRENT_PROJECT_VERSION: "19"
+        CURRENT_PROJECT_VERSION: "20"
         TARGETED_DEVICE_FAMILY: "1,2"
         SUPPORTS_MACCATALYST: NO
         SWIFT_VERSION: "6.0"
@@ -72,3 +72,4 @@ targets:
         SWIFT_VERSION: "6.0"
         GENERATE_INFOPLIST_FILE: YES
         CODE_SIGN_STYLE: Automatic
+        DEVELOPMENT_TEAM: T5WDQ2QJCS

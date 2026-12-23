@@ -207,11 +207,200 @@ public struct HouseMatch: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
+public struct AuthProvidersWire: Codable, Equatable, Sendable {
+    public let passkey: Bool
+    public let apple: Bool
+    public let appleWeb: Bool
+    public let google: Bool
+
+    public init(passkey: Bool = true, apple: Bool = true, appleWeb: Bool = false, google: Bool = false) {
+        self.passkey = passkey
+        self.apple = apple
+        self.appleWeb = appleWeb
+        self.google = google
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case passkey, apple, google
+        case appleWeb = "apple_web"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        passkey = try c.decodeIfPresent(Bool.self, forKey: .passkey) ?? true
+        apple = try c.decodeIfPresent(Bool.self, forKey: .apple) ?? true
+        appleWeb = try c.decodeIfPresent(Bool.self, forKey: .appleWeb) ?? false
+        google = try c.decodeIfPresent(Bool.self, forKey: .google) ?? false
+    }
+}
+
+public struct PorchInfoResponse: Codable, Equatable, Sendable {
+    public let houseID: String
+    public let houseName: String
+    public let slug: String?
+    public let houseURL: String?
+    public let managed: Bool
+    public let authOrigin: String?
+    public let authProviders: AuthProvidersWire
+
+    public enum CodingKeys: String, CodingKey {
+        case slug, managed
+        case houseID = "house_id"
+        case houseName = "house_name"
+        case houseURL = "house_url"
+        case authOrigin = "auth_origin"
+        case authProviders = "auth_providers"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        houseID = try c.decodeIfPresent(String.self, forKey: .houseID) ?? ""
+        houseName = try c.decodeIfPresent(String.self, forKey: .houseName) ?? "Family Card House"
+        slug = try c.decodeIfPresent(String.self, forKey: .slug)
+        houseURL = try c.decodeIfPresent(String.self, forKey: .houseURL)
+        managed = try c.decodeIfPresent(Bool.self, forKey: .managed) ?? true
+        authOrigin = try c.decodeIfPresent(String.self, forKey: .authOrigin)
+        authProviders = try c.decodeIfPresent(AuthProvidersWire.self, forKey: .authProviders) ?? AuthProvidersWire()
+    }
+}
+
+public struct SlugAvailabilityResponse: Codable, Equatable, Sendable {
+    public let slug: String
+    public let available: Bool
+    public let ownedByHouse: Bool
+    public let houseURL: String?
+    public let reason: String?
+    public let message: String?
+
+    public enum CodingKeys: String, CodingKey {
+        case slug, available, reason, message
+        case ownedByHouse = "owned_by_house"
+        case houseURL = "house_url"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        slug = try c.decodeIfPresent(String.self, forKey: .slug) ?? ""
+        available = try c.decodeIfPresent(Bool.self, forKey: .available) ?? false
+        ownedByHouse = try c.decodeIfPresent(Bool.self, forKey: .ownedByHouse) ?? false
+        houseURL = try c.decodeIfPresent(String.self, forKey: .houseURL)
+        reason = try c.decodeIfPresent(String.self, forKey: .reason)
+        message = try c.decodeIfPresent(String.self, forKey: .message)
+    }
+}
+
+public struct HouseIdentityUpdateResponse: Codable, Equatable, Sendable {
+    public let houseID: String
+    public let name: String
+    public let slug: String?
+    public let houseURL: String?
+
+    public enum CodingKeys: String, CodingKey {
+        case name, slug
+        case houseID = "house_id"
+        case houseURL = "house_url"
+    }
+}
+
+public struct PasskeySummaryWire: Codable, Equatable, Identifiable, Sendable {
+    public let credentialID: String
+    public let label: String?
+    public let createdAtMs: UInt64?
+
+    public var id: String { credentialID }
+
+    public enum CodingKeys: String, CodingKey {
+        case label
+        case credentialID = "credential_id"
+        case createdAtMs = "created_at_ms"
+    }
+}
+
+public struct LinkedIdentityWire: Codable, Equatable, Identifiable, Sendable {
+    public let provider: String
+    public let label: String?
+    public let createdAtMs: UInt64?
+
+    public var id: String { "\(provider):\(label ?? "")" }
+
+    public enum CodingKeys: String, CodingKey {
+        case provider, label
+        case createdAtMs = "created_at_ms"
+    }
+}
+
+public struct SeatIdentitiesResponse: Codable, Equatable, Sendable {
+    public let passkeys: [PasskeySummaryWire]
+    public let identities: [LinkedIdentityWire]
+}
+
+public struct PasskeyRegisterOptionsWire: Codable, Equatable, Sendable {
+    public struct RP: Codable, Equatable, Sendable {
+        public let id: String
+        public let name: String
+    }
+    public struct User: Codable, Equatable, Sendable {
+        public let id: String
+        public let name: String
+        public let displayName: String
+    }
+    public let challenge: String
+    public let rp: RP
+    public let user: User
+}
+
+public struct PasskeyLoginOptionsWire: Codable, Equatable, Sendable {
+    public let challenge: String
+    public let rpId: String
+}
+
+public struct AuthCompletionResponse: Codable, Equatable, Sendable {
+    public let ok: Bool?
+    public let status: String?
+    public let linked: Bool?
+    public let seatID: String?
+    public let name: String?
+    public let role: HouseRoleWire?
+    public let isOwner: Bool?
+    public let token: String?
+    public let provider: String?
+    public let label: String?
+    public let suggestedName: String?
+    public let pendingAuthCode: String?
+    public let houseID: String?
+    public let houseName: String?
+    public let slug: String?
+    public let houseURL: String?
+
+    public enum CodingKeys: String, CodingKey {
+        case ok, status, linked, name, role, token, provider, label, slug
+        case seatID = "seat_id"
+        case isOwner = "is_owner"
+        case suggestedName = "suggested_name"
+        case pendingAuthCode = "pending_auth_code"
+        case houseID = "house_id"
+        case houseName = "house_name"
+        case houseURL = "house_url"
+    }
+}
+
+public struct TakeOverSeatResponse: Codable, Equatable, Sendable {
+    public let seat: SeatedCredentials
+}
+
 public struct HouseSnapshotResponse: Codable, Equatable, Sendable {
     public let houseID: String
     public let houseName: String
     public let yourSeatID: String?
+    public let yourRole: HouseRoleWire?
     public let isAdmin: Bool
+    public let isOwner: Bool?
+    public let slug: String?
+    public let houseURL: String?
+    public let subscriptionStatus: String?
+    public let keepAlive: Bool?
+    public let authOrigin: String?
+    public let authProviders: AuthProvidersWire?
     public let connectionMode: String
     public let networkDetail: String?
     public let inviteURL: String?
@@ -231,11 +420,18 @@ public struct HouseSnapshotResponse: Codable, Equatable, Sendable {
     public let iceServers: [JSONValue]
 
     public enum CodingKeys: String, CodingKey {
-        case seats, catalog, history
+        case seats, catalog, history, slug
         case houseID = "house_id"
         case houseName = "house_name"
         case yourSeatID = "your_seat_id"
+        case yourRole = "your_role"
         case isAdmin = "is_admin"
+        case isOwner = "is_owner"
+        case houseURL = "house_url"
+        case subscriptionStatus = "subscription_status"
+        case keepAlive = "keep_alive"
+        case authOrigin = "auth_origin"
+        case authProviders = "auth_providers"
         case connectionMode = "connection_mode"
         case networkDetail = "network_detail"
         case inviteURL = "invite_url"
@@ -257,7 +453,15 @@ public struct HouseSnapshotResponse: Codable, Equatable, Sendable {
         houseID = try c.decode(String.self, forKey: .houseID)
         houseName = try c.decode(String.self, forKey: .houseName)
         yourSeatID = try c.decodeIfPresent(String.self, forKey: .yourSeatID)
+        yourRole = try c.decodeIfPresent(HouseRoleWire.self, forKey: .yourRole)
         isAdmin = try c.decodeIfPresent(Bool.self, forKey: .isAdmin) ?? false
+        isOwner = try c.decodeIfPresent(Bool.self, forKey: .isOwner)
+        slug = try c.decodeIfPresent(String.self, forKey: .slug)
+        houseURL = try c.decodeIfPresent(String.self, forKey: .houseURL)
+        subscriptionStatus = try c.decodeIfPresent(String.self, forKey: .subscriptionStatus)
+        keepAlive = try c.decodeIfPresent(Bool.self, forKey: .keepAlive)
+        authOrigin = try c.decodeIfPresent(String.self, forKey: .authOrigin)
+        authProviders = try c.decodeIfPresent(AuthProvidersWire.self, forKey: .authProviders)
         connectionMode = try c.decodeIfPresent(String.self, forKey: .connectionMode) ?? "lan_local"
         networkDetail = try c.decodeIfPresent(String.self, forKey: .networkDetail)
         inviteURL = try c.decodeIfPresent(String.self, forKey: .inviteURL)
@@ -348,6 +552,11 @@ public struct LiveHouseStatePayload: Codable, Equatable, Sendable {
     public let houseID: String
     public let houseName: String
     public let yourSeatID: String?
+    public let yourRole: HouseRoleWire?
+    public let isAdmin: Bool?
+    public let isOwner: Bool?
+    public let slug: String?
+    public let houseURL: String?
     public let connectionMode: String
     public let seats: [PublicSeatWire]
     public let onlineSeatIDs: [String]
@@ -361,10 +570,14 @@ public struct LiveHouseStatePayload: Codable, Equatable, Sendable {
     public let iceServers: [JSONValue]
 
     public enum CodingKeys: String, CodingKey {
-        case seats
+        case seats, slug
         case houseID = "house_id"
         case houseName = "house_name"
         case yourSeatID = "your_seat_id"
+        case yourRole = "your_role"
+        case isAdmin = "is_admin"
+        case isOwner = "is_owner"
+        case houseURL = "house_url"
         case connectionMode = "connection_mode"
         case onlineSeatIDs = "online_seat_ids"
         case defaultGame = "default_game"
@@ -382,6 +595,11 @@ public struct LiveHouseStatePayload: Codable, Equatable, Sendable {
         houseID = try c.decode(String.self, forKey: .houseID)
         houseName = try c.decode(String.self, forKey: .houseName)
         yourSeatID = try c.decodeIfPresent(String.self, forKey: .yourSeatID)
+        yourRole = try c.decodeIfPresent(HouseRoleWire.self, forKey: .yourRole)
+        isAdmin = try c.decodeIfPresent(Bool.self, forKey: .isAdmin)
+        isOwner = try c.decodeIfPresent(Bool.self, forKey: .isOwner)
+        slug = try c.decodeIfPresent(String.self, forKey: .slug)
+        houseURL = try c.decodeIfPresent(String.self, forKey: .houseURL)
         connectionMode = try c.decodeIfPresent(String.self, forKey: .connectionMode) ?? "lan_local"
         seats = try c.decodeIfPresent([PublicSeatWire].self, forKey: .seats) ?? []
         onlineSeatIDs = try c.decodeIfPresent([String].self, forKey: .onlineSeatIDs) ?? []
@@ -638,10 +856,11 @@ public final class LiveHouseClient: @unchecked Sendable {
     }
 
     public func savedKnock(for invite: ParsedInviteLink) -> Knock? {
-        guard invite.privateSeatToken == nil, !invite.inviteCode.isEmpty,
+        guard invite.privateSeatToken == nil,
               let value = tokenStore.token(forKey: knockKey(invite.origin, invite.housePath)),
-              let knock = try? JSONDecoder().decode(Knock.self, from: Data(value.utf8)),
-              knock.code == invite.inviteCode else { return nil }
+              let knock = try? JSONDecoder().decode(Knock.self, from: Data(value.utf8)) else { return nil }
+        let expectedCode = invite.inviteCode.isEmpty ? "__door__" : invite.inviteCode
+        guard knock.code == expectedCode else { return nil }
         return knock
     }
 
@@ -685,6 +904,339 @@ public final class LiveHouseClient: @unchecked Sendable {
             }
         }
         throw lastError
+    }
+
+    /// Reads public porch metadata (`GET /api/porch`) for a managed always-on cloud house.
+    public func fetchPorch(
+        origin: HouseOrigin,
+        housePath: String = ""
+    ) async throws -> PorchInfoResponse {
+        guard let url = Self.endpointURL(origin: origin, housePath: housePath, path: "/api/porch") else {
+            throw LiveHouseError.invalidURL
+        }
+        let data = try await sendJSONRequest(url: url, method: "GET", bearerToken: nil, body: nil)
+        return try decode(PorchInfoResponse.self, from: data)
+    }
+
+    /// Knocks on a house's front door (`POST /api/knock`), working even when no game is open yet.
+    public func knockAtDoor(
+        origin: HouseOrigin,
+        housePath: String = "",
+        guestName: String,
+        playing: Bool = true,
+        pendingAuthCode: String? = nil
+    ) async throws -> (admissionID: String, claimToken: String) {
+        guard let url = Self.endpointURL(origin: origin, housePath: housePath, path: "/api/knock") else {
+            throw LiveHouseError.invalidURL
+        }
+        var payload: [String: JSONValue] = [
+            "guest_name": .string(PersonalPrefs.sanitizeDisplayName(guestName)),
+            "playing": .bool(playing),
+        ]
+        if let pendingAuthCode, !pendingAuthCode.isEmpty {
+            payload["pending_auth_code"] = .string(pendingAuthCode)
+        }
+        let data = try await sendJSONRequest(url: url, method: "POST", bearerToken: nil, body: .object(payload))
+        let raw = try decode(JoinRawResponse.self, from: data)
+        guard let admissionID = raw.admissionID, let claimToken = raw.claimToken else {
+            throw LiveHouseError.decodingError("Missing admission_id or claim_token in knock response.")
+        }
+        let knock = Knock(id: admissionID, claim: claimToken, name: guestName, code: "__door__")
+        let value = String(decoding: try JSONEncoder().encode(knock), as: UTF8.self)
+        try? tokenStore.saveToken(value, forKey: knockKey(origin, housePath))
+        return (admissionID, claimToken)
+    }
+
+    /// Checks whether a `<slug>.familycardhouse.com` web address is valid and available.
+    public func checkSlugAvailable(
+        origin: HouseOrigin,
+        housePath: String = "",
+        slug: String,
+        houseID: String? = nil
+    ) async throws -> SlugAvailabilityResponse {
+        var items = [URLQueryItem(name: "slug", value: slug)]
+        if let houseID, !houseID.isEmpty {
+            items.append(URLQueryItem(name: "house_id", value: houseID))
+        }
+        let path = housePath.isEmpty ? "/api/slug-available" : "/api/slug-available"
+        guard let url = Self.endpointURL(origin: origin, housePath: housePath, path: path, queryItems: items) else {
+            throw LiveHouseError.invalidURL
+        }
+        let data = try await sendJSONRequest(url: url, method: "GET", bearerToken: nil, body: nil)
+        return try decode(SlugAvailabilityResponse.self, from: data)
+    }
+
+    /// Renames the house and/or claims or updates its `<slug>.familycardhouse.com` subdomain (Host owner only).
+    public func updateHouseIdentity(
+        origin: HouseOrigin,
+        housePath: String = "",
+        token: String,
+        name: String? = nil,
+        slug: String?? = nil
+    ) async throws -> HouseIdentityUpdateResponse {
+        guard let url = Self.endpointURL(origin: origin, housePath: housePath, path: "/api/admin/house") else {
+            throw LiveHouseError.invalidURL
+        }
+        var body: [String: JSONValue] = [:]
+        if let name {
+            body["name"] = .string(name)
+        }
+        if let slugOpt = slug {
+            body["slug"] = slugOpt.map(JSONValue.string) ?? .null
+        }
+        let data = try await sendJSONRequest(url: url, method: "PUT", bearerToken: token, body: .object(body))
+        return try decode(HouseIdentityUpdateResponse.self, from: data)
+    }
+
+    /// Permanently deletes the cloud house data and releases its subdomain (Host owner only).
+    public func deleteCloudHouse(
+        origin: HouseOrigin,
+        housePath: String = "",
+        token: String
+    ) async throws {
+        guard let url = Self.endpointURL(origin: origin, housePath: housePath, path: "/api/admin/house") else {
+            throw LiveHouseError.invalidURL
+        }
+        _ = try await sendJSONRequest(url: url, method: "DELETE", bearerToken: token, body: nil)
+    }
+
+    /// Promotes or demotes a guest (`co_host` / `player` / `spectator`) (Host owner only).
+    public func setSeatRole(
+        origin: HouseOrigin,
+        housePath: String = "",
+        token: String,
+        seatID: String,
+        role: HouseRoleWire
+    ) async throws {
+        guard !seatID.isEmpty, seatID.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" }) else {
+            throw LiveHouseError.invalidURL
+        }
+        guard let url = Self.endpointURL(origin: origin, housePath: housePath, path: "/api/admin/role/\(seatID)") else {
+            throw LiveHouseError.invalidURL
+        }
+        _ = try await sendJSONRequest(url: url, method: "POST", bearerToken: token, body: ["role": .string(role.rawValue)])
+    }
+
+    /// Generates a fresh single-seat takeover link for helping a family member switch devices.
+    public func takeOverSeat(
+        origin: HouseOrigin,
+        housePath: String = "",
+        token: String,
+        seatID: String
+    ) async throws -> SeatedCredentials {
+        guard !seatID.isEmpty, seatID.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" }) else {
+            throw LiveHouseError.invalidURL
+        }
+        guard let url = Self.endpointURL(origin: origin, housePath: housePath, path: "/api/admin/takeover/\(seatID)") else {
+            throw LiveHouseError.invalidURL
+        }
+        let data = try await sendJSONRequest(url: url, method: "POST", bearerToken: token, body: .object([:]))
+        return try decode(TakeOverSeatResponse.self, from: data).seat
+    }
+
+    /// Hands host ownership down to another family member (Host owner only).
+    public func handDownHost(
+        origin: HouseOrigin,
+        housePath: String = "",
+        token: String,
+        seatID: String
+    ) async throws {
+        guard !seatID.isEmpty, seatID.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" }) else {
+            throw LiveHouseError.invalidURL
+        }
+        guard let url = Self.endpointURL(origin: origin, housePath: housePath, path: "/api/admin/hand-down/\(seatID)") else {
+            throw LiveHouseError.invalidURL
+        }
+        _ = try await sendJSONRequest(url: url, method: "POST", bearerToken: token, body: .object([:]))
+    }
+
+    /// Removes a guest seat from the house and revokes their linked credentials (Host owner only).
+    public func kickSeat(
+        origin: HouseOrigin,
+        housePath: String = "",
+        token: String,
+        seatID: String
+    ) async throws {
+        guard !seatID.isEmpty, seatID.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" }) else {
+            throw LiveHouseError.invalidURL
+        }
+        guard let url = Self.endpointURL(origin: origin, housePath: housePath, path: "/api/admin/kick/\(seatID)") else {
+            throw LiveHouseError.invalidURL
+        }
+        _ = try await sendJSONRequest(url: url, method: "POST", bearerToken: token, body: .object([:]))
+    }
+
+    // MARK: Passkey, Sign in with Apple & Sign in with Google
+
+    public func requestPasskeyRegisterOptions(
+        origin: HouseOrigin,
+        housePath: String = "",
+        token: String?,
+        label: String,
+        guestName: String? = nil
+    ) async throws -> PasskeyRegisterOptionsWire {
+        guard let url = Self.endpointURL(origin: origin, housePath: housePath, path: "/api/auth/passkey/register/options") else {
+            throw LiveHouseError.invalidURL
+        }
+        var body: [String: JSONValue] = ["label": .string(label)]
+        if let guestName, !guestName.isEmpty { body["guest_name"] = .string(guestName) }
+        let data = try await sendJSONRequest(url: url, method: "POST", bearerToken: token, body: .object(body))
+        return try decode(PasskeyRegisterOptionsWire.self, from: data)
+    }
+
+    public func verifyPasskeyRegister(
+        origin: HouseOrigin,
+        housePath: String = "",
+        token: String?,
+        challenge: String,
+        label: String,
+        credentialID: String,
+        clientDataJSON: String,
+        attestationObject: String
+    ) async throws -> AuthCompletionResponse {
+        guard let url = Self.endpointURL(origin: origin, housePath: housePath, path: "/api/auth/passkey/register/verify") else {
+            throw LiveHouseError.invalidURL
+        }
+        let body: JSONValue = [
+            "challenge": .string(challenge),
+            "label": .string(label),
+            "credential": [
+                "id": .string(credentialID),
+                "rawId": .string(credentialID),
+                "type": .string("public-key"),
+                "response": [
+                    "clientDataJSON": .string(clientDataJSON),
+                    "attestationObject": .string(attestationObject),
+                ],
+            ],
+        ]
+        let data = try await sendJSONRequest(url: url, method: "POST", bearerToken: token, body: body)
+        return try decode(AuthCompletionResponse.self, from: data)
+    }
+
+    public func requestPasskeyLoginOptions(
+        origin: HouseOrigin,
+        housePath: String = ""
+    ) async throws -> PasskeyLoginOptionsWire {
+        guard let url = Self.endpointURL(origin: origin, housePath: housePath, path: "/api/auth/passkey/login/options") else {
+            throw LiveHouseError.invalidURL
+        }
+        let data = try await sendJSONRequest(url: url, method: "POST", bearerToken: nil, body: .object([:]))
+        return try decode(PasskeyLoginOptionsWire.self, from: data)
+    }
+
+    public func verifyPasskeyLogin(
+        origin: HouseOrigin,
+        housePath: String = "",
+        challenge: String,
+        credentialID: String,
+        clientDataJSON: String,
+        authenticatorData: String,
+        signature: String,
+        userHandle: String? = nil
+    ) async throws -> AuthCompletionResponse {
+        guard let url = Self.endpointURL(origin: origin, housePath: housePath, path: "/api/auth/passkey/login/verify") else {
+            throw LiveHouseError.invalidURL
+        }
+        var respObj: [String: JSONValue] = [
+            "clientDataJSON": .string(clientDataJSON),
+            "authenticatorData": .string(authenticatorData),
+            "signature": .string(signature),
+        ]
+        if let userHandle { respObj["userHandle"] = .string(userHandle) }
+        let body: JSONValue = [
+            "challenge": .string(challenge),
+            "credential": [
+                "id": .string(credentialID),
+                "rawId": .string(credentialID),
+                "type": .string("public-key"),
+                "response": .object(respObj),
+            ],
+        ]
+        let data = try await sendJSONRequest(url: url, method: "POST", bearerToken: nil, body: body)
+        return try decode(AuthCompletionResponse.self, from: data)
+    }
+
+    public func verifyAppleNative(
+        origin: HouseOrigin,
+        housePath: String = "",
+        token: String?,
+        identityToken: String,
+        nonce: String,
+        mode: String,
+        displayName: String? = nil
+    ) async throws -> AuthCompletionResponse {
+        guard let url = Self.endpointURL(origin: origin, housePath: housePath, path: "/api/auth/apple/native") else {
+            throw LiveHouseError.invalidURL
+        }
+        var body: [String: JSONValue] = [
+            "identity_token": .string(identityToken),
+            "nonce": .string(nonce),
+            "mode": .string(mode),
+        ]
+        if let displayName, !displayName.isEmpty {
+            body["display_name"] = .string(displayName)
+        }
+        let data = try await sendJSONRequest(url: url, method: "POST", bearerToken: token, body: .object(body))
+        return try decode(AuthCompletionResponse.self, from: data)
+    }
+
+    public func createLinkIntent(
+        origin: HouseOrigin,
+        housePath: String = "",
+        token: String
+    ) async throws -> String {
+        guard let url = Self.endpointURL(origin: origin, housePath: housePath, path: "/api/auth/link-intent") else {
+            throw LiveHouseError.invalidURL
+        }
+        let data = try await sendJSONRequest(url: url, method: "POST", bearerToken: token, body: .object([:]))
+        struct LinkIntentResponse: Decodable { let linkTicket: String; enum CodingKeys: String, CodingKey { case linkTicket = "link_ticket" } }
+        return try decode(LinkIntentResponse.self, from: data).linkTicket
+    }
+
+    public func completeAuthCode(
+        origin: HouseOrigin,
+        housePath: String = "",
+        code: String
+    ) async throws -> AuthCompletionResponse {
+        guard let url = Self.endpointURL(origin: origin, housePath: housePath, path: "/api/auth/complete") else {
+            throw LiveHouseError.invalidURL
+        }
+        let data = try await sendJSONRequest(url: url, method: "POST", bearerToken: nil, body: ["code": .string(code)])
+        return try decode(AuthCompletionResponse.self, from: data)
+    }
+
+    public func fetchIdentities(
+        origin: HouseOrigin,
+        housePath: String = "",
+        token: String
+    ) async throws -> SeatIdentitiesResponse {
+        guard let url = Self.endpointURL(origin: origin, housePath: housePath, path: "/api/auth/identities") else {
+            throw LiveHouseError.invalidURL
+        }
+        let data = try await sendJSONRequest(url: url, method: "GET", bearerToken: token, body: nil)
+        return try decode(SeatIdentitiesResponse.self, from: data)
+    }
+
+    public func removeIdentity(
+        origin: HouseOrigin,
+        housePath: String = "",
+        token: String,
+        passkeyCredentialID: String? = nil,
+        oidcProvider: String? = nil
+    ) async throws {
+        guard let url = Self.endpointURL(origin: origin, housePath: housePath, path: "/api/auth/identities/remove") else {
+            throw LiveHouseError.invalidURL
+        }
+        let body: JSONValue
+        if let cred = passkeyCredentialID {
+            body = ["type": .string("passkey"), "credential_id": .string(cred)]
+        } else if let provider = oidcProvider {
+            body = ["type": .string("oidc"), "provider": .string(provider)]
+        } else {
+            throw LiveHouseError.invalidURL
+        }
+        _ = try await sendJSONRequest(url: url, method: "POST", bearerToken: token, body: body)
     }
 
     /// Reads public invite metadata (`GET /api/invite-info?code=...`) without consuming the invite.

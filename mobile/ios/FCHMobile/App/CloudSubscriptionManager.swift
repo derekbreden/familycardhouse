@@ -15,6 +15,10 @@ import AppKit
 struct HostedHouseRecord: Codable, Equatable, Sendable {
     let houseID: String
     var houseName: String
+    var slug: String?
+    var houseURL: String?
+    var keepAlive: Bool?
+    var setupCompleted: Bool?
     let adminToken: String
     let inviteLink: String?
     let wsURL: String
@@ -22,6 +26,36 @@ struct HostedHouseRecord: Codable, Equatable, Sendable {
     let productID: String
     let originalTransactionID: String?
     let provisionedAt: Date
+
+    init(
+        houseID: String,
+        houseName: String,
+        slug: String? = nil,
+        houseURL: String? = nil,
+        keepAlive: Bool? = nil,
+        setupCompleted: Bool? = nil,
+        adminToken: String,
+        inviteLink: String?,
+        wsURL: String,
+        bundleURL: String,
+        productID: String,
+        originalTransactionID: String?,
+        provisionedAt: Date
+    ) {
+        self.houseID = houseID
+        self.houseName = houseName
+        self.slug = slug
+        self.houseURL = houseURL
+        self.keepAlive = keepAlive
+        self.setupCompleted = setupCompleted
+        self.adminToken = adminToken
+        self.inviteLink = inviteLink
+        self.wsURL = wsURL
+        self.bundleURL = bundleURL
+        self.productID = productID
+        self.originalTransactionID = originalTransactionID
+        self.provisionedAt = provisionedAt
+    }
 
     var resolvedOrigin: HouseOrigin {
         if let url = URL(string: bundleURL), let origin = HouseOrigin(url: url) {
@@ -35,6 +69,23 @@ struct HostedHouseRecord: Codable, Equatable, Sendable {
 
     var resolvedHousePath: String {
         "/v1/managed/\(houseID)"
+    }
+
+    var publicDoorURL: URL? {
+        if let slug, !slug.isEmpty {
+            return URL(string: "https://\(slug).familycardhouse.com")
+        }
+        if let houseURL, let url = URL(string: houseURL) {
+            return url
+        }
+        return URL(string: "\(resolvedOrigin.displayString)\(resolvedHousePath)")
+    }
+
+    var publicDoorDisplay: String? {
+        if let slug, !slug.isEmpty {
+            return "\(slug).familycardhouse.com"
+        }
+        return nil
     }
 
     var inviteURLObject: URL? {
@@ -95,6 +146,9 @@ final class HostedHouseKeychainStore: Sendable {
 struct ManagedAppleProvisionPayload: Codable, Equatable, Sendable {
     let houseID: String
     let name: String?
+    let slug: String?
+    let houseURL: String?
+    let keepAlive: Bool?
     let adminToken: String?
     let inviteCode: String?
     let inviteLink: String?
@@ -103,8 +157,10 @@ struct ManagedAppleProvisionPayload: Codable, Equatable, Sendable {
     let alreadyExisted: Bool?
 
     enum CodingKeys: String, CodingKey {
-        case name
+        case name, slug
         case houseID = "house_id"
+        case houseURL = "house_url"
+        case keepAlive = "keep_alive"
         case adminToken = "admin_token"
         case inviteCode = "invite_code"
         case inviteLink = "invite_link"
@@ -120,6 +176,9 @@ private struct ManagedAppleProvisionEnvelope: Decodable {
     let provisioned: ManagedAppleProvisionPayload?
     let houseID: String?
     let name: String?
+    let slug: String?
+    let houseURL: String?
+    let keepAlive: Bool?
     let adminToken: String?
     let inviteCode: String?
     let inviteLink: String?
@@ -128,8 +187,10 @@ private struct ManagedAppleProvisionEnvelope: Decodable {
     let alreadyExisted: Bool?
 
     enum CodingKeys: String, CodingKey {
-        case ok, error, provisioned, name
+        case ok, error, provisioned, name, slug
         case houseID = "house_id"
+        case houseURL = "house_url"
+        case keepAlive = "keep_alive"
         case adminToken = "admin_token"
         case inviteCode = "invite_code"
         case inviteLink = "invite_link"
@@ -144,6 +205,9 @@ private struct ManagedAppleProvisionEnvelope: Decodable {
         return ManagedAppleProvisionPayload(
             houseID: houseID,
             name: name,
+            slug: slug,
+            houseURL: houseURL,
+            keepAlive: keepAlive,
             adminToken: adminToken,
             inviteCode: inviteCode,
             inviteLink: inviteLink,
@@ -430,6 +494,22 @@ final class CloudSubscriptionManager {
                 return record
             }
 
+            if let latest = await Transaction.latest(for: Self.productID),
+               case .verified(let transaction) = latest,
+               transaction.revocationDate == nil,
+               transaction.environment == .sandbox
+            {
+                if let record = try? await provisionHouseCoalesced(
+                    jwsRepresentation: latest.jwsRepresentation,
+                    originalTransactionID: String(transaction.originalID),
+                    houseName: houseName,
+                    hostName: hostName
+                ) {
+                    statusMessage = "Your Always-on house has been restored."
+                    return record
+                }
+            }
+
             if activeHostedHouse != nil {
                 isEntitlementExpired = true
             }
@@ -559,9 +639,20 @@ final class CloudSubscriptionManager {
             ?? existing?.houseName
             ?? "Sunday House"
 
+        let resolvedSlug = provisioned.slug ?? (existing?.houseID == provisioned.houseID ? existing?.slug : nil)
+        let resolvedHouseURL = provisioned.houseURL ?? (existing?.houseID == provisioned.houseID ? existing?.houseURL : nil)
+        let resolvedKeepAlive = provisioned.keepAlive ?? (existing?.houseID == provisioned.houseID ? existing?.keepAlive : nil)
+        let resolvedSetupDone = existing?.houseID == provisioned.houseID
+            ? (existing?.setupCompleted ?? (resolvedSlug != nil))
+            : (resolvedSlug != nil)
+
         let record = HostedHouseRecord(
             houseID: provisioned.houseID,
             houseName: finalName,
+            slug: resolvedSlug,
+            houseURL: resolvedHouseURL,
+            keepAlive: resolvedKeepAlive,
+            setupCompleted: resolvedSetupDone,
             adminToken: resolvedAdminToken,
             inviteLink: provisioned.inviteLink,
             wsURL: resolvedWS,
@@ -638,12 +729,76 @@ final class CloudSubscriptionManager {
         return fileURL
     }
 
+    func updateHostedHouseMetadata(
+        name: String? = nil,
+        slug: String?? = nil,
+        houseURL: String?? = nil,
+        keepAlive: Bool? = nil,
+        setupCompleted: Bool? = nil
+    ) {
+        guard var current = activeHostedHouse else { return }
+        if let name, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            current.houseName = name
+        }
+        if let slugOpt = slug {
+            current.slug = slugOpt
+        }
+        if let urlOpt = houseURL {
+            current.houseURL = urlOpt
+        }
+        if let keepAlive {
+            current.keepAlive = keepAlive
+        }
+        if let setupCompleted {
+            current.setupCompleted = setupCompleted
+        }
+        try? keychainStore.save(current)
+        activeHostedHouse = current
+        if !isEntitlementExpired, case .active = state {
+            state = .active(current)
+        }
+    }
+
     func clearStoredHouse() {
         try? keychainStore.clear()
         activeHostedHouse = nil
         isEntitlementExpired = false
         statusMessage = nil
         state = .idle
+    }
+
+    private func verifyHouseStillActiveOnServer(_ record: HostedHouseRecord) async -> Bool? {
+        guard let url = LiveHouseClient.endpointURL(
+            origin: record.resolvedOrigin,
+            housePath: record.resolvedHousePath,
+            path: "/api/house"
+        ) else { return nil }
+        var req = URLRequest(url: url)
+        req.httpMethod = "GET"
+        req.timeoutInterval = 8
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.setValue("Bearer \(record.adminToken)", forHTTPHeaderField: "Authorization")
+        do {
+            let (data, response) = try await urlSession.data(for: req)
+            guard let http = response as? HTTPURLResponse else { return nil }
+            if (200..<300).contains(http.statusCode) {
+                if let snap = try? JSONDecoder().decode(HouseSnapshotResponse.self, from: data) {
+                    updateHostedHouseMetadata(
+                        name: snap.houseName,
+                        slug: .some(snap.slug),
+                        houseURL: .some(snap.houseURL),
+                        keepAlive: snap.keepAlive
+                    )
+                }
+                return true
+            }
+            if http.statusCode == 401 || http.statusCode == 403 || http.statusCode == 404 {
+                return false
+            }
+            return nil
+        } catch {
+            return nil
+        }
     }
 
     // MARK: - Private StoreKit 2 Helpers
@@ -664,12 +819,18 @@ final class CloudSubscriptionManager {
         else { return }
 
         let now = Date()
-        let isRevokedOrExpired = transaction.revocationDate != nil
-            || (transaction.expirationDate.map { $0 <= now } ?? false)
-        if isRevokedOrExpired {
+        let isRevoked = transaction.revocationDate != nil
+        let isExpired = transaction.expirationDate.map { $0 <= now } ?? false
+        if isRevoked || isExpired {
             if let existing = activeHostedHouse,
                existing.originalTransactionID == nil || existing.originalTransactionID == String(transaction.originalID)
             {
+                if !isRevoked && transaction.environment == .sandbox && existing.keepAlive == true {
+                    if await verifyHouseStillActiveOnServer(existing) == true {
+                        await transaction.finish()
+                        return
+                    }
+                }
                 isEntitlementExpired = true
                 state = .idle
             }
@@ -720,9 +881,19 @@ final class CloudSubscriptionManager {
             break
         }
 
-        if !foundActive && activeHostedHouse != nil && !isBusy {
-            isEntitlementExpired = true
-            state = .idle
+        if !foundActive, let existing = activeHostedHouse, !isBusy {
+            if let serverActive = await verifyHouseStillActiveOnServer(existing) {
+                if serverActive {
+                    isEntitlementExpired = false
+                    state = .active(existing)
+                } else {
+                    isEntitlementExpired = true
+                    state = .idle
+                }
+            } else if existing.keepAlive != true {
+                isEntitlementExpired = true
+                state = .idle
+            }
         }
     }
 

@@ -240,7 +240,7 @@ struct WelcomeHomeView: View {
             let expired = session.cloudSubscriptions.hasExpiredHostedHouse
             returningCard(
                 title: hosted.houseName,
-                subtitle: expired ? "Subscription ended" : "Always open",
+                subtitle: expired ? "Subscription ended" : (hosted.publicDoorDisplay ?? "Always open"),
                 cta: expired ? "Manage" : "Open house",
                 isLive: !expired,
                 isOffline: expired

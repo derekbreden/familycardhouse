@@ -275,7 +275,7 @@ function preview(kind) {
   return hand;
 }
 
-export function openSettings({ prefs = loadPrefs(), kind, onChange, solo = false } = {}) {
+export function openSettings({ prefs = loadPrefs(), kind, onChange, solo = false, extraSection = null } = {}) {
   const { dialog, body } = sheet('prefs-dialog', 'Settings');
   function change(name, value) {
     prefs = savePrefs(name ? { ...prefs, [name]: value } : defaults);
@@ -337,6 +337,13 @@ export function openSettings({ prefs = loadPrefs(), kind, onChange, solo = false
     } else {
       seatGroup.append(name);
       body.append(seatGroup);
+    }
+    if (typeof extraSection === 'function') {
+      const rendered = extraSection({ dialog, close: () => dialog.close() });
+      if (rendered) {
+        if (Array.isArray(rendered)) body.append(...rendered);
+        else body.append(rendered);
+      }
     }
     const resetGroup = element('div', 'sheet-group sheet-group-action');
     resetGroup.append(reset);

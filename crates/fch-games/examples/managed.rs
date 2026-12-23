@@ -2,8 +2,8 @@
 //! State is serialized as a string to preserve the deck's 64-bit RNG and bundle checksum.
 
 use fch_core::{
-    AdmissionStatus, GameEngine, GameKind, House, JoinOutcome, SeatId, SeatView,
-    house::{self, ActiveGameSnapshot, InvitationUpdate},
+    AdmissionStatus, GameEngine, GameKind, House, HouseRole, JoinOutcome, SeatId, SeatView,
+    house::{self, ActiveGameSnapshot, DOOR_KNOCK_INVITE_CODE, InvitationUpdate},
 };
 use fch_games::{catalog, create_game, default_rules, invitation, restore_game};
 use serde::Deserialize;
@@ -81,20 +81,27 @@ impl Visit {
     fn snapshot(&self, id: &str) -> Value {
         let h = &self.house;
         let now = house::now_epoch_ms();
-        let admin = h
-            .seats
-            .iter()
-            .any(|s| s.active && s.id == id && s.role.can_manage_house());
+        let your_seat = h.seats.iter().find(|s| s.active && s.id == id);
+        let admin = your_seat.is_some_and(|s| s.role.can_manage_house());
+        let is_owner = your_seat.is_some_and(|s| s.role == HouseRole::Host);
+        let your_role = your_seat.map(|s| s.role).unwrap_or(HouseRole::Player);
         let invite = self.invite_code().filter(|_| admin);
         let waiting: Vec<_> = h
             .pending_admissions
             .iter()
             .filter(|r| admin && h.waiting_at_door(r, now))
-            .map(|r| json!({"id": r.id, "guest_name": r.guest_name}))
+            .map(|r| {
+                json!({
+                    "id": r.id,
+                    "guest_name": r.guest_name,
+                    "kind": if r.invite_code == DOOR_KNOCK_INVITE_CODE { "door" } else { "game" }
+                })
+            })
             .collect();
         json!({
             "type": "house_state", "house_id": h.id, "house_name": h.name,
-            "your_seat_id": id, "is_admin": admin, "connection_mode": "managed_cloud",
+            "your_seat_id": id, "your_role": your_role, "is_admin": admin, "is_owner": is_owner,
+            "connection_mode": "managed_cloud",
             "invite_url": invite.map(|code| format!("{}/join/{code}", self.url)),
             "require_host_admission": h.admission_required(),
             "invitation": self.invitation(), "invitation_plan": h.invitation_plan,
@@ -222,6 +229,35 @@ impl Visit {
         let text = |key: &str| input[key].as_str().unwrap_or("");
         let mut update = "";
         let body = match operation {
+            "porch" => {
+                json!({
+                    "house_name": h.name,
+                    "managed": true
+                })
+            }
+            "knock" => {
+                let req = h.knock_at_door(
+                    text("guest_name"),
+                    input["playing"].as_bool().unwrap_or(false),
+                );
+                update = "admin";
+                json!({"outcome": "pending", "admission_id": req.id, "claim_token": req.claim_token})
+            }
+            "internal/seat-token" => {
+                let target_id = text("seat_id");
+                let seat = if input["host"].as_bool().unwrap_or(false) {
+                    h.seats.iter().find(|s| s.active && s.role == HouseRole::Host)
+                } else {
+                    h.seats.iter().find(|s| s.active && s.id == target_id)
+                }
+                .ok_or_else(|| (404, "Seat not found.".to_string()))?;
+                json!({
+                    "seat_id": seat.id,
+                    "name": seat.name,
+                    "role": seat.role,
+                    "session_token": seat.session_token
+                })
+            }
             "invite-info" => {
                 let invite = h.invites.iter().find(|i| {
                     h.game_id.is_some()
@@ -276,15 +312,27 @@ impl Visit {
                     .iter_mut()
                     .find(|s| s.active && s.id == id)
                     .ok_or_else(|| (401, "Your seat has moved.".to_string()))?;
+                let actor_role = seat.role;
                 if (operation.starts_with("admin/")
                     || matches!(operation, "game/start" | "game/end"))
-                    && !seat.role.can_manage_house()
+                    && !actor_role.can_manage_house()
                 {
                     return Err((403, "Only the host can do that.".into()));
+                }
+                let owner_only = operation == "admin/house"
+                    || operation.starts_with("admin/role/")
+                    || operation.starts_with("admin/kick/")
+                    || operation.starts_with("admin/hand-down/");
+                if owner_only && actor_role != HouseRole::Host {
+                    return Err((403, "Only the house owner can do that.".into()));
                 }
                 update = "house";
                 match operation {
                     "house" => return Ok(self.respond(self.snapshot(&id), "")),
+                    "admin/house" => {
+                        let renamed = h.rename(text("name")).map_err(invalid)?;
+                        json!({"house_name": renamed})
+                    }
                     "seat/name" => {
                         let raw = text("name");
                         let trimmed = raw.trim();
@@ -398,6 +446,16 @@ impl Visit {
                                 } else {
                                     json!({"seat": h.take_over_seat(key).map_err(invalid)?})
                                 }
+                            }
+                            "admin/role" => {
+                                let desired = match text("role") {
+                                    "co_host" => HouseRole::CoHost,
+                                    "player" => HouseRole::Player,
+                                    "spectator" => HouseRole::Spectator,
+                                    _ => return Err(invalid("Choose a valid role.")),
+                                };
+                                h.set_role(key, desired).map_err(|_| (403, "Couldn’t update that chair’s role.".into()))?;
+                                json!({"seat_id": key, "role": desired})
                             }
                             "admin/hand-down" => {
                                 h.hand_down_host(key).map_err(invalid)?;

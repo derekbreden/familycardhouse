@@ -38,10 +38,18 @@ enum AppSnapshotFixture: String, CaseIterable, Sendable {
     case hostedHouseAdmin
 }
 
+struct PendingDoorAuth: Equatable, Sendable {
+    let code: String
+    let provider: String
+    let label: String?
+    let suggestedName: String?
+}
+
 /// Native live house doorway flow (replaces legacy WebView doorway).
 struct DoorwayContext: Equatable, Identifiable {
     enum Stage: Equatable {
         case loadingInfo
+        case porch(PorchInfoResponse, pendingAuth: PendingDoorAuth?)
         case readyToEnter(houseName: String, requiresHostAdmission: Bool)
         case returning(houseName: String, seatName: String, token: String)
         case submitting
@@ -71,9 +79,15 @@ final class LiveHouseRoomState {
     let bookmark: HouseBookmark
     var houseName: String
     var yourSeatID: String?
+    var yourRole: HouseRoleWire = .player
     var isAdmin: Bool = false
+    var isOwner: Bool = false
     var isCloudHosted: Bool = false
     var hostedHouseID: String?
+    var slug: String?
+    var houseURL: URL?
+    var authOrigin: String?
+    var authProviders: AuthProvidersWire = AuthProvidersWire()
     var bundleURL: URL?
     var inviteURL: URL?
     var pending: [PendingAdmissionItem] = []
@@ -84,6 +98,21 @@ final class LiveHouseRoomState {
     var playingSeatIDs: [String] = []
     var updatingGame = false
     var viewingLobby: Bool = false
+
+    var isManagedCloud: Bool {
+        isCloudHosted || connectionMode == "managed_cloud"
+    }
+
+    var publicDoorDisplay: String? {
+        if let slug, !slug.isEmpty { return "\(slug).familycardhouse.com" }
+        return nil
+    }
+
+    var shareDoorURL: URL? {
+        if let slug, !slug.isEmpty { return URL(string: "https://\(slug).familycardhouse.com") }
+        if let houseURL { return houseURL }
+        return URL(string: "\(bookmark.origin.displayString)\(bookmark.housePath)")
+    }
 
     var hasSeat: Bool {
         guard let yourSeatID else { return false }
@@ -145,6 +174,11 @@ final class LiveHouseRoomState {
         if gameID != state.gameID { inviteURL = nil }
         houseName = state.houseName
         yourSeatID = state.yourSeatID
+        if let role = state.yourRole { yourRole = role }
+        if let admin = state.isAdmin { isAdmin = admin }
+        if let owner = state.isOwner { isOwner = owner }
+        if let s = state.slug { slug = s.isEmpty ? nil : s }
+        if let u = state.houseURL.flatMap(URL.init(string:)) { houseURL = u }
         connectionMode = state.connectionMode
         seats = state.seats
         onlineSeatIDs = state.onlineSeatIDs
@@ -164,6 +198,15 @@ final class LiveHouseRoomState {
     func restore(_ snapshot: HouseSnapshotResponse) {
         houseName = snapshot.houseName
         yourSeatID = snapshot.yourSeatID
+        yourRole = snapshot.yourRole
+            ?? snapshot.seats.first(where: { $0.id == snapshot.yourSeatID })?.role
+            ?? (snapshot.isAdmin ? .host : .player)
+        isAdmin = snapshot.isAdmin
+        isOwner = snapshot.isOwner ?? (yourRole == .host)
+        slug = snapshot.slug?.isEmpty == false ? snapshot.slug : nil
+        houseURL = snapshot.houseURL.flatMap(URL.init(string:))
+        authOrigin = snapshot.authOrigin
+        if let providers = snapshot.authProviders { authProviders = providers }
         connectionMode = snapshot.connectionMode
         seats = snapshot.seats
         onlineSeatIDs = snapshot.onlineSeatIDs
@@ -185,6 +228,13 @@ final class LiveHouseRoomState {
     func refreshHostInfo(_ snapshot: HouseSnapshotResponse) {
         guard gameID == snapshot.gameID else { return }
         isAdmin = snapshot.isAdmin
+        if let role = snapshot.yourRole { yourRole = role }
+        isOwner = snapshot.isOwner ?? (yourRole == .host)
+        houseName = snapshot.houseName
+        slug = snapshot.slug?.isEmpty == false ? snapshot.slug : slug
+        if let u = snapshot.houseURL.flatMap(URL.init(string:)) { houseURL = u }
+        if let origin = snapshot.authOrigin { authOrigin = origin }
+        if let providers = snapshot.authProviders { authProviders = providers }
         inviteURL = gameID == nil ? nil : snapshot.inviteURL.flatMap(URL.init(string:))
         pending = snapshot.pendingAdmissions
         askFirst = snapshot.requireHostAdmission
@@ -292,6 +342,9 @@ final class HouseSessionModel {
     // StoreKit 2 Always-on house subscription & relay provisioning manager
     let cloudSubscriptions: CloudSubscriptionManager
 
+    // Native Apple HIG Passkey, Sign in with Apple & Sign in with Google coordinator
+    let authManager = HouseAuthManager()
+
     // Optional deterministic snapshot override for full-screen Store/Admin verification renders
     var activeSnapshotOverride: AppSnapshotFixture? = nil
 
@@ -301,7 +354,15 @@ final class HouseSessionModel {
     // Sheets
     var showPrefsSheet: Bool = false
     var showQRScanner: Bool = false
+    var showCloudSetupSheet: Bool = false
+    var porchAuthBusy: Bool = false
+    var porchAuthError: String? = nil
     var lastActionFailureNonce: Int = 0
+
+    var activeManagedRoom: LiveHouseRoomState? {
+        guard case .live(let room) = activeTable, room.isManagedCloud else { return nil }
+        return room
+    }
 
     private var skipNetworkProbing: Bool = false
     @ObservationIgnored private weak var pausedSolo: SoloTableSession?
@@ -445,7 +506,11 @@ final class HouseSessionModel {
             )
             room.houseName = record.houseName
             room.yourSeatID = "seat_host"
+            room.yourRole = .host
             room.isAdmin = true
+            room.isOwner = true
+            room.slug = "sunday"
+            room.houseURL = URL(string: "https://sunday.familycardhouse.com")
             room.isCloudHosted = true
             room.hostedHouseID = record.houseID
             room.bundleURL = record.bundleURLObject
@@ -506,8 +571,12 @@ final class HouseSessionModel {
 
     func subscribeToAlwaysOnHouse() async {
         let hostName = humanDisplayName == "You" ? "Host" : humanDisplayName
-        if let record = await cloudSubscriptions.purchase(houseName: "Sunday House", hostName: hostName) {
+        let initialHouseName = hostName == "Host" ? "Sunday House" : "\(hostName)’s House"
+        if let record = await cloudSubscriptions.purchase(houseName: initialHouseName, hostName: hostName) {
             await openProvisionedCloudHouse(record)
+            if record.setupCompleted != true {
+                showCloudSetupSheet = true
+            }
         }
     }
 
@@ -515,6 +584,9 @@ final class HouseSessionModel {
         let hostName = humanDisplayName == "You" ? "Host" : humanDisplayName
         if let record = await cloudSubscriptions.restorePurchases(houseName: "Sunday House", hostName: hostName) {
             await openProvisionedCloudHouse(record)
+            if record.setupCompleted != true && record.slug == nil {
+                showCloudSetupSheet = true
+            }
         }
     }
 
@@ -543,6 +615,8 @@ final class HouseSessionModel {
         )
         room.inExternalCall = wantsExternal
         room.houseName = record.houseName
+        room.slug = record.slug
+        room.houseURL = record.publicDoorURL
         room.isCloudHosted = true
         room.hostedHouseID = record.houseID
         room.bundleURL = record.bundleURLObject
@@ -558,7 +632,9 @@ final class HouseSessionModel {
 
         guard !skipNetworkProbing else {
             room.yourSeatID = "seat_host"
+            room.yourRole = .host
             room.isAdmin = true
+            room.isOwner = true
             room.seats = [PublicSeatWire(id: "seat_host", name: humanDisplayName, role: .host)]
             room.onlineSeatIDs = ["seat_host"]
             room.connectionState = .connected
@@ -571,6 +647,12 @@ final class HouseSessionModel {
             )
             guard case .live(let current) = activeTable, current === room else { return }
             guard snapshot.isAdmin, snapshot.yourSeatID != nil else { throw LiveHouseError.unauthorized }
+            cloudSubscriptions.updateHostedHouseMetadata(
+                name: snapshot.houseName,
+                slug: .some(snapshot.slug),
+                houseURL: .some(snapshot.houseURL),
+                keepAlive: snapshot.keepAlive
+            )
             await joinTable(room, snapshot: snapshot, token: record.adminToken)
         } catch LiveHouseError.unauthorized, LiveHouseError.httpError(statusCode: 403, _) {
             guard case .live(let current) = activeTable, current === room else { return }
@@ -1033,6 +1115,28 @@ final class HouseSessionModel {
                         try? liveClient.clearToken(for: invite.origin, housePath: invite.housePath)
                     }
                 }
+                if invite.isHouseDoorway {
+                    let porch = try await readAtDoor(invite.origin) {
+                        try await self.liveClient.fetchPorch(origin: invite.origin, housePath: invite.housePath)
+                    }
+                    try Task.checkCancellation()
+                    if let saved = liveClient.savedKnock(for: invite) {
+                        doorway?.stage = .waitingForHost(houseName: porch.houseName)
+                        guard let admitted = try await waitForHost(
+                            invite: invite, admissionID: saved.id, claimToken: saved.claim
+                        ) else { return }
+                        let house = try await liveClient.fetchHouse(origin: invite.origin, housePath: invite.housePath, token: admitted)
+                        try Task.checkCancellation()
+                        doorway?.invitation = house.invitation
+                        doorway?.returningPlayer = house.playingSeatIDs.contains { $0 == house.yourSeatID }
+                        doorway?.canTakeSeat = false
+                        doorway?.stage = .returning(houseName: porch.houseName, seatName: saved.name, token: admitted)
+                        return
+                    }
+                    porchAuthError = nil
+                    doorway?.stage = .porch(porch, pendingAuth: nil)
+                    return
+                }
                 guard let info = checked else {
                     doorway?.stage = .ended("Ask your host for a fresh invitation to return to your seat.")
                     return
@@ -1073,17 +1177,31 @@ final class HouseSessionModel {
         let invite = ctx.invite
         let houseName: String
         let existingToken: String?
+        let porchPendingAuth: PendingDoorAuth?
+        let isDoorKnock: Bool
         switch ctx.stage {
+        case .porch(let porch, let pendingAuth):
+            let cleaned = PersonalPrefs.sanitizeDisplayName(guestName)
+            guard !cleaned.isEmpty else { return }
+            personalPrefs.displayName = cleaned
+            houseName = porch.houseName
+            existingToken = nil
+            porchPendingAuth = pendingAuth
+            isDoorKnock = true
         case .readyToEnter(let house, _):
             let cleaned = PersonalPrefs.sanitizeDisplayName(guestName)
             guard !cleaned.isEmpty else { return }
             personalPrefs.displayName = cleaned
             houseName = house
             existingToken = nil
+            porchPendingAuth = nil
+            isDoorKnock = false
         case let .returning(house, seat, token):
             personalPrefs.displayName = seat
             houseName = house
             existingToken = token
+            porchPendingAuth = nil
+            isDoorKnock = false
         default:
             return
         }
@@ -1112,6 +1230,20 @@ final class HouseSessionModel {
                             update: .participation(gameID: id, playing: true)
                         )
                     }
+                } else if isDoorKnock {
+                    let (admissionID, claimToken) = try await liveClient.knockAtDoor(
+                        origin: invite.origin,
+                        housePath: invite.housePath,
+                        guestName: personalPrefs.displayName,
+                        playing: !callOnly,
+                        pendingAuthCode: porchPendingAuth?.code
+                    )
+                    try Task.checkCancellation()
+                    doorway?.stage = .waitingForHost(houseName: houseName)
+                    guard let admitted = try await waitForHost(
+                        invite: invite, admissionID: admissionID, claimToken: claimToken
+                    ) else { return }
+                    token = admitted
                 } else {
                     let outcome = try await liveClient.joinHouse(
                         origin: invite.origin, housePath: invite.housePath,
@@ -1134,7 +1266,7 @@ final class HouseSessionModel {
                 savedHouses = bookmarkStore.load()
                 doorway?.stage = .connecting(houseName: bookmark.name)
                 await connectLiveRoom(bookmark: bookmark, token: token, fallbackInvite: invite,
-                                      gameID: ctx.invitation?.gameID)
+                                      gameID: isDoorKnock ? nil : ctx.invitation?.gameID)
             } catch LiveHouseError.httpError(statusCode: 409, _) {
                 guard !Task.isCancelled else { return }
                 doorway = nil
@@ -1153,6 +1285,275 @@ final class HouseSessionModel {
         doorwayTask?.cancel()
         doorwayTask = nil
         doorway = nil
+        porchAuthError = nil
+        porchAuthBusy = false
+    }
+
+    func clearPendingPorchAuth() {
+        guard case .porch(let porch, _) = doorway?.stage else { return }
+        porchAuthError = nil
+        doorway?.stage = .porch(porch, pendingAuth: nil)
+    }
+
+    func signInOnPorch(provider: String, joinAudio: Bool? = nil, joinCamera: Bool? = nil) {
+        guard let ctx = doorway, case .porch(let porch, _) = ctx.stage, !porchAuthBusy else { return }
+        porchAuthBusy = true
+        porchAuthError = nil
+        let invite = ctx.invite
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.porchAuthBusy = false }
+            do {
+                let result: AuthCompletionResponse
+                switch provider {
+                case "passkey":
+                    result = try await authManager.signInWithPasskey(
+                        client: liveClient,
+                        origin: invite.origin,
+                        housePath: invite.housePath
+                    )
+                case "apple":
+                    result = try await authManager.signInWithApple(
+                        client: liveClient,
+                        origin: invite.origin,
+                        housePath: invite.housePath,
+                        token: nil,
+                        mode: "porch"
+                    )
+                case "google":
+                    result = try await authManager.signInWithGoogle(
+                        client: liveClient,
+                        origin: invite.origin,
+                        housePath: invite.housePath,
+                        authOrigin: porch.authOrigin,
+                        houseTarget: porch.slug ?? porch.houseID,
+                        token: nil,
+                        mode: "porch"
+                    )
+                default:
+                    return
+                }
+                if result.status == "signed_in", let token = result.token, !token.isEmpty {
+                    try? liveClient.saveToken(token, for: invite.origin, housePath: invite.housePath)
+                    if let n = result.name, !n.isEmpty { personalPrefs.displayName = n }
+                    let external = personalPrefs.videoLayout == .externalCall
+                    if let joinAudio, !external { personalPrefs.autoJoinAudio = joinAudio }
+                    if let joinCamera, !external {
+                        if joinCamera && personalPrefs.videoLayout == .audioOnly { personalPrefs.videoLayout = .aroundTable }
+                        if personalPrefs.videoLayout != .audioOnly || joinCamera { personalPrefs.autoJoinCamera = joinCamera }
+                    }
+                    let bookmark = bookmarkStore.recordVisit(from: invite, name: result.houseName ?? porch.houseName)
+                    savedHouses = bookmarkStore.load()
+                    doorway?.stage = .connecting(houseName: bookmark.name)
+                    await connectLiveRoom(bookmark: bookmark, token: token, fallbackInvite: invite, gameID: nil)
+                } else if result.status == "needs_knock", let pendingCode = result.pendingAuthCode {
+                    let pending = PendingDoorAuth(
+                        code: pendingCode,
+                        provider: result.provider ?? provider,
+                        label: result.label,
+                        suggestedName: result.suggestedName
+                    )
+                    if let suggested = result.suggestedName, !suggested.isEmpty, personalPrefs.displayName.isEmpty {
+                        personalPrefs.displayName = suggested
+                    }
+                    doorway?.stage = .porch(porch, pendingAuth: pending)
+                } else {
+                    porchAuthError = "No chair found for this passkey yet. Knock with your name first."
+                }
+            } catch HouseAuthError.cancelled {
+                // User cancelled the system sheet — stay calmly on the porch.
+            } catch {
+                porchAuthError = error.localizedDescription
+            }
+        }
+    }
+
+    // MARK: - Host Parity & Cross-Device Auth (Managed Cloud House)
+
+    func checkSlugAvailable(_ slug: String, in room: LiveHouseRoomState) async throws -> SlugAvailabilityResponse {
+        try await liveClient.checkSlugAvailable(
+            origin: room.bookmark.origin,
+            housePath: room.bookmark.housePath,
+            slug: slug,
+            houseID: room.hostedHouseID
+        )
+    }
+
+    @discardableResult
+    func updateHouseIdentity(
+        name: String? = nil,
+        slug: String?? = nil,
+        in room: LiveHouseRoomState
+    ) async throws -> HouseIdentityUpdateResponse {
+        guard let token = liveClient.savedToken(for: room.bookmark.origin, housePath: room.bookmark.housePath) else {
+            throw LiveHouseError.unauthorized
+        }
+        let updated = try await liveClient.updateHouseIdentity(
+            origin: room.bookmark.origin,
+            housePath: room.bookmark.housePath,
+            token: token,
+            name: name,
+            slug: slug
+        )
+        room.houseName = updated.name
+        room.slug = updated.slug
+        if let rawURL = updated.houseURL, let url = URL(string: rawURL) {
+            room.houseURL = url
+        }
+        if room.isCloudHosted {
+            cloudSubscriptions.updateHostedHouseMetadata(
+                name: updated.name,
+                slug: .some(updated.slug),
+                houseURL: .some(updated.houseURL),
+                setupCompleted: true
+            )
+        }
+        try? await refreshHostInfo(room)
+        return updated
+    }
+
+    func setSeatRole(_ seatID: String, role: HouseRoleWire, in room: LiveHouseRoomState) async throws {
+        guard let token = liveClient.savedToken(for: room.bookmark.origin, housePath: room.bookmark.housePath) else {
+            throw LiveHouseError.unauthorized
+        }
+        try await liveClient.setSeatRole(
+            origin: room.bookmark.origin,
+            housePath: room.bookmark.housePath,
+            token: token,
+            seatID: seatID,
+            role: role
+        )
+        try await refreshHostInfo(room)
+    }
+
+    func takeOverSeat(_ seatID: String, in room: LiveHouseRoomState) async throws -> URL {
+        guard let token = liveClient.savedToken(for: room.bookmark.origin, housePath: room.bookmark.housePath) else {
+            throw LiveHouseError.unauthorized
+        }
+        let creds = try await liveClient.takeOverSeat(
+            origin: room.bookmark.origin,
+            housePath: room.bookmark.housePath,
+            token: token,
+            seatID: seatID
+        )
+        let baseStr = room.shareDoorURL?.absoluteString ?? "\(room.bookmark.origin.displayString)\(room.bookmark.housePath)"
+        let cleanBase = baseStr.hasSuffix("/") ? baseStr : "\(baseStr)/"
+        guard let link = URL(string: "\(cleanBase)#seat=\(creds.sessionToken)") else {
+            throw LiveHouseError.invalidURL
+        }
+        return link
+    }
+
+    func handDownHost(_ seatID: String, in room: LiveHouseRoomState) async throws {
+        guard let token = liveClient.savedToken(for: room.bookmark.origin, housePath: room.bookmark.housePath) else {
+            throw LiveHouseError.unauthorized
+        }
+        try await liveClient.handDownHost(
+            origin: room.bookmark.origin,
+            housePath: room.bookmark.housePath,
+            token: token,
+            seatID: seatID
+        )
+        try await refreshHostInfo(room)
+    }
+
+    func kickSeat(_ seatID: String, in room: LiveHouseRoomState) async throws {
+        guard let token = liveClient.savedToken(for: room.bookmark.origin, housePath: room.bookmark.housePath) else {
+            throw LiveHouseError.unauthorized
+        }
+        try await liveClient.kickSeat(
+            origin: room.bookmark.origin,
+            housePath: room.bookmark.housePath,
+            token: token,
+            seatID: seatID
+        )
+        try await refreshHostInfo(room)
+    }
+
+    func deleteCloudHouse(in room: LiveHouseRoomState) async throws {
+        guard let token = liveClient.savedToken(for: room.bookmark.origin, housePath: room.bookmark.housePath) else {
+            throw LiveHouseError.unauthorized
+        }
+        try await liveClient.deleteCloudHouse(
+            origin: room.bookmark.origin,
+            housePath: room.bookmark.housePath,
+            token: token
+        )
+        try? liveClient.clearToken(for: room.bookmark.origin, housePath: room.bookmark.housePath)
+        if room.isCloudHosted {
+            cloudSubscriptions.clearStoredHouse()
+        }
+        leaveActiveTable()
+    }
+
+    func fetchLinkedIdentities(in room: LiveHouseRoomState) async throws -> SeatIdentitiesResponse {
+        guard let token = liveClient.savedToken(for: room.bookmark.origin, housePath: room.bookmark.housePath) else {
+            throw LiveHouseError.unauthorized
+        }
+        return try await liveClient.fetchIdentities(
+            origin: room.bookmark.origin,
+            housePath: room.bookmark.housePath,
+            token: token
+        )
+    }
+
+    func linkPasskey(in room: LiveHouseRoomState) async throws {
+        guard let token = liveClient.savedToken(for: room.bookmark.origin, housePath: room.bookmark.housePath) else {
+            throw LiveHouseError.unauthorized
+        }
+        _ = try await authManager.registerPasskey(
+            client: liveClient,
+            origin: room.bookmark.origin,
+            housePath: room.bookmark.housePath,
+            token: token
+        )
+    }
+
+    func linkApple(in room: LiveHouseRoomState) async throws {
+        guard let token = liveClient.savedToken(for: room.bookmark.origin, housePath: room.bookmark.housePath) else {
+            throw LiveHouseError.unauthorized
+        }
+        _ = try await authManager.signInWithApple(
+            client: liveClient,
+            origin: room.bookmark.origin,
+            housePath: room.bookmark.housePath,
+            token: token,
+            mode: "link"
+        )
+    }
+
+    func linkGoogle(in room: LiveHouseRoomState) async throws {
+        guard let token = liveClient.savedToken(for: room.bookmark.origin, housePath: room.bookmark.housePath) else {
+            throw LiveHouseError.unauthorized
+        }
+        let houseTarget = room.slug ?? room.hostedHouseID ?? room.bookmark.origin.host
+        _ = try await authManager.signInWithGoogle(
+            client: liveClient,
+            origin: room.bookmark.origin,
+            housePath: room.bookmark.housePath,
+            authOrigin: room.authOrigin,
+            houseTarget: houseTarget,
+            token: token,
+            mode: "link"
+        )
+    }
+
+    func removeLinkedIdentity(passkeyID: String? = nil, provider: String? = nil, in room: LiveHouseRoomState) async throws {
+        guard let token = liveClient.savedToken(for: room.bookmark.origin, housePath: room.bookmark.housePath) else {
+            throw LiveHouseError.unauthorized
+        }
+        try await liveClient.removeIdentity(
+            origin: room.bookmark.origin,
+            housePath: room.bookmark.housePath,
+            token: token,
+            passkeyCredentialID: passkeyID,
+            oidcProvider: provider
+        )
+    }
+
+    func signOutCurrentSeat(in room: LiveHouseRoomState) {
+        try? liveClient.clearToken(for: room.bookmark.origin, housePath: room.bookmark.housePath)
+        leaveActiveTable()
     }
 
     func openSavedBookmark(_ bookmark: HouseBookmark) {
@@ -1341,7 +1742,7 @@ final class HouseSessionModel {
                 )
             }
             try Task.checkCancellation()
-            guard gameID == snapshot.gameID else {
+            guard fallbackInvite.isHouseDoorway || gameID == snapshot.gameID else {
                 doorway?.stage = .ended("The game changed. Open the latest invitation to join.")
                 return
             }

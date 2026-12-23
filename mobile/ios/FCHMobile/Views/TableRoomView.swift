@@ -80,6 +80,7 @@ struct TableRoomView: View {
             || openGamesRoom != nil
             || showLobbyRules
             || session.showPrefsSheet
+            || session.showCloudSetupSheet
             || session.incomingInvite != nil
     }
 
@@ -267,6 +268,17 @@ struct TableRoomView: View {
             } else {
                 RoomSheet(title: "The House", onFinish: { houseSheetRoom = nil }) {
                     Text("Only the host can manage house settings.")
+                        .foregroundStyle(Room.muted)
+                        .padding(.top, 16)
+                }
+            }
+        }
+        .sheet(isPresented: $session.showCloudSetupSheet) {
+            if let room = liveRoom, room.isManagedCloud, room.isOwner {
+                AlwaysOnHouseSetupView(session: session, room: room)
+            } else {
+                RoomSheet(title: "Your Front Door", onFinish: { session.showCloudSetupSheet = false }) {
+                    Text("Open your Always-on house to edit your front door.")
                         .foregroundStyle(Room.muted)
                         .padding(.top, 16)
                 }
@@ -538,6 +550,62 @@ struct TableRoomView: View {
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 16)
+                    if room.isManagedCloud {
+                        if let doorDisplay = room.publicDoorDisplay, let doorURL = room.shareDoorURL {
+                            ShareLink(
+                                item: doorURL,
+                                subject: Text(room.houseName),
+                                message: Text("Visit \(room.houseName) anytime:")
+                            ) {
+                                HStack(spacing: 6) {
+                                    Circle()
+                                        .fill(HousePalette.liveEmerald)
+                                        .frame(width: 7, height: 7)
+                                    Text(doorDisplay)
+                                        .font(.caption.monospaced().weight(.semibold))
+                                        .lineLimit(1)
+                                    Image(systemName: "square.and.arrow.up")
+                                        .font(.caption2.weight(.bold))
+                                }
+                                .foregroundStyle(HousePalette.brandCreamText.opacity(0.92))
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                                .background(Color.black.opacity(0.24), in: Capsule(style: .continuous))
+                                .overlay(
+                                    Capsule(style: .continuous)
+                                        .strokeBorder(HousePalette.brandCreamText.opacity(0.20), lineWidth: 1)
+                                )
+                                .frame(minHeight: 38)
+                                .contentShape(Capsule(style: .continuous))
+                            }
+                            .buttonStyle(FeltChromePressStyle(cornerRadius: 19))
+                            .padding(.top, 6)
+                        } else if room.isOwner {
+                            Button {
+                                HouseHaptics.light()
+                                session.showCloudSetupSheet = true
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "globe")
+                                        .font(.caption.weight(.semibold))
+                                    Text("Claim your web address")
+                                        .font(.caption.weight(.semibold))
+                                }
+                                .foregroundStyle(HousePalette.brandPlayGold)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                                .background(HousePalette.brandPlayGold.opacity(0.14), in: Capsule(style: .continuous))
+                                .overlay(
+                                    Capsule(style: .continuous)
+                                        .strokeBorder(HousePalette.brandPlayGold.opacity(0.45), lineWidth: 1)
+                                )
+                                .frame(minHeight: 38)
+                                .contentShape(Capsule(style: .continuous))
+                            }
+                            .buttonStyle(FeltChromePressStyle(cornerRadius: 19))
+                            .padding(.top, 6)
+                        }
+                    }
                     HStack(spacing: 12) {
                         Button {
                             HouseHaptics.light()
@@ -562,13 +630,16 @@ struct TableRoomView: View {
                             }
                             .buttonStyle(FeltChromePressStyle())
                         }
-                        if room.isAdmin && room.gameID != nil {
+                        if room.isAdmin {
                             Spacer(minLength: 0)
                             Button {
                                 HouseHaptics.light()
                                 openHouseSheet(for: room)
                             } label: {
-                                Label("Invite", systemImage: "qrcode")
+                                Label(
+                                    room.gameID != nil ? "Invite" : "The House",
+                                    systemImage: room.gameID != nil ? "qrcode" : "house"
+                                )
                                     .padding(.horizontal, 8)
                                     .frame(minHeight: 44)
                                     .contentShape(Rectangle())
@@ -730,6 +801,17 @@ struct TableRoomView: View {
                     let count = kind.minPlayers - players.count
                     Text(count == 1 ? "Waiting for one more player" : "Waiting for \(count) more players")
                         .font(.subheadline).foregroundStyle(HousePalette.brandSageText)
+                    if room.isAdmin {
+                        Button {
+                            HouseHaptics.light()
+                            openHouseSheet(for: room)
+                        } label: {
+                            Label("Invite family", systemImage: "square.and.arrow.up")
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(InvitationButton())
+                        .padding(.top, 4)
+                    }
                 }
                 if !room.hasSeat && eligible {
                     if invitation.full == true {

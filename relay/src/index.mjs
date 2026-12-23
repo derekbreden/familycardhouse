@@ -9,6 +9,17 @@
 
 import { runTable, tableAsset, waitingForLaptop } from "./table.mjs";
 import { renderLiveDemoHtml } from "./demo_table.mjs";
+import {
+  HOUSE_BASE_DOMAIN,
+  WEBAUTHN_RP_NAME,
+  normalizeHouseSlug,
+  validateHouseSlug,
+  effectiveWebAuthnRpId,
+  verifyPasskeyRegistration,
+  verifyPasskeyAssertion,
+  verifyOidcIdToken,
+  sha256HexAuth,
+} from "./auth.mjs";
 
 const HOUSE_ID_RE = /^[A-Za-z0-9_-]{16,64}$/;
 const NONCE_RE = /^[0-9a-f]{16,128}$/i;
@@ -40,6 +51,12 @@ const MAX_IOS_INVITES_PER_HOUR = 20;
 const IOS_INVITE_RATE_WINDOW_MS = 3600 * 1000;
 const ANDROID_BETA_DO_KEY = "$internal:android-beta-requests";
 const IOS_BETA_DO_KEY = "$internal:ios-beta-requests";
+const HOUSE_DIRECTORY_DO_KEY = "$internal:house-directory";
+const AUTH_CHALLENGE_TTL_MS = 5 * 60 * 1000;
+const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
+const AUTH_CODE_TTL_MS = 60 * 1000;
+const PENDING_KNOCK_AUTH_TTL_MS = 24 * 60 * 60 * 1000;
+const ICE_CACHE_TTL_MS = 2 * 3600 * 1000;
 const BETA_PLATFORMS = {
   android: {
     doKey: ANDROID_BETA_DO_KEY,
@@ -109,7 +126,7 @@ const FORBIDDEN_PROBE_FIELDS = new Set([
 
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, HEAD, POST, PUT, OPTIONS",
+  "Access-Control-Allow-Methods": "GET, HEAD, POST, PUT, DELETE, OPTIONS",
   "Access-Control-Allow-Headers": "Authorization, Content-Type, Stripe-Signature",
 };
 
@@ -165,6 +182,7 @@ export const STATIC_WEB_ASSETS = new Set([
   "/apple-touch-icon.png",
   "/games/prints.js",
   "/app.js",
+  "/auth.js",
   "/player-name.js",
   "/rules-ui.js",
   "/settings.js",
@@ -1120,14 +1138,7 @@ async function handleProbe(request, env) {
   }
 }
 
-async function handleIce(request, env) {
-  if (request.method !== "GET" && request.method !== "HEAD") {
-    return jsonResponse({ ok: false, error: "method_not_allowed" }, 405);
-  }
-  if (request.method === "HEAD") {
-    return emptyResponse(200);
-  }
-
+async function fetchTurnIceServers(env) {
   const iceServers = DEFAULT_STUN_SERVERS.map((s) => ({ ...s }));
   const turnTokenId = env?.CF_TURN_TOKEN_ID || "";
   const turnApiToken = env?.CF_TURN_API_TOKEN || "";
@@ -1161,6 +1172,18 @@ async function handleIce(request, env) {
       // Fall back cleanly to free STUN servers when TURN API is unreachable.
     }
   }
+  return { iceServers, turnEnabled };
+}
+
+async function handleIce(request, env) {
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    return jsonResponse({ ok: false, error: "method_not_allowed" }, 405);
+  }
+  if (request.method === "HEAD") {
+    return emptyResponse(200);
+  }
+
+  const { iceServers, turnEnabled } = await fetchTurnIceServers(env);
 
   return jsonResponse({
     ok: true,
@@ -1168,6 +1191,76 @@ async function handleIce(request, env) {
     ttl: TURN_TTL_SECONDS,
     turn_enabled: turnEnabled,
   });
+}
+
+function getDirectoryStub(env) {
+  if (!env?.MANAGED_HOUSE) return null;
+  return env.MANAGED_HOUSE.get(env.MANAGED_HOUSE.idFromName(HOUSE_DIRECTORY_DO_KEY));
+}
+
+async function dirFetch(env, path, opts = {}) {
+  const stub = getDirectoryStub(env);
+  if (!stub) return { ok: false, status: 503, error: "storage_unavailable" };
+  const method = opts.method || "GET";
+  const headers = opts.body !== undefined ? { "Content-Type": "application/json" } : {};
+  const res = await stub.fetch(
+    new Request(`https://internal.fch${path}`, {
+      method,
+      headers,
+      body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+    }),
+  );
+  const data = await res.json().catch(() => ({}));
+  return { ok: res.ok, status: res.status, data };
+}
+
+function resolveAuthOrigin(env, fallbackOrigin) {
+  if (typeof env?.AUTH_CALLBACK_ORIGIN === "string" && env.AUTH_CALLBACK_ORIGIN.trim()) {
+    return env.AUTH_CALLBACK_ORIGIN.trim().replace(/\/+$/, "");
+  }
+  if (typeof fallbackOrigin === "string") {
+    try {
+      const u = new URL(fallbackOrigin);
+      if (u.hostname === "localhost" || u.hostname === "127.0.0.1") {
+        return u.origin;
+      }
+    } catch {
+      // Fall through to canonical relay origin.
+    }
+  }
+  return `https://relay.${HOUSE_BASE_DOMAIN}`;
+}
+
+function getAuthProviders(env) {
+  return {
+    passkey: true,
+    apple: true,
+    apple_web: Boolean(typeof env?.APPLE_WEB_CLIENT_ID === "string" && env.APPLE_WEB_CLIENT_ID.trim()),
+    google: Boolean(
+      typeof env?.GOOGLE_OAUTH_CLIENT_ID === "string" &&
+        env.GOOGLE_OAUTH_CLIENT_ID.trim() &&
+        typeof env?.GOOGLE_OAUTH_CLIENT_SECRET === "string" &&
+        env.GOOGLE_OAUTH_CLIENT_SECRET.trim(),
+    ),
+  };
+}
+
+function canonicalHouseUrl(meta, origin) {
+  if (meta?.slug) {
+    return `https://${meta.slug}.${HOUSE_BASE_DOMAIN}`;
+  }
+  return `${origin}/v1/managed/${meta.house_id}`;
+}
+
+function getKeepAliveTxIds(env) {
+  const out = new Set();
+  if (typeof env?.APPLE_KEEP_ALIVE_TX_IDS === "string") {
+    for (const part of env.APPLE_KEEP_ALIVE_TX_IDS.split(",")) {
+      const trimmed = part.trim();
+      if (trimmed) out.add(trimmed);
+    }
+  }
+  return out;
 }
 
 async function authorizeManagedProvision(request, body, env) {
@@ -1285,6 +1378,7 @@ async function provisionManagedHouse(env, origin, opts) {
         stripe_subscription_id: opts.stripeSubscriptionId || null,
         billing_provider: opts.billingProvider || "stripe",
         external_subscription_id: opts.externalSubscriptionId || opts.stripeSubscriptionId || null,
+        keep_alive: Boolean(opts.keepAlive),
         idempotent: Boolean(opts.idempotent),
         recover_admin: Boolean(opts.recoverAdmin),
         bundle: bundlePayload,
@@ -1300,6 +1394,10 @@ async function provisionManagedHouse(env, origin, opts) {
   const wsOrigin = origin.replace(/^http/i, "ws");
   const effectiveInviteCode = initData.invite_code ?? inviteCode;
   const includeCredentials = !initData.already_existed || Boolean(initData.admin_rotated);
+  const effectiveSlug = initData.slug || null;
+  const houseUrl = effectiveSlug
+    ? `https://${effectiveSlug}.${HOUSE_BASE_DOMAIN}`
+    : `${origin}/v1/managed/${houseId}`;
   return {
     ok: true,
     status: initData.already_existed ? 200 : 201,
@@ -1307,12 +1405,15 @@ async function provisionManagedHouse(env, origin, opts) {
       ok: true,
       house_id: houseId,
       name: initData.name || houseName,
+      slug: effectiveSlug,
+      house_url: houseUrl,
+      keep_alive: Boolean(initData.keep_alive),
       already_existed: Boolean(initData.already_existed),
       ...(includeCredentials
         ? {
             admin_token: adminToken,
             invite_code: effectiveInviteCode || null,
-            invite_link: effectiveInviteCode ? `${origin}/v1/managed/${houseId}/join/${effectiveInviteCode}` : null,
+            invite_link: effectiveInviteCode ? `${houseUrl}/join/${effectiveInviteCode}` : null,
           }
         : {}),
       ws_url: `${wsOrigin}/v1/managed/${houseId}/ws`,
@@ -2269,10 +2370,13 @@ async function handleAppleProvision(request, url, env) {
   }
 
   const nowMs = getNowMs(env);
+  const isKeepAliveSandbox =
+    tx.environment === "Sandbox" &&
+    (env?.APPLE_SANDBOX_KEEP_ALIVE === "true" || getKeepAliveTxIds(env).has(origTxId));
+
   if (
-    typeof tx.expiresDate !== "number" ||
-    !Number.isFinite(tx.expiresDate) ||
-    tx.expiresDate <= nowMs
+    !isKeepAliveSandbox &&
+    (typeof tx.expiresDate !== "number" || !Number.isFinite(tx.expiresDate) || tx.expiresDate <= nowMs)
   ) {
     return jsonResponse({ ok: false, error: "subscription_expired" }, 403);
   }
@@ -2285,6 +2389,7 @@ async function handleAppleProvision(request, url, env) {
     bundle: body.bundle || null,
     billingProvider: "apple",
     externalSubscriptionId: origTxId,
+    keepAlive: isKeepAliveSandbox,
     idempotent: true,
     recoverAdmin: true,
   });
@@ -2296,7 +2401,7 @@ async function handleAppleProvision(request, url, env) {
   return jsonResponse(
     {
       ...provisioned.data,
-      expires_at_ms: Math.floor(tx.expiresDate),
+      expires_at_ms: Number.isFinite(tx.expiresDate) ? Math.floor(tx.expiresDate) : nowMs + 30 * 86_400_000,
     },
     provisioned.status,
   );
@@ -2393,6 +2498,7 @@ async function handleAppleNotifications(request, env) {
         status,
         billing_provider: "apple",
         external_subscription_id: origTxId,
+        notification_type: notificationType,
       }),
     }),
   );
@@ -2410,10 +2516,12 @@ async function handleAppleNotifications(request, env) {
     return jsonResponse({ ok: false, error: "status_update_failed" }, statusRes.status);
   }
 
+  const statusData = await statusRes.json().catch(() => ({}));
   return jsonResponse({
     ok: true,
     house_id: houseId,
-    status,
+    status: statusData.status || status,
+    ...(statusData.kept_alive ? { kept_alive: true } : {}),
   });
 }
 
@@ -3228,6 +3336,406 @@ async function handleBetaMarkAdded(request, env, platform) {
 }
 
 // ---------------------------------------------------------------------------
+// House Slugs & OAuth (Sign in with Apple + Sign in with Google)
+// ---------------------------------------------------------------------------
+
+async function resolveHouseTarget(env, rawHouse) {
+  if (typeof rawHouse !== "string" || !rawHouse.trim()) return null;
+  const trimmed = rawHouse.trim();
+  if (HOUSE_ID_RE.test(trimmed)) {
+    const rev = await dirFetch(env, `/internal/dir/house-slug/${encodeURIComponent(trimmed)}`);
+    return {
+      houseId: trimmed,
+      slug: rev.ok && rev.data?.slug ? rev.data.slug : null,
+    };
+  }
+  const normalized = normalizeHouseSlug(trimmed);
+  if (!normalized) return null;
+  const lookup = await dirFetch(env, `/internal/dir/slug/${encodeURIComponent(normalized)}`);
+  if (lookup.ok && lookup.data?.found && lookup.data?.house_id) {
+    return { houseId: lookup.data.house_id, slug: normalized };
+  }
+  return null;
+}
+
+function resolveSafeReturnBase(env, requestOrigin, houseId, slug, requestedOrigin) {
+  if (env?.ALLOW_LOCAL_WEBAUTHN === "true" && typeof requestedOrigin === "string") {
+    try {
+      const u = new URL(requestedOrigin);
+      if (u.protocol === "http:" && (u.hostname === "localhost" || u.hostname === "127.0.0.1")) {
+        return `${u.origin}/v1/managed/${houseId}/`;
+      }
+    } catch {
+      // Ignore invalid origin.
+    }
+  }
+  if (slug) {
+    return `https://${slug}.${HOUSE_BASE_DOMAIN}/`;
+  }
+  return `${resolveAuthOrigin(env, requestOrigin)}/v1/managed/${houseId}/`;
+}
+
+function redirectResponse(location, status = 302) {
+  return new Response(null, {
+    status,
+    headers: {
+      Location: location,
+      "Cache-Control": "no-store",
+      "Referrer-Policy": "no-referrer",
+    },
+  });
+}
+
+function authErrorRedirect(platform, returnBase, houseParam, provider, errorCode) {
+  const safeErr = encodeURIComponent(errorCode || "auth_failed");
+  if (platform === "ios") {
+    return redirectResponse(
+      `familycardhouse://auth?error=${safeErr}&house=${encodeURIComponent(houseParam || "")}&provider=${encodeURIComponent(provider)}`,
+      302,
+    );
+  }
+  return redirectResponse(`${returnBase}#auth_error=${safeErr}`, 303);
+}
+
+async function handleSlugAvailable(request, url, env) {
+  if (request.method !== "GET") {
+    return jsonResponse({ ok: false, error: "method_not_allowed" }, 405);
+  }
+  const rawSlug = url.searchParams.get("slug") || "";
+  const forHouseId = url.searchParams.get("house_id") || "";
+  const check = validateHouseSlug(rawSlug);
+  if (!check.ok) {
+    return jsonResponse({
+      ok: true,
+      slug: check.slug,
+      available: false,
+      owned_by_house: false,
+      reason: check.error,
+      message: check.message,
+    });
+  }
+  const lookup = await dirFetch(env, `/internal/dir/slug/${encodeURIComponent(check.slug)}`);
+  if (!lookup.ok) {
+    return jsonResponse({ ok: false, error: "storage_unavailable" }, 503);
+  }
+  const takenBy = lookup.data?.found ? lookup.data.house_id : null;
+  const ownedByHouse = Boolean(takenBy && forHouseId && takenBy === forHouseId);
+  const available = !takenBy || ownedByHouse;
+  return jsonResponse({
+    ok: true,
+    slug: check.slug,
+    available,
+    owned_by_house: ownedByHouse,
+    house_url: `https://${check.slug}.${HOUSE_BASE_DOMAIN}`,
+    ...(available ? {} : { reason: "slug_taken", message: "That web address is already taken." }),
+  });
+}
+
+async function handleOAuthStart(request, url, env, provider) {
+  if (request.method !== "GET") {
+    return jsonResponse({ ok: false, error: "method_not_allowed" }, 405);
+  }
+  if (!env?.MANAGED_HOUSE) {
+    return jsonResponse({ ok: false, error: "storage_unavailable" }, 503);
+  }
+  const providers = getAuthProviders(env);
+  if (provider === "apple" && !providers.apple_web) {
+    return jsonResponse({ ok: false, error: "apple_web_auth_not_configured" }, 503);
+  }
+  if (provider === "google" && !providers.google) {
+    return jsonResponse({ ok: false, error: "google_auth_not_configured" }, 503);
+  }
+
+  const target = await resolveHouseTarget(env, url.searchParams.get("house") || "");
+  if (!target) {
+    return jsonResponse({ ok: false, error: "house_not_found" }, 404);
+  }
+
+  const mode = url.searchParams.get("mode") === "link" ? "link" : "porch";
+  const platform = url.searchParams.get("platform") === "ios" ? "ios" : "web";
+  let seatId = null;
+
+  if (mode === "link") {
+    const ticket = (url.searchParams.get("link_ticket") || "").trim();
+    if (!ticket) {
+      return jsonResponse({ ok: false, error: "missing_link_ticket" }, 400);
+    }
+    const consumed = await dirFetch(env, "/internal/dir/nonce/consume", {
+      method: "POST",
+      body: { nonce: ticket, kind: "link_ticket", now_ms: getNowMs(env) },
+    });
+    if (!consumed.ok || !consumed.data?.found || consumed.data.payload?.house_id !== target.houseId) {
+      return jsonResponse({ ok: false, error: "invalid_link_ticket" }, 403);
+    }
+    seatId = consumed.data.payload.seat_id || null;
+    if (!seatId) {
+      return jsonResponse({ ok: false, error: "invalid_link_ticket" }, 403);
+    }
+  }
+
+  const authOrigin = resolveAuthOrigin(env, url.origin);
+  const returnBase = resolveSafeReturnBase(
+    env,
+    url.origin,
+    target.houseId,
+    target.slug,
+    url.searchParams.get("return_origin") || "",
+  );
+  const state = randomHex(24);
+  const nonce = randomHex(24);
+  const codeVerifier = provider === "google" ? randomHex(32) : null;
+  const nowMs = getNowMs(env);
+
+  const stored = await dirFetch(env, "/internal/dir/nonce/put", {
+    method: "POST",
+    body: {
+      nonce: state,
+      kind: `oauth_${provider}`,
+      payload: {
+        provider,
+        house_id: target.houseId,
+        slug: target.slug,
+        mode,
+        seat_id: seatId,
+        platform,
+        return_base: returnBase,
+        nonce,
+        code_verifier: codeVerifier,
+      },
+      expires_at_ms: nowMs + OAUTH_STATE_TTL_MS,
+      now_ms: nowMs,
+    },
+  });
+  if (!stored.ok) {
+    return jsonResponse({ ok: false, error: "storage_unavailable" }, 503);
+  }
+
+  if (provider === "apple") {
+    const nonceHash = await sha256HexAuth(nonce);
+    const redirectUri = `${authOrigin}/v1/auth/apple/callback`;
+    const params = new URLSearchParams({
+      response_type: "code id_token",
+      response_mode: "form_post",
+      client_id: env.APPLE_WEB_CLIENT_ID.trim(),
+      redirect_uri: redirectUri,
+      scope: "name email",
+      state,
+      nonce: nonceHash,
+    });
+    return redirectResponse(`https://appleid.apple.com/auth/authorize?${params.toString()}`, 302);
+  }
+
+  const challengeBytes = new Uint8Array(
+    await crypto.subtle.digest("SHA-256", textEncoder.encode(codeVerifier)),
+  );
+  const codeChallenge = bytesToBase64Url(challengeBytes);
+  const redirectUri = `${authOrigin}/v1/auth/google/callback`;
+  const params = new URLSearchParams({
+    response_type: "code",
+    client_id: env.GOOGLE_OAUTH_CLIENT_ID.trim(),
+    redirect_uri: redirectUri,
+    scope: "openid email profile",
+    state,
+    nonce,
+    code_challenge: codeChallenge,
+    code_challenge_method: "S256",
+    prompt: "select_account",
+  });
+  return redirectResponse(`https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`, 302);
+}
+
+async function handleOAuthAppleCallback(request, url, env) {
+  if (request.method !== "POST") {
+    return jsonResponse({ ok: false, error: "method_not_allowed" }, 405);
+  }
+  const read = await readBoundedText(request, 64 * 1024);
+  if (read.error) {
+    return jsonResponse({ ok: false, error: read.error }, 413);
+  }
+  const form = new URLSearchParams(read.text);
+  const state = (form.get("state") || "").trim();
+  const oauthError = (form.get("error") || "").trim();
+  const idToken = (form.get("id_token") || "").trim();
+  const rawUser = form.get("user") || "";
+
+  if (!state) {
+    return jsonResponse({ ok: false, error: "missing_state" }, 400);
+  }
+  const nowMs = getNowMs(env);
+  const consumed = await dirFetch(env, "/internal/dir/nonce/consume", {
+    method: "POST",
+    body: { nonce: state, kind: "oauth_apple", now_ms: nowMs },
+  });
+  if (!consumed.ok || !consumed.data?.found) {
+    return jsonResponse({ ok: false, error: "invalid_or_expired_state" }, 400);
+  }
+  const st = consumed.data.payload;
+  const houseParam = st.slug || st.house_id;
+
+  if (oauthError) {
+    return authErrorRedirect(st.platform, st.return_base, houseParam, "apple", "cancelled");
+  }
+  if (!idToken) {
+    return authErrorRedirect(st.platform, st.return_base, houseParam, "apple", "missing_id_token");
+  }
+
+  const verified = await verifyOidcIdToken({
+    idToken,
+    provider: "apple",
+    expectedAudiences: [env?.APPLE_WEB_CLIENT_ID?.trim()].filter(Boolean),
+    expectedNonce: st.nonce,
+    env,
+  });
+  if (!verified.ok) {
+    return authErrorRedirect(st.platform, st.return_base, houseParam, "apple", verified.error);
+  }
+
+  let displayName = verified.name || "";
+  if (rawUser) {
+    try {
+      const parsedUser = JSON.parse(rawUser);
+      const first = typeof parsedUser?.name?.firstName === "string" ? parsedUser.name.firstName.trim() : "";
+      const last = typeof parsedUser?.name?.lastName === "string" ? parsedUser.name.lastName.trim() : "";
+      const combined = [first, last].filter(Boolean).join(" ").trim();
+      if (combined) displayName = combined;
+    } catch {
+      // Ignore malformed optional user JSON.
+    }
+  }
+  if (!displayName && verified.email && !verified.email.endsWith("privaterelay.appleid.com")) {
+    displayName = verified.email.split("@")[0] || "";
+  }
+
+  const authCode = randomHex(24);
+  await dirFetch(env, "/internal/dir/nonce/put", {
+    method: "POST",
+    body: {
+      nonce: authCode,
+      kind: "auth_code",
+      payload: {
+        provider: "apple",
+        subject: verified.sub,
+        label: verified.email || "Apple Account",
+        display_name: sanitizePlayerName(displayName, ""),
+        house_id: st.house_id,
+        mode: st.mode,
+        seat_id: st.seat_id || null,
+      },
+      expires_at_ms: nowMs + AUTH_CODE_TTL_MS,
+      now_ms: nowMs,
+    },
+  });
+
+  if (st.platform === "ios") {
+    return redirectResponse(
+      `familycardhouse://auth?code=${encodeURIComponent(authCode)}&house=${encodeURIComponent(houseParam)}&provider=apple`,
+      303,
+    );
+  }
+  return redirectResponse(`${st.return_base}#auth_code=${encodeURIComponent(authCode)}`, 303);
+}
+
+async function handleOAuthGoogleCallback(request, url, env) {
+  if (request.method !== "GET") {
+    return jsonResponse({ ok: false, error: "method_not_allowed" }, 405);
+  }
+  const state = (url.searchParams.get("state") || "").trim();
+  const code = (url.searchParams.get("code") || "").trim();
+  const oauthError = (url.searchParams.get("error") || "").trim();
+
+  if (!state) {
+    return jsonResponse({ ok: false, error: "missing_state" }, 400);
+  }
+  const nowMs = getNowMs(env);
+  const consumed = await dirFetch(env, "/internal/dir/nonce/consume", {
+    method: "POST",
+    body: { nonce: state, kind: "oauth_google", now_ms: nowMs },
+  });
+  if (!consumed.ok || !consumed.data?.found) {
+    return jsonResponse({ ok: false, error: "invalid_or_expired_state" }, 400);
+  }
+  const st = consumed.data.payload;
+  const houseParam = st.slug || st.house_id;
+
+  if (oauthError) {
+    return authErrorRedirect(st.platform, st.return_base, houseParam, "google", "cancelled");
+  }
+  if (!code) {
+    return authErrorRedirect(st.platform, st.return_base, houseParam, "google", "missing_code");
+  }
+
+  const authOrigin = resolveAuthOrigin(env, url.origin);
+  const redirectUri = `${authOrigin}/v1/auth/google/callback`;
+  const fetcher = getFetcher(env);
+  let tokenJson = null;
+  try {
+    const tokenRes = await fetcher("https://oauth2.googleapis.com/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
+      body: new URLSearchParams({
+        code,
+        client_id: env.GOOGLE_OAUTH_CLIENT_ID.trim(),
+        client_secret: env.GOOGLE_OAUTH_CLIENT_SECRET.trim(),
+        redirect_uri: redirectUri,
+        grant_type: "authorization_code",
+        ...(st.code_verifier ? { code_verifier: st.code_verifier } : {}),
+      }).toString(),
+    });
+    if (!tokenRes.ok) {
+      return authErrorRedirect(st.platform, st.return_base, houseParam, "google", "token_exchange_failed");
+    }
+    tokenJson = await tokenRes.json();
+  } catch {
+    return authErrorRedirect(st.platform, st.return_base, houseParam, "google", "token_exchange_failed");
+  }
+
+  const idToken = typeof tokenJson?.id_token === "string" ? tokenJson.id_token.trim() : "";
+  if (!idToken) {
+    return authErrorRedirect(st.platform, st.return_base, houseParam, "google", "missing_id_token");
+  }
+
+  const verified = await verifyOidcIdToken({
+    idToken,
+    provider: "google",
+    expectedAudiences: [env.GOOGLE_OAUTH_CLIENT_ID.trim()],
+    expectedNonce: st.nonce,
+    env,
+  });
+  if (!verified.ok) {
+    return authErrorRedirect(st.platform, st.return_base, houseParam, "google", verified.error);
+  }
+
+  const displayName = verified.name || (verified.email ? verified.email.split("@")[0] : "");
+  const authCode = randomHex(24);
+  await dirFetch(env, "/internal/dir/nonce/put", {
+    method: "POST",
+    body: {
+      nonce: authCode,
+      kind: "auth_code",
+      payload: {
+        provider: "google",
+        subject: verified.sub,
+        label: verified.email || "Google Account",
+        display_name: sanitizePlayerName(displayName, ""),
+        house_id: st.house_id,
+        mode: st.mode,
+        seat_id: st.seat_id || null,
+      },
+      expires_at_ms: nowMs + AUTH_CODE_TTL_MS,
+      now_ms: nowMs,
+    },
+  });
+
+  if (st.platform === "ios") {
+    return redirectResponse(
+      `familycardhouse://auth?code=${encodeURIComponent(authCode)}&house=${encodeURIComponent(houseParam)}&provider=google`,
+      302,
+    );
+  }
+  return redirectResponse(`${st.return_base}#auth_code=${encodeURIComponent(authCode)}`, 302);
+}
+
+// ---------------------------------------------------------------------------
 // Worker fetch router
 // ---------------------------------------------------------------------------
 
@@ -3239,7 +3747,7 @@ export default {
       return new Response(null, { status: 204, headers: CORS_HEADERS });
     }
 
-    // Universal Links (iOS) & App Links (Android) across relay.familycardhouse.com and *.familycardhouse.com
+    // Universal Links (iOS), Web Credentials (Passkeys) & App Links (Android) across relay.familycardhouse.com and *.familycardhouse.com
     if (url.pathname === "/.well-known/apple-app-site-association") {
       return jsonResponse({
         applinks: {
@@ -3254,6 +3762,9 @@ export default {
               ],
             },
           ],
+        },
+        webcredentials: {
+          apps: ["T5WDQ2QJCS.com.familycardhouse.ios"],
         },
       });
     }
@@ -3360,6 +3871,41 @@ export default {
     }
     if (subMatch && !RESERVED_SUBS.has(subMatch[1]) && !url.pathname.startsWith("/v1/")) {
       const rawLabel = subMatch[1];
+
+      // 1) Claimed managed cloud house subdomains (e.g. https://miller.familycardhouse.com)
+      if (!rawLabel.startsWith("fch-") && env.MANAGED_HOUSE) {
+        const lookup = await dirFetch(env, `/internal/dir/slug/${encodeURIComponent(rawLabel)}`);
+        if (lookup.ok && lookup.data?.found && lookup.data?.house_id) {
+          const managedHouseId = lookup.data.house_id;
+          if (
+            url.pathname === "/" ||
+            JOIN_PATH_RE.test(url.pathname) ||
+            (url.pathname === "/ws" && !request.headers.get("Upgrade") && url.searchParams.has("invite"))
+          ) {
+            return tableAsset(request.method, "/index.html");
+          }
+          if (STATIC_WEB_ASSETS.has(url.pathname)) {
+            return tableAsset(request.method, url.pathname);
+          }
+          if (url.pathname === "/ws" && request.headers.get("Upgrade")?.toLowerCase() !== "websocket") {
+            return jsonResponse({ ok: false, error: "upgrade_required" }, 426);
+          }
+          let targetPath = null;
+          if (url.pathname === "/status" || url.pathname === "/api/status") {
+            targetPath = `/v1/managed/${managedHouseId}/api/status`;
+          } else if (url.pathname === "/ws" || url.pathname === "/bundle" || url.pathname.startsWith("/api/")) {
+            targetPath = `/v1/managed/${managedHouseId}${url.pathname}`;
+          }
+          if (!targetPath) {
+            return jsonResponse({ ok: false, error: "not_found" }, 404);
+          }
+          const rewritten = new URL(request.url);
+          rewritten.pathname = targetPath;
+          const stub = env.MANAGED_HOUSE.get(env.MANAGED_HOUSE.idFromName(managedHouseId));
+          return stub.fetch(new Request(rewritten.toString(), request));
+        }
+      }
+
       const normalizedHouseId = rawLabel.startsWith("fch-")
         ? `fch_${rawLabel.slice(4)}`
         : rawLabel;
@@ -3502,6 +4048,26 @@ export default {
 
     if (url.pathname === "/v1/managed/create") {
       return handleManagedCreate(request, url, env);
+    }
+
+    if (url.pathname === "/v1/managed/slug-available") {
+      return handleSlugAvailable(request, url, env);
+    }
+
+    if (url.pathname === "/v1/auth/apple/start") {
+      return handleOAuthStart(request, url, env, "apple");
+    }
+
+    if (url.pathname === "/v1/auth/apple/callback") {
+      return handleOAuthAppleCallback(request, url, env);
+    }
+
+    if (url.pathname === "/v1/auth/google/start") {
+      return handleOAuthStart(request, url, env, "google");
+    }
+
+    if (url.pathname === "/v1/auth/google/callback") {
+      return handleOAuthGoogleCallback(request, url, env);
     }
 
     if (url.pathname === "/v1/managed/apple/provision") {
@@ -4227,6 +4793,7 @@ export class ManagedHouseRoom {
     this.state = state;
     this.env = env;
     this._schemaReady = false;
+    this._cachedIce = null;
   }
 
   _ensureSchema() {
@@ -4237,10 +4804,12 @@ export class ManagedHouseRoom {
         id INTEGER PRIMARY KEY CHECK (id = 1),
         house_id TEXT NOT NULL,
         name TEXT NOT NULL,
+        slug TEXT,
         admin_token_hash TEXT NOT NULL,
         admin_seat_id TEXT,
         invite_code TEXT NOT NULL,
         status TEXT NOT NULL DEFAULT 'active',
+        keep_alive INTEGER NOT NULL DEFAULT 0,
         stripe_customer_id TEXT,
         stripe_subscription_id TEXT,
         billing_provider TEXT DEFAULT 'stripe',
@@ -4257,6 +4826,20 @@ export class ManagedHouseRoom {
     );
     if (!metaCols.has("admin_seat_id")) {
       sql.exec("ALTER TABLE house_meta ADD COLUMN admin_seat_id TEXT");
+    }
+    if (!metaCols.has("slug")) {
+      try {
+        sql.exec("ALTER TABLE house_meta ADD COLUMN slug TEXT");
+      } catch {
+        // Column may have been added concurrently.
+      }
+    }
+    if (!metaCols.has("keep_alive")) {
+      try {
+        sql.exec("ALTER TABLE house_meta ADD COLUMN keep_alive INTEGER NOT NULL DEFAULT 0");
+      } catch {
+        // Column may have been added concurrently.
+      }
     }
     if (!metaCols.has("billing_provider")) {
       try {
@@ -4308,7 +4891,101 @@ export class ManagedHouseRoom {
         added_at_ms INTEGER
       )
     `);
+    sql.exec(`
+      CREATE TABLE IF NOT EXISTS house_slugs (
+        slug TEXT PRIMARY KEY,
+        house_id TEXT NOT NULL UNIQUE,
+        house_name TEXT NOT NULL,
+        updated_at_ms INTEGER NOT NULL
+      )
+    `);
+    sql.exec(`
+      CREATE TABLE IF NOT EXISTS house_identities (
+        provider TEXT NOT NULL,
+        subject TEXT NOT NULL,
+        house_id TEXT NOT NULL,
+        seat_id TEXT NOT NULL,
+        label TEXT,
+        created_at_ms INTEGER NOT NULL,
+        PRIMARY KEY (provider, subject, house_id)
+      )
+    `);
+    sql.exec(`
+      CREATE INDEX IF NOT EXISTS idx_house_identities_seat ON house_identities (house_id, seat_id)
+    `);
+    sql.exec(`
+      CREATE TABLE IF NOT EXISTS house_passkeys (
+        credential_id TEXT PRIMARY KEY,
+        house_id TEXT NOT NULL,
+        seat_id TEXT NOT NULL,
+        jwk_json TEXT NOT NULL,
+        alg INTEGER NOT NULL,
+        sign_count INTEGER NOT NULL DEFAULT 0,
+        label TEXT,
+        created_at_ms INTEGER NOT NULL
+      )
+    `);
+    sql.exec(`
+      CREATE INDEX IF NOT EXISTS idx_house_passkeys_seat ON house_passkeys (house_id, seat_id)
+    `);
+    sql.exec(`
+      CREATE TABLE IF NOT EXISTS pending_knock_identities (
+        admission_id TEXT PRIMARY KEY,
+        house_id TEXT NOT NULL,
+        kind TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        expires_at_ms INTEGER NOT NULL
+      )
+    `);
+    sql.exec(`
+      CREATE TABLE IF NOT EXISTS auth_nonces (
+        nonce TEXT PRIMARY KEY,
+        kind TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        expires_at_ms INTEGER NOT NULL
+      )
+    `);
     this._schemaReady = true;
+  }
+
+  async _resolveIceServers() {
+    const now = Date.now();
+    if (this._cachedIce && now - this._cachedIce.fetchedAtMs < ICE_CACHE_TTL_MS) {
+      return this._cachedIce.iceServers;
+    }
+    const { iceServers } = await fetchTurnIceServers(this.env);
+    this._cachedIce = { fetchedAtMs: now, iceServers };
+    return iceServers;
+  }
+
+  _enrichHouseState(msg, meta, origin, iceServers = null) {
+    if (!msg || typeof msg !== "object" || msg.type !== "house_state") return msg;
+    const effectiveIce = iceServers || this._cachedIce?.iceServers || msg.ice_servers;
+    return {
+      ...msg,
+      slug: meta.slug || null,
+      house_url: canonicalHouseUrl(meta, origin),
+      subscription_status: meta.status,
+      keep_alive: Boolean(meta.keep_alive),
+      auth_origin: resolveAuthOrigin(this.env, origin),
+      auth_providers: getAuthProviders(this.env),
+      ice_servers: effectiveIce,
+    };
+  }
+
+  _lookupActiveSeatToken(meta, origin, seatId) {
+    const row = this._getBundleRow();
+    if (!row) return null;
+    const res = runTable({
+      house_url: canonicalHouseUrl(meta, origin),
+      house_json: row.house_json,
+      operation: "internal/seat-token",
+      actor: null,
+      input: { seat_id: seatId },
+      online: [],
+    });
+    if (res.status || !res.body?.session_token) return null;
+    return res.body;
   }
 
   _getMeta() {
@@ -4401,7 +5078,7 @@ export class ManagedHouseRoom {
     );
   }
 
-  async _verifyAdminBearer(request, meta) {
+  async _verifyAdminBearer(request, meta, { ownerOnly = false } = {}) {
     const token = extractBearerToken(request);
     if (!token) return { ok: false, status: 401, error: "missing_auth" };
     const hash = await sha256Hex(token);
@@ -4409,8 +5086,10 @@ export class ManagedHouseRoom {
     if (!constantTimeEqual(hash, current.admin_token_hash)) {
       const web = new URL(request.url).pathname.includes("/api/admin/");
       const active = !["canceled", "expired", "revoked"].includes(current.status);
-      const adminSeat = web && active && JSON.parse(this._getBundleRow().house_json).seats.some(s =>
-        s.active && ["host", "co_host"].includes(s.role) && constantTimeEqual(s.session_token, token));
+      const allowedRoles = ownerOnly ? ["host"] : ["host", "co_host"];
+      const row = this._getBundleRow();
+      const adminSeat = web && active && row && JSON.parse(row.house_json).seats.some(s =>
+        s.active && allowedRoles.includes(s.role) && constantTimeEqual(s.session_token, token));
       if (!adminSeat) return { ok: false, status: 403, error: "forbidden" };
     }
     return { ok: true };
@@ -4420,6 +5099,9 @@ export class ManagedHouseRoom {
     const url = new URL(request.url);
 
     // Internal endpoints (never directly reachable via worker.fetch external routing)
+    if (url.pathname.startsWith("/internal/dir/")) {
+      return this._handleInternalDir(request, url);
+    }
     if (url.pathname === "/internal/provision" && request.method === "POST") {
       return this._handleInternalProvision(request);
     }
@@ -4453,9 +5135,18 @@ export class ManagedHouseRoom {
 
     const api = url.pathname.match(/^\/v1\/managed\/[^/]+\/api\/(.+)$/);
     if (api) {
-      if (api[1] === "admin/export" && request.method === "GET") return this._handleExportBundle(request);
-      if (api[1] === "admin/import" && request.method === "POST") return this._handleImportBundle(request);
-      return this._handleTable(request, url, api[1]);
+      const op = api[1];
+      if (op === "porch") return this._handlePorch(request, url);
+      if (op === "knock") return this._handleKnock(request, url);
+      if (op === "slug-available") return handleSlugAvailable(request, url, this.env);
+      if (op === "admin/house") return this._handleAdminHouse(request, url);
+      if (op === "admin/house/delete" && request.method === "POST") {
+        return this._handleAdminHouseDelete(request);
+      }
+      if (op.startsWith("auth/")) return this._handleHouseAuth(request, url, op.slice(5));
+      if (op === "admin/export" && request.method === "GET") return this._handleExportBundle(request);
+      if (op === "admin/import" && request.method === "POST") return this._handleImportBundle(request);
+      return this._handleTable(request, url, op);
     }
     const match = url.pathname.match(/^\/v1\/managed\/([^/]+)\/(bundle|ws)$/);
     if (!match) {
@@ -4497,13 +5188,16 @@ export class ManagedHouseRoom {
             return jsonResponse({ ok: false, error: "subscription_mismatch" }, 409);
           }
           const nowMs = Date.now();
+          const keepAliveFlag = body.keep_alive ? 1 : existing.keep_alive ? 1 : 0;
           this.state.storage.sql.exec(
             `UPDATE house_meta
              SET admin_token_hash = ?,
                  status = 'active',
+                 keep_alive = ?,
                  updated_at_ms = ?
              WHERE id = 1`,
             body.admin_token_hash,
+            keepAliveFlag,
             nowMs,
           );
           for (const { ws, att } of this._getOpenMembers()) {
@@ -4515,6 +5209,8 @@ export class ManagedHouseRoom {
             admin_rotated: true,
             house_id: existing.house_id,
             name: existing.name,
+            slug: existing.slug || null,
+            keep_alive: Boolean(keepAliveFlag),
             invite_code: existing.invite_code,
             status: "active",
           });
@@ -4524,6 +5220,8 @@ export class ManagedHouseRoom {
           already_existed: true,
           house_id: existing.house_id,
           name: existing.name,
+          slug: existing.slug || null,
+          keep_alive: Boolean(existing.keep_alive),
           status: existing.status,
         });
       }
@@ -4531,17 +5229,19 @@ export class ManagedHouseRoom {
     }
 
     const nowMs = Date.now();
+    const keepAliveFlag = body.keep_alive ? 1 : 0;
     const sql = this.state.storage.sql;
     sql.exec(
       `INSERT INTO house_meta (
-        id, house_id, name, admin_token_hash, invite_code, status,
+        id, house_id, name, slug, admin_token_hash, invite_code, status, keep_alive,
         stripe_customer_id, stripe_subscription_id, billing_provider, external_subscription_id,
         created_at_ms, updated_at_ms
-      ) VALUES (1, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (1, ?, ?, NULL, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?)`,
       body.house_id,
       body.name,
       body.admin_token_hash,
       body.invite_code,
+      keepAliveFlag,
       body.stripe_customer_id || null,
       body.stripe_subscription_id || null,
       billingProvider,
@@ -4567,6 +5267,8 @@ export class ManagedHouseRoom {
         already_existed: false,
         house_id: body.house_id,
         name: body.name,
+        slug: null,
+        keep_alive: Boolean(keepAliveFlag),
         invite_code: body.invite_code,
         status: "active",
       },
@@ -4581,6 +5283,25 @@ export class ManagedHouseRoom {
     }
     const body = await request.json();
     const nowMs = Date.now();
+    const incomingStatus = body.status || meta.status;
+    const isExplicitRevoke = body.notification_type === "REVOKE" || body.notification_type === "REFUND";
+    if (
+      meta.keep_alive === 1 &&
+      (body.billing_provider === "apple" || meta.billing_provider === "apple") &&
+      !isExplicitRevoke &&
+      ["canceled", "expired", "past_due", "ending"].includes(incomingStatus)
+    ) {
+      this.state.storage.sql.exec(
+        "UPDATE house_meta SET status = 'active', updated_at_ms = ? WHERE id = 1",
+        nowMs,
+      );
+      return jsonResponse({
+        ok: true,
+        house_id: meta.house_id,
+        status: "active",
+        kept_alive: true,
+      });
+    }
     this.state.storage.sql.exec(
       `UPDATE house_meta
        SET status = ?,
@@ -4590,14 +5311,14 @@ export class ManagedHouseRoom {
            external_subscription_id = COALESCE(?, external_subscription_id),
            updated_at_ms = ?
        WHERE id = 1`,
-      body.status || meta.status,
+      incomingStatus,
       body.stripe_customer_id || null,
       body.stripe_subscription_id || null,
       body.billing_provider || null,
       body.external_subscription_id || null,
       nowMs,
     );
-    return jsonResponse({ ok: true, house_id: meta.house_id, status: body.status || meta.status });
+    return jsonResponse({ ok: true, house_id: meta.house_id, status: incomingStatus });
   }
 
   async _handleInternalBetaCheck(request, table) {
@@ -4728,12 +5449,1121 @@ export class ManagedHouseRoom {
     return jsonResponse({ ok: true, updated });
   }
 
+  async _handleInternalDir(request, url) {
+    this._ensureSchema();
+    const sql = this.state.storage.sql;
+    const sub = url.pathname.slice("/internal/dir/".length);
+
+    if (request.method === "GET") {
+      const slugMatch = sub.match(/^slug\/([^/]+)$/);
+      if (slugMatch) {
+        const slug = decodeURIComponent(slugMatch[1]).toLowerCase();
+        const rows = sql
+          .exec("SELECT slug, house_id, house_name FROM house_slugs WHERE slug = ?", slug)
+          .toArray();
+        if (rows.length === 0) return jsonResponse({ ok: true, found: false });
+        return jsonResponse({
+          ok: true,
+          found: true,
+          slug: rows[0].slug,
+          house_id: rows[0].house_id,
+          house_name: rows[0].house_name,
+        });
+      }
+
+      const revMatch = sub.match(/^house-slug\/([^/]+)$/);
+      if (revMatch) {
+        const houseId = decodeURIComponent(revMatch[1]);
+        const rows = sql
+          .exec("SELECT slug, house_name FROM house_slugs WHERE house_id = ?", houseId)
+          .toArray();
+        return jsonResponse({
+          ok: true,
+          slug: rows[0]?.slug || null,
+          house_name: rows[0]?.house_name || null,
+        });
+      }
+
+      const pkMatch = sub.match(/^passkey\/([^/]+)$/);
+      if (pkMatch) {
+        const credId = decodeURIComponent(pkMatch[1]);
+        const rows = sql
+          .exec("SELECT * FROM house_passkeys WHERE credential_id = ?", credId)
+          .toArray();
+        if (rows.length === 0) return jsonResponse({ ok: true, found: false });
+        const r = rows[0];
+        return jsonResponse({
+          ok: true,
+          found: true,
+          passkey: {
+            credential_id: r.credential_id,
+            house_id: r.house_id,
+            seat_id: r.seat_id,
+            jwk: JSON.parse(r.jwk_json),
+            alg: r.alg,
+            signCount: r.sign_count,
+            label: r.label,
+            created_at_ms: r.created_at_ms,
+          },
+        });
+      }
+
+      const seatIdsMatch = sub.match(/^seat-identities\/([^/]+)\/([^/]+)$/);
+      if (seatIdsMatch) {
+        const houseId = decodeURIComponent(seatIdsMatch[1]);
+        const seatId = decodeURIComponent(seatIdsMatch[2]);
+        const passkeys = sql
+          .exec(
+            "SELECT credential_id, label, created_at_ms FROM house_passkeys WHERE house_id = ? AND seat_id = ? ORDER BY created_at_ms DESC",
+            houseId,
+            seatId,
+          )
+          .toArray();
+        const identities = sql
+          .exec(
+            "SELECT provider, label, created_at_ms FROM house_identities WHERE house_id = ? AND seat_id = ? ORDER BY created_at_ms DESC",
+            houseId,
+            seatId,
+          )
+          .toArray();
+        return jsonResponse({ ok: true, passkeys, identities });
+      }
+
+      return jsonResponse({ ok: false, error: "not_found" }, 404);
+    }
+
+    if (request.method !== "POST") {
+      return jsonResponse({ ok: false, error: "method_not_allowed" }, 405);
+    }
+
+    const body = await request.json().catch(() => ({}));
+    const nowMs = Number.isFinite(body.now_ms) ? body.now_ms : Date.now();
+
+    if (sub === "claim-slug") {
+      const { house_id, slug, house_name } = body;
+      const existing = sql
+        .exec("SELECT house_id FROM house_slugs WHERE slug = ?", slug)
+        .toArray();
+      if (existing.length > 0 && existing[0].house_id !== house_id) {
+        return jsonResponse({ ok: false, error: "slug_taken" }, 409);
+      }
+      sql.exec("DELETE FROM house_slugs WHERE house_id = ?", house_id);
+      sql.exec(
+        "INSERT INTO house_slugs (slug, house_id, house_name, updated_at_ms) VALUES (?, ?, ?, ?)",
+        slug,
+        house_id,
+        house_name || "Family Card House",
+        nowMs,
+      );
+      return jsonResponse({ ok: true, slug, house_id });
+    }
+
+    if (sub === "update-house-name") {
+      sql.exec(
+        "UPDATE house_slugs SET house_name = ?, updated_at_ms = ? WHERE house_id = ?",
+        body.house_name || "Family Card House",
+        nowMs,
+        body.house_id,
+      );
+      return jsonResponse({ ok: true });
+    }
+
+    if (sub === "release-slug") {
+      sql.exec("DELETE FROM house_slugs WHERE house_id = ?", body.house_id);
+      return jsonResponse({ ok: true });
+    }
+
+    if (sub === "delete-house") {
+      sql.exec("DELETE FROM house_slugs WHERE house_id = ?", body.house_id);
+      sql.exec("DELETE FROM house_identities WHERE house_id = ?", body.house_id);
+      sql.exec("DELETE FROM house_passkeys WHERE house_id = ?", body.house_id);
+      sql.exec("DELETE FROM pending_knock_identities WHERE house_id = ?", body.house_id);
+      return jsonResponse({ ok: true });
+    }
+
+    if (sub === "nonce/put") {
+      sql.exec("DELETE FROM auth_nonces WHERE expires_at_ms < ?", nowMs);
+      sql.exec(
+        "INSERT OR REPLACE INTO auth_nonces (nonce, kind, payload_json, expires_at_ms) VALUES (?, ?, ?, ?)",
+        body.nonce,
+        body.kind,
+        JSON.stringify(body.payload || {}),
+        body.expires_at_ms,
+      );
+      return jsonResponse({ ok: true });
+    }
+
+    if (sub === "nonce/consume") {
+      sql.exec("DELETE FROM auth_nonces WHERE expires_at_ms < ?", nowMs);
+      const rows = sql
+        .exec(
+          "SELECT payload_json FROM auth_nonces WHERE nonce = ? AND kind = ? AND expires_at_ms >= ?",
+          body.nonce,
+          body.kind,
+          nowMs,
+        )
+        .toArray();
+      if (rows.length === 0) return jsonResponse({ ok: true, found: false });
+      sql.exec("DELETE FROM auth_nonces WHERE nonce = ?", body.nonce);
+      return jsonResponse({ ok: true, found: true, payload: JSON.parse(rows[0].payload_json) });
+    }
+
+    if (sub === "passkey/put") {
+      sql.exec(
+        `INSERT OR REPLACE INTO house_passkeys (
+          credential_id, house_id, seat_id, jwk_json, alg, sign_count, label, created_at_ms
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        body.credential_id,
+        body.house_id,
+        body.seat_id,
+        JSON.stringify(body.jwk),
+        body.alg,
+        body.sign_count || 0,
+        body.label || "Passkey",
+        nowMs,
+      );
+      return jsonResponse({ ok: true });
+    }
+
+    if (sub === "passkey/counter") {
+      sql.exec(
+        "UPDATE house_passkeys SET sign_count = ? WHERE credential_id = ?",
+        body.sign_count || 0,
+        body.credential_id,
+      );
+      return jsonResponse({ ok: true });
+    }
+
+    if (sub === "passkey/delete") {
+      sql.exec(
+        "DELETE FROM house_passkeys WHERE house_id = ? AND seat_id = ? AND credential_id = ?",
+        body.house_id,
+        body.seat_id,
+        body.credential_id,
+      );
+      return jsonResponse({ ok: true });
+    }
+
+    if (sub === "identity/put") {
+      sql.exec(
+        `INSERT OR REPLACE INTO house_identities (
+          provider, subject, house_id, seat_id, label, created_at_ms
+        ) VALUES (?, ?, ?, ?, ?, ?)`,
+        body.provider,
+        body.subject,
+        body.house_id,
+        body.seat_id,
+        body.label || null,
+        nowMs,
+      );
+      return jsonResponse({ ok: true });
+    }
+
+    if (sub === "identity/lookup") {
+      const rows = sql
+        .exec(
+          "SELECT seat_id, label FROM house_identities WHERE provider = ? AND subject = ? AND house_id = ?",
+          body.provider,
+          body.subject,
+          body.house_id,
+        )
+        .toArray();
+      if (rows.length === 0) return jsonResponse({ ok: true, found: false });
+      return jsonResponse({
+        ok: true,
+        found: true,
+        seat_id: rows[0].seat_id,
+        label: rows[0].label,
+      });
+    }
+
+    if (sub === "identity/delete") {
+      sql.exec(
+        "DELETE FROM house_identities WHERE house_id = ? AND seat_id = ? AND provider = ?",
+        body.house_id,
+        body.seat_id,
+        body.provider,
+      );
+      return jsonResponse({ ok: true });
+    }
+
+    if (sub === "seat/revoke") {
+      sql.exec(
+        "DELETE FROM house_identities WHERE house_id = ? AND seat_id = ?",
+        body.house_id,
+        body.seat_id,
+      );
+      sql.exec(
+        "DELETE FROM house_passkeys WHERE house_id = ? AND seat_id = ?",
+        body.house_id,
+        body.seat_id,
+      );
+      return jsonResponse({ ok: true });
+    }
+
+    if (sub === "pending/put") {
+      sql.exec("DELETE FROM pending_knock_identities WHERE expires_at_ms < ?", nowMs);
+      sql.exec(
+        `INSERT OR REPLACE INTO pending_knock_identities (
+          admission_id, house_id, kind, payload_json, expires_at_ms
+        ) VALUES (?, ?, ?, ?, ?)`,
+        body.admission_id,
+        body.house_id,
+        body.kind,
+        JSON.stringify(body.payload || {}),
+        body.expires_at_ms,
+      );
+      return jsonResponse({ ok: true });
+    }
+
+    if (sub === "pending/promote") {
+      sql.exec("DELETE FROM pending_knock_identities WHERE expires_at_ms < ?", nowMs);
+      const rows = sql
+        .exec(
+          "SELECT kind, payload_json FROM pending_knock_identities WHERE admission_id = ? AND house_id = ?",
+          body.admission_id,
+          body.house_id,
+        )
+        .toArray();
+      if (rows.length === 0) return jsonResponse({ ok: true, promoted: false });
+      const { kind, payload_json } = rows[0];
+      const p = JSON.parse(payload_json);
+      if (kind === "passkey" && p.credential_id && p.jwk) {
+        sql.exec(
+          `INSERT OR REPLACE INTO house_passkeys (
+            credential_id, house_id, seat_id, jwk_json, alg, sign_count, label, created_at_ms
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          p.credential_id,
+          body.house_id,
+          body.seat_id,
+          JSON.stringify(p.jwk),
+          p.alg,
+          p.sign_count || 0,
+          p.label || "Passkey",
+          nowMs,
+        );
+      } else if (kind === "oidc" && p.provider && p.subject) {
+        sql.exec(
+          `INSERT OR REPLACE INTO house_identities (
+            provider, subject, house_id, seat_id, label, created_at_ms
+          ) VALUES (?, ?, ?, ?, ?, ?)`,
+          p.provider,
+          p.subject,
+          body.house_id,
+          body.seat_id,
+          p.label || null,
+          nowMs,
+        );
+      }
+      sql.exec("DELETE FROM pending_knock_identities WHERE admission_id = ?", body.admission_id);
+      return jsonResponse({ ok: true, promoted: true, kind });
+    }
+
+    if (sub === "pending/delete") {
+      sql.exec("DELETE FROM pending_knock_identities WHERE admission_id = ?", body.admission_id);
+      return jsonResponse({ ok: true });
+    }
+
+    return jsonResponse({ ok: false, error: "not_found" }, 404);
+  }
+
+  async _resolveCallerSeat(request, { allowInactive = false } = {}) {
+    const token = extractBearerToken(request);
+    if (!token) return { ok: false, status: 401, error: "missing_auth" };
+    const hash = await sha256Hex(token);
+    const meta = this._getMeta();
+    if (!meta) return { ok: false, status: 404, error: "house_not_found" };
+    if (!allowInactive && ["canceled", "expired", "revoked"].includes(meta.status)) {
+      return { ok: false, status: 403, error: "house_inactive" };
+    }
+    const row = this._getBundleRow();
+    if (!row) return { ok: false, status: 404, error: "house_not_found" };
+    const house = JSON.parse(row.house_json);
+    const seat = managedSeat(house, meta, token, hash);
+    if (!seat) return { ok: false, status: 401, error: "unauthorized" };
+    const isAdminToken = constantTimeEqual(hash, meta.admin_token_hash);
+    return { ok: true, meta, row, house, seat, isAdminToken };
+  }
+
+  async _handlePorch(request, url) {
+    if (request.method !== "GET") {
+      return jsonResponse({ ok: false, error: "method_not_allowed" }, 405);
+    }
+    const meta = this._getMeta();
+    if (!meta) return jsonResponse({ ok: false, error: "house_not_found" }, 404);
+    if (["canceled", "expired", "revoked"].includes(meta.status)) {
+      return jsonResponse({ ok: false, error: "house_inactive" }, 403);
+    }
+    const row = this._getBundleRow();
+    if (!row) return jsonResponse({ ok: false, error: "house_not_found" }, 404);
+    const res = runTable({
+      house_url: canonicalHouseUrl(meta, url.origin),
+      house_json: row.house_json,
+      operation: "porch",
+      actor: null,
+      input: {},
+      online: [],
+    });
+    if (res.status) return jsonResponse(res.body, res.status);
+    return jsonResponse({
+      house_id: meta.house_id,
+      house_name: res.body?.house_name || meta.name,
+      slug: meta.slug || null,
+      house_url: canonicalHouseUrl(meta, url.origin),
+      managed: true,
+      auth_origin: resolveAuthOrigin(this.env, url.origin),
+      auth_providers: getAuthProviders(this.env),
+    });
+  }
+
+  async _handleKnock(request, url) {
+    if (request.method !== "POST") {
+      return jsonResponse({ ok: false, error: "method_not_allowed" }, 405);
+    }
+    const parsed = await readJsonBody(request);
+    if (parsed.error) return jsonResponse({ ok: false, error: parsed.error }, parsed.status);
+    const body = parsed.data;
+
+    let pendingAuthPayload = null;
+    const pendingAuthCode =
+      typeof body.pending_auth_code === "string" ? body.pending_auth_code.trim() : "";
+    if (pendingAuthCode) {
+      const consumed = await dirFetch(this.env, "/internal/dir/nonce/consume", {
+        method: "POST",
+        body: { nonce: pendingAuthCode, kind: "pending_knock_auth", now_ms: getNowMs(this.env) },
+      });
+      if (consumed.ok && consumed.data?.found) {
+        pendingAuthPayload = consumed.data.payload;
+      }
+    }
+
+    const meta = this._getMeta();
+    if (!meta) return jsonResponse({ ok: false, error: "house_not_found" }, 404);
+    if (["canceled", "expired", "revoked"].includes(meta.status)) {
+      return jsonResponse({ ok: false, error: "house_inactive" }, 403);
+    }
+    const row = this._getBundleRow();
+    if (!row) return jsonResponse({ ok: false, error: "house_not_found" }, 404);
+
+    const result = this._tableTurn(meta, url.origin, row, "knock", null, {
+      guest_name: body.guest_name || "",
+      playing: body.playing !== false,
+    });
+    if (result.status) {
+      return jsonResponse(result.body, result.status, { "Referrer-Policy": "no-referrer" });
+    }
+
+    let identityPending = false;
+    if (
+      pendingAuthPayload &&
+      pendingAuthPayload.house_id === meta.house_id &&
+      result.body?.admission_id
+    ) {
+      const nowMs = getNowMs(this.env);
+      const saved = await dirFetch(this.env, "/internal/dir/pending/put", {
+        method: "POST",
+        body: {
+          admission_id: result.body.admission_id,
+          house_id: meta.house_id,
+          kind: pendingAuthPayload.kind,
+          payload: pendingAuthPayload.data,
+          expires_at_ms: nowMs + PENDING_KNOCK_AUTH_TTL_MS,
+          now_ms: nowMs,
+        },
+      });
+      identityPending = saved.ok;
+    }
+
+    return jsonResponse(
+      {
+        ...result.body,
+        identity_pending: identityPending,
+      },
+      200,
+      { "Referrer-Policy": "no-referrer" },
+    );
+  }
+
+  async _handleAdminHouse(request, url) {
+    if (request.method === "DELETE") {
+      return this._handleAdminHouseDelete(request);
+    }
+    if (request.method !== "PUT") {
+      return jsonResponse({ ok: false, error: "method_not_allowed" }, 405);
+    }
+    const parsed = await readJsonBody(request);
+    if (parsed.error) return jsonResponse({ ok: false, error: parsed.error }, parsed.status);
+    const body = parsed.data;
+
+    const caller = await this._resolveCallerSeat(request);
+    if (!caller.ok) {
+      return jsonResponse({ ok: false, error: caller.error }, caller.status);
+    }
+    if (caller.seat.role !== "host" && !caller.isAdminToken) {
+      return jsonResponse({ ok: false, error: "forbidden", message: "Only the house owner can do that." }, 403);
+    }
+
+    let nextSlug = caller.meta.slug || null;
+    let nextName = caller.meta.name;
+    let slugChanged = false;
+
+    if (Object.prototype.hasOwnProperty.call(body, "slug")) {
+      if (body.slug === null || body.slug === "") {
+        await dirFetch(this.env, "/internal/dir/release-slug", {
+          method: "POST",
+          body: { house_id: caller.meta.house_id },
+        });
+        nextSlug = null;
+        slugChanged = caller.meta.slug !== null;
+      } else {
+        const check = validateHouseSlug(body.slug);
+        if (!check.ok) {
+          return jsonResponse({ ok: false, error: check.error, message: check.message }, 400);
+        }
+        const claim = await dirFetch(this.env, "/internal/dir/claim-slug", {
+          method: "POST",
+          body: {
+            house_id: caller.meta.house_id,
+            slug: check.slug,
+            house_name: typeof body.name === "string" && body.name.trim() ? body.name.trim() : caller.meta.name,
+            now_ms: getNowMs(this.env),
+          },
+        });
+        if (!claim.ok) {
+          return jsonResponse(
+            {
+              ok: false,
+              error: claim.data?.error || "slug_taken",
+              message: "That web address is already taken.",
+            },
+            claim.status || 409,
+          );
+        }
+        slugChanged = caller.meta.slug !== check.slug;
+        nextSlug = check.slug;
+      }
+      this.state.storage.sql.exec(
+        "UPDATE house_meta SET slug = ?, updated_at_ms = ? WHERE id = 1",
+        nextSlug,
+        Date.now(),
+      );
+    }
+
+    const freshMeta = this._getMeta();
+    const freshRow = this._getBundleRow();
+    let renamedOk = false;
+
+    if (typeof body.name === "string" && body.name.trim()) {
+      const turnRes = this._tableTurn(freshMeta, url.origin, freshRow, "admin/house", caller.seat.id, {
+        name: body.name,
+      });
+      if (turnRes.status) {
+        return jsonResponse(turnRes.body, turnRes.status);
+      }
+      nextName = turnRes.body?.house_name || sanitizeLabel(body.name, freshMeta.name, 64);
+      this.state.storage.sql.exec(
+        "UPDATE house_meta SET name = ?, updated_at_ms = ? WHERE id = 1",
+        nextName,
+        Date.now(),
+      );
+      if (nextSlug) {
+        await dirFetch(this.env, "/internal/dir/update-house-name", {
+          method: "POST",
+          body: { house_id: freshMeta.house_id, house_name: nextName, now_ms: getNowMs(this.env) },
+        });
+      }
+      renamedOk = true;
+    }
+
+    const updatedMeta = this._getMeta();
+    if (slugChanged && !renamedOk) {
+      const latestRow = this._getBundleRow();
+      for (const { ws, att } of this._getOpenMembers()) {
+        const snap = runTable({
+          house_url: canonicalHouseUrl(updatedMeta, att.origin || url.origin),
+          house_json: latestRow.house_json,
+          operation: "house",
+          actor: att.seat_id,
+          input: {},
+          online: this._collectPresence().online_seat_ids,
+        });
+        if (!snap.status && snap.body) {
+          this._safeSendJson(ws, this._enrichHouseState(snap.body, updatedMeta, att.origin || url.origin));
+        }
+      }
+    }
+
+    return jsonResponse({
+      ok: true,
+      house_id: updatedMeta.house_id,
+      name: nextName,
+      slug: updatedMeta.slug || null,
+      house_url: canonicalHouseUrl(updatedMeta, url.origin),
+    });
+  }
+
+  async _handleAdminHouseDelete(request) {
+    const meta = this._getMeta();
+    if (!meta) return jsonResponse({ ok: false, error: "house_not_found" }, 404);
+    const auth = await this._verifyAdminBearer(request, meta, { ownerOnly: true });
+    if (!auth.ok) {
+      return jsonResponse({ ok: false, error: auth.error }, auth.status);
+    }
+    const houseId = meta.house_id;
+    await dirFetch(this.env, "/internal/dir/delete-house", {
+      method: "POST",
+      body: { house_id: houseId },
+    });
+    for (const { ws } of this._getOpenMembers()) {
+      safeClose(ws, CLOSE_REVOKED, "house_deleted");
+    }
+    const sql = this.state.storage.sql;
+    sql.exec("DELETE FROM house_messages");
+    sql.exec("DELETE FROM house_bundle");
+    sql.exec("DELETE FROM house_meta");
+    return jsonResponse({ ok: true, deleted: true, house_id: houseId });
+  }
+
+  async _handleHouseAuth(request, url, sub) {
+    const meta = this._getMeta();
+    if (!meta) return jsonResponse({ ok: false, error: "house_not_found" }, 404);
+    if (["canceled", "expired", "revoked"].includes(meta.status)) {
+      return jsonResponse({ ok: false, error: "house_inactive" }, 403);
+    }
+
+    const nowMs = getNowMs(this.env);
+    const rpId = effectiveWebAuthnRpId(url.origin, this.env);
+
+    // 1) Passkey registration options (link existing seat OR prepare porch knock)
+    if (sub === "passkey/register/options" && request.method === "POST") {
+      const parsed = await readJsonBody(request);
+      if (parsed.error) return jsonResponse({ ok: false, error: parsed.error }, parsed.status);
+      const body = parsed.data;
+
+      let mode = "porch";
+      let seatId = null;
+      let displayName = sanitizePlayerName(body.guest_name, "Guest");
+      let excludeCredentials = [];
+
+      if (extractBearerToken(request)) {
+        const caller = await this._resolveCallerSeat(request);
+        if (!caller.ok) return jsonResponse({ ok: false, error: caller.error }, caller.status);
+        mode = "link";
+        seatId = caller.seat.id;
+        displayName = caller.seat.name;
+        const existing = await dirFetch(
+          this.env,
+          `/internal/dir/seat-identities/${encodeURIComponent(meta.house_id)}/${encodeURIComponent(seatId)}`,
+        );
+        if (existing.ok && Array.isArray(existing.data?.passkeys)) {
+          excludeCredentials = existing.data.passkeys.map((p) => ({
+            type: "public-key",
+            id: p.credential_id,
+          }));
+        }
+      }
+
+      const challengeBytes = new Uint8Array(32);
+      crypto.getRandomValues(challengeBytes);
+      const challenge = bytesToBase64Url(challengeBytes);
+      const userIdBytes = textEncoder.encode(`${meta.house_id}:${seatId || randomHex(8)}`);
+      const userName = `${displayName} · ${meta.name}`;
+
+      await dirFetch(this.env, "/internal/dir/nonce/put", {
+        method: "POST",
+        body: {
+          nonce: challenge,
+          kind: "pk_reg",
+          payload: {
+            house_id: meta.house_id,
+            mode,
+            seat_id: seatId,
+            rp_id: rpId,
+            label: sanitizeLabel(body.label, "Passkey", 48),
+          },
+          expires_at_ms: nowMs + AUTH_CHALLENGE_TTL_MS,
+          now_ms: nowMs,
+        },
+      });
+
+      return jsonResponse({
+        ok: true,
+        challenge,
+        rp: { id: rpId, name: WEBAUTHN_RP_NAME },
+        user: {
+          id: bytesToBase64Url(userIdBytes),
+          name: userName,
+          displayName,
+        },
+        pubKeyCredParams: [
+          { type: "public-key", alg: -7 },
+          { type: "public-key", alg: -257 },
+        ],
+        authenticatorSelection: {
+          residentKey: "required",
+          requireResidentKey: true,
+          userVerification: "preferred",
+        },
+        attestation: "none",
+        timeout: 60000,
+        excludeCredentials,
+      });
+    }
+
+    // 2) Passkey registration verification
+    if (sub === "passkey/register/verify" && request.method === "POST") {
+      const parsed = await readJsonBody(request);
+      if (parsed.error) return jsonResponse({ ok: false, error: parsed.error }, parsed.status);
+      const body = parsed.data;
+      const challenge = typeof body.challenge === "string" ? body.challenge.trim() : "";
+      if (!challenge || !body.credential) {
+        return jsonResponse({ ok: false, error: "missing_passkey_fields" }, 400);
+      }
+
+      const consumed = await dirFetch(this.env, "/internal/dir/nonce/consume", {
+        method: "POST",
+        body: { nonce: challenge, kind: "pk_reg", now_ms: nowMs },
+      });
+      if (!consumed.ok || !consumed.data?.found || consumed.data.payload?.house_id !== meta.house_id) {
+        return jsonResponse({ ok: false, error: "invalid_or_expired_challenge" }, 400);
+      }
+      const ch = consumed.data.payload;
+
+      if (ch.mode === "link") {
+        const caller = await this._resolveCallerSeat(request);
+        if (!caller.ok || caller.seat.id !== ch.seat_id) {
+          return jsonResponse({ ok: false, error: "unauthorized" }, 401);
+        }
+      }
+
+      const verified = await verifyPasskeyRegistration({
+        credential: body.credential,
+        expectedChallenge: challenge,
+        expectedRpId: ch.rp_id,
+        env: this.env,
+      });
+      if (!verified.ok) {
+        return jsonResponse({ ok: false, error: verified.error }, 400);
+      }
+
+      const label = sanitizeLabel(body.label || ch.label, "Passkey", 48);
+
+      if (ch.mode === "link") {
+        await dirFetch(this.env, "/internal/dir/passkey/put", {
+          method: "POST",
+          body: {
+            credential_id: verified.credentialId,
+            house_id: meta.house_id,
+            seat_id: ch.seat_id,
+            jwk: verified.jwk,
+            alg: verified.alg,
+            sign_count: verified.signCount,
+            label,
+            now_ms: nowMs,
+          },
+        });
+        return jsonResponse({
+          ok: true,
+          linked: true,
+          credential_id: verified.credentialId,
+          label,
+        });
+      }
+
+      const pendingAuthCode = randomHex(24);
+      await dirFetch(this.env, "/internal/dir/nonce/put", {
+        method: "POST",
+        body: {
+          nonce: pendingAuthCode,
+          kind: "pending_knock_auth",
+          payload: {
+            house_id: meta.house_id,
+            kind: "passkey",
+            data: {
+              credential_id: verified.credentialId,
+              jwk: verified.jwk,
+              alg: verified.alg,
+              sign_count: verified.signCount,
+              label,
+            },
+          },
+          expires_at_ms: nowMs + OAUTH_STATE_TTL_MS,
+          now_ms: nowMs,
+        },
+      });
+      return jsonResponse({
+        ok: true,
+        pending_auth_code: pendingAuthCode,
+        credential_id: verified.credentialId,
+        label,
+      });
+    }
+
+    // 3) Passkey assertion (sign-in) options
+    if (sub === "passkey/login/options" && request.method === "POST") {
+      const challengeBytes = new Uint8Array(32);
+      crypto.getRandomValues(challengeBytes);
+      const challenge = bytesToBase64Url(challengeBytes);
+      await dirFetch(this.env, "/internal/dir/nonce/put", {
+        method: "POST",
+        body: {
+          nonce: challenge,
+          kind: "pk_login",
+          payload: { house_id: meta.house_id, rp_id: rpId },
+          expires_at_ms: nowMs + AUTH_CHALLENGE_TTL_MS,
+          now_ms: nowMs,
+        },
+      });
+      return jsonResponse({
+        ok: true,
+        challenge,
+        rpId,
+        timeout: 60000,
+        userVerification: "preferred",
+      });
+    }
+
+    // 4) Passkey assertion verification
+    if (sub === "passkey/login/verify" && request.method === "POST") {
+      const parsed = await readJsonBody(request);
+      if (parsed.error) return jsonResponse({ ok: false, error: parsed.error }, parsed.status);
+      const body = parsed.data;
+      const challenge = typeof body.challenge === "string" ? body.challenge.trim() : "";
+      const credId =
+        typeof body.credential?.id === "string"
+          ? body.credential.id.trim()
+          : typeof body.credential?.rawId === "string"
+            ? body.credential.rawId.trim()
+            : "";
+      if (!challenge || !credId || !body.credential) {
+        return jsonResponse({ ok: false, error: "missing_assertion_fields" }, 400);
+      }
+
+      const consumed = await dirFetch(this.env, "/internal/dir/nonce/consume", {
+        method: "POST",
+        body: { nonce: challenge, kind: "pk_login", now_ms: nowMs },
+      });
+      if (!consumed.ok || !consumed.data?.found || consumed.data.payload?.house_id !== meta.house_id) {
+        return jsonResponse({ ok: false, error: "invalid_or_expired_challenge" }, 400);
+      }
+
+      const pkLookup = await dirFetch(this.env, `/internal/dir/passkey/${encodeURIComponent(credId)}`);
+      if (
+        !pkLookup.ok ||
+        !pkLookup.data?.found ||
+        pkLookup.data.passkey?.house_id !== meta.house_id
+      ) {
+        return jsonResponse({ ok: false, error: "passkey_not_found" }, 404);
+      }
+
+      const stored = pkLookup.data.passkey;
+      const verified = await verifyPasskeyAssertion({
+        credential: body.credential,
+        expectedChallenge: challenge,
+        expectedRpId: consumed.data.payload.rp_id,
+        storedKey: stored,
+        env: this.env,
+      });
+      if (!verified.ok) {
+        return jsonResponse({ ok: false, error: verified.error }, 401);
+      }
+
+      await dirFetch(this.env, "/internal/dir/passkey/counter", {
+        method: "POST",
+        body: { credential_id: credId, sign_count: verified.signCount },
+      });
+
+      const activeSeat = this._lookupActiveSeatToken(meta, url.origin, stored.seat_id);
+      if (!activeSeat) {
+        await dirFetch(this.env, "/internal/dir/passkey/delete", {
+          method: "POST",
+          body: { house_id: meta.house_id, seat_id: stored.seat_id, credential_id: credId },
+        });
+        return jsonResponse({ ok: false, error: "seat_revoked" }, 403);
+      }
+
+      return jsonResponse({
+        ok: true,
+        status: "signed_in",
+        seat_id: activeSeat.seat_id,
+        name: activeSeat.name,
+        role: activeSeat.role,
+        is_owner: activeSeat.role === "host",
+        token: activeSeat.session_token,
+        house_id: meta.house_id,
+        house_name: meta.name,
+        slug: meta.slug || null,
+        house_url: canonicalHouseUrl(meta, url.origin),
+      });
+    }
+
+    // 5) Native iOS Sign in with Apple (ASAuthorizationAppleIDProvider)
+    if (sub === "apple/native" && request.method === "POST") {
+      const parsed = await readJsonBody(request);
+      if (parsed.error) return jsonResponse({ ok: false, error: parsed.error }, parsed.status);
+      const body = parsed.data;
+      const idToken = typeof body.identity_token === "string" ? body.identity_token.trim() : "";
+      const expectedNonce = typeof body.nonce === "string" && body.nonce.trim() ? body.nonce.trim() : null;
+      const mode = body.mode === "link" ? "link" : "porch";
+      if (!idToken) {
+        return jsonResponse({ ok: false, error: "missing_identity_token" }, 400);
+      }
+
+      const expectedBundleId = this.env?.APPLE_BUNDLE_ID || DEFAULT_APPLE_BUNDLE_ID;
+      const verified = await verifyOidcIdToken({
+        idToken,
+        provider: "apple",
+        expectedAudiences: [expectedBundleId, this.env?.APPLE_WEB_CLIENT_ID].filter(Boolean),
+        expectedNonce,
+        env: this.env,
+      });
+      if (!verified.ok) {
+        return jsonResponse({ ok: false, error: verified.error }, 401);
+      }
+
+      const label = verified.email || "Apple Account";
+
+      if (mode === "link") {
+        const caller = await this._resolveCallerSeat(request);
+        if (!caller.ok) return jsonResponse({ ok: false, error: caller.error }, caller.status);
+        await dirFetch(this.env, "/internal/dir/identity/put", {
+          method: "POST",
+          body: {
+            provider: "apple",
+            subject: verified.sub,
+            house_id: meta.house_id,
+            seat_id: caller.seat.id,
+            label,
+            now_ms: nowMs,
+          },
+        });
+        return jsonResponse({ ok: true, status: "linked", linked: true, provider: "apple", label });
+      }
+
+      const lookup = await dirFetch(this.env, "/internal/dir/identity/lookup", {
+        method: "POST",
+        body: { provider: "apple", subject: verified.sub, house_id: meta.house_id },
+      });
+      if (lookup.ok && lookup.data?.found && lookup.data.seat_id) {
+        const activeSeat = this._lookupActiveSeatToken(meta, url.origin, lookup.data.seat_id);
+        if (activeSeat) {
+          return jsonResponse({
+            ok: true,
+            status: "signed_in",
+            seat_id: activeSeat.seat_id,
+            name: activeSeat.name,
+            role: activeSeat.role,
+            is_owner: activeSeat.role === "host",
+            token: activeSeat.session_token,
+            house_id: meta.house_id,
+            house_name: meta.name,
+            slug: meta.slug || null,
+            house_url: canonicalHouseUrl(meta, url.origin),
+          });
+        }
+        await dirFetch(this.env, "/internal/dir/identity/delete", {
+          method: "POST",
+          body: { house_id: meta.house_id, seat_id: lookup.data.seat_id, provider: "apple" },
+        });
+      }
+
+      const pendingAuthCode = randomHex(24);
+      await dirFetch(this.env, "/internal/dir/nonce/put", {
+        method: "POST",
+        body: {
+          nonce: pendingAuthCode,
+          kind: "pending_knock_auth",
+          payload: {
+            house_id: meta.house_id,
+            kind: "oidc",
+            data: { provider: "apple", subject: verified.sub, label },
+          },
+          expires_at_ms: nowMs + OAUTH_STATE_TTL_MS,
+          now_ms: nowMs,
+        },
+      });
+      const suggested = sanitizePlayerName(body.display_name || verified.name || "", "");
+      return jsonResponse({
+        ok: true,
+        status: "needs_knock",
+        provider: "apple",
+        label,
+        suggested_name: suggested,
+        pending_auth_code: pendingAuthCode,
+      });
+    }
+
+    // 6) Mint single-use link ticket so OAuth start URLs never carry seat tokens
+    if (sub === "link-intent" && request.method === "POST") {
+      const caller = await this._resolveCallerSeat(request);
+      if (!caller.ok) return jsonResponse({ ok: false, error: caller.error }, caller.status);
+      const ticket = randomHex(24);
+      await dirFetch(this.env, "/internal/dir/nonce/put", {
+        method: "POST",
+        body: {
+          nonce: ticket,
+          kind: "link_ticket",
+          payload: { house_id: meta.house_id, seat_id: caller.seat.id },
+          expires_at_ms: nowMs + AUTH_CHALLENGE_TTL_MS,
+          now_ms: nowMs,
+        },
+      });
+      return jsonResponse({ ok: true, link_ticket: ticket });
+    }
+
+    // 7) Complete OAuth redirect (#auth_code=... or familycardhouse://auth?code=...)
+    if (sub === "complete" && request.method === "POST") {
+      const parsed = await readJsonBody(request);
+      if (parsed.error) return jsonResponse({ ok: false, error: parsed.error }, parsed.status);
+      const code = typeof parsed.data?.code === "string" ? parsed.data.code.trim() : "";
+      if (!code) return jsonResponse({ ok: false, error: "missing_auth_code" }, 400);
+
+      const consumed = await dirFetch(this.env, "/internal/dir/nonce/consume", {
+        method: "POST",
+        body: { nonce: code, kind: "auth_code", now_ms: nowMs },
+      });
+      if (!consumed.ok || !consumed.data?.found || consumed.data.payload?.house_id !== meta.house_id) {
+        return jsonResponse({ ok: false, error: "invalid_or_expired_auth_code" }, 400);
+      }
+      const p = consumed.data.payload;
+
+      if (p.mode === "link" && p.seat_id) {
+        const activeSeat = this._lookupActiveSeatToken(meta, url.origin, p.seat_id);
+        if (!activeSeat) {
+          return jsonResponse({ ok: false, error: "seat_revoked" }, 403);
+        }
+        await dirFetch(this.env, "/internal/dir/identity/put", {
+          method: "POST",
+          body: {
+            provider: p.provider,
+            subject: p.subject,
+            house_id: meta.house_id,
+            seat_id: p.seat_id,
+            label: p.label || null,
+            now_ms: nowMs,
+          },
+        });
+        return jsonResponse({
+          ok: true,
+          status: "linked",
+          linked: true,
+          provider: p.provider,
+          label: p.label || null,
+        });
+      }
+
+      const lookup = await dirFetch(this.env, "/internal/dir/identity/lookup", {
+        method: "POST",
+        body: { provider: p.provider, subject: p.subject, house_id: meta.house_id },
+      });
+      if (lookup.ok && lookup.data?.found && lookup.data.seat_id) {
+        const activeSeat = this._lookupActiveSeatToken(meta, url.origin, lookup.data.seat_id);
+        if (activeSeat) {
+          return jsonResponse({
+            ok: true,
+            status: "signed_in",
+            seat_id: activeSeat.seat_id,
+            name: activeSeat.name,
+            role: activeSeat.role,
+            is_owner: activeSeat.role === "host",
+            token: activeSeat.session_token,
+            house_id: meta.house_id,
+            house_name: meta.name,
+            slug: meta.slug || null,
+            house_url: canonicalHouseUrl(meta, url.origin),
+          });
+        }
+        await dirFetch(this.env, "/internal/dir/identity/delete", {
+          method: "POST",
+          body: { house_id: meta.house_id, seat_id: lookup.data.seat_id, provider: p.provider },
+        });
+      }
+
+      const pendingAuthCode = randomHex(24);
+      await dirFetch(this.env, "/internal/dir/nonce/put", {
+        method: "POST",
+        body: {
+          nonce: pendingAuthCode,
+          kind: "pending_knock_auth",
+          payload: {
+            house_id: meta.house_id,
+            kind: "oidc",
+            data: { provider: p.provider, subject: p.subject, label: p.label || null },
+          },
+          expires_at_ms: nowMs + OAUTH_STATE_TTL_MS,
+          now_ms: nowMs,
+        },
+      });
+      return jsonResponse({
+        ok: true,
+        status: "needs_knock",
+        provider: p.provider,
+        label: p.label || null,
+        suggested_name: p.display_name || "",
+        pending_auth_code: pendingAuthCode,
+      });
+    }
+
+    // 8) List or remove linked identities for the signed-in chair
+    if (sub === "identities" && request.method === "GET") {
+      const caller = await this._resolveCallerSeat(request);
+      if (!caller.ok) return jsonResponse({ ok: false, error: caller.error }, caller.status);
+      const list = await dirFetch(
+        this.env,
+        `/internal/dir/seat-identities/${encodeURIComponent(meta.house_id)}/${encodeURIComponent(caller.seat.id)}`,
+      );
+      if (!list.ok) return jsonResponse({ ok: false, error: "storage_unavailable" }, 503);
+      return jsonResponse({
+        ok: true,
+        seat_id: caller.seat.id,
+        passkeys: list.data.passkeys || [],
+        identities: list.data.identities || [],
+      });
+    }
+
+    if (
+      (sub === "identities" && request.method === "DELETE") ||
+      (sub === "identities/remove" && request.method === "POST")
+    ) {
+      const caller = await this._resolveCallerSeat(request);
+      if (!caller.ok) return jsonResponse({ ok: false, error: caller.error }, caller.status);
+      const parsed = await readJsonBody(request);
+      if (parsed.error) return jsonResponse({ ok: false, error: parsed.error }, parsed.status);
+      const body = parsed.data;
+      if (body.type === "passkey" && typeof body.credential_id === "string") {
+        await dirFetch(this.env, "/internal/dir/passkey/delete", {
+          method: "POST",
+          body: {
+            house_id: meta.house_id,
+            seat_id: caller.seat.id,
+            credential_id: body.credential_id,
+          },
+        });
+        return jsonResponse({ ok: true, removed: true });
+      }
+      if (body.type === "oidc" && (body.provider === "apple" || body.provider === "google")) {
+        await dirFetch(this.env, "/internal/dir/identity/delete", {
+          method: "POST",
+          body: {
+            house_id: meta.house_id,
+            seat_id: caller.seat.id,
+            provider: body.provider,
+          },
+        });
+        return jsonResponse({ ok: true, removed: true });
+      }
+      return jsonResponse({ ok: false, error: "invalid_identity_target" }, 400);
+    }
+
+    return jsonResponse({ ok: false, error: "not_found" }, 404);
+  }
+
   async _handleExportBundle(request) {
     const meta = this._getMeta();
     if (!meta) {
       return jsonResponse({ ok: false, error: "house_not_found" }, 404);
     }
-    const auth = await this._verifyAdminBearer(request, meta);
+    const auth = await this._verifyAdminBearer(request, meta, { ownerOnly: true });
     if (!auth.ok) {
       return jsonResponse({ ok: false, error: auth.error }, auth.status);
     }
@@ -4754,7 +6584,7 @@ export class ManagedHouseRoom {
     if (!meta) {
       return jsonResponse({ ok: false, error: "house_not_found" }, 404);
     }
-    const auth = await this._verifyAdminBearer(request, meta);
+    const auth = await this._verifyAdminBearer(request, meta, { ownerOnly: true });
     if (!auth.ok) {
       return jsonResponse({ ok: false, error: auth.error }, auth.status);
     }
@@ -4793,6 +6623,12 @@ export class ManagedHouseRoom {
       `UPDATE house_meta SET name = ?, invite_code = ?, updated_at_ms = ?, admin_seat_id = NULL WHERE id = 1`,
       houseName, currentInvitation(parsed.data.house)?.code || "", nowMs,
     );
+    if (meta.slug) {
+      await dirFetch(this.env, "/internal/dir/update-house-name", {
+        method: "POST",
+        body: { house_id: meta.house_id, house_name: houseName, now_ms: nowMs },
+      });
+    }
     // The new bundle may contain the same seat IDs with different credentials.
     for (const { ws } of this._getOpenMembers()) safeClose(ws, CLOSE_REVOKED, "house_restored");
 
@@ -4807,6 +6643,9 @@ export class ManagedHouseRoom {
   }
 
   async _handleTable(request, url, operation) {
+    if (operation.startsWith("internal/")) {
+      return jsonResponse({ error: "not_found" }, 404);
+    }
     const method = ["status", "house", "invite-info", "admission"].includes(operation) ? "GET"
       : operation === "admin/admission" || operation === "admin/invitation" || operation.startsWith("admin/rules/")
         ? "PUT" : "POST";
@@ -4815,6 +6654,7 @@ export class ManagedHouseRoom {
     if (payload.error) return jsonResponse({ error: payload.error }, payload.status);
     const token = extractBearerToken(request);
     const hash = token ? await sha256Hex(token) : null;
+    const iceServers = operation === "house" ? await this._resolveIceServers() : null;
     // Resolve credentials after the last await. No other turn may land between reading
     // this house, applying the player's move and saving the updated hand.
     const meta = this._getMeta();
@@ -4827,12 +6667,47 @@ export class ManagedHouseRoom {
     if (!row) return jsonResponse({ error: "house_not_found" }, 404);
     const seat = token && managedSeat(JSON.parse(row.house_json), meta, token, hash);
     const result = this._tableTurn(meta, url.origin, row, operation, seat?.id, payload.data);
-    return jsonResponse(result.body, result.status || 200, { "Referrer-Policy": "no-referrer" });
+
+    // Post-turn directory side effects (admit promotes pending knock auth; deny/kick cleans up)
+    if (!result.status) {
+      const admitId = operation.match(/^admin\/admit\/(.+)$/)?.[1];
+      if (admitId && result.body?.seat_id) {
+        await dirFetch(this.env, "/internal/dir/pending/promote", {
+          method: "POST",
+          body: {
+            admission_id: admitId,
+            house_id: meta.house_id,
+            seat_id: result.body.seat_id,
+            now_ms: getNowMs(this.env),
+          },
+        });
+      }
+      const denyId = operation.match(/^admin\/deny\/(.+)$/)?.[1];
+      if (denyId) {
+        await dirFetch(this.env, "/internal/dir/pending/delete", {
+          method: "POST",
+          body: { admission_id: denyId },
+        });
+      }
+      const kickedId = operation.match(/^admin\/kick\/(.+)$/)?.[1];
+      if (kickedId) {
+        await dirFetch(this.env, "/internal/dir/seat/revoke", {
+          method: "POST",
+          body: { house_id: meta.house_id, seat_id: kickedId },
+        });
+      }
+    }
+
+    const outBody =
+      !result.status && operation === "house"
+        ? this._enrichHouseState(result.body, meta, url.origin, iceServers)
+        : result.body;
+    return jsonResponse(outBody, result.status || 200, { "Referrer-Policy": "no-referrer" });
   }
 
   _tableTurn(meta, origin, row, operation, actor, input) {
     const result = runTable({
-      house_url: `${origin}/v1/managed/${meta.house_id}`,
+      house_url: canonicalHouseUrl(meta, origin),
       house_json: row.house_json, operation, actor, input,
       online: this._collectPresence().online_seat_ids,
     });
@@ -4859,13 +6734,18 @@ export class ManagedHouseRoom {
     if (moved && moved === meta.admin_seat_id) {
       sql.exec("UPDATE house_meta SET admin_seat_id = '' WHERE id = 1");
     }
+    const roleChangedSeat = operation.match(/^admin\/role\/(.+)$/)?.[1];
+    const nextRole = result.body?.role;
     for (const { ws, att } of this._getOpenMembers()) {
       if (att.seat_id === moved) {
         safeClose(ws, CLOSE_REVOKED, "seat_moved");
         continue;
       }
+      if (roleChangedSeat && att.seat_id === roleChangedSeat && nextRole) {
+        this._writeAttachment(ws, { ...att, role: nextRole });
+      }
       const msg = result.messages[att.seat_id];
-      if (msg) this._safeSendJson(ws, msg);
+      if (msg) this._safeSendJson(ws, this._enrichHouseState(msg, meta, att.origin || origin));
     }
     return result;
   }
@@ -4879,6 +6759,7 @@ export class ManagedHouseRoom {
     const supplied = extractRoomAuth(request, url) || url.searchParams.get("token");
     const token = supplied && supplied.length <= MAX_AUTH_LEN ? supplied : null;
     const hash = token ? await sha256Hex(token) : null;
+    const iceServers = await this._resolveIceServers();
     const meta = this._getMeta();
     if (!meta) {
       return jsonResponse({ ok: false, error: "house_not_found" }, 404);
@@ -4933,7 +6814,9 @@ export class ManagedHouseRoom {
 
     if (seat) {
       const initial = this._tableTurn(meta, url.origin, bundleRow, "house", seat.id, {});
-      if (!initial.status) this._safeSendJson(server, initial.body);
+      if (!initial.status) {
+        this._safeSendJson(server, this._enrichHouseState(initial.body, meta, url.origin, iceServers));
+      }
     }
     this._broadcastPresence(meta.house_id, presence, server);
 

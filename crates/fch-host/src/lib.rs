@@ -364,6 +364,7 @@ pub fn router(host: SharedHost) -> Router {
         }))
         .route("/games/prints.js", get(|| asset("text/javascript", include_str!("../../../web/games/prints.js"))))
         .route("/app.js", get(|| asset("text/javascript", include_str!("../../../web/app.js"))))
+        .route("/auth.js", get(|| asset("text/javascript", include_str!("../../../web/auth.js"))))
         .route("/player-name.js", get(|| asset("text/javascript", include_str!("../../../web/player-name.js"))))
         .route("/settings.js", get(|| asset("text/javascript", include_str!("../../../web/settings.js"))))
         .route("/qr.js", get(|| asset("text/javascript", include_str!("../../../web/qr.js"))))

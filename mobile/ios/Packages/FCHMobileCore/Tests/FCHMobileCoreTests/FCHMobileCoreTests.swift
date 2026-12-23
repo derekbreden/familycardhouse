@@ -1362,6 +1362,98 @@ final class FCHMobileCoreTests: XCTestCase {
         XCTAssertEqual(normalized, "A♠\u{FE0E} 2♠\u{FE0E} 3♥\u{FE0E} NT")
         XCTAssertEqual(PlayingSuit.applyingTextPresentation(to: normalized), normalized)
     }
+
+    func testParsesClaimedHouseDoorwaysAndRejectsApexWithoutInvite() throws {
+        let bareHost = try InviteLinkParser.parse("miller.familycardhouse.com")
+        XCTAssertTrue(bareHost.isHouseDoorway)
+        XCTAssertEqual(bareHost.inviteCode, "")
+        XCTAssertEqual(bareHost.origin, HouseOrigin(scheme: "https", host: "miller.familycardhouse.com", port: 443))
+        XCTAssertEqual(bareHost.housePath, "")
+        XCTAssertEqual(bareHost.destinationURL.absoluteString, "https://miller.familycardhouse.com/")
+
+        let httpsDoor = try InviteLinkParser.parse("https://miller.familycardhouse.com/")
+        XCTAssertTrue(httpsDoor.isHouseDoorway)
+        XCTAssertEqual(httpsDoor.origin.host, "miller.familycardhouse.com")
+
+        let managedSubpath = try InviteLinkParser.parse("https://relay.familycardhouse.com/v1/managed/house_abc123")
+        XCTAssertTrue(managedSubpath.isHouseDoorway)
+        XCTAssertEqual(managedSubpath.housePath, "/v1/managed/house_abc123")
+        XCTAssertEqual(managedSubpath.destinationURL.absoluteString, "https://relay.familycardhouse.com/v1/managed/house_abc123/")
+
+        let inviteUnderSubdomain = try InviteLinkParser.parse("https://miller.familycardhouse.com/join/sunday_1234")
+        XCTAssertFalse(inviteUnderSubdomain.isHouseDoorway)
+        XCTAssertEqual(inviteUnderSubdomain.inviteCode, "sunday_1234")
+
+        XCTAssertThrowsError(try InviteLinkParser.parse("https://familycardhouse.com/")) { error in
+            XCTAssertEqual(error as? InviteLinkError, .missingInviteCode)
+        }
+        XCTAssertThrowsError(try InviteLinkParser.parse("https://www.familycardhouse.com/")) { error in
+            XCTAssertEqual(error as? InviteLinkError, .missingInviteCode)
+        }
+    }
+
+    func testDecodesManagedHouseSnapshotAndPorchAuthFields() throws {
+        let snapshotJSON = """
+        {
+          "house_id": "house_miller",
+          "house_name": "Miller House",
+          "your_seat_id": "seat_owner",
+          "your_role": "host",
+          "is_owner": true,
+          "is_admin": true,
+          "connection_mode": "managed_cloud",
+          "slug": "miller",
+          "house_url": "https://miller.familycardhouse.com",
+          "subscription_status": "active",
+          "keep_alive": true,
+          "auth_origin": "https://relay.familycardhouse.com",
+          "auth_providers": { "passkey": true, "apple": true, "google": true },
+          "seats": [
+            { "id": "seat_owner", "name": "Alex", "role": "host" },
+            { "id": "seat_cohost", "name": "Grandpa", "role": "co_host" }
+          ],
+          "online_seat_ids": ["seat_owner"],
+          "pending_admissions": [
+            { "id": "req_1", "guest_name": "Aunt May", "kind": "door_knock" }
+          ],
+          "default_game": "pitch",
+          "saved_rules": {},
+          "catalog": [],
+          "active_game": null,
+          "ice_servers": []
+        }
+        """
+        let snapshot = try JSONDecoder().decode(HouseSnapshotResponse.self, from: Data(snapshotJSON.utf8))
+        XCTAssertEqual(snapshot.yourRole, .host)
+        XCTAssertEqual(snapshot.isOwner, true)
+        XCTAssertTrue(snapshot.isAdmin)
+        XCTAssertEqual(snapshot.slug, "miller")
+        XCTAssertEqual(snapshot.houseURL, "https://miller.familycardhouse.com")
+        XCTAssertEqual(snapshot.keepAlive, true)
+        XCTAssertEqual(snapshot.authProviders?.passkey, true)
+        XCTAssertEqual(snapshot.authProviders?.apple, true)
+        XCTAssertEqual(snapshot.authProviders?.google, true)
+        XCTAssertEqual(snapshot.pendingAdmissions.first?.guestName, "Aunt May")
+        XCTAssertEqual(snapshot.seats.last?.role, .coHost)
+
+        let porchJSON = """
+        {
+          "house_id": "house_miller",
+          "house_name": "Miller House",
+          "slug": "miller",
+          "house_url": "https://miller.familycardhouse.com",
+          "managed": true,
+          "auth_origin": "https://relay.familycardhouse.com",
+          "auth_providers": { "passkey": true, "apple": true, "apple_web": true, "google": true }
+        }
+        """
+        let porch = try JSONDecoder().decode(PorchInfoResponse.self, from: Data(porchJSON.utf8))
+        XCTAssertEqual(porch.houseName, "Miller House")
+        XCTAssertEqual(porch.slug, "miller")
+        XCTAssertEqual(porch.managed, true)
+        XCTAssertEqual(porch.authProviders.appleWeb, true)
+        XCTAssertEqual(porch.authProviders.google, true)
+    }
 }
 
 // MARK: - Stub URLProtocol for LiveHouseClient Tests

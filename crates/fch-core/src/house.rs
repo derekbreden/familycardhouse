@@ -14,6 +14,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crate::engine::{ActionResult, GameEngine, GameKind};
 
 pub type SeatId = String;
+pub const DOOR_KNOCK_INVITE_CODE: &str = "__door__";
+const DOOR_KNOCK_TTL_MS: u64 = 24 * 60 * 60 * 1000;
 
 #[cfg(target_arch = "wasm32")]
 pub fn now_epoch_ms() -> u64 {
@@ -423,12 +425,25 @@ impl House {
     fn close_game(&mut self) {
         self.require_host_admission = self.admission_required();
         self.invites.clear();
-        self.pending_admissions.clear();
+        self.pending_admissions.retain(|r| {
+            r.invite_code == DOOR_KNOCK_INVITE_CODE && r.status == AdmissionStatus::Pending
+        });
         self.playing_seat_ids.clear();
         self.recent_action_ids.clear();
         self.invitation_plan = None;
         self.game_id = None;
         self.updated_at_ms = now_epoch_ms();
+    }
+
+    pub fn rename(&mut self, new_name: &str) -> Result<String, &'static str> {
+        let trimmed = new_name.trim();
+        if trimmed.is_empty() || trimmed.chars().any(char::is_control) {
+            return Err("Enter a house name.");
+        }
+        let clean: String = trimmed.chars().take(48).collect();
+        self.name = clean.clone();
+        self.updated_at_ms = now_epoch_ms();
+        Ok(clean)
     }
 
     pub fn end_game(&mut self, game_id: &str) -> Result<(), &'static str> {
@@ -630,11 +645,38 @@ impl House {
         Ok(JoinOutcome::Seated(seat))
     }
 
+    /// House-level front-door knock (works whether a game is open or not).
+    /// Always creates a pending request for Host/Co-host approval.
+    pub fn knock_at_door(
+        &mut self,
+        guest_name: impl Into<String>,
+        playing: bool,
+    ) -> AdmissionRequest {
+        let now = now_epoch_ms();
+        let guest_name = sanitize_name(&guest_name.into());
+        let playing = playing && self.has_open_seat();
+        let req = AdmissionRequest {
+            id: format!("adm_{}", random_token_hex(6)),
+            invite_code: DOOR_KNOCK_INVITE_CODE.to_string(),
+            guest_name,
+            claim_token: random_token_hex(16),
+            status: AdmissionStatus::Pending,
+            seat_id: None,
+            created_at_ms: now,
+            playing,
+        };
+        self.pending_admissions.push(req.clone());
+        // Bound pending history defensively while keeping active knocks intact.
+        if self.pending_admissions.len() > 128 {
+            let cut = self.pending_admissions.len() - 128;
+            self.pending_admissions.drain(0..cut);
+        }
+        self.updated_at_ms = now;
+        req
+    }
+
     /// Host admits a pending guest and seats them cleanly.
     pub fn admit_guest(&mut self, admission_id: &str) -> Result<Seat, HouseError> {
-        if self.game_id.is_none() {
-            return Err(HouseError::InvalidInvite);
-        }
         let now = now_epoch_ms();
         let pos = self
             .pending_admissions
@@ -643,17 +685,28 @@ impl House {
             .ok_or(HouseError::InvalidInvite)?;
         let guest_name = self.pending_admissions[pos].guest_name.clone();
         let invite_code = self.pending_admissions[pos].invite_code.clone();
-        let invite = self
-            .invites
-            .iter_mut()
-            .find(|i| i.code == invite_code && i.is_usable(now))
-            .ok_or(HouseError::InvalidInvite)?;
-        invite.uses += 1;
-        let role = match invite.default_role {
-            HouseRole::Spectator => HouseRole::Spectator,
-            _ => HouseRole::Player,
+        let playing = self.pending_admissions[pos].playing;
+        let role = if invite_code == DOOR_KNOCK_INVITE_CODE {
+            if now.saturating_sub(self.pending_admissions[pos].created_at_ms) >= DOOR_KNOCK_TTL_MS {
+                return Err(HouseError::InvalidInvite);
+            }
+            HouseRole::Player
+        } else {
+            if self.game_id.is_none() {
+                return Err(HouseError::InvalidInvite);
+            }
+            let invite = self
+                .invites
+                .iter_mut()
+                .find(|i| i.code == invite_code && i.is_usable(now))
+                .ok_or(HouseError::InvalidInvite)?;
+            invite.uses += 1;
+            match invite.default_role {
+                HouseRole::Spectator => HouseRole::Spectator,
+                _ => HouseRole::Player,
+            }
         };
-        let seat = self.add_seat(guest_name, role, now, self.pending_admissions[pos].playing);
+        let seat = self.add_seat(guest_name, role, now, playing);
         self.pending_admissions[pos].status = AdmissionStatus::Admitted;
         self.pending_admissions[pos].seat_id = Some(seat.id.clone());
         self.updated_at_ms = now;
@@ -674,10 +727,15 @@ impl House {
     }
 
     pub fn waiting_at_door(&self, request: &AdmissionRequest, now: u64) -> bool {
-        request.status == AdmissionStatus::Pending
-            && self.invites.iter().any(|i| {
-                i.code == request.invite_code && i.is_usable(now)
-            })
+        if request.status != AdmissionStatus::Pending {
+            return false;
+        }
+        if request.invite_code == DOOR_KNOCK_INVITE_CODE {
+            return now.saturating_sub(request.created_at_ms) < DOOR_KNOCK_TTL_MS;
+        }
+        self.invites
+            .iter()
+            .any(|i| i.code == request.invite_code && i.is_usable(now))
     }
 
     /// Rotate a seat's session token so a regular changing phones takes over
@@ -715,12 +773,15 @@ impl House {
     }
 
     pub fn set_role(&mut self, seat_id: &str, role: HouseRole) -> Result<(), HouseError> {
+        if role == HouseRole::Host {
+            return Err(HouseError::Unauthorized);
+        }
         let seat = self
             .seats
             .iter_mut()
-            .find(|s| s.id == seat_id)
+            .find(|s| s.id == seat_id && s.active)
             .ok_or(HouseError::SeatNotFound)?;
-        if seat.role == HouseRole::Host && role != HouseRole::Host {
+        if seat.role == HouseRole::Host {
             return Err(HouseError::Unauthorized);
         }
         seat.role = role;
@@ -1281,5 +1342,51 @@ mod tests {
         };
         assert!(seat.name.chars().count() < 16, "got {}", seat.name);
         assert!(player_name_em_width(&seat.name) <= PLAYER_NAME_BACKEND_MAX_EM + 1e-6);
+    }
+
+    #[test]
+    fn door_knock_admits_without_open_game_and_cohost_can_open_games() {
+        let mut house = House::new("Sunday House", "Alex");
+        assert!(house.game_id.is_none());
+
+        let knock = house.knock_at_door("Grandma", false);
+        assert_eq!(knock.invite_code, DOOR_KNOCK_INVITE_CODE);
+        assert!(house.waiting_at_door(&knock, now_epoch_ms()));
+
+        // Admitting works with no game open yet.
+        let grandma = house.admit_guest(&knock.id).unwrap();
+        assert_eq!(grandma.name, "Grandma");
+        assert_eq!(grandma.role, HouseRole::Player);
+        assert!(!house.is_admin_token(&grandma.session_token));
+
+        // Promote Grandma to Co-host: she can now open games.
+        house.set_role(&grandma.id, HouseRole::CoHost).unwrap();
+        assert!(house.is_admin_token(&grandma.session_token));
+        house
+            .open_game(
+                &grandma.id,
+                InvitationPlan {
+                    game: GameKind::Tiles,
+                    expected_players: Some(2),
+                    title: None,
+                },
+            )
+            .unwrap();
+        assert!(house.game_id.is_some());
+
+        // Door knocks persist across ending a game.
+        let late_knock = house.knock_at_door("Sarah", false);
+        let game_id = house.game_id.clone().unwrap();
+        house.end_game(&game_id).unwrap();
+        assert!(house.waiting_at_door(&late_knock, now_epoch_ms()));
+        let sarah = house.admit_guest(&late_knock.id).unwrap();
+        assert_eq!(sarah.name, "Sarah");
+
+        // Demote back to regular Player and rename house.
+        house.set_role(&grandma.id, HouseRole::Player).unwrap();
+        assert!(!house.is_admin_token(&grandma.session_token));
+        assert_eq!(house.rename("Miller House").unwrap(), "Miller House");
+        assert_eq!(house.name, "Miller House");
+        assert!(house.rename("   ").is_err());
     }
 }

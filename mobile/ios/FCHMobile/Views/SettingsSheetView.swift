@@ -209,6 +209,20 @@ struct SettingsSheetView: View {
                 }
             }
 
+            if !isSolo, let room = session.activeManagedRoom {
+                Text("Your chair on other devices")
+                    .font(.system(.title3, design: .serif, weight: .semibold))
+                    .padding(.top, 22).padding(.bottom, 10)
+
+                CrossDeviceSignInSection(
+                    session: session,
+                    room: room,
+                    subtitle: "Sign in with Passkey, Apple, or Google so you walk straight back to your chair from Mac, iPad, or any browser.",
+                    showSignOut: !room.isCloudHosted,
+                    onSignedOut: { dismiss() }
+                )
+            }
+
             RoomGroup {
                 RoomRow(title: "Reset settings", destructive: true) { confirmingReset = true }
                     .alert("Reset settings?", isPresented: $confirmingReset) {

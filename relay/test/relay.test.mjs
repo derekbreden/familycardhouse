@@ -1,7 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { X509Certificate } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
+import { installTable } from "../src/table.mjs";
+import { sha256HexAuth, bytesToBase64Url as authB64u } from "../src/auth.mjs";
 import worker, {
   RelayRoom,
   ManagedHouseRoom,
@@ -3685,4 +3688,849 @@ test("Google Play Billing: unconfigured 503, real OAuth2 RS256 + subscriptionsv2
   );
   assert.equal(tamperGpRes.status, 401);
   assert.equal((await tamperGpRes.json()).error, "invalid_purchase_token");
+});
+
+// ===========================================================================
+// 11. Managed Subdomains, Porch Knock, Co-host, Passkeys, Apple/Google Auth,
+//     TURN ICE & Founder TestFlight Sandbox Keep-Alive
+// ===========================================================================
+
+async function installCompiledManagedTable() {
+  const wasmBytes = readFileSync(new URL("../build/managed.wasm", import.meta.url));
+  const compiled = await WebAssembly.compile(wasmBytes);
+  const assetsMod = await import("../build/assets.mjs");
+  installTable(compiled, assetsMod.default);
+}
+
+function cborEncodeUint(major, n) {
+  const m = major << 5;
+  if (n < 24) return Uint8Array.from([m | n]);
+  if (n < 256) return Uint8Array.from([m | 24, n]);
+  return Uint8Array.from([m | 25, (n >> 8) & 0xff, n & 0xff]);
+}
+
+function cborConcat(...parts) {
+  const len = parts.reduce((acc, p) => acc + p.length, 0);
+  const out = new Uint8Array(len);
+  let off = 0;
+  for (const p of parts) {
+    out.set(p, off);
+    off += p.length;
+  }
+  return out;
+}
+
+function cborBytes(bytes) {
+  return cborConcat(cborEncodeUint(2, bytes.length), bytes);
+}
+
+function cborText(str) {
+  const b = textEncoder.encode(str);
+  return cborConcat(cborEncodeUint(3, b.length), b);
+}
+
+function cborNeg(n) {
+  return cborEncodeUint(1, -1 - n);
+}
+
+async function buildSyntheticPasskeyRegistration({ challenge, origin, rpId }) {
+  const kp = await crypto.subtle.generateKey(
+    { name: "ECDSA", namedCurve: "P-256" },
+    true,
+    ["sign", "verify"],
+  );
+  const pubJwk = await crypto.subtle.exportKey("jwk", kp.publicKey);
+  const xBytes = Buffer.from(pubJwk.x, "base64url");
+  const yBytes = Buffer.from(pubJwk.y, "base64url");
+  const coseMap = cborConcat(
+    cborEncodeUint(5, 5),
+    cborEncodeUint(0, 1), cborEncodeUint(0, 2),
+    cborEncodeUint(0, 3), cborNeg(-7),
+    cborNeg(-1), cborEncodeUint(0, 1),
+    cborNeg(-2), cborBytes(new Uint8Array(xBytes)),
+    cborNeg(-3), cborBytes(new Uint8Array(yBytes)),
+  );
+  const rpHash = new Uint8Array(await crypto.subtle.digest("SHA-256", textEncoder.encode(rpId)));
+  const credId = crypto.getRandomValues(new Uint8Array(16));
+  const aaguid = new Uint8Array(16);
+  const header = new Uint8Array(37 + 16 + 2 + credId.length);
+  header.set(rpHash, 0);
+  header[32] = 0x45; // UP | UV | AT
+  new DataView(header.buffer).setUint32(33, 0, false);
+  header.set(aaguid, 37);
+  new DataView(header.buffer).setUint16(53, credId.length, false);
+  header.set(credId, 55);
+  const authData = cborConcat(header, coseMap);
+  const attestationObj = cborConcat(
+    cborEncodeUint(5, 3),
+    cborText("fmt"), cborText("none"),
+    cborText("attStmt"), cborEncodeUint(5, 0),
+    cborText("authData"), cborBytes(authData),
+  );
+  const clientData = textEncoder.encode(
+    JSON.stringify({ type: "webauthn.create", challenge, origin }),
+  );
+  const credentialId = authB64u(credId);
+  return {
+    keyPair: kp,
+    credentialId,
+    credential: {
+      id: credentialId,
+      rawId: credentialId,
+      type: "public-key",
+      response: {
+        clientDataJSON: authB64u(clientData),
+        attestationObject: authB64u(attestationObj),
+      },
+    },
+  };
+}
+
+async function buildSyntheticPasskeyAssertion({ keyPair, credentialId, challenge, origin, rpId, signCount = 1 }) {
+  const rpHash = new Uint8Array(await crypto.subtle.digest("SHA-256", textEncoder.encode(rpId)));
+  const authData = new Uint8Array(37);
+  authData.set(rpHash, 0);
+  authData[32] = 0x05; // UP | UV
+  new DataView(authData.buffer).setUint32(33, signCount, false);
+  const clientData = textEncoder.encode(
+    JSON.stringify({ type: "webauthn.get", challenge, origin }),
+  );
+  const clientHash = new Uint8Array(await crypto.subtle.digest("SHA-256", clientData));
+  const signedInput = cborConcat(authData, clientHash);
+  const p1363Sig = new Uint8Array(
+    await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, keyPair.privateKey, signedInput),
+  );
+  return {
+    id: credentialId,
+    rawId: credentialId,
+    type: "public-key",
+    response: {
+      clientDataJSON: authB64u(clientData),
+      authenticatorData: authB64u(authData),
+      signature: authB64u(p1363Sig),
+    },
+  };
+}
+
+async function signTestRsaJwt(payload, kid) {
+  const kp = await crypto.subtle.generateKey(
+    {
+      name: "RSASSA-PKCS1-v1_5",
+      modulusLength: 2048,
+      publicExponent: new Uint8Array([1, 0, 1]),
+      hash: "SHA-256",
+    },
+    true,
+    ["sign", "verify"],
+  );
+  const pubJwk = { ...(await crypto.subtle.exportKey("jwk", kp.publicKey)), kid, alg: "RS256", use: "sig" };
+  const h = authB64u(textEncoder.encode(JSON.stringify({ alg: "RS256", typ: "JWT", kid })));
+  const p = authB64u(textEncoder.encode(JSON.stringify(payload)));
+  const sig = new Uint8Array(
+    await crypto.subtle.sign({ name: "RSASSA-PKCS1-v1_5" }, kp.privateKey, textEncoder.encode(`${h}.${p}`)),
+  );
+  return { token: `${h}.${p}.${authB64u(sig)}`, pubJwk };
+}
+
+test("Claimed subdomain, closed porch, door knock without open game, Co-host parity, TURN ICE, and house delete", async () => {
+  await installCompiledManagedTable();
+  let turnCalls = 0;
+  const { env } = createHarness({
+    PROVISION_SECRET: "prov_sub_test",
+    CF_TURN_TOKEN_ID: "turn_key_1",
+    CF_TURN_API_TOKEN: "turn_secret_1",
+    __TEST_FETCH: async (url) => {
+      if (String(url).includes("rtc.live.cloudflare.com")) {
+        turnCalls += 1;
+        return new Response(
+          JSON.stringify({
+            iceServers: [{ urls: ["turn:turn.cloudflare.com:3478"], username: "u", credential: "c" }],
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response("not found", { status: 404 });
+    },
+  });
+
+  // AASA now exposes webcredentials for iCloud Keychain Passkeys
+  const aasa = await (
+    await worker.fetch(new Request("https://relay.familycardhouse.com/.well-known/apple-app-site-association"), env)
+  ).json();
+  assert.deepEqual(aasa.webcredentials.apps, ["T5WDQ2QJCS.com.familycardhouse.ios"]);
+
+  // Create two managed houses
+  const createHouse = async (name, hostName) => {
+    const r = await worker.fetch(
+      new Request("https://relay.familycardhouse.com/v1/managed/create", {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer prov_sub_test",
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ name, host_name: hostName }),
+      }),
+      env,
+    );
+    assert.equal(r.status, 201);
+    return r.json();
+  };
+  const h1 = await createHouse("Sunday House", "Alex");
+  const h2 = await createHouse("Other House", "Sam");
+
+  // Reserved slug rejected, available slug passes
+  const badSlug = await (
+    await worker.fetch(new Request("https://relay.familycardhouse.com/v1/managed/slug-available?slug=relay"), env)
+  ).json();
+  assert.equal(badSlug.available, false);
+  assert.equal(badSlug.reason, "reserved_slug");
+
+  const goodSlug = await (
+    await worker.fetch(new Request("https://relay.familycardhouse.com/v1/managed/slug-available?slug=miller"), env)
+  ).json();
+  assert.equal(goodSlug.available, true);
+  assert.equal(goodSlug.house_url, "https://miller.familycardhouse.com");
+
+  // Claim miller.familycardhouse.com and rename house
+  const claimRes = await worker.fetch(
+    new Request(`https://relay.familycardhouse.com/v1/managed/${h1.house_id}/api/admin/house`, {
+      method: "PUT",
+      headers: {
+        Authorization: `Bearer ${h1.admin_token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ name: "Miller House", slug: "miller" }),
+    }),
+    env,
+  );
+  assert.equal(claimRes.status, 200);
+  const claimBody = await claimRes.json();
+  assert.equal(claimBody.slug, "miller");
+  assert.equal(claimBody.name, "Miller House");
+  assert.equal(claimBody.house_url, "https://miller.familycardhouse.com");
+
+  // Second house cannot steal slug
+  const collideRes = await worker.fetch(
+    new Request(`https://relay.familycardhouse.com/v1/managed/${h2.house_id}/api/admin/house`, {
+      method: "PUT",
+      headers: {
+        Authorization: `Bearer ${h2.admin_token}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ slug: "miller" }),
+    }),
+    env,
+  );
+  assert.equal(collideRes.status, 409);
+
+  // Visiting https://miller.familycardhouse.com/ serves index.html & /api/porch returns safe closed porch
+  const rootHtml = await worker.fetch(new Request("https://miller.familycardhouse.com/"), env);
+  assert.equal(rootHtml.status, 200);
+  assert.match(await rootHtml.text(), /Family Card House/);
+
+  const porch = await (
+    await worker.fetch(new Request("https://miller.familycardhouse.com/api/porch"), env)
+  ).json();
+  assert.equal(porch.house_name, "Miller House");
+  assert.equal(porch.slug, "miller");
+  assert.equal(porch.house_url, "https://miller.familycardhouse.com");
+  assert.equal(porch.seats, undefined); // Closed porch leaks zero roster!
+
+  // Internal seat-token MUST never be exposed externally
+  const blockedInternal = await worker.fetch(
+    new Request("https://miller.familycardhouse.com/api/internal/seat-token", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ host: true }),
+    }),
+    env,
+  );
+  assert.equal(blockedInternal.status, 404);
+
+  // Guest knocks at the closed door even with NO game open!
+  const knockRes = await worker.fetch(
+    new Request("https://miller.familycardhouse.com/api/knock", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ guest_name: "Mom" }),
+    }),
+    env,
+  );
+  assert.equal(knockRes.status, 200);
+  const knock = await knockRes.json();
+  assert.equal(knock.outcome, "pending");
+  assert.ok(knock.admission_id);
+  assert.ok(knock.claim_token);
+
+  // Host fetches /api/house on the subdomain: sees TURN ICE (cached), pending door knock, is_owner: true
+  const hostSnap = await (
+    await worker.fetch(
+      new Request("https://miller.familycardhouse.com/api/house", {
+        headers: { Authorization: `Bearer ${h1.admin_token}` },
+      }),
+      env,
+    )
+  ).json();
+  assert.equal(hostSnap.is_owner, true);
+  assert.equal(hostSnap.slug, "miller");
+  assert.equal(hostSnap.pending_admissions.length, 1);
+  assert.equal(hostSnap.pending_admissions[0].kind, "door");
+  assert.ok(hostSnap.ice_servers.some((s) => JSON.stringify(s.urls).includes("turn:turn.cloudflare.com")));
+  assert.equal(turnCalls, 1);
+
+  // Host lets Mom in!
+  const admitRes = await worker.fetch(
+    new Request(`https://miller.familycardhouse.com/api/admin/admit/${knock.admission_id}`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${h1.admin_token}`, "Content-Type": "application/json" },
+      body: "{}",
+    }),
+    env,
+  );
+  assert.equal(admitRes.status, 200);
+  const admitted = await admitRes.json();
+  assert.equal(admitted.name, "Mom");
+
+  // Mom polls /api/admission and gets her persistent session token
+  const admStatus = await (
+    await worker.fetch(
+      new Request(
+        `https://miller.familycardhouse.com/api/admission?id=${encodeURIComponent(knock.admission_id)}&claim=${encodeURIComponent(knock.claim_token)}`,
+      ),
+      env,
+    )
+  ).json();
+  assert.equal(admStatus.status, "admitted");
+  const momToken = admStatus.session_token;
+  assert.ok(momToken);
+
+  // Mom is regular player initially -> cannot open a game
+  const momOpenDenied = await worker.fetch(
+    new Request("https://miller.familycardhouse.com/api/admin/invitation", {
+      method: "PUT",
+      headers: { Authorization: `Bearer ${momToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ game: "pitch", require_host_admission: true }),
+    }),
+    env,
+  );
+  assert.equal(momOpenDenied.status, 403);
+
+  // Host promotes Mom to co_host!
+  const promoteRes = await worker.fetch(
+    new Request(`https://miller.familycardhouse.com/api/admin/role/${admitted.seat_id}`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${h1.admin_token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ role: "co_host" }),
+    }),
+    env,
+  );
+  assert.equal(promoteRes.status, 200);
+  assert.equal((await promoteRes.json()).role, "co_host");
+
+  // Now Mom (Co-host) CAN open a game, gets invite_url on https://miller.familycardhouse.com/join/...
+  const momOpenOk = await worker.fetch(
+    new Request("https://miller.familycardhouse.com/api/admin/invitation", {
+      method: "PUT",
+      headers: { Authorization: `Bearer ${momToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ game: "pitch", require_host_admission: true }),
+    }),
+    env,
+  );
+  assert.equal(momOpenOk.status, 200);
+
+  const momSnap = await (
+    await worker.fetch(
+      new Request("https://miller.familycardhouse.com/api/house", {
+        headers: { Authorization: `Bearer ${momToken}` },
+      }),
+      env,
+    )
+  ).json();
+  assert.equal(momSnap.your_role, "co_host");
+  assert.equal(momSnap.is_admin, true);
+  assert.equal(momSnap.is_owner, false);
+  assert.match(momSnap.invite_url, /^https:\/\/miller\.familycardhouse\.com\/join\//);
+  assert.equal(turnCalls, 1); // Cached TURN reused!
+
+  // Co-host is still blocked from owner-only actions (rename/slug, role changes, delete, export)
+  const coHostRename = await worker.fetch(
+    new Request("https://miller.familycardhouse.com/api/admin/house", {
+      method: "PUT",
+      headers: { Authorization: `Bearer ${momToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "Mom's House" }),
+    }),
+    env,
+  );
+  assert.equal(coHostRename.status, 403);
+
+  const coHostDelete = await worker.fetch(
+    new Request("https://miller.familycardhouse.com/api/admin/house", {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${momToken}` },
+    }),
+    env,
+  );
+  assert.equal(coHostDelete.status, 403);
+
+  // Host deletes cloud house -> wipes house & frees slug for h2!
+  const delRes = await worker.fetch(
+    new Request("https://miller.familycardhouse.com/api/admin/house", {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${h1.admin_token}` },
+    }),
+    env,
+  );
+  assert.equal(delRes.status, 200);
+  assert.equal((await delRes.json()).deleted, true);
+
+  const freeNow = await (
+    await worker.fetch(new Request("https://relay.familycardhouse.com/v1/managed/slug-available?slug=miller"), env)
+  ).json();
+  assert.equal(freeNow.available, true);
+});
+
+test("Passkey (ES256 WebAuthn), Sign in with Apple (native + web), and Sign in with Google end-to-end", async () => {
+  await installCompiledManagedTable();
+  const nowSec = 1_760_000_000;
+  let capturedGoogleCode = null;
+  let googleIdTokenToReturn = null;
+  const testJwks = {
+    "https://appleid.apple.com/auth/keys": [],
+    "https://www.googleapis.com/oauth2/v3/certs": [],
+  };
+
+  const { env } = createHarness({
+    PROVISION_SECRET: "prov_auth_test",
+    APPLE_WEB_CLIENT_ID: "com.familycardhouse.web",
+    GOOGLE_OAUTH_CLIENT_ID: "google_client_123.apps.googleusercontent.com",
+    GOOGLE_OAUTH_CLIENT_SECRET: "google_secret_xyz",
+    __TEST_NOW_SEC: nowSec,
+    __TEST_JWKS: testJwks,
+    __TEST_FETCH: async (url, init) => {
+      if (String(url) === "https://oauth2.googleapis.com/token") {
+        const params = new URLSearchParams(init.body);
+        capturedGoogleCode = params.get("code");
+        return new Response(JSON.stringify({ id_token: googleIdTokenToReturn }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response("not found", { status: 404 });
+    },
+  });
+
+  // Provision & claim miller.familycardhouse.com
+  const h = await (
+    await worker.fetch(
+      new Request("https://relay.familycardhouse.com/v1/managed/create", {
+        method: "POST",
+        headers: { Authorization: "Bearer prov_auth_test", "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "Sunday House", host_name: "Alex" }),
+      }),
+      env,
+    )
+  ).json();
+  await worker.fetch(
+    new Request(`https://relay.familycardhouse.com/v1/managed/${h.house_id}/api/admin/house`, {
+      method: "PUT",
+      headers: { Authorization: `Bearer ${h.admin_token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ slug: "miller" }),
+    }),
+    env,
+  );
+
+  // 1) Host registers Passkey in-house (e.g., Face ID on iPhone) -> signs in on Mac web!
+  const regOpts = await (
+    await worker.fetch(
+      new Request("https://miller.familycardhouse.com/api/auth/passkey/register/options", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${h.admin_token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ label: "Alex's iPhone" }),
+      }),
+      env,
+    )
+  ).json();
+  assert.equal(regOpts.rp.id, "familycardhouse.com");
+
+  const hostPk = await buildSyntheticPasskeyRegistration({
+    challenge: regOpts.challenge,
+    origin: "https://familycardhouse.com", // Native iOS origin!
+    rpId: "familycardhouse.com",
+  });
+  const regVerify = await (
+    await worker.fetch(
+      new Request("https://miller.familycardhouse.com/api/auth/passkey/register/verify", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${h.admin_token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ challenge: regOpts.challenge, credential: hostPk.credential }),
+      }),
+      env,
+    )
+  ).json();
+  assert.equal(regVerify.linked, true);
+
+  // Sign in with Passkey on https://miller.familycardhouse.com (zero token!)
+  const loginOpts = await (
+    await worker.fetch(
+      new Request("https://miller.familycardhouse.com/api/auth/passkey/login/options", { method: "POST" }),
+      env,
+    )
+  ).json();
+  const hostAssert = await buildSyntheticPasskeyAssertion({
+    keyPair: hostPk.keyPair,
+    credentialId: hostPk.credentialId,
+    challenge: loginOpts.challenge,
+    origin: "https://miller.familycardhouse.com", // Web subdomain origin!
+    rpId: "familycardhouse.com",
+    signCount: 0,
+  });
+  const loginRes = await (
+    await worker.fetch(
+      new Request("https://miller.familycardhouse.com/api/auth/passkey/login/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ challenge: loginOpts.challenge, credential: hostAssert }),
+      }),
+      env,
+    )
+  ).json();
+  assert.equal(loginRes.status, "signed_in");
+  assert.equal(loginRes.role, "host");
+  assert.equal(loginRes.is_owner, true);
+  assert.ok(loginRes.token);
+
+  // 2) Host links native iOS Sign in with Apple -> then signs in via Apple web form_post!
+  const appleNonce = "apple_native_nonce_001";
+  const appleNativeJwt = await signTestRsaJwt(
+    {
+      iss: "https://appleid.apple.com",
+      aud: "com.familycardhouse.ios",
+      sub: "apple_sub_alex_01",
+      email: "alex@example.com",
+      nonce: await sha256HexAuth(appleNonce),
+      exp: nowSec + 3600,
+    },
+    "apple-k1",
+  );
+  testJwks["https://appleid.apple.com/auth/keys"].push(appleNativeJwt.pubJwk);
+
+  const linkApple = await (
+    await worker.fetch(
+      new Request("https://miller.familycardhouse.com/api/auth/apple/native", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${h.admin_token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          identity_token: appleNativeJwt.token,
+          nonce: appleNonce,
+          mode: "link",
+        }),
+      }),
+      env,
+    )
+  ).json();
+  assert.equal(linkApple.linked, true);
+
+  // Apple web OAuth start -> form_post callback -> complete
+  const appleStart = await worker.fetch(
+    new Request("https://relay.familycardhouse.com/v1/auth/apple/start?house=miller&mode=porch&platform=web"),
+    env,
+  );
+  assert.equal(appleStart.status, 302);
+  const appleAuthUrl = new URL(appleStart.headers.get("Location"));
+  const appleState = appleAuthUrl.searchParams.get("state");
+  const appleStateNonceHash = appleAuthUrl.searchParams.get("nonce");
+
+  const appleWebJwt = await signTestRsaJwt(
+    {
+      iss: "https://appleid.apple.com",
+      aud: "com.familycardhouse.web",
+      sub: "apple_sub_alex_01",
+      email: "alex@example.com",
+      nonce: appleStateNonceHash,
+      exp: nowSec + 3600,
+    },
+    "apple-k2",
+  );
+  testJwks["https://appleid.apple.com/auth/keys"].push(appleWebJwt.pubJwk);
+
+  const appleCb = await worker.fetch(
+    new Request("https://relay.familycardhouse.com/v1/auth/apple/callback", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ state: appleState, id_token: appleWebJwt.token }).toString(),
+    }),
+    env,
+  );
+  assert.equal(appleCb.status, 303);
+  const appleCbLoc = appleCb.headers.get("Location");
+  assert.match(appleCbLoc, /^https:\/\/miller\.familycardhouse\.com\/#auth_code=/);
+  const appleAuthCode = appleCbLoc.split("#auth_code=")[1];
+
+  const appleComplete = await (
+    await worker.fetch(
+      new Request("https://miller.familycardhouse.com/api/auth/complete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code: appleAuthCode }),
+      }),
+      env,
+    )
+  ).json();
+  assert.equal(appleComplete.status, "signed_in");
+  assert.equal(appleComplete.is_owner, true);
+
+  // 3) New guest signs in with Google on the porch -> needs_knock -> knocks -> Host admits -> Google auto-bound!
+  const gStart = await worker.fetch(
+    new Request("https://relay.familycardhouse.com/v1/auth/google/start?house=miller&mode=porch&platform=web"),
+    env,
+  );
+  assert.equal(gStart.status, 302);
+  const gAuthUrl = new URL(gStart.headers.get("Location"));
+  const gState = gAuthUrl.searchParams.get("state");
+  const gNonce = gAuthUrl.searchParams.get("nonce");
+
+  const gJwt = await signTestRsaJwt(
+    {
+      iss: "https://accounts.google.com",
+      aud: "google_client_123.apps.googleusercontent.com",
+      sub: "google_sub_grandpa_99",
+      email: "grandpa@example.com",
+      name: "Grandpa",
+      nonce: gNonce,
+      exp: nowSec + 3600,
+    },
+    "google-k1",
+  );
+  testJwks["https://www.googleapis.com/oauth2/v3/certs"].push(gJwt.pubJwk);
+  googleIdTokenToReturn = gJwt.token;
+
+  const gCb = await worker.fetch(
+    new Request(`https://relay.familycardhouse.com/v1/auth/google/callback?state=${gState}&code=g_code_1`),
+    env,
+  );
+  assert.equal(gCb.status, 302);
+  assert.equal(capturedGoogleCode, "g_code_1");
+  const gAuthCode = gCb.headers.get("Location").split("#auth_code=")[1];
+
+  const gComplete = await (
+    await worker.fetch(
+      new Request("https://miller.familycardhouse.com/api/auth/complete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code: gAuthCode }),
+      }),
+      env,
+    )
+  ).json();
+  assert.equal(gComplete.status, "needs_knock");
+  assert.equal(gComplete.suggested_name, "Grandpa");
+  assert.ok(gComplete.pending_auth_code);
+
+  // Grandpa knocks with pending_auth_code
+  const gKnock = await (
+    await worker.fetch(
+      new Request("https://miller.familycardhouse.com/api/knock", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ guest_name: "Grandpa", pending_auth_code: gComplete.pending_auth_code }),
+      }),
+      env,
+    )
+  ).json();
+  assert.equal(gKnock.identity_pending, true);
+
+  // Host admits Grandpa -> promotes Google identity to Grandpa's permanent chair!
+  const admitGrandpa = await (
+    await worker.fetch(
+      new Request(`https://miller.familycardhouse.com/api/admin/admit/${gKnock.admission_id}`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${h.admin_token}`, "Content-Type": "application/json" },
+        body: "{}",
+      }),
+      env,
+    )
+  ).json();
+  assert.equal(admitGrandpa.name, "Grandpa");
+
+  // Grandpa signs in with Google on an iPad next Sunday -> straight in without knocking!
+  const gStart2 = await worker.fetch(
+    new Request("https://relay.familycardhouse.com/v1/auth/google/start?house=miller&mode=porch&platform=ios"),
+    env,
+  );
+  const gAuthUrl2 = new URL(gStart2.headers.get("Location"));
+  const gJwt2 = await signTestRsaJwt(
+    {
+      iss: "https://accounts.google.com",
+      aud: "google_client_123.apps.googleusercontent.com",
+      sub: "google_sub_grandpa_99",
+      email: "grandpa@example.com",
+      name: "Grandpa",
+      nonce: gAuthUrl2.searchParams.get("nonce"),
+      exp: nowSec + 3600,
+    },
+    "google-k2",
+  );
+  testJwks["https://www.googleapis.com/oauth2/v3/certs"].push(gJwt2.pubJwk);
+  googleIdTokenToReturn = gJwt2.token;
+
+  const gCb2 = await worker.fetch(
+    new Request(`https://relay.familycardhouse.com/v1/auth/google/callback?state=${gAuthUrl2.searchParams.get("state")}&code=g_code_2`),
+    env,
+  );
+  assert.equal(gCb2.status, 302);
+  const iosRedirect = new URL(gCb2.headers.get("Location"));
+  assert.equal(iosRedirect.protocol, "familycardhouse:");
+  const gAuthCode2 = iosRedirect.searchParams.get("code");
+
+  const gComplete2 = await (
+    await worker.fetch(
+      new Request("https://miller.familycardhouse.com/api/auth/complete", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ code: gAuthCode2 }),
+      }),
+      env,
+    )
+  ).json();
+  assert.equal(gComplete2.status, "signed_in");
+  assert.equal(gComplete2.seat_id, admitGrandpa.seat_id);
+
+  // List & remove linked identity, plus verify kick revokes credentials
+  const listIds = await (
+    await worker.fetch(
+      new Request("https://miller.familycardhouse.com/api/auth/identities", {
+        headers: { Authorization: `Bearer ${h.admin_token}` },
+      }),
+      env,
+    )
+  ).json();
+  assert.equal(listIds.passkeys.length, 1);
+  assert.equal(listIds.identities.length, 1);
+  assert.equal(listIds.identities[0].provider, "apple");
+
+  const kickGrandpa = await worker.fetch(
+    new Request(`https://miller.familycardhouse.com/api/admin/kick/${admitGrandpa.seat_id}`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${h.admin_token}`, "Content-Type": "application/json" },
+      body: "{}",
+    }),
+    env,
+  );
+  assert.equal(kickGrandpa.status, 200);
+});
+
+test("Founder TestFlight Sandbox keep_alive survives EXPIRED notifications while Production stays strictly enforced", async () => {
+  const nowSec = 1_760_000_000;
+  const nowMs = nowSec * 1000;
+  const pki = await createTestApplePki({ nowMs });
+  const { env } = createHarness({
+    APPLE_ALLOW_TEST_ROOT: "true",
+    APPLE_TRUSTED_ROOT_SHA256: pki.rootSha256,
+    APPLE_SANDBOX_KEEP_ALIVE: "true",
+    __TEST_NOW_SEC: nowSec,
+  });
+
+  // 1) Sandbox purchase gets keep_alive: true
+  const sandboxTx = {
+    transactionId: "20000001",
+    originalTransactionId: "10000001_sandbox",
+    bundleId: "com.familycardhouse.ios",
+    productId: "com.familycardhouse.ios.cloud_house.monthly",
+    purchaseDate: nowMs - 1000,
+    expiresDate: nowMs + 300_000,
+    environment: "Sandbox",
+  };
+  const sandboxJws = await signAppleTestJws(sandboxTx, pki.leafPair.privateKey, pki.x5cB64);
+  const sProv = await (
+    await worker.fetch(
+      new Request("https://relay.familycardhouse.com/v1/managed/apple/provision", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ signed_transaction: sandboxJws, name: "Sunday Sandbox House" }),
+      }),
+      env,
+    )
+  ).json();
+  assert.equal(sProv.keep_alive, true);
+
+  // Send Apple EXPIRED notification for Sandbox -> stays active!
+  const expNotifJws = await signAppleTestJws(
+    {
+      notificationType: "EXPIRED",
+      data: { bundleId: "com.familycardhouse.ios", signedTransactionInfo: sandboxJws },
+    },
+    pki.leafPair.privateKey,
+    pki.x5cB64,
+  );
+  const expRes = await (
+    await worker.fetch(
+      new Request("https://relay.familycardhouse.com/v1/apple/notifications", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ signedPayload: expNotifJws }),
+      }),
+      env,
+    )
+  ).json();
+  assert.equal(expRes.status, "active");
+  assert.equal(expRes.kept_alive, true);
+
+  // Re-provisioning an expired Sandbox transaction still succeeds when keep-alive is enabled
+  const expiredSandboxJws = await signAppleTestJws(
+    { ...sandboxTx, expiresDate: nowMs - 60_000 },
+    pki.leafPair.privateKey,
+    pki.x5cB64,
+  );
+  const sRestore = await worker.fetch(
+    new Request("https://relay.familycardhouse.com/v1/managed/apple/provision", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ signed_transaction: expiredSandboxJws }),
+    }),
+    env,
+  );
+  assert.equal(sRestore.status, 200);
+
+  // 2) Production purchase NEVER gets keep_alive even when APPLE_SANDBOX_KEEP_ALIVE="true"
+  const prodTx = {
+    transactionId: "30000001",
+    originalTransactionId: "10000002_prod",
+    bundleId: "com.familycardhouse.ios",
+    productId: "com.familycardhouse.ios.cloud_house.monthly",
+    purchaseDate: nowMs - 1000,
+    expiresDate: nowMs + 86_400_000,
+    environment: "Production",
+  };
+  const prodJws = await signAppleTestJws(prodTx, pki.leafPair.privateKey, pki.x5cB64);
+  const pProv = await (
+    await worker.fetch(
+      new Request("https://relay.familycardhouse.com/v1/managed/apple/provision", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ signed_transaction: prodJws, name: "Prod House" }),
+      }),
+      env,
+    )
+  ).json();
+  assert.equal(pProv.keep_alive, false);
+
+  const prodExpJws = await signAppleTestJws(
+    {
+      notificationType: "EXPIRED",
+      data: { bundleId: "com.familycardhouse.ios", signedTransactionInfo: prodJws },
+    },
+    pki.leafPair.privateKey,
+    pki.x5cB64,
+  );
+  const prodExpRes = await (
+    await worker.fetch(
+      new Request("https://relay.familycardhouse.com/v1/apple/notifications", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ signedPayload: prodExpJws }),
+      }),
+      env,
+    )
+  ).json();
+  assert.equal(prodExpRes.status, "canceled");
 });

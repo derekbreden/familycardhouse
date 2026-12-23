@@ -63,6 +63,12 @@ public struct ParsedInviteLink: Equatable, Hashable, Sendable {
         return String(token)
     }
 
+    /// True when the link points directly to a house front door (e.g. `https://miller.familycardhouse.com`)
+    /// rather than a game-specific `/join/<code>` link or private `#seat=...` link.
+    public var isHouseDoorway: Bool {
+        inviteCode.isEmpty && privateSeatToken == nil
+    }
+
     public init(
         origin: HouseOrigin,
         housePath: String,
@@ -94,7 +100,13 @@ public enum InviteLinkParser {
         guard !trimmed.contains(where: { $0.isWhitespace || $0.isNewline || $0.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7F }) }) else {
             throw InviteLinkError.invalidURL
         }
-        guard let url = URL(string: trimmed) else {
+        let candidate: String
+        if !trimmed.contains("://") && trimmed.lowercased().hasSuffix(".\(defaultUniversalHost)") {
+            candidate = "https://\(trimmed)"
+        } else {
+            candidate = trimmed
+        }
+        guard let url = URL(string: candidate) else {
             throw InviteLinkError.invalidURL
         }
         return try parse(url)
@@ -229,6 +241,28 @@ public enum InviteLinkParser {
             )
             guard seat.privateSeatToken != nil else { throw InviteLinkError.missingInviteCode }
             return seat
+        }
+
+        // Bare claimed house doorway: https://<slug>.familycardhouse.com (or /v1/managed/<id>)
+        let reservedDoorwayHosts: Set<String> = ["www", "relay", "api", "status", "mail", "docs", "cdn", "demo", "downloads"]
+        let hostLower = origin.host.lowercased()
+        let isClaimedSubdomain: Bool = {
+            guard scheme == "https",
+                  hostLower.hasSuffix(".\(defaultUniversalHost)")
+            else { return false }
+            let label = String(hostLower.dropLast(".\(defaultUniversalHost)".count))
+            return !label.isEmpty && !label.contains(".") && !reservedDoorwayHosts.contains(label)
+        }()
+        if (segments.isEmpty && isClaimedSubdomain) || managed {
+            let housePath = try validateHousePath(segments.joined(separator: "/"))
+            return ParsedInviteLink(
+                origin: origin,
+                housePath: housePath,
+                inviteCode: "",
+                seatFragment: nil,
+                destinationURL: try buildDestinationURL(origin: origin, housePath: housePath, inviteCode: "", seatFragment: nil),
+                sourceKind: sourceKind
+            )
         }
 
         // Match:

@@ -31,7 +31,7 @@ struct JoinFamilyTableView: View {
     private var doorwayScene: HouseScene {
         guard let stage = session.doorway?.stage else { return .sunsetValley }
         switch stage {
-        case .waitingForHost:
+        case .porch, .waitingForHost:
             return .frontDoor
         case .failed, .ended:
             return .houseClosed
@@ -204,16 +204,16 @@ struct JoinFamilyTableView: View {
         }
         .padding(.vertical, 22)
 
-        Text("Paste an invite link")
+        Text("Paste an invite link or house address")
             .font(.subheadline.weight(.semibold))
             .foregroundStyle(HousePalette.brandCreamText.opacity(0.92))
             .padding(.bottom, 10)
 
         HStack(spacing: 8) {
             TextField(
-                "Invite link",
+                "Invite link or house address",
                 text: $session.inviteInput,
-                prompt: Text("Invite link")
+                prompt: Text("yourfamily.familycardhouse.com")
                     .foregroundStyle(HousePalette.brandInk.opacity(0.50))
             )
             .textFieldStyle(.plain)
@@ -334,6 +334,97 @@ struct JoinFamilyTableView: View {
         .padding(.bottom, 22)
     }
 
+    private func porchAuthBlock(_ porch: PorchInfoResponse) -> some View {
+        VStack(spacing: 10) {
+            HStack(spacing: 12) {
+                Rectangle()
+                    .fill(HousePalette.brandCreamText.opacity(0.20))
+                    .frame(height: 1)
+                Text("or sign in")
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(HousePalette.brandSageText)
+                Rectangle()
+                    .fill(HousePalette.brandCreamText.opacity(0.20))
+                    .frame(height: 1)
+            }
+            .padding(.top, 16)
+            .padding(.bottom, 2)
+
+            Button {
+                HouseHaptics.light()
+                focused = nil
+                session.signInOnPorch(provider: "passkey", joinAudio: joinAudio, joinCamera: joinCamera)
+            } label: {
+                HStack(spacing: 8) {
+                    if session.porchAuthBusy {
+                        ProgressView().tint(HousePalette.brandCreamText)
+                    } else {
+                        Image(systemName: "person.badge.key.fill")
+                    }
+                    Text("Sign in with Passkey")
+                        .font(.subheadline.weight(.semibold))
+                }
+                .foregroundStyle(HousePalette.brandCreamText)
+                .frame(maxWidth: .infinity, minHeight: 46)
+                .background(HousePalette.brandCreamText.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(HousePalette.brandCreamText.opacity(0.32), lineWidth: 1)
+                )
+                .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+            .buttonStyle(FeltChromePressStyle(cornerRadius: 12))
+            .disabled(session.porchAuthBusy)
+
+            VStack(spacing: 10) {
+                Button {
+                    HouseHaptics.light()
+                    focused = nil
+                    session.signInOnPorch(provider: "apple", joinAudio: joinAudio, joinCamera: joinCamera)
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "apple.logo")
+                            .font(.system(size: 16, weight: .semibold))
+                        Text("Sign in with Apple")
+                            .font(.subheadline.weight(.semibold))
+                    }
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, minHeight: 46)
+                    .background(Color.black, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.22), lineWidth: 1)
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                .buttonStyle(FeltChromePressStyle(cornerRadius: 12))
+                .disabled(session.porchAuthBusy)
+
+                if porch.authProviders.google {
+                    Button {
+                        HouseHaptics.light()
+                        focused = nil
+                        session.signInOnPorch(provider: "google", joinAudio: joinAudio, joinCamera: joinCamera)
+                    } label: {
+                        HStack(spacing: 8) {
+                            Text("G")
+                                .font(.system(size: 16, weight: .bold, design: .rounded))
+                                .foregroundStyle(Color(red: 0.26, green: 0.52, blue: 0.96))
+                            Text("Sign in with Google")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(Color(red: 0.12, green: 0.12, blue: 0.12))
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 46)
+                        .background(Color.white, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+                    .buttonStyle(FeltChromePressStyle(cornerRadius: 12))
+                    .disabled(session.porchAuthBusy)
+                }
+            }
+        }
+    }
+
     private func triggerWallTock() {
         HouseHaptics.soft()
         let token = UUID()
@@ -361,8 +452,12 @@ struct JoinFamilyTableView: View {
     private func submit() { submit(callOnly: false) }
 
     private func submit(callOnly: Bool) {
-        if case .readyToEnter = session.doorway?.stage, PersonalPrefs.sanitizeDisplayName(name).isEmpty {
-            nameError = "Enter your name so the table knows who’s joining."
+        let needsName: Bool = switch session.doorway?.stage {
+        case .readyToEnter, .porch: true
+        default: false
+        }
+        if needsName, PersonalPrefs.sanitizeDisplayName(name).isEmpty {
+            nameError = "Enter your name so the host knows who’s at the door."
             focused = .name
             return
         }
@@ -387,7 +482,83 @@ struct JoinFamilyTableView: View {
     @ViewBuilder private func doorway(_ context: DoorwayContext) -> some View {
         switch context.stage {
         case .loadingInfo:
-            ProgressView("Opening your invitation…").tint(.white).padding(.top, 24)
+            ProgressView("Opening the front door…").tint(.white).padding(.top, 24)
+        case let .porch(porch, pendingAuth):
+            VStack(spacing: 6) {
+                Text(porch.houseName)
+                    .font(.system(.largeTitle, design: .serif, weight: .semibold))
+                    .accessibilityAddTraits(.isHeader)
+                Text("Ring the bell to come in.")
+                    .font(.subheadline)
+                    .foregroundStyle(HousePalette.brandSageText)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.bottom, 18)
+
+            Text("Your name at the table")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(HousePalette.brandCreamText)
+                .padding(.bottom, 10)
+            doorwaySelfSeatPreview
+                .padding(.bottom, nameError == nil ? 16 : 8)
+            if let nameError {
+                Text(nameError)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(Self.feltWarning)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity)
+                    .padding(.bottom, 12)
+            }
+            let cleanName = PersonalPrefs.sanitizeDisplayName(name)
+            entry(cleanName.isEmpty ? "Knock on the door" : "Knock on the door as \(cleanName)")
+
+            if let pendingAuth {
+                let providerLabel = pendingAuth.provider == "apple" ? "Apple" : "Google"
+                VStack(spacing: 6) {
+                    Text("Signed in with \(providerLabel). Knock so the host can let you in and remember your chair.")
+                        .font(.footnote.weight(.medium))
+                        .foregroundStyle(HousePalette.brandCreamText)
+                        .multilineTextAlignment(.center)
+                    Button {
+                        HouseHaptics.light()
+                        session.clearPendingPorchAuth()
+                    } label: {
+                        Text("Use name only")
+                            .font(.footnote.weight(.semibold))
+                            .underline()
+                            .foregroundStyle(HousePalette.brandPlayGold)
+                            .frame(minHeight: 36)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(FeltChromePressStyle())
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .frame(maxWidth: .infinity)
+                .background(HousePalette.brandPlayGold.opacity(0.14), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(HousePalette.brandPlayGold.opacity(0.42), lineWidth: 1)
+                )
+                .padding(.top, 14)
+            } else {
+                porchAuthBlock(porch)
+            }
+
+            if let authErr = session.porchAuthError {
+                Text(authErr)
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(Self.feltWarning)
+                    .multilineTextAlignment(.center)
+                    .padding(.top, 10)
+            }
+
+            Text("No account needed to knock. Once let in, your chair stays here.")
+                .font(.footnote)
+                .foregroundStyle(HousePalette.brandSageText)
+                .multilineTextAlignment(.center)
+                .padding(.top, 14)
+
         case let .readyToEnter(house, knock):
             game(context, house: house)
             Text("Your name at the table")

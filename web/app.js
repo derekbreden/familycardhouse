@@ -1,6 +1,7 @@
 import { resolveGameRules, summarizeRules, openRules, gamePiece } from './rules-ui.js';
 import { applyPrefs, loadPrefs, savePrefs, openSettings, confirmChoice, element, tableMenu, bindDialogBackdrop, blurPointerFocus, focusIfKeyboard, openModalDialog } from './settings.js';
 import { attachPlayerNameInput, playerNameSpan, sanitizePlayerName } from './player-name.js';
+import { supportsPasskeys, registerPasskey, signInWithPasskey, buildOAuthStartUrl, defaultDeviceLabel } from './auth.js';
 import { linkQR } from './qr.js';
 import { VideoHangout } from './video.js';
 import { roadBack } from './games/pitch-deck.js';
@@ -31,7 +32,7 @@ const AUTO_ADVANCE_ACTIONS = new Set(['next_hand', 'next_round', 'next_wash']);
 let lobbyVisitCtrl = null;
 
 const state = {
-  token: null, house: null, selectedGame: null, activeView: null,
+  token: null, house: null, porch: null, pendingAuth: null, selectedGame: null, activeView: null,
   viewingLobby: false, ws: null, reconnectTimer: null, prefs: loadPrefs(), joining: new Map(),
   lastAutoAdvanceAt: 0,
 };
@@ -273,8 +274,10 @@ async function boot() {
   const query = new URLSearchParams(location.search);
   const invite = hash.has('return') ? null : query.get('invite') ?? hash.get('invite') ?? location.pathname.slice(housePath.length).match(/^\/join\/([^/]*)/)?.[1];
   const seat = hash.get('seat') || hash.get('token') || query.get('token');
+  const authCode = hash.get('auth_code');
+  const authError = hash.get('auth_error');
   let desktop = hash.get('desktop_token');
-  if (desktop || seat || hash.has('admin') || hash.has('return')) history.replaceState(null, '', housePath + '/');
+  if (desktop || seat || authCode || authError || hash.has('admin') || hash.has('return')) history.replaceState(null, '', housePath + '/');
   applyPrefs(state.prefs);
   bindControls();
   bindDesktopTauriHygiene();
@@ -301,6 +304,55 @@ async function boot() {
     }
   }
   show('app-install-bar', mobileWeb);
+
+  if (authCode) {
+    try {
+      const res = await json('/api/auth/complete', 'POST', { code: authCode });
+      if (res.status === 'signed_in' && res.token) {
+        rememberSeat(res.token);
+        await enterHouse();
+        return;
+      }
+      if (res.status === 'linked') {
+        try { state.token = localStorage.getItem(tokenKey); } catch {}
+        if (state.token) {
+          await enterHouse();
+          const providerName = res.provider === 'apple' ? 'Apple' : 'Google';
+          el('deal-status').textContent = `${providerName} linked to your chair.`;
+          return;
+        }
+      }
+      if (res.status === 'needs_knock') {
+        const porch = await json('/api/porch').catch(() => null);
+        if (porch?.managed) {
+          return showPorch(porch, {
+            code: res.pending_auth_code,
+            provider: res.provider,
+            label: res.label,
+            suggestedName: res.suggested_name,
+          });
+        }
+      }
+    } catch (err) {
+      const porch = await json('/api/porch').catch(() => null);
+      if (porch?.managed) return showPorch(porch, null, err.message || 'Sign-in expired. Please try again.');
+    }
+  }
+  if (authError) {
+    try { state.token = localStorage.getItem(tokenKey); } catch {}
+    if (state.token) {
+      try { await enterHouse(); return; } catch { rememberSeat(null); }
+    }
+    const porch = await json('/api/porch').catch(() => null);
+    if (porch?.managed) {
+      return showPorch(
+        porch,
+        null,
+        authError === 'cancelled' ? '' : 'Sign-in wasn’t completed. Try again or knock with your name.',
+      );
+    }
+  }
+
   if (seat || invite != null) return showDoorway(invite, '', seat);
   if (hash.get('admin')) state.token = hash.get('admin');
   else if (!desktop) {
@@ -320,7 +372,11 @@ async function boot() {
   if (hash.get('return') && !desktop) return showDoorway(hash.get('return'));
   const credentials = await json('/api/bootstrap', 'GET', null,
     desktop ? { 'X-Desktop-Token': desktop } : {}).catch(() => null);
-  if (!credentials) return showDoorway(null, 'Open the invitation from your host to sit down.');
+  if (!credentials) {
+    const porch = await json('/api/porch').catch(() => null);
+    if (porch?.managed) return showPorch(porch);
+    return showDoorway(null, 'Open the invitation from your host to sit down.');
+  }
   state.token = credentials.seat_token || credentials.admin_token;
   return enterHouse();
 }
@@ -423,10 +479,154 @@ async function saveInvitation() {
 
 function notice(message, retry) {
   show('join-form', false);
+  show('door-auth', false);
+  show('door-auth-pending', false);
   el('door-status').textContent = message;
   show('door-retry', Boolean(retry));
   el('door-retry').textContent = 'Try again';
   el('door-retry').onclick = retry || null;
+}
+
+async function showPorch(porch, pendingAuth = null, initialNote = '') {
+  state.porch = porch;
+  state.pendingAuth = pendingAuth;
+  syncLobbyVisit(false);
+  document.body.classList.remove('in-game');
+  show('app-shell', false);
+  show('doorway', true);
+
+  let claim;
+  try { claim = JSON.parse(sessionStorage.getItem(claimKey)); } catch {}
+  if (claim?.code === '__door__' && !pendingAuth) {
+    const token = await waitForHost(claim);
+    if (!token) return;
+    return takeSeat('__door__', token, claim.prefs, claim.audio, claim.camera);
+  }
+
+  setDoorScene('front-door');
+  drawInvitation(porch.house_name || 'Family Card House', null);
+  el('door-rules').textContent = 'Ring the bell to come in.';
+  el('door-status').textContent = initialNote || '';
+  show('door-retry', false);
+  show('join-form', true);
+  show('door-name', true);
+  show('door-guest-note', true);
+  show('door-call', false);
+  show('door-other', false);
+
+  const name = el('guest-name');
+  const mic = el('door-auto-audio');
+  const cam = el('door-auto-video');
+  const button = el('btn-sit');
+  const external = state.prefs.video_layout === 'external_call';
+  name.disabled = false;
+  name.value = pendingAuth?.suggestedName || state.prefs.display_name || '';
+
+  const updatePorchCta = () => {
+    const typed = sanitizePlayerName(name.value);
+    button.textContent = typed ? `Knock on the door as ${typed}` : 'Knock on the door';
+  };
+  attachPlayerNameInput(name, { onInput: updatePorchCta });
+  const chairFrame = el('door-name')?.querySelector('.door-chair-frame');
+  if (chairFrame) {
+    chairFrame.onclick = e => {
+      if (!name.disabled && e.target !== name) name.focus();
+    };
+  }
+  mic.checked = !external && state.prefs.auto_join_audio;
+  cam.checked = !external && state.prefs.auto_join_camera && state.prefs.video_layout !== 'audio_only';
+  updatePorchCta();
+  el('door-guest-note').textContent = 'No account needed to knock. Once let in, your chair stays here.';
+
+  const syncPorchAuthUi = () => {
+    const activePending = state.pendingAuth;
+    const providers = porch.auth_providers || {};
+    const canPasskey = Boolean(providers.passkey && supportsPasskeys());
+    const canApple = Boolean(providers.apple_web);
+    const canGoogle = Boolean(providers.google);
+    if (activePending) {
+      const providerLabel = activePending.provider === 'apple' ? 'Apple' : activePending.provider === 'google' ? 'Google' : 'your passkey';
+      el('door-auth-pending-text').textContent = `Signed in with ${providerLabel}. Knock so the host can let you in and remember your chair.`;
+      show('door-auth-pending', true);
+      show('door-auth', false);
+    } else {
+      show('door-auth-pending', false);
+      show('btn-door-passkey', canPasskey);
+      show('btn-door-apple', canApple);
+      show('btn-door-google', canGoogle);
+      show('door-auth-providers', canApple || canGoogle);
+      show('door-auth', canPasskey || canApple || canGoogle);
+    }
+  };
+  syncPorchAuthUi();
+
+  el('btn-door-auth-clear').onclick = () => {
+    state.pendingAuth = null;
+    syncPorchAuthUi();
+  };
+
+  el('btn-door-passkey').onclick = e => attempt(e.currentTarget, 'door-status', async () => {
+    const res = await signInWithPasskey(json);
+    if (res?.cancelled) return;
+    if (res?.status === 'signed_in' && res.token) {
+      return takeSeat('__door__', res.token, { display_name: res.name }, mic.checked, cam.checked);
+    }
+    throw new Error('No passkey found for this house yet. Knock with your name first.');
+  });
+
+  const houseTarget = porch.slug || porch.house_id;
+  el('btn-door-apple').onclick = () => {
+    location.assign(buildOAuthStartUrl({
+      provider: 'apple',
+      authOrigin: porch.auth_origin,
+      houseTarget,
+      mode: 'porch',
+    }));
+  };
+  el('btn-door-google').onclick = () => {
+    location.assign(buildOAuthStartUrl({
+      provider: 'google',
+      authOrigin: porch.auth_origin,
+      houseTarget,
+      mode: 'porch',
+    }));
+  };
+
+  el('join-form').onsubmit = e => {
+    e.preventDefault();
+    const guest_name = sanitizePlayerName(name.value);
+    if (!guest_name) {
+      el('door-status').textContent = 'Enter your name so the host knows who’s at the door.';
+      return name.focus();
+    }
+    attempt(button, 'door-status', async () => {
+      const audio = mic.checked;
+      const camera = cam.checked;
+      const prefs = { display_name: guest_name };
+      if (!external || audio) prefs.auto_join_audio = audio;
+      if ((!external && state.prefs.video_layout !== 'audio_only') || camera) prefs.auto_join_camera = camera;
+      const result = await json('/api/knock', 'POST', {
+        guest_name,
+        playing: true,
+        ...(state.pendingAuth?.code ? { pending_auth_code: state.pendingAuth.code } : {}),
+      });
+      state.pendingAuth = null;
+      const doorClaim = {
+        code: '__door__',
+        house: porch.house_name,
+        invitation: null,
+        id: result.admission_id,
+        token: result.claim_token,
+        prefs,
+        audio,
+        camera,
+      };
+      try { sessionStorage.setItem(claimKey, JSON.stringify(doorClaim)); } catch {}
+      const token = await waitForHost(doorClaim);
+      if (!token) return;
+      return takeSeat('__door__', token, prefs, audio, camera);
+    });
+  };
 }
 
 async function waitForHost(claim) {
@@ -527,6 +727,8 @@ async function openInvitation(code) {
 
 function prepareEntry(code, info, seat = null, isPrivate = false) {
   setDoorScene('valley');
+  show('door-auth', false);
+  show('door-auth-pending', false);
   const name = el('guest-name');
   const mic = el('door-auto-audio');
   const cam = el('door-auto-video');
@@ -764,6 +966,16 @@ function renderHouse(house) {
   }
   state.house = house;
   el('house-title').textContent = house.house_name;
+  const addrPill = el('house-address-pill');
+  if (addrPill) {
+    const isManaged = house.connection_mode === 'managed_cloud';
+    const showPill = isManaged && (Boolean(house.slug) || house.is_owner);
+    show('house-address-pill', showPill);
+    if (showPill) {
+      addrPill.textContent = house.slug ? `${house.slug}.familycardhouse.com` : 'Claim a web address';
+      addrPill.dataset.copyUrl = house.slug ? house.house_url : '';
+    }
+  }
   show('btn-host-drawer', house.is_admin);
   show('menu-open-host', house.is_admin);
   video.configure({
@@ -831,7 +1043,10 @@ function renderSeats() {
     if (seat) {
       const self = seat.id === h.your_seat_id;
       const host = seat.role === 'host' && seat.name.toLowerCase() !== 'host';
-      const role = host ? (self ? 'You · Host' : 'Host') : self ? 'You' : '';
+      const coHost = seat.role === 'co_host';
+      const role = host ? (self ? 'You · Host' : 'Host')
+        : coHost ? (self ? 'You · Co-host' : 'Co-host')
+          : self ? 'You' : '';
       const online = seats.includes(seat);
       const options = {
         isSelf: self, isOnline: online, mediaState: video.getSeatMediaState(seat.id),
@@ -1162,9 +1377,10 @@ async function refreshAdmin() {
     const updated = await json('/api/house');
     if (version !== adminVersion || updated.house_id !== state.house.house_id) return;
     if (updated.game_id !== state.house.game_id) return;
-    for (const key of ['is_admin', 'pending_admissions', 'invite_url', 'require_host_admission', 'seats']) {
-      state.house[key] = updated[key];
+    for (const key of ['is_admin', 'is_owner', 'your_role', 'house_name', 'slug', 'house_url', 'pending_admissions', 'invite_url', 'require_host_admission', 'seats']) {
+      if (updated[key] !== undefined) state.house[key] = updated[key];
     }
+    el('house-title').textContent = state.house.house_name;
     show('btn-host-drawer', updated.is_admin);
     show('menu-open-host', updated.is_admin);
     renderSeats();
@@ -1235,6 +1451,7 @@ function adminButton(label, path, work, danger = false, status = 'host-status') 
 function seatRow(seat, self, online) {
   const item = element('li');
   const name = seat.name;
+  const isOwner = state.house?.is_owner !== false;
   const status = seat.role === 'host' && name.toLowerCase() !== 'host' ? 'Host'
     : seat.role === 'co_host' ? 'Co-host' : online || seat.id === self ? 'Here' : 'Away';
   const title = element('span');
@@ -1252,14 +1469,36 @@ function seatRow(seat, self, online) {
   const summary = element('summary');
   summary.append(title, where);
   const actions = element('div', 'sheet-stack');
+  if (isOwner) {
+    const roleRow = element('label', 'seat-role-row');
+    const copy = element('span');
+    copy.append(element('strong', '', 'Co-host'), element('small', '', 'Can open games, deal, and let family in'));
+    const sw = element('input', 'switch');
+    sw.type = 'checkbox';
+    sw.checked = seat.role === 'co_host';
+    sw.onchange = () => attempt(sw, 'host-status', async () => {
+      const nextRole = sw.checked ? 'co_host' : 'player';
+      try {
+        await json('/api/admin/role/' + seat.id, 'POST', { role: nextRole });
+        el('host-status').textContent = sw.checked ? `${name} can now host games.` : `${name} is now a regular guest.`;
+        await refreshAdmin();
+      } catch (err) {
+        sw.checked = !sw.checked;
+        throw err;
+      }
+    });
+    roleRow.append(copy, sw);
+    actions.append(roleRow);
+  }
   actions.append(
     adminButton('Help switch device', 'takeover/' + seat.id, async submit => {
       if (!await confirmChoice({
         title: 'Move ' + name + '’s seat?', action: 'Make a seat link',
         message: 'The old device will disconnect. Share the new link only with ' + name + '. It opens the same hand.',
       })) return;
-      const link = new URL(state.house.invite_url || location.href);
-      if (!link.searchParams.has('invite')) link.pathname = housePath + '/';
+      const link = new URL(state.house.house_url || state.house.invite_url || location.href);
+      if (!state.house.slug && !link.searchParams.has('invite')) link.pathname = housePath + '/';
+      else if (state.house.slug) link.pathname = '/';
       link.search = '';
       const result = await submit();
       link.hash = new URLSearchParams({ seat: result.seat.session_token });
@@ -1276,23 +1515,27 @@ function seatRow(seat, self, online) {
       const dd = el('device-dialog');
       openModalDialog(dd, { dismissible: true, initialFocus: dd.querySelector('.sheet-head button') });
     }),
-    adminButton('Hand down the house', 'hand-down/' + seat.id, async submit => {
-      if (!await confirmChoice({
-        title: 'Make ' + name + ' the host?', action: 'Hand down the house', danger: true,
-        message: name + ' will be the host. The current host stays as a co-host. The house stays on this computer.',
-      })) return;
-      await submit();
-      el('host-status').textContent = name + ' is now the host.';
-    }),
-    adminButton('Remove', 'kick/' + seat.id, async submit => {
-      if (!await confirmChoice({
-        title: 'Remove ' + name + '?', action: 'Remove seat', danger: true,
-        message: name + ' will lose this seat and need an invitation to return.' +
-          (state.activeView && !state.activeView.finished ? ' The current game may have to end.' : ''),
-      })) return;
-      await submit();
-    }, true),
   );
+  if (isOwner) {
+    actions.append(
+      adminButton('Hand down the house', 'hand-down/' + seat.id, async submit => {
+        if (!await confirmChoice({
+          title: 'Make ' + name + ' the host?', action: 'Hand down the house', danger: true,
+          message: name + ' will be the host. The current host stays as a co-host.',
+        })) return;
+        await submit();
+        el('host-status').textContent = name + ' is now the host.';
+      }),
+      adminButton('Remove', 'kick/' + seat.id, async submit => {
+        if (!await confirmChoice({
+          title: 'Remove ' + name + '?', action: 'Remove seat', danger: true,
+          message: name + ' will lose this seat and need an invitation to return.' +
+            (state.activeView && !state.activeView.finished ? ' The current game may have to end.' : ''),
+        })) return;
+        await submit();
+      }, true),
+    );
+  }
   details.append(summary, actions);
   item.append(details);
   return item;
@@ -1334,8 +1577,24 @@ function renderStewardship() {
   el('host-invite-url').placeholder = 'Replace expired links below';
   const toggle = el('host-require-admit');
   if (!toggle.disabled) toggle.checked = Boolean(h.require_host_admission);
+  const isManaged = h.connection_mode === 'managed_cloud';
+  const isOwner = h.is_owner !== false;
+  show('house-address-section', isManaged);
+  if (isManaged) {
+    const urlText = h.house_url || (location.origin + housePath);
+    el('host-address-display').textContent = urlText.replace(/^https?:\/\//, '');
+    show('host-share-address', Boolean(navigator.share && !invoke));
+    show('host-edit-identity', isOwner);
+    const nameField = el('host-edit-name');
+    const slugField = el('host-edit-slug');
+    if (document.activeElement !== nameField) nameField.value = h.house_name || '';
+    if (document.activeElement !== slugField) slugField.value = h.slug || '';
+  }
+  show('host-export', isOwner);
+  show('host-import', isOwner);
+  show('host-delete-cloud', isManaged && isOwner);
   show('host-update', Boolean(invoke));
-  const note = h.connection_mode === 'managed_cloud'
+  const note = isManaged
     ? 'This house stays open even when you leave.'
     : invoke ? 'This laptop is the server. Keep it awake while everyone plays.'
       : 'Keep the host computer awake while everyone plays.';
@@ -1356,7 +1615,7 @@ function renderStewardship() {
   }
 
   const online = new Set(h.online_seat_ids);
-  const nextSeats = JSON.stringify([h.your_seat_id, h.seats, h.online_seat_ids]);
+  const nextSeats = JSON.stringify([h.your_seat_id, h.is_owner, h.seats, h.online_seat_ids]);
   if (previousSeats !== nextSeats) {
     previousSeats = nextSeats;
     const roster = el('regulars');
@@ -1464,6 +1723,135 @@ function bindHouse() {
   });
   el('host-export').onclick = e => attempt(e.currentTarget, 'backup-status', exportHouse);
   el('host-update').onclick = e => attempt(e.currentTarget, 'backup-status', checkForUpdates);
+
+  const addrPill = el('house-address-pill');
+  if (addrPill) {
+    addrPill.onclick = async () => {
+      const url = addrPill.dataset.copyUrl;
+      if (!url) {
+        openHouse();
+        const editor = el('host-edit-identity');
+        if (editor) editor.open = true;
+        el('host-edit-slug')?.focus();
+        return;
+      }
+      try {
+        await navigator.clipboard.writeText(url);
+        const orig = addrPill.textContent;
+        addrPill.textContent = 'Copied ' + orig;
+        setTimeout(() => {
+          if (state.house?.slug) addrPill.textContent = `${state.house.slug}.familycardhouse.com`;
+        }, 1800);
+      } catch {
+        openHouse();
+      }
+    };
+  }
+
+  el('host-copy-address').onclick = async () => {
+    const url = state.house?.house_url || (location.origin + housePath);
+    try {
+      await navigator.clipboard.writeText(url);
+      el('host-address-status').textContent = 'House address copied.';
+    } catch {
+      el('host-address-status').textContent = url;
+    }
+  };
+  el('host-share-address').onclick = async () => {
+    const url = state.house?.house_url || (location.origin + housePath);
+    try {
+      await navigator.share({
+        title: state.house?.house_name || 'Family Card House',
+        text: `Visit ${state.house?.house_name || 'our Family Card House'} anytime:`,
+        url,
+      });
+    } catch (err) {
+      if (err?.name !== 'AbortError') el('host-copy-address').click();
+    }
+  };
+
+  let slugCheckTimer = null;
+  let slugCheckSeq = 0;
+  const slugInput = el('host-edit-slug');
+  const slugCheckEl = el('host-slug-check');
+  slugInput.oninput = () => {
+    const raw = slugInput.value.trim().toLowerCase().replace(/[^a-z0-9-]/g, '');
+    if (slugInput.value !== raw) slugInput.value = raw;
+    clearTimeout(slugCheckTimer);
+    slugCheckEl.className = 'muted';
+    if (!raw) {
+      slugCheckEl.textContent = '';
+      return;
+    }
+    if (raw === state.house?.slug) {
+      slugCheckEl.textContent = `${raw}.familycardhouse.com is your current address.`;
+      slugCheckEl.className = 'muted is-ok';
+      return;
+    }
+    slugCheckEl.textContent = 'Checking availability…';
+    const seq = ++slugCheckSeq;
+    slugCheckTimer = setTimeout(async () => {
+      try {
+        const res = await json(
+          `/api/slug-available?slug=${encodeURIComponent(raw)}&house_id=${encodeURIComponent(state.house?.house_id || '')}`,
+        );
+        if (seq !== slugCheckSeq) return;
+        if (res.available) {
+          slugCheckEl.textContent = `${res.slug}.familycardhouse.com is available.`;
+          slugCheckEl.className = 'muted is-ok';
+        } else {
+          slugCheckEl.textContent = res.message || 'That address isn’t available.';
+          slugCheckEl.className = 'muted is-bad';
+        }
+      } catch {
+        if (seq === slugCheckSeq) slugCheckEl.textContent = '';
+      }
+    }, 260);
+  };
+
+  el('host-save-identity').onclick = e => attempt(e.currentTarget, 'host-address-status', async () => {
+    const name = el('host-edit-name').value.trim();
+    const slug = el('host-edit-slug').value.trim().toLowerCase();
+    const payload = {};
+    if (name && name !== state.house.house_name) payload.name = name;
+    if (slug !== (state.house.slug || '')) payload.slug = slug || null;
+    if (!Object.keys(payload).length) {
+      el('host-address-status').textContent = 'No changes to save.';
+      return;
+    }
+    const res = await json('/api/admin/house', 'PUT', payload);
+    state.house.house_name = res.name;
+    state.house.slug = res.slug;
+    state.house.house_url = res.house_url;
+    el('house-title').textContent = res.name;
+    el('host-edit-identity').open = false;
+    slugCheckEl.textContent = '';
+    el('host-address-status').textContent = res.slug
+      ? `Saved. Your front door is ${res.slug}.familycardhouse.com.`
+      : 'House name updated.';
+    renderHouse(state.house);
+  });
+
+  el('host-delete-cloud').onclick = e => attempt(e.currentTarget, 'backup-status', async () => {
+    if (!await confirmChoice({
+      title: 'Close & delete this cloud house?',
+      action: 'Delete cloud house',
+      danger: true,
+      message: 'This permanently erases the house, seats, scores, and web address from our servers. Save a copy first if you want a backup. Manage billing in Apple Settings.',
+    })) return;
+    await request('/api/admin/house', 'DELETE');
+    clearTimeout(state.reconnectTimer);
+    state.ws?.close();
+    state.ws = null;
+    video.leave();
+    rememberSeat(null);
+    document.querySelectorAll('dialog[open]').forEach(d => d.close());
+    show('app-shell', false);
+    show('doorway', true);
+    setDoorScene('house-closed');
+    drawInvitation('Family Card House', null);
+    notice('This cloud house has been deleted.');
+  });
   const file = el('house-file');
   el('host-import').onclick = e => {
     if (!invoke) return file.click();
@@ -1493,11 +1881,157 @@ function updatePrefs(prefs) {
   if (inGame()) renderGameView(state.activeView);
 }
 
+function buildSettingsAuthSection({ close }) {
+  const h = state.house;
+  if (!h || h.connection_mode !== 'managed_cloud') return null;
+
+  const heading = element('h3', '', 'Your chair on other devices');
+  const group = element('div', 'sheet-group settings-auth-well');
+  group.append(element('p', 'muted', 'Sign in on your phone, tablet, or laptop so you walk straight back to your chair.'));
+
+  const list = element('div', 'settings-auth-list');
+  const status = element('p', 'muted');
+  status.setAttribute('role', 'status');
+
+  const refreshIdentities = async () => {
+    list.replaceChildren(element('p', 'muted', 'Checking saved sign-in keys…'));
+    try {
+      const data = await json('/api/auth/identities');
+      list.replaceChildren();
+      const items = [
+        ...(data.passkeys || []).map(p => ({
+          kind: 'passkey',
+          id: p.credential_id,
+          title: p.label || 'Passkey',
+          sub: 'Passkey',
+        })),
+        ...(data.identities || []).map(i => ({
+          kind: 'oidc',
+          provider: i.provider,
+          title: i.provider === 'apple' ? 'Apple' : 'Google',
+          sub: i.label || (i.provider === 'apple' ? 'Sign in with Apple' : 'Sign in with Google'),
+        })),
+      ];
+      if (!items.length) {
+        list.append(element('p', 'muted', 'No passkey or account linked yet.'));
+        return;
+      }
+      for (const item of items) {
+        const row = element('div', 'settings-auth-item');
+        const info = element('span');
+        info.append(element('strong', '', item.title), ' · ', element('span', 'muted', item.sub));
+        const removeBtn = element('button', 'plain danger', 'Remove');
+        removeBtn.type = 'button';
+        removeBtn.onclick = async () => {
+          removeBtn.disabled = true;
+          status.textContent = '';
+          try {
+            await json('/api/auth/identities/remove', 'POST', item.kind === 'passkey'
+              ? { type: 'passkey', credential_id: item.id }
+              : { type: 'oidc', provider: item.provider });
+            status.textContent = `${item.title} removed.`;
+            await refreshIdentities();
+          } catch (err) {
+            status.textContent = err.message || 'Couldn’t remove that sign-in.';
+            removeBtn.disabled = false;
+          }
+        };
+        row.append(info, removeBtn);
+        list.append(row);
+      }
+    } catch {
+      list.replaceChildren(element('p', 'muted', 'Couldn’t load linked sign-ins right now.'));
+    }
+  };
+
+  const actions = element('div', 'settings-auth-actions');
+  if (supportsPasskeys()) {
+    const pkBtn = element('button', 'btn primary', 'Add a Passkey for this device');
+    pkBtn.type = 'button';
+    pkBtn.onclick = async () => {
+      pkBtn.disabled = true;
+      status.textContent = '';
+      try {
+        const res = await registerPasskey(json, { label: defaultDeviceLabel() });
+        if (!res?.cancelled) {
+          status.textContent = 'Passkey saved. You can sign straight in from your devices.';
+          await refreshIdentities();
+        }
+      } catch (err) {
+        status.textContent = err.message || 'Couldn’t save passkey.';
+      } finally {
+        pkBtn.disabled = false;
+      }
+    };
+    actions.append(pkBtn);
+  }
+
+  const providers = h.auth_providers || {};
+  if (providers.apple_web || providers.google) {
+    const provRow = element('div', 'settings-auth-providers');
+    const startLink = async (provider, btn) => {
+      btn.disabled = true;
+      status.textContent = '';
+      try {
+        const { link_ticket } = await json('/api/auth/link-intent', 'POST', {});
+        location.assign(buildOAuthStartUrl({
+          provider,
+          authOrigin: h.auth_origin,
+          houseTarget: h.slug || h.house_id,
+          mode: 'link',
+          linkTicket: link_ticket,
+        }));
+      } catch (err) {
+        status.textContent = err.message || 'Couldn’t start sign-in.';
+        btn.disabled = false;
+      }
+    };
+    if (providers.apple_web) {
+      const appleBtn = element('button', 'btn subtle', 'Link Apple');
+      appleBtn.type = 'button';
+      appleBtn.onclick = () => startLink('apple', appleBtn);
+      provRow.append(appleBtn);
+    }
+    if (providers.google) {
+      const googleBtn = element('button', 'btn subtle', 'Link Google');
+      googleBtn.type = 'button';
+      googleBtn.onclick = () => startLink('google', googleBtn);
+      provRow.append(googleBtn);
+    }
+    actions.append(provRow);
+  }
+
+  const signOutBtn = element('button', 'plain', 'Sign out on this browser');
+  signOutBtn.type = 'button';
+  signOutBtn.onclick = async () => {
+    if (!await confirmChoice({
+      title: 'Sign out on this browser?',
+      action: 'Sign out',
+      message: 'Your chair stays in the house. You can sign back in anytime with your passkey, Apple, or Google.',
+    })) return;
+    close();
+    clearTimeout(state.reconnectTimer);
+    video.leave();
+    state.ws?.close();
+    state.ws = null;
+    rememberSeat(null);
+    const porch = await json('/api/porch').catch(() => null);
+    if (porch?.managed) return showPorch(porch);
+    showDoorway(null, 'Signed out on this browser.');
+  };
+  actions.append(signOutBtn);
+
+  group.append(list, actions, status);
+  refreshIdentities();
+  return [heading, group];
+}
+
 function openSettingsDialog() {
   openSettings({
     prefs: { ...state.prefs, display_name: state.prefs.display_name || myself()?.name || '' },
     kind: inGame() ? state.activeView.kind : state.selectedGame,
     onChange: updatePrefs,
+    extraSection: state.house?.connection_mode === 'managed_cloud' ? buildSettingsAuthSection : null,
   });
 }
 
