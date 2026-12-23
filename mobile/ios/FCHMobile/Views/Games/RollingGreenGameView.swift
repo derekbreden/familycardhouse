@@ -24,9 +24,10 @@ struct RollingGreenHandLayout {
         let reserve: CGFloat = inPlay && held > 0 ? 1.18 : 0
         let stride: CGFloat = twoRows ? 0.47 : 0.44
         let cap: CGFloat = short ? 64 : twoRows ? 82 : stacked && width < 550 ? 102 : 122
+        let rowSpacing: CGFloat = twoRows ? 0.96 : 0
         let w = min(cap, span / (1 + reserve + stride * CGFloat(mainCount - 1)),
-                    heightLimit / (twoRows ? 2.04 : 1.23))
-        let rowGap = twoRows ? w * 0.96 : 0
+                    (heightLimit - 4) / (1.46 + 0.19 + rowSpacing))
+        let rowGap = w * rowSpacing
         let lift = min(20, w * 0.19)
         let extra = hasDraw && held > 0 ? reserve * w : 0
         let direction: CGFloat = leftHanded ? -1 : 1
@@ -603,9 +604,12 @@ struct RollingGreenGameView: View {
     }
 
     private func postSelectionToastIfNeeded() {
-        guard isMyTurn, !selectedCardIDs.isEmpty, let toastCenter else { return }
+        guard let toastCenter else { return }
+        if let key = toastCenter.current?.key, key.hasPrefix("rg:hint:") || key.hasPrefix("rg:pick-one:") {
+            toastCenter.clear(resetKey: true)
+        }
+        guard isMyTurn, !selectedCardIDs.isEmpty, !isValidGroupSelection else { return }
         let picked = selectedCardsInOrder
-        if isValidGroupSelection { return }
         if state.legal.discard && picked.count == 1 {
             if state.legal.layDown && state.yourHand.count > 3 {
                 toastCenter.post(
@@ -1672,7 +1676,7 @@ private struct RollingGreenHandCardView: View {
     }
 
     var body: some View {
-        let highlighted = isSelected || (canSwipeUp && isSwipingUp && -dragOffset > 30)
+        let highlighted = isSelected || (canSwipeUp && isSwipingUp && -dragOffset > 36)
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
 
         let visual = CardPaperView(

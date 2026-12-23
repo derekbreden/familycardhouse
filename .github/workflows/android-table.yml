@@ -4,13 +4,14 @@ on:
   workflow_dispatch:
     inputs:
       flow:
-        description: Play four-point Pitch, follow the five-player kitty, or check turns and scores in Tiles
+        description: Check Pitch, the five-player kitty, Tiles, or a Rolling Green draw and discard
         type: choice
         default: classic
         options:
           - classic
           - exchange
           - tiles
+          - rolling
 
 permissions:
   contents: read

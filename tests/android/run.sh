@@ -12,6 +12,8 @@ if [[ $flow == exchange ]]; then
   last=09-lead
 elif [[ $flow == tiles ]]; then
   last=06-sheet
+elif [[ $flow == rolling ]]; then
+  last=06-discarded
 fi
 out=artifacts/android-table
 app=com.familycardhouse.android

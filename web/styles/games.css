@@ -3015,7 +3015,7 @@ body.in-game:has(.rg-surface) #again {
   .rg-card:not(:disabled):hover span {
     box-shadow: 0 0 0 2px #183641, 0 0 0 5px #fff4c2, 0 6px 10px #0b2828af;
   }
-  .rg-card[aria-pressed="true"]:not(:disabled):hover span {
+  .rg-card[aria-pressed="true"]:not(:disabled, [data-zone="mine"]):hover span {
     box-shadow: 0 0 0 3px #183641, 0 0 0 7px #fff0c1, 0 9px 13px #0b2828af;
   }
   .rg-card[data-zone="ring"]:not(:disabled):hover {
@@ -3024,6 +3024,29 @@ body.in-game:has(.rg-surface) #again {
   .rg-cloth.is-counting .rg-card[data-zone="laid"]:not(:disabled):hover i + i {
     filter: none;
   }
+}
+
+/* Keep both ends of a second tap inside the lifted card. */
+.rg-card[data-zone="mine"][aria-pressed="true"]::after {
+  content: "";
+  position: absolute;
+  inset: 100% 0 auto;
+  height: var(--rg-lift);
+}
+.rg-card[data-zone="mine"]:disabled i + i {
+  filter: brightness(.855) saturate(.94);
+}
+.rg-card[data-zone="mine"][aria-pressed="false"] i + i {
+  box-shadow: inset 0 1px #9ac5fd, inset 0 5px #105bc6;
+}
+.rg-card[data-zone="mine"]:is([aria-pressed="true"], .ready) span {
+  box-shadow: 0 0 0 2px #173833, 0 0 0 5px var(--rg-gold), 0 8px 15px #001e18a1;
+}
+.rg-card[data-zone="mine"].pulling { z-index: 1400 !important; }
+.rg-card:not(.pulling) i.tucked { background-image: var(--rg-corner) !important; }
+.rg-card[data-zone="mine"].ready i + i { box-shadow: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .rg-card[data-zone="mine"] i + i { transition: filter .25s ease; }
 }
 
 .rg-actions {
@@ -3057,6 +3080,19 @@ body.in-game:has(.rg-surface) #again {
   gap: 10px;
 }
 .rg-ctrl:not(:has(button:not([hidden]))) { display: none; }
+.rg-actions.in-play {
+  bottom: calc(var(--rg-hand-height) + env(safe-area-inset-bottom));
+  height: var(--rg-choice-height);
+  border: none;
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+  pointer-events: none;
+}
+.rg-actions.in-play button { pointer-events: auto; }
+.rg-actions.in-play .rg-press { border-radius: 12px; min-height: 44px; }
+.rg-surface:has(.rg-actions.in-play) .rg-cloth { margin-bottom: env(safe-area-inset-bottom); }
 .rg-actions.is-between {
   padding: 0;
   border: 0;

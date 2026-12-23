@@ -106,7 +106,7 @@ function center({ rank, suit, joker }) {
   return positions.map(([x, y]) => spot(suit, x, y, 30, y > 126)).join("");
 }
 
-export function face({ face }, { layer, color } = {}) {
+export function face({ face }, { layer, color, fan } = {}) {
   const { rank, suit, joker } = face;
   if (!joker && (!Object.hasOwn(shapes, suit) || !Object.hasOwn(RANK_LABELS, rank))) return '';
   const label = RANK_LABELS[rank];
@@ -119,10 +119,16 @@ export function face({ face }, { layer, color } = {}) {
   const cls = joker ? (isHigh ? "joker joker-hi" : "joker joker-lo") : suit;
   const ink = color || (joker ? (isHigh ? "#50236f" : "#353535")
     : ["diamonds", "hearts"].includes(suit) ? "#b61d2a" : "#0b2931");
-  const art = layer === 'corner' ? '' : `<g class="pc-art">${center(face)}</g>`;
+  const shift = fan?.left ? ' transform="translate(-28 0)"' : '';
+  const art = layer === 'corner' ? '' : `<g class="pc-art"${shift}>${center(face)}</g>`;
+  const inset = fan?.inset ?? 29;
+  const corner = fan
+    ? `translate(${fan.left ? 180 - inset : inset} 10) scale(${fan.scale}) translate(-29 0)`
+    : 'translate(0 2)';
+  const foot = fan?.left ? 'translate(30 252) scale(-.51)' : 'rotate(180 90 126) scale(.51)';
   const indices = layer === 'center' ? '' : `<g class="pc-indices" fill="currentColor" text-anchor="middle" font-family="Helvetica Neue,Arial,sans-serif" font-weight="700">
-    <g transform="translate(0 2)">${index}</g>
-    ${layer === 'corner' ? '' : `<g transform="rotate(180 90 126) scale(.51)">${index}</g>`}
+    <g transform="${corner}">${index}</g>
+    ${layer === 'corner' ? '' : `<g transform="${foot}">${index}</g>`}
   </g>`;
   return `<svg xmlns="http://www.w3.org/2000/svg" color="${ink}" class="paper ${cls}" viewBox="0 0 180 252" aria-hidden="true">${art}${indices}</svg>`;
 }

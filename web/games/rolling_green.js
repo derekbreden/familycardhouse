@@ -60,9 +60,10 @@ function deckBackUrl(deckIndex) {
   return backUrlCache.get(idx);
 }
 
-function cardFaceInfo(card, highContrast = false) {
+function cardFaceInfo(card, highContrast = false, fan = null) {
   const p = cardParts(card);
-  const key = `${p.isJoker ? (p.isHighJoker ? 'jh' : 'jl') : `${p.rankKey}_${p.suitKey}`}:${highContrast ? 1 : 0}`;
+  const print = fan ? `${fan.left}:${fan.scale}:${fan.inset}` : 'table';
+  const key = `${p.isJoker ? (p.isHighJoker ? 'jh' : 'jl') : `${p.rankKey}_${p.suitKey}`}:${highContrast ? 1 : 0}:${print}`;
   if (!faceDataCache.has(key)) {
     const drawing = p.isJoker
       ? { joker: p.isHighJoker ? 'high' : 'low' }
@@ -74,7 +75,7 @@ function cardFaceInfo(card, highContrast = false) {
       else if (p.suitKey === 'hearts') color = '#c41e2e';
       else if (p.suitKey === 'spades') color = '#151918';
     }
-    const rawSvg = face({ face: drawing }, { color })
+    const rawSvg = face({ face: drawing }, { color, fan, layer: fan?.inset ? 'corner' : undefined })
       .replace(/color="([^"]+)"/, 'color="$1" style="color:$1"');
     const dataUri = `data:image/svg+xml,${encodeURIComponent(rawSvg)}`;
     faceDataCache.set(key, { key, dataUri, cssUrl: `url("${dataUri}")` });
@@ -169,6 +170,45 @@ function orderedHandCards(handRaw, drawnCardId, sortMode = 'bySuit') {
   const sorted = orderRollingGreenHand(rest, sortMode).map((x) => x.card);
   if (drawn) sorted.push(drawn);
   return sorted;
+}
+
+// Mirror the paper and its exposed corners together. A draw sits outside the
+// sorted rows, so taking the ninth or fourteenth card never moves a card between rows.
+export function rollingGreenHandLayout({ width, heightLimit, count, hasDraw, left, stack, short, inPlay }) {
+  const held = count - (hasDraw ? 1 : 0);
+  const twoRows = stack && width <= 540 && held >= 8;
+  const back = twoRows ? Math.ceil(held / 2) : 0;
+  const longest = Math.max(1, back, held - back);
+  const span = width * (stack ? 0.92 : 0.94);
+  const reserve = inPlay && held > 0 ? 1.18 : 0;
+  const cap = short ? 64 : twoRows ? 82 : stack && width < 550 ? 102 : 122;
+  const rowSpacing = twoRows ? 0.96 : 0;
+  const w = Math.min(cap, span / (1 + reserve + (twoRows ? 0.47 : 0.44) * (longest - 1)),
+    (heightLimit - 4) / (1.46 + 0.19 + rowSpacing));
+  const rowGap = w * rowSpacing;
+  const lift = Math.min(20, w * 0.19);
+  const extra = hasDraw ? reserve * w : 0;
+  const dir = left ? -1 : 1;
+  const step = Math.min(w * 1.045, (span - extra - w) / Math.max(1, longest - 1));
+  const reach = (longest - 1) * step + w;
+  const height = count ? Math.min(heightLimit, w * 1.46 + lift + rowGap + 4) : 0;
+  const slots = Array.from({ length: count }, (_, index) => {
+    const drawn = index === held;
+    const n = index < back ? back : held - back;
+    const i = index < back ? index : index - back;
+    const offset = centered(i, n);
+    const tilt = drawn ? 0.8 : offset / Math.max(1, n / 2);
+    const dx = drawn ? (reach + extra - w) / 2 : offset * step - extra / 2;
+    const dy = drawn ? rowGap / 2 : index < back ? 0 : rowGap;
+    const indexOnly = !drawn && i < n - 1 && step < w * 0.62;
+    return {
+      x: dir * dx, y: lift + 2 + dy + tilt * tilt * w * 0.035 + w * 0.7,
+      rotation: dir * tilt * (twoRows ? 2.6 : 3.4) * Math.PI / 180,
+      lift: back && !drawn && index >= back ? w * 0.135 : lift,
+      inset: indexOnly ? Math.min(45, Math.round(90 * step / w)) : null,
+    };
+  });
+  return { w, height, slots };
 }
 
 // Gentle tabletop wood-knock audio & double gold ripple
@@ -840,6 +880,7 @@ export function renderRollingGreen(root, view, ctx) {
 
   const clearSelection = () => {
     if (!rgState.pick.length && rgState.targetId == null) return;
+    if (rgState.pick.length) clearTableToast(root, { resetKey: true });
     rgState.pick = [];
     rgState.targetId = null;
     rgState.latest?.layout(false);
@@ -1014,25 +1055,55 @@ export function renderRollingGreen(root, view, ctx) {
       skipClick = false;
       rgState.latest?.touchSprite(info);
     };
+    let returnMotion;
+    const releaseHand = () => {
+      if (el.style.translate && !prefersReducedMotion()) {
+        returnMotion = el.animate([{ translate: el.style.translate }, { translate: '0 0' }],
+          { duration: 170, easing: 'ease-out' });
+      }
+      hold = null;
+      el.classList.remove('pulling', 'ready');
+      el.style.removeProperty('translate');
+    };
     el.onpointerdown = (e) => {
-      if ((e.button !== 0 && e.pointerType === 'mouse') || el.disabled) return;
-      hold = { x: e.clientX, y: e.clientY, id: e.pointerId };
+      if (!e.isPrimary || e.button !== 0 || el.disabled) return;
       skipClick = false;
+      if (info.readable) return;
+      returnMotion?.cancel();
+      hold = { x: e.clientX, y: e.clientY, id: e.pointerId, zone: info.zone, max: 0 };
       el.setPointerCapture?.(e.pointerId);
+    };
+    el.onpointermove = (e) => {
+      if (hold?.id !== e.pointerId || hold.zone !== 'mine') return;
+      const up = hold.y - e.clientY;
+      const across = Math.abs(e.clientX - hold.x);
+      hold.max = Math.max(hold.max, Math.hypot(up, across));
+      const pulling = up >= 28 && up > across * 1.15;
+      el.classList.toggle('pulling', pulling);
+      el.classList.toggle('ready', pulling && up > 36);
+      el.style.translate = pulling ? `0 ${px(-Math.min(up, 64))}` : '';
     };
     el.onpointerup = (e) => {
       const q = hold;
-      hold = null;
-      if (!q || q.id !== e.pointerId) return;
+      if (q?.id !== e.pointerId) return;
+      releaseHand();
       const dy = q.y - e.clientY;
       const dx = Math.abs(q.x - e.clientX);
-      if (dy > 29 && dx < Math.max(75, dy * 1.3)) {
-        if (rgState.latest?.swipeUpSprite(info)) {
-          skipClick = true;
-        }
+      if (q.zone !== info.zone || el.disabled) {
+        skipClick = true;
+      } else if (q.zone === 'mine') {
+        // Returning to the starting point after a swipe must never count as the second tap.
+        skipClick = Math.max(q.max, Math.hypot(dx, dy)) >= 28;
+        if (dy > Math.max(36, dx * 1.15)) rgState.latest?.swipeUpSprite(info);
+      } else if (dy > 29 && dx < Math.max(75, dy * 1.3)) {
+        skipClick = rgState.latest?.swipeUpSprite(info);
       }
     };
-    el.onpointercancel = () => { hold = null; };
+    el.onpointercancel = el.onlostpointercapture = (e) => {
+      if (hold?.id !== e.pointerId) return;
+      skipClick = true;
+      releaseHand();
+    };
     el.onkeydown = (e) => {
       if (info.zone === 'ring' && e.key.startsWith('Arrow')) {
         e.preventDefault();
@@ -1207,6 +1278,7 @@ export function renderRollingGreen(root, view, ctx) {
     if (rgState.pick.length) {
       const cards = pickedCards();
       if (canLaySelection(cards)) {
+        clearTableToast(root, { resetKey: true });
         setPrimary(`Lay down ${cards.length}`, () => commitAction({ action: 'lay_down', card_ids: [...rgState.pick] }));
       } else if (legal.discard && cards.length === 1) {
         if (legal.lay_down && hand.length >= 4) {
@@ -1292,44 +1364,8 @@ export function renderRollingGreen(root, view, ctx) {
       `${titleText}. ${roundName} and jokers are wild. Open score sheet.`,
     );
 
-    const twoRows = Boolean(stack && W <= 540 && hand.length >= 9);
-    const maxHandSpan = stack ? W * 0.925 : W * 0.87;
-    let own;
-    let my;
-    let ny;
-    let twoRowMetrics = null;
-
-    if (twoRows) {
-      const topCount = Math.floor(hand.length / 2);
-      const botCount = hand.length - topCount;
-      const rowMax = Math.max(topCount, botCount);
-      own = Math.min(
-        82,
-        H * 0.132,
-        maxHandSpan / (1 + 0.56 * Math.max(0, rowMax - 1)),
-      );
-      own = Math.max(52, own);
-      const rowGapY = own * 0.68;
-      const botY = H - own * 0.72 - 12;
-      const topY = botY - rowGapY;
-      my = botY;
-      ny = topY - own * 0.78 - 36;
-      twoRowMetrics = { topCount, botCount, topY, botY };
-    } else {
-      const nForScale = Math.max(hand.length, roundRank + 1, 4);
-      const maxCardW = short ? 60 : (stack && W <= 440 ? 108 : 129);
-      own = Math.min(
-        maxCardW,
-        H * (short ? 0.184 : stack ? 0.191 : 0.178),
-        maxHandSpan / Math.min(5.2, 1.14 + (nForScale - 1) * 0.50),
-      );
-      own = Math.min(own, maxHandSpan / (1 + 0.343 * (nForScale - 1)));
-      my = H - own * 0.744 - (short ? 8 : 14);
-      ny = (isScore || isPlay) && !hand.length
-        ? H - (short ? 46 : 74)
-        : H - own * 1.48 - (short ? 36 : stack ? 54 : 62);
-    }
-
+    const left = prefs?.handedness === 'left';
+    const indexScale = prefs?.index_size === 'extra_large' ? 1.1 : prefs?.index_size === 'standard' ? 0.94 : 1;
     const oppCount = opponents.length;
     const totalSeats = oppCount + 1;
     const wideWings = !stack && !short && W >= 860;
@@ -1345,7 +1381,6 @@ export function renderRollingGreen(root, view, ctx) {
     let topGridGapX = 6;
     let topGridRowH = 96;
     let ringTop = 40;
-    let ringBottom = H - 140;
     let centerLaneW = W - 24;
 
     if (wideWings) {
@@ -1383,18 +1418,7 @@ export function renderRollingGreen(root, view, ctx) {
       filmHeight = Math.round(filmWidth * 0.75);
       centerLaneW = Math.max(380, W - 2 * (filmWidth + 24));
 
-      // Re-fit hand span cleanly inside the center lane between bottom-left (You) and bottom-right wing!
-      const nForScale = Math.max(hand.length, roundRank + 1, 4);
-      const handLane = Math.min(centerLaneW - 24, 720);
-      own = Math.min(
-        122,
-        H * 0.168,
-        handLane / Math.min(5.2, 1.14 + (nForScale - 1) * 0.50),
-        handLane / (1 + 0.343 * (nForScale - 1)),
-      );
-      my = H - own * 0.74 - 14;
       ringTop = topSeats.length ? (10 + filmHeight + (isWash ? 16 : 26)) : 18;
-      ringBottom = isWash || !hand.length ? H - 72 : my - own * 0.74 - 16;
     } else if (stack) {
       // Phone & narrow portrait: ALL seats (peers + You) in a clean uniform top gallery; ring lowered strictly below!
       topGridCols = totalSeats <= 2 ? 2 : totalSeats === 3 ? 3 : totalSeats === 4 ? 2 : totalSeats <= 6 ? 3 : 4;
@@ -1408,9 +1432,6 @@ export function renderRollingGreen(root, view, ctx) {
       filmHeight = Math.max(68, Math.min(maxHByAspect, maxHByViewport, 186));
       topGridRowH = filmHeight + rowMeta;
       ringTop = 6 + topGridRows * topGridRowH + (isWash ? 10 : 14);
-      ringBottom = isWash || !hand.length
-        ? H - 76
-        : (twoRowMetrics ? twoRowMetrics.topY - own * 0.74 - 14 : my - own * 0.74 - 14);
     } else {
       // Landscape phone / compact wide: symmetrical left & right rails (You bottom-left)
       const allIds = [...opponents.map((s) => s.id), me];
@@ -1423,8 +1444,23 @@ export function renderRollingGreen(root, view, ctx) {
       filmWidth = Math.max(72, Math.min(132, Math.round(filmHeight * 1.42), Math.floor(W * 0.16)));
       centerLaneW = Math.max(260, W - 2 * (filmWidth + 16));
       ringTop = 10;
-      ringBottom = isWash || !hand.length ? H - 54 : my - own * 0.74 - 10;
     }
+
+    const controls = isPlay ? (short ? 52 : 60) : 0;
+    const foot = isWash ? (short ? 54 : 76) : isScore ? 98 : short ? 8 : 12;
+    const room = H - ringTop - controls - foot;
+    const fan = rollingGreenHandLayout({
+      width: stack ? W : Math.min(820, centerLaneW),
+      heightLimit: Math.max(short ? 62 : 106, room - (short ? 114 : 120)),
+      count: hand.length, hasDraw: isPlay && handById.has(st.drawn_card_id), left, stack, short, inPlay: isPlay,
+    });
+    const own = fan.w;
+    const handTop = H - foot - fan.height;
+    const my = handTop + fan.height / 2;
+    const ringBottom = handTop - controls;
+    shell.actions.classList.toggle('in-play', isPlay);
+    shell.actions.style.setProperty('--rg-hand-height', px(foot + fan.height));
+    shell.actions.style.setProperty('--rg-choice-height', px(controls));
 
     cloth.style.setProperty('--rg-film-height', px(filmHeight));
     cloth.style.setProperty('--rg-film-width', px(filmWidth));
@@ -1443,14 +1479,13 @@ export function renderRollingGreen(root, view, ctx) {
     const rx = isWash
       ? Math.min(centerLaneW * (wideWings ? 0.36 : stack ? 0.37 : 0.35), free * (lowRing ? 1.05 : 0.62))
       : Math.min(centerLaneW * (wideWings ? 0.34 : stack ? 0.38 : 0.34), free * (lowRing ? 1.45 : 0.82));
-    const ry = Math.min(free * (lowRing ? 0.35 : 0.37), rx * (short ? 0.56 : 0.88));
-    const cw = Math.min(rx * (stack ? 0.195 : 0.155), ry * (lowRing ? 0.38 : 0.27), isWash ? 60 : (short ? 40 : 50));
+    const cw = Math.min(rx * (stack ? 0.20 : 0.16), Math.max(16, free * (short ? 0.125 : 0.115)), isWash ? 60 : (short ? 40 : 50));
+    // Outer ring radius is 1.16. Allow for the half-diagonal of a rotating back.
+    const ry = Math.min((free * 0.5 - cw * 0.87 - 1) / 1.16, rx * (short ? 0.56 : 0.88));
     const cx = W / 2;
     const cy = top + free * 0.5;
     const mainW = Math.min(rx * 0.52, ry * (short ? 0.90 : 0.78), short ? 54 : 108);
-    ny = H - filmHeight / 2 - 12;
-
-    shell.geo = { W, H, short, stack, cx, cy, rx, ry, cw, own, my, ny, pw, top, mainW };
+    shell.geo = { cx, cy, rx, ry };
 
     const usedKeys = new Set();
     const incremental = !skip && !reduced && rgState.lastVersion !== null && rgState.lastVersion !== view.version;
@@ -1467,7 +1502,7 @@ export function renderRollingGreen(root, view, ctx) {
     const placeSprite = ({
       key, card, cardId, deckIndex, x, y, w, rotation, z, zone, up,
       enabled = false, caption = '', ownerSeat = null, readable = false,
-      ringDefaultTab = false, origin = null,
+      ringDefaultTab = false, origin = null, slot = null,
     }) => {
       usedKeys.add(key);
       const info = getOrCreateSprite(key, deckIndex);
@@ -1485,10 +1520,20 @@ export function renderRollingGreen(root, view, ctx) {
         el.firstChild.firstChild.style.backgroundImage = deckBackUrl(deckIndex);
       }
       if (up && card) {
-        const fInfo = cardFaceInfo(card, highContrast);
+        const print = slot ? { left, scale: indexScale, inset: slot.inset } : null;
+        const fInfo = cardFaceInfo(card, highContrast, print);
         if (info.faceKey !== fInfo.key) {
           info.faceKey = fInfo.key;
-          el.firstChild.lastChild.style.backgroundImage = fInfo.cssUrl;
+          const paper = el.firstChild.lastChild;
+          if (print?.inset) {
+            const full = cardFaceInfo(card, highContrast, { ...print, inset: null });
+            paper.style.backgroundImage = full.cssUrl;
+            paper.style.setProperty('--rg-corner', fInfo.cssUrl);
+          } else {
+            paper.style.backgroundImage = fInfo.cssUrl;
+            paper.style.removeProperty('--rg-corner');
+          }
+          paper.classList.toggle('tucked', !!print?.inset);
         }
       }
 
@@ -1506,6 +1551,7 @@ export function renderRollingGreen(root, view, ctx) {
       info.z = z;
 
       el.dataset.zone = zone;
+      if (slot) el.style.setProperty('--rg-lift', px(slot.lift));
       if (readable) el.dataset.readable = 'true';
       else delete el.dataset.readable;
 
@@ -1875,81 +1921,27 @@ export function renderRollingGreen(root, view, ctx) {
 
     if (hand.length) {
       const handEnabled = Boolean(isMyTurn && !isLocked() && (legal.lay_down || legal.discard));
-      if (twoRowMetrics) {
-        const { topCount, topY, botY } = twoRowMetrics;
-        const rows = [
-          { cards: hand.slice(0, topCount), y: topY, zBase: 800 },
-          { cards: hand.slice(topCount), y: botY, zBase: 830 },
-        ];
-        const rowSpan = W * 0.92;
-        for (const row of rows) {
-          const n = row.cards.length;
-          if (!n) continue;
-          const step = Math.min(1.04, (rowSpan / own - 1) / Math.max(n - 1, 1));
-          const hasDrawnInRow = st.drawn_card_id != null && row.cards.some((c) => c.id === st.drawn_card_id);
-          const shift = hasDrawnInRow && n > 1
-            ? Math.min(own * 0.14, Math.max(0, rowSpan - own * (1 + step * (n - 1))))
-            : 0;
-          row.cards.forEach((c, idx) => {
-            const r = centered(idx, n);
-            const k = r / Math.max(1, n / 2);
-            const isDrawnCard = st.drawn_card_id === c.id;
-            const xx = cx + r * step * own + (isDrawnCard ? shift / 2 : -shift / 2);
-            const picked = rgState.pick.includes(c.id);
-            const yy = row.y + k * k * own * 0.045 - (picked ? Math.min(18, own * 0.22) : 0);
-            placeSprite({
-              key: `c:${c.id}`,
-              card: c,
-              cardId: c.id,
-              deckIndex: c.deck_index,
-              x: xx,
-              y: yy,
-              w: own,
-              rotation: k * 0.052,
-              z: row.zBase + idx,
-              zone: 'mine',
-              up: true,
-              enabled: handEnabled,
-              caption: cardSpokenName(c) + (isDrawnCard ? ', just drawn' : ''),
-              ownerSeat: me,
-              readable: isScore,
-            });
-          });
-        }
-      } else {
-        const span = Math.min(wideWings ? centerLaneW - 24 : W * (stack ? 0.924 : 0.85), own * 8.6);
-        const step = Math.min(1.055, (span / own - 1) / (hand.length - 1 || 1));
-        const hasDrawn = st.drawn_card_id != null && handById.has(st.drawn_card_id);
-        const shift = hasDrawn && hand.length > 1
-          ? Math.min(own * 0.13, Math.max(0, span - own * (1 + step * (hand.length - 1))))
-          : 0;
-        hand.forEach((c, idx) => {
-          const r = centered(idx, hand.length);
-          const k = r / Math.max(1, hand.length / 2);
-          const isDrawnCard = st.drawn_card_id === c.id;
-          const xx = cx + r * step * own + (isDrawnCard ? shift / 2 : -shift / 2);
-          const picked = rgState.pick.includes(c.id);
-          const yy = my + k * k * own * 0.07 - (picked ? Math.min(short ? 13 : 24, own * 0.22) : 0);
-          placeSprite({
-            key: `c:${c.id}`,
-            card: c,
-            cardId: c.id,
-            deckIndex: c.deck_index,
-            x: xx,
-            y: yy,
-            w: own,
-            rotation: k * 0.073,
-            z: 810 + idx,
-            zone: 'mine',
-            up: true,
-            enabled: handEnabled,
-            caption: cardSpokenName(c) + (isDrawnCard ? ', just drawn' : ''),
-            ownerSeat: me,
-            readable: isScore,
-          });
+      hand.forEach((c, idx) => {
+        const slot = fan.slots[idx];
+        placeSprite({
+          key: `c:${c.id}`,
+          card: c,
+          cardId: c.id,
+          deckIndex: c.deck_index,
+          x: cx + slot.x,
+          y: handTop + slot.y - (rgState.pick.includes(c.id) ? slot.lift : 0),
+          w: own,
+          rotation: slot.rotation,
+          z: 810 + idx,
+          zone: 'mine',
+          up: true,
+          enabled: handEnabled,
+          caption: cardSpokenName(c) + (st.drawn_card_id === c.id ? ', just drawn' : ''),
+          ownerSeat: me,
+          readable: isScore,
+          slot,
         });
-      }
-
+      });
     }
 
     // Prune cards no longer present on the felt

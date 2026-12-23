@@ -29,7 +29,7 @@ final class FCHMobileTests: XCTestCase {
                     XCTAssertEqual(slot.x + left.slots[i].x + w, CGFloat(width), accuracy: 0.01)
                     XCTAssertEqual(slot.angle, -left.slots[i].angle)
                     XCTAssertGreaterThanOrEqual(slot.y - slot.lift, 0)
-                    XCTAssertLessThan(slot.y + 0.72 * w, right.height)
+                    XCTAssertLessThan(slot.y + 1.44 * w, right.height)
                     guard i < count else { continue }
                     XCTAssertEqual(slot.y, before.slots[i].y)
                     XCTAssertGreaterThan(right.slots[count].x - slot.x, 1.15 * w)

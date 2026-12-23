@@ -65,9 +65,17 @@ public class PitchTableTest {
                     + " picker.value = " + theme + "; picker.dispatchEvent(new Event('change', {bubbles:true})); })()");
                 waitFor("document.documentElement.dataset.appearance === " + theme
                     + " && document.documentElement.dataset.theme === " + theme);
+                String flow = args.getString("flow", "classic");
+                if (flow.equals("rolling") && "dark".equals(args.getString("theme"))) {
+                    tap("#prefs-dialog input[name=handedness][value=left]");
+                    tap("#prefs-dialog input[name=index_size][value=extra_large]");
+                }
                 back("!$('#prefs-dialog[open]') && document.body.dataset.view === 'solo'");
                 capture("02-shelf");
-                String flow = args.getString("flow", "classic");
+                if (flow.equals("rolling")) {
+                    playRollingGreen(theme);
+                    return;
+                }
                 if (flow.equals("tiles")) {
                     playTiles(theme);
                     return;
@@ -170,6 +178,36 @@ public class PitchTableTest {
                 throw failure;
             }
         }
+    }
+
+    private void playRollingGreen(String theme) throws Exception {
+        tap("#solo a[href$='game=rolling_green']");
+        waitFor("document.documentElement.dataset.theme === " + theme
+            + " && $('.rg-press')?.textContent.includes('Deal')");
+        tap(".rg-press");
+        String mine = ".rg-card[data-zone=mine]";
+        String drawn = mine + "[aria-label$='just drawn']";
+        waitFor("count('" + mine + ":disabled') === 3 && $('.rg-card[data-zone=top]:enabled')");
+        capture("03-dealt");
+        tap(".rg-card[data-zone=top]");
+        waitFor("$('.rg-press')?.getAttribute('aria-label')?.startsWith('Take ')");
+        tap(".rg-press");
+        waitFor("count('" + mine + ":enabled') === 4 && $(\"" + drawn + "\")");
+        capture("04-drawn");
+        waitFor("(() => { const d = $(\"" + drawn + "\"), b = d.getBoundingClientRect();"
+            + " return [...document.querySelectorAll('" + mine + "')].every(e => e === d || ("
+            + theme + " === 'dark' ? e.getBoundingClientRect().left > b.right"
+            + " : e.getBoundingClientRect().right < b.left)); })()");
+        tap(mine + ":not([aria-label$='just drawn'])");
+        waitFor("$('.rg-press')?.getAttribute('aria-label')?.startsWith('Discard ')");
+        tap(drawn);
+        waitFor("$(\"" + drawn + "\").ariaPressed === 'true' && count('" + mine + "[aria-pressed=true]') === 1");
+        capture("05-chosen");
+        waitFor("(() => { const b = $('.rg-press').getBoundingClientRect();"
+            + " return [...document.querySelectorAll('" + mine + "')].every(e => e.getBoundingClientRect().top > b.bottom); })()");
+        tap(drawn);
+        waitFor("count('" + mine + "') === 3 && !$(\"" + drawn + "\")");
+        capture("06-discarded");
     }
 
     private void playTiles(String theme) throws Exception {
