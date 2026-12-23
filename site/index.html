@@ -138,43 +138,57 @@
     </section>
 
     <section id="plans" aria-labelledby="hosting-title" tabindex="-1">
-      <h2 id="hosting-title">Play together</h2>
-      <p>Pick a game and text its link. Guests join free on video in their browser or app.</p>
-      <form id="join-table" hidden>
-        <label for="invite-link">Already invited?</label>
-        <input id="invite-link" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false"
-               aria-label="Invite link" aria-describedby="invite-error" placeholder="Paste invite link" required>
-        <button type="submit">Join a table</button>
-        <span role="alert" id="invite-error"></span>
-      </form>
-      <div class="choices">
-        <article>
-          <svg viewBox="0 0 426 166" aria-hidden="true">
-            <use href="illustrations/hosts.svg#laptop"/>
-            <use href="illustrations/hosts.svg#guests"/>
-            <use href="icon.svg#cards" transform="translate(152.43 43.97) scale(0.7128)"/>
-          </svg>
-          <h3>At your house</h3>
-          <strong>$20 once</strong>
-          <p>This app makes your Mac or Windows laptop the server. Keep it awake while everyone plays.</p>
-          <button type="button" data-checkout-plan="desktop_once">Buy the desktop app</button>
-          <p id="checkout-status" role="status"></p>
-          <a href="https://github.com/derekbreden/familycardhouse/releases/latest">Windows &amp; Mac downloads</a>
-        </article>
-        <article>
-          <svg viewBox="0 0 426 166" aria-hidden="true">
-            <use href="illustrations/hosts.svg#cloud"/>
-            <use href="illustrations/hosts.svg#guests"/>
-            <use href="icon.svg#cards" transform="translate(157.38 51.05) scale(0.6237)"/>
-          </svg>
-          <h3>Always-on house</h3>
-          <strong>$20 / month</strong>
-          <p>Play even when your laptop is closed. Every guest you invite still plays free.</p>
-          <button type="button" data-checkout-plan="managed_monthly">Subscribe · $20 / month</button>
-          <a href="terms.html">Ownership &amp; terms</a>
-        </article>
+      <div class="plans-landscape" aria-hidden="true"></div>
+      <div class="plans-inner">
+        <h2 id="hosting-title">Play together</h2>
+        <p class="plans-lead">Pick a game and text its link. Guests join free on video in their browser or app.</p>
+        <form id="join-table" hidden>
+          <label for="invite-link">Already invited?</label>
+          <div class="join-pill">
+            <input id="invite-link" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false"
+                   aria-label="Invite link" aria-describedby="invite-error" placeholder="Paste invite link" required>
+            <button type="submit">Join a table</button>
+          </div>
+          <span role="alert" id="invite-error"></span>
+        </form>
+        <div class="choices">
+          <article class="plan-local">
+            <svg viewBox="0 0 426 166" aria-hidden="true">
+              <g>
+                <path d="M118 85C75 85 97 126 55 126M276 85C321 85 309 125 347 125" fill="none" stroke="#e1bd78" stroke-width="5" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="4 11"/>
+                <g transform="translate(195 140) scale(0.99)">
+                  <rect x="-78" y="-110" width="156" height="110" rx="9" fill="#82b6aa" stroke="#092f35" stroke-width="4.5" stroke-linejoin="round" stroke-linecap="round"/>
+                  <rect x="-71" y="-101" width="142" height="94" rx="3" fill="#125a54" stroke="#092f35" stroke-width="2.7" stroke-linejoin="round" stroke-linecap="round"/>
+                  <circle cx="0" cy="-106" r="1.8" fill="#092f35"/>
+                  <path d="M-94 2H94Q94 14 80 14H-80Q-94 14-94 2Z" fill="#82b6aa" stroke="#092f35" stroke-width="4.5" stroke-linejoin="round" stroke-linecap="round"/>
+                  <path d="M-20 3H20" fill="none" stroke="#092f35" stroke-width="6" stroke-linejoin="round" stroke-linecap="round"/>
+                </g>
+              </g>
+              <use href="illustrations/hosts.svg#guests"/>
+              <use href="icon.svg#cards" transform="translate(152.43 43.97) scale(0.7128)"/>
+            </svg>
+            <h3>At your house</h3>
+            <strong>$20 once</strong>
+            <p>This app makes your Mac or Windows laptop the server. Keep it awake while everyone plays.</p>
+            <button type="button" data-checkout-plan="desktop_once">Buy the desktop app</button>
+            <p id="checkout-status" role="status"></p>
+            <a href="https://github.com/derekbreden/familycardhouse/releases/latest">Windows &amp; Mac downloads</a>
+          </article>
+          <article class="plan-cloud">
+            <svg viewBox="0 0 426 166" aria-hidden="true">
+              <use href="illustrations/hosts.svg#cloud"/>
+              <use href="illustrations/hosts.svg#guests"/>
+              <use href="icon.svg#cards" transform="translate(157.38 51.05) scale(0.6237)"/>
+            </svg>
+            <h3>Always-on house</h3>
+            <strong>$20 / month</strong>
+            <p>Play even when your laptop is closed. Every guest you invite still plays free.</p>
+            <button type="button" data-checkout-plan="managed_monthly">Subscribe · $20 / month</button>
+            <a href="terms.html">Ownership &amp; terms</a>
+          </article>
+        </div>
+        <p id="apps">No ads. You can save a copy of your house and pass it on.<br>Guests don’t need an app. They can also join the <a href="ios-beta.html">iPhone &amp; iPad beta</a> or <a href="android-beta.html">Android beta</a>.</p>
       </div>
-      <p id="apps">No ads. You can save a copy of your house and pass it on.<br>Guests don’t need an app. They can also join the <a href="ios-beta.html">iPhone &amp; iPad beta</a> or <a href="android-beta.html">Android beta</a>.</p>
     </section>
   </main>
   <footer>

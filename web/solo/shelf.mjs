@@ -3,7 +3,7 @@ import './opening.mjs';
 import { pitchFan } from '../games/pitch-deck.js';
 import { parseInviteLink } from '../../mobile/android/src/invite.ts';
 import { applyPrefs, element, loadPrefs, openSettings, sheet } from '../settings.js';
-import { openRules, summarizeRules } from '../rules-ui.js';
+import { gamePiece, openRules, summarizeRules } from '../rules-ui.js';
 import { games } from './engine.mjs';
 import { gameCaption, loadSetup, saveSetup } from './setup.mjs';
 export { confirmChoice } from '../settings.js';
@@ -58,20 +58,47 @@ function refresh() {
   }
 }
 
+const ART_KEYS = {
+  pitch: 'pitch',
+  rolling_green: 'wash',
+  nerts: 'nerts',
+  cribbage: 'crib',
+  bridge: 'bridge',
+  tiles: 'tiles',
+};
+
 function chooseRules() {
   const { dialog, body } = sheet('solo-rules', 'House Rules');
+  const list = element('div', 'rules-index-list');
   for (const [kind, game] of Object.entries(games)) {
-    const button = element('button', 'sheet-link');
-    const label = element('span', '', game.name);
+    const button = element('button', 'sheet-link rules-game-row');
+    button.type = 'button';
+    const artKey = ART_KEYS[kind] || kind;
+    const art = element('span', 'art');
+    art.dataset.art = artKey;
+    art.setAttribute('aria-hidden', 'true');
+    const fillArt = (setup) => {
+      if (kind === 'pitch') {
+        art.innerHTML = pitchFan(setup.rules);
+        return;
+      }
+      const shelfArt = document.querySelector(`#solo [data-art="${artKey}"]`);
+      if (shelfArt?.innerHTML) art.innerHTML = shelfArt.innerHTML;
+      else art.replaceChildren(gamePiece(kind, setup.rules));
+    };
+    const label = element('span', 'rules-game-copy');
+    const title = element('strong', 'rules-game-name', game.name);
     const summary = element('span', 'muted');
     const describe = () => {
-      const { rules, seatCount } = loadSetup(kind);
+      const setup = loadSetup(kind);
+      const { rules, seatCount } = setup;
       const players = kind === 'pitch' ? `${seatCount}-handed · ` : '';
       summary.textContent = players + summarizeRules(kind, rules, seatCount);
+      fillArt(setup);
     };
     describe();
-    label.append(summary);
-    button.append(label);
+    label.append(title, summary);
+    button.append(art, label);
     button.onclick = () => openRules({
       kind, name: game.name, ...loadSetup(kind), solo: true, saveLabel: 'Save',
       onSave(rules, seatCount) {
@@ -80,8 +107,9 @@ function chooseRules() {
         refresh();
       },
     });
-    body.append(button);
+    list.append(button);
   }
+  body.append(list);
   dialog.showModal();
 }
 

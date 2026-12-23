@@ -1,4 +1,5 @@
 import { renderCardEl } from './games/cards.js';
+import { face, back, nertsBack, pitchFan } from './games/pitch-deck.js';
 import { clearActiveSelection } from './games/hand.js';
 import { attachPlayerNameInput, sanitizePlayerName } from './player-name.js';
 
@@ -107,10 +108,10 @@ const defaults = {
 };
 const sizes = [['standard', 'Standard'], ['large', 'Large'], ['extra_large', 'Extra Large']];
 const hands = [['right', 'Right'], ['left', 'Left']];
-const rooms = [['system', 'Match device'], ['dark', 'Dark parlor'], ['light', 'Light card room']];
+const rooms = [['light', 'Light'], ['dark', 'Dark'], ['system', 'Device']];
 const layouts = [
-  ['around_table', 'Around the table'], ['top_strip', 'Across the top'],
-  ['side_dock', 'Along the side'], ['floating_tiles', 'Floating'],
+  ['around_table', 'Around table'], ['top_strip', 'Across top'],
+  ['side_dock', 'Along side'], ['floating_tiles', 'Floating'],
   ['audio_only', 'Audio only'], ['external_call', 'On another call'],
 ];
 
@@ -225,9 +226,9 @@ export function confirmChoice({ title, message, action, danger = false, cancel =
 }
 
 // Native radio groups handle tab, arrow keys and screen readers even on a narrow sheet.
-export function choice(key, title, options, current, change) {
-  const row = element('div', 'sheet-row choice-row');
-  const group = element('div', 'choices');
+export function choice(key, title, options, current, change, { stacked = false } = {}) {
+  const row = element('div', stacked ? 'sheet-row choice-row is-stacked' : 'sheet-row choice-row');
+  const group = element('div', stacked ? 'choices choices-wrap' : 'choices');
   group.setAttribute('role', 'radiogroup');
   group.setAttribute('aria-label', title);
   for (const [value, text] of options) {
@@ -241,7 +242,7 @@ export function choice(key, title, options, current, change) {
     label.append(input, element('span', '', text));
     group.append(label);
   }
-  row.append(element('span', '', title), group);
+  row.append(element('span', 'choice-label', title), group);
   return row;
 }
 
@@ -254,16 +255,6 @@ export function toggle(key, title, current, change) {
   input.onchange = () => change(key, input.checked);
   row.append(element('span', '', title), input);
   return row;
-}
-
-function picker(key, title, options, current, change) {
-  const label = element('label', 'sheet-row');
-  const select = element('select');
-  select.name = key;
-  for (const [value, text] of options) select.add(new Option(text, value, false, current === value));
-  select.onchange = () => change(key, select.value);
-  label.append(element('span', '', title), select);
-  return label;
 }
 
 function preview(kind) {
@@ -325,26 +316,31 @@ export function openSettings({ prefs = loadPrefs(), kind, onChange, solo = false
         focusIfKeyboard(dialog.querySelector('.sheet-head button'));
       }
     };
-    body.replaceChildren(
-      preview(kind),
+    const displayGroup = element('div', 'sheet-group');
+    displayGroup.append(
       choice('index_size', 'Card & tile size', sizes, prefs.index_size, change),
       choice('high_contrast', 'Suit colors', [[false, 'Classic'], [true, '4-Color']], prefs.high_contrast, change),
       choice('handedness', 'Playing hand', hands, prefs.handedness, change),
-      picker('appearance', 'Appearance', rooms, prefs.appearance, change),
+      choice('appearance', 'Appearance', rooms, prefs.appearance, change),
     );
+    body.replaceChildren(preview(kind), displayGroup);
+    const seatGroup = element('div', 'sheet-group');
     if (!solo) {
-      body.append(
-        element('h3', '', 'Your seat & video'),
+      seatGroup.append(
         name,
-        picker('video_layout', 'Video layout', layouts, prefs.video_layout, change),
+        choice('video_layout', 'Video layout', layouts, prefs.video_layout, change, { stacked: true }),
         toggle('auto_join_audio', 'Join with microphone', prefs.auto_join_audio, change),
         toggle('auto_join_camera', 'Join with camera', prefs.auto_join_camera, change),
         toggle('prefer_low_bandwidth', 'Use less data for video', prefs.prefer_low_bandwidth, change),
       );
+      body.append(element('h3', '', 'Your seat & video'), seatGroup);
     } else {
-      body.append(name);
+      seatGroup.append(name);
+      body.append(seatGroup);
     }
-    body.append(reset);
+    const resetGroup = element('div', 'sheet-group sheet-group-action');
+    resetGroup.append(reset);
+    body.append(resetGroup);
   }
   draw();
   dialog.showModal();
@@ -412,6 +408,116 @@ function guide(kind, rules, count) {
       ];
     }
   }
+}
+
+function guideVignette(kind, rules) {
+  const hero = element('div', 'guide-hero');
+  hero.setAttribute('aria-hidden', 'true');
+  const stage = element('div', 'guide-hero-art guide-art-' + kind);
+  let caption = '';
+  switch (kind) {
+    case 'pitch': {
+      const fan = element('div', 'house-fan guide-fan');
+      fan.innerHTML = pitchFan(rules || {});
+      stage.append(fan);
+      caption = rules?.points_mode === 'three'
+        ? '4-point · High, Jack, Low & Game'
+        : rules?.points_mode === 'ten'
+          ? '10-point · Trump 3 counts +3'
+          : '13-point · Both threes count +3';
+      break;
+    }
+    case 'bridge': {
+      const fan = element('div', 'guide-card-fan');
+      for (const [rank, suit] of [['ace', 'spades'], ['king', 'clubs'], ['queen', 'hearts'], ['jack', 'diamonds']]) {
+        const slot = element('span', 'guide-mini-card');
+        slot.innerHTML = face({ face: { rank, suit } });
+        fan.append(slot);
+      }
+      const badge = element('span', 'guide-hero-chip', rules?.scoring_mode === 'rubber' ? 'Rubber · 2 games' : 'Chicago · 4 deals');
+      stage.append(fan, badge);
+      caption = 'Contract tricks + partner dummy';
+      break;
+    }
+    case 'tiles': {
+      const rack = element('div', 'guide-tile-row');
+      for (const [ch, pts] of [['C', 3], ['A', 1], ['T', 1]]) {
+        const piece = element('span', 'tile-piece', ch);
+        piece.append(element('span', 'pts', pts));
+        rack.append(piece);
+      }
+      const bonus = element('span', 'guide-bonus-sq', '3W');
+      stage.append(rack, bonus);
+      caption = 'Cross words across the center star';
+      break;
+    }
+    case 'nerts': {
+      const group = element('div', 'guide-nerts-pair');
+      const stack = element('div', 'guide-nerts-stack');
+      const b0 = element('span', 'guide-mini-card is-back');
+      b0.innerHTML = nertsBack(0);
+      const top = element('span', 'guide-mini-card');
+      top.innerHTML = face({ face: { rank: 'ace', suit: 'hearts' } });
+      const countChip = element('span', 'guide-count-pill', String(rules?.nerts_pile_size ?? 13));
+      stack.append(b0, top, countChip);
+      const work = element('div', 'guide-card-fan is-tight');
+      for (const [rank, suit] of [['seven', 'spades'], ['six', 'diamonds']]) {
+        const slot = element('span', 'guide-mini-card');
+        slot.innerHTML = face({ face: { rank, suit } });
+        work.append(slot);
+      }
+      group.append(stack, work);
+      stage.append(group);
+      caption = 'Everyone plays at once · Build up from Aces';
+      break;
+    }
+    case 'cribbage': {
+      const pair = element('div', 'guide-crib-pair');
+      const board = element('div', 'guide-crib-board');
+      let holes = '';
+      for (const y of [13, 25]) {
+        for (let i = 0; i < 10; i++) {
+          holes += `<circle cx="${12 + i * 11 + (i >= 5 ? 6 : 0)}" cy="${y}" r="2.2" fill="#60301c"/>`;
+        }
+      }
+      board.innerHTML = `<svg viewBox="0 0 132 42" aria-hidden="true">
+        <rect y="4" width="132" height="36" rx="7" fill="#8b4427"/>
+        <rect width="132" height="36" rx="7" fill="#eab67e"/>
+        <path d="M6 19h120" stroke="#9e5a2b" stroke-width="1"/>
+        ${holes}
+        <rect x="42" y="2" width="5" height="12" rx="2.5" fill="#1d4d74"/>
+        <rect x="86" y="14" width="5" height="12" rx="2.5" fill="#ae313b"/>
+      </svg>`;
+      const hand = element('div', 'guide-card-fan is-tight');
+      for (const [rank, suit] of [['five', 'hearts'], ['ten', 'spades']]) {
+        const slot = element('span', 'guide-mini-card');
+        slot.innerHTML = face({ face: { rank, suit } });
+        hand.append(slot);
+      }
+      pair.append(board, hand);
+      stage.append(pair);
+      caption = '15-2 · Peg to 31 · First to ' + (rules?.target_score ?? 121);
+      break;
+    }
+    case 'rolling_green': {
+      const ring = element('div', 'guide-wash-ring');
+      for (let i = 0; i < 9; i++) {
+        const spoke = element('span', 'guide-ring-card');
+        spoke.style.setProperty('--tilt', `${(i * 360) / 9}deg`);
+        spoke.innerHTML = back;
+        ring.append(spoke);
+      }
+      const center = element('span', 'guide-mini-card is-center');
+      center.innerHTML = face({ face: { rank: 'three', suit: 'spades' } });
+      ring.append(center);
+      stage.append(ring);
+      caption = 'Eleven hands · Threes to Kings · Lowest total wins';
+      break;
+    }
+  }
+  hero.append(stage);
+  if (caption) hero.append(element('p', 'guide-hero-caption', caption));
+  return hero;
 }
 
 // The menu is mounted once. Incoming plays may change the tools for a hand
@@ -533,9 +639,17 @@ export function tableMenu(dialog, { solo = false, gamePiece, summarizeRules }) {
       get('settings-hint').textContent = size + (view.kind === 'tiles' ? ' tiles' : ' cards');
       help.onclick = () => {
         const panel = sheet('play-guide', name);
-        for (const [title, text] of guide(view.kind, r, count)) {
-          panel.body.append(element('h3', '', title), element('p', '', text));
-        }
+        panel.dialog.classList.add('play-guide-sheet');
+        panel.body.append(guideVignette(view.kind, r));
+        const cards = element('div', 'guide-cards');
+        guide(view.kind, r, count).forEach(([title, text], index) => {
+          const card = element('article', 'guide-card');
+          const header = element('div', 'guide-card-head');
+          header.append(element('span', 'guide-step-num', String(index + 1)), element('h3', '', title));
+          card.append(header, element('p', '', text));
+          cards.append(card);
+        });
+        panel.body.append(cards);
         panel.dialog.showModal();
       };
       const summary = summarizeRules(view.kind, r, count).split(' · ');

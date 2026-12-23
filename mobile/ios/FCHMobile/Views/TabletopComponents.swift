@@ -166,28 +166,76 @@ struct TableCamera<Caption: View>: View {
         return false
     }
 
-    private var placeholder: some View {
-        let icon = videoState == .liveOffline ? "wifi.slash" : videoState == .liveExternalCall ? "phone.fill" : "video.slash"
-        return LinearGradient(
-            colors: [Color(red: 0.12, green: 0.21, blue: 0.18), Color(red: 0.06, green: 0.11, blue: 0.10)],
-            startPoint: .topLeading, endPoint: .bottomTrailing
-        )
-        .overlay {
-            HStack(spacing: 4) {
-                Image(systemName: icon)
-                if case .liveAudioOnly = videoState {
-                    Image(systemName: "mic.fill").foregroundStyle(HousePalette.liveEmerald)
+    private var crestMonogram: String? {
+        let trimmed = (playerName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let ch = trimmed.first(where: { $0.isLetter || $0.isNumber }) else {
+            return nil
+        }
+        return String(ch).localizedUppercase
+    }
+
+    private func placeholder(cornerRadius: CGFloat, plateHeight: CGFloat) -> some View {
+        let isOffline = videoState == .liveOffline
+        let feltColors: [Color] = isOffline
+            ? [
+                Color(red: 17.0 / 255.0, green: 48.0 / 255.0, blue: 37.0 / 255.0),
+                Color(red: 11.0 / 255.0, green: 35.0 / 255.0, blue: 26.0 / 255.0),
+                Color(red: 7.0 / 255.0, green: 24.0 / 255.0, blue: 18.0 / 255.0),
+            ]
+            : [
+                Color(red: 21.0 / 255.0, green: 60.0 / 255.0, blue: 46.0 / 255.0),
+                Color(red: 14.0 / 255.0, green: 44.0 / 255.0, blue: 33.0 / 255.0),
+                Color(red: 8.0 / 255.0, green: 28.0 / 255.0, blue: 21.0 / 255.0),
+            ]
+        let crestBand = max(0, height - plateHeight)
+        let crestDiameter = min(44, max(14, min(width * 0.44, crestBand * 0.68)))
+        let innerShape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+
+        return ZStack {
+            RadialGradient(
+                colors: feltColors,
+                center: UnitPoint(x: 0.5, y: 0.36),
+                startRadius: 2,
+                endRadius: max(width, height) * 0.78
+            )
+            RadialGradient(
+                colors: [
+                    HousePalette.brandWarmGold.opacity(isOffline ? 0.02 : 0.075),
+                    .clear,
+                ],
+                center: UnitPoint(x: 0.5, y: 0.30),
+                startRadius: 2,
+                endRadius: max(width, height) * 0.56
+            )
+            innerShape
+                .strokeBorder(Color.black.opacity(0.36), lineWidth: 2)
+                .blur(radius: 2)
+                .clipShape(innerShape)
+            innerShape
+                .strokeBorder(
+                    isOffline
+                        ? Color(red: 0.77, green: 0.84, blue: 0.80).opacity(0.08)
+                        : HousePalette.brandWarmGold.opacity(0.14),
+                    lineWidth: 1
+                )
+
+            if crestBand >= 14 {
+                VStack(spacing: 0) {
+                    ParlorSeatCrest(
+                        monogram: crestMonogram,
+                        videoState: videoState,
+                        diameter: crestDiameter
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    Color.clear.frame(height: plateHeight)
                 }
             }
-            .font(.system(size: min(26, height * 0.26), weight: .medium))
-            .foregroundStyle(.white.opacity(0.64))
-            .padding(.bottom, min(height * 0.36, max(16, typeSize) * 1.35))
         }
         .accessibilityHidden(true)
     }
 
     @ViewBuilder
-    private var feed: some View {
+    private func feed(cornerRadius: CGFloat, plateHeight: CGFloat) -> some View {
         let _ = videoManager?.trackRevision ?? 0
         #if canImport(WebRTC) && canImport(UIKit)
         if isSelf, hasCamera, let selfTrack = videoManager?.selfVideoTrack {
@@ -195,10 +243,10 @@ struct TableCamera<Caption: View>: View {
         } else if !isSelf, hasCamera, let track = videoManager?.remoteVideoTrack(for: seatID) {
             LiveVideoTrackView(track: track, mirror: false)
         } else {
-            placeholder
+            placeholder(cornerRadius: cornerRadius, plateHeight: plateHeight)
         }
         #else
-        placeholder
+        placeholder(cornerRadius: cornerRadius, plateHeight: plateHeight)
         #endif
     }
 
@@ -225,8 +273,21 @@ struct TableCamera<Caption: View>: View {
             ? (fullWidthDock ? 7 : 8)
             : (fullWidthBar ? (width < 78 ? 2 : 3) : min(resolvedTypeSize * 0.48, 10))
         let verticalPad: CGFloat = docked ? 0 : max(2, resolvedTypeSize * 0.12)
+        let plateHeight: CGFloat = docked
+            ? 30
+            : min(height * 0.44, resolvedTypeSize * 1.24 + verticalPad * 2)
         let plateOpacity: Double = docked ? 0.84 : 0.80
-        feed
+        let rimColor: Color = if let highlight {
+            highlight
+        } else if hasCamera {
+            .white.opacity(0.22)
+        } else if videoState == .liveOffline {
+            Color(red: 0.77, green: 0.84, blue: 0.80).opacity(0.18)
+        } else {
+            HousePalette.brandWarmGold.opacity(0.30)
+        }
+
+        feed(cornerRadius: cornerRadius, plateHeight: plateHeight)
             .frame(width: width, height: height)
             .clipShape(frame)
             // Keep the moving turn marker outside the clipping mask of the feed.
@@ -249,13 +310,139 @@ struct TableCamera<Caption: View>: View {
                     .allowsHitTesting(false)
             }
             .overlay {
-                frame.strokeBorder(
-                    highlight ?? .white.opacity(0.23),
-                    style: StrokeStyle(lineWidth: highlight == nil ? 1 : 2,
-                                       dash: hasCamera || highlight != nil ? [] : [3.5, 3])
-                )
-                .allowsHitTesting(false)
+                frame.strokeBorder(rimColor, lineWidth: highlight == nil ? 1 : 2)
+                    .allowsHitTesting(false)
             }
+    }
+}
+
+/// Quiet brass-rimmed parlor monogram crest seated inside recessed wool-felt chairs
+/// when no live video track is active. Live video replaces the entire mat immediately on start.
+private struct ParlorSeatCrest: View {
+    let monogram: String?
+    let videoState: SeatVideoState
+    let diameter: CGFloat
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var voiceBreathing = false
+
+    private static let voiceEmerald = Color(red: 94.0 / 255.0, green: 230.0 / 255.0, blue: 153.0 / 255.0)
+    private static let crestIvory = Color(red: 0.96, green: 0.91, blue: 0.78)
+    private static let offlineMuted = Color(red: 0.78, green: 0.85, blue: 0.81)
+
+    private var isVoice: Bool {
+        if case .liveAudioOnly = videoState { return true }
+        return false
+    }
+
+    private var isSpeakingVoice: Bool {
+        if case .liveAudioOnly(let speaking) = videoState { return speaking }
+        return false
+    }
+
+    private var rimColor: Color {
+        switch videoState {
+        case .liveOffline:
+            return Self.offlineMuted.opacity(0.28)
+        case .liveExternalCall:
+            return HousePalette.brandWarmGold.opacity(0.54)
+        case .liveAudioOnly(let speaking):
+            return Self.voiceEmerald.opacity(speaking ? 0.72 : 0.56)
+        case .liveCamera:
+            return Self.voiceEmerald.opacity(0.48)
+        case .soloStandIn:
+            return HousePalette.brandWarmGold.opacity(0.46)
+        }
+    }
+
+    @ViewBuilder
+    private var crestEmblem: some View {
+        switch videoState {
+        case .liveExternalCall:
+            Image(systemName: "phone.fill")
+                .font(.system(size: diameter * 0.42, weight: .semibold))
+                .foregroundStyle(HousePalette.brandWarmGold.opacity(0.90))
+        default:
+            let inkColor: Color = videoState == .liveOffline
+                ? Self.offlineMuted.opacity(0.44)
+                : Self.crestIvory.opacity(0.86)
+            if let monogram {
+                Text(monogram)
+                    .font(.system(size: diameter * 0.48, weight: .semibold, design: .serif))
+                    .foregroundStyle(inkColor)
+                    .minimumScaleFactor(0.75)
+                    .lineLimit(1)
+            } else {
+                Image(systemName: "suit.diamond.fill")
+                    .font(.system(size: diameter * 0.34, weight: .medium))
+                    .foregroundStyle(
+                        videoState == .liveOffline
+                            ? Self.offlineMuted.opacity(0.38)
+                            : HousePalette.brandWarmGold.opacity(0.76)
+                    )
+            }
+        }
+    }
+
+    var body: some View {
+        ZStack {
+            if isVoice {
+                Circle()
+                    .strokeBorder(Self.voiceEmerald.opacity(isSpeakingVoice ? 0.68 : 0.52), lineWidth: 1.5)
+                    .frame(width: diameter + 7, height: diameter + 7)
+                    .scaleEffect(reduceMotion ? 1.04 : (voiceBreathing ? 1.15 : 0.97))
+                    .opacity(reduceMotion ? (isSpeakingVoice ? 0.62 : 0.46) : (voiceBreathing ? 0.20 : (isSpeakingVoice ? 0.76 : 0.58)))
+                    .shadow(color: Self.voiceEmerald.opacity(0.24), radius: 4)
+                    .onAppear {
+                        guard !reduceMotion else { return }
+                        withAnimation(.easeInOut(duration: isSpeakingVoice ? 1.8 : 2.6).repeatForever(autoreverses: true)) {
+                            voiceBreathing = true
+                        }
+                    }
+                    .onDisappear {
+                        voiceBreathing = false
+                    }
+                    .onChange(of: reduceMotion) { _, reduced in
+                        if reduced {
+                            var tx = Transaction(animation: nil)
+                            tx.disablesAnimations = true
+                            withTransaction(tx) { voiceBreathing = false }
+                        } else {
+                            withAnimation(.easeInOut(duration: isSpeakingVoice ? 1.8 : 2.6).repeatForever(autoreverses: true)) {
+                                voiceBreathing = true
+                            }
+                        }
+                    }
+            }
+
+            if videoState == .liveOffline {
+                Circle()
+                    .strokeBorder(rimColor, lineWidth: 1)
+                    .frame(width: diameter, height: diameter)
+            } else {
+                Circle()
+                    .fill(
+                        RadialGradient(
+                            colors: [
+                                Color(red: 30.0 / 255.0, green: 74.0 / 255.0, blue: 56.0 / 255.0).opacity(0.72),
+                                Color(red: 10.0 / 255.0, green: 30.0 / 255.0, blue: 22.0 / 255.0).opacity(0.88),
+                            ],
+                            center: UnitPoint(x: 0.38, y: 0.28),
+                            startRadius: 1,
+                            endRadius: diameter * 0.65
+                        )
+                    )
+                    .frame(width: diameter, height: diameter)
+                    .overlay(
+                        Circle()
+                            .strokeBorder(rimColor, lineWidth: 1)
+                    )
+                    .shadow(color: Color.black.opacity(0.38), radius: 2.5, y: 1)
+            }
+
+            crestEmblem
+        }
+        .frame(width: diameter + 10, height: diameter + 10)
     }
 }
 

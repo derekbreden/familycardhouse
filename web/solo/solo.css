@@ -3,11 +3,20 @@ body.in-game, .app-shell { min-height: 100dvh; }
 .app-shell .topbar { min-height: 58px; }
 .app-shell .game-crumb { flex-wrap: wrap; line-height: 1.15; }
 #hand-controls button { min-height: 44px; }
-#hand-controls:empty { display: none; }
+#hand-controls:empty,
+#hand-controls:not(:has(> :not([hidden]))) { display: none; }
 .opening { margin: auto; text-align: center; }
 .opening p { font: 600 1.5rem var(--book); }
 .opening a { display: inline-block; padding: 12px 0; color: var(--text-2); text-underline-offset: 4px; }
 #menu { min-height: 44px; }
+body.in-game[data-game="tiles"] .topbar {
+  background: transparent;
+  border-bottom-color: transparent;
+  backdrop-filter: none;
+  min-height: 48px;
+}
+body.in-game[data-game="tiles"] .topbar > .tiles-title { display: none; }
+body.in-game[data-game="tiles"] #tiles-scores { min-height: 44px; }
 #again { margin: 10px auto; }
 #table-feedback { color: #ffe8cc; }
 #table-feedback:not(:empty) { padding: 10px 16px; background: #672217; border-radius: 10px; }

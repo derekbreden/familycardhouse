@@ -607,14 +607,16 @@ struct PlayingCardView: View {
         explicitCornerRadius ?? max(5, width * 0.096)
     }
 
+    private static let woodblockLowJokerTeal = Color(red: 30.0 / 255.0, green: 93.0 / 255.0, blue: 82.0 / 255.0) // #1E5D52
+
     private var suitInk: Color {
         switch face {
         case let .standard(suit, _):
             return HousePalette.suitColor(for: suit, highContrast: prefs.highContrast)
         case .highJoker:
-            return HousePalette.jokerHighPlum
+            return HousePalette.brandCrimson
         case .lowJoker:
-            return equalJokers ? HousePalette.jokerHighPlum : HousePalette.jokerLowTeal
+            return equalJokers ? HousePalette.brandCrimson : Self.woodblockLowJokerTeal
         }
     }
 
@@ -626,9 +628,9 @@ struct PlayingCardView: View {
         case .offJack(let s), .onThree(let s), .offThree(let s):
             return HousePalette.suitColor(for: s, highContrast: prefs.highContrast)
         case .highJoker:
-            return HousePalette.jokerHighPlum
+            return HousePalette.brandCrimson
         case .lowJoker:
-            return equalJokers ? HousePalette.jokerHighPlum : HousePalette.jokerLowTeal
+            return equalJokers ? HousePalette.brandCrimson : Self.woodblockLowJokerTeal
         default:
             return suitInk
         }

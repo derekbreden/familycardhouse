@@ -60,9 +60,8 @@ public class PitchTableTest {
                 waitForPaint();
                 String initialTheme = js("document.documentElement.dataset.theme");
                 tap("#settings");
-                waitFor("$('#prefs-dialog[open] select[name=appearance]')");
-                js("(() => { const picker = $('#prefs-dialog select[name=appearance]');"
-                    + " picker.value = " + theme + "; picker.dispatchEvent(new Event('change', {bubbles:true})); })()");
+                waitFor("$('#prefs-dialog[open] input[name=appearance]')");
+                tap("#prefs-dialog input[name=appearance][value=" + args.getString("theme") + "]");
                 waitFor("document.documentElement.dataset.appearance === " + theme
                     + " && document.documentElement.dataset.theme === " + theme);
                 String flow = args.getString("flow", "classic");

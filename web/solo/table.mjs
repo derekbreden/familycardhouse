@@ -27,6 +27,7 @@ async function start() {
   $('title').textContent = name;
   const tools = tableMenu(menu, { solo: true, gamePiece, summarizeRules });
   document.title = `${name} · Solo · Family Card House`;
+  document.body.dataset.game = kind;
   await window.fchNativeReady;
   let prefs = loadPrefs();
   applyPrefs(prefs);
@@ -73,7 +74,15 @@ async function start() {
         // Let the originating control finish clearing its local choices.
         queueMicrotask(() => { if (game.view === view) update(() => game.play(action)); });
       },
-      setScoreSheet: tools.setScoreSheet,
+      setScoreSheet: (open) => {
+        tools.setScoreSheet(open);
+        const scoresBtn = $('tiles-scores');
+        if (scoresBtn) {
+          const showTilesScores = kind === 'tiles' && Boolean(open);
+          scoresBtn.hidden = !showTilesScores;
+          scoresBtn.onclick = showTilesScores ? open : null;
+        }
+      },
       setTableMenuContent: tools.setTableMenuContent,
       closeTableMenu: () => menu.close(),
     });

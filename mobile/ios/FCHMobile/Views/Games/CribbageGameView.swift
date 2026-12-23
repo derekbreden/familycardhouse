@@ -1044,7 +1044,7 @@ struct CribbageGameView: View {
         enabled: Bool,
         profile: TableLayoutProfile
     ) -> some View {
-        let slices = profile.isCompact ? 7 : 11
+        let slices = profile.isCompact ? 9 : 13
         let expectedDeckCount: Int = {
             if actionName == "cut_starter" {
                 let dealt = state.seats.count * (state.seats.count == 2 ? 6 : 5) + (state.seats.count == 3 ? 1 : 0)
@@ -1057,18 +1057,10 @@ struct CribbageGameView: View {
         let shownCuts = actionName == "cut_for_dealer"
             ? (!state.currentCuts.isEmpty ? state.currentCuts : state.lastCutResult)
             : []
+        let mid = Double(slices - 1) / 2.0
+        let cutCardW: CGFloat = profile.isPhoneLandscape ? 42 : (profile.isCompact ? 50 : 62)
 
-        return VStack(spacing: profile.isPhoneLandscape ? 6 : 10) {
-            VStack(spacing: 2) {
-                Text(title)
-                    .font(.custom("Georgia-Bold", size: profile.isCompact ? 16 : 20))
-                    .foregroundStyle(CribbageBrandTone.ivory)
-                    .shadow(color: CribbageBrandTone.feltTextShadow, radius: 3, y: 1)
-                Text(subtitle)
-                    .font(.caption)
-                    .foregroundStyle(CribbageBrandTone.sideLabel)
-            }
-
+        return VStack(spacing: profile.isPhoneLandscape ? 8 : 12) {
             if !shownCuts.isEmpty {
                 HStack(spacing: profile.isCompact ? 10 : 16) {
                     ForEach(Array(shownCuts.enumerated()), id: \.offset) { _, cut in
@@ -1077,7 +1069,7 @@ struct CribbageGameView: View {
                                 card: cut.card.toPitchCard(),
                                 prefs: prefs,
                                 size: .table,
-                                explicitWidth: profile.isCompact ? 40 : 52
+                                explicitWidth: profile.isCompact ? 42 : 54
                             )
                             let cutName = tableSeats.displayName(cut.seat, selfSeatID: seatID)
                             let cutFloor = CGFloat(PlayerName.fontSize(for: cutName))
@@ -1092,9 +1084,21 @@ struct CribbageGameView: View {
                 }
             }
 
-            HStack(spacing: profile.isCompact ? -26 : -24) {
-                let cutCardW: CGFloat = profile.isPhoneLandscape ? 40 : (profile.isCompact ? 46 : 58)
+            VStack(spacing: 3) {
+                Text(title)
+                    .font(.custom("Georgia-Bold", size: profile.isCompact ? 18 : 22))
+                    .foregroundStyle(CribbageBrandTone.ivory)
+                    .shadow(color: CribbageBrandTone.feltTextShadow, radius: 3, y: 1)
+                Text(subtitle)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(CribbageBrandTone.sideLabel)
+            }
+
+            HStack(spacing: profile.isPhoneLandscape ? -26 : (profile.isCompact ? -30 : -32)) {
                 ForEach(0..<slices, id: \.self) { i in
+                    let norm = mid > 0 ? (Double(i) - mid) / mid : 0
+                    let angle = norm * (profile.isCompact ? 13.0 : 16.0)
+                    let archY = CGFloat(norm * norm) * (profile.isCompact ? 10.0 : 14.0)
                     let rawIdx = maxCutIndex == 0
                         ? 0
                         : Int(round(Double(i + 1) * Double(maxCutIndex) / Double(slices + 1)))
@@ -1106,17 +1110,26 @@ struct CribbageGameView: View {
                             onAction(["action": .string(actionName), "index": .from(idx)])
                         } label: {
                             CardBackView(width: cutCardW)
+                                .shadow(color: Color.black.opacity(0.42), radius: 5, y: 3)
                         }
                         .buttonStyle(DirectTableButtonStyle())
+                        .rotationEffect(.degrees(angle))
+                        .offset(y: archY)
+                        .accessibilityLabel("\(title), card \(i + 1) of \(slices)")
+                        .accessibilityHint("Tap to cut here")
                     } else {
                         CardBackView(width: cutCardW)
+                            .shadow(color: Color.black.opacity(0.32), radius: 4, y: 2)
+                            .rotationEffect(.degrees(angle))
+                            .offset(y: archY)
+                            .opacity(0.86)
                     }
                 }
             }
+            .padding(.top, 6)
+            .padding(.bottom, profile.isCompact ? 12 : 16)
         }
-        .padding(profile.isPhoneLandscape ? 9 : (profile.isCompact ? 12 : 16))
-        .background(HousePalette.chromeBg, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(HousePalette.chromeHairline, lineWidth: 1))
+        .padding(.horizontal, 8)
     }
 
     // MARK: - Paced Animated Show Counting Stage + CountAloud / Muggins

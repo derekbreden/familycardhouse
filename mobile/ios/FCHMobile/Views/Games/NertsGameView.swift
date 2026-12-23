@@ -1433,25 +1433,42 @@ struct NertsGameView: View {
     private func summaryHeadline(profile: TableLayoutProfile) -> some View {
         let preferred: CGFloat = profile.isCompact ? 20 : 24
         return Group {
-            if let summary = state.lastRoundSummary {
-                if snapshot.finished {
-                    Text("Nerts Match Complete")
-                        .font(.system(size: preferred, weight: .bold, design: .serif))
-                } else {
-                    let caller = tableSeats.displayName(summary.callerSeat, selfSeatID: seatID)
-                    let callerSize = CGFloat(PlayerName.displayFontSize(for: caller, preferred: Double(preferred)))
-                    let minScale = CGFloat(PlayerName.minimumScaleFactor(for: caller, nominalSize: Double(callerSize)))
-                    HStack(spacing: 0) {
-                        playerNameGroupText([caller], preferred: preferred, weight: .bold, design: .serif)
-                        Text(" Called Nerts!")
-                            .font(.system(size: callerSize, weight: .bold, design: .serif))
+            if snapshot.finished {
+                let topScore = state.players.map(\.score).max() ?? 0
+                let winnerNames = state.players
+                    .filter { $0.score == topScore }
+                    .map { tableSeats.displayName($0.seatID, selfSeatID: seatID) }
+                let headline = (winnerNames.count > 1 && winnerNames.count == state.players.count)
+                    ? "Match tied · \(topScore)"
+                    : "\(winnerNames.joined(separator: " & ")) won · \(topScore)"
+
+                VStack(spacing: 4) {
+                    Text(headline)
+                        .font(.custom("Georgia-Bold", size: profile.isCompact ? 22 : 26))
+                        .foregroundStyle(Color(red: 255.0 / 255.0, green: 218.0 / 255.0, blue: 139.0 / 255.0))
+                        .shadow(color: Color.black.opacity(0.38), radius: 3, y: 1)
+                        .multilineTextAlignment(.center)
+                    if let summary = state.lastRoundSummary {
+                        let caller = tableSeats.displayName(summary.callerSeat, selfSeatID: seatID)
+                        Text("Round \(summary.round) · \(caller) called Nerts")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(HousePalette.textSecondary)
                     }
-                    .lineLimit(1)
-                    .minimumScaleFactor(minScale)
                 }
+            } else if let summary = state.lastRoundSummary {
+                let caller = tableSeats.displayName(summary.callerSeat, selfSeatID: seatID)
+                let callerSize = CGFloat(PlayerName.displayFontSize(for: caller, preferred: Double(preferred)))
+                let minScale = CGFloat(PlayerName.minimumScaleFactor(for: caller, nominalSize: Double(callerSize)))
+                HStack(spacing: 0) {
+                    playerNameGroupText([caller], preferred: preferred, weight: .bold, design: .serif)
+                    Text(" Called Nerts!")
+                        .font(.system(size: callerSize, weight: .bold, design: .serif))
+                }
+                .lineLimit(1)
+                .minimumScaleFactor(minScale)
+                .foregroundStyle(HousePalette.textPrimary)
             }
         }
-        .foregroundStyle(HousePalette.textPrimary)
     }
 
     private func summaryPhase(profile: TableLayoutProfile) -> some View {

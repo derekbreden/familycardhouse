@@ -33,6 +33,25 @@ private enum BridgePalette {
     static let takenRim = Color(red: 255.0 / 255.0, green: 207.0 / 255.0, blue: 115.0 / 255.0)
     static let dotGlow = Color(red: 255.0 / 255.0, green: 207.0 / 255.0, blue: 110.0 / 255.0)
 
+    /// Warm-cream tabletop Bidding Box (`#FFFAF0`) with beveled `#D8CCB4` lip & parlor calls.
+    static let boxCream = Color(red: 255.0 / 255.0, green: 250.0 / 255.0, blue: 240.0 / 255.0)
+    static let boxCardFace = Color(red: 255.0 / 255.0, green: 253.0 / 255.0, blue: 247.0 / 255.0)
+    static let boxLip = Color(red: 216.0 / 255.0, green: 204.0 / 255.0, blue: 180.0 / 255.0)
+    static let boxBorder = Color(red: 196.0 / 255.0, green: 181.0 / 255.0, blue: 152.0 / 255.0)
+    static let boxInk = Color(red: 22.0 / 255.0, green: 44.0 / 255.0, blue: 38.0 / 255.0)
+    static let boxDisabledBg = Color(red: 236.0 / 255.0, green: 227.0 / 255.0, blue: 210.0 / 255.0)
+    static let boxDisabledInk = Color(red: 138.0 / 255.0, green: 129.0 / 255.0, blue: 114.0 / 255.0)
+    static let passParlor = Color(red: 10.0 / 255.0, green: 65.0 / 255.0, blue: 65.0 / 255.0)
+    static let passParlorLip = Color(red: 6.0 / 255.0, green: 40.0 / 255.0, blue: 40.0 / 255.0)
+    static let doubleCrimson = Color(red: 184.0 / 255.0, green: 29.0 / 255.0, blue: 44.0 / 255.0)
+    static let doubleCrimsonLip = Color(red: 130.0 / 255.0, green: 18.0 / 255.0, blue: 29.0 / 255.0)
+    static let redoubleBlue = Color(red: 26.0 / 255.0, green: 83.0 / 255.0, blue: 166.0 / 255.0)
+    static let redoubleBlueLip = Color(red: 17.0 / 255.0, green: 56.0 / 255.0, blue: 116.0 / 255.0)
+    static let goldLip = Color(red: 210.0 / 255.0, green: 162.0 / 255.0, blue: 70.0 / 255.0)
+    static let plaqueTop = Color(red: 14.0 / 255.0, green: 56.0 / 255.0, blue: 44.0 / 255.0)
+    static let plaqueBot = Color(red: 8.0 / 255.0, green: 36.0 / 255.0, blue: 28.0 / 255.0)
+    static let vulActiveRed = Color(red: 196.0 / 255.0, green: 48.0 / 255.0, blue: 46.0 / 255.0)
+
     static func buttonSuitColor(_ suit: PlayingSuit, highContrast: Bool) -> Color {
         if highContrast {
             switch suit {
@@ -510,64 +529,82 @@ struct BridgeGameView: View {
         }
     }
 
-    // MARK: - Calm Bare-Felt Contract Header
+    // MARK: - Compact Brass-Rimmed Deal & Vulnerability Plaque
+
+    private func vulnerabilityCompassPips(compact: Bool) -> some View {
+        let fontSize: CGFloat = compact ? 9.5 : 10.5
+        return HStack(spacing: 3) {
+            vulCompassPip("NS", vulnerable: state.vulnerability.ns, fontSize: fontSize)
+            vulCompassPip("EW", vulnerable: state.vulnerability.ew, fontSize: fontSize)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(fullVulnerabilityLabel)
+    }
+
+    private func vulCompassPip(_ label: String, vulnerable: Bool, fontSize: CGFloat) -> some View {
+        Text(label)
+            .font(.system(size: fontSize, weight: .heavy))
+            .tracking(0.4)
+            .foregroundStyle(vulnerable ? BridgePalette.ivory : BridgePalette.quietSage.opacity(0.68))
+            .padding(.horizontal, 5)
+            .padding(.vertical, 2)
+            .background(
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .fill(vulnerable ? BridgePalette.vulActiveRed : Color.white.opacity(0.08))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 4, style: .continuous)
+                    .strokeBorder(
+                        vulnerable ? Color.white.opacity(0.28) : Color.white.opacity(0.14),
+                        lineWidth: 0.7
+                    )
+            )
+    }
+
+    private var plaqueDivider: some View {
+        Rectangle()
+            .fill(ParlorMedallionPalette.antiqueBorder.opacity(0.36))
+            .frame(width: 1, height: 13)
+    }
 
     @ViewBuilder
     private func compactContractHeader(compact: Bool, phoneLandscape: Bool) -> some View {
-        let baseFont: CGFloat = phoneLandscape ? 12.5 : (compact ? 14 : 16.5)
-        let subFont: CGFloat = phoneLandscape ? 11.5 : (compact ? 12 : 14)
+        let baseFont: CGFloat = phoneLandscape ? 12.5 : (compact ? 13.5 : 15.5)
+        let subFont: CGFloat = phoneLandscape ? 11 : (compact ? 11.5 : 13)
+        let plaqueShape = Capsule(style: .continuous)
 
         Group {
             if let contract = state.contract, snapshot.phase == "play" {
                 let declRaw = contract.declarer == seatID ? "You" : seatDisplayName(contract.declarer)
                 let declFloor = CGFloat(PlayerName.fontSize(for: declRaw))
                 let declSize = CGFloat(PlayerName.displayFontSize(for: declRaw, preferred: Double(baseFont)))
-                let contractLine = HStack(spacing: 5) {
-                    contractBadgeText(contract, size: baseFont)
-                    Text("by")
-                        .font(.system(size: subFont, weight: .regular))
-                        .foregroundStyle(BridgePalette.quietSage)
-                    Text(declRaw)
-                        .font(.system(size: declSize, weight: .semibold, design: .serif))
-                        .foregroundStyle(BridgePalette.ivory)
-                        .lineLimit(1)
-                        .minimumScaleFactor(declFloor / declSize)
-                    Text("·")
-                        .foregroundStyle(BridgePalette.quietSage.opacity(0.65))
-                    Text(fullVulnerabilityLabel)
-                        .font(.system(size: subFont, weight: .medium))
-                        .foregroundStyle(BridgePalette.quietSage)
-                        .lineLimit(1)
-                }
-                let tricksLine = HStack(spacing: 4) {
-                    Text("Tricks")
-                        .foregroundStyle(BridgePalette.quietSage.opacity(0.88))
+                HStack(spacing: compact ? 6 : 9) {
+                    HStack(spacing: 4) {
+                        contractBadgeText(contract, size: baseFont)
+                        Text("by")
+                            .font(.system(size: subFont, weight: .regular))
+                            .foregroundStyle(BridgePalette.quietSage)
+                        Text(declRaw)
+                            .font(.system(size: declSize, weight: .semibold, design: .serif))
+                            .foregroundStyle(BridgePalette.ivory)
+                            .lineLimit(1)
+                            .minimumScaleFactor(declFloor / declSize)
+                    }
+                    plaqueDivider
+                    vulnerabilityCompassPips(compact: compact || phoneLandscape)
+                    plaqueDivider
                     Text("NS \(state.tricksWon.ns) · EW \(state.tricksWon.ew)")
+                        .font(.system(size: subFont, weight: .semibold).monospacedDigit())
                         .foregroundStyle(BridgePalette.ivory.opacity(0.95))
-                        .monospacedDigit()
-                }
-                .font(.system(size: subFont, weight: .semibold))
-                .lineLimit(1)
-
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 12) {
-                        contractLine
-                        Text("·")
-                            .foregroundStyle(BridgePalette.quietSage.opacity(0.5))
-                        tricksLine
-                    }
-                    VStack(spacing: 1.5) {
-                        contractLine
-                        tricksLine
-                    }
+                        .lineLimit(1)
                 }
             } else {
-                HStack(spacing: 6) {
+                HStack(spacing: compact ? 6 : 9) {
                     if let high = state.auction.highBid {
                         let suffix = state.auction.doubling == "redoubled" ? "XX" : (state.auction.doubling == "doubled" ? "X" : "")
                         HStack(spacing: 4) {
-                            Text("High bid")
-                                .font(.system(size: subFont, weight: .medium))
+                            Text("Deal \(state.dealNumber)")
+                                .font(.system(size: subFont, weight: .semibold, design: .serif))
                                 .foregroundStyle(BridgePalette.quietSage)
                             strainText(level: high.level, strain: high.strain, suffix: suffix, size: baseFont)
                         }
@@ -576,17 +613,43 @@ struct BridgeGameView: View {
                             .font(.system(size: baseFont, weight: .semibold, design: .serif))
                             .foregroundStyle(BridgePalette.ivory)
                     }
-                    Text("·")
-                        .foregroundStyle(BridgePalette.quietSage.opacity(0.65))
-                    Text(fullVulnerabilityLabel)
-                        .font(.system(size: subFont, weight: .medium))
-                        .foregroundStyle(BridgePalette.quietSage)
-                        .lineLimit(1)
+                    plaqueDivider
+                    vulnerabilityCompassPips(compact: compact || phoneLandscape)
+                    if !compact && !phoneLandscape {
+                        Text(fullVulnerabilityLabel)
+                            .font(.system(size: subFont, weight: .medium))
+                            .foregroundStyle(
+                                (state.vulnerability.ns || state.vulnerability.ew)
+                                    ? Color(red: 1.0, green: 210.0 / 255.0, blue: 202.0 / 255.0)
+                                    : BridgePalette.quietSage
+                            )
+                            .lineLimit(1)
+                    }
                 }
             }
         }
-        .shadow(color: Color.black.opacity(0.28), radius: 2, y: 1)
-        .padding(.horizontal, 10)
+        .padding(.horizontal, compact ? 10 : 14)
+        .padding(.vertical, phoneLandscape ? 3.5 : (compact ? 4.5 : 5.5))
+        .background(
+            LinearGradient(
+                colors: [BridgePalette.plaqueTop, BridgePalette.plaqueBot],
+                startPoint: .top,
+                endPoint: .bottom
+            ),
+            in: plaqueShape
+        )
+        .overlay(
+            plaqueShape.strokeBorder(
+                AngularGradient(
+                    gradient: Gradient(stops: ParlorMedallionPalette.brassStops),
+                    center: .center,
+                    angle: .degrees(24)
+                ),
+                lineWidth: 1.4
+            )
+        )
+        .shadow(color: Color.black.opacity(0.36), radius: 5, y: 2)
+        .padding(.horizontal, 8)
         .allowsHitTesting(false)
     }
 
@@ -1509,44 +1572,55 @@ struct BridgeGameView: View {
         }
     }
 
-    /// Authentic Bridge Bidding Box: ceramic-ivory selected level (`1..7`),
-    /// 5 strain cards (`♣ ♦ ♥ ♠ NT`), and permanent `Pass` / `X` / `XX` slots
-    /// with strict double-tap version lock.
+    /// Warm-cream (`#FFFAF0`) tactile Bridge Bidding Box with beveled `#D8CCB4` lip,
+    /// warm-gold selected level (`1..7`), suit-colored bid tabs (`♣ ♦ ♥ ♠ NT`),
+    /// deep `#0A4141` Pass pill, crimson `X`, and blue `XX`.
     private func biddingBox(profile: TableLayoutProfile, maxWidth: CGFloat) -> some View {
         let canAct = state.legal.canPass || !state.legal.legalBids.isEmpty || state.legal.canDouble || state.legal.canRedouble
         let compact = profile.isCompact
+        let boxShape = RoundedRectangle(cornerRadius: 15, style: .continuous)
 
         return Group {
             if canAct {
-                VStack(spacing: compact ? 5 : 8) {
+                VStack(spacing: compact ? 6 : 8) {
                     // Level Selector (`1` through `7`)
                     HStack(spacing: compact ? 3.5 : 5) {
                         ForEach(1...7, id: \.self) { level in
                             let hasLegal = state.legal.legalBids.contains(where: { $0.level == level })
                             let active = selectedLevel == level
+                            let tabShape = RoundedRectangle(cornerRadius: 8, style: .continuous)
                             Button {
                                 guard !active, hasLegal, !isActionLocked else { return }
                                 HouseHaptics.selection()
                                 selectedLevel = level
                             } label: {
                                 Text("\(level)")
-                                    .font(.system(size: compact ? 13 : 15, weight: .bold).monospacedDigit())
+                                    .font(.system(size: compact ? 13 : 15, weight: .heavy).monospacedDigit())
                                     .foregroundStyle(
                                         active
-                                            ? HousePalette.selectedChipInk
-                                            : (hasLegal ? HousePalette.textPrimary : HousePalette.textSecondary)
+                                            ? BridgePalette.buttonInk
+                                            : (hasLegal ? BridgePalette.boxInk : BridgePalette.boxDisabledInk)
                                     )
                                     .frame(maxWidth: .infinity)
                                     .frame(minHeight: profile.isPhoneLandscape ? 32 : (compact ? 36 : 40))
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                            .fill(active ? HousePalette.selectedChipBg : (hasLegal ? HousePalette.raised.opacity(0.9) : Color.white.opacity(0.16)))
-                                    )
+                                    .background {
+                                        if active {
+                                            tabShape.fill(BridgePalette.goldLip).offset(y: 2)
+                                            tabShape.fill(BridgePalette.warmGold)
+                                        } else if hasLegal {
+                                            tabShape.fill(BridgePalette.boxLip).offset(y: 2)
+                                            tabShape.fill(BridgePalette.boxCardFace)
+                                        } else {
+                                            tabShape.fill(BridgePalette.boxDisabledBg)
+                                        }
+                                    }
                                     .overlay(
-                                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                            .strokeBorder(active ? HousePalette.dealerDiscBorder : HousePalette.hairline, lineWidth: 1)
+                                        tabShape.strokeBorder(
+                                            active ? BridgePalette.goldLip : (hasLegal ? BridgePalette.boxBorder : BridgePalette.boxLip.opacity(0.8)),
+                                            lineWidth: 1
+                                        )
                                     )
-                                    .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                    .contentShape(tabShape)
                             }
                             .buttonStyle(RoomChoicePressStyle(isSelected: active, cornerRadius: 8))
                             .disabled(!hasLegal || isActionLocked)
@@ -1561,7 +1635,8 @@ struct BridgeGameView: View {
                             let legal = legalBidSet.contains(option)
                             let strainColor: Color = strain.trumpSuit.map {
                                 HousePalette.suitColor(for: $0.playingSuit, highContrast: prefs.highContrast)
-                            } ?? HousePalette.parchmentInk
+                            } ?? BridgePalette.boxInk
+                            let cardShape = RoundedRectangle(cornerRadius: 9, style: .continuous)
                             Button {
                                 guard legal, !isActionLocked else { return }
                                 HouseHaptics.medium()
@@ -1571,7 +1646,7 @@ struct BridgeGameView: View {
                                     "strain": .string(strain.rawValue),
                                 ])
                             } label: {
-                                let btnSize: CGFloat = compact ? 13 : 15
+                                let btnSize: CGFloat = compact ? 13 : 15.5
                                 Group {
                                     if let suit = strain.trumpSuit?.playingSuit {
                                         InlineCardToken(
@@ -1580,99 +1655,139 @@ struct BridgeGameView: View {
                                             fontSize: btnSize,
                                             weight: .heavy,
                                             suitSpacing: 1.75,
-                                            rankColor: legal ? HousePalette.parchmentInk : HousePalette.textSecondary,
-                                            suitColor: legal ? strainColor : HousePalette.textSecondary
+                                            rankColor: legal ? BridgePalette.boxInk : BridgePalette.boxDisabledInk,
+                                            suitColor: legal ? strainColor : BridgePalette.boxDisabledInk
                                         )
                                     } else {
                                         Text("\(selectedLevel)NT")
                                             .font(.system(size: btnSize, weight: .heavy))
-                                            .foregroundStyle(legal ? HousePalette.parchmentInk : HousePalette.textSecondary)
+                                            .foregroundStyle(legal ? BridgePalette.boxInk : BridgePalette.boxDisabledInk)
                                     }
                                 }
                                 .frame(maxWidth: .infinity)
-                                    .frame(minHeight: profile.isPhoneLandscape ? 34 : (compact ? 38 : 42))
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                            .fill(legal ? HousePalette.parchmentChip : Color.white.opacity(0.16))
+                                .frame(minHeight: profile.isPhoneLandscape ? 34 : (compact ? 38 : 42))
+                                .background {
+                                    if legal {
+                                        cardShape.fill(BridgePalette.boxLip).offset(y: 2.5)
+                                        cardShape.fill(BridgePalette.boxCardFace)
+                                    } else {
+                                        cardShape.fill(BridgePalette.boxDisabledBg)
+                                    }
+                                }
+                                .overlay(
+                                    cardShape.strokeBorder(
+                                        legal ? BridgePalette.boxBorder : BridgePalette.boxLip.opacity(0.75),
+                                        lineWidth: 1
                                     )
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                            .strokeBorder(legal ? HousePalette.dealerDiscBorder : HousePalette.hairline, lineWidth: 1)
-                                    )
-                                    .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                                )
+                                .contentShape(cardShape)
                             }
                             .buttonStyle(TableControlButtonStyle(cornerRadius: 9))
                             .disabled(!legal || isActionLocked)
                         }
                     }
 
-                    // Permanent Call Slots: Pass | X Double | XX Redouble
+                    // Permanent Call Slots: Deep #0A4141 Pass | Crimson X | Blue XX
                     HStack(spacing: compact ? 5 : 7) {
+                        let passShape = RoundedRectangle(cornerRadius: 9, style: .continuous)
                         Button {
                             guard state.legal.canPass, !isActionLocked else { return }
                             HouseHaptics.light()
                             submitLockedAction(["action": "pass"])
                         } label: {
                             Text("Pass")
-                                .font(.system(size: compact ? 12.5 : 14, weight: .bold))
-                                .foregroundStyle(HousePalette.textPrimary)
+                                .font(.system(size: compact ? 13 : 14.5, weight: .bold))
+                                .foregroundStyle(state.legal.canPass ? BridgePalette.boxCream : BridgePalette.boxDisabledInk)
                                 .frame(maxWidth: .infinity)
                                 .frame(minHeight: profile.isPhoneLandscape ? 32 : (compact ? 38 : 40))
-                                .background(
-                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                        .fill(Color(red: 28.0 / 255.0, green: 92.0 / 255.0, blue: 62.0 / 255.0).opacity(state.legal.canPass ? 0.95 : 0.65))
+                                .background {
+                                    if state.legal.canPass {
+                                        passShape.fill(BridgePalette.passParlorLip).offset(y: 2)
+                                        passShape.fill(BridgePalette.passParlor)
+                                    } else {
+                                        passShape.fill(BridgePalette.boxDisabledBg)
+                                    }
+                                }
+                                .overlay(
+                                    passShape.strokeBorder(
+                                        state.legal.canPass ? BridgePalette.passParlorLip : BridgePalette.boxLip.opacity(0.8),
+                                        lineWidth: 1
+                                    )
                                 )
-                                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(HousePalette.hairlineStrong, lineWidth: 1))
-                                .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                                .contentShape(passShape)
                         }
                         .buttonStyle(TableControlButtonStyle(cornerRadius: 9))
                         .disabled(!state.legal.canPass || isActionLocked)
 
+                        let dblShape = RoundedRectangle(cornerRadius: 9, style: .continuous)
                         Button {
                             guard state.legal.canDouble, !isActionLocked else { return }
                             HouseHaptics.medium()
                             submitLockedAction(["action": "double"])
                         } label: {
                             Text("X")
-                                .font(.system(size: compact ? 12.5 : 14, weight: .black))
-                                .foregroundStyle(state.legal.canDouble ? Color.white : HousePalette.textSecondary)
+                                .font(.system(size: compact ? 13 : 14.5, weight: .black))
+                                .foregroundStyle(state.legal.canDouble ? BridgePalette.boxCream : BridgePalette.boxDisabledInk)
                                 .frame(width: compact ? 50 : 72)
                                 .frame(minHeight: profile.isPhoneLandscape ? 32 : (compact ? 38 : 40))
-                                .background(
-                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                        .fill(state.legal.canDouble ? HousePalette.cardCrimson : HousePalette.well.opacity(0.70))
+                                .background {
+                                    if state.legal.canDouble {
+                                        dblShape.fill(BridgePalette.doubleCrimsonLip).offset(y: 2)
+                                        dblShape.fill(BridgePalette.doubleCrimson)
+                                    } else {
+                                        dblShape.fill(BridgePalette.boxDisabledBg)
+                                    }
+                                }
+                                .overlay(
+                                    dblShape.strokeBorder(
+                                        state.legal.canDouble ? BridgePalette.doubleCrimsonLip : BridgePalette.boxLip.opacity(0.8),
+                                        lineWidth: 1
+                                    )
                                 )
-                                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(HousePalette.hairline, lineWidth: 1))
-                                .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                                .contentShape(dblShape)
                         }
                         .buttonStyle(TableControlButtonStyle(cornerRadius: 9))
                         .disabled(!state.legal.canDouble || isActionLocked)
 
+                        let rdblShape = RoundedRectangle(cornerRadius: 9, style: .continuous)
                         Button {
                             guard state.legal.canRedouble, !isActionLocked else { return }
                             HouseHaptics.medium()
                             submitLockedAction(["action": "redouble"])
                         } label: {
                             Text("XX")
-                                .font(.system(size: compact ? 12.5 : 14, weight: .black))
-                                .foregroundStyle(state.legal.canRedouble ? Color.white : HousePalette.textSecondary)
+                                .font(.system(size: compact ? 13 : 14.5, weight: .black))
+                                .foregroundStyle(state.legal.canRedouble ? BridgePalette.boxCream : BridgePalette.boxDisabledInk)
                                 .frame(width: compact ? 52 : 74)
                                 .frame(minHeight: profile.isPhoneLandscape ? 32 : (compact ? 38 : 40))
-                                .background(
-                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                        .fill(state.legal.canRedouble ? HousePalette.contrastDiamond : HousePalette.well.opacity(0.70))
+                                .background {
+                                    if state.legal.canRedouble {
+                                        rdblShape.fill(BridgePalette.redoubleBlueLip).offset(y: 2)
+                                        rdblShape.fill(BridgePalette.redoubleBlue)
+                                    } else {
+                                        rdblShape.fill(BridgePalette.boxDisabledBg)
+                                    }
+                                }
+                                .overlay(
+                                    rdblShape.strokeBorder(
+                                        state.legal.canRedouble ? BridgePalette.redoubleBlueLip : BridgePalette.boxLip.opacity(0.8),
+                                        lineWidth: 1
+                                    )
                                 )
-                                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(HousePalette.hairline, lineWidth: 1))
-                                .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                                .contentShape(rdblShape)
                         }
                         .buttonStyle(TableControlButtonStyle(cornerRadius: 9))
                         .disabled(!state.legal.canRedouble || isActionLocked)
                     }
                 }
-                .padding(profile.isPhoneLandscape ? 7 : (compact ? 9 : 13))
+                .padding(profile.isPhoneLandscape ? 8 : (compact ? 10 : 14))
                 .frame(maxWidth: maxWidth)
-                .background(HousePalette.chromeBg, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(HousePalette.chromeHairline, lineWidth: 1))
+                .background {
+                    boxShape.fill(BridgePalette.boxLip).offset(y: 3.5)
+                    boxShape.fill(BridgePalette.boxCream)
+                }
+                .overlay(boxShape.strokeBorder(BridgePalette.boxBorder, lineWidth: 1.1))
+                .shadow(color: Color.black.opacity(0.36), radius: 12, y: 6)
             }
         }
     }
@@ -1954,15 +2069,41 @@ struct BridgeGameView: View {
 
     // MARK: - Deal & Match Summary Phase (Chicago/Rubber T-Pad + All 4 Quiet Video Frames)
 
+    private var matchWinnerHeadline: String? {
+        guard snapshot.finished else { return nil }
+        let viewerIsNS = myCompass == "N" || myCompass == "S"
+        let weSide = viewerIsNS ? "NS" : "EW"
+        let theySide = viewerIsNS ? "EW" : "NS"
+        func sideTotal(_ side: String) -> Int {
+            if let direct = snapshot.scores[side] { return direct }
+            if let rep = state.partnerships[side]?.first, let s = snapshot.scores[rep] { return s }
+            return side == "NS"
+                ? (state.rubber.nsBelowTotal + state.rubber.nsAboveTotal)
+                : (state.rubber.ewBelowTotal + state.rubber.ewAboveTotal)
+        }
+        let we = sideTotal(weSide)
+        let they = sideTotal(theySide)
+        if we == they { return "Match tied · \(we)" }
+        return we > they ? "We won · \(we)" : "They won · \(they)"
+    }
+
     private func summaryPhase(profile: TableLayoutProfile) -> some View {
         let centerPad = VStack(spacing: 14) {
+            if let victory = matchWinnerHeadline {
+                Text(victory)
+                    .font(.custom("Georgia-Bold", size: profile.isCompact ? 22 : 26))
+                    .foregroundStyle(BridgePalette.warmGold)
+                    .shadow(color: Color.black.opacity(0.36), radius: 3, y: 1)
+                    .multilineTextAlignment(.center)
+            }
+
             if let breakdown = state.lastBreakdown {
                 let headline = breakdown.passedOut
                     ? "Deal \(breakdown.dealNumber) · Passed Out"
                     : "Deal \(breakdown.dealNumber) · \(breakdown.contract?.label ?? "Contract") \(breakdown.made ? "Made" : "Down \(breakdown.undertricks)")"
                 VStack(spacing: 3) {
                     Text(headline)
-                        .font(.system(size: profile.isCompact ? 19 : 22, weight: .bold, design: .serif))
+                        .font(.system(size: profile.isCompact ? 17 : 20, weight: .bold, design: .serif))
                         .foregroundStyle(BridgePalette.ivory)
                     if !breakdown.passedOut {
                         Text("Declarer won \(breakdown.declarerTricks) of 13 tricks")

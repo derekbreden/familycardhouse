@@ -17,8 +17,8 @@
   transition: transform 100ms ease, background 120ms ease, border-color 120ms ease;
 }
 @media (hover: hover) and (pointer: fine) {
-  .btn:not(.primary):not(.subtle):not(.accent):not(.danger):not(.active):not(.bid-btn):not(.bridge-double):not(.bridge-redouble):not(.pc-commit):not(.pc-alone):not([aria-pressed="true"]):not(:disabled):not([aria-disabled="true"]):not([data-pending="true"]):hover,
-  .pill:not([aria-pressed="true"]):not(:disabled):not([aria-disabled="true"]):not([data-pending="true"]):hover {
+  .btn:not(.primary, .subtle, .accent, .danger, .active, .bid-btn, .bridge-double, .bridge-redouble, .pc-commit, .pc-alone, [aria-pressed="true"], :disabled, [aria-disabled="true"], [data-pending="true"]):hover,
+  .pill:not([aria-pressed="true"], :disabled, [aria-disabled="true"], [data-pending="true"]):hover {
     background: var(--raised-hover);
   }
 }
@@ -256,6 +256,103 @@ body:not(.in-game) #btn-video-toggle::before {
   height: 20px;
   background: currentColor;
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M16 10l6-4v12l-6-4'/%3E%3Crect x='1' y='5' width='15' height='14' rx='3'/%3E%3C/svg%3E") center / contain;
+}
+
+/* Unified quiet corner chrome for Tiles directly over baize felt (matches all 5 card tables) */
+body.in-game .app-shell:has(.tiles-layout) > .topbar {
+  background: transparent;
+  border-bottom-color: transparent;
+  backdrop-filter: none;
+  color: #fffdf4;
+  padding: 6px 18px 2px;
+  min-height: 48px;
+  gap: 8px;
+  flex-wrap: nowrap;
+  justify-content: flex-start;
+}
+body.in-game .app-shell:has(.tiles-layout) > .topbar > .tiles-title {
+  display: none;
+}
+body.in-game .app-shell:has(.tiles-layout) > .topbar > .topbar-left {
+  order: 0;
+  margin-right: auto;
+}
+body.in-game .app-shell:has(.tiles-layout) > .topbar > .tiles-zoom-btn {
+  order: 1;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border-radius: 10px;
+  background: transparent;
+  border: 0;
+  color: #fffdf4;
+  box-shadow: none;
+  cursor: pointer;
+}
+body.in-game .app-shell:has(.tiles-layout) > .topbar > .topbar-actions {
+  order: 2;
+}
+body.in-game .app-shell:has(.tiles-layout) > .topbar :is(#menu, #btn-table-menu, .fch-corner-scores) {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 8px;
+  min-height: 44px;
+  min-width: 44px;
+  font: 600 15px/1.2 system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  color: #fffdf4;
+  background: transparent;
+  border: 0;
+  border-radius: 10px;
+  box-shadow: none;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+body.in-game .app-shell:has(.tiles-layout) > .topbar :is(#menu, #btn-table-menu, .fch-corner-scores):active,
+body.in-game .app-shell:has(.tiles-layout) > .topbar > .tiles-zoom-btn:active {
+  transform: none;
+}
+body.in-game .app-shell:has(.tiles-layout) > .topbar .media-join-pill {
+  color: #fffdf4;
+  background: var(--chrome-bg);
+  border: 1px solid var(--chrome-hairline);
+  padding: 6px 13px;
+  min-height: 44px;
+}
+body.in-game .app-shell:has(.tiles-layout) > .topbar button:focus-visible {
+  outline: 3px solid #f4e5b5;
+  outline-offset: 2px;
+}
+@media (hover: hover) and (pointer: fine) {
+  body.in-game .app-shell:has(.tiles-layout) > .topbar :is(#menu, #btn-table-menu, .fch-corner-scores):not(:disabled):not([aria-disabled="true"]):not([data-pending="true"]):hover {
+    background: rgba(255, 253, 244, 0.08);
+    text-decoration: underline;
+    text-underline-offset: 4px;
+  }
+  body.in-game .app-shell:has(.tiles-layout) > .topbar > .tiles-zoom-btn:enabled:not([aria-disabled="true"]):hover {
+    background: rgba(255, 253, 244, 0.12);
+  }
+}
+@media (max-width: 640px) {
+  body.in-game .app-shell:has(.tiles-layout) > .topbar {
+    padding: 4px 10px 2px;
+    min-height: 46px;
+    gap: 4px;
+  }
+}
+@media (max-height: 616px) {
+  body.in-game .app-shell:has(.tiles-layout) > .topbar {
+    min-height: 44px;
+  }
+}
+@media (max-height: 525px) and (orientation: landscape) {
+  body.in-game .app-shell:has(.tiles-layout) > .topbar {
+    min-height: 44px;
+    padding: 2px 10px;
+  }
 }
 
 /* Keep active game title & aria-live summary accessible to screen readers without printing tabletop chrome */
@@ -509,16 +606,32 @@ body.in-game .feedback:not(:empty) {
   width: 92px;
   height: 69px;
   border-radius: 11px;
-  background: rgba(6, 20, 15, 0.68);
-  border: 1px dashed rgba(245, 239, 228, 0.24);
+  background: #0d2b20;
+  border: 1px solid rgba(216, 184, 122, 0.28);
   overflow: visible;
   display: grid;
   place-items: center;
-  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.30);
+  box-shadow:
+    inset 0 2px 7px rgba(2, 12, 8, 0.56),
+    inset 0 0 0 1px rgba(242, 219, 166, 0.08),
+    0 2px 7px rgba(2, 14, 10, 0.34);
+}
+/* Warm recessed wool-felt parlor seat mat when camera is off (specificity beats game defaults without disturbing active beacons or score pulses) */
+.fch-seat-pod:not(.has-video) .fch-seat-video-frame {
+  background: #0d2b20;
+  border: 1px solid rgba(216, 184, 122, 0.28);
+  box-shadow:
+    inset 0 2px 7px rgba(2, 12, 8, 0.56),
+    inset 0 0 0 1px rgba(242, 219, 166, 0.08),
+    0 2px 7px rgba(2, 14, 10, 0.34);
+}
+[data-theme="light"] body.in-game .fch-seat-pod:not(.has-video) .fch-seat-video-frame {
+  border-color: rgba(224, 194, 132, 0.34);
 }
 .fch-seat-pod.has-video .fch-seat-video-frame {
   background: rgba(8, 22, 16, 0.88);
   border: 1px solid var(--chrome-hairline);
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.30);
 }
 .fch-seat-video-inner {
   position: absolute;
@@ -528,7 +641,33 @@ body.in-game .feedback:not(:empty) {
   display: grid;
   grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
   place-items: center;
-  background: linear-gradient(145deg, rgba(20, 56, 42, 0.42), rgba(7, 20, 15, 0.84));
+  background:
+    radial-gradient(ellipse 84% 72% at 50% 34%, rgba(235, 206, 142, 0.075), transparent 68%),
+    radial-gradient(ellipse 90% 82% at 50% 42%, #153c2e 0%, #0e2c21 58%, #081c15 100%);
+  box-shadow:
+    inset 0 2px 8px rgba(2, 12, 8, 0.52),
+    inset 0 0 0 1px rgba(232, 200, 132, 0.14);
+}
+.fch-seat-pod:not(.has-video) .fch-seat-video-inner {
+  background:
+    radial-gradient(ellipse 84% 72% at 50% 34%, rgba(235, 206, 142, 0.075), transparent 68%),
+    radial-gradient(ellipse 90% 82% at 50% 42%, #153c2e 0%, #0e2c21 58%, #081c15 100%);
+  box-shadow:
+    inset 0 2px 8px rgba(2, 12, 8, 0.52),
+    inset 0 0 0 1px rgba(232, 200, 132, 0.14);
+}
+.fch-seat-pod.is-offline:not(.has-video) .fch-seat-video-frame {
+  border: 1px solid rgba(196, 212, 204, 0.18);
+  box-shadow:
+    inset 0 2px 7px rgba(2, 12, 8, 0.54),
+    0 2px 6px rgba(2, 14, 10, 0.24);
+}
+.fch-seat-pod.is-offline:not(.has-video) .fch-seat-video-inner {
+  background:
+    radial-gradient(ellipse 90% 82% at 50% 42%, #113025 0%, #0b231a 62%, #071812 100%);
+  box-shadow:
+    inset 0 2px 8px rgba(2, 12, 8, 0.54),
+    inset 0 0 0 1px rgba(196, 212, 204, 0.08);
 }
 .fch-seat-video-inner .video-tile { position: absolute; inset: 0; }
 .fch-seat-name { grid-area: 2 / 1; }
@@ -568,21 +707,99 @@ body.in-game .feedback:not(:empty) {
   z-index: 5;
 }
 
-.fch-seat-pod.is-offline .fch-seat-video-frame { border-style: dashed; }
 .fch-seat-pod.has-video .fch-seat-media-badge { display: none; }
 
 .fch-seat-media-badge {
   grid-area: 1 / 1;
-  font-size: .64rem;
-  color: #aec3ba;
-  line-height: 1.2;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  container-type: size;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  user-select: none;
 }
-.fch-seat-media-badge.voice { gap: 3px; }
-.fch-seat-media-badge.voice .fch-mic-dot { color: var(--emerald); display: inline-flex; align-items: center; }
-.fch-seat-media-badge.live { color: var(--emerald); }
+.fch-seat-pod .fch-seat-crest {
+  position: relative;
+  width: clamp(14px, 64cqmin, 44px);
+  height: clamp(14px, 64cqmin, 44px);
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(circle at 38% 28%, rgba(30, 74, 56, 0.72), rgba(10, 30, 22, 0.88));
+  border: 1px solid rgba(220, 188, 126, 0.44);
+  color: rgba(244, 232, 200, 0.86);
+  box-shadow:
+    inset 0 1px 2px rgba(255, 246, 214, 0.14),
+    0 1px 4px rgba(2, 12, 8, 0.42);
+}
+.fch-seat-monogram {
+  font-family: var(--book);
+  font-weight: 600;
+  font-size: clamp(9px, 32cqmin, 21px);
+  line-height: 1;
+  letter-spacing: 0.01em;
+  color: inherit;
+  transform: translateY(-0.02em);
+}
+.fch-seat-pod .fch-seat-video-inner .fch-seat-media-badge .fch-seat-crest > svg {
+  width: 44%;
+  height: 44%;
+  display: block;
+}
+.fch-seat-pod .fch-seat-crest.is-voice {
+  border-color: rgba(94, 230, 153, 0.62);
+  box-shadow:
+    inset 0 1px 2px rgba(226, 255, 238, 0.14),
+    0 0 8px rgba(94, 230, 153, 0.18),
+    0 1px 4px rgba(2, 12, 8, 0.42);
+}
+.fch-voice-ring {
+  position: absolute;
+  inset: -4px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(94, 230, 153, 0.56);
+  box-shadow: 0 0 8px rgba(94, 230, 153, 0.22);
+  pointer-events: none;
+  opacity: 0.68;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .fch-voice-ring {
+    animation: fch-voice-breathe 2.6s ease-in-out infinite;
+  }
+  @keyframes fch-voice-breathe {
+    0%, 100% {
+      transform: scale(0.97);
+      opacity: 0.72;
+    }
+    50% {
+      transform: scale(1.14);
+      opacity: 0.20;
+    }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fch-voice-ring {
+    animation: none;
+    transform: none;
+    opacity: 0.64;
+  }
+}
+.fch-seat-pod .fch-seat-crest.is-phone {
+  border-color: rgba(226, 189, 116, 0.52);
+  color: #e2bd74;
+}
+.fch-seat-pod .fch-seat-crest.is-live {
+  border-color: rgba(94, 230, 153, 0.48);
+}
+.fch-seat-pod .fch-seat-crest.is-away {
+  background: transparent;
+  border-color: rgba(196, 212, 204, 0.26);
+  color: rgba(204, 220, 212, 0.44);
+  box-shadow: none;
+}
 
 .fch-dealer-puck {
   display: inline-grid;
@@ -784,11 +1001,9 @@ body.in-game .feedback:not(:empty) {
   width: 100%;
   height: auto;
   aspect-ratio: 4 / 3;
-  border: 1px solid #effbe433;
-  box-shadow: 0 4px 10px #05191235;
 }
-.lobby .fch-seat-video-inner { position: absolute; inset: 0; background: linear-gradient(135deg, #253f34, #142721); }
-.lobby .fch-seat-media-badge { background: none; color: var(--dim); }
+.lobby .fch-seat-video-inner { position: absolute; inset: 0; }
+.lobby .fch-seat-media-badge { background: none; }
 .lobby .is-offline .fch-seat-media-badge, .lobby .has-video .fch-seat-media-badge { display: none; }
 .lobby .video-tile { position: absolute; inset: 0; }
 

@@ -1437,16 +1437,13 @@ export function renderCribbage(root, view, ctx) {
   let discardCribOwner = '';
   const discardNeed = legal.required_discards || (orderedSeats.length === 2 ? 2 : 1);
 
-  if (view.phase === 'cut_for_dealer') {
-    const well = document.createElement('div');
-    well.className = 'fch-panel bid-well';
-    well.style.textAlign = 'center';
-    const cuts = (st.current_cuts && st.current_cuts.length) ? st.current_cuts : (st.last_cut_result || []);
+  const renderCutSpread = ({ heading, hint, actionName, enabled, cuts = [] }) => {
+    const stage = document.createElement('div');
+    stage.className = 'crib-cut-stage';
+
     if (cuts.length) {
       const cutRow = document.createElement('div');
-      cutRow.className = 'fch-row';
-      cutRow.style.justifyContent = 'center';
-      cutRow.style.marginBottom = '10px';
+      cutRow.className = 'fch-row crib-cut-revealed';
       for (const rec of cuts) {
         const slot = document.createElement('div');
         slot.className = 'fch-trick-slot';
@@ -1459,21 +1456,74 @@ export function renderCribbage(root, view, ctx) {
         slot.append(who);
         cutRow.append(slot);
       }
-      well.append(cutRow);
+      stage.append(cutRow);
     }
-    if (myTurn) {
-      const h = document.createElement('h3');
-      h.style.marginBottom = '10px';
-      h.textContent = 'Cut for First Deal';
-      well.append(h);
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'btn primary';
-      b.textContent = 'Cut Deck';
-      b.onclick = () => sendLocked(b, { action: 'cut_for_dealer' });
-      well.append(b);
-      centerEl.append(well);
-    } else {
+
+    const head = document.createElement('div');
+    head.className = 'crib-cut-head';
+    const h = document.createElement('h3');
+    h.className = 'crib-cut-title';
+    h.textContent = heading;
+    head.append(h);
+    if (hint) {
+      const sub = document.createElement('p');
+      sub.className = 'crib-cut-sub';
+      sub.textContent = hint;
+      head.append(sub);
+    }
+    stage.append(head);
+
+    const spread = document.createElement('div');
+    spread.className = 'crib-cut-spread' + (enabled ? ' is-interactive' : ' is-waiting');
+    spread.setAttribute('role', 'group');
+    spread.setAttribute('aria-label', heading);
+
+    const slices = 11;
+    const expectedDeckCount = actionName === 'cut_starter'
+      ? Math.max(1, 52 - (orderedSeats.length * (orderedSeats.length === 2 ? 6 : 5) + (orderedSeats.length === 3 ? 1 : 0)))
+      : 52;
+    const maxDeckCount = Math.max(1, st.deck_count > 0 ? Math.min(st.deck_count, expectedDeckCount) : expectedDeckCount);
+    const maxCutIndex = Math.max(0, maxDeckCount - 1);
+    const mid = (slices - 1) / 2;
+
+    for (let i = 0; i < slices; i += 1) {
+      const norm = mid > 0 ? (i - mid) / mid : 0;
+      const tilt = (norm * 14).toFixed(2);
+      const arc = (norm * norm * 12).toFixed(2);
+      const rawIdx = maxCutIndex === 0 ? 0 : Math.round(((i + 1) * maxCutIndex) / (slices + 1));
+      const cutIndex = Math.min(maxCutIndex, Math.max(0, rawIdx));
+
+      const sliceBtn = document.createElement('button');
+      sliceBtn.type = 'button';
+      sliceBtn.className = 'crib-cut-slice';
+      sliceBtn.style.setProperty('--cut-tilt', `${tilt}deg`);
+      sliceBtn.style.setProperty('--cut-arc', `${arc}px`);
+      sliceBtn.style.setProperty('--cut-z', String(i + 1));
+      sliceBtn.dataset.action = actionName;
+      sliceBtn.dataset.cutIndex = String(cutIndex);
+      sliceBtn.disabled = !enabled;
+      sliceBtn.setAttribute('aria-label', enabled ? `${heading} — cut deck at card ${i + 1} of ${slices}` : `${heading} deck`);
+      sliceBtn.append(renderCardEl(null, { back: true, compact: true }));
+      if (enabled) {
+        sliceBtn.onclick = () => sendLocked(spread, { action: actionName, index: cutIndex });
+      }
+      spread.append(sliceBtn);
+    }
+
+    stage.append(spread);
+    return stage;
+  };
+
+  if (view.phase === 'cut_for_dealer') {
+    const cuts = (st.current_cuts && st.current_cuts.length) ? st.current_cuts : (st.last_cut_result || []);
+    centerEl.append(renderCutSpread({
+      heading: 'Cut for first deal',
+      hint: myTurn ? 'Tap anywhere in the deck · low card deals' : 'Waiting for the table to cut',
+      actionName: 'cut_for_dealer',
+      enabled: myTurn,
+      cuts,
+    }));
+    if (!myTurn) {
       showTableToast(root, 'Waiting for dealer cut', {
         key: `crib:cutwait:${st.hand_number || 1}`,
         duration: 3400,
@@ -1532,19 +1582,13 @@ export function renderCribbage(root, view, ctx) {
       });
     }
   } else if (view.phase === 'cut_starter') {
-    if (myTurn) {
-      const well = document.createElement('div');
-      well.className = 'fch-panel bid-well';
-      well.style.textAlign = 'center';
-      well.innerHTML = '<h3 style="margin-bottom:10px">Cut Starter Card</h3>';
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'btn primary';
-      b.textContent = 'Cut Deck';
-      b.onclick = () => sendLocked(b, { action: 'cut_starter' });
-      well.append(b);
-      centerEl.append(well);
-    } else {
+    centerEl.append(renderCutSpread({
+      heading: 'Cut the starter card',
+      hint: myTurn ? 'Tap anywhere in the deck to cut' : 'Waiting for starter cut',
+      actionName: 'cut_starter',
+      enabled: myTurn,
+    }));
+    if (!myTurn) {
       showTableToast(root, 'Waiting for starter cut', {
         key: `crib:starterwait:${st.hand_number || 1}`,
         duration: 3400,

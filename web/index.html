@@ -198,7 +198,10 @@
           <label>Title <span class="muted">(optional)</span>
             <input id="invite-title" type="text" maxlength="48" autocomplete="off">
           </label>
-          <label>Players expected <select id="invite-count"></select></label>
+          <div class="invite-count-field">
+            <span id="invite-count-label">Players expected</span>
+            <div id="invite-count" class="choices choices-wrap" role="radiogroup" aria-labelledby="invite-count-label"></div>
+          </div>
         </div>
         <p id="invite-summary" class="muted" role="status"></p>
         <button type="button" id="invite-save" class="btn primary hidden">Update invitation</button>
@@ -225,16 +228,24 @@
       <button class="plain" type="submit">Done</button>
     </form>
     <div class="sheet-body">
-      <p id="device-note"></p>
-      <div class="invite-pair">
-        <div>
-          <textarea id="device-link" rows="3" wrap="soft" aria-label="Private seat link" readonly></textarea>
-          <button id="device-copy" type="button" class="plain">Copy seat link</button>
+      <div class="seat-place-card">
+        <div class="seat-place-header">
+          <span class="seat-place-eyebrow">PERSONAL SEAT CARD</span>
+          <strong id="device-seat-name" class="seat-place-name"></strong>
+          <span id="device-house-name" class="seat-place-house"></span>
         </div>
-        <div id="device-qr"></div>
+        <div class="seat-place-body">
+          <div id="device-qr" class="seat-place-qr"></div>
+          <p id="device-note" class="seat-place-note"></p>
+          <button id="device-copy" type="button" class="btn primary seat-place-copy">Copy seat link</button>
+          <details id="device-link-details" class="seat-link-reveal">
+            <summary>View private link</summary>
+            <textarea id="device-link" rows="2" wrap="soft" aria-label="Private seat link" readonly></textarea>
+          </details>
+          <p id="device-scope" class="muted"></p>
+          <p id="device-status" class="muted" role="status"></p>
+        </div>
       </div>
-      <p id="device-scope" class="muted"></p>
-      <p id="device-status" class="muted" role="status"></p>
     </div>
   </dialog>
 

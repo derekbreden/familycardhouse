@@ -333,7 +333,7 @@ async function main() {
     await deck.getByRole('radio', { name: 'Left' }).check();
     await deck.getByRole('radio', { name: 'Extra Large' }).check();
     await deck.getByRole('radio', { name: '4-Color' }).check();
-    await deck.locator('[name=appearance]').selectOption('dark');
+    await deck.locator('input[name=appearance][value=dark]').check();
     await deck.getByRole('button', { name: 'Done' }).click();
     await mobile.locator('html[data-handedness=left][data-index-size=extra_large][data-contrast=true][data-theme=dark]').waitFor({ state: 'attached' });
     await mobile.locator('#btn-toggle-rules').click();
@@ -420,11 +420,10 @@ async function main() {
         await guestMenu.getByRole('button', { name: 'Back to table' }).click();
         await menu.locator('#menu-open-prefs').click();
         const hostDeck = desk.locator('#prefs-dialog');
-        const layout = hostDeck.locator('[name=video_layout]');
-        assert.equal(await layout.inputValue(), 'around_table');
-        await layout.selectOption('external_call');
+        assert.equal(await hostDeck.locator('input[name=video_layout]:checked').inputValue(), 'around_table');
+        await hostDeck.locator('input[name=video_layout][value=external_call]').check();
         assert.equal(await desk.locator('#btn-video-toggle').innerText(), 'On another call');
-        await layout.selectOption('around_table');
+        await hostDeck.locator('input[name=video_layout][value=around_table]').check();
         assert.equal(await desk.locator('#btn-video-toggle').innerText(), 'Join video');
         await hostDeck.getByRole('button', { name: 'Done' }).click();
         await menu.locator('#menu-exit').click();

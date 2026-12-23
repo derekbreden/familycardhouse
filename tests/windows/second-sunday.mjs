@@ -328,7 +328,7 @@ async function secondSunday(saved) {
   const invite = await hostPage.locator('#host-invite-url').inputValue();
   assert.ok(invite && invite !== saved.invite_url);
   assert.equal(await hostPage.locator('#host-require-admit').isChecked(), true);
-  await hostPage.selectOption('#invite-count', '5');
+  await hostPage.locator('#invite-count input[value="5"]').check();
   await hostPage.fill('#invite-title', 'Sunday Pitch');
   await hostPage.click('#invite-save');
   await hostPage.locator('#host-link-status', { hasText: 'updated' }).waitFor();

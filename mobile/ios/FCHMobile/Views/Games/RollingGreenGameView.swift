@@ -654,14 +654,18 @@ struct RollingGreenGameView: View {
             HouseHaptics.light()
             showScoreSheet = true
         } label: {
-            Text(roundBadgeText)
-                .font(.system(size: compact ? 12.5 : 14, weight: .semibold))
-                .foregroundStyle(RollingGreenPalette.cream.opacity(0.94))
-                .padding(.horizontal, compact ? 10 : 12)
-                .padding(.vertical, compact ? 4.5 : 5.5)
-                .background(HousePalette.well.opacity(0.42), in: Capsule(style: .circular))
-                .overlay(Capsule(style: .circular).strokeBorder(HousePalette.chromeHairline, lineWidth: 0.9))
-                .lineLimit(1)
+            HStack(spacing: compact ? 6 : 7) {
+                RollingGreenMiniWildCoin(roundRank: state.roundRank, size: compact ? 20 : 22)
+                Text(roundBadgeText)
+                    .font(.system(size: compact ? 12.5 : 14, weight: .semibold))
+                    .foregroundStyle(RollingGreenPalette.cream.opacity(0.94))
+                    .lineLimit(1)
+            }
+            .padding(.leading, compact ? 5 : 6)
+            .padding(.trailing, compact ? 10 : 12)
+            .padding(.vertical, compact ? 3.5 : 4.5)
+            .background(HousePalette.well.opacity(0.42), in: Capsule(style: .circular))
+            .overlay(Capsule(style: .circular).strokeBorder(HousePalette.chromeHairline, lineWidth: 0.9))
         }
         .buttonStyle(FeltChromePressStyle(cornerRadius: 16))
         .accessibilityLabel("\(roundBadgeText). \(state.roundName) and jokers are wild. Open score sheet.")
@@ -1527,7 +1531,7 @@ struct RollingGreenGameView: View {
             .filter { $0.score == minScore }
             .map { tableSeats.displayName($0.seatID, selfSeatID: seatID) }
         guard !winners.isEmpty else { return nil }
-        return "\(winners.joined(separator: " & ")) · \(minScore) overall"
+        return "\(winners.joined(separator: " & ")) won · \(minScore)"
     }
 
     // MARK: - Between-Rounds Ring Wash & Endgame While-We-Visit
@@ -1551,8 +1555,9 @@ struct RollingGreenGameView: View {
         VStack(spacing: compact ? 10 : 12) {
             if let banner = finalWinnerBanner {
                 Text(banner)
-                    .font(.system(size: compact ? 17 : 20, weight: .bold, design: .serif))
-                    .foregroundStyle(RollingGreenPalette.cream)
+                    .font(.custom("Georgia-Bold", size: compact ? 19 : 23))
+                    .foregroundStyle(RollingGreenPalette.gold)
+                    .shadow(color: Color.black.opacity(0.38), radius: 3, y: 1)
                     .multilineTextAlignment(.center)
                     .lineLimit(2)
                     .minimumScaleFactor(0.85)

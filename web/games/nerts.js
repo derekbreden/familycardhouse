@@ -969,10 +969,22 @@ export function renderNerts(root, view, ctx) {
       nState.visitCtrl?.destroy();
       nState.visitCtrl = null;
       sc.summaryWrap.replaceChildren();
+      if (view.finished && players.length) {
+        const topScore = Math.max(...players.map((p) => p.score ?? view.scores?.[p.seat_id] ?? 0));
+        const winners = players
+          .filter((p) => (p.score ?? view.scores?.[p.seat_id] ?? 0) === topScore)
+          .map((p) => cleanSeatLabel(seats, p.seat_id, me));
+        const victory = document.createElement('h2');
+        victory.className = 'fch-finish-victory';
+        victory.textContent = winners.length > 1 && winners.length === players.length
+          ? `Match tied · ${topScore}`
+          : `${winners.join(' & ')} won · ${topScore}`;
+        sc.summaryWrap.append(victory);
+      }
       if (latestRound?.caller_seat) {
         const caller = latestRound.caller_seat === me ? 'You' : cleanSeatLabel(seats, latestRound.caller_seat, me);
-        const h = document.createElement('h3');
-        h.className = 'nerts-round-headline';
+        const h = document.createElement(view.finished ? 'p' : 'h3');
+        h.className = view.finished ? 'nerts-round-sub' : 'nerts-round-headline';
         h.innerHTML = `Round ${escapeHtml(latestRound.round ?? st.round ?? '')} · ${playerNameHtml(caller, escapeHtml)} called NERTS!`;
         sc.summaryWrap.append(h);
       }

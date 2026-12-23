@@ -197,6 +197,165 @@ function rgKnockExample(drawOnKnock) {
   return wrap;
 }
 
+function cribBoardExample(targetScore) {
+  const full = Number(targetScore) > 61;
+  const wrap = element('div', 'rule-preview-card');
+  const art = element('div', 'rule-preview-board');
+  art.setAttribute('aria-hidden', 'true');
+  let topHoles = '';
+  let botHoles = '';
+  for (let i = 0; i < 15; i++) {
+    const x = 22 + i * 16 + Math.floor(i / 5) * 8;
+    topHoles += `<circle cx="${x}" cy="20" r="2.7" fill="#5e2e19"/><circle cx="${x}" cy="31" r="2.7" fill="#5e2e19"/>`;
+    botHoles += `<circle cx="${x}" cy="49" r="2.7" fill="#5e2e19" opacity="${full ? '.88' : '.20'}"/><circle cx="${x}" cy="60" r="2.7" fill="#5e2e19" opacity="${full ? '.88' : '.20'}"/>`;
+  }
+  const skunkLine = full ? `<line x1="142" y1="42" x2="142" y2="67" stroke="#b53734" stroke-width="2.2" stroke-dasharray="3.5 2.5"/>` : '';
+  const finishX = full ? 12 : 268;
+  const finishY = full ? 40 : 25.5;
+  const blueX = full ? 196 : 176;
+  const blueY = full ? 49 : 20;
+  const redX = full ? 104 : 118;
+  const redY = full ? 60 : 31;
+  art.innerHTML = `<svg viewBox="0 0 284 78" aria-hidden="true">
+    <rect x="2" y="10" width="280" height="64" rx="11" fill="#8b4427"/>
+    <rect x="2" y="6" width="280" height="64" rx="11" fill="#eebc76" stroke="#a66230" stroke-width="1.2"/>
+    <line x1="14" y1="40" x2="270" y2="40" stroke="#9e5a2b" stroke-width="1" opacity=".55"/>
+    ${topHoles}${botHoles}${skunkLine}
+    <circle cx="${finishX}" cy="${finishY}" r="4.5" fill="#0a4141" stroke="#ffc95a" stroke-width="1.6"/>
+    <g transform="translate(${blueX} ${blueY})"><rect x="-3.5" y="-19" width="7" height="20" rx="3" fill="#1d4d74"/><rect x="-1.8" y="-16" width="1.5" height="12" fill="#fff" opacity=".55"/></g>
+    <g transform="translate(${redX} ${redY})"><rect x="-3.5" y="-19" width="7" height="20" rx="3" fill="#b53734"/><rect x="-1.8" y="-16" width="1.5" height="12" fill="#fff" opacity=".55"/></g>
+  </svg>`;
+  const copy = element(
+    'p',
+    'rule-preview-copy',
+    full
+      ? 'Full two-lap board (1–121) with the skunk line at 90.'
+      : 'Half-board game (1–61). One lap around the street wins.',
+  );
+  wrap.append(art, copy);
+  return wrap;
+}
+
+function cribScoringExample(countAloud) {
+  const wrap = element('div', 'rule-preview-card');
+  const row = element('div', 'rule-preview-row');
+  const cards = element('div', 'rule-mini-hand');
+  cards.setAttribute('aria-hidden', 'true');
+  for (const [rank, suit] of [['five', 'hearts'], ['five', 'clubs'], ['ten', 'spades'], ['two', 'diamonds']]) {
+    const slot = element('span', 'rule-mini-card');
+    slot.innerHTML = face({ face: { rank, suit } });
+    cards.append(slot);
+  }
+  const readout = element('div', 'rule-preview-readout');
+  const badges = element('div', 'rule-preview-badges');
+  if (countAloud) {
+    badges.append(element('span', 'rule-chip', 'Say 4'), element('span', 'rule-chip is-alert', '+2 Muggins'));
+    readout.append(badges, element('span', 'rule-preview-sub', '15 for 4 · pair for 2 (6 total)'));
+  } else {
+    badges.append(element('span', 'rule-chip is-accent', 'Table counts 6'));
+    readout.append(badges, element('span', 'rule-preview-sub', '15 for 4 · pair for 2'));
+  }
+  row.append(cards, readout);
+  const copy = element(
+    'p',
+    'rule-preview-copy',
+    countAloud
+      ? 'Muggins applies. Claim your total out loud — miss points and an opponent can peg them.'
+      : 'Every fifteen, pair, run, flush, and nobs is tallied automatically at the show.',
+  );
+  wrap.append(row, copy);
+  return wrap;
+}
+
+function bridgeScoringExample(rubber) {
+  const wrap = element('div', 'rule-preview-card');
+  const row = element('div', 'rule-preview-row');
+  const pad = element('div', 'rule-bridge-pad' + (rubber ? ' is-rubber' : ''));
+  pad.setAttribute('aria-hidden', 'true');
+  if (rubber) {
+    pad.innerHTML = `<div class="bp-cols bp-head"><span>We</span><span>They</span></div>
+      <div class="bp-cols bp-above"><span>700</span><span>50</span></div>
+      <div class="bp-line"></div>
+      <div class="bp-cols bp-below"><span>120<hr>100</span><span>60</span></div>`;
+  } else {
+    pad.innerHTML = `<div class="bp-title">4-Deal Chicago</div>
+      <div class="bp-row"><span>1 · None</span><b>+110</b></div>
+      <div class="bp-row"><span>2 · N–S</span><b>+420</b></div>
+      <div class="bp-row"><span>3 · E–W</span><b>−100</b></div>
+      <div class="bp-row"><span>4 · All</span><b>+620</b></div>`;
+  }
+  const copy = element(
+    'p',
+    'rule-preview-copy',
+    rubber
+      ? 'First side to two 100-point games below the line wins the rubber (+500 or +700 bonus above).'
+      : 'Four deals with rotating vulnerability (None, N–S, E–W, All). Highest total wins.',
+  );
+  row.append(pad, copy);
+  wrap.append(row);
+  return wrap;
+}
+
+function nertsPileExample(pileSize) {
+  const wrap = element('div', 'rule-preview-card');
+  const row = element('div', 'rule-preview-row');
+  const stack = element('div', 'rule-nerts-stack');
+  stack.setAttribute('aria-hidden', 'true');
+  const backA = element('span', 'rule-mini-card is-back-a');
+  backA.innerHTML = nertsBack(0);
+  const backB = element('span', 'rule-mini-card is-back-b');
+  backB.innerHTML = nertsBack(0);
+  const faceCard = element('span', 'rule-mini-card is-top');
+  faceCard.innerHTML = face({ face: { rank: 'seven', suit: 'hearts' } });
+  const badge = element('span', 'rule-pile-badge', String(pileSize));
+  stack.append(backA, backB, faceCard, badge);
+  const copy = element('p', 'rule-preview-copy');
+  const sync = (n) => {
+    const count = Math.max(1, Number(n) || 13);
+    badge.textContent = String(count);
+    copy.textContent = `Clear all ${count} ${count === 1 ? 'card' : 'cards'} from your Nerts pile and call Nerts. Each card left costs −2.`;
+  };
+  sync(pileSize);
+  wrap.updatePile = sync;
+  row.append(stack, copy);
+  wrap.append(row);
+  return wrap;
+}
+
+function nertsFlipExample(flipCount) {
+  const wrap = element('div', 'rule-preview-card');
+  const row = element('div', 'rule-preview-row');
+  const pair = element('div', 'rule-nerts-flip');
+  pair.setAttribute('aria-hidden', 'true');
+  const stock = element('span', 'rule-mini-card is-stock');
+  stock.innerHTML = nertsBack(1);
+  const fan = element('div', 'rule-nerts-waste');
+  const sample = [
+    ['four', 'clubs'],
+    ['nine', 'diamonds'],
+    ['queen', 'spades'],
+  ];
+  const copy = element('p', 'rule-preview-copy');
+  const sync = (n) => {
+    const count = Math.max(1, Math.min(3, Number(n) || 3));
+    fan.replaceChildren();
+    sample.slice(3 - count).forEach(([rank, suit], idx, list) => {
+      const slot = element('span', 'rule-mini-card' + (idx === list.length - 1 ? ' is-playable' : ' is-under'));
+      slot.innerHTML = face({ face: { rank, suit } });
+      fan.append(slot);
+    });
+    copy.textContent = count === 1
+      ? 'Turn 1 card at a time from your stock — every card shows on top.'
+      : `Turn ${count} at a time from your stock — only the top card can play.`;
+  };
+  sync(flipCount);
+  wrap.updateFlip = sync;
+  pair.append(stock, fan);
+  row.append(pair, copy);
+  wrap.append(row);
+  return wrap;
+}
+
 function stepper(key, title, value, min, max, change) {
   const row = element('div', 'sheet-row');
   const control = element('div', 'stepper');
@@ -1218,9 +1377,17 @@ export function openRules(options) {
     } finally { done.disabled = false; }
   };
 
+  let nertsPilePreview = null;
+  let nertsFlipPreview = null;
+
   function change(key, value) {
     r[key] = value;
-    if (['auto_challenge_all_words', 'scoring_mode', 'extra_high_value_tiles', 'manual_count_aloud', 'draw_on_knock'].includes(key)) {
+    if (key === 'nerts_pile_size') nertsPilePreview?.updatePile?.(value);
+    if (key === 'flip_count') nertsFlipPreview?.updateFlip?.(value);
+    if (
+      ['auto_challenge_all_words', 'scoring_mode', 'extra_high_value_tiles', 'manual_count_aloud', 'draw_on_knock'].includes(key)
+      || (kind === 'cribbage' && key === 'target_score')
+    ) {
       const pos = body.scrollTop;
       draw();
       focusIfKeyboard(body.querySelector(`[name="${key}"][value="${value}"]`) || body.querySelector(`[name="${key}"]`), { preventScroll: true });
@@ -1264,13 +1431,14 @@ export function openRules(options) {
           r.manual_count_aloud ? tally() : null);
         break;
       case 'cribbage':
-        everyday('target_score', 'Board', [[121, '121 holes'], [61, '61 holes']]);
+        everyday('target_score', 'Board', [[121, '121 holes'], [61, '61 holes']], null, cribBoardExample(r.target_score));
         everyday('scoring_mode', 'Show', [['verified_auto', 'Automatic'], ['count_aloud', 'Count aloud']],
-          r.scoring_mode === 'count_aloud' ? 'Muggins applies. Miss two points in your count and an opponent can claim those two.' : null);
+          null, cribScoringExample(r.scoring_mode === 'count_aloud'));
         variation('enable_skunk_tracking', 'Track skunks and double skunks');
         break;
       case 'bridge':
-        everyday('scoring_mode', 'Scoring', [['chicago', 'Chicago'], ['rubber', 'Rubber']]);
+        everyday('scoring_mode', 'Scoring', [['chicago', 'Chicago'], ['rubber', 'Rubber']],
+          null, bridgeScoringExample(r.scoring_mode === 'rubber'));
         if (!solo) variation('allow_undo_agreement', 'Table-agreed takebacks', null,
           'All four players must agree to take back the last bid or card.');
         break;
@@ -1286,9 +1454,11 @@ export function openRules(options) {
         variation('include_jokers', 'Include jokers', null, 'Jokers are always wild alongside the round’s rank.');
         break;
       case 'nerts':
+        nertsPilePreview = nertsPileExample(r.nerts_pile_size);
+        nertsFlipPreview = nertsFlipExample(r.flip_count);
+        everyday('nerts_pile_size', 'Nerts pile', { min: 1, max: 47 }, null, nertsPilePreview);
         everyday('target_score', 'Play to', { min: 1, max: 999 });
-        everyday('nerts_pile_size', 'Nerts pile', { min: 1, max: 47 });
-        variation('flip_count', 'Turn over', { min: 1, max: 3 });
+        variation('flip_count', 'Turn over', { min: 1, max: 3 }, null, nertsFlipPreview);
         break;
     }
     more.hidden = !variations.childElementCount;
@@ -1304,7 +1474,13 @@ export function openRules(options) {
       trump: Object.hasOwn(options, 'trump') ? options.trump ?? null : undefined,
       onChange(count) { seats = count; refresh(); },
     });
-  } else draw();
+  } else {
+    const headArt = element('span', 'rules-head-art');
+    headArt.setAttribute('aria-hidden', 'true');
+    headArt.append(gamePiece(kind, r));
+    head.prepend(headArt);
+    draw();
+  }
   dialog.updateSeatCount = count => {
     if (count === seats || solo) return;
     seats = count;

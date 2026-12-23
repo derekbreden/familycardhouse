@@ -191,8 +191,18 @@
         </div>
       </div>
       <dialog id="invite-scanner" aria-labelledby="scan-title">
-        <h2 id="scan-title">Scan invitation</h2>
-        <video muted playsinline autoplay></video>
+        <div class="scanner-head">
+          <span class="scanner-eyebrow">FAMILY CARD HOUSE</span>
+          <h2 id="scan-title">Scan invitation</h2>
+        </div>
+        <div class="scanner-stage">
+          <video muted playsinline autoplay></video>
+          <div class="scanner-reticle" aria-hidden="true">
+            <svg viewBox="0 0 200 200" fill="none" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M10 42V22a12 12 0 0 1 12-12h20M158 10h20a12 12 0 0 1 12 12v20M190 158v20a12 12 0 0 1-12 12h-20M42 190H22a12 12 0 0 1-12-12v-20"/>
+            </svg>
+          </div>
+        </div>
         <p id="scan-status" role="status">Point the camera at the host’s QR code.</p>
         <button type="button" class="join-submit" id="scan-cancel">Use an invite link</button>
       </dialog>

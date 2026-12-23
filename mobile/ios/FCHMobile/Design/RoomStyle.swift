@@ -23,14 +23,23 @@ enum RoomAppearance: String, CaseIterable {
 }
 
 enum Room {
-    static let ground = color(0xf1ede4, 0x0b251e)
-    static let sheet = color(0xfffcf5, 0x13352b)
-    static let ink = color(0x192e27, 0xf8f4e9)
-    static let muted = color(0x52645b, 0xb5c9be)
-    static let rule = color(0xd9d7ca, 0x38564b)
-    static let accent = color(0x146045, 0x96dbb7)
-    static let onAccent = color(0xffffff, 0x0b251e)
-    static let warning = color(0xa32e30, 0xffaaa3)
+    // Cohesive Parlor Sheet Palette:
+    // Light: warm #fffaf0 cream card-stock + #f3ead8 recessed wells + #dfd3ba hairlines + #0a4141 accents
+    // Dark:  rich #0b3330 parlor felt + #082624 recessed wells + #ffd46e / #82bb98 warm accents
+    static let ground = color(0xf3ead8, 0x082624)
+    static let sheet = color(0xfffaf0, 0x0b3330)
+    static let well = color(0xf3ead8, 0x082624)
+    static let card = color(0xfffdf7, 0x103d39)
+    static let ink = color(0x0b2e2e, 0xfff5df)
+    static let muted = color(0x4c615b, 0xb8d3c7)
+    static let rule = color(0xdfd3ba, 0x214e49)
+    static let accent = color(0x0a4141, 0x82bb98)
+    static let onAccent = color(0xfffaf0, 0x082624)
+    static let primaryBg = color(0x0a4141, 0xffd46e)
+    static let primaryLip = color(0x062828, 0xb8832c)
+    static let primaryInk = color(0xfffaf0, 0x082624)
+    static let gold = color(0xc68624, 0xffd46e)
+    static let warning = color(0xa82c2c, 0xffaaa3)
 
     private static func color(_ light: Int, _ dark: Int) -> Color {
         #if canImport(UIKit)
@@ -121,6 +130,28 @@ struct RoomChoicePressStyle: ButtonStyle {
     }
 }
 
+struct RoomGroup<Content: View>: View {
+    enum Surface { case well, card }
+
+    var surface: Surface = .well
+    var horizontalPadding: CGFloat = 14
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 15, style: .continuous)
+        VStack(alignment: .leading, spacing: 0) {
+            content()
+        }
+        .padding(.horizontal, horizontalPadding)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(surface == .well ? Room.well : Room.card, in: shape)
+        .overlay {
+            shape.strokeBorder(Room.rule, lineWidth: 1)
+                .allowsHitTesting(false)
+        }
+    }
+}
+
 struct RoomButton: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -128,21 +159,35 @@ struct RoomButton: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        let pressed = configuration.isPressed && enabled
         configuration.label
             .font(.body.weight(.semibold))
             .multilineTextAlignment(.center)
-            .foregroundStyle(enabled ? Room.onAccent : Room.muted)
-            .padding(.horizontal, 16)
+            .foregroundStyle(enabled ? Room.primaryInk : Room.muted)
+            .padding(.horizontal, 18)
             .padding(.vertical, 8)
             .frame(maxWidth: expanded ? .infinity : nil, minHeight: 46)
-            .background(enabled ? Room.accent : Room.rule, in: shape)
+            .background {
+                if enabled {
+                    shape
+                        .fill(Room.primaryBg)
+                        .background(
+                            shape
+                                .fill(Room.primaryLip)
+                                .offset(y: pressed ? 0.5 : 2)
+                        )
+                } else {
+                    shape.fill(Room.rule)
+                }
+            }
             .overlay {
                 shape
-                    .fill(Color.black.opacity(configuration.isPressed && enabled ? 0.12 : 0))
+                    .fill(Color.black.opacity(pressed ? 0.10 : 0))
                     .allowsHitTesting(false)
             }
             .contentShape(shape)
-            .scaleEffect(configuration.isPressed && enabled && !reduceMotion ? 0.98 : 1.0)
+            .offset(y: pressed && !reduceMotion ? 1.5 : 0)
+            .scaleEffect(pressed && !reduceMotion ? 0.99 : 1.0)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }
@@ -290,9 +335,10 @@ struct RoomSwitch: View {
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Capsule(style: .circular)
-                    .fill(isOn ? Room.accent : Room.muted)
+                    .fill(isOn ? Room.accent : Room.well)
                     .overlay {
-                        if !isOn { Capsule(style: .circular).fill(Room.rule).padding(1) }
+                        Capsule(style: .circular)
+                            .strokeBorder(isOn ? Room.accent : Room.rule, lineWidth: 1.25)
                     }
                     .overlay(alignment: isOn ? .trailing : .leading) {
                         Circle().fill(isOn ? Room.onAccent : Room.muted)
@@ -359,15 +405,23 @@ struct RoomChoices<Option: Hashable>: View {
     let title: String
     let choices: [Option]
     @Binding var selection: Option
+    var track: Color = Room.well
     let label: (Option) -> String
     @Environment(\.isEnabled) private var isEnabled
 
     var body: some View {
+        let trackShape = RoundedRectangle(cornerRadius: 12, style: .continuous)
         VStack(alignment: .leading, spacing: 8) {
             Text(title)
                 .font(.subheadline.weight(.medium)).foregroundStyle(Room.muted)
             ViewThatFits(in: .horizontal) {
                 HStack(spacing: 4) { choicesView(horizontal: true) }
+                    .padding(3)
+                    .background(track, in: trackShape)
+                    .overlay {
+                        trackShape.strokeBorder(Room.rule, lineWidth: 1)
+                            .allowsHitTesting(false)
+                    }
                 VStack(alignment: .leading, spacing: 6) { choicesView(horizontal: false) }
             }
         }
@@ -379,14 +433,23 @@ struct RoomChoices<Option: Hashable>: View {
     private func choicesView(horizontal: Bool) -> some View {
         ForEach(choices, id: \.self) { option in
             let active = selection == option
+            let pillShape = RoundedRectangle(cornerRadius: 9, style: .continuous)
             let pill = Text(label(option))
-                .font(.callout.weight(.semibold))
-                .foregroundStyle(active ? Room.onAccent : Room.accent)
+                .font(.callout.weight(active ? .bold : .semibold))
+                .foregroundStyle(active ? Room.onAccent : Room.ink)
                 .fixedSize(horizontal: horizontal, vertical: true)
-                .padding(.horizontal, 8)
+                .padding(.horizontal, 10)
                 .frame(maxWidth: .infinity, minHeight: 44)
-                .background(active ? Room.accent : Room.accent.opacity(0.07),
-                            in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .background(
+                    active ? Room.accent : (horizontal ? Color.clear : track),
+                    in: pillShape
+                )
+                .overlay {
+                    if !active && !horizontal {
+                        pillShape.strokeBorder(Room.rule, lineWidth: 1)
+                            .allowsHitTesting(false)
+                    }
+                }
             if active {
                 pill
                     .opacity(isEnabled ? 1 : 0.42)
@@ -400,7 +463,7 @@ struct RoomChoices<Option: Hashable>: View {
                 } label: {
                     pill
                 }
-                .buttonStyle(RoomChoicePressStyle(isSelected: false, cornerRadius: 10))
+                .buttonStyle(RoomChoicePressStyle(isSelected: false, cornerRadius: 9))
             }
         }
     }

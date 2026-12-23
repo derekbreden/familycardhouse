@@ -8,12 +8,15 @@ struct HouseGamesGuideView: View {
 
     var body: some View {
         RoomSheet(title: "House Rules") {
-            ForEach(GameKind.allCases) { kind in
-                GameRow(rules: session.soloSetup(kind), prefs: session.personalPrefs) {
-                    selected = kind
+            RoomGroup(surface: .well, horizontalPadding: 14) {
+                ForEach(Array(GameKind.allCases.enumerated()), id: \.element.id) { index, kind in
+                    if index > 0 { RoomLine() }
+                    GameRow(rules: session.soloSetup(kind), prefs: session.personalPrefs) {
+                        selected = kind
+                    }
                 }
-                RoomLine()
             }
+            .padding(.top, 16)
         }
         .sheet(item: $selected) { kind in
             HouseRulesSheetView(session.soloSetup(kind), use: .solo) {

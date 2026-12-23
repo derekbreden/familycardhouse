@@ -69,19 +69,41 @@ struct HouseRulesSheetView: View {
             }
         ) {
             if rules.kind != .pitch {
-                HStack(alignment: .firstTextBaseline) {
-                    Text(rules.kind.title)
-                        .font(.system(.title2, design: .serif, weight: .semibold))
-                    Spacer()
-                    if rules.seats > 0 && !use.isSolo {
-                        Text("\(rules.seats) seated").font(.subheadline).foregroundStyle(Room.muted)
+                HStack(spacing: 14) {
+                    GameMiniature(rules: rules, cardWidth: 24, prefs: personalPrefs ?? .default)
+                        .frame(width: 64, height: 50)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(rules.kind.title)
+                            .font(.system(.title2, design: .serif, weight: .semibold))
+                            .foregroundStyle(Room.ink)
+                        let context: String? = if use == .inPlay {
+                            rules.seats > 0 ? "In play · \(rules.seats) seated" : "In play"
+                        } else if use.isSolo {
+                            "Solo"
+                        } else if rules.seats > 0 {
+                            "\(rules.seats) seated"
+                        } else {
+                            nil
+                        }
+                        if let context {
+                            Text(context)
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(Room.muted)
+                        }
                     }
+                    Spacer(minLength: 0)
                 }
-                .padding(.top, 20)
-                .padding(.bottom, use == .guest ? 16 : 0)
-                if use == .inPlay { note("In play") }
-                else if use.isSolo { note("Solo") }
-                RoomLine()
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+                .background(Room.well, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 15, style: .continuous)
+                        .strokeBorder(Room.rule, lineWidth: 1)
+                        .allowsHitTesting(false)
+                }
+                .padding(.top, 14)
+                .padding(.bottom, 10)
             } else if rules.seats > 0 && !use.isSolo && use != .guest {
                 note("\(rules.seats) seated")
             }
@@ -181,15 +203,16 @@ struct HouseRulesSheetView: View {
             }
         case .cribbage:
             options("Board length", "target_score", [(121, "121 holes"), (61, "61 holes")])
+            CribbageBoardExample(target: rules.count("target_score"))
             RoomLine()
             options("Counting hands", "scoring_mode", [("verified_auto", "Automatic"), ("count_aloud", "Count aloud")])
-            if rules["scoring_mode"] == "count_aloud" {
-                note("Muggins applies. Miss a point and an opponent can claim it.")
-            }
+            CribbageScoringExample(countAloud: rules["scoring_mode"] == "count_aloud", prefs: personalPrefs ?? .default)
         case .bridge:
             options("Scoring", "scoring_mode", [("chicago", "Chicago"), ("rubber", "Rubber")])
+            BridgeScoringExample(rubber: rules["scoring_mode"] == "rubber")
         case .nerts:
             number("Nerts pile", "nerts_pile_size", range: 1...47)
+            NertsPileExample(pileSize: rules.count("nerts_pile_size"), prefs: personalPrefs ?? .default)
             RoomLine()
             number("Play to", "target_score", range: 1...999)
         case .rollingGreen:
@@ -232,6 +255,7 @@ struct HouseRulesSheetView: View {
             note("All four players must agree before the last bid or play comes back.")
         case .nerts:
             number("Turn over", "flip_count", range: 1...3)
+            NertsFlipExample(flipCount: rules.count("flip_count"), prefs: personalPrefs ?? .default)
         case .rollingGreen:
             toggle("Include jokers", "include_jokers")
             note("Jokers are always wild alongside the round’s rank.")
@@ -551,5 +575,418 @@ private struct RollingGreenKnockExample: View {
         .padding(.top, 6)
         .padding(.bottom, 16)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: drawOnKnock)
+    }
+}
+
+private struct CribbageBoardExample: View {
+    let target: Int
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var isFullBoard: Bool { target > 61 }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Canvas { ctx, size in
+                let w = size.width
+                let h = size.height
+                let boardRect = CGRect(x: 4, y: 12, width: w - 8, height: h - 20)
+                let lipRect = boardRect.offsetBy(dx: 0, dy: 4)
+                ctx.fill(Path(roundedRect: lipRect, cornerRadius: 10), with: .color(HousePalette.walnutLight))
+                ctx.fill(Path(roundedRect: boardRect, cornerRadius: 10), with: .color(Color(red: 0.93, green: 0.75, blue: 0.48)))
+                ctx.stroke(Path(roundedRect: boardRect, cornerRadius: 10), with: .color(HousePalette.walnutLight.opacity(0.6)), lineWidth: 1)
+
+                let midY = boardRect.midY
+                let innerLeft = boardRect.minX + 14
+                let innerRight = boardRect.maxX - 18
+                let streetLen = innerRight - innerLeft
+
+                // Center divider between Out (1-60) and Back (61-120)
+                var centerLine = Path()
+                centerLine.move(to: CGPoint(x: innerLeft - 4, y: midY))
+                centerLine.addLine(to: CGPoint(x: innerRight + 4, y: midY))
+                ctx.stroke(centerLine, with: .color(HousePalette.walnutGroove.opacity(0.32)), lineWidth: 1)
+
+                // Top street (1-60) — always active
+                let topY1 = boardRect.minY + 13
+                let topY2 = boardRect.minY + 23
+                for i in 0..<15 {
+                    let frac = CGFloat(i) / 14.0
+                    let x = innerLeft + frac * (streetLen - 16)
+                    for y in [topY1, topY2] {
+                        ctx.fill(Path(ellipseIn: CGRect(x: x - 2.3, y: y - 2.3, width: 4.6, height: 4.6)),
+                                 with: .color(HousePalette.walnutGroove.opacity(0.85)))
+                    }
+                }
+
+                // Bottom street (61-120) — solid on 121-hole board, muted on 61-hole sprint
+                let botY1 = midY + 10
+                let botY2 = midY + 20
+                let backAlpha: Double = isFullBoard ? 0.85 : 0.20
+                for i in 0..<15 {
+                    let frac = CGFloat(i) / 14.0
+                    let x = innerLeft + frac * (streetLen - 16)
+                    for y in [botY1, botY2] {
+                        ctx.fill(Path(ellipseIn: CGRect(x: x - 2.3, y: y - 2.3, width: 4.6, height: 4.6)),
+                                 with: .color(HousePalette.walnutGroove.opacity(backAlpha)))
+                    }
+                }
+
+                // Skunk line at 90 (midway on bottom return street) when 121-hole board
+                if isFullBoard {
+                    let skunkX = innerLeft + (streetLen - 16) * 0.5
+                    var skunk = Path()
+                    skunk.move(to: CGPoint(x: skunkX, y: midY + 3))
+                    skunk.addLine(to: CGPoint(x: skunkX, y: boardRect.maxY - 4))
+                    ctx.stroke(skunk, with: .color(HousePalette.brandCrimson.opacity(0.85)),
+                               style: StrokeStyle(lineWidth: 2, dash: [3, 2]))
+                }
+
+                // Finish peg hole (121 at start-end or 61 at far turn)
+                let finishPt = isFullBoard
+                    ? CGPoint(x: innerLeft - 4, y: midY)
+                    : CGPoint(x: innerRight - 4, y: (topY1 + topY2) / 2)
+                ctx.fill(Path(ellipseIn: CGRect(x: finishPt.x - 4, y: finishPt.y - 4, width: 8, height: 8)),
+                         with: .color(HousePalette.brandFelt))
+                ctx.stroke(Path(ellipseIn: CGRect(x: finishPt.x - 4, y: finishPt.y - 4, width: 8, height: 8)),
+                           with: .color(HousePalette.brandPlayGold), lineWidth: 1.5)
+
+                // Standing pegs
+                let bluePegX = innerLeft + (streetLen - 16) * (isFullBoard ? 0.72 : 0.64)
+                let redPegX = innerLeft + (streetLen - 16) * (isFullBoard ? 0.36 : 0.42)
+                let pegs: [(CGFloat, CGFloat, Color)] = [
+                    (bluePegX, isFullBoard ? botY1 : topY1, HousePalette.backMidnight),
+                    (redPegX, isFullBoard ? botY2 : topY2, HousePalette.brandCrimson),
+                ]
+                for (px, py, col) in pegs {
+                    ctx.fill(Path(roundedRect: CGRect(x: px - 3.5, y: py - 18, width: 7, height: 19), cornerRadius: 3), with: .color(col))
+                    ctx.fill(Path(CGRect(x: px - 1.8, y: py - 15, width: 1.4, height: 12)), with: .color(.white.opacity(0.55)))
+                }
+            }
+            .frame(height: 82)
+            .accessibilityHidden(true)
+
+            Text(isFullBoard
+                 ? "Full two-lap board (1–121) with the skunk line at 90."
+                 : "Half-board game (1–61). One lap around the street wins.")
+                .font(.subheadline)
+                .foregroundStyle(Room.muted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Room.well, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Room.rule, lineWidth: 1)
+                .allowsHitTesting(false)
+        }
+        .padding(.top, 4)
+        .padding(.bottom, 14)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: target)
+    }
+}
+
+private struct CribbageScoringExample: View {
+    let countAloud: Bool
+    let prefs: PersonalPrefs
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var displayPrefs: PersonalPrefs {
+        var copy = prefs
+        copy.handedness = .right
+        return copy
+    }
+
+    private static let sampleCards: [WireCard] = [
+        WireCard(id: 921, face: .standard(suit: .hearts, rank: .five)),
+        WireCard(id: 922, face: .standard(suit: .clubs, rank: .five)),
+        WireCard(id: 923, face: .standard(suit: .spades, rank: .ten)),
+        WireCard(id: 924, face: .standard(suit: .diamonds, rank: .two)),
+    ]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 12) {
+                HStack(spacing: -14) {
+                    ForEach(Self.sampleCards, id: \.id) { card in
+                        PitchPaper(card: card, prefs: displayPrefs, equalJokers: true, width: 38, onTable: true)
+                    }
+                }
+                .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    if countAloud {
+                        HStack(spacing: 6) {
+                            Text("Say 4")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(Room.ink)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(Room.sheet, in: Capsule())
+                                .overlay(Capsule().strokeBorder(Room.rule, lineWidth: 1))
+                            Text("+2 Muggins")
+                                .font(.caption.weight(.bold))
+                                .foregroundStyle(HousePalette.brandCreamText)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(HousePalette.brandCrimson, in: Capsule())
+                        }
+                        Text("15 for 4 · pair for 2 (6 total)")
+                            .font(.caption)
+                            .foregroundStyle(Room.muted)
+                    } else {
+                        Text("Table counts 6")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(Room.onAccent)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(Room.accent, in: Capsule())
+                        Text("15 for 4 · pair for 2")
+                            .font(.caption)
+                            .foregroundStyle(Room.muted)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+
+            Text(countAloud
+                 ? "Muggins applies. Claim your total out loud — miss points and an opponent can peg them."
+                 : "Every fifteen, pair, run, flush, and nobs is tallied automatically at the show.")
+                .font(.subheadline)
+                .foregroundStyle(Room.muted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Room.well, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Room.rule, lineWidth: 1)
+                .allowsHitTesting(false)
+        }
+        .padding(.top, 4)
+        .padding(.bottom, 14)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: countAloud)
+    }
+}
+
+private struct BridgeScoringExample: View {
+    let rubber: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 14) {
+            // Miniature warm paper score pad (matching Pitch & Tiles paper-pad craft)
+            VStack(spacing: 0) {
+                if rubber {
+                    HStack(spacing: 0) {
+                        Text("We").frame(maxWidth: .infinity)
+                        Text("They").frame(maxWidth: .infinity)
+                    }
+                    .font(.system(size: 13, weight: .bold, design: .serif))
+                    .foregroundStyle(ScorePadPalette.inkPrimary)
+                    .padding(.bottom, 3)
+
+                    HStack(spacing: 0) {
+                        Text("700").frame(maxWidth: .infinity)
+                        Text("50").frame(maxWidth: .infinity)
+                    }
+                    .font(.system(size: 12, weight: .medium, design: .serif))
+                    .foregroundStyle(ScorePadPalette.inkPrimary.opacity(0.82))
+                    .padding(.vertical, 4)
+                    .overlay(alignment: .center) {
+                        Rectangle().fill(ScorePadPalette.inkPrimary.opacity(0.45)).frame(width: 1)
+                    }
+
+                    Rectangle().fill(ScorePadPalette.inkPrimary).frame(height: 1.4)
+
+                    HStack(spacing: 0) {
+                        VStack(spacing: 2) {
+                            Text("120")
+                            Rectangle().fill(ScorePadPalette.inkPrimary.opacity(0.65)).frame(height: 1)
+                            Text("100")
+                        }
+                        .frame(maxWidth: .infinity)
+                        VStack(spacing: 2) {
+                            Text("60")
+                            Rectangle().fill(.clear).frame(height: 1)
+                            Text(" ")
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                    .font(.system(size: 12, weight: .semibold, design: .serif))
+                    .foregroundStyle(ScorePadPalette.inkPrimary)
+                    .padding(.top, 4)
+                    .overlay(alignment: .center) {
+                        Rectangle().fill(ScorePadPalette.inkPrimary.opacity(0.45)).frame(width: 1)
+                    }
+                } else {
+                    HStack {
+                        Text("4-Deal Chicago")
+                            .font(.system(size: 11, weight: .bold, design: .serif))
+                            .foregroundStyle(ScorePadPalette.inkPrimary)
+                        Spacer(minLength: 2)
+                    }
+                    .padding(.bottom, 4)
+                    ForEach(Array(["1 · None", "2 · N–S", "3 · E–W", "4 · All"].enumerated()), id: \.offset) { idx, row in
+                        HStack {
+                            Text(row)
+                            Spacer(minLength: 4)
+                            Text(["+110", "+420", "−100", "+620"][idx])
+                                .fontWeight(.semibold)
+                        }
+                        .font(.system(size: 10.5, weight: .medium, design: .serif))
+                        .foregroundStyle(ScorePadPalette.inkPrimary)
+                        .padding(.vertical, 1.5)
+                    }
+                }
+            }
+            .padding(10)
+            .frame(width: 118)
+            .background(HousePalette.cardIvory, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .strokeBorder(Color(red: 0.83, green: 0.79, blue: 0.70), lineWidth: 1)
+            }
+            .rotationEffect(.degrees(rubber ? -2 : 2))
+            .shadow(color: .black.opacity(0.16), radius: 3, y: 2)
+            .accessibilityHidden(true)
+
+            Text(rubber
+                 ? "First side to two 100-point games below the line wins the rubber (+500 or +700 bonus above)."
+                 : "Four deals with fixed vulnerability (None, N–S, E–W, All). Highest total after four hands wins.")
+                .font(.subheadline)
+                .foregroundStyle(Room.muted)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Room.well, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Room.rule, lineWidth: 1)
+                .allowsHitTesting(false)
+        }
+        .padding(.top, 4)
+        .padding(.bottom, 14)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: rubber)
+    }
+}
+
+private struct NertsPileExample: View {
+    let pileSize: Int
+    let prefs: PersonalPrefs
+
+    private var displayPrefs: PersonalPrefs {
+        var copy = prefs
+        copy.handedness = .right
+        return copy
+    }
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 16) {
+            ZStack(alignment: .topTrailing) {
+                ZStack {
+                    CardBackView(nerts: CardBackView.nertsDecks[0], width: 44)
+                        .offset(x: -5, y: 5)
+                    CardBackView(nerts: CardBackView.nertsDecks[0], width: 44)
+                        .offset(x: -2.5, y: 2.5)
+                    PitchPaper(
+                        card: WireCard(id: 941, face: .standard(suit: .hearts, rank: .seven)),
+                        prefs: displayPrefs,
+                        equalJokers: true,
+                        width: 44,
+                        onTable: true
+                    )
+                }
+                .padding(.top, 6)
+                .padding(.trailing, 8)
+
+                Text("\(pileSize)")
+                    .font(.caption.weight(.bold))
+                    .monospacedDigit()
+                    .foregroundStyle(HousePalette.brandInk)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(HousePalette.brandPlayGold, in: Capsule())
+                    .overlay(Capsule().strokeBorder(HousePalette.brandPlayGoldEdge, lineWidth: 1))
+            }
+            .frame(width: 68, height: 74)
+            .accessibilityHidden(true)
+
+            Text("Clear all \(pileSize) \(pileSize == 1 ? "card" : "cards") from your Nerts pile and call Nerts. Each card still left costs −2.")
+                .font(.subheadline)
+                .foregroundStyle(Room.muted)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Room.well, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Room.rule, lineWidth: 1)
+                .allowsHitTesting(false)
+        }
+        .padding(.top, 4)
+        .padding(.bottom, 14)
+    }
+}
+
+private struct NertsFlipExample: View {
+    let flipCount: Int
+    let prefs: PersonalPrefs
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var displayPrefs: PersonalPrefs {
+        var copy = prefs
+        copy.handedness = .right
+        return copy
+    }
+
+    private static let wasteCards: [WireCard] = [
+        WireCard(id: 951, face: .standard(suit: .clubs, rank: .four)),
+        WireCard(id: 952, face: .standard(suit: .diamonds, rank: .nine)),
+        WireCard(id: 953, face: .standard(suit: .spades, rank: .queen)),
+    ]
+
+    var body: some View {
+        let shown = Array(Self.wasteCards.suffix(max(1, min(3, flipCount))))
+        HStack(alignment: .center, spacing: 14) {
+            HStack(spacing: 10) {
+                CardBackView(nerts: CardBackView.nertsDecks[1], width: 38)
+                ZStack(alignment: .leading) {
+                    ForEach(Array(shown.enumerated()), id: \.element.id) { idx, card in
+                        let isTop = idx == shown.count - 1
+                        PitchPaper(card: card, prefs: displayPrefs, equalJokers: true, width: 38, onTable: true)
+                            .opacity(isTop ? 1 : 0.84)
+                            .offset(x: CGFloat(idx) * 15)
+                            .zIndex(Double(idx))
+                    }
+                }
+                .frame(width: 38 + CGFloat(max(0, shown.count - 1)) * 15, height: 54, alignment: .leading)
+            }
+            .accessibilityHidden(true)
+
+            Text(flipCount == 1
+                 ? "Turn 1 card at a time from your stock — every card shows on top."
+                 : "Turn \(flipCount) at a time from your stock — only the top card can play.")
+                .font(.subheadline)
+                .foregroundStyle(Room.muted)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Room.well, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Room.rule, lineWidth: 1)
+                .allowsHitTesting(false)
+        }
+        .padding(.top, 4)
+        .padding(.bottom, 14)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: flipCount)
     }
 }

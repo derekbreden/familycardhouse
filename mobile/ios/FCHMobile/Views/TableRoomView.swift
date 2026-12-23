@@ -31,7 +31,6 @@ struct TableRoomView: View {
     @State private var showTableMenu = false
     @State private var showScores = false
     @State private var tilesFullBoard = false
-    @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var review: PitchTrickReview?
     @State private var afterMenu: (() -> Void)?
@@ -233,6 +232,7 @@ struct TableRoomView: View {
                 showTableMenu = false
             }
             .environment(\.tableSeats, tableSeats)
+            .environment(\.personalPrefs, session.personalPrefs)
             .environment(menuExtras)
         }
         .sheet(item: $review, onDismiss: {
@@ -282,99 +282,7 @@ struct TableRoomView: View {
 
     @ViewBuilder
     private func tableHeader(profile: TableLayoutProfile, room: LiveHouseRoomState?) -> some View {
-        if currentGameKind == .tiles {
-            tilesHeader(profile: profile, room: room)
-        } else {
-            quietCornerBar(profile: profile, isSolo: room == nil, liveRoom: room)
-        }
-    }
-
-    private func tilesHeader(profile: TableLayoutProfile, room: LiveHouseRoomState?) -> some View {
-        let dark = scheme == .dark
-        let ink = Color.tiles(dark ? 0xfff3d8 : 0x123e38)
-        let paper = Color.tiles(dark ? 0x092723 : 0xf9f0dc)
-        let mark: CGFloat = profile.isWide ? 36 : 31
-        return HStack(spacing: 0) {
-            Button {
-                HouseHaptics.light()
-                session.pauseSoloForMenu()
-                showTableMenu = true
-            } label: {
-                HStack(spacing: 9) {
-                    HouseAceMarkView()
-                        .frame(width: mark, height: mark)
-                        .background(Color.tiles(0x164440))
-                    if profile.isWide && room?.callers.isEmpty != false {
-                        Text("Family Card House").font(.custom("Georgia-Bold", fixedSize: 21)).kerning(-0.9)
-                        Divider().frame(height: 24).padding(.horizontal, 7)
-                        Text("Tiles").font(.system(size: 16, weight: .semibold))
-                    } else {
-                        Text("Tiles").font(.custom("Georgia-Bold", fixedSize: 23)).kerning(-0.7)
-                    }
-                    Image(systemName: "line.3.horizontal").font(.system(size: 15, weight: .medium))
-                }
-                .lineLimit(1)
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
-            }
-            .accessibilityLabel("Tiles, table menu")
-            if let room, room.isAdmin, !room.pending.isEmpty {
-                Button { openHouseSheet(for: room) } label: {
-                    Image(systemName: "door.left.hand.open").frame(width: 44, height: 44)
-                }
-                .accessibilityLabel("\(room.pending.count) waiting to join")
-            }
-            if let room, !room.callers.isEmpty {
-                visitingCameras(room, wide: profile.isWide)
-            } else {
-                Spacer(minLength: 0)
-            }
-            Button {
-                HouseHaptics.selection()
-                tilesFullBoard.toggle()
-            } label: {
-                Image(systemName: tilesFullBoard ? "arrow.down.right.and.arrow.up.left" : "viewfinder")
-                    .frame(width: 44, height: 44).contentShape(Rectangle())
-            }
-            .accessibilityLabel(tilesFullBoard ? "Look closer" : "Show the whole board")
-            Button {
-                HouseHaptics.light()
-                session.pauseSoloForMenu()
-                showScores = true
-            } label: {
-                Image(systemName: "list.number").frame(width: 44, height: 44).contentShape(Rectangle())
-            }
-            .accessibilityLabel("Score sheet")
-            if let room {
-                if room.inExternalCall {
-                    Button { showTableMenu = true } label: {
-                        Image(systemName: "phone.fill").frame(width: 44, height: 44).contentShape(Rectangle())
-                    }
-                    .accessibilityLabel("On another call")
-                } else {
-                    Button {
-                        session.updateLiveMediaState(audio: !room.audioEnabled, externalCall: false)
-                    } label: {
-                        Image(systemName: room.audioEnabled ? "mic.fill" : "mic.slash.fill")
-                            .frame(width: 44, height: 44).contentShape(Rectangle())
-                    }
-                    .accessibilityLabel(room.audioEnabled ? "Mute microphone" : "Unmute microphone")
-                    Button {
-                        session.updateLiveMediaState(video: !room.videoEnabled, externalCall: false)
-                    } label: {
-                        Image(systemName: room.videoEnabled ? "video.fill" : "video.slash.fill")
-                            .frame(width: 44, height: 44).contentShape(Rectangle())
-                    }
-                    .accessibilityLabel(room.videoEnabled ? "Turn camera off" : "Turn camera on")
-                }
-            }
-        }
-        .buttonStyle(FeltChromePressStyle())
-        .font(.system(size: 18, weight: .medium))
-        .foregroundStyle(ink)
-        .padding(.leading, 12).padding(.trailing, 4)
-        .frame(minHeight: profile.isWide ? 58 : (profile.isPhoneLandscape ? 44 : 50))
-        .background(paper.ignoresSafeArea(edges: .top))
+        quietCornerBar(profile: profile, isSolo: room == nil, liveRoom: room)
     }
 
     private func quietCornerBar(
@@ -382,7 +290,8 @@ struct TableRoomView: View {
         isSolo: Bool,
         liveRoom: LiveHouseRoomState?
     ) -> some View {
-        HStack(spacing: 8) {
+        let compactLiveTiles = currentGameKind == .tiles && profile.isCompact && liveRoom != nil
+        return HStack(spacing: compactLiveTiles ? 4 : 8) {
             Button {
                 HouseHaptics.light()
                 session.pauseSoloForMenu()
@@ -426,18 +335,42 @@ struct TableRoomView: View {
                 Spacer(minLength: 8)
             }
 
+            if currentGameKind == .tiles {
+                Button {
+                    HouseHaptics.selection()
+                    tilesFullBoard.toggle()
+                } label: {
+                    Image(systemName: tilesFullBoard ? "arrow.down.right.and.arrow.up.left" : "viewfinder")
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(HousePalette.textPrimary)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(FeltChromePressStyle())
+                .accessibilityLabel(tilesFullBoard ? "Look closer" : "Show the whole board")
+            }
+
             if currentGameKind != nil {
                 Button {
                     HouseHaptics.light()
                     session.pauseSoloForMenu()
                     showScores = true
                 } label: {
-                    topbarTool("Scores", icon: "list.number")
+                    if compactLiveTiles {
+                        Image(systemName: "list.number")
+                            .font(.system(size: 16, weight: .medium))
+                            .foregroundStyle(HousePalette.textPrimary)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
+                    } else {
+                        topbarTool("Scores", icon: "list.number")
+                    }
                 }
                 .buttonStyle(FeltChromePressStyle())
+                .accessibilityLabel("Score sheet")
             }
             if let room = liveRoom {
-                HStack(spacing: 8) {
+                HStack(spacing: compactLiveTiles ? 6 : 8) {
                     if room.inExternalCall {
                         Button {
                             HouseHaptics.light()
@@ -1113,16 +1046,53 @@ private struct BridgeTakeback: View {
 
 struct QuickRulesContentView: View {
     let rules: HouseRules
+    @Environment(\.personalPrefs) private var envPrefs
+
+    private var displayPrefs: PersonalPrefs {
+        var prefs = envPrefs ?? .default
+        prefs.handedness = .right
+        return prefs
+    }
+
+    private var guideSubtitle: String {
+        let detail = rules.shortDescription(players: nil)
+        return detail.isEmpty ? "How to play" : "How to play · \(detail)"
+    }
+
     var body: some View {
-        RoomSheet(title: rules.kind.shortTitle) {
-            ForEach(Array(bullets.enumerated()), id: \.offset) { _, item in
-                VStack(alignment: .leading, spacing: 7) {
-                    Text(item.0).font(.system(.title3, design: .serif, weight: .semibold))
-                    Text(item.1).font(.body).foregroundStyle(Room.muted)
+        RoomSheet(title: rules.kind.shortTitle, subtitle: guideSubtitle) {
+            QuickRulesVisualCard(rules: rules, prefs: displayPrefs)
+                .padding(.top, 16)
+                .padding(.bottom, 10)
+
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(bullets.enumerated()), id: \.offset) { index, item in
+                    HStack(alignment: .top, spacing: 12) {
+                        Text("\(index + 1)")
+                            .font(.system(size: 12, weight: .bold, design: .serif).monospacedDigit())
+                            .foregroundStyle(Room.accent)
+                            .frame(width: 22, height: 22)
+                            .background(Room.accent.opacity(0.12), in: Circle())
+                            .overlay(Circle().strokeBorder(Room.accent.opacity(0.28), lineWidth: 0.75))
+                            .padding(.top, 2)
+                            .accessibilityHidden(true)
+
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text(item.0)
+                                .font(.system(.title3, design: .serif, weight: .semibold))
+                                .foregroundStyle(Room.ink)
+                            Text(item.1)
+                                .font(.body)
+                                .foregroundStyle(Room.muted)
+                        }
+                        .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.vertical, 15)
+
+                    if index < bullets.count - 1 {
+                        RoomLine()
+                    }
                 }
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.vertical, 18)
-                RoomLine()
             }
         }
     }
@@ -1195,6 +1165,238 @@ struct QuickRulesContentView: View {
     }
 }
 
+/// Illustrated baize reference header at the top of each game's folding parlor guide,
+/// built from real `CardPaperView`, `CardBackView`, and `WoodenLetter` pieces.
+private struct QuickRulesVisualCard: View {
+    let rules: HouseRules
+    let prefs: PersonalPrefs
+
+    private var caption: String {
+        switch rules.kind {
+        case .pitch:
+            if rules.hasJokers {
+                return rules["points_mode"] == "thirteen"
+                    ? "13 points in trump · 3♥\u{FE0E} & 3♦\u{FE0E} count 3 each"
+                    : "10 points in trump · 3♥\u{FE0E} counts 3"
+            }
+            return "High · Jack · Low · Game"
+        case .rollingGreen:
+            return "Round’s rank is wild · suited runs of 3+ (Aces low)"
+        case .nerts:
+            return "Empty your Nerts pile · build up from Aces"
+        case .cribbage:
+            return "Fifteens (7+8) · Pairs (8–8) · Runs (7–8–9)"
+        case .bridge:
+            return "Follow suit · highest trump takes the trick"
+        case .tiles:
+            return "Cover ★ first · 2L, 3L, 2W, 3W multiply scores"
+        }
+    }
+
+    private func cardView(_ face: PitchCard, width: CGFloat = 44, stock: CardPaperStock = .ivory) -> some View {
+        CardPaperView(
+            face: face,
+            prefs: prefs,
+            equalJokers: rules.flag("first_joker_high"),
+            stock: stock,
+            cornerRadius: width * 0.085,
+            paperShadowColor: .black.opacity(0.32),
+            paperShadowRadius: 3.5,
+            paperShadowY: 2.5
+        )
+        .frame(width: width, height: width * 1.4)
+    }
+
+    private func cardFan(_ faces: [PitchCard], width: CGFloat = 42, step: CGFloat = 24, spread: Double = 2.4) -> some View {
+        let count = faces.count
+        let totalWidth = width + CGFloat(max(0, count - 1)) * step
+        return ZStack {
+            ForEach(Array(faces.enumerated()), id: \.offset) { idx, face in
+                let centered = Double(idx) - Double(count - 1) / 2.0
+                let x = CGFloat(centered) * step
+                let y = CGFloat(abs(centered)) * 1.35
+                cardView(face, width: width, stock: rules.kind == .pitch ? .warm : .ivory)
+                    .rotationEffect(.degrees(centered * spread))
+                    .offset(x: x, y: y)
+                    .zIndex(Double(idx))
+            }
+        }
+        .frame(width: totalWidth, height: width * 1.4 + 10)
+    }
+
+    @ViewBuilder
+    private var artworkStrip: some View {
+        switch rules.kind {
+        case .pitch:
+            if rules.hasJokers {
+                let faces: [PitchCard] = rules["points_mode"] == "thirteen"
+                    ? [
+                        .standard(suit: .hearts, rank: 14),
+                        .standard(suit: .hearts, rank: 11),
+                        .standard(suit: .diamonds, rank: 11),
+                        .highJoker,
+                        .lowJoker,
+                        .standard(suit: .hearts, rank: 10),
+                        .standard(suit: .hearts, rank: 3),
+                        .standard(suit: .diamonds, rank: 3),
+                        .standard(suit: .hearts, rank: 2),
+                    ]
+                    : [
+                        .standard(suit: .hearts, rank: 14),
+                        .standard(suit: .hearts, rank: 11),
+                        .standard(suit: .diamonds, rank: 11),
+                        .highJoker,
+                        .lowJoker,
+                        .standard(suit: .hearts, rank: 10),
+                        .standard(suit: .hearts, rank: 3),
+                        .standard(suit: .hearts, rank: 2),
+                    ]
+                cardFan(faces, width: 42, step: 23, spread: 1.9)
+            } else {
+                cardFan([
+                    .standard(suit: .hearts, rank: 14),
+                    .standard(suit: .hearts, rank: 13),
+                    .standard(suit: .hearts, rank: 12),
+                    .standard(suit: .hearts, rank: 11),
+                    .standard(suit: .hearts, rank: 10),
+                    .standard(suit: .hearts, rank: 2),
+                ], width: 44, step: 26, spread: 2.4)
+            }
+
+        case .cribbage:
+            cardFan([
+                .standard(suit: .spades, rank: 7),
+                .standard(suit: .hearts, rank: 8),
+                .standard(suit: .diamonds, rank: 8),
+                .standard(suit: .clubs, rank: 9),
+            ], width: 46, step: 30, spread: 3.0)
+
+        case .bridge:
+            HStack(spacing: -14) {
+                cardView(.standard(suit: .spades, rank: 10), width: 44)
+                    .rotationEffect(.degrees(-4))
+                cardView(.standard(suit: .spades, rank: 12), width: 44)
+                    .rotationEffect(.degrees(2))
+                    .offset(y: 4)
+                cardView(.standard(suit: .spades, rank: 14), width: 44)
+                    .rotationEffect(.degrees(-2))
+                cardView(.standard(suit: .hearts, rank: 4), width: 44, stock: .warm)
+                    .rotationEffect(.degrees(5))
+                    .offset(y: -5)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 44 * 0.085, style: .continuous)
+                            .strokeBorder(HousePalette.brandWarmGold.opacity(0.85), lineWidth: 1.5)
+                            .rotationEffect(.degrees(5))
+                            .offset(y: -5)
+                    )
+            }
+            .frame(height: 70)
+
+        case .nerts:
+            HStack(spacing: 18) {
+                ZStack {
+                    CardBackView(nerts: "crimson", width: 40)
+                        .rotationEffect(.degrees(-7))
+                        .offset(x: -5, y: 2)
+                    CardBackView(nerts: "crimson", width: 40)
+                        .rotationEffect(.degrees(-2))
+                        .offset(x: -2, y: 1)
+                    cardView(.standard(suit: .clubs, rank: 7), width: 40)
+                        .rotationEffect(.degrees(4))
+                        .offset(x: 4, y: -2)
+                }
+                .frame(width: 54, height: 64)
+
+                Image(systemName: "arrow.right")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(HousePalette.brandWarmGold.opacity(0.75))
+
+                cardFan([
+                    .standard(suit: .hearts, rank: 14),
+                    .standard(suit: .hearts, rank: 2),
+                    .standard(suit: .hearts, rank: 3),
+                ], width: 42, step: 26, spread: 2.8)
+            }
+
+        case .rollingGreen:
+            HStack(spacing: 16) {
+                VStack(spacing: 3) {
+                    cardView(.standard(suit: .diamonds, rank: 3), width: 42, stock: .warm)
+                        .rotationEffect(.degrees(-5))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 42 * 0.085, style: .continuous)
+                                .strokeBorder(HousePalette.brandWarmGold.opacity(0.85), lineWidth: 1.5)
+                                .rotationEffect(.degrees(-5))
+                        )
+                    Text("WILD")
+                        .font(.system(size: 8.5, weight: .heavy))
+                        .tracking(0.8)
+                        .foregroundStyle(HousePalette.brandWarmGold)
+                }
+
+                cardFan([
+                    .standard(suit: .spades, rank: 14),
+                    .standard(suit: .spades, rank: 2),
+                    .standard(suit: .spades, rank: 3),
+                ], width: 42, step: 26, spread: 2.5)
+            }
+
+        case .tiles:
+            HStack(spacing: 5) {
+                WoodenLetter("C", 3, side: 42)
+                    .rotationEffect(.degrees(-3))
+                ZStack {
+                    RoundedRectangle(cornerRadius: 5, style: .continuous)
+                        .fill(Color.tiles(0xe3a176))
+                        .frame(width: 48, height: 48)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                .strokeBorder(Color.tiles(0x602918).opacity(0.35), lineWidth: 1)
+                        )
+                    WoodenLetter("A", 1, side: 42)
+                }
+                WoodenLetter("T", 1, side: 42)
+                    .rotationEffect(.degrees(3))
+            }
+            .frame(height: 62)
+        }
+    }
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 15, style: .continuous)
+        VStack(spacing: 10) {
+            artworkStrip
+                .accessibilityHidden(true)
+
+            Text(caption)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(HousePalette.brandCreamText.opacity(0.92))
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 14)
+        .frame(maxWidth: .infinity)
+        .background(
+            RadialGradient(
+                colors: [
+                    HousePalette.baizeCenter,
+                    HousePalette.baizeMid,
+                    HousePalette.baizeEdge,
+                ],
+                center: UnitPoint(x: 0.5, y: 0.35),
+                startRadius: 8,
+                endRadius: 240
+            ),
+            in: shape
+        )
+        .overlay(
+            shape.strokeBorder(HousePalette.brandWarmGold.opacity(0.34), lineWidth: 1)
+        )
+        .shadow(color: Color.black.opacity(0.18), radius: 6, y: 3)
+    }
+}
+
 struct LiveGameShelf: View {
     let room: LiveHouseRoomState
     var prefs: PersonalPrefs = .default
@@ -1203,48 +1405,100 @@ struct LiveGameShelf: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        GeometryReader { geometry in
-            let columns = typeSize.isAccessibilitySize ? 1 : geometry.size.width >= 630 ? 3 : 2
-            let compact = geometry.size.height < 680
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+        FullBleedTopContainer { fullSize, topInset in
+            let columns = typeSize.isAccessibilitySize ? 1 : (fullSize.width >= 620 ? 3 : 2)
+            let content = picker(fullSize: fullSize, topInset: topInset, columns: columns)
+            ViewThatFits(in: .vertical) {
+                content
+                ScrollView { content }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .ignoresSafeArea(edges: .top)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .background(FeltBackgroundView(style: .houseMelt))
+        .foregroundStyle(HousePalette.brandCreamText)
+    }
+
+    private func picker(fullSize: CGSize, topInset: CGFloat, columns: Int) -> some View {
+        let games = GameKind.allCases
+        let safeHeight = max(360, fullSize.height - topInset)
+        let wide = columns == 3
+        let compact = safeHeight < 680
+        let gap: CGFloat = compact ? 9 : (wide ? 18 : 12)
+        let visibleSceneHeight: CGFloat = if wide {
+            max(fullSize.width * 260 / 1440, min(172, safeHeight * 0.21))
+        } else if compact {
+            min(118, max(96, safeHeight * 0.175))
+        } else {
+            min(156, max(144, fullSize.width * 0.376))
+        }
+        let sceneScale = max(fullSize.width / 1440, visibleSceneHeight / 316)
+        let corbelBottom = 246 * sceneScale
+        let meltOverlap = max(0, visibleSceneHeight - corbelBottom - 6)
+        let headingAndNavigation: CGFloat = (visibleSceneHeight - meltOverlap) + (compact ? 92 : 112)
+        let rowCount = CGFloat(max(1, games.count / columns))
+        let height = (safeHeight - headingAndNavigation + gap) / rowCount - gap
+        let rowHeight = max(106, min(height, wide ? 268 : 200))
+        let cardWidth = min(fullSize.width * 0.112, rowHeight * (compact ? 0.22 : 0.25), wide ? 65 : 48)
+        return VStack(spacing: 0) {
+            HouseSceneHeader(.gameShelf, topBleed: topInset)
+                .frame(height: visibleSceneHeight + topInset)
+                .overlay(alignment: .top) {
                     HStack {
-                        Text("Open a game")
-                            .font(.system(.largeTitle, design: .serif, weight: .semibold))
-                            .accessibilityAddTraits(.isHeader)
                         Spacer()
                         Button {
                             HouseHaptics.light()
                             dismiss()
                         } label: {
                             Text("Cancel")
-                                .font(.body.weight(.medium))
                                 .padding(.horizontal, 8)
                                 .frame(minHeight: 44)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(FeltChromePressStyle())
                     }
-                    let column = GridItem(.flexible(), spacing: 12)
-                    LazyVGrid(columns: Array(repeating: column, count: columns), spacing: 12) {
-                        ForEach(GameKind.allCases) { kind in
-                            let rules = HouseRules(kind, saved: room.savedRules[kind.rawValue])
-                            Button { open(kind) } label: {
-                                GameChoice(rules: rules, cardWidth: compact ? 32 : 42,
-                                           rowHeight: compact ? 134 : 176, live: true, prefs: prefs)
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(HousePalette.brandCreamText)
+                    .padding(.horizontal, fullSize.width < 360 ? 6 : 10)
+                    .padding(.top, max(8, topInset + 2))
+                }
+
+            VStack(alignment: .leading, spacing: 0) {
+                Text("Open a game")
+                    .font(.system(.largeTitle, design: .serif, weight: .semibold))
+                    .accessibilityAddTraits(.isHeader)
+                Text("Choose a game for everyone in \(room.houseName) to join.")
+                    .font(.subheadline)
+                    .foregroundStyle(HousePalette.brandBridgeText)
+                    .padding(.bottom, compact ? 8 : 12)
+
+                Grid(horizontalSpacing: gap, verticalSpacing: gap) {
+                    ForEach(Array(stride(from: 0, to: games.count, by: columns)), id: \.self) { start in
+                        GridRow {
+                            ForEach(games.dropFirst(start).prefix(columns)) { kind in
+                                let rules = HouseRules(kind, saved: room.savedRules[kind.rawValue])
+                                Button {
+                                    HouseHaptics.medium()
+                                    open(kind)
+                                } label: {
+                                    GameChoice(rules: rules, cardWidth: cardWidth, rowHeight: rowHeight,
+                                               live: true, prefs: prefs)
+                                }
+                                .buttonStyle(FirstSightPressButtonStyle())
+                                .accessibilityHint("Open \(kind.shortTitle) for family to join")
+                                .disabled(!room.isConnected || room.updatingGame)
                             }
-                            .buttonStyle(FirstSightPressButtonStyle())
-                            .accessibilityHint("Open \(kind.shortTitle) for family to join")
-                            .disabled(!room.isConnected || room.updatingGame)
                         }
                     }
                 }
-                .frame(maxWidth: 780)
-                .padding(16)
+
+                Spacer(minLength: 12)
             }
-            .scrollBounceBehavior(.basedOnSize)
+            .padding(.top, -meltOverlap)
+            .padding(.horizontal, fullSize.width < 360 ? 12 : 18)
+            .frame(maxWidth: 816)
         }
-        .foregroundStyle(HousePalette.brandCreamText)
-        .background(FeltBackgroundView(style: .house))
+        .frame(maxWidth: .infinity, minHeight: fullSize.height, alignment: .top)
     }
 }

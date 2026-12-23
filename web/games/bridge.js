@@ -456,29 +456,42 @@ export function renderBridge(root, view, ctx) {
   const weTricks = weAreNS ? nsTricks : ewTricks;
   const theyTricks = weAreNS ? ewTricks : nsTricks;
 
-  // Calm felt contract & tricks line tucked cleanly at top (no heavy status bar box)
+  // Compact brass-rimmed Deal & Vulnerability Plaque directly on felt
+  const vulNS = Boolean(st.vulnerability?.ns);
+  const vulEW = Boolean(st.vulnerability?.ew);
+  const vulPlaqueHtml = `
+    <span class="bridge-vul-compass" aria-label="${escapeHtml(vulText)}">
+      <span class="bridge-vul-side${vulNS ? ' is-vul' : ''}" aria-hidden="true">NS</span>
+      <span class="bridge-vul-side${vulEW ? ' is-vul' : ''}" aria-hidden="true">EW</span>
+    </span>
+  `;
   let headerEl = null;
   if (!scoring && view.phase === 'play' && contractObj) {
     const declName = declarerSeat === me ? 'You' : seatName(seats, declarerSeat);
     headerEl = document.createElement('div');
     headerEl.className = 'bridge-header';
     headerEl.innerHTML = `
-      <span class="bridge-contract-main">
-        <strong class="bridge-contract-bid">${formatContractHtml(contractObj)}</strong>
-        <span class="bridge-contract-by">by ${playerNameHtml(declName, escapeHtml)}</span>
-      </span>
-      <span class="bridge-header-sep bridge-vul-sep" aria-hidden="true">·</span>
-      <span class="bridge-header-vul${hasVul ? ' is-vul' : ''}">${escapeHtml(vulText)}</span>
-      <span class="bridge-header-sep" aria-hidden="true">·</span>
-      <span class="bridge-header-tricks" aria-label="North-South ${nsTricks} tricks, East-West ${ewTricks} tricks">NS <strong>${nsTricks}</strong> · EW <strong>${ewTricks}</strong></span>
+      <div class="bridge-vul-plaque">
+        <span class="bridge-contract-main">
+          <strong class="bridge-contract-bid">${formatContractHtml(contractObj)}</strong>
+          <span class="bridge-contract-by">by ${playerNameHtml(declName, escapeHtml)}</span>
+        </span>
+        <span class="bridge-plaque-sep" aria-hidden="true"></span>
+        ${vulPlaqueHtml}
+        <span class="bridge-plaque-sep" aria-hidden="true"></span>
+        <span class="bridge-header-tricks" aria-label="North-South ${nsTricks} tricks, East-West ${ewTricks} tricks">NS <strong>${nsTricks}</strong> · EW <strong>${ewTricks}</strong></span>
+      </div>
     `;
   } else if (!scoring && view.phase === 'auction') {
     headerEl = document.createElement('div');
     headerEl.className = 'bridge-header is-auction';
     headerEl.innerHTML = `
-      <span class="bridge-contract-main"><strong class="bridge-contract-bid">Deal ${st.deal_number || 1}</strong></span>
-      <span class="bridge-header-sep" aria-hidden="true">·</span>
-      <span class="bridge-header-vul${hasVul ? ' is-vul' : ''}">${escapeHtml(vulText)}</span>
+      <div class="bridge-vul-plaque">
+        <span class="bridge-contract-main"><strong class="bridge-contract-bid">Deal ${st.deal_number || 1}</strong></span>
+        <span class="bridge-plaque-sep" aria-hidden="true"></span>
+        ${vulPlaqueHtml}
+        <span class="bridge-header-vul${hasVul ? ' is-vul' : ''}">${escapeHtml(vulText)}</span>
+      </div>
     `;
   }
   sc.syncSlot('contextBar', headerEl, sc.getSlot('scorePeek') || sc.parlor.table);
@@ -677,12 +690,12 @@ export function renderBridge(root, view, ctx) {
     split.className = 'bridge-auction-split';
 
     const histBox = document.createElement('div');
-    histBox.className = 'fch-panel';
+    histBox.className = 'bridge-auction-pad';
     histBox.append(buildAuction());
     split.append(histBox);
 
     const bidBox = document.createElement('div');
-    bidBox.className = 'fch-panel';
+    bidBox.className = 'bridge-bidding-box';
     const bidAction = getAllowed(view, 'bid');
     const passAction = getAllowed(view, 'pass');
     const dblAction = getAllowed(view, 'double');
@@ -751,7 +764,7 @@ export function renderBridge(root, view, ctx) {
 
     const passBtn = document.createElement('button');
     passBtn.type = 'button';
-    passBtn.className = 'btn';
+    passBtn.className = 'btn bridge-pass-btn';
     passBtn.disabled = !passAction;
     passBtn.textContent = 'Pass';
     passBtn.onclick = () => sendLocked(bidBox, { action: 'pass' });
@@ -969,6 +982,28 @@ export function renderBridge(root, view, ctx) {
     // Trick 13 persistence: keep the closing trick readable above the deal score sheet
     if (st.last_trick?.plays?.length && !bd?.passed_out && !bd?.claimed) {
       wrap.append(renderTrickReviewStrip(st.last_trick, seats, me));
+    }
+
+    if (view.finished) {
+      const rubber = st.rubber || {};
+      const weSide = weAreNS ? 'NS' : 'EW';
+      const theySide = weAreNS ? 'EW' : 'NS';
+      const sideScore = (side) => {
+        if (view.scores && typeof view.scores[side] === 'number') return view.scores[side];
+        const rep = (st.partnerships?.[side] || [])[0];
+        if (rep && view.scores && typeof view.scores[rep] === 'number') return view.scores[rep];
+        return side === 'NS'
+          ? ((rubber.ns_below_total ?? 0) + (rubber.ns_above_total ?? 0))
+          : ((rubber.ew_below_total ?? 0) + (rubber.ew_above_total ?? 0));
+      };
+      const weScore = sideScore(weSide);
+      const theyScore = sideScore(theySide);
+      const victory = document.createElement('h2');
+      victory.className = 'fch-finish-victory';
+      victory.textContent = weScore === theyScore
+        ? `Match tied · ${weScore}`
+        : (weScore > theyScore ? `We won · ${weScore}` : `They won · ${theyScore}`);
+      wrap.append(victory);
     }
 
     if (bd) {

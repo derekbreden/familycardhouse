@@ -153,57 +153,77 @@ export function applyTrickCascadeSlot(slotEl, playIdx) {
 
 // MARK: - Symmetric 4:3 Seat Chairs (Opponents AND You!) & In-Place Patching
 
-const CAM_OFF_SVG = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.66 6H14a2 2 0 0 1 2 2v2.34l1 1L22 8v8"/><path d="M16 16a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h2"/><line x1="2" y1="2" x2="22" y2="22"/></svg>';
-const MIC_ON_SVG = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><line x1="12" y1="17" x2="12" y2="22"/></svg>';
-const PHONE_SVG = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.12.96.36 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.34 1.85.58 2.81.7A2 2 0 0 1 22 16.92z"/></svg>';
-const OFFLINE_SVG = '<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="2" y1="2" x2="22" y2="22"/><path d="M8.5 16.5a5 5 0 0 1 7 0"/><path d="M2 8.82a15 15 0 0 1 4.17-2.65"/><path d="M10.66 5c4.01-.36 8.14.9 11.34 3.76"/><path d="M16.85 11.25a10 10 0 0 1 2.22 1.68"/><path d="M5 13a10 10 0 0 1 5.24-2.76"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>';
+const PARLOR_CREST_SVG = '<svg class="fch-crest-svg" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 3.2 18.8 12 12 20.8 5.2 12 12 3.2Z"/></svg>';
+const PHONE_FILL_SVG = '<svg class="fch-crest-svg" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6.62 10.79a15.05 15.05 0 0 0 6.59 6.59l2.2-2.2a1 1 0 0 1 1.02-.24c1.12.37 2.33.57 3.57.57a1 1 0 0 1 1 1V20a1 1 0 0 1-1 1C10.61 21 3 13.39 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.24.2 2.45.57 3.57a1 1 0 0 1-.25 1.02l-2.2 2.2Z"/></svg>';
 
-function syncMediaBadge(badge, isOnline, mediaState) {
+const podMediaStates = new WeakMap();
+
+function seatMonogram(name) {
+  const trimmed = String(name || '').trim();
+  if (!trimmed) return '';
+  const match = trimmed.match(/[\p{L}\p{N}]/u);
+  return match ? match[0].toLocaleUpperCase() : '';
+}
+
+function syncMediaBadge(badge, isOnline, mediaState, monogram = '') {
   if (!badge) return;
   let key;
   let cls;
   let title;
-  let html = null;
-  let text = null;
-  let ariaLabel = null;
+  let ariaLabel;
+  let crestState;
+  const monogramKey = monogram || '';
+  const crestFace = monogramKey
+    ? `<span class="fch-seat-monogram">${escapeHtml(monogramKey)}</span>`
+    : PARLOR_CREST_SVG;
+  let html;
+
   if (!isOnline) {
     key = 'away';
     cls = 'fch-seat-media-badge away';
     title = 'Away · video unavailable';
     ariaLabel = 'Away, video unavailable';
-    html = OFFLINE_SVG;
+    crestState = 'is-away';
+    html = `<span class="fch-seat-crest ${crestState}" aria-hidden="true">${crestFace}</span>`;
   } else if (mediaState?.in_external_call) {
     key = 'phone';
     cls = 'fch-seat-media-badge phone';
     title = 'On another call · video unavailable';
     ariaLabel = 'On another call, video unavailable';
-    html = PHONE_SVG;
+    crestState = 'is-phone';
+    html = `<span class="fch-seat-crest ${crestState}" aria-hidden="true">${PHONE_FILL_SVG}</span>`;
   } else if (mediaState?.video_enabled) {
     key = mediaState.audio_enabled ? 'live-av' : 'live-v';
     cls = 'fch-seat-media-badge live';
     title = mediaState.audio_enabled ? 'Camera & mic live' : 'Camera live (muted)';
-    text = mediaState.audio_enabled ? 'Live' : 'Muted';
+    ariaLabel = title;
+    crestState = 'is-live';
+    html = `<span class="fch-seat-crest ${crestState}" aria-hidden="true">${crestFace}</span>`;
   } else if (mediaState?.audio_enabled) {
     key = 'voice';
     cls = 'fch-seat-media-badge voice';
     title = 'Camera off · microphone on';
     ariaLabel = 'Camera off, microphone on';
-    html = CAM_OFF_SVG + '<span class="fch-mic-dot">' + MIC_ON_SVG + '</span>';
+    crestState = 'is-voice';
+    html = `<span class="fch-seat-crest ${crestState}" aria-hidden="true"><span class="fch-voice-ring"></span>${crestFace}</span>`;
   } else {
     key = 'cam-off';
     cls = 'fch-seat-media-badge cam-off';
     title = 'Camera off';
     ariaLabel = 'Camera off';
-    html = CAM_OFF_SVG;
+    crestState = 'is-resting';
+    html = `<span class="fch-seat-crest ${crestState}" aria-hidden="true">${crestFace}</span>`;
   }
-  if (badge.dataset.mediaKey === key) return;
+
+  const effectiveMonogram = key === 'phone' ? '' : monogramKey;
+  if (badge.dataset.mediaKey === key && badge.dataset.monogram === effectiveMonogram) return;
   badge.dataset.mediaKey = key;
+  badge.dataset.monogram = effectiveMonogram;
   badge.className = cls;
   badge.title = title;
   if (ariaLabel) badge.setAttribute('aria-label', ariaLabel);
   else badge.removeAttribute('aria-label');
-  if (text != null) badge.textContent = text;
-  else badge.innerHTML = html || CAM_OFF_SVG;
+  badge.innerHTML = html;
 }
 
 // Patch a mounted .fch-seat-pod in place so live WebRTC <video> tiles inside
@@ -259,12 +279,14 @@ export function patchSeatPod(pod, opts = {}) {
     }
   }
 
+  if (mediaState !== undefined) {
+    podMediaStates.set(pod, mediaState);
+  }
   const badge = pod.querySelector('.fch-seat-media-badge');
-  if (badge && (mediaState !== undefined || isOnline !== undefined || !badge.dataset.mediaKey)) {
-    const effectiveMedia = mediaState !== undefined ? mediaState : null;
-    if (mediaState !== undefined || !effectiveOnline || !badge.dataset.mediaKey || badge.dataset.mediaKey === 'away') {
-      syncMediaBadge(badge, effectiveOnline, effectiveMedia);
-    }
+  if (badge && (seat || name !== undefined || mediaState !== undefined || isOnline !== undefined || !badge.dataset.mediaKey)) {
+    const effectiveMedia = podMediaStates.has(pod) ? podMediaStates.get(pod) : null;
+    const monogram = seatMonogram(nameText?.textContent || '');
+    syncMediaBadge(badge, effectiveOnline, effectiveMedia, monogram);
   }
 
   if (isTurn !== undefined && frame) {

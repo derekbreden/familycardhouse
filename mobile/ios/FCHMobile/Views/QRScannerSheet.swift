@@ -80,140 +80,194 @@ struct QRScannerSheet: View {
     }
 
     private var viewfinderOverlay: some View {
-        VStack(spacing: 24) {
-            Spacer()
+        GeometryReader { proxy in
+            let side = min(248.0, max(180.0, min(proxy.size.width - 56.0, proxy.size.height * 0.44)))
+            let centerY = max(side / 2 + 28, proxy.size.height * 0.43)
+            let reticleRect = CGRect(
+                x: (proxy.size.width - side) / 2,
+                y: centerY - side / 2,
+                width: side,
+                height: side
+            )
+            ZStack(alignment: .top) {
+                // Parlor-felt vignette sharing the exact reticle rect on frame 1
+                Path { path in
+                    path.addRect(CGRect(x: -120, y: -240, width: proxy.size.width + 240, height: proxy.size.height + 480))
+                    path.addRoundedRect(in: reticleRect, cornerSize: CGSize(width: 24, height: 24))
+                }
+                .fill(HousePalette.brandFeltDeep.opacity(0.60), style: FillStyle(eoFill: true))
+                .allowsHitTesting(false)
 
-            ZStack {
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
-                    .strokeBorder(HousePalette.textPrimary.opacity(0.35), lineWidth: 1)
-                    .frame(width: 248, height: 248)
+                ZStack {
+                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        .strokeBorder(HousePalette.brandCreamText.opacity(0.32), lineWidth: 1)
+                        .frame(width: side, height: side)
 
-                // Four corner brackets
-                ScannerReticleCorners()
-                    .stroke(HousePalette.textPrimary, style: StrokeStyle(lineWidth: 3.5, lineCap: .round, lineJoin: .round))
-                    .frame(width: 248, height: 248)
-            }
+                    ScannerReticleCorners()
+                        .stroke(
+                            HousePalette.brandPlayGold,
+                            style: StrokeStyle(lineWidth: 4, lineCap: .round, lineJoin: .round)
+                        )
+                        .frame(width: side, height: side)
+                        .shadow(color: .black.opacity(0.35), radius: 4, y: 1)
+                }
+                .position(x: reticleRect.midX, y: reticleRect.midY)
+                .allowsHitTesting(false)
 
-            VStack(spacing: 10) {
-                Text("Point at the QR code on your host’s screen")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(HousePalette.textPrimary)
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .background(HousePalette.well.opacity(0.86), in: Capsule())
-                    .overlay(Capsule().strokeBorder(HousePalette.hairline, lineWidth: 1))
+                VStack(spacing: 10) {
+                    Text("Point at the QR code on your host’s screen")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(HousePalette.brandCreamText)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 10)
+                        .background(HousePalette.brandFelt.opacity(0.92), in: Capsule())
+                        .overlay(
+                            Capsule()
+                                .strokeBorder(HousePalette.brandWarmGold.opacity(0.42), lineWidth: 1)
+                        )
 
-                if let scanError {
-                    Text(scanError)
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(HousePalette.alertCoral)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 8)
-                        .background(HousePalette.well.opacity(0.92), in: Capsule())
+                    if let scanError {
+                        Text(scanError)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(HousePalette.alertCoral)
+                            .padding(.horizontal, 16)
+                            .padding(.vertical, 8)
+                            .background(HousePalette.brandFeltDeep.opacity(0.94), in: Capsule())
+                            .overlay(
+                                Capsule()
+                                    .strokeBorder(HousePalette.alertCoral.opacity(0.45), lineWidth: 1)
+                            )
+                    }
+                }
+                .padding(.horizontal, 24)
+                .frame(maxWidth: .infinity)
+                .padding(.top, reticleRect.maxY + 22)
+
+                VStack {
+                    Spacer()
+                    Button {
+                        dismiss()
+                    } label: {
+                        HStack(spacing: 9) {
+                            Image(systemName: "link")
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundStyle(HousePalette.brandCreamText)
+                            Text("Use an invite link")
+                                .font(.body.weight(.semibold))
+                                .foregroundStyle(HousePalette.brandCreamText)
+                        }
+                        .frame(minWidth: 230, minHeight: 50)
+                        .padding(.horizontal, 20)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(FeltRaisedButtonStyle())
+                    .padding(.bottom, 30)
                 }
             }
-            .padding(.horizontal, 24)
-
-            Spacer()
-
-            Button {
-                dismiss()
-            } label: {
-                HStack(spacing: 9) {
-                    Image(systemName: "link")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(HousePalette.textPrimary)
-                    Text("Use an invite link")
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(HousePalette.textPrimary)
-                }
-                .frame(minWidth: 230, minHeight: 50)
-                .padding(.horizontal, 20)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(FeltRaisedButtonStyle())
-            .padding(.bottom, 30)
         }
     }
 
     private var cameraPermissionFallback: some View {
-        ZStack {
-            Room.sheet.ignoresSafeArea()
-            VStack(spacing: 18) {
-                Image(systemName: "camera.viewfinder")
-                    .font(.system(size: 42, weight: .light))
-                    .foregroundStyle(Room.ink)
-
-                Text("Allow camera access")
-                    .font(.system(.title3, design: .serif, weight: .bold))
-                    .foregroundStyle(Room.ink)
-
-                Text("Allow camera access in Settings to scan your host’s table code, or paste the link directly.")
-                    .font(.subheadline)
-                    .foregroundStyle(Room.muted)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 300)
-
-                VStack(spacing: 10) {
-                    #if canImport(UIKit)
-                    Button("Open Settings") {
-                        if let url = URL(string: UIApplication.openSettingsURLString) {
-                            UIApplication.shared.open(url)
-                        }
-                    }
-                    .buttonStyle(RoomButton(expanded: true))
-                    #endif
-
-                    Button {
-                        dismiss()
-                    } label: {
-                        Text("Use an invite link")
-                            .font(.body.weight(.semibold))
-                            .foregroundStyle(Room.accent)
-                            .frame(maxWidth: .infinity, minHeight: 48)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(RoomRowPressStyle())
+        parlorFallback(
+            symbol: "camera.viewfinder",
+            title: "Allow camera access",
+            message: "Allow camera access in Settings to scan your host’s table code, or paste the invite link directly."
+        ) {
+            #if canImport(UIKit)
+            Button("Open Settings") {
+                if let url = URL(string: UIApplication.openSettingsURLString) {
+                    UIApplication.shared.open(url)
                 }
-                .frame(maxWidth: 280)
-                .padding(.top, 6)
             }
-            .padding(24)
+            .buttonStyle(InvitationButton())
+            #endif
+
+            Button {
+                dismiss()
+            } label: {
+                Text("Use an invite link")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(HousePalette.brandFelt)
+                    .frame(maxWidth: .infinity, minHeight: 46)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(RoomRowPressStyle())
         }
     }
 
     private var cameraUnavailableFallback: some View {
+        parlorFallback(
+            symbol: "camera.slash",
+            title: "No camera available",
+            message: "This device doesn’t have a camera available for scanning. Paste your host’s invitation link instead."
+        ) {
+            Button("Use an invite link") {
+                dismiss()
+            }
+            .buttonStyle(InvitationButton())
+        }
+    }
+
+    private func parlorFallback<Actions: View>(
+        symbol: String,
+        title: String,
+        message: String,
+        @ViewBuilder actions: () -> Actions
+    ) -> some View {
         ZStack {
-            Room.sheet.ignoresSafeArea()
+            LinearGradient(
+                colors: [HousePalette.brandFeltGlow, HousePalette.brandFelt, HousePalette.brandFeltDeep],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+            .ignoresSafeArea()
+
             VStack(spacing: 18) {
-                Image(systemName: "camera.slash")
-                    .font(.system(size: 42, weight: .light))
-                    .foregroundStyle(Room.ink)
-
-                Text("No camera available")
-                    .font(.system(.title3, design: .serif, weight: .bold))
-                    .foregroundStyle(Room.ink)
-
-                Text("This device doesn’t have a camera available for scanning. Paste your host’s invitation link instead.")
-                    .font(.subheadline)
-                    .foregroundStyle(Room.muted)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 300)
-
-                Button {
-                    dismiss()
-                } label: {
-                    Text("Use an invite link")
-                        .font(.body.weight(.semibold))
-                        .frame(maxWidth: .infinity, minHeight: 48)
-                        .contentShape(Rectangle())
+                ZStack {
+                    RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        .fill(HousePalette.brandFelt)
+                        .frame(width: 82, height: 82)
+                    ScannerReticleCorners(cornerLength: 16, cornerRadius: 12)
+                        .stroke(
+                            HousePalette.brandPlayGold,
+                            style: StrokeStyle(lineWidth: 2.8, lineCap: .round, lineJoin: .round)
+                        )
+                        .frame(width: 60, height: 60)
+                    Image(systemName: symbol)
+                        .font(.system(size: 26, weight: .medium))
+                        .foregroundStyle(HousePalette.brandCreamText)
                 }
-                .buttonStyle(RoomButton(expanded: true))
-                .frame(maxWidth: 280)
-                .padding(.top, 6)
+                .accessibilityHidden(true)
+
+                Text(title)
+                    .font(.system(.title2, design: .serif, weight: .bold))
+                    .foregroundStyle(HousePalette.brandInk)
+                    .multilineTextAlignment(.center)
+
+                Text(message)
+                    .font(.subheadline)
+                    .foregroundStyle(HousePalette.brandCardSubtle)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: 290)
+
+                VStack(spacing: 10) {
+                    actions()
+                }
+                .padding(.top, 4)
+            }
+            .padding(.horizontal, 24)
+            .padding(.vertical, 28)
+            .frame(maxWidth: 350)
+            .background {
+                let card = RoundedRectangle(cornerRadius: 22, style: .continuous)
+                card.fill(HousePalette.brandCreamCard)
+                    .background(card.fill(HousePalette.brandWarmGold).offset(y: 3))
+                    .shadow(color: .black.opacity(0.32), radius: 18, y: 8)
             }
             .padding(24)
+            .environment(\.colorScheme, .light)
         }
     }
 
@@ -247,9 +301,12 @@ struct QRScannerSheet: View {
 }
 
 private struct ScannerReticleCorners: Shape {
+    var cornerLength: CGFloat = 34
+    var cornerRadius: CGFloat = 24
+
     func path(in rect: CGRect) -> Path {
-        let len: CGFloat = 34
-        let r: CGFloat = 24
+        let len = cornerLength
+        let r = cornerRadius
         var p = Path()
 
         // Top-left

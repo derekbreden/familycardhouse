@@ -365,6 +365,12 @@ function buildShell(root, orderedSeats, me, rgState) {
   const roundBtn = element('button', 'rg-round-btn');
   roundBtn.type = 'button';
   roundBtn.setAttribute('aria-haspopup', 'dialog');
+  const roundCoin = element('span', 'rg-round-coin');
+  roundCoin.setAttribute('aria-hidden', 'true');
+  const roundCoinRank = element('span', 'rg-round-coin-rank');
+  roundCoin.append(roundCoinRank);
+  const roundLabel = element('span', 'rg-round-label');
+  roundBtn.append(roundCoin, roundLabel);
   bar.append(roundBtn);
 
   const cloth = element('div', 'rg-cloth');
@@ -381,6 +387,11 @@ function buildShell(root, orderedSeats, me, rgState) {
 
   const disc = element('div', 'rg-disc');
   disc.setAttribute('aria-hidden', 'true');
+  const wildCoin = element('div', 'rg-wild-coin');
+  wildCoin.setAttribute('aria-hidden', 'true');
+  wildCoin.innerHTML = '<span class="rg-wild-bezel"></span><span class="rg-wild-face"><span class="rg-wild-rank"></span><span class="rg-wild-sub">WILD</span><span class="rg-wild-mult" hidden></span></span>';
+  const wildCoinRank = wildCoin.querySelector('.rg-wild-rank');
+  const wildCoinMult = wildCoin.querySelector('.rg-wild-mult');
   const empty = element('div', 'rg-empty');
   empty.hidden = true;
   const sweep = element('div', 'rg-sweep');
@@ -392,7 +403,7 @@ function buildShell(root, orderedSeats, me, rgState) {
   const pointer = element('span', 'rg-pointer');
   pointer.hidden = true;
   pointer.setAttribute('aria-hidden', 'true');
-  cloth.append(disc, empty, sweep, pack, pointer);
+  cloth.append(disc, wildCoin, empty, sweep, pack, pointer);
 
   const whoSr = element('span', 'rg-sr');
   whoSr.setAttribute('role', 'status');
@@ -401,6 +412,8 @@ function buildShell(root, orderedSeats, me, rgState) {
 
   const actions = element('div', 'rg-actions');
   actions.hidden = true;
+  const victory = element('h2', 'rg-victory');
+  victory.hidden = true;
   const ctrl = element('div', 'rg-ctrl');
   const prevBtn = element('button', 'rg-step', '‹');
   prevBtn.type = 'button';
@@ -418,7 +431,7 @@ function buildShell(root, orderedSeats, me, rgState) {
   betweenSlot.hidden = true;
   const visitSlot = element('div', 'rg-visit-slot');
   visitSlot.hidden = true;
-  actions.append(ctrl, betweenSlot, visitSlot);
+  actions.append(victory, ctrl, betweenSlot, visitSlot);
 
   surface.append(bar, cloth, whoSr, actions);
   root.replaceChildren(surface);
@@ -427,14 +440,21 @@ function buildShell(root, orderedSeats, me, rgState) {
     surface,
     bar,
     roundBtn,
+    roundCoin,
+    roundCoinRank,
+    roundLabel,
     cloth,
     seatEls,
     disc,
+    wildCoin,
+    wildCoinRank,
+    wildCoinMult,
     empty,
     sweep,
     pack,
     pointer,
     actions,
+    victory,
     betweenSlot,
     visitSlot,
     whoSr,
@@ -1152,8 +1172,10 @@ export function renderRollingGreen(root, view, ctx) {
     const finishActionsVisibility = () => {
       actions.classList.toggle('is-between', !betweenSlot.hidden);
       actions.classList.toggle('is-finished', !visitSlot.hidden);
-      actions.hidden = prevBtn.hidden && primaryBtn.hidden && nextBtn.hidden && betweenSlot.hidden && visitSlot.hidden;
+      actions.hidden = shell.victory.hidden && prevBtn.hidden && primaryBtn.hidden && nextBtn.hidden && betweenSlot.hidden && visitSlot.hidden;
     };
+    shell.victory.hidden = true;
+    shell.victory.textContent = '';
 
     // Screen-reader turn announcement
     const leadSeat = isPlay ? st.turn_seat : null;
@@ -1175,9 +1197,11 @@ export function renderRollingGreen(root, view, ctx) {
           .filter((p) => (p.score ?? view.scores?.[p.seat_id] ?? 0) === minTotal)
           .map((p) => cleanSeatLabel(seats, p.seat_id, me))
           .join(' & ');
-        showTableToast(root, `${winners} · ${minTotal} overall`, {
+        shell.victory.textContent = `${winners} won · ${minTotal}`;
+        shell.victory.hidden = false;
+        showTableToast(root, `${winners} won · ${minTotal}`, {
           key: `rg:done:${view.version}`,
-          detail: 'Lowest score wins',
+          detail: 'Lowest total after kings wins',
           duration: 5000,
         });
         if (ctx.playAgain) {
@@ -1352,13 +1376,23 @@ export function renderRollingGreen(root, view, ctx) {
     cloth.classList.toggle('is-stack', stack);
     cloth.classList.toggle('is-counting', isScore);
 
-    // Round context indicator in quiet top strip (tappable to open round/wild details & scores)
+    // Round context indicator in quiet top strip + brushed-brass Wild-Rank coin text
     const mult = roundMultiplier(roundRank);
+    const wildShortRank = roundRank === 11 ? 'Js' : roundRank === 12 ? 'Qs' : roundRank === 13 ? 'Ks' : `${roundRank}s`;
     const titleParts = [roundName];
     if (mult > 1) titleParts.push(`×${mult}`);
     if (isPlay && st.knocker && !isScore) titleParts.push('After a knock');
     const titleText = titleParts.join(' · ');
-    shell.roundBtn.textContent = titleText;
+    shell.roundCoinRank.textContent = wildShortRank;
+    shell.roundLabel.textContent = titleText;
+    shell.wildCoinRank.textContent = wildShortRank;
+    if (mult > 1) {
+      shell.wildCoinMult.textContent = `×${mult}`;
+      shell.wildCoinMult.hidden = false;
+    } else {
+      shell.wildCoinMult.textContent = '';
+      shell.wildCoinMult.hidden = true;
+    }
     shell.roundBtn.setAttribute(
       'aria-label',
       `${titleText}. ${roundName} and jokers are wild. Open score sheet.`,
@@ -1922,6 +1956,46 @@ export function renderRollingGreen(root, view, ctx) {
     }
 
     placeMeldsForSeat(me, cx + rx * 0.31, cy, rx * 0.764, ry * 1.21, discW * 0.79, 2);
+
+    // Brushed-brass Wild-Rank Medallion coin: centered during wash, or docked in unobstructed ring hollow during play
+    let showCenterCoin = false;
+    let coinX = cx;
+    let coinY = cy;
+    let coinSize = 0;
+    if (isWash) {
+      const innerMin = Math.min(rx, ry) - cw * 0.85;
+      if (innerMin >= 36) {
+        coinSize = clamp(innerMin * 1.04, 62, 102);
+        showCenterCoin = true;
+      }
+    } else if (!view.finished) {
+      const discH = discW * 1.4;
+      const topInnerEdge = cy - ry + cw * 0.88;
+      const middleTopEdge = cy - discH * 0.54;
+      const topGap = middleTopEdge - topInnerEdge - 8;
+      const rightInnerEdge = cx + rx - cw * 0.88;
+      const discRightEdge = discX + discW * 0.54;
+      const rightGap = !hasMyMelds ? (rightInnerEdge - discRightEdge - 10) : 0;
+
+      if (topGap >= 50) {
+        coinSize = clamp(topGap * 0.86, 48, 66);
+        coinX = cx;
+        coinY = (topInnerEdge + middleTopEdge) * 0.5;
+        showCenterCoin = true;
+      } else if (rightGap >= 52) {
+        coinSize = clamp(rightGap * 0.82, 48, 64);
+        coinX = (discRightEdge + rightInnerEdge) * 0.5;
+        coinY = cy;
+        showCenterCoin = true;
+      }
+    }
+    shell.wildCoin.hidden = !showCenterCoin;
+    shell.roundBtn.classList.toggle('is-coin-prominent', !showCenterCoin);
+    if (showCenterCoin) {
+      shell.wildCoin.classList.toggle('is-compact', coinSize < 68);
+      shell.wildCoin.style.setProperty('--rg-coin-size', px(coinSize));
+      setPos(shell.wildCoin, coinX, coinY, coinSize, coinSize);
+    }
 
     // 4. Your hand at the bottom center (clear of wings & lowered ring)
 

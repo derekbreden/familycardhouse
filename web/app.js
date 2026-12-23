@@ -364,16 +364,27 @@ function invitationForm() {
   title.value = plan.title || '';
   show('invite-details', true);
   const count = el('invite-count');
-  count.replaceChildren(new Option('Leave open', ''));
-  for (let n = game.min_players; n <= game.max_players; ++n) count.append(new Option(String(n), String(n)));
-  count.value = plan.expected_players || '';
+  const selectedCount = plan.expected_players ? String(plan.expected_players) : '';
+  const options = [['', 'Open']];
+  for (let n = game.min_players; n <= game.max_players; ++n) options.push([String(n), String(n)]);
+  count.replaceChildren(...options.map(([value, text]) => {
+    const label = element('label');
+    const input = element('input');
+    input.type = 'radio';
+    input.name = 'invite_count';
+    input.value = value;
+    input.checked = value === selectedCount;
+    label.append(input, element('span', '', text));
+    return label;
+  }));
   describeInvitation();
 }
 
 function invitationDraft() {
+  const checked = el('invite-count').querySelector('input:checked');
   return {
     game: state.house.invitation_plan.game, title: el('invite-title').value.trim() || null,
-    expected_players: Number(el('invite-count').value) || null,
+    expected_players: Number(checked?.value) || null,
   };
 }
 
@@ -1199,8 +1210,11 @@ async function copyLink(prefix) {
   try {
     if (invoke) await invoke('copy_invite_link', { url: field.value });
     else await navigator.clipboard.writeText(field.value);
-    status.textContent = 'Link copied.';
+    const seatName = prefix === 'device' ? el('device-seat-name')?.textContent?.trim() : '';
+    status.textContent = seatName ? seatName + '’s link copied.' : 'Link copied.';
   } catch {
+    const reveal = prefix === 'device' ? el('device-link-details') : null;
+    if (reveal) reveal.open = true;
     field.select();
     status.textContent = 'The link is selected. Choose Copy to share it.';
   }
@@ -1250,7 +1264,14 @@ function seatRow(seat, self, online) {
       const result = await submit();
       link.hash = new URLSearchParams({ seat: result.seat.session_token });
       el('device-title').textContent = name + '’s seat';
-      el('device-note').textContent = 'Share this private link only with ' + name + '.';
+      const seatNameEl = el('device-seat-name');
+      if (seatNameEl) seatNameEl.textContent = name;
+      const houseNameEl = el('device-house-name');
+      if (houseNameEl) houseNameEl.textContent = state.house.house_name || '';
+      el('device-note').textContent = 'Scan on ' + name + '’s new device, or send this link only to ' + name + '. It opens their exact chair and cards.';
+      el('device-copy').textContent = 'Copy ' + name + '’s link';
+      const linkReveal = el('device-link-details');
+      if (linkReveal) linkReveal.open = false;
       setLink('device', link.href);
       const dd = el('device-dialog');
       openModalDialog(dd, { dismissible: true, initialFocus: dd.querySelector('.sheet-head button') });

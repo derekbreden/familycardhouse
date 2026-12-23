@@ -600,8 +600,14 @@ struct TableMenuSheet: View {
     }
 
     private func section(@ViewBuilder _ content: () -> some View) -> some View {
-        VStack(spacing: 0) { content() }
-            .background(Room.sheet, in: RoundedRectangle(cornerRadius: 17, style: .continuous))
+        let shape = RoundedRectangle(cornerRadius: 17, style: .continuous)
+        return VStack(spacing: 0) { content() }
+            .background(Room.sheet, in: shape)
+            .overlay {
+                shape.strokeBorder(Room.rule, lineWidth: 1)
+                    .allowsHitTesting(false)
+            }
+            .shadow(color: .black.opacity(0.10), radius: 6, y: 2)
     }
 
     private var divider: some View { RoomLine().padding(.horizontal, 16) }

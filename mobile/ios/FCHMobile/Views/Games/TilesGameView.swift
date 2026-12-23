@@ -934,9 +934,17 @@ struct TilesGameView: View {
                     short: true
                 ) {}
 
-                Text("Tiles Match Complete")
-                    .font(.system(size: profile.isCompact ? 20 : 24, weight: .bold, design: .serif))
-                    .foregroundStyle(HousePalette.textPrimary)
+                let maxScore = seatScores.map(\.total).max() ?? 0
+                let winnerNames = seatScores.filter { $0.total == maxScore }.map(\.name)
+                let winnerHeadline = (winnerNames.count > 1 && winnerNames.count == seatScores.count)
+                    ? "Match tied · \(maxScore)"
+                    : "\(winnerNames.joined(separator: " & ")) won · \(maxScore)"
+
+                Text(winnerHeadline)
+                    .font(.custom("Georgia-Bold", size: profile.isCompact ? 22 : 26))
+                    .foregroundStyle(Color(red: 255.0 / 255.0, green: 218.0 / 255.0, blue: 139.0 / 255.0))
+                    .shadow(color: Color.black.opacity(0.38), radius: 3, y: 1)
+                    .multilineTextAlignment(.center)
 
                 PaperScorePadView(
                     title: "",
@@ -988,7 +996,8 @@ struct TilesGameView: View {
 
                     if let restart = menuExtras?.onStartNewGame {
                         Button("Play again") { HouseHaptics.medium(); restart() }
-                            .buttonStyle(IvoryCommitButtonStyle(compact: false))
+                            .buttonStyle(InvitationButton())
+                            .frame(maxWidth: 200)
                     }
                 }
 

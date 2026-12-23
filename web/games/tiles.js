@@ -1527,6 +1527,21 @@ export function renderTiles(root, view, ctx) {
   // Endgame summary + paper score pad + replay
   const endgameNodes = [];
   if (view.finished) {
+    const scoredSeats = orderedIds.map((sid) => ({
+      sid,
+      name: cleanSeatLabel(seats, sid, me),
+      score: view.scores?.[sid] ?? 0,
+    }));
+    if (scoredSeats.length) {
+      const topScore = Math.max(...scoredSeats.map((s) => s.score));
+      const winners = scoredSeats.filter((s) => s.score === topScore).map((s) => s.name);
+      const victory = document.createElement('h2');
+      victory.className = 'fch-finish-victory';
+      victory.textContent = winners.length > 1 && winners.length === scoredSeats.length
+        ? `Match tied · ${topScore}`
+        : `${winners.join(' & ')} won · ${topScore}`;
+      endgameNodes.push(victory);
+    }
     if (Array.isArray(st.endgame_adjustments) && st.endgame_adjustments.length) {
       const adjCard = document.createElement('div');
       adjCard.className = 'fch-panel tiles-endgame-card';

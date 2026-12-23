@@ -206,6 +206,150 @@ enum RollingGreenRingMath {
     }
 }
 
+// MARK: - Brushed-Brass Wild-Rank Coin (Parlor Medallion Craft)
+
+enum RollingGreenWildCoinLabel {
+    static func shortRank(for roundRank: Int) -> String {
+        switch roundRank {
+        case 11: return "Js"
+        case 12: return "Qs"
+        case 13: return "Ks"
+        default: return "\(roundRank)s"
+        }
+    }
+}
+
+struct RollingGreenWildCoinView: View {
+    let roundRank: Int
+    let multiplier: Int
+    let diameter: CGFloat
+
+    private var rankText: String {
+        RollingGreenWildCoinLabel.shortRank(for: roundRank)
+    }
+
+    var body: some View {
+        let rim = max(3.5, diameter * 0.068)
+        let inner = max(24, diameter - rim * 2)
+        let compact = diameter < 68
+
+        ZStack {
+            Circle()
+                .fill(
+                    AngularGradient(
+                        gradient: Gradient(stops: ParlorMedallionPalette.brassStops),
+                        center: .center,
+                        angle: .degrees(32)
+                    )
+                )
+                .overlay(
+                    Circle()
+                        .fill(
+                            RadialGradient(
+                                colors: [Color.white.opacity(0.36), .clear],
+                                center: UnitPoint(x: 0.32, y: 0.18),
+                                startRadius: 2,
+                                endRadius: diameter * 0.56
+                            )
+                        )
+                )
+                .overlay(
+                    Circle()
+                        .strokeBorder(ParlorMedallionPalette.brassOutline.opacity(0.65), lineWidth: 1)
+                )
+
+            Circle()
+                .fill(
+                    LinearGradient(
+                        colors: [
+                            ParlorMedallionPalette.porcelainTop,
+                            ParlorMedallionPalette.porcelainMid,
+                            ParlorMedallionPalette.porcelainBot
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+                .frame(width: inner, height: inner)
+                .overlay(
+                    Circle()
+                        .strokeBorder(ParlorMedallionPalette.milledGroove.opacity(0.65), lineWidth: 1)
+                        .padding(2)
+                )
+                .overlay {
+                    VStack(spacing: compact ? 0 : 1) {
+                        Text(rankText)
+                            .font(.custom("Georgia-Bold", size: diameter * (compact ? 0.30 : 0.31)))
+                            .foregroundStyle(ParlorMedallionPalette.porcelainInk)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+
+                        Text(multiplier > 1 && compact ? "×\(multiplier) WILD" : "WILD")
+                            .font(.system(size: max(7.5, diameter * (compact ? 0.125 : 0.12)), weight: .heavy))
+                            .tracking(compact ? 0.6 : 1.1)
+                            .foregroundStyle(Color(red: 125.0 / 255.0, green: 49.0 / 255.0, blue: 36.0 / 255.0))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+
+                        if multiplier > 1 && !compact {
+                            Text("×\(multiplier)")
+                                .font(.system(size: max(8.5, diameter * 0.115), weight: .bold).monospacedDigit())
+                                .foregroundStyle(ParlorMedallionPalette.brassOutline)
+                                .padding(.top, 0.5)
+                        }
+                    }
+                    .padding(.horizontal, 4)
+                }
+        }
+        .frame(width: diameter, height: diameter)
+        .shadow(color: Color.black.opacity(0.42), radius: max(4, diameter * 0.10), y: max(2, diameter * 0.045))
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+}
+
+struct RollingGreenMiniWildCoin: View {
+    let roundRank: Int
+    var size: CGFloat = 22
+
+    var body: some View {
+        let rim = max(2, size * 0.10)
+        ZStack {
+            Circle()
+                .fill(
+                    AngularGradient(
+                        gradient: Gradient(stops: ParlorMedallionPalette.brassStops),
+                        center: .center,
+                        angle: .degrees(28)
+                    )
+                )
+                .overlay(
+                    Circle()
+                        .strokeBorder(ParlorMedallionPalette.brassOutline.opacity(0.55), lineWidth: 0.7)
+                )
+
+            Circle()
+                .fill(
+                    LinearGradient(
+                        colors: [ParlorMedallionPalette.porcelainTop, ParlorMedallionPalette.porcelainBot],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                )
+                .frame(width: size - rim * 2, height: size - rim * 2)
+
+            Text(RollingGreenWildCoinLabel.shortRank(for: roundRank))
+                .font(.custom("Georgia-Bold", size: size * 0.44))
+                .foregroundStyle(ParlorMedallionPalette.porcelainInk)
+                .lineLimit(1)
+                .minimumScaleFactor(0.68)
+        }
+        .frame(width: size, height: size)
+        .shadow(color: Color.black.opacity(0.32), radius: 2, y: 1)
+        .accessibilityHidden(true)
+    }
+}
+
 // MARK: - Traveling Gold Turn Triangle & Double Knock Ripple
 
 struct RollingGreenTurnTriangle: View {
@@ -390,7 +534,17 @@ struct RollingGreenRingArena: View {
                         : (canDrawRing ? "Tap any card in the ring to preview and draw it" : "")
                 )
 
-                // 3. Middle hollow inside the ring: Discard stack + Your laid-down groups
+                // 3. Middle hollow inside the ring: Brushed-brass Wild-Rank Coin + Discard stack + Your melds
+                if let coin = wildCoinPlacement(center: center) {
+                    RollingGreenWildCoinView(
+                        roundRank: state.roundRank,
+                        multiplier: state.multiplier,
+                        diameter: coin.diameter
+                    )
+                    .position(coin.point)
+                    .zIndex(2)
+                }
+
                 if !isWash {
                     middleHollowLayer(center: center)
                 }
@@ -499,6 +653,37 @@ struct RollingGreenRingArena: View {
                 }
                 lastWashSample = nil
             }
+    }
+
+    private func wildCoinPlacement(center: CGPoint) -> (point: CGPoint, diameter: CGFloat)? {
+        if isWash {
+            let innerMin = min(rx, ry) - ringCardWidth * 0.85
+            guard innerMin >= 36 else { return nil }
+            let d = min(102, max(62, innerMin * 1.04))
+            return (center, d)
+        }
+        guard !isCounting else { return nil }
+        let hasMyMelds = !myMelds.isEmpty
+        let discardX = center.x - (hasMyMelds ? rx * 0.36 : 0)
+        let cardW = hasMyMelds ? min(mainCardWidth, rx * 0.38) : mainCardWidth
+        let cardH = cardW * 1.404
+        let topInnerEdge = center.y - ry + ringCardWidth * 0.88
+        let middleTopEdge = center.y - cardH * 0.54
+        let topGap = middleTopEdge - topInnerEdge - 8
+        if topGap >= 50 {
+            let d = min(66, max(48, topGap * 0.86))
+            return (CGPoint(x: center.x, y: (topInnerEdge + middleTopEdge) * 0.5), d)
+        }
+        if !hasMyMelds {
+            let rightInnerEdge = center.x + rx - ringCardWidth * 0.88
+            let discardRightEdge = discardX + cardW * 0.54
+            let rightGap = rightInnerEdge - discardRightEdge - 10
+            if rightGap >= 52 {
+                let d = min(64, max(48, rightGap * 0.82))
+                return (CGPoint(x: (discardRightEdge + rightInnerEdge) * 0.5, y: center.y), d)
+            }
+        }
+        return nil
     }
 
     // MARK: - Middle Hollow (Discard Pile + Your Laid-Down Groups)

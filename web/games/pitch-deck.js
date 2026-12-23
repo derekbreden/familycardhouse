@@ -40,26 +40,35 @@ export function jokerStarSvg(high) {
     : `<svg class="joker-star-svg is-low" viewBox="0 0 24 24" aria-hidden="true">${JOKER_STAR_LOW_INNER}</svg>`;
 }
 
-const ink = "#182b44",
-  plum = "#5a2d82",
-  gold = "#e5a636",
-  cream = "#fff7e1";
+const ink = "#092f35",
+  crimson = "#b53734",
+  teal = "#2e7666",
+  gold = "#ffc858",
+  brassRing = "#d6a442",
+  cream = "#fffdf6",
+  cheek = "#eea161",
+  lowCeladon = "#cddcd5",
+  lowCream = "#e9dec6",
+  lowRing = "#6c938a";
 function jester(high) {
-  const outline = high ? ink : "#272727";
-  const trim = high ? gold : "#ababab";
-  const a = high ? plum : "#686868", b = high ? gold : outline;
+  const outline = ink;
+  const trim = high ? gold : lowCream;
+  const ring = high ? brassRing : lowRing;
+  const a = high ? crimson : teal;
+  const b = high ? teal : lowCeladon;
   return `<g transform="translate(58 36) scale(.85)">
-  <g stroke="${trim}" fill="none">
-   <circle cx="66" cy="104" r="62" stroke-width="2"/><circle cx="66" cy="104" r="57"/>
+  <g stroke="${ring}" fill="none" stroke-linecap="round">
+   <circle cx="66" cy="104" r="62" stroke-width="2.1"/><circle cx="66" cy="104" r="57" stroke-width="1.2"/>
    ${Array.from({ length: 30 }, (_, n) => `<path d="M66 48v5" transform="rotate(${n * 12} 66 104)"/>`).join("")}
   </g>
-  <g stroke="${outline}" stroke-linejoin="round" stroke-width="2.6">
+  <g stroke="${outline}" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.8">
     <path fill="${a}" d="M35 75Q23 37 1 53Q4 19 50 26Q77 1 107 12Q91 12 91 53Q131 29 129 85Q109 60 87 84L66 102Z"/>
     <path fill="${b}" d="M53 69Q78 66 93 72C92 14 118 25 121 40C109 3 60 6 53 69ZM35 76Q31 27 5 46Q34 22 49 69Z"/>
     <path fill="${a}" d="M47 106L8 122L29 133L16 159L51 149L65 184L80 150L107 161L100 127L119 108L77 109Z"/>
     <path fill="${b}" d="M47 104L29 133L48 127L65 184L80 129L96 138L84 92Z"/>
     <path fill="${trim}" d="M37 79Q11 91 31 99Q16 113 35 112Q28 127 53 114L69 103L69 81Z"/>
-    <path fill="${high ? cream : "#fafafa"}" d="M43 78L88 68Q96 76 93 87L102 96L93 98Q93 117 74 122Q52 121 47 99Q30 91 43 78Z"/>
+    <path fill="${cream}" d="M43 78L88 68Q96 76 93 87L102 96L93 98Q93 117 74 122Q52 121 47 99Q30 91 43 78Z"/>
+    ${high ? `<ellipse cx="75" cy="96" rx="5.5" ry="3.2" fill="${cheek}" opacity="0.52" stroke="none"/>` : ""}
     <path fill="${trim}" d="M32 75Q61 50 98 63L99 73Q62 63 35 84Z"/>
     <path fill="${outline}" d="M74 85Q79 78 87 83L84 86Q79 83 74 85ZM69 101Q76 111 87 99Q79 116 69 101Z"/>
     <path d="M81 89h1m-29-12 1 14m18-23-2-9M43 79q12 0 10 12" fill="none"/>
@@ -76,7 +85,7 @@ function jester(high) {
       .map(([x, y]) => `<circle cx="${x}" cy="${y}" r="5.2" fill="${trim}"/>`)
       .join("")}
   </g>
-  <path fill="${trim}" d="M67 129l7 11-7 11-7-11zM30 2l3 9 9 3-9 3-3 9-3-9-9-3 9-3z"/>
+  <path fill="${trim}" stroke="${outline}" stroke-width="1.8" stroke-linejoin="round" d="M67 129l7 11-7 11-7-11zM30 2l3 9 9 3-9 3-3 9-3-9-9-3 9-3z"/>
  </g>`;
 }
 
@@ -117,7 +126,7 @@ export function face({ face }, { layer, color, fan } = {}) {
     <text transform="translate(20 151) rotate(-90)" font-size="17.5" letter-spacing="1.5">JOKER</text>`
     : `<text x="29" y="55" font-size="61" ${rank === "ten" ? 'transform="translate(29 0) scale(.70 1) translate(-29 0)"' : ""}>${label}</text>${spot(suit, 29, 84, 42)}`;
   const cls = joker ? (isHigh ? "joker joker-hi" : "joker joker-lo") : suit;
-  const ink = color || (joker ? (isHigh ? "#50236f" : "#353535")
+  const ink = color || (joker ? (isHigh ? "#b53734" : "#1e5d52")
     : ["diamonds", "hearts"].includes(suit) ? "#b61d2a" : "#0b2931");
   const shift = fan?.left ? ' transform="translate(-28 0)"' : '';
   const art = layer === 'corner' ? '' : `<g class="pc-art"${shift}>${center(face)}</g>`;
