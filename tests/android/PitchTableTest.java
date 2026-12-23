@@ -187,7 +187,7 @@ public class PitchTableTest {
         tap(".rg-press");
         String mine = ".rg-card[data-zone=mine]";
         String drawn = mine + "[aria-label$='just drawn']";
-        waitFor("count('" + mine + ":disabled') === 3 && $('.rg-card[data-zone=top]:enabled')");
+        waitFor("count('" + mine + ":enabled') === 3 && $('.rg-card[data-zone=top]:enabled')");
         capture("03-dealt");
         tap(".rg-card[data-zone=top]");
         waitFor("$('.rg-press')?.getAttribute('aria-label')?.startsWith('Take ')");
@@ -201,7 +201,7 @@ public class PitchTableTest {
         tap(mine + ":not([aria-label$='just drawn'])");
         waitFor("$('.rg-press')?.getAttribute('aria-label')?.startsWith('Discard ')");
         tap(drawn);
-        waitFor("$(\"" + drawn + "\").ariaPressed === 'true' && count('" + mine + "[aria-pressed=true]') === 1");
+        waitFor("$(\"" + drawn + "\").getAttribute('aria-pressed') === 'true' && count('" + mine + "[aria-pressed=true]') === 1");
         capture("05-chosen");
         waitFor("(() => { const b = $('.rg-press').getBoundingClientRect();"
             + " return [...document.querySelectorAll('" + mine + "')].every(e => e.getBoundingClientRect().top > b.bottom); })()");
