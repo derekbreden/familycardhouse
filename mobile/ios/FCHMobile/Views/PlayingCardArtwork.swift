@@ -475,6 +475,7 @@ struct CardPaperView: View {
     var mirrorIndexRight: Bool = false
     var cascade: Bool = false
     var reserveTopEdge: Bool = false
+    var fanIndexCenter: CGFloat? = nil
     var trumpAccentBarColor: Color? = nil
     var trumpAccentBarWidth: CGFloat? = nil
     var paperShadowColor: Color? = nil
@@ -515,7 +516,8 @@ struct CardPaperView: View {
                 equalJokers: equalJokers,
                 mirror: mirrorIndexRight,
                 cascade: cascade,
-                reserveEdge: reserveTopEdge
+                reserveEdge: reserveTopEdge,
+                fanIndexCenter: fanIndexCenter
             )
         }
     }
@@ -1157,6 +1159,7 @@ struct PlayingCardPrint: View {
     let mirror: Bool
     var cascade = false
     var reserveEdge = false
+    var fanIndexCenter: CGFloat? = nil
 
     var page: Int {
         if let suit = face.suit, let rank = face.rank,
@@ -1183,17 +1186,20 @@ struct PlayingCardPrint: View {
                     } else if mirror {
                         cg.translateBy(x: -28 * unit, y: 0)
                     }
-                    cg.drawPDFPage(art)
+                    if fanIndexCenter == nil { cg.drawPDFPage(art) }
                     cg.restoreGState()
                     guard !cascade else { return }
 
-                    let anchor = mirror ? media.width - 29 * unit : 29 * unit
+                    // In a tight fan only the index shows, centered on the exposed strip.
+                    let inset = fanIndexCenter.map { media.width * $0 } ?? 29 * unit
+                    let anchor = mirror ? media.width - inset : inset
                     cg.saveGState()
                     cg.translateBy(x: anchor, y: media.height - (reserveEdge ? 8 * unit : 0))
                     cg.scaleBy(x: indexScale, y: indexScale)
                     cg.translateBy(x: -29 * unit, y: -media.height)
                     cg.drawPDFPage(corner)
                     cg.restoreGState()
+                    guard fanIndexCenter == nil else { return }
                     cg.translateBy(x: mirror ? 30 * unit : media.width, y: 0)
                     cg.scaleBy(x: -0.51, y: -0.51)
                     cg.translateBy(x: 0, y: -media.height)

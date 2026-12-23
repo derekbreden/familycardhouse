@@ -1,6 +1,58 @@
 import SwiftUI
 import FCHMobileCore
 
+// The extra card goes beside the whole fan. Drawing never changes which row a card is in.
+struct RollingGreenHandLayout {
+    struct Slot {
+        let x, y, angle, lift: CGFloat
+        let indexCenter: CGFloat?
+    }
+
+    let width: CGFloat
+    let height: CGFloat
+    let cardWidth: CGFloat
+    let slots: [Slot]
+
+    init(width: CGFloat, heightLimit: CGFloat, cardCount: Int, hasDraw: Bool,
+         leftHanded: Bool, stacked: Bool, short: Bool, inPlay: Bool) {
+        self.width = width
+        let held = max(0, cardCount - (hasDraw ? 1 : 0))
+        let twoRows = stacked && width <= 540 && held >= 8
+        let back = twoRows ? (held + 1) / 2 : 0
+        let mainCount = max(1, back, held - back)
+        let span = width * (stacked ? 0.92 : 0.94)
+        let reserve: CGFloat = inPlay && held > 0 ? 1.18 : 0
+        let stride: CGFloat = twoRows ? 0.47 : 0.44
+        let cap: CGFloat = short ? 64 : twoRows ? 82 : stacked && width < 550 ? 102 : 122
+        let w = min(cap, span / (1 + reserve + stride * CGFloat(mainCount - 1)),
+                    heightLimit / (twoRows ? 2.04 : 1.23))
+        let rowGap = twoRows ? w * 0.96 : 0
+        let lift = min(20, w * 0.19)
+        let extra = hasDraw && held > 0 ? reserve * w : 0
+        let direction: CGFloat = leftHanded ? -1 : 1
+        cardWidth = w
+        height = min(heightLimit, w * 1.46 + lift + rowGap + 4)
+        let step = min(w * 1.045, (span - extra - w) / CGFloat(max(1, mainCount - 1)))
+        let reach = CGFloat(mainCount - 1) * step + w
+        slots = (0..<cardCount).map { index in
+            let drawn = index == held
+            let rowCount = index < back ? back : held - back
+            let i = index < back ? index : index - back
+            let offset = CGFloat(i) - CGFloat(rowCount - 1) / 2
+            let k = offset / max(1, CGFloat(rowCount) / 2)
+            let dx = drawn ? (held > 0 ? (reach + extra - w) / 2 : 0) : offset * step - extra / 2
+            let dy = drawn ? rowGap / 2 : (index < back ? 0 : rowGap)
+            let tilt = drawn ? 0.8 : k
+            let indexOnly = !drawn && i < rowCount - 1 && step < w * 0.62
+            return Slot(x: (width - w) / 2 + direction * dx,
+                        y: lift + 2 + dy + tilt * tilt * w * 0.035,
+                        angle: direction * tilt * (twoRows ? 2.6 : 3.4),
+                        lift: back > 0 && !drawn && index >= back ? w * 0.135 : lift,
+                        indexCenter: indexOnly ? min(0.25, step / (2 * w)) : nil)
+        }
+    }
+}
+
 /// Native SwiftUI Rolling Green Shuffle tabletop matching Brand's open-ring design:
 /// - Persistent face-down multi-deck open ring across `wash`, `play`, and `round_summary`
 /// - Continuous polar wash drag + solo `Shuffle with Grandpa` / live `Swirl ring`
@@ -106,9 +158,11 @@ struct RollingGreenGameView: View {
         displayHandCards.filter { selectedCardIDs.contains($0.id) }
     }
 
-    private var canInteractWithHand: Bool {
-        isPlay && isMyTurn && !isActionLocked && (state.legal.layDown || state.legal.discard)
+    private var hasHandChoice: Bool {
+        isMyTurn && (state.legal.layDown || state.legal.discard)
     }
+
+    private var canInteractWithHand: Bool { hasHandChoice && !isActionLocked }
 
     private var isValidGroupSelection: Bool {
         guard state.legal.layDown else { return false }
@@ -150,7 +204,6 @@ struct RollingGreenGameView: View {
     private func commitLayDown(_ cards: [WireCard]) {
         guard !isActionLocked, state.legal.layDown else { return }
         HouseHaptics.medium()
-        clearLocalSelection()
         submitLockedAction([
             "action": "lay_down",
             "card_ids": .array(cards.map { .from($0.id) }),
@@ -160,7 +213,6 @@ struct RollingGreenGameView: View {
     private func commitDiscard(_ card: WireCard) {
         guard !isActionLocked, state.legal.discard else { return }
         HouseHaptics.medium()
-        clearLocalSelection()
         submitLockedAction([
             "action": "discard",
             "card_id": .from(card.id),
@@ -286,7 +338,9 @@ struct RollingGreenGameView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .overlay(alignment: .bottom) {
-                floatingCommitBar(compact: profile.isCompact || isShort, isShort: isShort)
+                if isWash {
+                    commitControl(compact: profile.isCompact, isShort: isShort)
+                }
             }
             .overlay(alignment: .topLeading) {
                 roundIndicatorPill(compact: profile.isCompact)
@@ -637,22 +691,17 @@ struct RollingGreenGameView: View {
         let camSize = CGSize(width: camW, height: camH)
 
         let hasHand = !isWash && !displayHandCards.isEmpty
-        let useTwoRows = hasHand && W <= 540 && displayHandCards.count >= 9
-        let handMetrics = handCardMetrics(width: W, height: H, cardCount: displayHandCards.count, isStack: true, isShort: false)
-        let twoRowCardW: CGFloat = useTwoRows ? min(80, H * 0.122, (W * 0.92) / (1.0 + 0.54 * CGFloat(max(0, (displayHandCards.count + 1) / 2 - 1)))) : 0
-        let bottomReserve: CGFloat = isWash ? 66 : 10
+        let bottomReserve: CGFloat = isWash ? 66 : 8
         let betweenReserve: CGFloat = showsBetweenHandsStrip ? 98 : 0
         let topBarClearance: CGFloat = showPeekingScore ? (compact ? 42 : 48) : (compact ? 32 : 38)
         let galleryH: CGFloat = CGFloat(rows) * (camH + rowMeta) + CGFloat(max(0, rows - 1)) * 6 + 6
-        let handSectionH: CGFloat = !hasHand
-            ? 0
-            : (useTwoRows ? (twoRowCardW * 1.404 + twoRowCardW * 0.68 + 22) : (handMetrics.cardWidth * 1.404 + 22))
-        let ringFreeH = max(112, H - topBarClearance - galleryH - handSectionH - betweenReserve - bottomReserve - 6)
-        let rx = isWash
-            ? min(W * 0.375, ringFreeH * 0.45)
-            : min(W * 0.378, ringFreeH * 0.52)
-        let ry = min(ringFreeH * 0.365, rx * 1.05)
-        let ringCardW = max(24, min(rx * 0.20, ry * 0.26, isWash ? (compact ? 48 : 60) : (compact ? 40 : 52)))
+        let controls: CGFloat = isPlay ? 58 : 0
+        let free = H - topBarClearance - galleryH - betweenReserve - bottomReserve - controls - 6
+        let hand = handLayout(width: W, limit: max(106, free - 120), stacked: true, short: false)
+        let ringFreeH = max(76, free - (hasHand ? hand.height : 0))
+        let rx = min(W * 0.37, ringFreeH * (isWash ? 0.45 : 0.86))
+        let ringCardW = min(rx * 0.20, max(16, ringFreeH * 0.115), isWash ? 60 : 48)
+        let ry = min(rx * 1.05, RollingGreenRingMath.verticalRadius(height: ringFreeH, cardWidth: ringCardW))
         let mainCardW = max(36, min(rx * 0.52, ry * 0.76, compact ? 84 : 108))
 
         let gridColumns = Array(repeating: GridItem(.fixed(camW), spacing: gapX), count: cols)
@@ -703,15 +752,7 @@ struct RollingGreenGameView: View {
                         .frame(maxWidth: .infinity)
                         .frame(height: finishedRingH)
 
-                        if hasHand {
-                            if useTwoRows {
-                                twoRowPortraitHand(width: W, cardWidth: max(50, twoRowCardW))
-                                    .frame(height: handSectionH)
-                            } else {
-                                playerHandRow(metrics: handMetrics, isShort: false)
-                                    .frame(height: handSectionH)
-                            }
-                        }
+                        if hasHand { playerHand(hand) }
 
                         finishedVisitSection(compact: compact)
                             .padding(.horizontal, 12)
@@ -752,15 +793,11 @@ struct RollingGreenGameView: View {
                 .frame(maxWidth: .infinity)
                 .frame(height: ringFreeH)
 
-                if hasHand {
-                    if useTwoRows {
-                        twoRowPortraitHand(width: W, cardWidth: max(50, twoRowCardW))
-                            .frame(height: handSectionH)
-                    } else {
-                        playerHandRow(metrics: handMetrics, isShort: false)
-                            .frame(height: handSectionH)
-                    }
+                if isPlay {
+                    commitControl(compact: compact, isShort: false)
+                        .frame(height: controls)
                 }
+                if hasHand { playerHand(hand) }
 
                 if showsBetweenHandsStrip {
                     betweenHandsStrip()
@@ -845,17 +882,18 @@ struct RollingGreenGameView: View {
         let wingPad: CGFloat = isShort ? 14 : 18
         let centerAreaW = max(240, W - (camW + wingPad + 10) * 2)
         let hasHand = !isWash && !displayHandCards.isEmpty
-        let handMetrics = handCardMetrics(width: centerAreaW, height: H, cardCount: displayHandCards.count, isStack: false, isShort: isShort)
         let bottomReserve: CGFloat = isWash ? (isShort ? 50 : 62) : (isShort ? 4 : 10)
         let betweenReserve: CGFloat = showsBetweenHandsStrip ? (isShort ? 92 : 102) : 0
         let topRowH: CGFloat = topPlayers.isEmpty ? (isShort ? 8 : 18) : (camH + 22)
-        let handSectionH: CGFloat = hasHand ? (handMetrics.cardWidth * 1.404 + (isShort ? 10 : 18)) : 0
-        let ringFreeH = max(106, H - topRowH - handSectionH - betweenReserve - bottomReserve - 8)
+        let controls: CGFloat = isPlay ? (isShort ? 52 : 60) : 0
+        let free = H - topRowH - betweenReserve - bottomReserve - controls - 8
+        let hand = handLayout(width: centerAreaW, limit: max(62, free - 114), stacked: false, short: isShort)
+        let ringFreeH = max(72, free - (hasHand ? hand.height : 0))
         let rx = isWash
-            ? min(centerAreaW * 0.42, ringFreeH * (isShort ? 1.05 : 0.60))
-            : min(centerAreaW * 0.43, ringFreeH * (isShort ? 1.20 : 0.78))
-        let ry = min(ringFreeH * 0.365, rx * (isShort ? 0.56 : 0.76))
-        let ringCardW = max(24, min(rx * (isShort ? 0.145 : 0.16), ry * (isShort ? 0.36 : 0.26), isWash ? 58 : (isShort ? 40 : 50)))
+            ? min(centerAreaW * 0.37, ringFreeH * (isShort ? 1.05 : 0.60))
+            : min(centerAreaW * 0.37, ringFreeH * (isShort ? 1.46 : 0.90))
+        let ringCardW = min(rx * 0.16, max(16, ringFreeH * 0.125), isWash ? 58 : (isShort ? 40 : 50))
+        let ry = min(rx * (isShort ? 0.56 : 0.76), RollingGreenRingMath.verticalRadius(height: ringFreeH, cardWidth: ringCardW))
         let mainCardW = max(36, min(rx * 0.48, ry * (isShort ? 0.90 : 0.76), isShort ? 54 : 104))
 
         return HStack(spacing: 0) {
@@ -920,10 +958,7 @@ struct RollingGreenGameView: View {
                                 .frame(maxWidth: .infinity)
                                 .frame(height: finishedRingH)
 
-                                if hasHand {
-                                    playerHandRow(metrics: handMetrics, isShort: false)
-                                        .frame(height: handSectionH)
-                                }
+                                if hasHand { playerHand(hand) }
                             }
 
                             finishedVisitSection(compact: isShort || profile.isCompact)
@@ -965,10 +1000,11 @@ struct RollingGreenGameView: View {
                     .frame(maxWidth: .infinity)
                     .frame(height: ringFreeH)
 
-                    if hasHand {
-                        playerHandRow(metrics: handMetrics, isShort: isShort)
-                            .frame(height: handSectionH)
+                    if isPlay {
+                        commitControl(compact: profile.isCompact, isShort: isShort)
+                            .frame(height: controls)
                     }
+                    if hasHand { playerHand(hand) }
 
                     if showsBetweenHandsStrip {
                         betweenHandsStrip()
@@ -1369,142 +1405,46 @@ struct RollingGreenGameView: View {
 
     // MARK: - Responsive Player Hand Fan (3–13 Cards, Gold Selection, Drawn-Card Gap, 2nd-Tap & Swipe-Up)
 
-    private struct HandMetrics {
-        let cardWidth: CGFloat
-        let stepX: CGFloat
-        let drawnGap: CGFloat
-        let totalWidth: CGFloat
-    }
-
-    private func handCardMetrics(
-        width: CGFloat,
-        height: CGFloat,
-        cardCount: Int,
-        isStack: Bool,
-        isShort: Bool
-    ) -> HandMetrics {
-        let count = max(1, cardCount)
-        let n = max(count, 4)
-        let maxSpan = width * (isStack ? 0.93 : 0.86)
-        let maxCap: CGFloat = isShort ? 64 : (isStack ? 98 : 122)
-        var cardW = min(
-            maxCap,
-            height * (isShort ? 0.21 : (isStack ? 0.175 : 0.185)),
-            maxSpan / min(5.2, 1.14 + CGFloat(n - 1) * 0.50)
+    private func handLayout(width: CGFloat, limit: CGFloat, stacked: Bool, short: Bool) -> RollingGreenHandLayout {
+        let cards = displayHandCards
+        return RollingGreenHandLayout(
+            width: width, heightLimit: limit, cardCount: cards.count,
+            hasDraw: isPlay && state.drawnCardID != nil && cards.last?.id == state.drawnCardID,
+            leftHanded: prefs.handedness == .left, stacked: stacked, short: short, inPlay: isPlay
         )
-        cardW = min(cardW, maxSpan / (1.0 + 0.343 * CGFloat(max(0, count - 1))))
-        cardW = max(isShort ? 44 : 48, cardW)
-
-        let rawStep = count > 1 ? min(cardW * 1.055, (maxSpan - cardW) / CGFloat(count - 1)) : 0
-        let hasDrawn = isPlay && state.drawnCardID != nil && count > 1 && displayHandCards.last?.id == state.drawnCardID
-        let spare = max(0, maxSpan - (cardW + rawStep * CGFloat(max(0, count - 1))))
-        let drawnGap: CGFloat = hasDrawn ? min(cardW * 0.16, max(8, spare)) : 0
-        let step = (hasDrawn && spare < drawnGap && count > 1)
-            ? max(cardW * 0.30, (maxSpan - cardW - drawnGap) / CGFloat(count - 1))
-            : rawStep
-        let totalW = cardW + step * CGFloat(max(0, count - 1)) + drawnGap
-        return HandMetrics(cardWidth: cardW, stepX: step, drawnGap: drawnGap, totalWidth: totalW)
     }
 
-    private func playerHandRow(metrics: HandMetrics, isShort: Bool) -> some View {
+    private func playerHand(_ layout: RollingGreenHandLayout) -> some View {
         let cards = displayHandCards
-        let cardW = metrics.cardWidth
-        let cardH = cardW * 1.404
-        let lift: CGFloat = min(isShort ? 12 : 22, cardW * 0.21)
-
-        return ZStack(alignment: .bottomLeading) {
-            ForEach(Array(cards.enumerated()), id: \.element.id) { idx, card in
-                let centered = CGFloat(idx) - CGFloat(cards.count - 1) / 2.0
-                let k = centered / max(1, CGFloat(cards.count) / 2.0)
-                let isDrawnTail = isPlay && state.drawnCardID == card.id && idx == cards.count - 1 && metrics.drawnGap > 0
-                let x = CGFloat(idx) * metrics.stepX + (isDrawnTail ? metrics.drawnGap : 0)
-                let archY = k * k * cardW * 0.06
-                let isSelected = canInteractWithHand && selectedCardIDs.contains(card.id)
-                let degrees = Double(k) * 3.8
-
+        return ZStack(alignment: .topLeading) {
+            ForEach(Array(cards.enumerated()), id: \.element.id) { index, card in
+                let slot = layout.slots[index]
                 RollingGreenHandCardView(
                     card: card,
                     prefs: prefs,
-                    cardWidth: cardW,
-                    isSelected: isSelected,
-                    isInteractive: canInteractWithHand || isSummary,
-                    canSwipeUp: canInteractWithHand,
-                    isJustDrawn: isDrawnTail,
-                    liftAmount: lift,
+                    cardWidth: layout.cardWidth,
+                    indexCenter: slot.indexCenter,
+                    isSelected: hasHandChoice && selectedCardIDs.contains(card.id),
+                    isInteractive: hasHandChoice || isSummary,
+                    canSwipeUp: hasHandChoice,
+                    isJustDrawn: isPlay && state.drawnCardID == card.id,
+                    liftAmount: slot.lift,
                     onTap: { handleTapHandCard(card) },
                     onSwipeUp: { handleSwipeUpHandCard(card) }
                 )
-                .rotationEffect(.degrees(degrees), anchor: .bottom)
-                .offset(x: x, y: archY)
-                .zIndex(Double(idx))
+                .disabled(isActionLocked)
+                .rotationEffect(.degrees(slot.angle))
+                .offset(x: slot.x, y: slot.y)
+                .zIndex(Double(index))
+                .transition(.offset(y: -24).combined(with: .opacity))
             }
         }
-        .frame(width: metrics.totalWidth, height: cardH + lift + 4, alignment: .bottomLeading)
-        .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.80), value: selectedCardIDs)
+        .frame(width: layout.width, height: layout.height, alignment: .topLeading)
+        .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.88), value: selectedCardIDs)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.36), value: cards.map(\.id))
     }
 
-    private func portraitHandSubRow(
-        _ rowCards: [WireCard],
-        cardWidth: CGFloat,
-        rowSpan: CGFloat,
-        lift: CGFloat,
-        zOffset: Double
-    ) -> some View {
-        let n = rowCards.count
-        let cardH = cardWidth * 1.404
-        let step: CGFloat = n > 1 ? min(cardWidth * 1.02, (rowSpan - cardWidth) / CGFloat(n - 1)) : 0
-        let totalW: CGFloat = cardWidth + step * CGFloat(max(0, n - 1))
-        return ZStack(alignment: .bottomLeading) {
-            ForEach(Array(rowCards.enumerated()), id: \.element.id) { idx, card in
-                let centered = CGFloat(idx) - CGFloat(n - 1) / 2.0
-                let k = centered / max(1, CGFloat(n) / 2.0)
-                let isSelected = canInteractWithHand && selectedCardIDs.contains(card.id)
-                let isDrawnTail = isPlay && state.drawnCardID == card.id
-                RollingGreenHandCardView(
-                    card: card,
-                    prefs: prefs,
-                    cardWidth: cardWidth,
-                    isSelected: isSelected,
-                    isInteractive: canInteractWithHand || isSummary,
-                    canSwipeUp: canInteractWithHand,
-                    isJustDrawn: isDrawnTail,
-                    liftAmount: lift,
-                    onTap: { handleTapHandCard(card) },
-                    onSwipeUp: { handleSwipeUpHandCard(card) }
-                )
-                .rotationEffect(.degrees(Double(k) * 2.8), anchor: .bottom)
-                .offset(x: CGFloat(idx) * step, y: k * k * cardWidth * 0.04)
-                .zIndex(zOffset + Double(idx))
-            }
-        }
-        .frame(width: totalW, height: cardH + lift, alignment: .bottomLeading)
-    }
-
-    private func twoRowPortraitHand(width: CGFloat, cardWidth: CGFloat) -> some View {
-        let cards = displayHandCards
-        let split = cards.count / 2
-        let topCards = Array(cards.prefix(split))
-        let bottomCards = Array(cards.dropFirst(split))
-        let cardH = cardWidth * 1.404
-        let lift: CGFloat = min(18, cardWidth * 0.21)
-        let rowSpan: CGFloat = width * 0.92
-        let rowOffsetY: CGFloat = -(cardWidth * 0.68)
-        let totalH: CGFloat = cardH + cardWidth * 0.68 + lift + 4
-        let anim: Animation? = reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.80)
-
-        return ZStack(alignment: .bottom) {
-            portraitHandSubRow(topCards, cardWidth: cardWidth, rowSpan: rowSpan, lift: lift, zOffset: 0)
-                .offset(y: rowOffsetY)
-                .zIndex(1)
-            portraitHandSubRow(bottomCards, cardWidth: cardWidth, rowSpan: rowSpan, lift: lift, zOffset: 20)
-                .zIndex(2)
-        }
-        .frame(maxWidth: .infinity)
-        .frame(height: totalH, alignment: .bottom)
-        .animation(anim, value: selectedCardIDs)
-    }
-
-    // MARK: - Fixed-Height Bottom Action Bar (Exact Brand Copy)
+    // MARK: - Turn feedback
 
     private var handoffStatusLine: String {
         guard let action = state.lastAction, action.seatID != seatID else {
@@ -1627,50 +1567,27 @@ struct RollingGreenGameView: View {
         .frame(maxWidth: .infinity)
     }
 
-    // MARK: - Non-Reflowing Floating Active-Choice Commit Pill (zero reserved height at rest)
+    // MARK: - Active choice
 
-    private var hasFloatingCommitBar: Bool {
-        if isWash { return state.legal.startDeal }
-        if isSummary { return false }
-        guard isMyTurn else { return false }
-        if state.legal.knock { return true }
-        if primedRingCardID != nil && state.legal.drawFromCircle { return true }
-        if primedDiscard && state.discardTop != nil && state.legal.drawFromDiscard { return true }
-        if !selectedCardIDs.isEmpty {
-            return isValidGroupSelection || (state.legal.discard && selectedCardsInOrder.count == 1)
-        }
-        return false
-    }
-
-    @ViewBuilder
-    private func floatingCommitBar(compact: Bool, isShort: Bool) -> some View {
-        if hasFloatingCommitBar {
-            let btnSpacing: CGFloat = compact ? 8 : 10
-            HStack(spacing: btnSpacing) {
-                if isWash {
-                    if state.legal.startDeal {
-                        Button("Deal \(state.roundRank) each") {
-                            HouseHaptics.medium()
-                            isShufflingWithGrandpa = false
-                            submitLockedAction(["action": "start_deal"])
-                        }
-                        .buttonStyle(RollingGreenPrimaryButtonStyle(compact: compact))
-                        .disabled(isActionLocked)
-                    }
-                } else if state.legal.knock {
+    private func commitControl(compact: Bool, isShort: Bool) -> some View {
+        ZStack {
+            if isWash && state.legal.startDeal {
+                Button("Deal \(state.roundRank) each") {
+                    HouseHaptics.medium()
+                    isShufflingWithGrandpa = false
+                    submitLockedAction(["action": "start_deal"])
+                }
+            } else if isMyTurn {
+                if state.legal.knock {
                     Button("Knock") {
                         HouseHaptics.medium()
                         clearLocalSelection()
                         submitLockedAction(["action": "knock"])
                     }
-                    .buttonStyle(RollingGreenPrimaryButtonStyle(compact: compact))
-                    .disabled(isActionLocked)
                 } else if let targetID = primedRingCardID, state.legal.drawFromCircle {
                     Button("Draw this card") {
                         commitDrawRing(cardID: targetID)
                     }
-                    .buttonStyle(RollingGreenPrimaryButtonStyle(compact: compact))
-                    .disabled(isActionLocked)
                 } else if primedDiscard, let top = state.discardTop, state.legal.drawFromDiscard {
                     Button {
                         commitDrawDiscard()
@@ -1688,8 +1605,6 @@ struct RollingGreenGameView: View {
                             suitColor: suitColor
                         )
                     }
-                    .buttonStyle(RollingGreenPrimaryButtonStyle(compact: compact))
-                    .disabled(isActionLocked)
                     .accessibilityLabel("Take \(top.accessibleName)")
                 } else if !selectedCardIDs.isEmpty {
                     let picked = selectedCardsInOrder
@@ -1697,8 +1612,6 @@ struct RollingGreenGameView: View {
                         Button("Lay down \(picked.count)") {
                             commitLayDown(picked)
                         }
-                        .buttonStyle(RollingGreenPrimaryButtonStyle(compact: compact))
-                        .disabled(isActionLocked)
                     } else if state.legal.discard && picked.count == 1, let single = picked.first {
                         Button {
                             commitDiscard(single)
@@ -1716,21 +1629,14 @@ struct RollingGreenGameView: View {
                                 suitColor: suitColor
                             )
                         }
-                        .buttonStyle(RollingGreenPrimaryButtonStyle(compact: compact))
-                        .disabled(isActionLocked)
                         .accessibilityLabel("Discard \(single.accessibleName)")
                     }
                 }
             }
-            .padding(.horizontal, isShort ? 8 : 10)
-            .padding(.vertical, isShort ? 5 : 6)
-            .background(HousePalette.well.opacity(0.88), in: Capsule(style: .circular))
-            .overlay(Capsule(style: .circular).strokeBorder(HousePalette.chromeHairline, lineWidth: 1))
-            .shadow(color: Color.black.opacity(0.40), radius: 12, y: 4)
-            .padding(.bottom, isShort ? 6 : 10)
-            .transition(.opacity.combined(with: .move(edge: .bottom)))
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: hasFloatingCommitBar)
         }
+        .buttonStyle(RollingGreenPrimaryButtonStyle(compact: compact))
+        .disabled(isActionLocked)
+        .padding(.bottom, isWash ? (isShort ? 6 : 10) : 0)
     }
 }
 
@@ -1740,6 +1646,7 @@ private struct RollingGreenHandCardView: View {
     let card: WireCard
     let prefs: PersonalPrefs
     let cardWidth: CGFloat
+    let indexCenter: CGFloat?
     let isSelected: Bool
     let isInteractive: Bool
     let canSwipeUp: Bool
@@ -1768,20 +1675,21 @@ private struct RollingGreenHandCardView: View {
         let highlighted = isSelected || (canSwipeUp && isSwipingUp && -dragOffset > 30)
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
 
-        let visual = PlayingCardView(
-            card: card.toPitchCard(),
+        let visual = CardPaperView(
+            face: card.toPitchCard(),
             prefs: prefs,
-            size: .hand,
-            displayMode: .fanSideIndex,
-            isPlayable: false,
-            isDimmed: false,
-            isSelected: false,
-            explicitWidth: cardWidth,
+            stock: .warm,
+            cornerRadius: cornerRadius,
             mirrorIndexRight: prefs.handedness == .left,
-            useWarmStock: true,
-            handTone: nil,
-            directionalShadowX: prefs.handedness == .left ? 4 : -4
+            reserveTopEdge: true,
+            fanIndexCenter: isSwipingUp ? nil : indexCenter
         )
+        .frame(width: cardWidth, height: cardHeight)
+        .cardHandTone(canSwipeUp ? .choice : (isInteractive ? nil : .resting),
+                      width: cardWidth, radius: cornerRadius, marked: highlighted)
+        .overlay(shape.strokeBorder(.black.opacity(0.20), lineWidth: 0.85))
+        .compositingGroup()
+        .shadow(color: .black.opacity(0.38), radius: 4, x: prefs.handedness == .left ? 3 : -3, y: 3)
         .overlay {
             if highlighted {
                 shape
@@ -1803,13 +1711,14 @@ private struct RollingGreenHandCardView: View {
             if isInteractive {
                 Button(action: onTap) {
                     visual
+                        .padding(.bottom, isSelected ? liftAmount : 0)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(DirectTableButtonStyle())
                 .accessibilityLabel(card.accessibleName + (isJustDrawn ? ", just drawn" : ""))
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
                 .highPriorityGesture(
-                    DragGesture(minimumDistance: 12, coordinateSpace: .global)
+                    DragGesture(minimumDistance: 28, coordinateSpace: .global)
                         .updating($isGestureActive) { _, active, _ in active = true }
                         .onChanged { value in
                             let t = value.translation
@@ -1854,7 +1763,7 @@ private struct RollingGreenHandCardView: View {
                     .accessibilityLabel(card.accessibleName)
             }
         }
-        .offset(y: (isSelected ? -liftAmount : 0) + (canSwipeUp ? dragOffset : 0))
+        .offset(y: canSwipeUp ? dragOffset : 0)
         .frame(width: cardWidth, height: cardHeight, alignment: .bottom)
     }
 }

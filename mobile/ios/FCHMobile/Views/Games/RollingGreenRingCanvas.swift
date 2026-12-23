@@ -118,6 +118,11 @@ struct RollingGreenSecondaryButtonStyle: ButtonStyle {
 // MARK: - Polar Geometry Helpers
 
 enum RollingGreenRingMath {
+    // The outermost back sits at 1.16 radii and can turn a full half-diagonal toward the edge.
+    static func verticalRadius(height: CGFloat, cardWidth: CGFloat) -> CGFloat {
+        max(1, (height * 0.5 - cardWidth * 0.87 - 1) / 1.16)
+    }
+
     static func normalizeAngle(_ raw: Double) -> Double {
         var a = raw.truncatingRemainder(dividingBy: 2.0 * .pi)
         if a > .pi { a -= 2.0 * .pi }

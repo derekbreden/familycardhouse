@@ -1,9 +1,94 @@
 import XCTest
+#if targetEnvironment(simulator)
+import SwiftUI
+import UIKit
+#endif
 @testable import FamilyCardHouse
 import FCHMobileCore
 
 @MainActor
 final class FCHMobileTests: XCTestCase {
+    func testRollingGreenDrawLeavesBothRowsReadableInEitherHand() {
+        for (width, height, stack, short) in [(320, 106, true, false), (390, 300, true, false),
+                                             (410, 78, false, true), (820, 420, true, false),
+                                             (574, 240, false, false)] {
+            for count in 1...13 {
+                func layout(_ left: Bool, _ draw: Bool) -> RollingGreenHandLayout {
+                    RollingGreenHandLayout(width: CGFloat(width), heightLimit: CGFloat(height),
+                        cardCount: count + (draw ? 1 : 0), hasDraw: draw, leftHanded: left,
+                        stacked: stack, short: short, inPlay: true)
+                }
+                let before = layout(false, false)
+                let right = layout(false, true)
+                let left = layout(true, true)
+                let w = right.cardWidth
+                XCTAssertEqual(w, before.cardWidth)
+                XCTAssertEqual(right.height, before.height)
+                XCTAssertLessThanOrEqual(right.height, CGFloat(height))
+                for (i, slot) in right.slots.enumerated() {
+                    XCTAssertEqual(slot.x + left.slots[i].x + w, CGFloat(width), accuracy: 0.01)
+                    XCTAssertEqual(slot.angle, -left.slots[i].angle)
+                    XCTAssertGreaterThanOrEqual(slot.y - slot.lift, 0)
+                    XCTAssertLessThan(slot.y + 0.72 * w, right.height)
+                    guard i < count else { continue }
+                    XCTAssertEqual(slot.y, before.slots[i].y)
+                    XCTAssertGreaterThan(right.slots[count].x - slot.x, 1.15 * w)
+                    for next in right.slots.dropFirst(i + 1).prefix(count - i - 1) {
+                        if abs(next.y - slot.y) < w * 0.1 {
+                            XCTAssertGreaterThanOrEqual(next.x - slot.x, 0.43 * w)
+                        } else {
+                            XCTAssertGreaterThan(next.y - next.lift - slot.y, 0.76 * w)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    func testKingsDrawAndDiscardStayWithTheirPhysicalCards() throws {
+        let table = try SoloTableSession(kind: .rollingGreen, seatIDs: ["You", "May"], seed: 49)
+        for round in 3...13 {
+            XCTAssertTrue(table.submitHumanAction(["action": "quick_wash"]))
+            XCTAssertTrue(table.submitHumanAction(["action": "start_deal"]))
+            if round < 13 {
+                XCTAssertTrue(table.submitHumanAction(["action": "end_round"]))
+                XCTAssertTrue(table.submitHumanAction(["action": "next_wash"]))
+            }
+        }
+        let before = try XCTUnwrap(table.view.rollingGreenState())
+        let drawn = try XCTUnwrap(before.circle.first?.id)
+        XCTAssertTrue(table.submitHumanAction(["action": "draw_from_circle", "card_id": .from(drawn)]))
+        let hand = try XCTUnwrap(table.view.rollingGreenState())
+        XCTAssertEqual(hand.drawnCardID, drawn)
+        XCTAssertEqual(hand.yourHand.count, 14)
+        XCTAssertNil(try table.view(for: "May").rollingGreenState()?.drawnCardID)
+
+        #if targetEnvironment(simulator)
+        for side in [Handedness.left, .right] {
+            var prefs = PersonalPrefs.default
+            prefs.handedness = side
+            prefs.indexSize = .extraLarge
+            let session = HouseSessionModel.snapshotFixture(prefs: prefs, soloSession: table)
+            let size = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.screen.bounds.size }.first)
+            let screen = TableRoomView(session: session)
+                .frame(width: size.width, height: size.height)
+                .environment(\.colorScheme, side == .left ? .dark : .light)
+            let renderer = ImageRenderer(content: screen)
+            renderer.scale = 2
+            let capture = XCTAttachment(image: try XCTUnwrap(renderer.uiImage))
+            capture.name = "Kings-\(side.rawValue)"
+            capture.lifetime = .keepAlways
+            add(capture)
+        }
+        #endif
+
+        XCTAssertTrue(table.submitHumanAction(["action": "discard", "card_id": .from(drawn)]))
+        let after = try XCTUnwrap(table.view.rollingGreenState())
+        XCTAssertNil(after.drawnCardID)
+        XCTAssertEqual(after.discardTop?.id, drawn)
+        XCTAssertEqual(after.yourHand, before.yourHand)
+    }
+
     func testPitchCallKeepsItsActionAndEveryChoiceInBounds() {
         let phone = PitchCallLayout(width: 373, available: 287, options: 12)
         XCTAssertEqual(phone.columns, 7)

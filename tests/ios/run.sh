@@ -28,6 +28,7 @@ xcodebuild -quiet -project mobile/ios/FamilyCardHouse.xcodeproj -scheme FamilyCa
   -destination "platform=iOS Simulator,id=$device" -derivedDataPath "$derived" \
   -parallel-testing-enabled NO -resultBundlePath "$result" test-without-building || status=$?
 if [[ -d "$result" ]]; then
+  xcrun xcresulttool export attachments --path "$result" --output-path "$out/attachments"
   xcrun xcresulttool get test-results summary --path "$result" | tee "$out/summary.json"
   python3 -c 'import json, sys; sys.exit(not json.load(sys.stdin)["totalTestCount"])' < "$out/summary.json" || status=1
 fi
