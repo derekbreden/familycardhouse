@@ -478,19 +478,13 @@
   padding: 0;
 }
 
-/* Height-budgeted dummy stack: tightens stride smoothly via --col-len / --col-steps so long 6-7+ suits never clip bottom hand */
+/* All four suits use the same pack. Leave room for both marks on the longest suit. */
 .bridge-dummy-stack {
-  --dummy-w: clamp(56px, min(14vw, 8.6dvh), 76px);
-  --dummy-h: calc(var(--dummy-w) * 146 / 104);
-  --col-len: 4;
-  --col-steps: 3;
+  --dummy-cap: clamp(56px, min(14vw, 8.6dvh), 76px);
   --dummy-max-h: clamp(156px, 25.5dvh, 236px);
-  --stride-base: clamp(20px, 3.2dvh, 28px);
-  --dummy-stride: clamp(
-    16px,
-    min(var(--stride-base), calc((var(--dummy-max-h) - var(--dummy-h)) / var(--col-steps, 1))),
-    30px
-  );
+  --dummy-w: clamp(36px, var(--dummy-max-h) / (1.404 + (var(--max-col-len, 4) - 1) * .74), var(--dummy-cap));
+  --dummy-h: calc(var(--dummy-w) * 146 / 104);
+  --dummy-stride: calc(var(--dummy-w) * .74);
   position: relative;
   display: grid;
   grid-auto-rows: var(--dummy-stride);
@@ -506,20 +500,6 @@
   z-index: calc(var(--stack-idx, 0) + 1);
   transition: transform 160ms ease, box-shadow 160ms ease, filter 180ms ease;
 }
-.bridge-dummy-stack .fch-card.cascade-top:not(:last-child) .paper { visibility: hidden; }
-.bridge-dummy-stack .fch-card.cascade-top .cascade-strip {
-  top: clamp(1px, calc((var(--dummy-stride) - 14px) * 0.25), 3px);
-  left: 5px;
-  right: 5px;
-}
-.bridge-dummy-stack .fch-card.cascade-top .rk {
-  font-size: min(calc(16px * var(--card-scale)), calc(var(--dummy-stride) - 4px));
-}
-.bridge-dummy-stack .fch-card.cascade-top .sp {
-  font-size: min(calc(14px * var(--card-scale)), calc(var(--dummy-stride) - 5px));
-}
-.bridge-dummy-stack .fch-card.selected .cascade-strip { background: transparent; color: inherit; }
-
 /* Brand Warm-Gold Playable & Primed States (Dummy + Declarer's own hand) */
 .bridge-dummy-columns.fch-hand-focus .fch-card,
 .bridge-dock .fch-fan.fch-hand-focus .fch-card {
@@ -552,7 +532,6 @@
 
 .bridge-dock .fch-fan.has-choice .fch-fan-slot.is-selected {
   --offset: calc(-1 * var(--lift));
-  z-index: 24 !important;
 }
 .bridge-dock .fch-fan.has-choice .fch-card.selected:not(.pulling) {
   box-shadow: 0 0 0 3.5px #ffce66, 0 0 0 6px #092819, 1px 7px 18px rgba(2, 16, 9, 0.62);
@@ -1243,10 +1222,6 @@
   }
 }
 
-.crib-table .fch-card.has-play-tab .pc-indices > g:first-child {
-  transform: none;
-}
-
 .crib-table .fch-card.has-play-tab.selected:not(.pulling),
 .crib-table .fch-fan.has-choice .fch-card.has-play-tab.selected:not(.pulling) {
   isolation: isolate;
@@ -1286,11 +1261,6 @@
   pointer-events: auto;
   cursor: pointer;
   transition: background-color 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
-}
-
-.crib-table .fch-fan.left-handed .fch-card.has-play-tab.selected:not(.pulling) .fch-play-tab {
-  left: -3.5px;
-  right: -3.5px;
 }
 
 .crib-table .fch-play-tab .fch-action-card {
@@ -2049,7 +2019,7 @@
 .crib-seats[data-seats="3"] {
   grid-template-columns: repeat(3, var(--seat-w));
 }
-@media (min-width: 960px) and (min-height: 540px) {
+@media (min-width: 960px) and (min-height: 540px), (min-width: 641px) and (max-height: 470px) {
   .crib-table,
   .crib-table[data-seats="3"] {
     --seat-w: clamp(192px, min(22vw, calc((100svh - 140px) * 0.62)), 280px);
@@ -2211,7 +2181,6 @@
   pointer-events: none;
 }
 .nerts-owner .nerts-back { width: 100%; display: block; }
-.nerts-ace-area .fch-card > .paper .pc-art { translate: -6px 14px; scale: .91; transform-origin: center; }
 
 .nerts-pile { position: relative; }
 .nerts-pile > .back {
@@ -2273,7 +2242,7 @@
 .nerts-work-col { display: flex; flex-direction: column; align-items: center; gap: 5px; }
 .nerts-work-stack { display: flex; flex-direction: column; }
 .nerts-work-stack.accepts-drop-col { cursor: pointer; }
-.nerts-work-stack .fch-card.cascade-top + .fch-card.cascade-top { margin-top: -82px; }
+.nerts-work-stack .fch-card.cascade-top + .fch-card.cascade-top { margin-top: -62%; }
 .nerts-waste-fan { display: flex; align-items: center; }
 .nerts-waste-fan .fch-card + .fch-card { margin-left: -44px; }
 
@@ -2309,7 +2278,6 @@
   transition: translate 140ms ease, box-shadow 140ms ease, filter 140ms ease;
 }
 .nerts-hand-focus .fch-card:disabled { cursor: default; }
-.nerts-hand-focus .fch-card.has-play-tab .pc-indices > g:first-child { transform: none; }
 
 .nerts-hand-focus .fch-card.nerts-has-move:not(.selected):not(.pulling) {
   filter: brightness(1.02);
@@ -2345,14 +2313,6 @@
     0 3px 0 2px var(--nerts-edge),
     0 8px 16px rgba(4, 40, 39, 0.56);
 }
-.nerts-work-stack .fch-card.selected:not(.is-play-primed) .cascade-strip {
-  background: rgba(255, 218, 135, 0.32);
-  border-radius: 5px;
-  left: 3px;
-  right: 3px;
-  padding-inline: 3px;
-}
-
 /* Unbroken continuous-edge Play tab (Brand's single warm-gold outer rail around card + Play) */
 .nerts-hand-focus .fch-card.has-play-tab .fch-play-tab {
   display: none;
@@ -2404,7 +2364,7 @@
   background: #fff9e9;
   pointer-events: none;
 }
-.nerts-hand-focus .fch-card.has-play-tab.is-play-primed:not(.pulling) > :is(.paper, .cascade-strip, .nerts-owner) {
+.nerts-hand-focus .fch-card.has-play-tab.is-play-primed:not(.pulling) > :is(.paper, .nerts-owner) {
   z-index: 2;
 }
 .nerts-hand-focus .fch-card.has-play-tab.is-play-primed:not(.pulling) .fch-play-tab {
@@ -3412,7 +3372,6 @@ body.in-game:has(.rg-surface) #again {
   box-shadow: 0 0 0 2px #173833, 0 0 0 5px var(--rg-gold), 0 8px 15px #001e18a1;
 }
 .rg-card[data-zone="mine"].pulling { z-index: 1400 !important; }
-.rg-card:not(.pulling) i.tucked { background-image: var(--rg-corner) !important; }
 .rg-card[data-zone="mine"].ready i + i { box-shadow: none; }
 @media (prefers-reduced-motion: no-preference) {
   .rg-card[data-zone="mine"] i + i { transition: filter .25s ease; }

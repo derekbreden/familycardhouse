@@ -56,7 +56,14 @@ struct PitchHandPlaces: Equatable {
     }
 
     func exposed(_ index: Int, count: Int) -> CGFloat {
-        min(card, index == first - 1 || index == count - 1 ? card : spacing(index, count: count))
+        let last = left ? (index == 0 || index == first) : (index == first - 1 || index == count - 1)
+        return last ? card : min(card, spacing(index, count: count))
+    }
+
+    func depth(_ index: Int, count: Int) -> Double {
+        let start = index < first ? 0 : first
+        let end = index < first ? first : count
+        return Double(left ? start + end - index - 1 : index)
     }
 
     func spacing(_ index: Int, count: Int) -> CGFloat {

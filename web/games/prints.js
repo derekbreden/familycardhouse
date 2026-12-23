@@ -214,7 +214,7 @@ export function portrait(rank, suit) {
   const drawing = alternate
     ? portraits[rank].replace(/#[a-f0-9]{6}/g, color => inks[color] ?? color)
     : portraits[rank];
-  const fit = rank === 'jack' && alternate ? 'translate(178 22) scale(-.4 .4)' : 'translate(31 22) scale(.4)';
+  const fit = rank === 'jack' && alternate ? 'translate(133 66) scale(-.24 .24)' : 'translate(47 66) scale(.24)';
   return `<g transform="${fit}">${isolate(drawing)}</g>`;
 }
 

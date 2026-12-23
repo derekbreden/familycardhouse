@@ -1392,12 +1392,13 @@ dialog.sheet.pitch-rules {
   transform: rotate(calc(var(--tilt) * var(--spread))) translateY(var(--drop));
   box-shadow: -2px 4px 9px #07171238, 0 1px 3px #07171226;
 }
-.deck-preview .fch-card:nth-child(1) { --tilt: -15deg; --drop: 12px; }
-.deck-preview .fch-card:nth-child(2) { --tilt: -7deg; --drop: 3px; }
-.deck-preview .fch-card:nth-child(3) { --tilt: 0deg; --drop: 0px; }
-.deck-preview .fch-card:nth-child(4) { --tilt: 7deg; --drop: 3px; }
-.deck-preview .fch-card:nth-child(5) { --tilt: 15deg; --drop: 12px; }
+.deck-preview .fch-card:nth-child(1) { --order: 1; --tilt: -15deg; --drop: 12px; }
+.deck-preview .fch-card:nth-child(2) { --order: 2; --tilt: -7deg; --drop: 3px; }
+.deck-preview .fch-card:nth-child(3) { --order: 3; --tilt: 0deg; --drop: 0px; }
+.deck-preview .fch-card:nth-child(4) { --order: 4; --tilt: 7deg; --drop: 3px; }
+.deck-preview .fch-card:nth-child(5) { --order: 5; --tilt: 15deg; --drop: 12px; }
 [data-handedness=left] .deck-preview { --spread: -1; flex-direction: row-reverse; }
+[data-handedness=left] .deck-preview .fch-card { z-index: calc(6 - var(--order)); }
 [data-index-size=extra_large] .deck-preview { --card-scale: 1.21; }
 
 .tile-preview { gap: 6px; min-height: 142px; }

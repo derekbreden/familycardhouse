@@ -1021,7 +1021,6 @@ struct PitchGameView: View {
         let preview = cards.filter { burns.contains($0.id) }.map { paper($0, width: size).spokenName }
         return ZStack(alignment: .topLeading) {
             ForEach(Array(cards.enumerated()), id: \.element.id) { index, item in
-                let upper = index < places.first
                 let span = places.exposed(index, count: cards.count)
                 let burn = burns.contains(item.id)
                 let drawn = hand.raised(item)
@@ -1059,7 +1058,7 @@ struct PitchGameView: View {
                 .accessibilityValue(selected && !preview.isEmpty ?
                     "Playing this card burns " + preview.joined(separator: ", ") : burn ? "Set aside to burn under your first play" : drawn ? "Drawn from the kitty" : "")
                 .position(hand.center(index))
-                .zIndex(held < 0 || swipingCardID == item.id ? 2 : upper ? 0 : 1)
+                .zIndex(held < 0 || swipingCardID == item.id ? Double(cards.count) : places.depth(index, count: cards.count))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

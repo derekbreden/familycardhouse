@@ -164,7 +164,6 @@
   .nerts-work-grid { gap: 5px; }
   .nerts-work-col .fch-card, .nerts-work-col .fch-card.cascade-top { width: min(16vw, 64px); }
   .nerts-work-col .muted { font-size: 11px; }
-  .nerts-work-stack .fch-card.cascade-top + .fch-card.cascade-top { margin-top: calc(28px - min(16vw, 64px) * 1.404); }
   .nerts-bottom-row { flex-wrap: wrap; justify-content: center; gap: 10px; padding: 6px 4px 4px; }
   .nerts-sw-group { gap: 10px; justify-content: center; flex-wrap: nowrap; }
   .nerts-sw-group .fch-card { width: min(17vw, 68px); }
@@ -192,9 +191,8 @@
   .bridge-dummy-wrap { gap: 2px; }
   .bridge-hand-head { min-height: 24px; }
   .bridge-dummy-stack {
-    --dummy-w: clamp(48px, 7.6dvh, 64px);
+    --dummy-cap: clamp(48px, 7.6dvh, 64px);
     --dummy-max-h: clamp(128px, 22dvh, 174px);
-    --stride-base: clamp(17px, 2.7dvh, 22px);
   }
   .pt-field.fch-trick-cascade.bridge-trick-cascade {
     --w: min(18cqw, clamp(48px, 8dvh, 66px));
@@ -247,9 +245,8 @@
 
   .bridge-dummy-columns { gap: 7px; }
   .bridge-dummy-stack {
-    --dummy-w: clamp(46px, 14.5vw, 56px);
+    --dummy-cap: clamp(46px, 14.5vw, 56px);
     --dummy-max-h: clamp(112px, 17.5dvh, 148px);
-    --stride-base: clamp(15px, 2.2dvh, 20px);
   }
   .bridge-dummy-columns .fch-card.playable.selected:not(.pulling) { transform: translateX(7px); }
   .bridge-play .pt-field.fch-trick-cascade.bridge-trick-cascade {
@@ -304,9 +301,8 @@
   }
   .bridge-play.has-dummy .bridge-dummy-columns { gap: 3px; }
   .bridge-play.has-dummy .bridge-dummy-stack {
-    --dummy-w: clamp(38px, 11.4vw, 52px);
+    --dummy-cap: clamp(38px, 11.4vw, 52px);
     --dummy-max-h: clamp(118px, 24dvh, 158px);
-    --stride-base: 21px;
   }
   .bridge-play.has-dummy .bridge-dummy-columns .fch-card.playable.selected:not(.pulling) {
     transform: translateX(6px);
@@ -343,14 +339,8 @@
   .bridge-hand-head { min-height: 20px; gap: 2px 6px; }
   .bridge-play.has-dummy .bridge-dummy-wrap { gap: 2px; }
   .bridge-play.has-dummy .bridge-dummy-stack {
-    --dummy-w: clamp(34px, 10.4vw, 44px);
+    --dummy-cap: clamp(34px, 10.4vw, 44px);
     --dummy-max-h: clamp(94px, 20dvh, 122px);
-    --stride-base: 15px;
-    --dummy-stride: clamp(
-      12px,
-      min(var(--stride-base), calc((var(--dummy-max-h) - var(--dummy-h)) / var(--col-steps, 1))),
-      16px
-    );
   }
   .fch-player-dock.bridge-dock:not(.no-self-slot) { gap: 1px 8px; padding-block: 0 8px; }
   .fch-player-dock.bridge-dock .fch-fan.count-13 {
@@ -432,14 +422,8 @@
   .bridge-dummy-col-head { font-size: 11px; }
   .bridge-dummy-columns { gap: 6px; }
   .bridge-dummy-stack {
-    --dummy-w: clamp(34px, 8.8dvh, 44px);
+    --dummy-cap: clamp(34px, 8.8dvh, 44px);
     --dummy-max-h: clamp(80px, 26dvh, 106px);
-    --stride-base: clamp(12px, 3.1dvh, 15px);
-    --dummy-stride: clamp(
-      11px,
-      min(var(--stride-base), calc((var(--dummy-max-h) - var(--dummy-h)) / var(--col-steps, 1))),
-      16px
-    );
   }
   .bridge-dummy-columns .fch-card.playable.selected:not(.pulling) { transform: translateX(6px); }
   .bridge-play .bridge-trick-stage { flex: 0 1 auto; max-width: 280px; }
@@ -586,11 +570,7 @@
   .fch-score-peek { top: 4px; right: 120px; padding: 2px 7px; border-radius: 8px; }
   body.in-game:has(#menu) .fch-score-peek { right: 6px; }
 
-  /* Cribbage & Bridge landscape rules live in games.css and the Bridge short-landscape block above */
-
-  /* Nerts landscape */
   .nerts-work-col .fch-card { width: 52px; }
-  .nerts-board-split { gap: 8px; }
 
   /* Rolling Green short landscape */
   body.in-game:has(.rg-surface) .topbar { min-height: 36px; padding-top: 2px; }
@@ -627,4 +607,52 @@
   .rg-card,
   .rg-card span { transition: none !important; animation: none !important; }
   .pitch-settings *, .pitch-settings *::before, .pitch-settings *::after { transition: none !important; animation: none !important; }
+}
+
+/* On a sideways phone keep the corners in reach while the table is in view. */
+@media (min-width: 641px) and (max-height: 470px) {
+  .game-root:has(.bridge-play.has-dummy) {
+    display: grid;
+    grid-template-columns: 38% minmax(0, 1fr);
+    grid-template-rows: auto 1fr auto;
+    align-items: center;
+  }
+  .game-root:has(.bridge-play.has-dummy) .bridge-header { padding-inline: 0; }
+  .bridge-parlor.is-uniform:has(.bridge-play.has-dummy) { display: contents; }
+  .bridge-parlor:has(.bridge-play.has-dummy) .bridge-seats {
+    --seat-w: clamp(94px, 15vw, 145px);
+    --seat-h: clamp(43px, 13svh, 65px);
+    grid-template-columns: repeat(2, var(--seat-w));
+  }
+  .bridge-parlor:has(.bridge-play.has-dummy) > .fch-arena-center {
+    grid-area: 1 / 2 / 3 / 3;
+  }
+  .game-root:has(.bridge-play.has-dummy) .bridge-dock.no-self-slot {
+    grid-column: 1 / -1;
+    flex-direction: row;
+  }
+  .fch-player-dock.bridge-dock.no-self-slot .fch-dock-utility { width: auto; flex: none; max-width: 25%; }
+  .bridge-play.has-dummy .bridge-trick-stage { min-width: 0; }
+  .crib-table[data-seats] {
+    gap: 4px 10px;
+    padding: 0;
+  }
+  .crib-table .fch-dock-fan-wrap .fch-fan {
+    --paper: clamp(46px, 14svh, 62px);
+    padding-top: 24px;
+  }
+  .nerts-center-col:has(.nerts-board-split) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: start;
+  }
+  .nerts-board-split {
+    gap: 8px;
+    grid-template-columns: auto 1fr;
+    padding-bottom: 0;
+  }
+  .nerts-center-col:has(.nerts-board-split) .nerts-bottom-row {
+    grid-area: 1 / 2 / 3 / 3;
+    align-self: center;
+  }
 }

@@ -1563,9 +1563,7 @@ struct CribbageGameView: View {
             face: card.toPitchCard(),
             prefs: prefs,
             stock: .warm,
-            cornerRadius: radius,
-            mirrorIndexRight: false,
-            reserveTopEdge: false
+            cornerRadius: radius
         )
         .frame(width: width, height: width * 1.404)
         .overlay {
@@ -1841,7 +1839,7 @@ struct CribbagePeggingHandFan: View {
                 .zIndex(
                     swipingCardID == item.card.id
                         ? Double(cards.count + 20)
-                        : (isPrimed ? Double(cards.count + 10) : Double(idx))
+                        : Double(position.depth)
                 )
             }
         }
@@ -1931,9 +1929,7 @@ private struct CribbagePeggingCardTile: View {
                     face: card.toPitchCard(),
                     prefs: prefs,
                     stock: .warm,
-                    cornerRadius: cardRadius,
-                    mirrorIndexRight: isLeftHanded,
-                    reserveTopEdge: false
+                    cornerRadius: cardRadius
                 )
                 .frame(width: cardWidth, height: cardHeight)
                 .overlay {
@@ -2004,9 +2000,7 @@ private struct CribbagePeggingCardTile: View {
                                 face: card.toPitchCard(),
                                 prefs: prefs,
                                 stock: .warm,
-                                cornerRadius: 0,
-                                mirrorIndexRight: isLeftHanded,
-                                reserveTopEdge: false
+                                cornerRadius: 0
                             )
                             .frame(width: cardWidth, height: cardHeight)
                             .clipShape(bottomCardClip)
@@ -2029,9 +2023,7 @@ private struct CribbagePeggingCardTile: View {
                             face: card.toPitchCard(),
                             prefs: prefs,
                             stock: .warm,
-                            cornerRadius: cardRadius,
-                            mirrorIndexRight: isLeftHanded,
-                            reserveTopEdge: false
+                            cornerRadius: cardRadius
                         )
                         .frame(width: cardWidth, height: cardHeight)
                         .overlay {
@@ -2120,9 +2112,7 @@ private struct CribbageDiscardFanView: View {
                                 face: item.card.toPitchCard(),
                                 prefs: prefs,
                                 stock: .warm,
-                                cornerRadius: cardR,
-                                mirrorIndexRight: isLeftHanded,
-                                reserveTopEdge: false
+                                cornerRadius: cardR
                             )
                             .frame(width: layout.cardWidth, height: cardH)
                             .overlay {
@@ -2149,9 +2139,7 @@ private struct CribbageDiscardFanView: View {
                             face: item.card.toPitchCard(),
                             prefs: prefs,
                             stock: .warm,
-                            cornerRadius: cardR,
-                            mirrorIndexRight: isLeftHanded,
-                            reserveTopEdge: false
+                            cornerRadius: cardR
                         )
                         .frame(width: layout.cardWidth, height: cardH)
                         .overlay {
@@ -2170,7 +2158,7 @@ private struct CribbageDiscardFanView: View {
                 .offset(y: isSelected ? -12 : 0)
                 .rotationEffect(.degrees(position.degrees), anchor: .bottom)
                 .position(x: position.x + shiftX, y: position.y)
-                .zIndex(isSelected ? Double(cards.count + idx) : Double(idx))
+                .zIndex(Double(position.depth))
             }
         }
         .frame(width: tightWidth, height: layout.height)

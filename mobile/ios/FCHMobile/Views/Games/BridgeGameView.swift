@@ -1834,7 +1834,6 @@ struct BridgeGameView: View {
                     card: play.card.toPitchCard(),
                     prefs: prefs,
                     size: .table,
-                    displayMode: .fanSideIndex,
                     explicitWidth: cardW,
                     explicitCornerRadius: cornerR,
                     useWarmStock: true,
@@ -2300,7 +2299,7 @@ private struct BridgeShiftedHitRect: Shape {
     }
 }
 
-// MARK: - Shared Brand Bridge Card Surface (Warm-Gold Live Rim, Selected Ring, Adaptive Dummy Index)
+// MARK: - Shared Brand Bridge Card Surface (Warm-Gold Live Rim, Selected Ring, Dummy Columns)
 
 private struct BridgeBrandCardSurface: View {
     let card: WireCard
@@ -2310,9 +2309,6 @@ private struct BridgeBrandCardSurface: View {
     let isPlayable: Bool
     let isSelected: Bool
     let shadeOpacity: Double
-    var mirrorIndexRight: Bool = false
-    var isCascadeCovered: Bool = false
-    var cascadeStride: CGFloat = 24
     var directionalShadowX: CGFloat = 0
 
     private var cardHeight: CGFloat { cardWidth * 1.404 }
@@ -2325,15 +2321,8 @@ private struct BridgeBrandCardSurface: View {
                     face: card.toPitchCard(),
                     prefs: prefs,
                     stock: .warm,
-                    cornerRadius: cornerRadius,
-                    mirrorIndexRight: mirrorIndexRight,
-                    cascade: isCascadeCovered,
-                    reserveTopEdge: false
+                    cornerRadius: cornerRadius
                 )
-
-                if isCascadeCovered {
-                    cascadeTopIndexStrip
-                }
 
                 if shadeOpacity > 0 {
                     sheet.fill(Color.black.opacity(shadeOpacity))
@@ -2377,40 +2366,6 @@ private struct BridgeBrandCardSurface: View {
             y: 3
         )
     }
-
-    private var cascadeTopIndexStrip: some View {
-        let pitchCard = card.toPitchCard()
-        let stripH = max(14, min(cardWidth * 0.36, cascadeStride + 2.5))
-        let rankSize = max(10, min(cardWidth * 0.25, cascadeStride * 0.72))
-        let isTen = pitchCard.rankLabel == "10"
-        let ink: Color = {
-            if case let .standard(suit, _) = pitchCard {
-                return HousePalette.suitColor(for: suit, highContrast: prefs.highContrast)
-            }
-            return HousePalette.cardInk
-        }()
-
-        return VStack(spacing: 0) {
-            HStack(spacing: 1) {
-                Text(pitchCard.rankLabel)
-                    .font(.system(size: rankSize, weight: .heavy, design: .rounded))
-                    .tracking(isTen ? -1.4 : -0.2)
-                    .scaleEffect(x: isTen ? 0.86 : 0.96, y: 1.0, anchor: .leading)
-                    .lineLimit(1)
-                Spacer(minLength: 1)
-                if case let .standard(suit, _) = pitchCard {
-                    Image(systemName: suit.sfSymbolName)
-                        .font(.system(size: rankSize * 0.80, weight: .bold))
-                }
-            }
-            .foregroundStyle(ink)
-            .padding(.horizontal, max(4, cardWidth * 0.085))
-            .frame(height: stripH, alignment: .center)
-            .background(CardHandTone.stock)
-
-            Spacer(minLength: 0)
-        }
-    }
 }
 
 // MARK: - Dynamic 4-Column Exposed Dummy (Adapts Stride to Longest Suit up to 7–8+ Cards!)
@@ -2440,24 +2395,14 @@ private struct BridgeDummyMetrics {
         let fitW = floor((maxWidth - columnSpacing * CGFloat(cols - 1)) / (CGFloat(cols) + shiftRatio))
         let widthLimited = max(34, min(maxBaseW, fitW))
 
-        // Scale card width slightly downward if a 7–8 card dummy suit needs extra vertical stride budget.
-        let minStrideRatio: CGFloat = rows >= 7 ? 0.24 : 0.29
-        let heightFactor = 1.404 + CGFloat(rows - 1) * minStrideRatio
-        let heightLimited = floor(max(34, (maxHeight - 8) / heightFactor))
-
-        cardWidth = max(34, min(widthLimited, heightLimited))
+        // The rank and suit occupy the top 70% of a card width, including at extra large.
+        let strideRatio: CGFloat = 0.74
+        let heightFactor = 1.404 + CGFloat(rows - 1) * strideRatio
+        let heightLimited = floor(max(36, (maxHeight - 8) / heightFactor))
+        cardWidth = min(widthLimited, heightLimited)
         cardHeight = cardWidth * 1.404
         chosenShift = round(cardWidth * shiftRatio)
-
-        let idealStride = min(cardWidth * 0.44, phoneLandscape ? 22 : (compact ? 28 : 38))
-        if rows <= 1 {
-            verticalStep = 0
-        } else {
-            let availableSteps = max(0, maxHeight - cardHeight - 8)
-            let fittingStride = floor(availableSteps / CGFloat(rows - 1))
-            let minFloor: CGFloat = phoneLandscape ? 11 : (compact ? 12.5 : 16)
-            verticalStep = min(idealStride, max(minFloor, fittingStride))
-        }
+        verticalStep = ceil(cardWidth * strideRatio)
         naturalHeight = cardHeight + CGFloat(max(0, rows - 1)) * verticalStep + 6
     }
 }
@@ -2502,7 +2447,6 @@ private struct BridgeBrandDummyColumnsView: View {
                     ForEach(Array(col.cards.enumerated()), id: \.element.id) { idx, card in
                         let playable = isDummyTurnActive && playableIDs.contains(card.id)
                         let selected = playable && selectedID == card.id && swipingCardID == nil
-                        let isCovered = idx < col.cards.count - 1
                         let shade: Double = {
                             guard isPlayPhase else { return 0 }
                             if playable { return 0 }
@@ -2517,8 +2461,6 @@ private struct BridgeBrandDummyColumnsView: View {
                             isPlayable: playable,
                             isSelected: selected,
                             shadeOpacity: shade,
-                            isCovered: isCovered,
-                            verticalStep: m.verticalStep,
                             chosenShift: m.chosenShift,
                             onDraggingChanged: { dragging in
                                 if dragging { swipingCardID = card.id }
@@ -2561,8 +2503,6 @@ private struct BridgeBrandDummyCard: View {
     let isPlayable: Bool
     let isSelected: Bool
     let shadeOpacity: Double
-    let isCovered: Bool
-    let verticalStep: CGFloat
     let chosenShift: CGFloat
     let onDraggingChanged: (Bool) -> Void
     let onSelect: () -> Void
@@ -2604,9 +2544,7 @@ private struct BridgeBrandDummyCard: View {
             cornerRadius: cornerRadius,
             isPlayable: isPlayable,
             isSelected: marked,
-            shadeOpacity: shadeOpacity,
-            isCascadeCovered: isCovered,
-            cascadeStride: verticalStep
+            shadeOpacity: shadeOpacity
         )
 
         Group {
@@ -2740,8 +2678,8 @@ private struct BridgeOwnHandMetrics {
         let heightLimitedW = floor(max(minCardW, (maxHeight - 8) / 1.72))
 
         let boundaries = cards.dropFirst().filter { $0.gapBefore != .none }.count
-        let baseSuitGap: CGFloat = phoneLandscape ? 3 : (compact ? 4 : 8)
-        let minCornerRatio: CGFloat = 0.38
+        let baseSuitGap: CGFloat = count >= 10 ? 2 : (phoneLandscape ? 3 : (compact ? 4 : 8))
+        let minCornerRatio: CGFloat = 0.34
         let widthLimitedW: CGFloat = count <= 1
             ? maxCardW
             : floor((budget - CGFloat(boundaries) * baseSuitGap) / (1.0 + CGFloat(count - 1) * minCornerRatio))
@@ -2752,17 +2690,17 @@ private struct BridgeOwnHandMetrics {
         legalLift = round(cardWidth * 0.072)
 
         let arcDrop: CGFloat = count <= 3 ? 2 : round(cardWidth * (phoneLandscape ? 0.05 : (compact ? 0.07 : 0.10)))
-        let maxTilt: Double = count <= 3 ? 2.0 : (phoneLandscape ? 3.5 : (compact ? 5.0 : 8.0))
+        let maxTilt: Double = count <= 3 ? 2 : count >= 10 ? 3 : (phoneLandscape ? 3.5 : (compact ? 5 : 8))
 
         let intervals = CGFloat(max(1, count - 1))
         let rawRoom = max(0, budget - cardWidth)
-        let idealStep = count <= 4 ? cardWidth * 0.86 : cardWidth * (compact ? 0.48 : 0.54)
+        let idealStep = cardWidth * (count <= 4 ? 0.86 : count >= 10 ? 0.34 : (compact ? 0.48 : 0.54))
         let suitGap: CGFloat = count <= 1
             ? 0
             : min(baseSuitGap, max(0, (rawRoom - intervals * cardWidth * 0.34) / CGFloat(max(1, boundaries))))
         let step: CGFloat = count <= 1
             ? 0
-            : min(idealStep, max(cardWidth * 0.31, (rawRoom - suitGap * CGFloat(boundaries)) / intervals))
+            : min(idealStep, max(cardWidth * minCornerRatio, (rawRoom - suitGap * CGFloat(boundaries)) / intervals))
 
         var xOffsets: [CGFloat] = []
         xOffsets.reserveCapacity(count)
@@ -2859,7 +2797,7 @@ private struct BridgeBrandOwnHandFan: View {
                 .zIndex(
                     swipingCardID == item.card.id
                         ? Double(cards.count + 20)
-                        : Double(idx)
+                        : Double(isLeftHanded ? cards.count - 1 - idx : idx)
                 )
             }
         }
@@ -2919,7 +2857,6 @@ private struct BridgeBrandOwnCard: View {
             isPlayable: isPlayable,
             isSelected: marked,
             shadeOpacity: shadeOpacity,
-            mirrorIndexRight: isLeftHanded,
             directionalShadowX: isLeftHanded ? 4.5 : -4.5
         )
 

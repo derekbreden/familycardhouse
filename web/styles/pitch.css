@@ -830,9 +830,8 @@ body:has(dialog[open]) .pc-self { opacity: 0.2; }
 .pc-stacked .pitch-two-tier .fch-fan.count-13 { --min-step: 30px; --rim: 6px; }
 .pitch-two-tier .fch-fan .discard-x { top: calc(var(--paper) * .61); }
 
-.pc-hand { position: absolute; width: 100%; bottom: var(--foot); }
+.pc-hand { position: absolute; width: 100%; bottom: var(--foot); isolation: isolate; }
 .pitch-surface:has(> :is(.pc-hand, .pitch-two-tier)[inert]) .pc-self .pc-turn { visibility: hidden; }
-.pc-held .pc-indices > g:first-child, .pitch-two-tier .pc-indices > g:first-child { transform: translateY(10px); }
 .pc-held > .pc-paper .paper { background: #fff9e9; }
 .pitch-two-tier .fch-card { background: #fff9e9; filter: brightness(.855) saturate(.94); --width: var(--paper); }
 
@@ -914,14 +913,11 @@ body:has(dialog[open]) .pc-self { opacity: 0.2; }
 .pc-play .pc-play-short { display: none; }
 .pc-tight-tab .pc-play.is-joker .pc-play-full { display: none; }
 .pc-tight-tab .pc-play.is-joker .pc-play-short { display: inline; }
-[data-handedness=left] .pc-play { left: auto; right: -3px; }
 .pc-play .pip { width: 0.78em; height: 0.78em; flex: none; align-self: center; transform: translateY(-0.04em); }
 .pc-held.chosen, .pc-held.ready { box-shadow: none; }
 .pc-held.chosen > .pc-paper, .pc-held.ready > .pc-paper { box-shadow: 0 0 0 3px var(--blue), 0 4px 12px #03191577; }
-.pc-held.pc-upper { z-index: 0; }
-.pc-held:not(.pc-upper) { z-index: 1; }
-.pitch-surface .pc-held.chosen { z-index: 4; }
-.pitch-surface .pc-held.pulling { z-index: 5; }
+.pc-held { z-index: var(--depth); }
+.pitch-surface .pc-held.pulling { z-index: 20; }
 .pc-held.pulling.ready .pc-paper { box-shadow: 0 0 0 3px var(--blue); }
 .pc-held.chosen:not(.pulling) .pc-play { display: flex; pointer-events: auto; cursor: pointer; }
 .pc-held:focus-visible { outline: 3px solid white; outline-offset: 5px; }
@@ -934,10 +930,6 @@ body:has(dialog[open]) .pc-self { opacity: 0.2; }
   .pc-scores:not(:disabled):not([aria-disabled="true"]):hover { filter: brightness(1.06); }
 }
 
-.pc-held .paper > g:last-child > g:first-child { transform-origin: 29px 15px; scale: var(--card-scale); }
-[data-handedness=left] .pc-held .pc-art { translate: -28px 0; }
-[data-handedness=left] .pc-held .paper > g:last-child > g:first-child { translate: 122px 0; }
-[data-handedness=left] .pc-held .paper > g:last-child > g:last-child { translate: -150px 0; }
 
 /* Pitch Surface Layout Modes (Holding, Landing, Cropped, Stacked, Short, Rails, Live, Narrow) */
 .pc-holding .pc-self { visibility: hidden; }

@@ -28,6 +28,12 @@ Start where that [person](personas.md) actually starts: opening a text link on a
    - **One Menu holds all secondary actions.** Keep persistent utility and turn-option buttons (such as Tiles Shuffle/Swap/Pass, Nerts Stuck?, Bridge Claim/Last trick, Rolling Green Swirl/Sort) behind the same single Menu / pause / exit button as Score sheet, House Rules, Settings, and Exit — leaving the table floor clean for cards, tiles, and active in-turn commits only.
 8. **Fixed where the product allowed it.** A failure closes at the shared component, game-engine contract, gesture layer, or default — never as a one-screen patch that lets the same failure reappear in the next game or on the next platform.
 
+## The object and the hand
+
+**Preserve the physical object. Adapt how the person handles it.** Before changing a familiar object, put the real one beside the screen. What broke over distance? What would a fluent player have to relearn? If the problem is reach or crowding, move the object, change the overlap or make room for it.
+
+A left-handed player picks up the same deck. Print the rank over the suit at the top left and repeat that whole corner at the bottom right, turned 180°. Size and suit colors can aid reading. Handedness, seat and destination never enter the artwork. Keep that print from the Settings fan through selection, travel and play. [Follow one card](journey.md#follow-one-card) to check it.
+
 ## What pulls the other way
 
 Examples in these files illustrate the bar; none of them is the task. Watch for these recurring drifts:

@@ -450,25 +450,15 @@ export function sortHandCards(cards, { trumpSuit = null, mode = 'trump_first', p
 // MARK: - Card Rendering
 
 export function buildCardFaceHtml(card, {
-  displayMode = 'fanSide',
   equalJokers = false,
   isMarkedDiscard = false,
 } = {}) {
   const p = cardParts(card);
   const filledJoker = equalJokers || p.isHighJoker;
-  const cascade = displayMode === 'cascadeTop';
   const drawing = p.isJoker
     ? { joker: filledJoker ? 'high' : 'low' }
     : { rank: p.rankKey, suit: p.suitKey };
-  let html = face({ face: drawing }, { layer: cascade ? 'center' : undefined });
-  if (cascade) {
-    // A vertical pile exposes only the top edge. Keep both marks in that strip.
-    const rank = p.isJoker ? jesterHatSvg(filledJoker) : escapeHtml(p.label);
-    const suit = p.isJoker ? jokerStarSvg(filledJoker) : pip(p.suitKey);
-    html += `<span class="cascade-strip">
-      <span class="rk${p.isJoker ? ' joker-rk' : p.label === '10' ? ' is-ten' : ''}">${rank}</span>
-      <span class="sp${p.isJoker ? ' joker-sp' : ''}">${suit}</span></span>`;
-  }
+  let html = face({ face: drawing });
   if (isMarkedDiscard) html += '<span class="discard-x" aria-hidden="true">×</span>';
   return html;
 }
@@ -540,7 +530,7 @@ export function renderCardEl(
   node.className = cls;
   if (card?.id != null) node.dataset.card = String(card.id);
   node.setAttribute('aria-label', cardAccessibleName(card, equalJokers));
-  node.innerHTML = buildCardFaceHtml(card, { displayMode, equalJokers, isMarkedDiscard });
+  node.innerHTML = buildCardFaceHtml(card, { equalJokers, isMarkedDiscard });
 
   if (onClick) node.onclick = onClick;
   return node;

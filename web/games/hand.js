@@ -579,7 +579,6 @@ export function renderHeldFan(
   if (count >= 10) cls += ' count-13';
   else if (count >= 7) cls += ' count-9';
   else cls += ' count-6';
-  if (isLeft) cls += ' left-handed';
   fan.className = cls;
 
   const maxTilt = count <= 4 ? 2.5 : 6;
@@ -590,7 +589,9 @@ export function renderHeldFan(
   fan.style.setProperty('--gaps', gaps);
   if (count <= 4) fan.classList.add('short-hand');
 
-  orderedItems.forEach((item, idx) => {
+  // Paint left to right on every line. CSS can then wrap without the upper row covering the lower one.
+  const row = isLeft ? [...orderedItems].reverse() : orderedItems;
+  row.forEach((item, idx) => {
     const card = item.card || item;
     const t = count > 1 ? (idx / (count - 1)) * 2 - 1 : 0;
     const isSel = selectedIds?.has?.(card.id) || false;
@@ -598,13 +599,13 @@ export function renderHeldFan(
     const isPlay = effectivePlayable ? effectivePlayable.has(card.id) : Boolean(onCardClick);
     const canChoose = Boolean(onCardClick || boundChoice) && (isPlay || allowPreselect);
     const isDim = dimNonPlayable && (!effectivePlayable || !isPlay);
-    const angle = (isLeft ? -t : t) * maxTilt;
+    const angle = t * maxTilt;
     const yDrop = t * t * archDrop;
 
     const slot = document.createElement('div');
     slot.className = 'fch-fan-slot';
     if (idx > 0) {
-      const gapKey = item.gapBefore;
+      const gapKey = (isLeft ? row[idx - 1] : item).gapBefore;
       if (gapKey === 'trump') slot.classList.add('gap-trump');
       else if (gapKey === 'suit') slot.classList.add('gap-suit');
     }

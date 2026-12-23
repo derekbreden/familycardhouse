@@ -188,10 +188,15 @@ public class PitchTableTest {
         String drawn = mine + "[aria-label$='just drawn']";
         waitFor("count('" + mine + ":enabled') === 3 && $('.rg-card[data-zone=top]:enabled')");
         capture("03-dealt");
+        String pile = "getComputedStyle($('.rg-card[data-zone=top] i + i')).backgroundImage";
+        String held = "getComputedStyle($(\"" + drawn + " i + i\")).backgroundImage";
+        String face = js(pile);
+        assertTrue(face.contains("image/svg+xml"));
         tap(".rg-card[data-zone=top]");
         waitFor("$('.rg-press')?.getAttribute('aria-label')?.startsWith('Take ')");
         tap(".rg-press");
         waitFor("count('" + mine + ":enabled') === 4 && $(\"" + drawn + "\")");
+        assertEquals("Taking the card changed its print", face, js(held));
         capture("04-drawn");
         waitFor("(() => { const d = $(\"" + drawn + "\"), b = d.getBoundingClientRect();"
             + " return [...document.querySelectorAll('" + mine + "')].every(e => e === d || ("
@@ -201,11 +206,13 @@ public class PitchTableTest {
         waitFor("$('.rg-press')?.getAttribute('aria-label')?.startsWith('Discard ')");
         tap(drawn);
         waitFor("$(\"" + drawn + "\").getAttribute('aria-pressed') === 'true' && count('" + mine + "[aria-pressed=true]') === 1");
+        assertEquals("Selecting the card changed its print", face, js(held));
         capture("05-chosen");
         waitFor("(() => { const b = $('.rg-press').getBoundingClientRect();"
             + " return [...document.querySelectorAll('" + mine + "')].every(e => e.getBoundingClientRect().top > b.bottom); })()");
         tap(drawn);
         waitFor("count('" + mine + "') === 3 && !$(\"" + drawn + "\")");
+        assertEquals("Discarding the card changed its print", face, js(pile));
         capture("06-discarded");
     }
 

@@ -18,15 +18,12 @@ struct PitchPaper: View {
     var onTable = false
 
     var body: some View {
-        let left = !onTable && prefs.handedness == .left
         CardPaperView(
             face: card.toPitchCard(),
             prefs: prefs,
             equalJokers: equalJokers,
             stock: onTable ? .ivory : .warm,
             cornerRadius: width * 0.08,
-            mirrorIndexRight: left,
-            reserveTopEdge: !onTable,
             paperShadowColor: .black.opacity(0.24),
             paperShadowRadius: 4,
             paperShadowY: 3
@@ -113,13 +110,12 @@ struct PitchHeldCard: View {
         let verb = showOnly ? "Show" : "Play"
         let showTab = selected && interactive && !isSwipingUp
         let marked = showTab || (interactive && isSwipingUp && -dragOffset > 44)
-        let left = paper.prefs.handedness == .left
         let tabRadius = min(8, radius)
         let baseTabFont = min(21, width * 0.17)
         let estEm: CGFloat = paper.card.joker != nil ? (paper.equalJokers ? 5.6 : 7.0) : (paper.card.rank == .ten ? 5.0 : 4.5)
         let tabFont = min(baseTabFont, max(10.5, (span - 8) / estEm))
 
-        let cardContent = VStack(alignment: left ? .trailing : .leading, spacing: -2) {
+        let cardContent = VStack(alignment: .leading, spacing: -2) {
             if showTab {
                 CardActionLabel(
                     verb: verb,
@@ -164,8 +160,7 @@ struct PitchHeldCard: View {
                                 cardWidth: width,
                                 cardHeight: height,
                                 tabWidth: showTab ? span : 0,
-                                tabHeight: showTab ? labelHeight : 0,
-                                alignTrailing: left
+                                tabHeight: showTab ? labelHeight : 0
                             )
                         )
                 }

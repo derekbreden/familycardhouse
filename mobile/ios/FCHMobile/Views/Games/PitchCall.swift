@@ -17,9 +17,12 @@ struct PitchCallLayout {
 
     init(width: CGFloat, available: CGFloat, options: Int?) {
         self.width = min(width, 526)
-        inlineAction = width >= 348 && available < 201
+        // Let the action share the header before a third row of calls would scroll.
+        let narrowGrid = width < 340 && (options ?? 0) + 2 > 2 * Int((self.width + 4) / 44)
+        inlineAction = (width >= 348 && available < 201)
+            || (width >= 300 && narrowGrid && available < 104 + 3 * 42 + 2 * 4)
         fixed = inlineAction ? 46 + 6 : 44 + 4 + 10 + 46
-        let space: CGFloat = width >= 450 && !inlineAction ? 7 : 4
+        let space: CGFloat = inlineAction ? 3 : width >= 450 ? 7 : 4
         gap = space
         if let options {
             let slots = options + 2
@@ -126,13 +129,18 @@ struct PitchCall: View {
 
     private var header: some View {
         let compact = layout.inlineAction || layout.width < 345
+        let turn = layout.inlineAction && layout.width < 348
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 1))
+            : AnyLayout(HStackLayout(spacing: compact ? 6 : 12))
         return HStack(spacing: compact ? 6 : 12) {
-            PitchTurn(label: options == nil ? "Your trump" : "Your call", size: compact ? 15 : layout.width >= 450 ? 19 : 17)
-                .layoutPriority(1)
-            Text(bid)
-                .foregroundStyle(HousePalette.textSecondary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
+            turn {
+                PitchTurn(label: options == nil ? "Your trump" : "Your call", size: compact ? 15 : layout.width >= 450 ? 19 : 17)
+                    .layoutPriority(1)
+                Text(bid)
+                    .foregroundStyle(HousePalette.textSecondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
             Spacer(minLength: 0)
             if let trump, options != nil {
                 Button {

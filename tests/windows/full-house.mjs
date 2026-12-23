@@ -134,10 +134,21 @@ async function playPitch(pages) {
       const boxes = selector => Array.from(document.querySelectorAll(selector), el => el.getBoundingClientRect())
         .filter(b => b.width > 0 && b.height > 0);
       const frames = boxes('.pc-seats .fch-seat-video-inner');
-      const labels = boxes('.pc-name:not(.pc-caption *),.pc-turn:not(.pc-caption *),.pc-bid,.pc-slip,.pc-backs,.pc-scores');
+      const labels = boxes('.pc-name:not(.pc-caption *),.pc-turn:not(.pc-caption *),.pc-bid,.pc-slip,.pc-backs:not(.pc-seats *),.pc-scores');
+      // On wide seats the backs share the caption. On phones they peek out behind the video.
+      const misplaced = [...document.querySelectorAll('.pc-seats .pc-backs')].some(fan => {
+        const box = fan.getBoundingClientRect();
+        const chair = fan.closest('.pc-chair');
+        const frame = chair.querySelector('.fch-seat-video-inner').getBoundingClientRect();
+        const caption = fan.closest('.pc-caption')?.getBoundingClientRect();
+        if (caption) return box.top < caption.top || box.left < caption.left ||
+          box.right > caption.right || box.bottom > caption.bottom;
+        return box.bottom <= frame.bottom || (box.top < frame.bottom &&
+          Number(getComputedStyle(fan).zIndex) >= Number(getComputedStyle(chair.querySelector('.fch-seat-pod')).zIndex));
+      });
       return {
         cameras: frames.length, shapes: new Set(frames.map(f => [f.width, f.height].join('/'))).size,
-        obscured: frames.some(f => labels.some(l => l.left < f.right && f.left < l.right && l.top < f.bottom && f.top < l.bottom)),
+        obscured: misplaced || frames.some(f => labels.some(l => l.left < f.right && f.left < l.right && l.top < f.bottom && f.top < l.bottom)),
         backs: boxes('.pc-backs .back').length, hands: boxes('.pc-held').length,
       };
     });
@@ -172,11 +183,13 @@ async function playPitch(pages) {
     .filter.includes('brightness(1.028)'));
   assert.deepEqual(await readyHands(), pages.map(p => p === page));
   const original = await card.boundingBox();
-  const x = original.x + original.width / 2, y = original.y + original.height - 12;
+  const x = original.x + original.width * 0.16, y = original.y + original.width * 0.22;
+  const target = await card.getAttribute('data-card');
   await page.mouse.click(x, y);
   const picked = page.locator('.pc-held.chosen');
   await picked.locator('.pc-play').waitFor();
   const id = await picked.getAttribute('data-card');
+  assert.equal(id, target, 'The exposed top-left corner must select its own card');
   await page.locator('#btn-table-menu').click();
   const menu = page.locator('#table-menu-dialog');
   await menu.getByRole('button', { name: 'Score sheet', exact: true }).click();
@@ -208,6 +221,35 @@ async function playPitch(pages) {
   console.log('Pitch auction, partner call, camera order, slow second click and trick review passed.');
 }
 
+// Inspect the actual paper sent to the browser, independent of the chosen playing hand.
+async function printedFace(card) {
+  return card.evaluate(el => {
+    const paper = el.querySelector('i + i');
+    const image = getComputedStyle(paper).backgroundImage;
+    const svg = decodeURIComponent(image.slice(image.indexOf(',') + 1, image.lastIndexOf('"')));
+    const proof = document.createElement('div');
+    proof.style.cssText = 'position:fixed;left:-500px;top:0;width:180px;visibility:hidden';
+    proof.innerHTML = svg;
+    document.body.append(proof);
+    try {
+      const ends = proof.querySelector('.pc-indices').children;
+      if (ends.length !== 2) throw new Error('A card must carry both corners');
+      const marks = Array.from(ends, end => end.querySelector('text, path'));
+      const [a, b] = marks.map(mark => mark.getCTM());
+      const box = marks[0].getBBox();
+      const center = new DOMPoint(box.x + box.width / 2, box.y + box.height / 2).matrixTransform(a);
+      if (center.x >= 60 || center.y >= 82) throw new Error('Missing top-left index');
+      const sum = ['a', 'b', 'c', 'd', 'e', 'f'].map(key => a[key] + b[key]);
+      if (sum.some((n, i) => Math.abs(n - [0, 0, 0, 0, 180, 252][i]) > 0.01)) {
+        throw new Error('The opposite index must be an exact half-turn of the first');
+      }
+      return svg;
+    } finally {
+      proof.remove();
+    }
+  });
+}
+
 async function playRollingGreen(pages, capture = false) {
   await pages[0].getByRole('button', { name: 'Deal 3 each' }).click();
   const top = '.rg-card[data-zone=top]:enabled';
@@ -216,9 +258,12 @@ async function playRollingGreen(pages, capture = false) {
   await Promise.all(pages.map(p => p.locator(mine).nth(2).waitFor()));
   const player = (await pages[0].locator(top).count()) ? pages[0] : pages[1];
   const other = pages.find(p => p !== player);
+  const print = await printedFace(player.locator(top));
   await player.locator(top).click();
   await player.locator('.rg-press', { hasText: 'Take' }).click();
   await player.locator(drawn).waitFor();
+  assert.equal(await printedFace(player.locator(drawn)), print, 'Drawing must preserve the face');
+  for (const card of await player.locator(mine).all()) await printedFace(card);
   assert.equal(await player.locator(mine).count(), 4);
   assert.equal(await other.locator(drawn).count(), 0);
   assert.equal(await other.locator(mine + ':disabled').count(), 3);
@@ -228,6 +273,7 @@ async function playRollingGreen(pages, capture = false) {
   await player.locator(drawn).click();
   const lifted = player.locator(drawn + '[aria-pressed=true]');
   await lifted.waitFor();
+  assert.equal(await printedFace(lifted), print, 'A raised card keeps both corners');
   assert.equal(await player.locator(mine + '[aria-pressed=true]').count(), 1);
   const name = (await lifted.getAttribute('aria-label')).split(',')[0];
   assert.equal(await discard.getAttribute('aria-label'), 'Discard ' + name);
@@ -239,6 +285,7 @@ async function playRollingGreen(pages, capture = false) {
   }
   await lifted.click();
   await other.locator(top).waitFor();
+  assert.equal(await printedFace(player.locator('.rg-card[data-zone=top]')), print, 'Discarding must preserve the face');
   assert.equal(await other.locator(top).getAttribute('aria-label'), 'Take ' + name + ' from the middle');
   if (capture) {
     await other.waitForTimeout(650);
@@ -284,6 +331,9 @@ async function main() {
     const errors = [];
     const openContextPage = async (viewport) => {
       const ctx = await browser.newContext({ viewport });
+      if (rolling) await ctx.addInitScript(() => {
+        localStorage.setItem('fch_personal_prefs_v1', JSON.stringify({ handedness: 'left', index_size: 'extra_large' }));
+      });
       const page = await ctx.newPage();
       page.setDefaultTimeout(15000);
       page.on('pageerror', (e) => errors.push(e.message));

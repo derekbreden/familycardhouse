@@ -1,4 +1,5 @@
 import XCTest
+import CoreGraphics
 #if targetEnvironment(simulator)
 import SwiftUI
 import UIKit
@@ -8,6 +9,51 @@ import FCHMobileCore
 
 @MainActor
 final class FCHMobileTests: XCTestCase {
+    #if targetEnvironment(simulator)
+    func testCardBacksFollowAllTheFaceSizes() throws {
+        let deck = try XCTUnwrap(PlayingCardPrint.deck)
+        let first = deck.numberOfPages - CardBackView.nertsDecks.count - 1
+        XCTAssertEqual(CardBackView(width: 58).page, first)
+        XCTAssertEqual(CardBackView(width: 42).page, first + 1)
+        for (index, color) in CardBackView.nertsDecks.enumerated() {
+            XCTAssertEqual(CardBackView(nerts: color).page, first + 2 + index)
+            XCTAssertEqual(CardBackView.backPage(nertsIndex: index, width: 42), first + 2 + index)
+        }
+    }
+
+    func testEveryPrintedFaceHasTwoMatchingCorners() throws {
+        let deck = try XCTUnwrap(PlayingCardPrint.deck)
+        XCTAssertEqual(deck.numberOfPages, PlayingCardPrint.firstBack + 9)
+        let width = 360, height = 504
+        let bitmap = try XCTUnwrap(CGContext(data: nil, width: width, height: height,
+            bitsPerComponent: 8, bytesPerRow: width, space: CGColorSpaceCreateDeviceGray(),
+            bitmapInfo: CGImageAlphaInfo.none.rawValue))
+        // Compare the actual printed rank and suit against the other corner turned end for end.
+        for page in 1..<PlayingCardPrint.firstBack {
+            let art = try XCTUnwrap(deck.page(at: page))
+            let media = art.getBoxRect(.mediaBox)
+            bitmap.setFillColor(gray: 1, alpha: 1)
+            bitmap.fill(CGRect(x: 0, y: 0, width: width, height: height))
+            bitmap.saveGState()
+            bitmap.scaleBy(x: CGFloat(width) / media.width, y: CGFloat(height) / media.height)
+            bitmap.drawPDFPage(art)
+            bitmap.restoreGState()
+            bitmap.flush()
+            let pixels = try XCTUnwrap(bitmap.data).assumingMemoryBound(to: UInt8.self)
+            var ink = 0, difference = 0
+            for y in 0..<238 {
+                for x in 0..<104 {
+                    let i = y * width + x
+                    ink += 255 - Int(pixels[i])
+                    difference += abs(Int(pixels[i]) - Int(pixels[width * height - 1 - i]))
+                }
+            }
+            XCTAssertGreaterThan(ink, 400_000, "Missing upper-left index on page \(page)")
+            XCTAssertLessThan(difference, ink / 5, "Mismatched corners on page \(page)")
+        }
+    }
+    #endif
+
     func testRollingGreenDrawLeavesBothRowsReadableInEitherHand() {
         for (width, height, stack, short) in [(320, 106, true, false), (390, 300, true, false),
                                              (410, 78, false, true), (820, 420, true, false),
@@ -25,18 +71,32 @@ final class FCHMobileTests: XCTestCase {
                 XCTAssertEqual(w, before.cardWidth)
                 XCTAssertEqual(right.height, before.height)
                 XCTAssertLessThanOrEqual(right.height, CGFloat(height))
+                for hand in [left, right] {
+                    let cards = hand.slots.dropLast()
+                    let front = cards.filter { $0.y > 0.8 * w }
+                    if !front.isEmpty {
+                        XCTAssertEqual(front.map(\.x).max()!, cards.map(\.x).max()!, accuracy: 0.01)
+                    }
+                }
                 for (i, slot) in right.slots.enumerated() {
-                    XCTAssertEqual(slot.x + left.slots[i].x + w, CGFloat(width), accuracy: 0.01)
+                    if i == count {
+                        XCTAssertEqual(slot.x + left.slots[i].x + w, CGFloat(width), accuracy: 0.01)
+                    }
                     XCTAssertEqual(slot.angle, -left.slots[i].angle)
                     XCTAssertGreaterThanOrEqual(slot.y - slot.lift, 0)
                     XCTAssertLessThan(slot.y + 1.44 * w, right.height)
                     guard i < count else { continue }
                     XCTAssertEqual(slot.y, before.slots[i].y)
                     XCTAssertGreaterThan(right.slots[count].x - slot.x, 1.15 * w)
-                    for next in right.slots.dropFirst(i + 1).prefix(count - i - 1) {
+                    XCTAssertGreaterThan(left.slots[i].x - left.slots[count].x, 1.15 * w)
+                    for j in (i + 1)..<count {
+                        let next = right.slots[j]
+                        XCTAssertGreaterThan(next.depth, slot.depth)
                         if abs(next.y - slot.y) < w * 0.1 {
-                            XCTAssertGreaterThanOrEqual(next.x - slot.x, 0.43 * w)
+                            XCTAssertGreaterThanOrEqual(next.x - slot.x, 0.34 * w)
+                            XCTAssertLessThan(left.slots[j].depth, left.slots[i].depth)
                         } else {
+                            XCTAssertGreaterThan(left.slots[j].depth, left.slots[i].depth)
                             XCTAssertGreaterThan(next.y - next.lift - slot.y, 0.76 * w)
                         }
                     }

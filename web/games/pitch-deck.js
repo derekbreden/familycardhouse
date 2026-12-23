@@ -56,7 +56,7 @@ function jester(high) {
   const ring = high ? brassRing : lowRing;
   const a = high ? crimson : teal;
   const b = high ? teal : lowCeladon;
-  return `<g transform="translate(58 36) scale(.85)">
+  return `<g transform="translate(56 77) scale(.52)">
   <g stroke="${ring}" fill="none" stroke-linecap="round">
    <circle cx="66" cy="104" r="62" stroke-width="2.1"/><circle cx="66" cy="104" r="57" stroke-width="1.2"/>
    ${Array.from({ length: 30 }, (_, n) => `<path d="M66 48v5" transform="rotate(${n * 12} 66 104)"/>`).join("")}
@@ -93,7 +93,7 @@ function center({ rank, suit, joker }) {
   if (joker) return jester(joker === "high");
   if (["king", "queen", "jack"].includes(rank)) return portrait(rank, suit);
   if (rank === "ace" && suit === "hearts") {
-    return `<g transform="translate(96 126) scale(1.75)">
+    return `<g transform="translate(90 126) scale(1.48)">
       <path fill="currentColor" transform="translate(0 -.8) scale(2.04)" d="${heart}"/>
       <path fill="#fff6e1" d="M-14 0 0-11 14 0H10.4V9H3.6V2H-3.6V9H-10.4V0Z"/>
     </g>`;
@@ -103,19 +103,19 @@ function center({ rank, suit, joker }) {
   const rows = n >= 9 ? [43, 98, 154, 209] : n >= 6 ? [43, 126, 209] : [48, 204];
   let positions = rows.flatMap((y) =>
     n < 4
-      ? [[98, y]]
+      ? [[90, y]]
       : [
-          [79, y],
-          [131, y],
+          [74, y],
+          [106, y],
         ],
   );
-  if ([3, 5, 9].includes(n)) positions.push([n === 3 ? 98 : 105, 126]);
-  if ([7, 8, 10].includes(n)) positions.push([105, n === 10 ? 70.5 : 84]);
-  if ([8, 10].includes(n)) positions.push([105, n === 10 ? 181.5 : 168]);
-  return positions.map(([x, y]) => spot(suit, x, y, 30, y > 126)).join("");
+  if ([3, 5, 9].includes(n)) positions.push([90, 126]);
+  if ([7, 8, 10].includes(n)) positions.push([90, n === 10 ? 70.5 : 84]);
+  if ([8, 10].includes(n)) positions.push([90, n === 10 ? 181.5 : 168]);
+  return positions.map(([x, y]) => spot(suit, x, y, n < 4 ? 30 : 24, y > 126)).join("");
 }
 
-export function face({ face }, { layer, color, fan } = {}) {
+export function face({ face }, { color, indexSize } = {}) {
   const { rank, suit, joker } = face;
   if (!joker && (!Object.hasOwn(shapes, suit) || !Object.hasOwn(RANK_LABELS, rank))) return '';
   const label = RANK_LABELS[rank];
@@ -123,23 +123,22 @@ export function face({ face }, { layer, color, fan } = {}) {
   const index = joker
     ? `<g transform="translate(6 11) scale(1.92)">${isHigh ? JESTER_HAT_HIGH_INNER : JESTER_HAT_LOW_INNER}</g>
     <g transform="translate(10 61) scale(1.58)">${isHigh ? JOKER_STAR_HIGH_INNER : JOKER_STAR_LOW_INNER}</g>
-    <text transform="translate(20 151) rotate(-90)" font-size="17.5" letter-spacing="1.5">JOKER</text>`
-    : `<text x="29" y="55" font-size="61" ${rank === "ten" ? 'transform="translate(29 0) scale(.70 1) translate(-29 0)"' : ""}>${label}</text>${spot(suit, 29, 84, 42)}`;
+    <text transform="translate(34 137) rotate(-90)" font-size="17.5" letter-spacing="1.5">JOKER</text>`
+    : `<text x="29" y="55" font-size="61"${rank === 'ten' ? ' transform="translate(10 0) scale(.65 1)"' : ''}>${rank === 'ten'
+      ? '<tspan x="12">1</tspan><tspan x="46">0</tspan>'
+      : label}</text>${spot(suit, 29, 84, 39)}`;
   const cls = joker ? (isHigh ? "joker joker-hi" : "joker joker-lo") : suit;
   const ink = color || (joker ? (isHigh ? "#b53734" : "#1e5d52")
     : ["diamonds", "hearts"].includes(suit) ? "#b61d2a" : "#0b2931");
-  const shift = fan?.left ? ' transform="translate(-28 0)"' : '';
-  const art = layer === 'corner' ? '' : `<g class="pc-art"${shift}>${center(face)}</g>`;
-  const inset = fan?.inset ?? 29;
-  const corner = fan
-    ? `translate(${fan.left ? 180 - inset : inset} 10) scale(${fan.scale}) translate(-29 0)`
-    : 'translate(0 2)';
-  const foot = fan?.left ? 'translate(30 252) scale(-.51)' : 'rotate(180 90 126) scale(.51)';
-  const indices = layer === 'center' ? '' : `<g class="pc-indices" fill="currentColor" text-anchor="middle" font-family="Helvetica Neue,Arial,sans-serif" font-weight="700">
-    <g transform="${corner}">${index}</g>
-    ${layer === 'corner' ? '' : `<g transform="${foot}">${index}</g>`}
-  </g>`;
-  return `<svg xmlns="http://www.w3.org/2000/svg" color="${ink}" class="paper ${cls}" viewBox="0 0 180 252" aria-hidden="true">${art}${indices}</svg>`;
+  const scale = indexSize === 'extra_large' ? 1.1 : indexSize === 'standard' ? 0.94 : 1;
+  const corner = `<g class="pc-index" transform="translate(29 10) scale(${scale}) translate(-29 0)">${index}</g>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" color="${ink}" class="paper ${cls}" viewBox="0 0 180 252" aria-hidden="true">
+    <g class="pc-art">${center(face)}</g>
+    <g class="pc-indices" fill="currentColor" text-anchor="middle" font-family="Helvetica Neue,Arial,sans-serif" font-weight="700">
+      ${corner}
+      <g transform="rotate(180 90 126)">${corner}</g>
+    </g>
+  </svg>`;
 }
 
 // The fan shows the scoring threes and the off-jack only in games that use them.

@@ -1394,9 +1394,9 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
         const step = Math.min(size*1.16,(handWidth - 2*inset - size)/Math.max(total-1,1));
         const offset = i - (topRow ? 0 : first);
         const index = ctx.prefs?.handedness === 'left' ? total - 1 - offset : offset;
-        const exposed = Math.min(size, offset === total - 1 ? size : step);
+        const exposed = Math.min(size, index === total - 1 ? size : step);
         btn.classList.toggle('pc-upper',topRow);
-        btn.classList.toggle('splayed',offset < total-1 && step < size - 4);
+        btn.style.setProperty('--depth', String((topRow ? 0 : first) + index));
         btn.classList.toggle('pc-tight-tab', exposed < 70);
         btn.style.setProperty('--exposed', exposed + 'px');
         const rise = btn.classList.contains('pc-arrived') ? lift : 0;

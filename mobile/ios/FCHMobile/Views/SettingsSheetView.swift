@@ -301,10 +301,10 @@ struct DeckPreview: View {
                 ForEach(Array(Self.cards.enumerated()), id: \.element.id) { i, card in
                     let position = CGFloat(i - 2) * (left ? -1 : 1)
                     PlayingCardView(card: card, prefs: prefs, size: .preview, explicitWidth: width,
-                                    mirrorIndexRight: left, directionalShadowX: left ? 3 : -3)
+                                    directionalShadowX: -3)
                         .rotationEffect(.degrees(Double(position) * 7))
                         .offset(x: position * stride, y: position * position * 4 - 10)
-                        .zIndex(Double(i))
+                        .zIndex(Double(left ? -i : i))
                 }
             }
             .frame(width: proxy.size.width, height: proxy.size.height)

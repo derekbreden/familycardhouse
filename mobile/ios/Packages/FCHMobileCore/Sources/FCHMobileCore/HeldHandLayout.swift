@@ -6,6 +6,7 @@ public struct HeldHandLayout: Sendable {
         public let x: CGFloat
         public let y: CGFloat
         public let degrees: Double
+        public let depth: Int
     }
 
     public let width: CGFloat
@@ -44,7 +45,8 @@ public struct HeldHandLayout: Sendable {
                 let t = row.count == 1 ? 0 : 2 * Double(i) / Double(row.count - 1) - 1
                 let y = top + cardHeight / 2 + CGFloat(start / perRow) * rowHeight + CGFloat(t * t) * drop
                 places.append(Position(x: availableWidth / 2 + (leftHanded ? -offset : offset),
-                                       y: y, degrees: (leftHanded ? -t : t) * tilt))
+                                       y: y, degrees: (leftHanded ? -t : t) * tilt,
+                                       depth: start + (leftHanded ? row.count - 1 - i : i)))
             }
         }
         width = availableWidth

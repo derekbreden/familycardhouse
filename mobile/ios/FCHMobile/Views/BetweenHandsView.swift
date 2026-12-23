@@ -24,13 +24,7 @@ private enum DeckBackTextureCache {
 
     static func image(deckBackIndex: Int?, cardWidth: CGFloat, displayScale: CGFloat) -> CGImage? {
         let scale = max(2.0, min(3.0, displayScale))
-        let page: Int
-        if let idx = deckBackIndex {
-            let safeIdx = ((idx % 8) + 8) % 8
-            page = 163 + safeIdx
-        } else {
-            page = cardWidth < 46 ? 162 : 161
-        }
+        let page = CardBackView.backPage(nertsIndex: deckBackIndex, width: cardWidth)
 
         let pw = max(64, Int(ceil(cardWidth * scale)))
         let ph = max(90, Int(ceil(cardWidth * 1.404 * scale)))

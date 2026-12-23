@@ -60,10 +60,9 @@ function deckBackUrl(deckIndex) {
   return backUrlCache.get(idx);
 }
 
-function cardFaceInfo(card, highContrast = false, fan = null) {
+function cardFaceInfo(card, highContrast, indexSize) {
   const p = cardParts(card);
-  const print = fan ? `${fan.left}:${fan.scale}:${fan.inset}` : 'table';
-  const key = `${p.isJoker ? (p.isHighJoker ? 'jh' : 'jl') : `${p.rankKey}_${p.suitKey}`}:${highContrast ? 1 : 0}:${print}`;
+  const key = `${p.isJoker ? (p.isHighJoker ? 'jh' : 'jl') : `${p.rankKey}_${p.suitKey}`}:${highContrast ? 1 : 0}:${indexSize}`;
   if (!faceDataCache.has(key)) {
     const drawing = p.isJoker
       ? { joker: p.isHighJoker ? 'high' : 'low' }
@@ -75,7 +74,7 @@ function cardFaceInfo(card, highContrast = false, fan = null) {
       else if (p.suitKey === 'hearts') color = '#c41e2e';
       else if (p.suitKey === 'spades') color = '#151918';
     }
-    const rawSvg = face({ face: drawing }, { color, fan, layer: fan?.inset ? 'corner' : undefined })
+    const rawSvg = face({ face: drawing }, { color, indexSize })
       .replace(/color="([^"]+)"/, 'color="$1" style="color:$1"');
     const dataUri = `data:image/svg+xml,${encodeURIComponent(rawSvg)}`;
     faceDataCache.set(key, { key, dataUri, cssUrl: `url("${dataUri}")` });
@@ -172,7 +171,7 @@ function orderedHandCards(handRaw, drawnCardId, sortMode = 'bySuit') {
   return sorted;
 }
 
-// Mirror the paper and its exposed corners together. A draw sits outside the
+// Each row overlaps toward the right in either hand. A draw sits outside the
 // sorted rows, so taking the ninth or fourteenth card never moves a card between rows.
 export function rollingGreenHandLayout({ width, heightLimit, count, hasDraw, left, stack, short, inPlay }) {
   const held = count - (hasDraw ? 1 : 0);
@@ -183,13 +182,14 @@ export function rollingGreenHandLayout({ width, heightLimit, count, hasDraw, lef
   const reserve = inPlay && held > 0 ? 1.18 : 0;
   const cap = short ? 64 : twoRows ? 82 : stack && width < 550 ? 102 : 122;
   const rowSpacing = twoRows ? 0.96 : 0;
-  const w = Math.min(cap, span / (1 + reserve + (twoRows ? 0.47 : 0.44) * (longest - 1)),
+  const w = Math.min(cap, span / (1 + reserve + 0.35 * (longest - 1)),
     (heightLimit - 4) / (1.46 + 0.19 + rowSpacing));
   const rowGap = w * rowSpacing;
   const lift = Math.min(20, w * 0.19);
   const extra = hasDraw ? reserve * w : 0;
   const dir = left ? -1 : 1;
-  const step = Math.min(w * 1.045, (span - extra - w) / Math.max(1, longest - 1));
+  const room = (span - extra - w) / Math.max(1, longest - 1);
+  const step = Math.min(room, room < w * 0.72 ? Math.max(28, w * 0.35) : w * 1.045);
   const reach = (longest - 1) * step + w;
   const height = count ? Math.min(heightLimit, w * 1.46 + lift + rowGap + 4) : 0;
   const slots = Array.from({ length: count }, (_, index) => {
@@ -200,12 +200,12 @@ export function rollingGreenHandLayout({ width, heightLimit, count, hasDraw, lef
     const tilt = drawn ? 0.8 : offset / Math.max(1, n / 2);
     const dx = drawn ? (reach + extra - w) / 2 : offset * step - extra / 2;
     const dy = drawn ? rowGap / 2 : index < back ? 0 : rowGap;
-    const indexOnly = !drawn && i < n - 1 && step < w * 0.62;
+    const start = index < back ? 0 : back;
     return {
-      x: dir * dx, y: lift + 2 + dy + tilt * tilt * w * 0.035 + w * 0.7,
+      x: dir * dx + (drawn ? 0 : (longest - n) * step / 2), y: lift + 2 + dy + tilt * tilt * w * 0.035 + w * 0.7,
       rotation: dir * tilt * (twoRows ? 2.6 : 3.4) * Math.PI / 180,
       lift: back && !drawn && index >= back ? w * 0.135 : lift,
-      inset: indexOnly ? Math.min(45, Math.round(90 * step / w)) : null,
+      depth: left && !drawn ? start + n - 1 - i : index,
     };
   });
   return { w, height, slots };
@@ -264,7 +264,7 @@ function playKnockEffect(cloth, seatEl) {
   }
 }
 
-function openGroupsDialog(ownerSeatId, st, seats, me, highContrast) {
+function openGroupsDialog(ownerSeatId, st, seats, me, highContrast, indexSize) {
   const existing = document.getElementById('rg-groups-dialog');
   if (existing) {
     if (existing.open) existing.close();
@@ -294,7 +294,7 @@ function openGroupsDialog(ownerSeatId, st, seats, me, highContrast) {
   const spread = (cards) => {
     const wrap = element('div', 'rg-spread');
     for (const c of cards) {
-      const info = cardFaceInfo(c, highContrast);
+      const info = cardFaceInfo(c, highContrast, indexSize);
       const img = document.createElement('img');
       img.width = 90;
       img.height = 126;
@@ -962,7 +962,7 @@ export function renderRollingGreen(root, view, ctx) {
   const touchSprite = (sprite) => {
     if (!sprite) return;
     if (sprite.readable) {
-      openGroupsDialog(sprite.ownerSeat, st, seats, me, highContrast);
+      openGroupsDialog(sprite.ownerSeat, st, seats, me, highContrast, prefs?.index_size);
       return;
     }
     if (isLocked() || !isMyTurn) return;
@@ -1399,7 +1399,6 @@ export function renderRollingGreen(root, view, ctx) {
     );
 
     const left = prefs?.handedness === 'left';
-    const indexScale = prefs?.index_size === 'extra_large' ? 1.1 : prefs?.index_size === 'standard' ? 0.94 : 1;
     const oppCount = opponents.length;
     const totalSeats = oppCount + 1;
     const wideWings = !stack && !short && W >= 860;
@@ -1554,20 +1553,10 @@ export function renderRollingGreen(root, view, ctx) {
         el.firstChild.firstChild.style.backgroundImage = deckBackUrl(deckIndex);
       }
       if (up && card) {
-        const print = slot ? { left, scale: indexScale, inset: slot.inset } : null;
-        const fInfo = cardFaceInfo(card, highContrast, print);
+        const fInfo = cardFaceInfo(card, highContrast, prefs?.index_size);
         if (info.faceKey !== fInfo.key) {
           info.faceKey = fInfo.key;
-          const paper = el.firstChild.lastChild;
-          if (print?.inset) {
-            const full = cardFaceInfo(card, highContrast, { ...print, inset: null });
-            paper.style.backgroundImage = full.cssUrl;
-            paper.style.setProperty('--rg-corner', fInfo.cssUrl);
-          } else {
-            paper.style.backgroundImage = fInfo.cssUrl;
-            paper.style.removeProperty('--rg-corner');
-          }
-          paper.classList.toggle('tucked', !!print?.inset);
+          el.firstChild.lastChild.style.backgroundImage = fInfo.cssUrl;
         }
       }
 
@@ -2012,7 +2001,7 @@ export function renderRollingGreen(root, view, ctx) {
           y: handTop + slot.y - (rgState.pick.includes(c.id) ? slot.lift : 0),
           w: own,
           rotation: slot.rotation,
-          z: 810 + idx,
+          z: 810 + slot.depth,
           zone: 'mine',
           up: true,
           enabled: handEnabled,

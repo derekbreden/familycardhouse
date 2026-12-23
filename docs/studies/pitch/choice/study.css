@@ -109,7 +109,6 @@ aside {border-top:1px solid var(--rule);margin:34px 0 28px;color:var(--dim);font
 .sequence i:last-child {flex:2.18}
 .sequence svg {position:absolute;display:block;width:30.36cqw;background:#fff9e9;
   border-radius:8%/6%;filter:brightness(1.028);box-shadow:0 0 8px #0b211c70}
-.sequence .pc-indices > g:first-child {transform:translateY(10px)}
 .sequence a:first-child svg {filter:brightness(.855) saturate(.94)}
 .sequence a:not(:first-child) i::after {content:"";position:absolute;top:0;left:0;width:30.36cqw;
   height:42cqw;border-radius:8%/6%;box-shadow:inset 0 1.68cqw #155cb0}

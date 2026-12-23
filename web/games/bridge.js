@@ -825,19 +825,6 @@ export function renderBridge(root, view, ctx) {
       dummyEl.classList.add('fch-hand-focus');
       const maxColLen = dummyCols.reduce((m, c) => Math.max(m, c.cards.length), 1);
       dummyEl.style.setProperty('--max-col-len', String(maxColLen));
-      dummyEl.dataset.maxColLen = String(maxColLen);
-
-      const stacks = dummyEl.querySelectorAll('.bridge-dummy-stack');
-      dummyCols.forEach((col, idx) => {
-        const stack = stacks[idx];
-        if (!stack) return;
-        const len = col.cards.length;
-        stack.style.setProperty('--col-len', String(len));
-        stack.style.setProperty('--col-steps', String(Math.max(1, len - 1)));
-        stack.dataset.colLen = String(len);
-        if (len >= 5) stack.classList.add('is-tall');
-        if (len >= 7) stack.classList.add('is-very-tall');
-      });
 
       // Use warm-paper waiting shade instead of grey .dimmed on unplayable dummy cards
       for (const dimCard of dummyEl.querySelectorAll('.fch-card.dimmed')) {

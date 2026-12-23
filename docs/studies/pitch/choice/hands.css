@@ -19,7 +19,6 @@
 html:not([data-style="rim"],[data-style="offer"]) .pc-hand:not([inert]) .pc-held:enabled:not(.chosen) > .pc-paper::before {
   content:none;
 }
-html:not([data-style="rim"],[data-style="offer"]) .pc-held .pc-indices > g:first-child { transform:translateY(2px) }
 html:not([data-style="rim"],[data-style="shade"],[data-style="reach"],[data-style="lift"]) .pc-hand {
   .pc-held > .pc-paper { box-shadow:none; filter:none }
   .pc-held > .pc-paper .paper { background:linear-gradient(130deg,#fffef8,#f6eddb) }
@@ -75,8 +74,7 @@ html[data-style="now"] .pc-hand[inert] .pc-held:not(.pc-burning) > .pc-paper { f
   [data-style="fan"] .pc-held:not(.pulling) { transition:transform .26s ease-out }
 }
 
-/* Separate every available card on a phone, keeping the printed rank
-   as large as it was in the resting fan. */
+/* Separate every available card on a phone with the full face intact. */
 [data-style="space"] .pc-hand:not([inert]):has(.pc-held:enabled) .pc-held {
   --max: min(var(--width), (100cqw - var(--side, 0px) - 16px - (var(--count) - 1) * 6px) / var(--count));
   --pitch: min(var(--width) * 1.16, (100cqw - var(--side, 0px) - 20px - var(--max)) / max(1,var(--count) - 1));
@@ -84,12 +82,6 @@ html[data-style="now"] .pc-hand[inert] .pc-held:not(.pc-burning) > .pc-paper { f
   left: calc(50% - var(--max) / 2 + var(--pitch) * var(--offset)) !important;
   width: var(--max);
   .pc-paper { height:calc(var(--max) * 1.4) }
-}
-[data-style="space"] .pc-hand:not([inert]):has(:enabled):has(.splayed) .pc-held {
-  .pc-art,.pc-indices g:last-child { opacity:0 }
-  .pc-indices > g:first-child { translate:61px 7px; scale:1.56; }
-  .pc-paper { height:max(100%, calc(var(--max) * 1.55)) }
-  .pc-indices text[transform*="rotate(-90)"] { display:none }
 }
 [data-style="space"] .pc-hand:not([inert]):has(:enabled) .pc-held:disabled:not(.pc-burning) {
   transform:translateY(calc(.18 * var(--width)));
@@ -102,7 +94,6 @@ html[data-style="now"] .pc-hand[inert] .pc-held:not(.pc-burning) > .pc-paper { f
 [data-style="offer"] .pc-hand {
   --rim: clamp(6px, calc(var(--width) * .074), 11px);
 }
-[data-style="offer"] .pc-held .pc-indices > g:first-child { transform:translateY(14px) }
 html[data-style="offer"] .pc-hand .pc-held > .pc-paper .paper { background:linear-gradient(135deg,#eae9df,#dbd9ca) }
 [data-style="offer"] .pc-held .pc-art { opacity:.83 }
 html[data-style="offer"] .pc-hand .pc-held:is(.unavailable,.pc-burning) > .pc-paper { filter:none }

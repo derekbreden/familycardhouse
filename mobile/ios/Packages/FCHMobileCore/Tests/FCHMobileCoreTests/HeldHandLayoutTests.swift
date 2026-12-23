@@ -2,7 +2,7 @@ import XCTest
 @testable import FCHMobileCore
 
 final class HeldHandLayoutTests: XCTestCase {
-    func testShortHandsAndMirroredCorners() {
+    func testBothHandsExposeTheTopLeftCornerOfEachCard() {
         for width: CGFloat in [304, 350, 382, 456, 790, 980] {
             for count in 1...19 {
                 let gaps = (0..<count).map { i -> HandPartingGap in
@@ -24,9 +24,12 @@ final class HeldHandLayoutTests: XCTestCase {
                     XCTAssertGreaterThanOrEqual(min(p.x, width - p.x), reach)
                     if i == 0 { continue }
                     let prior = normal.positions[i - 1]
+                    XCTAssertGreaterThan(p.depth, prior.depth)
                     if p.x < prior.x {
+                        XCTAssertGreaterThan(mirrored.positions[i].depth, mirrored.positions[i - 1].depth)
                         XCTAssertGreaterThan(p.y - prior.y, normal.cardWidth * 0.8)
                     } else {
+                        XCTAssertLessThan(mirrored.positions[i].depth, mirrored.positions[i - 1].depth)
                         XCTAssertGreaterThanOrEqual(p.x - prior.x + 0.001, normal.cardWidth * 0.4)
                         if count <= 2 { XCTAssertGreaterThan(p.x - prior.x, normal.cardWidth) }
                     }

@@ -1,17 +1,6 @@
 import SwiftUI
 import FCHMobileCore
 
-// MARK: - Card Display Modes (Phase 2 Bicycle/Kem Jumbo-Index Spec)
-
-/// Explicitly separates held-hand / trick cards from vertical cascade stacks (Bridge Dummy, Nerts).
-enum CardDisplayMode: Equatable, Sendable {
-    /// Sacred vertical top-leading `33%` Jumbo-Index strip (mirrored top-trailing when left-handed).
-    case fanSideIndex
-    /// Horizontal top `22pt` (`18pt` mobile) strip with Rank flush-left and Suit Pip flush-right
-    /// for vertical stacks (4-Column Bridge Dummy & Nerts 4 Work Columns).
-    case cascadeTopStrip
-}
-
 // MARK: - 3-Bell Jester Hat Icon (Normalized 24×24, 1:1 with Web/Study SVG)
 
 /// Unmistakable playing-card Joker emblem (never `"HI"` / `"LO"` or `"J"` that collides with Jacks).
@@ -431,15 +420,13 @@ struct CardWithTabShape: Shape {
     let cardHeight: CGFloat
     let tabWidth: CGFloat
     let tabHeight: CGFloat
-    let alignTrailing: Bool
 
     func path(in rect: CGRect) -> Path {
         var path = Path()
         let cardY = rect.maxY - cardHeight
         path.addRect(CGRect(x: 0, y: cardY, width: cardWidth, height: cardHeight))
         if tabHeight > 0 && tabWidth > 0 {
-            let tabX = alignTrailing ? (cardWidth - tabWidth) : 0
-            path.addRect(CGRect(x: tabX, y: cardY - tabHeight, width: tabWidth, height: tabHeight))
+            path.addRect(CGRect(x: 0, y: cardY - tabHeight, width: tabWidth, height: tabHeight))
         }
         return path
     }
@@ -472,10 +459,6 @@ struct CardPaperView: View {
     var equalJokers: Bool = false
     var stock: CardPaperStock = .ivory
     var cornerRadius: CGFloat
-    var mirrorIndexRight: Bool = false
-    var cascade: Bool = false
-    var reserveTopEdge: Bool = false
-    var fanIndexCenter: CGFloat? = nil
     var trumpAccentBarColor: Color? = nil
     var trumpAccentBarWidth: CGFloat? = nil
     var paperShadowColor: Color? = nil
@@ -499,26 +482,16 @@ struct CardPaperView: View {
                     y: paperShadowColor == nil ? 0 : paperShadowY
                 )
 
-            if let accent = trumpAccentBarColor, !cascade {
-                HStack(spacing: 0) {
-                    if mirrorIndexRight { Spacer(minLength: 0) }
-                    Rectangle()
-                        .fill(accent.opacity(0.86))
-                        .frame(width: trumpAccentBarWidth ?? 3.2)
-                    if !mirrorIndexRight { Spacer(minLength: 0) }
-                }
-                .clipShape(sheet)
+            if let accent = trumpAccentBarColor {
+                Rectangle()
+                    .fill(accent.opacity(0.86))
+                    .frame(width: trumpAccentBarWidth ?? 3.2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .clipShape(sheet)
             }
 
-            PlayingCardPrint(
-                face: face,
-                prefs: prefs,
-                equalJokers: equalJokers,
-                mirror: mirrorIndexRight,
-                cascade: cascade,
-                reserveEdge: reserveTopEdge,
-                fanIndexCenter: fanIndexCenter
-            )
+            PlayingCardPrint(face: face, indexSize: prefs.indexSize, highContrast: prefs.highContrast,
+                             equalJokers: equalJokers)
         }
     }
 }
@@ -537,7 +510,6 @@ struct PlayingCardView: View {
     let card: PitchCard
     let prefs: PersonalPrefs
     var size: CardSize = .hand
-    var displayMode: CardDisplayMode = .fanSideIndex
     var pitchRole: PitchCardVisualRole = .offSuit
     var trumpSuitForAccent: PlayingSuit? = nil
     var isMandatoryKeeper: Bool = false
@@ -550,7 +522,6 @@ struct PlayingCardView: View {
     /// Explicit width override used by `HeldCardFan` for exact viewport math.
     var explicitWidth: CGFloat? = nil
     var explicitCornerRadius: CGFloat? = nil
-    var mirrorIndexRight: Bool = false
     var pitchExchange = false
     var useWarmStock: Bool = false
     var handTone: CardHandTone? = nil
@@ -666,7 +637,6 @@ struct PlayingCardView: View {
 
     private var cardBody: some View {
         let sheet = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        let reserveTopRim = pitchExchange || showDirectPlayableRim || (handTone == .choice && !isSelected && !isMarkedForDiscard)
         let stock: CardPaperStock = (pitchExchange || useWarmStock)
             ? .warm
             : (isTrumpParchment ? .trumpParchment : .ivory)
@@ -679,16 +649,9 @@ struct PlayingCardView: View {
                     equalJokers: equalJokers,
                     stock: stock,
                     cornerRadius: cornerRadius,
-                    mirrorIndexRight: mirrorIndexRight,
-                    cascade: displayMode == .cascadeTopStrip,
-                    reserveTopEdge: reserveTopRim,
-                    trumpAccentBarColor: (isTrumpParchment && displayMode == .fanSideIndex) ? trumpAccentColor : nil,
+                    trumpAccentBarColor: isTrumpParchment ? trumpAccentColor : nil,
                     trumpAccentBarWidth: max(2.8, width * 0.036)
                 )
-
-                if displayMode == .cascadeTopStrip {
-                    cascadeTopStripLayer(topRimInset: showDirectPlayableRim ? 2.5 : 0)
-                }
 
                 // Restrained shadow veil for non-playable off-suit cards when not using CardHandTone
                 if isDimmed && handTone == nil {
@@ -700,9 +663,7 @@ struct PlayingCardView: View {
 
             // Direct playable top rim when `isPlayable` is set without `handTone`
             if showDirectPlayableRim {
-                let rimHeight: CGFloat = displayMode == .cascadeTopStrip
-                    ? 3
-                    : min(7, max(4, width * 0.048))
+                let rimHeight = min(7, max(4, width * 0.048))
                 VStack(spacing: 0) {
                     CardHandTone.blueHighlight.frame(height: 1)
                     CardHandTone.blue.frame(height: max(1, rimHeight - 1))
@@ -717,14 +678,13 @@ struct PlayingCardView: View {
             if isMarkedForDiscard {
                 VStack(spacing: 0) {
                     HStack {
-                        if mirrorIndexRight { Spacer(minLength: 0) }
                         Image(systemName: "xmark.circle.fill")
                             .font(.system(size: max(17, width * 0.22), weight: .bold))
                             .foregroundStyle(HousePalette.alertCoral)
                             .background(Circle().fill(HousePalette.cardIvory).padding(1.5))
                             .padding(.horizontal, max(5, width * 0.06))
                             .padding(.top, width * 0.65)
-                        if !mirrorIndexRight { Spacer(minLength: 0) }
+                        Spacer(minLength: 0)
                     }
                     Spacer(minLength: 0)
                 }
@@ -750,7 +710,7 @@ struct PlayingCardView: View {
             x: 0,
             y: 1
         )
-        .offset(y: displayMode == .cascadeTopStrip ? 0 : (isSelected && !stationaryFocusMode ? -18 : idlePlayableLift))
+        .offset(y: isSelected && !stationaryFocusMode ? -18 : idlePlayableLift)
     }
 
     private var borderColor: Color {
@@ -765,49 +725,6 @@ struct PlayingCardView: View {
         if isSelected { return stationaryFocusMode ? 2.6 : 2.2 }
         return 0.85
     }
-
-    // MARK: - Mode B: Horizontal Top Strip for Vertical Cascades (Bridge Dummy & Nerts)
-
-    private func cascadeTopStripLayer(topRimInset: CGFloat = 0) -> some View {
-        let stripRank = max(12.5, width * 0.245)
-        let stripPip = stripRank * 0.80
-        let isTen = card.rankLabel == "10"
-
-        return VStack(spacing: 0) {
-            HStack(spacing: 2) {
-                switch face {
-                case .highJoker:
-                    JesterHatIcon(isHigh: true, size: stripRank * 1.05)
-                case .lowJoker:
-                    JesterHatIcon(isHigh: false, size: stripRank * 1.05)
-                case .standard:
-                    Text(card.rankLabel)
-                        .font(.system(size: stripRank, weight: .heavy, design: .rounded))
-                        .tracking(isTen ? -1.8 : -0.2)
-                        .scaleEffect(x: isTen ? 0.84 : 0.95, y: 1.0, anchor: .leading)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 2)
-                switch face {
-                case .highJoker:
-                    Image(systemName: "star.fill")
-                        .font(.system(size: stripPip, weight: .bold))
-                case .lowJoker:
-                    Image(systemName: "star")
-                        .font(.system(size: stripPip, weight: .bold))
-                case let .standard(suit, _):
-                    Image(systemName: suit.sfSymbolName)
-                        .font(.system(size: stripPip, weight: .bold))
-                }
-            }
-            .foregroundStyle(suitInk)
-            .padding(.horizontal, max(5, width * 0.09))
-            .padding(.top, max(3, width * 0.048) + topRimInset)
-
-            Spacer(minLength: 0)
-        }
-    }
-
 }
 
 struct HeldCardFan: View {
@@ -838,9 +755,10 @@ struct HeldCardFan: View {
     private var isLeftHanded: Bool { prefs.handedness == .left }
 
     private func exposedSpan(at idx: Int, layout: HeldHandLayout) -> CGFloat {
-        guard idx + 1 < layout.positions.count else { return layout.cardWidth }
+        let neighbor = idx + (isLeftHanded ? -1 : 1)
+        guard layout.positions.indices.contains(neighbor) else { return layout.cardWidth }
         let cur = layout.positions[idx]
-        let next = layout.positions[idx + 1]
+        let next = layout.positions[neighbor]
         if abs(next.y - cur.y) > layout.cardWidth * 0.5 {
             return layout.cardWidth
         }
@@ -900,7 +818,7 @@ struct HeldCardFan: View {
                     .zIndex(
                         swipingCardID == item.card.id
                             ? Double(cards.count + 20)
-                            : (cardSelected ? Double(cards.count + 5) : Double(idx))
+                            : (cardSelected ? Double(cards.count + 5) : Double(position.depth))
                     )
                 } else {
                     let isDimmed = dimNonPlayable && !isPlayableCard
@@ -910,7 +828,6 @@ struct HeldCardFan: View {
                         card: item.card.toPitchCard(),
                         prefs: prefs,
                         size: .hand,
-                        displayMode: .fanSideIndex,
                         pitchRole: item.pitchRole,
                         trumpSuitForAccent: trumpSuitForAccent,
                         isMandatoryKeeper: mandatoryKeeperIDs.contains(item.card.id),
@@ -919,7 +836,6 @@ struct HeldCardFan: View {
                         isDimmed: isDimmed,
                         isSelected: isSelected,
                         explicitWidth: layout.cardWidth,
-                        mirrorIndexRight: isLeftHanded,
                         pitchExchange: isPitchExchange,
                         handTone: tone,
                         directionalShadowX: isLeftHanded ? 4.5 : -4.5,
@@ -932,7 +848,7 @@ struct HeldCardFan: View {
                     )
                     .rotationEffect(.degrees(position.degrees), anchor: .bottom)
                     .position(x: position.x, y: position.y + (isDiscard ? 6 : 0))
-                    .zIndex(Double(idx))
+                    .zIndex(Double(position.depth))
                 }
             }
         }
@@ -1027,7 +943,6 @@ private struct HeldFanFocusCard: View {
             card: item.card.toPitchCard(),
             prefs: prefs,
             size: .hand,
-            displayMode: .fanSideIndex,
             pitchRole: item.pitchRole,
             trumpSuitForAccent: trumpSuitForAccent,
             isMandatoryKeeper: isMandatoryKeeper,
@@ -1036,7 +951,6 @@ private struct HeldFanFocusCard: View {
             isDimmed: false,
             isSelected: marked,
             explicitWidth: cardWidth,
-            mirrorIndexRight: isLeftHanded,
             useWarmStock: true,
             handTone: tone,
             directionalShadowX: isLeftHanded ? 4.5 : -4.5
@@ -1065,7 +979,7 @@ private struct HeldFanFocusCard: View {
                 let playableButton = Button {
                     if isSelected { onCommit() } else { onSelect() }
                 } label: {
-                    VStack(alignment: isLeftHanded ? .trailing : .leading, spacing: -2) {
+                    VStack(alignment: .leading, spacing: -2) {
                         if showTab {
                             Group {
                                 if let customTitle {
@@ -1107,8 +1021,7 @@ private struct HeldFanFocusCard: View {
                             cardWidth: cardWidth,
                             cardHeight: cardHeight,
                             tabWidth: showTab ? tabWidth : 0,
-                            tabHeight: showTab ? tabHeight : 0,
-                            alignTrailing: isLeftHanded
+                            tabHeight: showTab ? tabHeight : 0
                         )
                     )
                 }
@@ -1151,61 +1064,41 @@ private struct HeldFanFocusCard: View {
 
 // MARK: - Engraved Card Print & Back
 
-/// The exporter writes one page per illustration, then its separately placed corner.
+/// Each page is one complete card. Its position in a hand or pile only affects the view around it.
 struct PlayingCardPrint: View {
     static let deck = Bundle.main.url(forResource: "PitchDeck", withExtension: "pdf")
         .flatMap { CGPDFDocument($0 as CFURL) }
+    static let facesPerSize = 80
+    static let firstBack = 1 + facesPerSize * 3
+
     let face: PitchCard
-    let prefs: PersonalPrefs
+    let indexSize: IndexSize
+    let highContrast: Bool
     let equalJokers: Bool
-    let mirror: Bool
-    var cascade = false
-    var reserveEdge = false
-    var fanIndexCenter: CGFloat? = nil
 
     var page: Int {
+        let group = switch indexSize {
+        case .standard: 0
+        case .large: 1
+        case .extraLarge: 2
+        }
+        let start = group * Self.facesPerSize
         if let suit = face.suit, let rank = face.rank,
            let i = WireSuit.allCases.firstIndex(of: WireSuit(playingSuit: suit)) {
-            let offset = prefs.highContrast && i < 2 ? 54 : 0
-            return 1 + i * WireRank.allCases.count + rank - 2 + offset
+            let offset = highContrast && i < 2 ? 54 : 0
+            return start + 1 + i * WireRank.allCases.count + rank - 2 + offset
         }
-        return equalJokers || face == .highJoker ? 53 : 54
+        return start + (equalJokers || face == .highJoker ? 53 : 54)
     }
 
     var body: some View {
-        if let art = Self.deck?.page(at: page), let corner = Self.deck?.page(at: page + 80) {
-            let indexScale: CGFloat = prefs.indexSize == .extraLarge ? 1.10 : prefs.indexSize == .standard ? 0.94 : 1.0
+        if let art = Self.deck?.page(at: page) {
             Canvas { context, size in
                 context.withCGContext { cg in
                     let media = art.getBoxRect(.mediaBox)
                     cg.translateBy(x: 0, y: size.height)
                     cg.scaleBy(x: size.width / media.width, y: -size.height / media.height)
-                    let unit = media.width / 180
-                    cg.saveGState()
-                    if cascade {
-                        cg.translateBy(x: media.width * 0.065, y: media.height * 0.02)
-                        cg.scaleBy(x: 0.87, y: 0.74)
-                    } else if mirror {
-                        cg.translateBy(x: -28 * unit, y: 0)
-                    }
-                    if fanIndexCenter == nil { cg.drawPDFPage(art) }
-                    cg.restoreGState()
-                    guard !cascade else { return }
-
-                    // In a tight fan only the index shows, centered on the exposed strip.
-                    let inset = fanIndexCenter.map { media.width * $0 } ?? 29 * unit
-                    let anchor = mirror ? media.width - inset : inset
-                    cg.saveGState()
-                    cg.translateBy(x: anchor, y: media.height - (reserveEdge ? 8 * unit : 0))
-                    cg.scaleBy(x: indexScale, y: indexScale)
-                    cg.translateBy(x: -29 * unit, y: -media.height)
-                    cg.drawPDFPage(corner)
-                    cg.restoreGState()
-                    guard fanIndexCenter == nil else { return }
-                    cg.translateBy(x: mirror ? 30 * unit : media.width, y: 0)
-                    cg.scaleBy(x: -0.51, y: -0.51)
-                    cg.translateBy(x: 0, y: -media.height)
-                    cg.drawPDFPage(corner)
+                    cg.drawPDFPage(art)
                 }
             }
         } else {
@@ -1219,9 +1112,15 @@ struct CardBackView: View {
     var nerts: String?
     var width: CGFloat = 58
 
+    static func backPage(nertsIndex: Int?, width: CGFloat) -> Int {
+        let first = PlayingCardPrint.firstBack
+        guard let i = nertsIndex else { return first + (width < 46 ? 1 : 0) }
+        let count = nertsDecks.count
+        return first + 2 + ((i % count) + count) % count
+    }
+
     var page: Int {
-        if let nerts, let i = Self.nertsDecks.firstIndex(of: nerts) { return 163 + i }
-        return width < 46 ? 162 : 161
+        Self.backPage(nertsIndex: nerts.flatMap { Self.nertsDecks.firstIndex(of: $0) }, width: width)
     }
 
     var body: some View {

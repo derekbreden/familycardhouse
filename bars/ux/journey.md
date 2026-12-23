@@ -33,6 +33,14 @@ When a reader stops, gets confused, or leaves, record **the earliest unresolved 
   - Does **living table persistence** hold the just-finished beat (a completed trick, who kept/drew how many cards, a `31`/`Go`, a newly placed word and lookup) connected on the table long enough to catch after glancing away or finishing a remark, before naturally giving way as the next play moves on — without turning into a permanent stat overlay?
   - If they miss an animation or tap once and pause, does it cost them nothing?
 
+#### Follow one card
+
+After ordinary play, put a physical deck next to the phone. Find a two, a ten, a face card and a joker. Turn each end for end. Do both corners read the same? Switch hands in Settings. Follow one card from the deal through a first tap, a change of mind and a play or discard. Pause anywhere. Which corner do you look for? What would a regular player have to relearn?
+
+Try the largest print in a full hand, including the fourteenth card in Rolling Green. Touch each exposed rank and suit, especially at the row break. Check the same moments on the wider tables, in both hands. A correct tap target can still hide the wrong print.
+
+For the shared deck run `node --test web/solo/deck.test.mjs web/solo/rolling-green.test.mjs`. The Windows table rehearsal with `--rolling` follows a live card to the pile. The iOS app tests compare the actual ink in the two corners of every face in the bundled deck.
+
 ### 4. Multi-Generation Input Check (Personas 1, 2, 3, 4 on the same hand)
 
 - **Start:** Play one full hand of Pitch (and one live round of Nerts) across four input postures:

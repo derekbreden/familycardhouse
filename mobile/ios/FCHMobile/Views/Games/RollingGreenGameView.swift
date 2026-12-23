@@ -5,7 +5,7 @@ import FCHMobileCore
 struct RollingGreenHandLayout {
     struct Slot {
         let x, y, angle, lift: CGFloat
-        let indexCenter: CGFloat?
+        let depth: Int
     }
 
     let width: CGFloat
@@ -22,10 +22,9 @@ struct RollingGreenHandLayout {
         let mainCount = max(1, back, held - back)
         let span = width * (stacked ? 0.92 : 0.94)
         let reserve: CGFloat = inPlay && held > 0 ? 1.18 : 0
-        let stride: CGFloat = twoRows ? 0.47 : 0.44
         let cap: CGFloat = short ? 64 : twoRows ? 82 : stacked && width < 550 ? 102 : 122
         let rowSpacing: CGFloat = twoRows ? 0.96 : 0
-        let w = min(cap, span / (1 + reserve + stride * CGFloat(mainCount - 1)),
+        let w = min(cap, span / (1 + reserve + 0.35 * CGFloat(mainCount - 1)),
                     (heightLimit - 4) / (1.46 + 0.19 + rowSpacing))
         let rowGap = w * rowSpacing
         let lift = min(20, w * 0.19)
@@ -33,7 +32,8 @@ struct RollingGreenHandLayout {
         let direction: CGFloat = leftHanded ? -1 : 1
         cardWidth = w
         height = min(heightLimit, w * 1.46 + lift + rowGap + 4)
-        let step = min(w * 1.045, (span - extra - w) / CGFloat(max(1, mainCount - 1)))
+        let room = (span - extra - w) / CGFloat(max(1, mainCount - 1))
+        let step = min(room, room < w * 0.72 ? max(28, w * 0.35) : w * 1.045)
         let reach = CGFloat(mainCount - 1) * step + w
         slots = (0..<cardCount).map { index in
             let drawn = index == held
@@ -44,12 +44,14 @@ struct RollingGreenHandLayout {
             let dx = drawn ? (held > 0 ? (reach + extra - w) / 2 : 0) : offset * step - extra / 2
             let dy = drawn ? rowGap / 2 : (index < back ? 0 : rowGap)
             let tilt = drawn ? 0.8 : k
-            let indexOnly = !drawn && i < rowCount - 1 && step < w * 0.62
-            return Slot(x: (width - w) / 2 + direction * dx,
+            let rowStart = index < back ? 0 : back
+            // Align the right edges so the lower row covers the inverted index above it.
+            let align = drawn ? 0 : CGFloat(mainCount - rowCount) * step / 2
+            return Slot(x: (width - w) / 2 + direction * dx + align,
                         y: lift + 2 + dy + tilt * tilt * w * 0.035,
                         angle: direction * tilt * (twoRows ? 2.6 : 3.4),
                         lift: back > 0 && !drawn && index >= back ? w * 0.135 : lift,
-                        indexCenter: indexOnly ? min(0.25, step / (2 * w)) : nil)
+                        depth: leftHanded && !drawn ? rowStart + rowCount - 1 - i : index)
         }
     }
 }
@@ -1431,7 +1433,6 @@ struct RollingGreenGameView: View {
                     card: card,
                     prefs: prefs,
                     cardWidth: layout.cardWidth,
-                    indexCenter: slot.indexCenter,
                     isSelected: hasHandChoice && selectedCardIDs.contains(card.id),
                     isInteractive: hasHandChoice || isSummary,
                     canSwipeUp: hasHandChoice,
@@ -1443,7 +1444,7 @@ struct RollingGreenGameView: View {
                 .disabled(isActionLocked)
                 .rotationEffect(.degrees(slot.angle))
                 .offset(x: slot.x, y: slot.y)
-                .zIndex(Double(index))
+                .zIndex(Double(slot.depth))
                 .transition(.offset(y: -24).combined(with: .opacity))
             }
         }
@@ -1655,7 +1656,6 @@ private struct RollingGreenHandCardView: View {
     let card: WireCard
     let prefs: PersonalPrefs
     let cardWidth: CGFloat
-    let indexCenter: CGFloat?
     let isSelected: Bool
     let isInteractive: Bool
     let canSwipeUp: Bool
@@ -1688,17 +1688,14 @@ private struct RollingGreenHandCardView: View {
             face: card.toPitchCard(),
             prefs: prefs,
             stock: .warm,
-            cornerRadius: cornerRadius,
-            mirrorIndexRight: prefs.handedness == .left,
-            reserveTopEdge: true,
-            fanIndexCenter: isSwipingUp ? nil : indexCenter
+            cornerRadius: cornerRadius
         )
         .frame(width: cardWidth, height: cardHeight)
         .cardHandTone(canSwipeUp ? .choice : (isInteractive ? nil : .resting),
                       width: cardWidth, radius: cornerRadius, marked: highlighted)
         .overlay(shape.strokeBorder(.black.opacity(0.20), lineWidth: 0.85))
         .compositingGroup()
-        .shadow(color: .black.opacity(0.38), radius: 4, x: prefs.handedness == .left ? 3 : -3, y: 3)
+        .shadow(color: .black.opacity(0.38), radius: 4, x: -3, y: 3)
         .overlay {
             if highlighted {
                 shape

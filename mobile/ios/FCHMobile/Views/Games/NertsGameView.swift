@@ -397,7 +397,6 @@ struct NertsGameView: View {
             let centerW = max(360, size.width - (camW + 24) * 2)
             let colSpacing: CGFloat = 14
             let cardW = max(50, min(80, floor((centerW - 24 - colSpacing * 4) / 5.0)))
-            let baseCascadeStep: CGFloat = 24
             let headerH: CGFloat = 16
             let headerGap: CGFloat = 10
             let tabReserve: CGFloat = 30
@@ -430,11 +429,8 @@ struct NertsGameView: View {
                         GeometryReader { tableauGeo in
                             let maxPileLen = max(1, board.workPiles.map(\.count).max() ?? 1)
                             let cardH = cardW * 1.404
-                            let usableH = max(cardH + 18, tableauGeo.size.height - headerH - headerGap - tabReserve - 10)
-                            let adaptiveStep: CGFloat = maxPileLen <= 1
-                                ? baseCascadeStep
-                                : min(baseCascadeStep, max(13, floor((usableH - cardH) / CGFloat(maxPileLen - 1))))
-                            let maxStackH = headerH + headerGap + cardH + CGFloat(max(0, maxPileLen - 1)) * adaptiveStep + tabReserve + 12
+                            let step = ceil(cardW * 0.78)
+                            let maxStackH = headerH + headerGap + cardH + CGFloat(max(0, maxPileLen - 1)) * step + tabReserve + 12
 
                             let row = HStack(alignment: .top, spacing: colSpacing) {
                                 personalNertsPile(board: board, cardW: cardW, headerH: headerH, headerGap: headerGap, profile: profile)
@@ -445,7 +441,7 @@ struct NertsGameView: View {
                                         if case let .work(sCol, _) = selection { return sCol == col }
                                         return false
                                     }()
-                                    workColumn(col: col, pile: board.workPiles[col], cardW: cardW, step: adaptiveStep, headerH: headerH, headerGap: headerGap, profile: profile)
+                                    workColumn(col: col, pile: board.workPiles[col], cardW: cardW, step: step, headerH: headerH, headerGap: headerGap, profile: profile)
                                         .zIndex(colSelected ? 60 : 1)
                                 }
                             }
@@ -493,7 +489,6 @@ struct NertsGameView: View {
             let colSpacing: CGFloat = profile.isCompact ? 7 : 16
             let baseCardW: CGFloat = profile.isCompact ? 62 : 74
             let cardW = max(46, min(baseCardW, floor((size.width - hPad * 2 - colSpacing * 4) / 5.0)))
-            let baseCascadeStep: CGFloat = profile.isCompact ? 22 : 24
             let headerH: CGFloat = 16
             let headerGap: CGFloat = profile.isCompact ? 9 : 12
             let tabReserve: CGFloat = profile.isCompact ? 24 : 30
@@ -514,11 +509,8 @@ struct NertsGameView: View {
                     GeometryReader { tableauGeo in
                         let maxPileLen = max(1, board.workPiles.map(\.count).max() ?? 1)
                         let cardH = cardW * 1.404
-                        let usableH = max(cardH + 18, tableauGeo.size.height - headerH - headerGap - tabReserve - 12)
-                        let adaptiveStep: CGFloat = maxPileLen <= 1
-                            ? baseCascadeStep
-                            : min(baseCascadeStep, max(13, floor((usableH - cardH) / CGFloat(maxPileLen - 1))))
-                        let maxStackH = headerH + headerGap + cardH + CGFloat(max(0, maxPileLen - 1)) * adaptiveStep + tabReserve + 14
+                        let step = ceil(cardW * 0.78)
+                        let maxStackH = headerH + headerGap + cardH + CGFloat(max(0, maxPileLen - 1)) * step + tabReserve + 14
 
                         let row = HStack(alignment: .top, spacing: colSpacing) {
                             personalNertsPile(board: board, cardW: cardW, headerH: headerH, headerGap: headerGap, profile: profile)
@@ -529,7 +521,7 @@ struct NertsGameView: View {
                                     if case let .work(sCol, _) = selection { return sCol == col }
                                     return false
                                 }()
-                                workColumn(col: col, pile: board.workPiles[col], cardW: cardW, step: adaptiveStep, headerH: headerH, headerGap: headerGap, profile: profile)
+                                workColumn(col: col, pile: board.workPiles[col], cardW: cardW, step: step, headerH: headerH, headerGap: headerGap, profile: profile)
                                     .zIndex(colSelected ? 60 : 1)
                             }
                         }
@@ -575,11 +567,8 @@ struct NertsGameView: View {
                     GeometryReader { tableauGeo in
                         let maxPileLen = max(1, board.workPiles.map(\.count).max() ?? 1)
                         let cardH = cardW * 1.404
-                        let usableH = max(cardH + 14, tableauGeo.size.height - headerH - headerGap - tabReserve - 10)
-                        let adaptiveStep: CGFloat = maxPileLen <= 1
-                            ? 18
-                            : min(18, max(11, floor((usableH - cardH) / CGFloat(maxPileLen - 1))))
-                        let maxStackH = headerH + headerGap + cardH + CGFloat(max(0, maxPileLen - 1)) * adaptiveStep + tabReserve + 10
+                        let step = ceil(cardW * 0.78)
+                        let maxStackH = headerH + headerGap + cardH + CGFloat(max(0, maxPileLen - 1)) * step + tabReserve + 10
 
                         let row = HStack(alignment: .top, spacing: colSpacing) {
                             personalNertsPile(board: board, cardW: cardW, headerH: headerH, headerGap: headerGap, profile: profile)
@@ -590,7 +579,7 @@ struct NertsGameView: View {
                                     if case let .work(sCol, _) = selection { return sCol == col }
                                     return false
                                 }()
-                                workColumn(col: col, pile: board.workPiles[col], cardW: cardW, step: adaptiveStep, headerH: headerH, headerGap: headerGap, profile: profile)
+                                workColumn(col: col, pile: board.workPiles[col], cardW: cardW, step: step, headerH: headerH, headerGap: headerGap, profile: profile)
                                     .zIndex(colSelected ? 60 : 1)
                             }
                         }
@@ -755,7 +744,6 @@ struct NertsGameView: View {
                         NertsCardFaceSurface(
                             card: top.card,
                             prefs: prefs,
-                            displayMode: .fanSideIndex,
                             cardWidth: cardW,
                             cornerRadius: radius
                         )
@@ -968,7 +956,6 @@ struct NertsGameView: View {
                     NertsSwipeableCard(
                         card: top,
                         prefs: prefs,
-                        displayMode: .fanSideIndex,
                         cardWidth: cardW,
                         cornerRadius: profile.isCompact ? 6.5 : 8,
                         isPlayable: canMove,
@@ -1044,7 +1031,7 @@ struct NertsGameView: View {
         let cardRadius: CGFloat = profile.isCompact ? 6.5 : 8
         // Clamp primed upward lift on multi-card cascades so the card above's rank/suit strip stays 100% uncovered.
         let safeCascadeLift: CGFloat = pile.count > 1
-            ? min(NertsBrand.primedLift(for: cardH), max(2.0, step * 0.22))
+            ? min(NertsBrand.primedLift(for: cardH), step * 0.08)
             : NertsBrand.primedLift(for: cardH)
 
         let selectedSubstackRange: (startIdx: Int, count: Int)? = {
@@ -1168,7 +1155,6 @@ struct NertsGameView: View {
                         NertsSwipeableCard(
                             card: card,
                             prefs: prefs,
-                            displayMode: .cascadeTopStrip,
                             cardWidth: cardW,
                             cornerRadius: cardRadius,
                             isPlayable: canMove,
@@ -1270,7 +1256,6 @@ struct NertsGameView: View {
                                 NertsSwipeableCard(
                                     card: card,
                                     prefs: prefs,
-                                    displayMode: .fanSideIndex,
                                     cardWidth: cardW,
                                     cornerRadius: profile.isCompact ? 6.5 : 8,
                                     isPlayable: wasteCanMove,
@@ -1304,7 +1289,6 @@ struct NertsGameView: View {
                                 NertsCardFaceSurface(
                                     card: card,
                                     prefs: prefs,
-                                    displayMode: .fanSideIndex,
                                     cardWidth: cardW,
                                     cornerRadius: profile.isCompact ? 6.5 : 8
                                 )
@@ -1631,62 +1615,13 @@ private enum NertsBrand {
 private struct NertsCardFaceSurface: View {
     let card: WireCard
     let prefs: PersonalPrefs
-    let displayMode: CardDisplayMode
     let cardWidth: CGFloat
     let cornerRadius: CGFloat
 
-    private var face: PitchCard { card.toPitchCard() }
-
-    private var suitInk: Color {
-        switch face {
-        case let .standard(suit, _):
-            return HousePalette.suitColor(for: suit, highContrast: prefs.highContrast)
-        case .highJoker:
-            return HousePalette.jokerHighPlum
-        case .lowJoker:
-            return HousePalette.jokerLowTeal
-        }
-    }
-
     var body: some View {
-        ZStack {
-            CardPaperView(
-                face: face,
-                prefs: prefs,
-                stock: .warm,
-                cornerRadius: cornerRadius,
-                cascade: displayMode == .cascadeTopStrip,
-                reserveTopEdge: false
-            )
-
-            if displayMode == .cascadeTopStrip {
-                let stripRank = max(12.5, cardWidth * 0.245)
-                let stripPip = stripRank * 0.80
-                let isTen = face.rankLabel == "10"
-
-                VStack(spacing: 0) {
-                    HStack(spacing: 2) {
-                        Text(face.rankLabel)
-                            .font(.system(size: stripRank, weight: .heavy, design: .rounded))
-                            .tracking(isTen ? -1.8 : -0.2)
-                            .scaleEffect(x: isTen ? 0.84 : 0.95, y: 1.0, anchor: .leading)
-                            .lineLimit(1)
-                        Spacer(minLength: 2)
-                        if case let .standard(suit, _) = face {
-                            Image(systemName: suit.sfSymbolName)
-                                .font(.system(size: stripPip, weight: .bold))
-                        }
-                    }
-                    .foregroundStyle(suitInk)
-                    .padding(.horizontal, max(5, cardWidth * 0.09))
-                    .padding(.top, max(3, cardWidth * 0.048))
-
-                    Spacer(minLength: 0)
-                }
-            }
-        }
-        .frame(width: cardWidth, height: cardWidth * 1.404)
-        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        CardPaperView(face: card.toPitchCard(), prefs: prefs, stock: .warm, cornerRadius: cornerRadius)
+            .frame(width: cardWidth, height: cardWidth * 1.404)
+            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
     }
 }
 
@@ -1695,7 +1630,6 @@ private struct NertsCardFaceSurface: View {
 private struct NertsSwipeableCard: View {
     let card: WireCard
     let prefs: PersonalPrefs
-    let displayMode: CardDisplayMode
     let cardWidth: CGFloat
     let cornerRadius: CGFloat
     let isPlayable: Bool
@@ -1760,7 +1694,6 @@ private struct NertsSwipeableCard: View {
         let cardFace = NertsCardFaceSurface(
             card: card,
             prefs: prefs,
-            displayMode: displayMode,
             cardWidth: cardWidth,
             cornerRadius: cornerRadius
         )
@@ -1845,7 +1778,6 @@ private struct NertsSwipeableCard: View {
                 NertsCardFaceSurface(
                     card: card,
                     prefs: prefs,
-                    displayMode: displayMode,
                     cardWidth: cardWidth,
                     cornerRadius: cornerRadius
                 )
@@ -2409,7 +2341,6 @@ private struct NertsHomecomingFlipCard: View, Animatable {
             NertsCardFaceSurface(
                 card: card,
                 prefs: prefs,
-                displayMode: .fanSideIndex,
                 cardWidth: width,
                 cornerRadius: radius
             )

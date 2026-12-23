@@ -11,6 +11,10 @@
 [data-contrast="true"] :where(.paper.diamonds) { color: var(--blue-suit); }
 [data-contrast="true"] :where(.paper.clubs) { color: var(--green-suit); }
 
+.paper .pc-index { transform-origin: 29px 10px; }
+[data-index-size=standard] .paper .pc-index { scale: .94; }
+[data-index-size=extra_large] .paper .pc-index { scale: 1.1; }
+
 .fch-card {
   position: relative;
   width: calc(102px * var(--card-scale));
@@ -58,7 +62,7 @@
 }
 .fch-card.is-trump.trump-hearts::before, .fch-card.is-trump.trump-diamonds::before { background: var(--red); }
 .fch-card.is-trump.trump-spades::before, .fch-card.is-trump.trump-clubs::before { background: var(--card-ink); }
-.fch-card.is-trump .pc-indices > g:first-child { translate: 6px 0; }
+
 
 .fch-card.playable { cursor: pointer; }
 .fch-card.accepts-card::before {
@@ -124,26 +128,6 @@
   border-radius: 8px;
   box-shadow: 0 -2px 6px rgba(6, 16, 12, 0.34), 0 2px 5px rgba(0, 0, 0, 0.24);
 }
-.fch-card.cascade-top > .paper { inset: 21% 0 auto; height: 78%; }
-.fch-card.cascade-top .pc-art { translate: -12px 0; }
-.fch-card.cascade-top .cascade-strip {
-  position: absolute;
-  top: 3px;
-  left: 6px;
-  right: 6px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  pointer-events: none;
-}
-.fch-card.cascade-top .rk { font: 800 calc(17px * var(--card-scale))/1 ui-rounded, "SF Pro Rounded", system-ui, sans-serif; }
-.fch-card.cascade-top .rk.joker-rk { width: calc(16px * var(--card-scale)); height: calc(16px * var(--card-scale)); }
-.fch-card.cascade-top .rk.is-ten { letter-spacing: -0.1em; transform: scaleX(0.85); transform-origin: left; }
-.fch-card.cascade-top .sp { font-size: calc(15px * var(--card-scale)); line-height: 1; }
-.fch-card.cascade-top .sp.joker-sp { width: calc(13px * var(--card-scale)); height: calc(13px * var(--card-scale)); }
-.fch-card.cascade-top .sp .pip { display: block; width: 1em; }
-.fch-card.cascade-top .rk.joker-rk svg, .fch-card.cascade-top .sp.joker-sp svg { width: 100%; height: 100%; }
-
 /* Stacked Pile Depth & Deck Back Swatch */
 .fch-pile-stack { position: relative; display: inline-block; }
 .fch-pile-stack.is-stacked::before, .fch-pile-stack.is-stacked::after {
@@ -200,6 +184,7 @@
 
 /* Curved Held Hand Fan, Shared Hand-Focus Blue Edge & Stationary Play Tab */
 .fch-fan {
+  direction: ltr;
   --paper: calc(102px * var(--card-scale));
   --rim: 18px;
   --part: 10px;
@@ -222,14 +207,6 @@
 .fch-fan.short-hand { --max-step: calc(var(--paper) + 9px); --part: 3px; }
 .fch-fan.compact-tier { --paper: calc(86px * var(--card-scale)); --lift: 4px; }
 .fch-fan.compact-tier .fch-card { border-radius: 8.5px; }
-.fch-fan.left-handed { direction: rtl; }
-.fch-fan.left-handed .fch-card { box-shadow: 5px 2px 9px rgba(6, 16, 12, 0.38), 0 2px 4px rgba(0, 0, 0, 0.22); }
-.fch-fan.left-handed .fch-card.is-trump::before { left: auto; right: 0; }
-.fch-fan.left-handed .fch-card .discard-x { left: auto; right: 6px; }
-:is(.fch-fan.left-handed, [data-handedness=left] .deck-preview) .pc-art { translate: -28px 0; }
-:is(.fch-fan.left-handed, [data-handedness=left] .deck-preview) .pc-indices > g:first-child { translate: 122px 0; }
-:is(.fch-fan.left-handed, [data-handedness=left] .deck-preview) .pc-indices > g:last-child { translate: -150px 0; }
-.fch-fan.left-handed .fch-card.is-trump .pc-indices > g:first-child { translate: 116px 0; }
 
 .fch-fan-slot {
   position: relative;
@@ -242,12 +219,12 @@
 .fch-fan-slot.gap-suit { margin-inline-start: calc(var(--part) - var(--overlap)); }
 .fch-fan-slot.gap-trump { margin-inline-start: calc(2 * var(--part) - var(--overlap)); }
 .fch-fan-slot.is-selected { --offset: calc(-1 * var(--lift)); }
-.fch-fan.has-choice .fch-fan-slot.is-selected { --offset: 0px; z-index: 20 !important; }
+/* Keep adjacent ranks exposed until the player actually pulls a card out. */
+.fch-fan.has-choice .fch-fan-slot.is-selected { --offset: 0px; }
 .fch-fan-slot:has(.pulling), .fch-fan-slot.is-pulling { z-index: 25 !important; }
 .fch-fan-slot.is-discard { --offset: 6px; }
 
 .fch-fan .fch-fan-slot .fch-card { width: var(--paper); }
-.fch-fan .paper > g:last-child > g:first-child { transform-origin: 29px 15px; scale: var(--card-scale); }
 .fch-fan .fch-card.selected { box-shadow: 0 0 0 2px #fff, -4px 7px 11px #071b1780; }
 
 /* Hand-Focus Waiting Shade, Blue Playable Edge & Stationary Play Tab */
@@ -306,7 +283,6 @@
 .fch-card.has-play-tab { overflow: visible; -webkit-tap-highlight-color: transparent; }
 .fch-card.has-play-tab:not(:disabled) { touch-action: none; }
 .fch-card.has-play-tab > .paper { border-radius: inherit; }
-.fch-card.has-play-tab .pc-indices > g:first-child { transform: translateY(8px); }
 .fch-play-tab {
   display: none;
   position: absolute;
@@ -332,7 +308,6 @@
 .fch-play-tab > * { pointer-events: none; }
 .fch-play-tab-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .fch-play-tab .pip { width: 0.78em; height: 0.78em; flex: none; align-self: center; transform: translateY(-0.04em); }
-.fch-fan.left-handed .fch-play-tab { left: auto; right: -2px; }
 .fch-card.has-play-tab.selected:not(.pulling) .fch-play-tab { display: inline-flex; pointer-events: auto; cursor: pointer; }
 
 .fch-fan.has-choice .fch-card.selected:not(.pulling) {
