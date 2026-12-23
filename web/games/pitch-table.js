@@ -1,7 +1,7 @@
-import { actionCardHtml, cardName, cardParts, pitchCardRole, suitChipHtml, withTextPresentation } from './cards.js';
+import { actionCardHtml, cardName, cardParts, pitchCardRole } from './cards.js';
 import { bindRootClear, prefersReducedMotion } from './hand.js';
 import { cleanSeatLabel, element, lockActionButtons, possessive, renderSeatPod, seatsClockwiseFrom, showTableToast } from './table.js';
-import { appendPlayerNameGroup, applyPlayerNameSizing } from '../player-name.js';
+import { applyPlayerNameSizing } from '../player-name.js';
 import { back, face, pip } from './pitch-deck.js';
 import { MEDALLION_EASE, mountParlorMedallion } from './medallion.js';
 
@@ -532,7 +532,7 @@ function kittyTable(root, field, hand, view, h, ctx, me, motion, waitingForCards
     run(node, [{transform:faceAt(from,to)}, {transform:'none'}], 0, 580);
   }
   if (batch.closing) {
-    settle(field.querySelector('.pc-slip'), batch.closing.slip);
+    settle(field.closest('.pitch-surface')?.querySelector('.pc-medallion') || field.querySelector('.pc-slip'), batch.closing.slip);
     if (!batch.pass) settle(deck, batch.fromStock);
     if (!batch.flips.length) settle(waste, batch.closing.waste);
   }
@@ -848,9 +848,9 @@ function dealAndBid(table, view, me, h, hand, seats, center, myself, medallion, 
       if (held) {
         card.animate(
           [
-            { transform: `perspective(900px) translate(${x.toFixed(1)}px,${y.toFixed(1)}px) scale(0.32) rotateY(165deg)`, opacity: 0 },
-            { transform: `perspective(900px) translate(${(x * 0.55).toFixed(1)}px,${(y * 0.55 - 16).toFixed(1)}px) scale(0.68) rotateY(88deg)`, opacity: 1, offset: 0.36 },
-            { transform: 'perspective(900px) translate(0px,0px) scale(1) rotateY(0deg)', opacity: 1 },
+            { transform: `translate(${x.toFixed(1)}px,${y.toFixed(1)}px) scale(0.42) rotate(-6deg)`, opacity: 0 },
+            { transform: `translate(${(x * 0.45).toFixed(1)}px,${(y * 0.45 - 14).toFixed(1)}px) scale(0.84) rotate(1.5deg)`, opacity: 1, offset: 0.44 },
+            { transform: 'translate(0px,0px) scale(1) rotate(0deg)', opacity: 1 },
           ],
           { delay, duration: 540, fill: 'backwards', easing: MEDALLION_EASE.reveal },
         );
@@ -1184,7 +1184,7 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
         : short ? Math.min(cameraW * 0.82, h * 0.27, railFilm)
         : Math.min(cameraW * 0.95, baseCameraH + saved),
     );
-    const rowPitch = cameraH + belowH + (twoRowSeats ? (phase === 'auction' && h >= 720 ? 24 : 10) : 0);
+    const rowPitch = cameraH + belowH + (twoRowSeats ? (h >= 720 ? 22 : 10) : 0);
     const bottom = head + (twoRowSeats ? rowPitch * 2 - 6 : cameraH + belowH);
     const low = decision ? 0 : rails ? 36 : stacked ? 43 : phase === 'auction' ? 41 : 54;
     const lane = rails ? Math.max(320, w - 2 * cameraW - 28) : w * (row ? .95 : .51);
@@ -1213,6 +1213,7 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
       || phase === 'kitty' && row && hasContractCoin && field.clientHeight - bottom - reserve < 235
       || isPlaying && row && hasContractCoin && field.clientHeight - bottom < 220;
     const flyout = hasContractCoin && !tight && Boolean(bidder);
+    table.dataset.medallionDock = (hasContractCoin && tight) ? 'tight' : (hasContractCoin ? 'chair' : '');
     const captionSpace = phase === 'auction' ? (stacked ? 30 : 39) : flyout && row ? (stacked ? 42 : 46) : 0;
     const centerTop = rails ? (live ? 6 : 55) : bottom + captionSpace + 3;
     const tray = phase === 'kitty' ? Math.max(low, myself.offsetHeight + 14) + reserve : low;
@@ -1241,7 +1242,7 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
           fan.style.display = '';
           fan.classList.add('pc-dock-fan');
           const cardW = cameraW < 236 ? 19 : 21;
-          const maxFanW = Math.max(48, cameraW - 148);
+          const maxFanW = Math.max(44, cameraW - 176);
           const idealW = Math.round(cardW + Math.max(0, nCards - 1) * (nCards > 6 ? 10 : 12));
           const fanW = Math.min(maxFanW, Math.max(cardW + 4, idealW));
           fan.style.width = fanW + 'px';
@@ -1344,19 +1345,21 @@ export function mountPitch(root, view, ctx, { center, ordered, legal, trump, bid
     table.style.setProperty('--result-left',rail+'px');
     let base = low;
     const contractSize = hasContractCoin ? medallion.measureContractSize(Math.min(252, w - 16)) : null;
+    const edge = rails ? cameraW + (sixRails ? 18 : 9) : Math.min(32, Math.max(9, w * .024));
+    const tightLeft = hasContractCoin && tight && contractSize ? rail + contractSize.width + 8 : rail;
     if (ownSeat) {
       const room = area - top - caption - 6;
       const side = !row && !rails;
       ownSeat.classList.toggle('pc-small-home', stacked && w < 560 && h < 660);
       const compact = (stacked || room < size * 1.28 + backW * 1.55 + 62 || rails) && w - (rails ? cameraW * 2 : 0) >= 560;
       ownSeat.classList.toggle('pc-inline-home', compact || side && w > 1020);
-      const edge = rails ? cameraW + (sixRails ? 18 : 9) : Math.min(32, Math.max(9,w*.024));
       ownSeat.style.right = edge+'px';
       const right = edge + ownSeat.offsetWidth + 8;
-      const left = hasContractCoin && tight && contractSize ? rail + contractSize.width + 8 : rail;
-      table.style.setProperty('--turn-center',(left + (w - right - left) / 2) + 'px');
+      table.style.setProperty('--turn-center',(tightLeft + (w - right - tightLeft) / 2) + 'px');
       table.style.setProperty('--result-right', (w / 2 - right < 166 ? right : rail) + 'px');
       if (!side) base = Math.max(base, ownSeat.offsetHeight + 5);
+    } else {
+      table.style.setProperty('--turn-center', (tightLeft + (w - edge - tightLeft) / 2) + 'px');
     }
     const available = Math.max(64, area-top-base);
     const trickW = Math.max(36, Math.floor(Math.min(maxTrick, (available-caption-6)/1.46)));

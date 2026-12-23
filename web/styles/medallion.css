@@ -53,16 +53,16 @@
 }
 
 .pitch-surface[data-card-dock="tuck"] .pc-chair-score {
-  min-width: 20px;
-  padding: 1.5px 4.5px;
-  font-size: 11px;
+  min-width: 19px;
+  padding: 1.5px 4px;
+  font-size: 10.5px;
   border-radius: 4px;
 }
 
 .pc-narrow .pc-chair-score {
   min-width: 17px;
   padding: 1px 3.5px;
-  font-size: 10.5px;
+  font-size: 10px;
 }
 
 .pc-chair-score.tick-up {
@@ -111,7 +111,7 @@
   width: 158px;
   height: 158px;
   border-radius: 999px;
-  z-index: 6;
+  z-index: 3;
   pointer-events: none;
   user-select: none;
   -webkit-user-select: none;
@@ -123,6 +123,11 @@
     0 2px 4px rgba(2, 13, 9, 0.36),
     0 0 0 1px rgba(68, 46, 12, 0.55);
   transition: box-shadow 320ms ease, opacity 220ms ease;
+}
+
+.pc-medallion[data-pose="dealing"],
+.pc-medallion[data-pose="scoring"] {
+  z-index: 6;
 }
 
 .pc-medallion.is-hidden {
@@ -350,14 +355,14 @@
 
 /* Face 1: Dealing Ring (Live House Deck + Gold Pulse Caption) */
 .pc-m-face-dealing {
-  gap: 3px;
-  padding: 4px;
+  gap: 4px;
+  padding: 8px 10px;
 }
 
 .pc-m-deck-host .fch-shuffle-deck {
-  --deck-w: 56px;
-  --deck-h: 78px;
-  padding: 4px 24px 0;
+  --deck-w: var(--ring-deck-w, 52px);
+  --deck-h: var(--ring-deck-h, 72px);
+  padding: 2px 18px 0;
   gap: 0;
 }
 
@@ -369,11 +374,30 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font: 600 11px/1.15 system-ui, -apple-system, sans-serif;
-  letter-spacing: 0.02em;
+  max-width: 92%;
+  overflow: hidden;
+  font: 600 10.5px/1.15 system-ui, -apple-system, sans-serif;
+  letter-spacing: 0.01em;
   white-space: nowrap;
-  margin-top: 2px;
+  margin-top: 1px;
   color: #f6eed9;
+}
+
+.pc-medallion.is-small-ring .pc-m-dealing-caption {
+  font-size: 9px;
+  letter-spacing: -0.01em;
+}
+
+.pc-medallion.is-small-ring .pc-m-pulse {
+  width: 5px;
+  height: 5px;
+  margin-right: 4px;
+}
+
+.pc-m-dealing-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .pc-m-pulse {
@@ -405,7 +429,7 @@
   font: 700 10px/1 system-ui, -apple-system, sans-serif;
   text-transform: uppercase;
   letter-spacing: 0.12em;
-  color: rgba(22, 41, 34, 0.66);
+  color: rgba(22, 41, 34, 0.82);
 }
 
 .pc-m-bid-main {
@@ -415,26 +439,30 @@
   gap: 6px;
   white-space: nowrap;
   max-width: 100%;
+  min-width: 0;
   overflow: hidden;
 }
 
 .pc-m-bid-value {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 5px;
+  flex: none;
   font-family: var(--book);
   font-size: 20px;
   font-weight: 700;
+  font-variant-numeric: lining-nums tabular-nums;
   line-height: 1.05;
   letter-spacing: -0.02em;
   color: #162822;
 }
 
 .pc-m-bid-value .pip {
-  width: 0.86em;
-  height: 0.86em;
+  width: 0.84em;
+  height: 0.84em;
   display: inline-block;
   flex: none;
+  transform: translateY(-0.03em);
 }
 
 .pc-m-bid-value .pip.hearts,
@@ -446,8 +474,26 @@
 [data-contrast="true"] .pc-m-bid-value .pip.clubs { color: var(--green-suit); }
 
 .pc-m-bid-holder {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
   font: 600 13px/1 system-ui, -apple-system, sans-serif;
-  color: rgba(22, 40, 34, 0.80);
+  color: rgba(22, 40, 34, 0.84);
+}
+
+.pc-m-bid-holder .fch-player-name,
+.pc-m-bid-holder .pc-m-bid-meta {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pc-m-bid-sep {
+  opacity: 0.45;
+  flex: none;
 }
 
 .pc-m-bid-dots {
@@ -462,14 +508,14 @@
   height: 6.5px;
   border-radius: 50%;
   background: #162822;
-  opacity: 0.22;
+  opacity: 0.40;
   transition: transform 240ms var(--ease-verdict), opacity 200ms ease, background-color 200ms ease;
 }
 
-.pc-m-bid-dot.is-done { opacity: 0.45; }
+.pc-m-bid-dot.is-done { opacity: 0.68; }
 .pc-m-bid-dot.is-now {
   opacity: 1;
-  background: #cf8c17;
+  background: #b87309;
   transform: scale(1.38);
 }
 
@@ -517,8 +563,10 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
+  gap: 6px;
   width: auto;
+  max-width: 100%;
+  min-width: 0;
   padding: 0;
   margin: 0;
   background: transparent;
@@ -532,7 +580,8 @@
 .pc-medallion .pc-slip > span {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
+  min-width: 0;
   padding: 0;
   border: 0;
   line-height: 1;
@@ -544,36 +593,63 @@
 
 .pc-medallion .pc-slip > span + span::before {
   content: "·";
-  opacity: 0.38;
-  margin-right: 4px;
+  opacity: 0.42;
+  margin-right: 2px;
   font-weight: 700;
+  flex: none;
 }
 
 .pc-medallion .pc-slip > span:first-child b::before {
   content: none;
 }
 
+/* Isolate Parlor Medallion from legacy paper-slip `.pc-slip b` cascade (1.3em navy-blue). */
+.pc-medallion .pc-slip b {
+  font-size: inherit;
+  line-height: 1;
+  color: inherit;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  min-width: 0;
+}
+
+.pc-medallion .pc-slip .pc-c-who-cell,
+.pc-medallion .pc-slip .pc-c-partner {
+  flex: 0 1 auto;
+  overflow: hidden;
+}
+
+.pc-medallion .pc-slip .pc-c-bid-cell {
+  flex: none;
+}
+
 .pc-medallion .pc-slip .pc-c-who {
-  font: 700 12px/1 system-ui, -apple-system, sans-serif;
-  color: rgba(22, 40, 34, 0.78);
+  font: 700 max(var(--player-name-min, 10.5px), calc(12px * var(--player-name-scale, 1)))/1 system-ui, -apple-system, sans-serif;
+  color: rgba(22, 40, 34, 0.84);
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .pc-medallion .pc-slip .pc-c-bid {
   display: inline-flex;
   align-items: center;
-  gap: 2px;
+  gap: 3.5px;
   font-family: var(--book);
   font-size: 14.5px;
   font-weight: 700;
+  font-variant-numeric: lining-nums tabular-nums;
   line-height: 1;
   color: #142620;
 }
 
 .pc-medallion .pc-slip .pc-c-bid .pip {
-  width: 0.92em;
-  height: 0.92em;
+  width: 0.84em;
+  height: 0.84em;
   display: inline-block;
   flex: none;
+  transform: translateY(-0.04em);
 }
 
 .pc-medallion .pc-slip .pc-c-bid .pip.hearts,
@@ -596,22 +672,35 @@
 
 .pc-medallion .pc-slip .fch-card-token {
   display: inline-flex;
-  align-items: center;
-  gap: 0.08em;
-  font: 700 12.5px/1 system-ui, -apple-system, sans-serif;
+  align-items: baseline;
+  gap: 0.20em;
+  font: 700 13px/1 system-ui, -apple-system, sans-serif;
 }
 
 .pc-medallion .pc-slip .fch-card-token .pip {
-  width: 0.84em;
-  height: 0.84em;
+  width: 0.78em;
+  height: 0.78em;
   display: inline-block;
+  align-self: center;
   flex: none;
-  transform: none;
+  transform: translateY(-0.04em);
+}
+
+.pc-medallion .pc-slip .pc-call-note {
+  font: 600 10.5px/1 system-ui, -apple-system, sans-serif;
+  color: rgba(22, 40, 34, 0.78);
+  letter-spacing: -0.01em;
 }
 
 .pc-medallion .pc-slip .pc-c-partner {
-  font: 650 12px/1 system-ui, -apple-system, sans-serif;
-  color: #1a4736;
+  font: 650 max(var(--player-name-min, 10.5px), calc(12px * var(--player-name-scale, 1)))/1 system-ui, -apple-system, sans-serif;
+  color: #163d2e;
+}
+
+.pc-medallion .pc-slip .pc-c-partner b {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* Face 4: Stage 4 Scoring Verdict */
@@ -625,18 +714,64 @@
 .pc-m-v-lead {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 6px;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
   font-family: var(--book);
   font-size: 15px;
   font-weight: 700;
+  font-variant-numeric: lining-nums tabular-nums;
   line-height: 1.05;
 }
 
+.pc-m-v-who {
+  display: block;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.pc-m-v-sep {
+  opacity: 0.45;
+  flex: none;
+}
+
+.pc-m-v-contract {
+  display: inline-flex;
+  align-items: center;
+  gap: 3.5px;
+  flex: none;
+}
+
+.pc-m-v-label {
+  margin-right: 1px;
+}
+
+.pc-m-v-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.pc-m-v-check {
+  font-family: system-ui, -apple-system, sans-serif;
+  font-weight: 800;
+  font-size: 0.9em;
+}
+
 .pc-m-v-lead .pip {
-  width: 0.9em;
-  height: 0.9em;
+  width: 0.84em;
+  height: 0.84em;
   display: inline-block;
   flex: none;
+  transform: translateY(-0.03em);
 }
 
 .pc-medallion:not([data-verdict="set"]) .pc-m-v-lead .pip.hearts,
@@ -644,11 +779,34 @@
   color: var(--red);
 }
 
+/* Deep garnet on burnished-gold Made enamel for >= 5.2:1 WCAG AA contrast */
+.pc-medallion[data-verdict="made"] .pc-m-v-lead .pip.hearts,
+.pc-medallion[data-verdict="made"] .pc-m-v-lead .pip.diamonds {
+  color: #6d0b15;
+}
+
+[data-contrast="true"] .pc-medallion:not([data-verdict="set"]) .pc-m-v-lead .pip.diamonds {
+  color: var(--blue-suit);
+}
+
+[data-contrast="true"] .pc-medallion:not([data-verdict="set"]) .pc-m-v-lead .pip.clubs {
+  color: var(--green-suit);
+}
+
+[data-contrast="true"] .pc-medallion[data-verdict="made"] .pc-m-v-lead .pip.diamonds {
+  color: #0b3c82;
+}
+
+[data-contrast="true"] .pc-medallion[data-verdict="made"] .pc-m-v-lead .pip.clubs {
+  color: #0e4a26;
+}
+
 .pc-medallion[data-verdict="set"] .pc-m-v-lead .pip {
   color: #fff3ef;
 }
 
 .pc-m-v-pill {
+  flex: none;
   font: 800 12.5px/1 system-ui, -apple-system, sans-serif;
   padding: 4.5px 9px;
   border-radius: 999px;
@@ -715,6 +873,7 @@
   background: transparent;
   color: #162822;
   cursor: pointer;
+  text-decoration: none;
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
   user-select: none;
@@ -730,6 +889,7 @@
 #btn-start-game.pc-lobby-deal-medallion:focus-visible {
   outline: 3px solid #f4e5b5;
   outline-offset: 4px;
+  text-decoration: none;
 }
 
 .pc-deal-medallion:active:enabled:not([aria-disabled="true"]):not([data-pending="true"]),
@@ -741,7 +901,11 @@
 }
 
 .pc-deal-medallion:disabled,
-#btn-start-game.pc-lobby-deal-medallion:disabled {
+.pc-deal-medallion[aria-disabled="true"],
+.pc-deal-medallion[data-pending="true"],
+#btn-start-game.pc-lobby-deal-medallion:disabled,
+#btn-start-game.pc-lobby-deal-medallion[aria-disabled="true"],
+#btn-start-game.pc-lobby-deal-medallion[data-pending="true"] {
   cursor: default;
   opacity: 0.56;
   filter: saturate(0.45);
@@ -753,6 +917,7 @@
   .pc-deal-medallion:enabled:not([aria-disabled="true"]):not([data-pending="true"]):hover,
   #btn-start-game.pc-lobby-deal-medallion:enabled:not([aria-disabled="true"]):not([data-pending="true"]):hover {
     transform: translateY(-2px) scale(1.022);
+    text-decoration: none;
     box-shadow:
       0 14px 26px rgba(2, 13, 9, 0.54),
       0 4px 10px rgba(2, 13, 9, 0.34);
@@ -785,8 +950,8 @@
   font: 700 10px/1.15 system-ui, -apple-system, sans-serif;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: rgba(22, 41, 34, 0.66);
-  max-width: 108px;
+  color: rgba(22, 41, 34, 0.82);
+  max-width: 100px;
 }
 
 /* ============================================================================
@@ -819,6 +984,7 @@
 .pc-scoring-mat.is-clearing {
   opacity: 0;
   transform: scale(0.97);
+  pointer-events: none;
 }
 
 .pc-score-converge-row {
@@ -828,6 +994,7 @@
   justify-content: center;
   gap: 14px;
   flex-wrap: nowrap;
+  min-width: 0;
 }
 
 /* Converged Physical Won Tricks Packet */
@@ -837,12 +1004,15 @@
   align-items: center;
   gap: 5px;
   flex: none;
+  min-width: 122px;
 }
 
 .pc-won-pile {
   position: relative;
   width: 48px;
   height: 66px;
+  min-width: 44px;
+  min-height: 44px;
   padding: 0;
   border: 0;
   background: transparent;
@@ -860,9 +1030,21 @@ button.pc-won-pile {
   cursor: pointer;
 }
 
-button.pc-won-pile:disabled {
+button.pc-won-pile:disabled,
+button.pc-won-pile[aria-disabled="true"],
+button.pc-won-pile[data-pending="true"] {
   cursor: default;
   opacity: 0.76;
+}
+
+.pc-won-pile-wrap.is-interactive .pc-won-pile-caption {
+  cursor: pointer;
+}
+
+.pc-won-pile-wrap:has(button:disabled) .pc-won-pile-caption,
+.pc-won-pile-wrap:has(button[aria-disabled="true"]) .pc-won-pile-caption,
+.pc-won-pile-wrap:has(button[data-pending="true"]) .pc-won-pile-caption {
+  cursor: default;
 }
 
 button.pc-won-pile:focus-visible {
@@ -978,7 +1160,7 @@ button.pc-won-pile:focus-visible {
   flex-wrap: wrap;
   justify-content: center;
   align-items: flex-end;
-  gap: 12px 7px;
+  gap: 18px 8px;
   padding-bottom: 12px;
 }
 
@@ -1075,14 +1257,14 @@ button.pc-won-pile:focus-visible {
   transform: translateX(-50%) scale(1.12);
 }
 
-.pc-scoring-mat .pitch-point-chip.is-muted-set {
-  opacity: 0.48;
+.pc-scoring-mat .pitch-point-chip.is-muted-set .pitch-mark-face {
+  filter: saturate(0.35) brightness(0.68);
 }
 
 .pc-scoring-mat .pitch-point-chip.is-muted-set .pitch-mark-value {
-  background: rgba(112, 34, 32, 0.90);
-  color: #ffd5d0;
-  border-color: rgba(255, 175, 168, 0.36);
+  background: rgba(112, 34, 32, 0.94);
+  color: #ffe2de;
+  border-color: rgba(255, 175, 168, 0.45);
 }
 
 .pc-scoring-mat .pitch-point-chip.pitch-combined {
@@ -1096,17 +1278,20 @@ button.pc-won-pile:focus-visible {
 
 .pc-scoring-mat .pitch-point-chip.pitch-combined .pitch-mark-value {
   display: inline-flex;
-  gap: 4px;
+  gap: 3px;
   font-size: 9.5px;
   padding: 2px 5px;
+  max-width: calc(100% + 14px);
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .pc-scoring-mat button.pitch-point-chip:not(:disabled):not([aria-disabled="true"]):hover .pitch-mark-face {
+  .pc-scoring-mat button.pitch-point-chip:not(:disabled):not([aria-disabled="true"]):not([data-pending="true"]):hover .pitch-mark-face {
     transform: translateY(-2px);
     box-shadow: 0 0 0 2px rgba(255, 223, 151, 0.90), 0 6px 14px rgba(2, 16, 12, 0.50);
   }
-  .pc-scoring-mat button.pitch-point-chip:not(:disabled):not([aria-disabled="true"]):hover .pitch-mark-value {
+  .pc-scoring-mat button.pitch-point-chip:not(.is-counting):not(:disabled):not([aria-disabled="true"]):not([data-pending="true"]):hover .pitch-mark-value {
     border-color: #ffe39c;
     color: #fff5d4;
   }
@@ -1206,6 +1391,17 @@ button.pc-won-pile:focus-visible {
   transform: rotateY(180deg);
 }
 
+.pc-phys-side > .pitch-mark-face {
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border-radius: 7px;
+  font-family: var(--book);
+  font-size: 13px;
+  font-weight: 700;
+  box-shadow: none;
+}
+
 .pc-phys-side > svg,
 .pc-phys-side .pc-paper,
 .pc-phys-side .pc-paper .paper {
@@ -1267,20 +1463,23 @@ button.pc-won-pile:focus-visible {
     border-radius: 16px;
   }
   .pc-score-converge-row {
-    gap: 10px;
+    gap: 8px;
+  }
+  .pc-won-pile-wrap {
+    min-width: 84px;
   }
   .pc-score-divider {
     display: none;
   }
   .pc-scoring-mat .pitch-felt-marks {
-    gap: 10px 5px;
+    gap: 16px 6px;
     padding-bottom: 10px;
   }
   .pc-scoring-mat .pitch-point-chip {
-    --score-card-w: 42px;
+    --score-card-w: 44px;
   }
   .pc-scoring-mat:has(.pc-hands-down) .pitch-point-chip {
-    --score-card-w: 39px;
+    --score-card-w: 44px;
   }
   .pc-scoring-mat .pc-hands-down {
     font-size: 12.5px;
@@ -1293,33 +1492,37 @@ button.pc-won-pile:focus-visible {
     --size: 21px;
   }
   .pc-won-pile {
-    width: 36px;
-    height: 50px;
+    width: 44px;
+    height: 58px;
   }
   .pc-won-pile-caption {
     font-size: 9.5px;
     padding: 2px 6px;
-    max-width: 142px;
+    max-width: 126px;
   }
   .pc-won-pile-progress {
     width: 78px;
   }
   .pc-medallion-slot[data-slot="scoring"] {
-    flex: 1 1 176px;
+    flex: 1 1 180px;
     min-width: 156px;
-    max-width: 230px;
+    max-width: 256px;
     height: 44px;
   }
   .pc-medallion[data-pose="scoring"] .pc-m-face-verdict {
-    gap: 6px;
-    padding: 3px 10px;
+    gap: 5px;
+    padding: 3px 8px;
   }
   .pc-medallion[data-pose="scoring"] .pc-m-v-lead {
-    font-size: 13px;
+    font-size: 12.5px;
+    gap: 4px;
+  }
+  .pc-medallion[data-pose="scoring"] .pc-m-v-who {
+    font-size: 12px;
   }
   .pc-medallion[data-pose="scoring"] .pc-m-v-pill {
     font-size: 11px;
-    padding: 3.5px 7px;
+    padding: 3px 7px;
   }
   .pc-deal-medallion {
     width: 114px;
@@ -1327,8 +1530,16 @@ button.pc-won-pile:focus-visible {
     min-width: 114px;
     min-height: 114px;
   }
+  .pc-deal-medallion .pc-deal-medallion-body {
+    gap: 3px;
+    padding: 16px;
+  }
   .pc-deal-medallion .pc-deal-word {
     font-size: 21px;
+  }
+  .pc-deal-medallion .pc-deal-sub {
+    font-size: 8.5px;
+    max-width: 74px;
   }
 }
 
@@ -1338,11 +1549,11 @@ button.pc-won-pile:focus-visible {
     gap: 6px;
   }
   .pc-scoring-mat .pitch-point-chip {
-    --score-card-w: 40px;
+    --score-card-w: 44px;
   }
   .pc-won-pile {
-    width: 36px;
-    height: 50px;
+    width: 44px;
+    height: 56px;
   }
   .pc-medallion-slot[data-slot="scoring"] {
     height: 44px;
@@ -1353,8 +1564,16 @@ button.pc-won-pile:focus-visible {
     min-width: 106px;
     min-height: 106px;
   }
+  .pc-deal-medallion .pc-deal-medallion-body {
+    gap: 2px;
+    padding: 15px;
+  }
   .pc-deal-medallion .pc-deal-word {
-    font-size: 20px;
+    font-size: 19.5px;
+  }
+  .pc-deal-medallion .pc-deal-sub {
+    font-size: 8px;
+    max-width: 68px;
   }
 }
 
@@ -1371,10 +1590,15 @@ button.pc-won-pile:focus-visible {
   .pc-scoring-mat,
   .pc-won-pile,
   .pc-scoring-mat .pitch-point-chip,
+  .pc-scoring-mat .pitch-mark-face,
   .pc-scoring-mat .pitch-mark-value,
   .pc-m-bid-dot,
   .pc-m-v-pill {
     transition-duration: 0.01ms !important;
+  }
+  .pc-chair-score.tick-up,
+  .pc-chair-score.tick-down {
+    transform: none !important;
   }
   .pc-medallion[data-pose="dealing"] .pc-m-pulse,
   .is-sheening > .pc-medallion-sheen::after,

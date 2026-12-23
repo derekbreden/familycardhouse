@@ -102,6 +102,7 @@
       const hash = isPublicLinkLive() ? '' : '#testflight';
       history.pushState(null, '', location.pathname + location.search + hash);
       renderView('testflight');
+      if (e.detail === 0) switchToEmail?.focus();
     });
   }
 
@@ -147,6 +148,7 @@
           sentEmail = data.email || email;
           if (sentEmailEl) sentEmailEl.textContent = sentEmail;
           renderView('email');
+          resetBtn?.focus();
           return;
         }
         if (res.status === 429) {
@@ -155,6 +157,7 @@
         }
         if (data.error === 'invalid_email') {
           setError('Enter a valid email address.');
+          emailInput?.focus();
           return;
         }
         setError('Could not send just now — try again, or join directly through TestFlight.');

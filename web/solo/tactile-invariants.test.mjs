@@ -42,6 +42,9 @@ const UI_SOURCE_FILES = [
   'web/games/medallion.js',
   'site/index.html',
   'site/store.js',
+  'site/ios-beta.html',
+  'site/ios-beta.js',
+  'site/android-beta.html',
   'mobile/android/web/index.html',
   'mobile/android/web/invites.js',
 ];
@@ -479,4 +482,44 @@ test('light mode sheets preserve readable contrast on disabled buttons', async (
       && /\bcolor\s*:/i.test(rule.body)
   );
   assert.ok(hasLightSheetDisabled, 'web/styles/chrome.css must define high-contrast [data-theme="light"] .sheet button:disabled styling');
+});
+
+test('Parlor Medallion guards inert clearing, slip cascade isolation, 4-color verdict suits, and tight-mode clearance', async () => {
+  const [medCss, medJs, pitchCss, respCss] = await Promise.all([
+    readCss('web/styles/medallion.css'),
+    readCss('web/games/medallion.js'),
+    readCss('web/styles/pitch.css'),
+    readCss('web/styles/responsive.css'),
+  ]);
+  const medRules = parseCssRules(medCss, 'web/styles/medallion.css');
+  const pitchRules = parseCssRules(pitchCss, 'web/styles/pitch.css');
+  const respRules = parseCssRules(respCss, 'web/styles/responsive.css');
+
+  assert.ok(
+    medRules.some(r => /\.pc-scoring-mat\.is-clearing\b/.test(r.selector) && /\bpointer-events\s*:\s*none\b/i.test(r.body)),
+    'web/styles/medallion.css must set pointer-events: none on .pc-scoring-mat.is-clearing'
+  );
+  assert.ok(
+    /\bscoringMat\.inert\s*=\s*true\b/.test(medJs),
+    'web/games/medallion.js must set scoringMat.inert = true when Stage 5 clears the scoring mat'
+  );
+  assert.ok(
+    medRules.some(r => /\.pc-medallion\s+\.pc-slip\s+b\b/.test(r.selector) && /\bfont-size\s*:\s*inherit\b/i.test(r.body) && /\bcolor\s*:\s*inherit\b/i.test(r.body)),
+    'web/styles/medallion.css must isolate .pc-medallion .pc-slip b from legacy 1.3em navy paper-slip styles'
+  );
+  assert.ok(
+    medRules.some(r => /\[data-contrast="true"\]/.test(r.selector) && /\.pc-m-v-lead\b/.test(r.selector)),
+    'web/styles/medallion.css must include [data-contrast="true"] 4-color suit overrides on Face 4 verdict pips'
+  );
+  assert.ok(
+    medRules.some(r => /\.pc-deal-medallion\[aria-disabled="true"\]/.test(r.selector) && /\bcursor\s*:\s*default\b/i.test(r.body))
+      && medRules.some(r => /button\.pc-won-pile\[aria-disabled="true"\]/.test(r.selector) && /\bcursor\s*:\s*default\b/i.test(r.body)),
+    'web/styles/medallion.css must reset cursor: default on [aria-disabled="true"] / [data-pending="true"] medallions and Won tricks buttons'
+  );
+  assert.ok(
+    pitchRules.some(r => /\[data-medallion-dock="tight"\]/.test(r.selector) && /\.pc-waste\b/.test(r.selector))
+      && pitchRules.some(r => /\[data-medallion-dock="tight"\]/.test(r.selector) && /\.pc-self\b/.test(r.selector))
+      && respRules.some(r => /\[data-medallion-dock="tight"\]/.test(r.selector) && /\.pc-self\b/.test(r.selector)),
+    'pitch.css and responsive.css must bind tight-mode clearance to [data-medallion-dock="tight"]'
+  );
 });

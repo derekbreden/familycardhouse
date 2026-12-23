@@ -160,6 +160,11 @@ enum ParlorMedallionPalette {
     static let setPillBg = Color(red: 255 / 255, green: 246 / 255, blue: 242 / 255)
     static let setPillInk = Color(red: 155 / 255, green: 28 / 255, blue: 24 / 255)
 
+    // High-contrast suit inks for warm gold (.made) & amber (.short) enamel (>= 4.5:1 AA)
+    static let enamelRedSuit = Color(red: 109 / 255, green: 11 / 255, blue: 21 / 255)      // #6D0B15
+    static let enamelClubSuit = Color(red: 15 / 255, green: 76 / 255, blue: 42 / 255)      // #0F4C2A
+    static let enamelDiamondSuit = Color(red: 13 / 255, green: 52 / 255, blue: 120 / 255)  // #0D3478
+
     // Shared accents
     static let activeDotGold = Color(red: 207 / 255, green: 140 / 255, blue: 23 / 255)
     static let pulseGold = Color(red: 244 / 255, green: 185 / 255, blue: 66 / 255)
@@ -170,19 +175,36 @@ enum ParlorMedallionPalette {
     static let antiqueBorder = Color(red: 236 / 255, green: 204 / 255, blue: 134 / 255)
 }
 
-// MARK: - Tactile Medallion ButtonStyle (Never .plain!)
+// MARK: - Tactile Medallion & Card Press Styles
 
 struct ParlorMedallionButtonStyle: ButtonStyle {
+    var isInteractive: Bool = true
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
-        let pressed = configuration.isPressed && isEnabled
+        let active = isInteractive && isEnabled
+        let pressed = configuration.isPressed && active
         configuration.label
             .scaleEffect(pressed && !reduceMotion ? 0.965 : 1.0)
             .brightness(pressed ? -0.025 : 0)
-            .opacity(isEnabled ? 1.0 : 0.48)
+            .opacity(isInteractive ? (isEnabled ? 1.0 : 0.48) : 1.0)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: pressed)
+    }
+}
+
+struct TableCardPressStyle: ButtonStyle {
+    var scale: CGFloat = 0.97
+    var isInteractive: Bool = true
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        let pressed = isInteractive && isEnabled && configuration.isPressed
+        configuration.label
+            .scaleEffect(pressed && !reduceMotion ? scale : 1.0)
+            .brightness(pressed ? -0.04 : 0)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: pressed)
     }
 }
 
@@ -201,9 +223,11 @@ struct ParlorMedallionView: View {
     var onTap: (() -> Void)? = nil
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var sheenProgress: CGFloat = -0.8
+    @State private var sheenProgress: CGFloat = -0.85
     @State private var sheenVisible = false
+    @State private var sheenGeneration = 0
     @State private var bloomScale: CGFloat = 1.0
+    @State private var bloomGeneration = 0
     @State private var pulseExpanded = false
 
     private var enamelInset: CGFloat {
@@ -246,29 +270,42 @@ struct ParlorMedallionView: View {
             )
             .animation(ParlorMotion.cardToss(duration: ParlorMotion.liftDuration, reduceMotion: reduceMotion), value: isLifted)
 
-        Group {
-            if let onTap {
-                Button {
-                    HouseHaptics.medium()
-                    onTap()
-                } label: {
-                    medallionBody
-                        .contentShape(RoundedRectangle(cornerRadius: outerRadius, style: .continuous))
-                }
-                .buttonStyle(ParlorMedallionButtonStyle())
-            } else {
-                medallionBody
-                    .allowsHitTesting(false)
-            }
+        Button {
+            guard let onTap else { return }
+            HouseHaptics.medium()
+            onTap()
+        } label: {
+            medallionBody
+                .contentShape(RoundedRectangle(cornerRadius: outerRadius, style: .continuous))
         }
+        .buttonStyle(ParlorMedallionButtonStyle(isInteractive: onTap != nil))
+        .disabled(onTap == nil)
+        .allowsHitTesting(onTap != nil)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityLabelOverride ?? computedAccessibilityLabel)
         .accessibilityAddTraits(onTap != nil ? .isButton : [])
+        .accessibilityRemoveTraits(onTap == nil ? .isButton : [])
         .onChange(of: sheenToken) { _, _ in
             runSheenSweep()
         }
         .onChange(of: verdictBloomToken) { _, _ in
             runVerdictBloom()
+        }
+        .onChange(of: reduceMotion) { _, reduced in
+            if reduced {
+                sheenGeneration += 1
+                bloomGeneration += 1
+                sheenVisible = false
+                bloomScale = 1.0
+                pulseExpanded = false
+            }
+        }
+        .onDisappear {
+            sheenGeneration += 1
+            bloomGeneration += 1
+            sheenVisible = false
+            bloomScale = 1.0
+            pulseExpanded = false
         }
     }
 
@@ -531,31 +568,50 @@ struct ParlorMedallionView: View {
 
     private func dealFace(title: String, subtitle: String) -> some View {
         let diameter = min(width, height)
-        let titleSize = max(18, min(28, diameter * (title.count > 6 ? 0.145 : 0.18)))
-        let subSize = max(8.5, min(11, diameter * 0.068))
-        return VStack(spacing: 4) {
+        let innerDiameter = max(48, diameter - enamelInset * 2)
+        let pipSize = max(9.5, diameter * 0.075)
+        let pipInset = max(7, diameter * 0.062)
+        let dialInset = pipInset + pipSize * 1.15
+        let dialDiameter = max(54, innerDiameter - dialInset * 2)
+        let safeTextW = dialDiameter * 0.88
+        let titleFactor: CGFloat = title.count > 12 ? 0.112 : (title.count > 6 ? 0.135 : 0.175)
+        let titleSize = max(13, min(26, diameter * titleFactor))
+        let subSize = max(8, min(10.5, diameter * 0.064))
+        return VStack(spacing: 3) {
             Text(title)
                 .font(.system(size: titleSize, weight: .bold, design: .serif))
                 .foregroundStyle(ParlorMedallionPalette.porcelainInk)
                 .lineLimit(2)
-                .minimumScaleFactor(0.72)
+                .minimumScaleFactor(0.62)
                 .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
             if !subtitle.isEmpty {
                 Text(subtitle.uppercased())
                     .font(.system(size: subSize, weight: .semibold))
-                    .tracking(0.6)
-                    .foregroundStyle(ParlorMedallionPalette.porcelainInk.opacity(0.62))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.72)
+                    .tracking(0.45)
+                    .foregroundStyle(ParlorMedallionPalette.porcelainInk.opacity(0.82))
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.68)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(.horizontal, max(16, diameter * 0.14))
+        .frame(maxWidth: safeTextW, maxHeight: dialDiameter * 0.84)
     }
 
     private func dealingFace(headline: String, deckActive: Bool) -> some View {
         let diameter = min(width, height)
-        let deckW = max(34, min(52, diameter * 0.285))
-        return VStack(spacing: 2) {
+        let innerDiameter = max(60, diameter - enamelInset * 2 - 6)
+        let deckW = max(26, min(46, diameter * 0.245))
+        let deckScale: CGFloat = diameter < 140 ? 0.78 : 0.84
+        let deckFrameH = deckActive ? round((deckW * 1.404 + 14) * deckScale) : 0
+        let headlineYOffset = deckActive ? (deckFrameH * 0.5 + 8) : 0
+        let radius = innerDiameter * 0.5
+        let chordW = headlineYOffset < radius
+            ? 2 * sqrt(max(0, radius * radius - headlineYOffset * headlineYOffset))
+            : innerDiameter * 0.72
+        let safeHeadlineW = max(64, min(innerDiameter * 0.86, chordW - 10))
+        return VStack(spacing: diameter < 140 ? 2 : 3) {
             if deckActive {
                 RiffleShuffleDeckView(
                     cardWidth: deckW,
@@ -563,14 +619,14 @@ struct ParlorMedallionView: View {
                     continuous: !reduceMotion,
                     cycleDuration: 1.15
                 )
-                .scaleEffect(0.86)
-                .frame(height: deckW * 1.404 + 6)
+                .scaleEffect(deckScale)
+                .frame(width: min(innerDiameter * 0.82, deckW * 2.42 * deckScale), height: deckFrameH)
                 .rotationEffect(.degrees(2))
             }
-            HStack(spacing: 5) {
+            HStack(spacing: 4) {
                 Circle()
                     .fill(ParlorMedallionPalette.pulseGold)
-                    .frame(width: 6, height: 6)
+                    .frame(width: 5.5, height: 5.5)
                     .scaleEffect(reduceMotion ? 1.0 : (pulseExpanded ? 1.24 : 0.86))
                     .opacity(reduceMotion ? 0.95 : (pulseExpanded ? 1.0 : 0.65))
                     .onAppear {
@@ -579,15 +635,18 @@ struct ParlorMedallionView: View {
                             pulseExpanded = true
                         }
                     }
+                    .onDisappear {
+                        pulseExpanded = false
+                    }
                 Text(headline)
-                    .font(.system(size: max(10, min(12, diameter * 0.068)), weight: .semibold))
-                    .tracking(0.25)
+                    .font(.system(size: max(9.5, min(11.5, diameter * 0.066)), weight: .semibold))
+                    .tracking(0.15)
                     .foregroundStyle(ParlorMedallionPalette.baizeInk)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.75)
+                    .minimumScaleFactor(0.68)
             }
+            .frame(maxWidth: safeHeadlineW)
         }
-        .padding(.horizontal, 10)
     }
 
     private func biddingFace(
@@ -607,42 +666,43 @@ struct ParlorMedallionView: View {
                     Text(kicker.uppercased())
                         .font(.system(size: 9.5, weight: .bold))
                         .tracking(1.1)
-                        .foregroundStyle(ParlorMedallionPalette.porcelainInk.opacity(0.65))
+                        .foregroundStyle(ParlorMedallionPalette.porcelainInk.opacity(0.82))
                     HStack(spacing: 3) {
                         Text(mainText)
                             .font(.system(size: 15, weight: .bold, design: .serif))
                             .foregroundStyle(ParlorMedallionPalette.porcelainInk)
                         if let suit {
                             Image(systemName: suit.playingSuit.sfSymbolName)
-                                .font(.system(size: 13.5, weight: .bold))
+                                .font(.system(size: 15 * 0.80, weight: .bold))
                                 .foregroundStyle(HousePalette.suitColor(for: suit.playingSuit, highContrast: highContrast))
                         }
                     }
                     if let holder, !holder.isEmpty {
                         Text("· \(holder)")
                             .font(.system(size: 12.5, weight: .semibold))
-                            .foregroundStyle(ParlorMedallionPalette.porcelainInk.opacity(0.78))
+                            .foregroundStyle(ParlorMedallionPalette.porcelainInk.opacity(0.84))
                     }
                 }
                 .lineLimit(1)
                 .minimumScaleFactor(0.74)
                 .padding(.horizontal, 14)
             } else {
+                let mainFontSize: CGFloat = compact ? 17 : 21
                 VStack(spacing: compact ? 2.5 : 4) {
                     Text(kicker.uppercased())
                         .font(.system(size: compact ? 9 : 10, weight: .bold))
                         .tracking(1.25)
-                        .foregroundStyle(ParlorMedallionPalette.porcelainInk.opacity(0.65))
+                        .foregroundStyle(ParlorMedallionPalette.porcelainInk.opacity(0.82))
                         .lineLimit(1)
 
                     HStack(alignment: .firstTextBaseline, spacing: 5) {
-                        HStack(spacing: 2.5) {
+                        HStack(spacing: 3) {
                             Text(mainText)
-                                .font(.system(size: compact ? 17 : 21, weight: .bold, design: .serif))
+                                .font(.system(size: mainFontSize, weight: .bold, design: .serif))
                                 .foregroundStyle(ParlorMedallionPalette.porcelainInk)
                             if let suit {
                                 Image(systemName: suit.playingSuit.sfSymbolName)
-                                    .font(.system(size: compact ? 15 : 18.5, weight: .bold))
+                                    .font(.system(size: mainFontSize * 0.80, weight: .bold))
                                     .foregroundStyle(HousePalette.suitColor(for: suit.playingSuit, highContrast: highContrast))
                             }
                         }
@@ -652,7 +712,7 @@ struct ParlorMedallionView: View {
                             let holderMin = CGFloat(PlayerName.minimumScaleFactor(for: holder, nominalSize: Double(holderSize)))
                             Text("· \(holder)")
                                 .font(.system(size: holderSize, weight: .semibold))
-                                .foregroundStyle(ParlorMedallionPalette.porcelainInk.opacity(0.78))
+                                .foregroundStyle(ParlorMedallionPalette.porcelainInk.opacity(0.84))
                                 .lineLimit(1)
                                 .minimumScaleFactor(holderMin)
                         }
@@ -689,24 +749,25 @@ struct ParlorMedallionView: View {
         compact: Bool
     ) -> some View {
         let baseFont: CGFloat = compact ? 12.5 : 14.5
+        let bidFont = baseFont + 1.5
         return HStack(spacing: compact ? 4.5 : 6) {
             if let bidderName, !bidderName.isEmpty {
                 let nameSize = CGFloat(PlayerName.displayFontSize(for: bidderName, preferred: Double(compact ? 11.5 : 12.5)))
                 let nameMin = CGFloat(PlayerName.minimumScaleFactor(for: bidderName, nominalSize: Double(nameSize)))
                 Text(bidderName)
                     .font(.system(size: nameSize, weight: .bold))
-                    .foregroundStyle(ParlorMedallionPalette.porcelainInk.opacity(0.78))
+                    .foregroundStyle(ParlorMedallionPalette.porcelainInk.opacity(0.84))
                     .lineLimit(1)
                     .minimumScaleFactor(nameMin)
             }
 
-            HStack(spacing: 1.5) {
+            HStack(spacing: 2.5) {
                 Text(bidText)
-                    .font(.system(size: baseFont + 1.5, weight: .bold, design: .serif))
+                    .font(.system(size: bidFont, weight: .bold, design: .serif))
                     .foregroundStyle(ParlorMedallionPalette.porcelainInk)
                 if let trump {
                     Image(systemName: trump.playingSuit.sfSymbolName)
-                        .font(.system(size: baseFont, weight: .bold))
+                        .font(.system(size: bidFont * 0.80, weight: .bold))
                         .foregroundStyle(HousePalette.suitColor(for: trump.playingSuit, highContrast: highContrast))
                 }
             }
@@ -728,7 +789,7 @@ struct ParlorMedallionView: View {
                     HStack(spacing: 2.5) {
                         Text("Call")
                             .font(.system(size: baseFont - 1.5, weight: .semibold))
-                            .foregroundStyle(ParlorMedallionPalette.porcelainInk.opacity(0.72))
+                            .foregroundStyle(ParlorMedallionPalette.porcelainInk.opacity(0.82))
                         InlineCardToken(
                             rank: parsed.rank,
                             suit: parsed.suit,
@@ -750,12 +811,12 @@ struct ParlorMedallionView: View {
                 if !names.isEmpty {
                     contractSeparator
                     let joined = names.joined(separator: " & ")
-                    let pSize = CGFloat(PlayerName.displayFontSize(for: names.first ?? joined, preferred: Double(baseFont - 1)))
-                    let pMin = CGFloat(PlayerName.minimumScaleFactor(for: names.first ?? joined, nominalSize: Double(pSize)))
+                    let pSize = CGFloat(PlayerName.displayFontSize(for: joined, preferred: Double(baseFont - 1)))
+                    let pMin = CGFloat(PlayerName.minimumScaleFactor(for: joined, nominalSize: Double(pSize)))
                     HStack(spacing: 2.5) {
                         Text("w/")
                             .font(.system(size: baseFont - 2, weight: .semibold))
-                            .foregroundStyle(ParlorMedallionPalette.porcelainInk.opacity(0.65))
+                            .foregroundStyle(ParlorMedallionPalette.porcelainInk.opacity(0.82))
                         Text(joined)
                             .font(.system(size: pSize, weight: .bold))
                             .foregroundStyle(ParlorMedallionPalette.porcelainInk)
@@ -792,10 +853,22 @@ struct ParlorMedallionView: View {
 
         let suitColor: Color = {
             guard let suit else { return leadColor }
-            if verdict == .set {
+            switch verdict {
+            case .set:
                 return ParlorMedallionPalette.setInk
+            case .made, .short:
+                if highContrast {
+                    switch suit.playingSuit {
+                    case .hearts:   return ParlorMedallionPalette.enamelRedSuit
+                    case .clubs:    return ParlorMedallionPalette.enamelClubSuit
+                    case .diamonds: return ParlorMedallionPalette.enamelDiamondSuit
+                    case .spades:   return leadColor
+                    }
+                }
+                return suit.playingSuit.isRedStandard ? ParlorMedallionPalette.enamelRedSuit : leadColor
+            case .counting:
+                return HousePalette.suitColor(for: suit.playingSuit, highContrast: highContrast)
             }
-            return HousePalette.suitColor(for: suit.playingSuit, highContrast: highContrast)
         }()
 
         let pillBg: Color = switch verdict {
@@ -813,24 +886,26 @@ struct ParlorMedallionView: View {
         }
 
         let compact = width < 224
+        let leadFontSize: CGFloat = compact ? 14 : 15.5
         return HStack(spacing: compact ? 6 : 9) {
-            HStack(spacing: 2) {
+            HStack(spacing: 3) {
                 Text(leadText)
-                    .font(.system(size: compact ? 14 : 15.5, weight: .bold, design: .serif))
+                    .font(.system(size: leadFontSize, weight: .bold, design: .serif))
                     .foregroundStyle(leadColor)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.74)
+                    .minimumScaleFactor(0.72)
                 if let suit {
                     Image(systemName: suit.playingSuit.sfSymbolName)
-                        .font(.system(size: compact ? 13 : 14.5, weight: .bold))
+                        .font(.system(size: leadFontSize * 0.80, weight: .bold))
                         .foregroundStyle(suitColor)
                 }
                 if !leadSuffix.isEmpty {
                     Text(leadSuffix)
-                        .font(.system(size: compact ? 14 : 15.5, weight: .bold, design: .serif))
+                        .font(.system(size: leadFontSize, weight: .bold, design: .serif))
                         .foregroundStyle(leadColor)
+                        .padding(.leading, 2)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.74)
+                        .minimumScaleFactor(0.72)
                 }
             }
 
@@ -881,25 +956,35 @@ struct ParlorMedallionView: View {
 
     private func runSheenSweep() {
         guard !reduceMotion else { return }
-        sheenVisible = true
+        sheenGeneration += 1
+        let gen = sheenGeneration
         sheenProgress = -0.85
-        withAnimation(.timingCurve(0.28, 0.05, 0.25, 1.0, duration: 1.15)) {
-            sheenProgress = 1.65
-        }
+        sheenVisible = true
         Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(16))
+            guard sheenGeneration == gen, !reduceMotion else { return }
+            withAnimation(.timingCurve(0.28, 0.05, 0.25, 1.0, duration: 1.15)) {
+                sheenProgress = 1.65
+            }
             try? await Task.sleep(for: .milliseconds(1200))
+            guard sheenGeneration == gen else { return }
             sheenVisible = false
         }
     }
 
     private func runVerdictBloom() {
         guard !reduceMotion else { return }
+        bloomGeneration += 1
+        let gen = bloomGeneration
         bloomScale = 0.95
-        withAnimation(ParlorMotion.weightedVerdict(duration: 0.36, reduceMotion: false)) {
-            bloomScale = 1.06
-        }
         Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(16))
+            guard bloomGeneration == gen, !reduceMotion else { return }
+            withAnimation(ParlorMotion.weightedVerdict(duration: 0.36, reduceMotion: false)) {
+                bloomScale = 1.06
+            }
             try? await Task.sleep(for: .milliseconds(330))
+            guard bloomGeneration == gen else { return }
             withAnimation(ParlorMotion.weightedVerdict(duration: 0.30, reduceMotion: false)) {
                 bloomScale = 1.0
             }
@@ -925,7 +1010,7 @@ struct LobbyDealMedallionButton: View {
             height: diameter,
             cornerRadius: diameter / 2,
             sheenToken: sheenToken,
-            accessibilityLabelOverride: accessibilityLabel ?? "\(title), \(subtitle)",
+            accessibilityLabelOverride: accessibilityLabel ?? (subtitle.isEmpty ? title : "\(title), \(subtitle)"),
             onTap: {
                 sheenToken += 1
                 action()
@@ -937,7 +1022,7 @@ struct LobbyDealMedallionButton: View {
 // MARK: - Persistent Physical Won Tricks Stack
 
 struct ParlorWonTricksStackView: View {
-    var cardWidth: CGFloat = 46
+    var cardWidth: CGFloat = 42
     var isLifted: Bool = false
     var showCaption: Bool = true
     var caption: String = "Won tricks"
@@ -948,10 +1033,34 @@ struct ParlorWonTricksStackView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    private static let outerPad: CGFloat = 3
+    private static let stackSpacing: CGFloat = 3
+    private static let captionHeight: CGFloat = 16
+    private static let progressHeight: CGFloat = 2
+    private static let hintHeight: CGFloat = 18
+    private static let footerSpacing: CGFloat = 2
+    private static var footerHeight: CGFloat {
+        captionHeight + footerSpacing + progressHeight + footerSpacing + hintHeight
+    }
+
+    static func totalHeight(cardWidth: CGFloat) -> CGFloat {
+        let cardHeight = round(cardWidth * 1.38)
+        let deckBoxH = cardHeight + 6
+        return outerPad * 2 + deckBoxH + stackSpacing + footerHeight
+    }
+
+    static func deckCenterOffsetFromTop(cardWidth: CGFloat) -> CGFloat {
+        let cardHeight = round(cardWidth * 1.38)
+        let deckBoxH = cardHeight + 6
+        return outerPad + deckBoxH / 2
+    }
+
     private var cardHeight: CGFloat { round(cardWidth * 1.38) }
 
     var body: some View {
-        let stackContent = VStack(spacing: 5) {
+        let hasHint = showCaption && !(hintText?.isEmpty ?? true)
+        let hasProgress = showCaption && progress != nil
+        let stackContent = VStack(spacing: Self.stackSpacing) {
             ZStack {
                 CardBackView(width: cardWidth)
                     .rotationEffect(.degrees(-4.5))
@@ -976,57 +1085,67 @@ struct ParlorWonTricksStackView: View {
             .offset(y: isLifted ? -4 : 0)
             .animation(ParlorMotion.cardToss(duration: ParlorMotion.liftDuration, reduceMotion: reduceMotion), value: isLifted)
 
-            if showCaption {
-                VStack(spacing: 3) {
-                    Text(caption)
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(Color(red: 242 / 255, green: 236 / 255, blue: 222 / 255).opacity(0.90))
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2.5)
-                        .background(Color(red: 6 / 255, green: 20 / 255, blue: 15 / 255).opacity(0.76), in: Capsule(style: .circular))
-                        .fixedSize()
+            VStack(spacing: Self.footerSpacing) {
+                Text(caption)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(Color(red: 242 / 255, green: 236 / 255, blue: 222 / 255).opacity(0.92))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .background(Color(red: 6 / 255, green: 20 / 255, blue: 15 / 255).opacity(0.76), in: Capsule(style: .circular))
+                    .fixedSize()
+                    .frame(height: Self.captionHeight)
+                    .opacity(showCaption ? 1 : 0)
 
-                    if let progress {
-                        GeometryReader { geo in
-                            ZStack(alignment: .leading) {
-                                Capsule(style: .circular)
-                                    .fill(Color.white.opacity(0.16))
-                                Capsule(style: .circular)
-                                    .fill(ParlorMedallionPalette.pulseGold.opacity(isPaused ? 0.36 : 0.88))
-                                    .frame(width: max(0, geo.size.width * CGFloat(max(0, min(1, progress)))))
-                            }
-                        }
-                        .frame(width: max(62, cardWidth + 20), height: 2)
-                    }
-
-                    if let hintText, !hintText.isEmpty {
-                        Text(hintText)
-                            .font(.system(size: 9.5, weight: .medium))
-                            .foregroundStyle(HousePalette.textMuted.opacity(0.92))
-                            .lineLimit(1)
-                            .fixedSize()
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule(style: .circular)
+                            .fill(Color.white.opacity(0.16))
+                        Capsule(style: .circular)
+                            .fill(ParlorMedallionPalette.pulseGold.opacity(isPaused ? 0.36 : 0.88))
+                            .frame(width: max(0, geo.size.width * CGFloat(max(0, min(1, progress ?? 0)))))
                     }
                 }
-            }
-        }
+                .frame(width: max(62, cardWidth + 20), height: Self.progressHeight)
+                .opacity(hasProgress ? 1 : 0)
 
-        if let onTap {
-            Button {
-                HouseHaptics.light()
-                onTap()
-            } label: {
-                stackContent
-                    .padding(4)
-                    .contentShape(Rectangle())
+                Text((hintText?.isEmpty == false ? hintText : nil) ?? "Tap to deal")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Color(red: 246 / 255, green: 240 / 255, blue: 226 / 255).opacity(0.94))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 1.5)
+                    .background(Color(red: 6 / 255, green: 20 / 255, blue: 15 / 255).opacity(0.72), in: Capsule(style: .circular))
+                    .overlay(
+                        Capsule(style: .circular)
+                            .strokeBorder(Color(red: 245 / 255, green: 239 / 255, blue: 228 / 255).opacity(0.20), lineWidth: 0.75)
+                    )
+                    .lineLimit(1)
+                    .fixedSize()
+                    .frame(height: Self.hintHeight)
+                    .opacity(hasHint ? 1 : 0)
             }
-            .buttonStyle(DirectTableButtonStyle())
-            .accessibilityLabel("Deal next hand now")
-            .accessibilityHint("Skips the pause and shuffles the next hand right away.")
-        } else {
-            stackContent
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(caption)
+            .frame(height: Self.footerHeight, alignment: .top)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: showCaption)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.20), value: hasHint)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.20), value: hasProgress)
         }
+        .padding(Self.outerPad)
+
+        Button {
+            guard let onTap else { return }
+            HouseHaptics.light()
+            onTap()
+        } label: {
+            stackContent
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(TableCardPressStyle(scale: 0.97, isInteractive: onTap != nil))
+        .disabled(onTap == nil)
+        .allowsHitTesting(onTap != nil)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(onTap != nil ? "Deal next hand now" : caption)
+        .accessibilityHint(onTap != nil ? "Skips the pause and shuffles the next hand right away." : "")
+        .accessibilityAddTraits(onTap != nil ? .isButton : [])
+        .accessibilityRemoveTraits(onTap == nil ? .isButton : [])
     }
 }
 
@@ -1127,12 +1246,14 @@ struct ParlorFlyingCardItem: Identifiable, Equatable {
     let launchDate: Date
     let duration: Double
     let curve: ParlorMotion.Curve
+    var landedKey: String? = nil
 }
 
 struct ParlorCardFlightOverlay: View {
     let items: [ParlorFlyingCardItem]
     let prefs: PersonalPrefs
     let equalJokers: Bool
+    var landedKeys: Set<String> = []
 
     var body: some View {
         if items.isEmpty {
@@ -1143,7 +1264,14 @@ struct ParlorCardFlightOverlay: View {
                 ZStack(alignment: .topLeading) {
                     ForEach(Array(items.enumerated()), id: \.element.id) { idx, item in
                         let rawT = now.timeIntervalSince(item.launchDate) / max(0.05, item.duration)
-                        if rawT >= 0 && rawT <= 1.02 {
+                        let visible: Bool = {
+                            guard rawT >= 0 else { return false }
+                            if let landedKey = item.landedKey {
+                                return !landedKeys.contains(landedKey)
+                            }
+                            return rawT <= 1.08
+                        }()
+                        if visible {
                             let clamped = min(1, max(0, rawT))
                             let u = CGFloat(ParlorMotion.sample(item.curve, t: clamped))
                             let parabola = 4 * u * (1 - u)

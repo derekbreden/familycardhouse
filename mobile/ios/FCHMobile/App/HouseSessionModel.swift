@@ -301,6 +301,7 @@ final class HouseSessionModel {
     // Sheets
     var showPrefsSheet: Bool = false
     var showQRScanner: Bool = false
+    var lastActionFailureNonce: Int = 0
 
     private var skipNetworkProbing: Bool = false
     @ObservationIgnored private weak var pausedSolo: SoloTableSession?
@@ -674,11 +675,18 @@ final class HouseSessionModel {
             let previous = solo.view.pitchState()
             if solo.submitHumanAction(action) {
                 scheduleSoloAILoop(for: solo, after: previous)
+            } else {
+                lastActionFailureNonce += 1
             }
         case .live(let live):
-            guard let gameID = live.gameID, let view = live.activeGame, !view.finished,
-                  live.isPlaying(view) else { return }
             let actionName = action["action"]?.stringValue
+            guard let gameID = live.gameID, let view = live.activeGame, !view.finished,
+                  live.isPlaying(view) else {
+                if actionName == "next_hand" {
+                    lastActionFailureNonce += 1
+                }
+                return
+            }
             let isAutoAdvance = actionName.map(Self.autoAdvanceActions.contains) ?? false
             lastLiveAutoAdvance = isAutoAdvance ? (gameID: gameID, submittedAt: ContinuousClock.now) : nil
             let expectedVersion = view.version
@@ -712,9 +720,11 @@ final class HouseSessionModel {
                             self.lastLiveAutoAdvance = nil
                         } catch {
                             live.lastError = error.localizedDescription
+                            self.lastActionFailureNonce += 1
                         }
                     } else {
                         live.lastError = error.localizedDescription
+                        self.lastActionFailureNonce += 1
                     }
                 }
             }
@@ -1506,6 +1516,7 @@ final class HouseSessionModel {
                     lastLiveAutoAdvance = nil
                 } else {
                     room.lastError = message
+                    lastActionFailureNonce += 1
                 }
             case let .signal(fromSeat, payload):
                 videoManager.handleSignal(fromSeat: fromSeat, payload: payload)

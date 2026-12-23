@@ -142,12 +142,22 @@ async function runBrowserAudit(browserName, browserType) {
               const slipToken = document.querySelector('.pc-slip .fch-card-token');
               const slipRank = slipToken?.querySelector('.fch-card-rank')?.getBoundingClientRect();
               const slipPip = slipToken?.querySelector('.pip')?.getBoundingClientRect();
+              const slipCallB = document.querySelector('.pc-medallion .pc-slip .pc-c-call b, .pc-medallion .pc-slip .pc-c-partner b');
+              const slipCallStyle = slipCallB ? getComputedStyle(slipCallB) : null;
+              const dockOut = document.querySelector('.pitch-surface[data-card-dock="dock"] .pc-caption > .pc-dock-out');
+              const dockOutName = dockOut?.parentElement?.querySelector('.pc-name');
+              const dockOutGap = dockOut && dockOutName
+                ? +(dockOut.getBoundingClientRect().left - dockOutName.getBoundingClientRect().right).toFixed(2)
+                : null;
               return {
                 text: tab.textContent,
                 verbToRankGap: vr && rr ? +(rr.left - vr.right).toFixed(2) : null,
                 rankToPipGap: rr && pr ? +(pr.left - rr.right).toFixed(2) : null,
                 pipCenterDeltaY: rr && pr ? +((pr.top + pr.height / 2) - (rr.top + rr.height / 2)).toFixed(2) : null,
                 slipInlineDeltaY: slipRank && slipPip ? +Math.abs((slipPip.top + slipPip.height / 2) - (slipRank.top + slipRank.height / 2)).toFixed(2) : null,
+                slipTokenGap: slipRank && slipPip ? +(slipPip.left - slipRank.right).toFixed(2) : null,
+                slipBFontSize: slipCallStyle ? parseFloat(slipCallStyle.fontSize) : null,
+                dockOutGap,
               };
             });
             if (OUT_DIR) await page.screenshot({ path: path.join(OUT_DIR, `${browserName}-pitch-primed.png`) });
@@ -197,6 +207,15 @@ async function runBrowserAudit(browserName, browserType) {
       }
       if (report.checks.playTab.slipInlineDeltaY != null) {
         assert.ok(report.checks.playTab.slipInlineDeltaY < 4, `${browserName}: Bid slip Call rank+pip stacked vertically (dy=${report.checks.playTab.slipInlineDeltaY}px)`);
+      }
+      if (report.checks.playTab.slipTokenGap != null) {
+        assert.ok(report.checks.playTab.slipTokenGap >= 1.5, `${browserName}: Contract Medallion card token rank-to-pip gap too tight (${report.checks.playTab.slipTokenGap}px)`);
+      }
+      if (report.checks.playTab.slipBFontSize != null) {
+        assert.ok(report.checks.playTab.slipBFontSize <= 14.5, `${browserName}: Legacy 1.3em .pc-slip b leaked into Contract Medallion (${report.checks.playTab.slipBFontSize}px)`);
+      }
+      if (report.checks.playTab.dockOutGap != null) {
+        assert.ok(report.checks.playTab.dockOutGap < 20, `${browserName}: Docked Out badge drifted away from seat name (${report.checks.playTab.dockOutGap}px)`);
       }
     }
     assert.ok(gatherFrame0.dx < 3 && gatherFrame0.dy < 3, `${browserName}: gather frame-0 jump (${JSON.stringify(gatherFrame0)})`);
@@ -276,6 +295,116 @@ async function runBrowserAudit(browserName, browserType) {
     if (OUT_DIR) await page.screenshot({ path: path.join(OUT_DIR, `${browserName}-menu-light.png`) });
     await page.locator('#pause[open] .sheet-head button').click();
     report.checks.tableMenu = menuCheck;
+
+    // Phone tight-mode Parlor Medallion check (375×667): discard clearance, sizing & >= 44px Stage 4 touch targets
+    const phoneCtx = await browser.newContext({
+      viewport: { width: 375, height: 667 },
+      deviceScaleFactor: 2,
+      colorScheme: 'dark',
+    });
+    const phonePage = await phoneCtx.newPage();
+    try {
+      await phonePage.goto(`${baseUrl}/solo/index.html?game=pitch`, { waitUntil: 'networkidle' });
+      await phonePage.waitForSelector('.pitch-surface', { timeout: 15000 });
+      let phoneStage3 = null;
+      let phoneStage4 = null;
+      const phoneDeadline = Date.now() + 90000;
+      while (Date.now() < phoneDeadline) {
+        const phase = await phonePage.locator('.pitch-surface').getAttribute('data-phase');
+        if (phase === 'play' && !phoneStage3) {
+          await phonePage.waitForFunction(() => {
+            const m = document.querySelector('.pc-medallion');
+            return m && m.dataset.pose === 'playing' && m.getAnimations().length === 0;
+          }, { timeout: 3000 }).catch(() => {});
+          await phonePage.waitForTimeout(120);
+          phoneStage3 = await phonePage.evaluate(() => {
+            const surface = document.querySelector('.pitch-surface');
+            const med = document.querySelector('.pc-medallion');
+            const waste = document.querySelector('.pc-waste');
+            const self = document.querySelector('.pc-self');
+            const mr = med?.getBoundingClientRect();
+            const wr = waste?.getBoundingClientRect();
+            const sr = self?.getBoundingClientRect();
+            const overlaps = (a, b) => Boolean(
+              a && b && a.width > 0 && b.width > 0
+              && a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
+            );
+            return {
+              dock: surface?.dataset.medallionDock || '',
+              medW: mr ? Math.round(mr.width) : 0,
+              overlapsWaste: overlaps(mr, wr),
+              overlapsSelf: overlaps(mr, sr),
+            };
+          });
+          if (OUT_DIR) await phonePage.screenshot({ path: path.join(OUT_DIR, `${browserName}-phone-stage3.png`) });
+        }
+        if (phase === 'score') {
+          const matCount = await phonePage.locator('.pc-scoring-mat').count();
+          if (matCount > 0) {
+            await phonePage.waitForFunction(() => {
+              const p = document.querySelector('button.pc-won-pile');
+              const m = document.querySelector('.pc-medallion');
+              return (!p || p.getAnimations().length === 0) && (!m || m.getAnimations().length === 0);
+            }, { timeout: 3000 }).catch(() => {});
+            await phonePage.waitForTimeout(120);
+            phoneStage4 = await phonePage.evaluate(() => {
+              const wonBtn = document.querySelector('button.pc-won-pile');
+              const chipBtn = document.querySelector('button.pitch-point-chip');
+              const wr = wonBtn?.getBoundingClientRect();
+              const cr = chipBtn?.getBoundingClientRect();
+              return {
+                wonW: wr ? Math.round(wr.width) : null,
+                wonH: wr ? Math.round(wr.height) : null,
+                chipW: cr ? Math.round(cr.width) : null,
+                chipH: cr ? Math.round(cr.height) : null,
+              };
+            });
+            if (OUT_DIR) await phonePage.screenshot({ path: path.join(OUT_DIR, `${browserName}-phone-stage4.png`) });
+            break;
+          }
+        }
+        const passBtn = phonePage.locator('.pc-offers button:enabled, .bid-well button:enabled', { hasText: /^Pass$/i }).first();
+        const bidBtn = phonePage.locator('.pc-offers button:enabled, .bid-well button:enabled').first();
+        const decisionBtn = phonePage.locator('.pc-decision button:enabled').first();
+        const kittyBtn = phonePage.locator('.pc-kitty button:enabled').first();
+        const discardBtn = phonePage.locator('.pitch-two-tier button.btn.primary:enabled').first();
+        const declareBtn = phonePage.locator('.pc-declare:enabled').first();
+        const heldCard = phonePage.locator('.pc-hand:not([inert]) .pc-held:enabled').first();
+
+        if (await passBtn.count() && await passBtn.isVisible()) await passBtn.click();
+        else if (await bidBtn.count() && await bidBtn.isVisible()) await bidBtn.click();
+        else if (await decisionBtn.count() && await decisionBtn.isVisible()) await decisionBtn.click();
+        else if (await kittyBtn.count() && await kittyBtn.isVisible()) await kittyBtn.click();
+        else if (await discardBtn.count() && await discardBtn.isVisible()) await discardBtn.click();
+        else if (await declareBtn.count() && await declareBtn.isVisible()) await declareBtn.click();
+        else if (await heldCard.count() && await heldCard.isVisible()) {
+          const chosen = phonePage.locator('.pc-hand:not([inert]) .pc-held.chosen');
+          if (await chosen.count()) await chosen.first().click();
+          else {
+            await heldCard.click();
+            const nowChosen = phonePage.locator('.pc-hand:not([inert]) .pc-held.chosen');
+            if (await nowChosen.count()) await nowChosen.first().click();
+          }
+        }
+        await phonePage.waitForTimeout(140);
+      }
+      if (phoneStage3) {
+        assert.equal(phoneStage3.overlapsWaste, false, `${browserName}: Phone Contract Medallion overlaps .pc-waste discard pile!`);
+        assert.equal(phoneStage3.overlapsSelf, false, `${browserName}: Phone Contract Medallion overlaps .pc-self!`);
+        assert.ok(phoneStage3.medW <= 240, `${browserName}: Phone Contract Medallion oversized (${phoneStage3.medW}px)`);
+      }
+      if (phoneStage4) {
+        if (phoneStage4.wonW != null) {
+          assert.ok(phoneStage4.wonW >= 44 && phoneStage4.wonH >= 44, `${browserName}: Phone Won tricks button below 44px target (${phoneStage4.wonW}x${phoneStage4.wonH})`);
+        }
+        if (phoneStage4.chipW != null) {
+          assert.ok(phoneStage4.chipW >= 44 && phoneStage4.chipH >= 44, `${browserName}: Phone point chip button below 44px target (${phoneStage4.chipW}x${phoneStage4.chipH})`);
+        }
+      }
+      report.checks.phoneMedallion = { stage3: phoneStage3, stage4: phoneStage4 };
+    } finally {
+      await phoneCtx.close();
+    }
   } finally {
     await browser.close();
     server.close();

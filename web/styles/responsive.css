@@ -542,13 +542,15 @@
 }
 
 @media (max-width: 355px) {
-  .pitch-surface[data-phase="play"]:not(.pc-holding, .pc-landing) .pc-field:has(> .pc-slip) .pc-self .pc-turn {
+  .pitch-surface[data-phase="play"]:not(.pc-holding, .pc-landing) .pc-field:has(> .pc-slip) .pc-self .pc-turn,
+  .pitch-surface[data-phase="play"][data-medallion-dock="tight"]:not(.pc-holding, .pc-landing) .pc-self .pc-turn {
     display: grid;
     grid-template-columns: auto auto;
     align-items: center;
     font-size: 14px;
   }
-  .pc-field:has(> .pc-slip) .pc-self .pc-verb { grid-column: 2; }
+  .pc-field:has(> .pc-slip) .pc-self .pc-verb,
+  .pitch-surface[data-medallion-dock="tight"] .pc-self .pc-verb { grid-column: 2; }
 }
 
 @media (max-width: 20rem) {

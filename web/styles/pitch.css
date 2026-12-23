@@ -173,10 +173,19 @@ body.in-game:has(.pc-rails) .topbar:has(#hand-controls) { left: 22%; }
   margin-right: auto;
   min-width: 0;
 }
+.pitch-surface[data-card-dock="dock"] .pc-seats .pc-caption:has(> .pc-dock-out) > .pc-name,
+.pitch-surface[data-card-dock="dock"] .pc-seats .pc-caption:has(> .pc-dock-out) > .pc-turn {
+  margin-right: 0;
+}
+.pitch-surface[data-card-dock="dock"] .pc-seats .pc-caption > .pc-dock-out {
+  margin-right: auto;
+  flex: none;
+}
 .pitch-surface[data-card-dock="dock"] .pc-seats .pc-turn {
   font-size: max(var(--player-name-min, 12px), 14.5px);
   flex-wrap: nowrap;
   justify-content: flex-start;
+  overflow: hidden;
 }
 .pitch-surface[data-card-dock="dock"] .pc-seats .pc-dock-fan {
   position: relative;
@@ -198,10 +207,10 @@ body.in-game:has(.pc-rails) .topbar:has(#hand-controls) { left: 22%; }
 .pitch-surface[data-card-dock="dock"] .pc-chair .pc-bid { margin-top: 3px; }
 .pc-dock-out {
   font: italic 600 0.82em/1 Georgia, serif;
-  color: rgba(255, 245, 220, 0.74);
-  margin-left: 5px;
+  color: rgba(255, 245, 220, 0.78);
+  margin-left: 0;
   padding-left: 6px;
-  border-left: 1px solid rgba(255, 250, 235, 0.24);
+  border-left: 1px solid rgba(255, 250, 235, 0.26);
 }
 
 /* Narrow tiles (< 210px — phones & narrow windows): Tucked Hanging-Below behind the opaque video frame */
@@ -287,7 +296,8 @@ body.in-game:has(.pc-rails) .topbar:has(#hand-controls) { left: 22%; }
   text-align: center;
 }
 .pc-field > .pc-slip > span:first-child b { width: max-content; }
-.pc-field:has(> .pc-slip) .pc-self { left: var(--turn-center); }
+.pc-field:has(> .pc-slip) .pc-self,
+.pitch-surface[data-medallion-dock="tight"] .pc-self { left: var(--turn-center); }
 .pc-home.pc-inline-home:not(:has(.pc-slip)) { column-gap: 0; }
 .pc-home .pc-slip b { white-space: nowrap; overflow: visible; }
 .pc-home .pc-slip > span:first-child b { overflow: visible; }
@@ -489,8 +499,10 @@ body:has(dialog[open]) .pc-self { opacity: 0.2; }
 .pc-field > .pc-pocket > .pc-stock { position: absolute; left: calc(50% - var(--trick-lane) * .39); bottom: calc(var(--tray-bottom) + 6%); z-index: 1; }
 .pc-field > .pc-pocket > .pc-waste { position: absolute; left: clamp(15px, 2.3cqw, 34px); bottom: clamp(20px, 5cqh, 40px); z-index: 1; }
 .pc-field > .pc-pocket > .pc-waste[data-label]::after { margin-top: 4px; }
-.pc-field:has(> .pc-slip) > .pc-pocket > .pc-waste { left: 12px; bottom: calc(var(--tray-bottom) + max(26px, 6%)); }
-.pc-stacked .pc-field:has(> .pc-slip) > .pc-pocket > .pc-stock { left: calc(24px + var(--pile)); bottom: calc(var(--tray-bottom) + max(26px, 6%)); }
+.pc-field:has(> .pc-slip) > .pc-pocket > .pc-waste,
+.pitch-surface[data-medallion-dock="tight"] .pc-field > .pc-pocket > .pc-waste { left: 12px; bottom: calc(max(var(--tray-bottom), 44px) + max(24px, 6%)); }
+.pc-stacked .pc-field:has(> .pc-slip) > .pc-pocket > .pc-stock,
+.pitch-surface.pc-stacked[data-medallion-dock="tight"] .pc-field > .pc-pocket > .pc-stock { left: calc(24px + var(--pile)); bottom: calc(max(var(--tray-bottom), 44px) + max(24px, 6%)); }
 .pc-rails .pc-field > .pc-pocket > .pc-waste { left: calc(var(--cam) + 23px); bottom: calc(var(--tray-bottom) + 14px); }
 .pc-pocket > * { width: var(--pile); aspect-ratio: 5 / 7; }
 .pc-stock .back { width: 100%; height: 100%; display: block; border-radius: 8%; box-shadow: 0 2px #e9dfcb, 0 4px #705a4d, 0 6px 7px #071410aa; }
@@ -933,11 +945,12 @@ body:has(dialog[open]) .pc-self { opacity: 0.2; }
 .pc-landing .pc-center { z-index: 2; }
 .pc-landing .pt-result { visibility: hidden; }
 .pc-holding .pc-center .pt-result { z-index: 2; }
-.pc-holding .pc-field:has(> .pc-slip) .pt-result { top: calc(100% + 4px); bottom: auto; right: var(--result-left); }
+.pc-holding .pc-field:has(> .pc-slip) .pt-result,
+.pc-holding[data-medallion-dock="tight"] .pc-field .pt-result { top: calc(100% + 4px); bottom: auto; right: var(--result-left); }
 
 .pc-cropped { --foot: 0px; }
 .pc-cropped:not(.pc-stacked) .pc-self .pc-slip { font-size: 12px; }
-.pc-stacked .pc-slip, .pc-short .pc-slip { font-size: 10.5px; padding: 3px; }
+.pc-stacked .pc-slip:not(.pc-medallion .pc-slip), .pc-short .pc-slip:not(.pc-medallion .pc-slip) { font-size: 10.5px; padding: 3px; }
 .pc-stacked .pc-self { gap: 6px; bottom: 0; }
 .pc-stacked .pc-center .bid-well, .pc-short .pc-center .bid-well { padding: 6px; }
 .pc-stacked .pc-center .bid-grid { gap: 4px; }
@@ -966,7 +979,7 @@ body:has(dialog[open]) .pc-self { opacity: 0.2; }
 .pc-rails[data-count="6"][data-card-dock="dock"] .pc-chair .pc-bid { position: static; margin-top: 2px; font-size: 11.5px; line-height: 1.25; }
 
 .pc-live .pc-chair.pc-video-self { opacity: .94; }
-.pc-live.pc-stacked .pc-slip { font-size: 10px; }
+.pc-live.pc-stacked .pc-slip:not(.pc-medallion .pc-slip) { font-size: 10px; }
 .pc-stacked .pc-seats .pc-turn { font-size: 12px; }
 
 .pc-narrow .pc-seats .pc-turn { flex-direction: column; align-items: center; font-size: 12px; line-height: 1.17; }

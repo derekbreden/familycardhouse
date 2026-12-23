@@ -175,7 +175,7 @@
 }
 .fch-deck-swatch .back { display: block; width: 100%; }
 
-.deal-again:not(.btn) {
+.deal-again:not(.btn):not(.pc-deal-medallion) {
   display: grid;
   place-items: center;
   gap: 12px;
@@ -193,9 +193,9 @@
   transform: rotate(5deg);
   box-shadow: 0 1px #756953, 0 3px #f0e8d3, 0 4px #a69a80, 0 6px #eee6d2, 0 10px 13px #0005;
 }
-.deal-again:focus-visible { text-decoration: underline; text-underline-offset: 4px; }
+.deal-again:not(.pc-deal-medallion):focus-visible { text-decoration: underline; text-underline-offset: 4px; }
 @media (hover: hover) and (pointer: fine) {
-  .deal-again:not(:disabled):not([aria-disabled="true"]):hover { text-decoration: underline; text-underline-offset: 4px; }
+  .deal-again:not(.pc-deal-medallion):not(:disabled):not([aria-disabled="true"]):hover { text-decoration: underline; text-underline-offset: 4px; }
 }
 
 /* Curved Held Hand Fan, Shared Hand-Focus Blue Edge & Stationary Play Tab */

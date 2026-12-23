@@ -69,12 +69,16 @@ struct PitchGameView: View {
     @State private var medallionVerdictBloomToken = 0
     @State private var medallionGlideDuration: Double = ParlorMotion.morphDuration
     @State private var lastMedallionStage: String = ""
+    @State private var medallionTransitionGeneration: Int = 0
+    @State private var preContractLiftOrigin: CGPoint? = nil
     @State private var contractDockReadyKey: String = ""
     @State private var lastStage3DockPoint: CGPoint? = nil
     @State private var lastCollectedTrickPoint: CGPoint? = nil
     @State private var contractSlotAnchor: CGPoint? = nil
 
     @State private var summaryPhase: SummaryChoreographyPhase = .idle
+    @State private var scoringGeneration: Int = 0
+    @State private var finalChairScoresSyncedGeneration: Int = -1
     @State private var landedPointKeys: Set<String> = []
     @State private var countingPointKey: String? = nil
     @State private var countedPointKeys: Set<String> = []
@@ -93,6 +97,8 @@ struct PitchGameView: View {
     @State private var settleProgress: Double = 0
     @State private var skipSettleRequested = false
     @State private var firedNextHandKey: String? = nil
+    @State private var nextHandNeedsRetry = false
+    @State private var matTallyContentHeight: CGFloat = 0
 
     private struct TrumpDeclarationState {
         var preview: WireSuit? = nil
@@ -316,6 +322,12 @@ struct PitchGameView: View {
             autoPreselectedHand = -1
             resetSummaryChoreography()
         }
+        .onChange(of: trickBookSelection != nil || tallyReviewOpen, initial: true) { _, isOpen in
+            menuExtras?.isLocalOverlayPresented = isOpen
+        }
+        .onChange(of: menuExtras?.actionFailureNonce ?? 0) { _, _ in
+            handleActionFailureRecovery()
+        }
         .onAppear {
             if trickClosing.collected == nil { trickClosing.collected = state.lastTrick?.number }
             if snapshot.phase == "exchange" {
@@ -329,6 +341,9 @@ struct PitchGameView: View {
         }
         .onDisappear {
             menuExtras?.gameActions = []
+            menuExtras?.isLocalOverlayPresented = false
+            scoringGeneration += 1
+            medallionTransitionGeneration += 1
         }
     }
 
@@ -638,6 +653,8 @@ struct PitchGameView: View {
     }
 
     private func resetSummaryChoreography() {
+        scoringGeneration += 1
+        finalChairScoresSyncedGeneration = -1
         summaryPhase = .idle
         landedPointKeys = []
         countingPointKey = nil
@@ -655,11 +672,16 @@ struct PitchGameView: View {
         chairScorePulses = [:]
         settleProgress = 0
         skipSettleRequested = false
+        firedNextHandKey = nil
+        nextHandNeedsRetry = false
+        matTallyContentHeight = 0
         medallionLifted = false
         contractDockReadyKey = ""
         pointCardFrames = [:]
         contractSlotAnchor = nil
         lastStage3DockPoint = nil
+        lastCollectedTrickPoint = nil
+        preContractLiftOrigin = nil
     }
 
     private func parlorCallDisplay(for bidder: String) -> ParlorCallDisplay {
@@ -763,13 +785,19 @@ struct PitchGameView: View {
                           medallionReserve: CGSize? = nil) -> some View {
         let owner = state.auction.highBidder == seatID
         let size = min(back, vertical ? (small ? 20 : 25) : (small ? 16 : 21))
-        let span = vertical ? width - 37 : owner ? width * 0.38 : min(124, width)
+        let hasHorizontalReserve = !vertical && owner && medallionReserve != nil
+        let horizontalChairBudget = hasHorizontalReserve
+            ? max(36, width - (medallionReserve?.width ?? 0) - 6)
+            : width
+        let span = vertical
+            ? max(36, width - 37)
+            : owner ? min(width * 0.38, horizontalChairBudget) : min(124, width)
         let group = vertical ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(spacing: 6))
         let chair = vertical ? AnyLayout(HStackLayout(spacing: 4)) : AnyLayout(VStackLayout(spacing: 1))
         return group {
             if owner, let reserve = medallionReserve {
                 Color.clear
-                    .frame(width: reserve.width, height: reserve.height)
+                    .frame(width: min(reserve.width, width), height: reserve.height)
                     .background {
                         GeometryReader { geo in
                             let f = geo.frame(in: .named("pitchTable"))
@@ -791,6 +819,7 @@ struct PitchGameView: View {
                         .accessibilityHidden(true)
                 }
             }
+            .frame(maxWidth: hasHorizontalReserve ? horizontalChairBudget : nil)
         }
         .frame(width: width)
         .accessibilityElement(children: .ignore)
@@ -1153,7 +1182,14 @@ struct PitchGameView: View {
         let hasBid = state.auction.highBidder != nil && state.auction.highBidder != seatID
         let fieldStep = reserveLane && stacked && trick.handCount > 6 ? rowStep : naturalStep
         let naturalHeight = visible + fieldStep + above
-        let tight = hasBid && ((threeDeep && snapshot.phase != "auction") || (play && stacked && h - margin - naturalHeight - totalHeaderH < 292))
+        let bidderInTopGridRow = twoRowSeats && snapshot.phase != "auction" && (
+            state.auction.highBidder.flatMap { chairs.firstIndex(of: $0) }.map { $0 < 3 } ?? false
+        )
+        let tight = hasBid && (
+            bidderInTopGridRow
+            || (threeDeep && snapshot.phase != "auction")
+            || (play && stacked && h - margin - naturalHeight - totalHeaderH < 292)
+        )
         let infoH: CGFloat = snapshot.phase == "auction" ? 26 : (row || rails) && hasBid && !tight ? (stacked || rails ? 42 : 54) : 0
         let controlTop = rails ? 0 : totalHeaderH + (scoring ? 0 : infoH) + 10
         let handWidth = rails ? w - rail * 2 - (sixRails ? 28 : 16) : w
@@ -1267,7 +1303,7 @@ struct PitchGameView: View {
                 return CGPoint(x: w / 2, y: 24)
             }
             let pt = chairTop(idx)
-            let inDock = useDock || camera >= 112
+            let inDock = camera >= 118
             if inDock {
                 return CGPoint(x: pt.x + camera / 2 - 20, y: pt.y + film - 14)
             }
@@ -1279,38 +1315,71 @@ struct PitchGameView: View {
         let sheetTop = short || !state.outHands.isEmpty ? controlTop : max(0, controlTop - belowH)
         let sheetHeight = max(160, h - sheetTop)
         let matW = max(240, min(576, sheetWidth - 20))
-        let matTop = sheetTop + (short ? 4 : 8)
+        let matTopInset: CGFloat = short ? 4 : 8
+        let matTop = sheetTop + matTopInset
         let matAvailH = max(160, h - matTop - (short ? 6 : 12))
-        let scoringMedW = min(252, max(168, matW - (short ? 76 : 96)))
+        let wonPileW: CGFloat = short ? 36 : 42
+        let wonPileTotalH = ParlorWonTricksStackView.totalHeight(cardWidth: wonPileW)
+        let wonPileDeckCenterOffset = ParlorWonTricksStackView.deckCenterOffsetFromTop(cardWidth: wonPileW)
+        let headerTopPad: CGFloat = short ? 6 : 10
+        let headerBottomPad: CGFloat = short ? 4 : 8
+        let scoringMedW = min(252, max(168, matW - (short ? 76 : 92)))
         let scoringMedH: CGFloat = short ? 44 : 52
-        let wonPileW: CGFloat = short ? 38 : 46
-        let pairGap: CGFloat = short ? 12 : 20
+        let scoringHeaderSpace = ceil(max(scoringMedH + headerTopPad + headerBottomPad, wonPileTotalH + headerTopPad + headerBottomPad))
+        let pairGap: CGFloat = short ? 12 : 18
         let totalPairW = scoringMedW + pairGap + wonPileW
-        let scoringHeaderY = matTop + (short ? 32 : 42)
+        let minMedY = matTop + headerTopPad + scoringMedH / 2
+        let maxMedY = matTop + scoringHeaderSpace - headerBottomPad - scoringMedH / 2
+        let scoringHeaderY = min(max(minMedY, matTop + headerTopPad + wonPileDeckCenterOffset), max(minMedY, maxMedY))
         let convergeMedX = w / 2 - totalPairW / 2 + scoringMedW / 2
         let convergePileX = w / 2 + totalPairW / 2 - wonPileW / 2
-        let convergePilePoint = CGPoint(x: convergePileX, y: scoringHeaderY + (short ? 3 : 6))
+        let minPileY = matTop + headerTopPad + wonPileTotalH / 2
+        let maxPileY = matTop + scoringHeaderSpace - headerBottomPad - wonPileTotalH / 2
+        let idealPileY = matTop + scoringHeaderSpace / 2
+        let clampedPileY = min(max(minPileY, idealPileY), max(minPileY, maxPileY))
+        let convergePilePoint = CGPoint(x: convergePileX, y: clampedPileY)
+        let convergeDeckCenter = CGPoint(x: convergePileX, y: clampedPileY - wonPileTotalH / 2 + wonPileDeckCenterOffset)
         let leftPilePoint = lastCollectedTrickPoint ?? CGPoint(x: rails ? rail + 38 : 42, y: matTop + matAvailH * 0.44)
         let centerDeckPoint = CGPoint(x: w / 2, y: matTop + matAvailH * 0.48)
-        let gameWinDiameter = min(158, max(122, min(matW * 0.46, matAvailH * 0.50)))
-        let gameWinCenter = CGPoint(x: w / 2, y: matTop + matAvailH * 0.54)
+        let gameWinDiameter = min(158, max(106, min(matW * 0.46, matAvailH - 116)))
+        let gameWinMinY = matTop + gameWinDiameter / 2 + 44
+        let gameWinMaxY = max(gameWinMinY, matTop + matAvailH - gameWinDiameter / 2 - 58)
+        let gameWinCenter = CGPoint(x: w / 2, y: min(gameWinMaxY, max(gameWinMinY, matTop + matAvailH * 0.50)))
 
         // Stage 2 Auction Medallion dimensions
         let hasMyBidControls = snapshot.phase == "auction" && (state.legal.canBid || state.legal.canPass || state.legal.canMoon)
-        let auctionMedH: CGFloat = hasMyBidControls
-            ? (stage.height < 180 ? 44 : (stage.height < 235 ? 64 : 86))
-            : min(96, max(68, stage.height * 0.52))
+        let showAuctionKitty = !hasMyBidControls && state.stockCount > 0 && stage.height >= 156
+        let auctionGap: CGFloat = stage.height < 185 ? 6 : 10
+        let auctionMedH: CGFloat = {
+            if hasMyBidControls {
+                let maxForBids = max(40, stage.height - 92 - auctionGap)
+                let preferred: CGFloat = stage.height < 185 ? 46 : (stage.height < 235 ? 64 : 84)
+                return min(maxForBids, preferred)
+            }
+            if showAuctionKitty {
+                return min(84, max(58, stage.height * 0.44))
+            }
+            return min(92, max(64, stage.height * 0.52))
+        }()
+        let auctionKittyH: CGFloat = showAuctionKitty
+            ? min(84, max(48, stage.height - auctionMedH - auctionGap - 8))
+            : 0
         let auctionMedW: CGFloat = min(286, max(196, stage.width - 16))
-        let auctionGap: CGFloat = stage.height < 180 ? 6 : 10
 
         // Stage 3 Contract Medallion dimensions & docking anchor
         let highBidder = state.auction.highBidder
         let activeCallDisplay = highBidder.map { parlorCallDisplay(for: $0) } ?? .none
         let hasCallSegment = activeCallDisplay != .none
         let contractMedH: CGFloat = small ? 34 : 38
-        let ownContractW: CGFloat = min(hasCallSegment ? (small ? 154 : 196) : (small ? 96 : 116), max(88, seatWidth - (upright ? 4 : 58)))
+        let selfTurnCue = showingTrick == nil && !declaring
+            && ((canPlay && !isSubmitting && state.legal.canAnnounceOut) || turnLabel(for: seatID, during: motion) != nil)
+        let leftCueReserve: CGFloat = selfTurnCue ? (canPlay && state.legal.canAnnounceOut ? 98 : 84) : 0
+        let tightAvailW = showingTrick != nil ? max(80, handWidth - 12) : signalWidth
+        let tightMaxForCue = max(84, tightAvailW - leftCueReserve - (selfTurnCue ? 6 : 0))
+        let chairReserve: CGFloat = upright ? 4 : (small ? 66 : 78)
+        let ownContractW: CGFloat = min(hasCallSegment ? (small ? 148 : 192) : (small ? 96 : 116), max(84, seatWidth - chairReserve))
         let peerContractW: CGFloat = min(hasCallSegment ? (small ? 168 : 206) : (small ? 104 : 128), max(112, w * 0.46))
-        let tightContractW: CGFloat = min(hasCallSegment ? 184 : 132, max(106, handWidth * 0.46))
+        let tightContractW: CGFloat = min(hasCallSegment ? 184 : 132, max(84, min(handWidth * 0.46, tightMaxForCue)))
 
         let stage3DockPoint: CGPoint = {
             guard let bidder = highBidder else { return CGPoint(x: stage.midX, y: stage.midY) }
@@ -1396,9 +1465,39 @@ struct PitchGameView: View {
                 )
             }
 
+            let isGameOverState = snapshot.finished || state.winner != nil || snapshot.phase == "game_over"
+            if scoring && (summaryPhase == .gameWon || (isGameOverState && state.lastLedger == nil)) {
+                let info = gameWinMedallionInfo
+                return PersistentMedallionSpec(
+                    visible: true,
+                    stageKey: "gameWon",
+                    pose: .deal(title: info.title, subtitle: info.subtitle),
+                    center: gameWinCenter,
+                    width: gameWinDiameter,
+                    height: gameWinDiameter,
+                    cornerRadius: gameWinDiameter / 2,
+                    onTap: info.perform,
+                    a11y: info.subtitle.isEmpty ? info.title : "\(info.title), \(info.subtitle)"
+                )
+            }
+
             if scoring, let ledger = state.lastLedger {
                 if summaryPhase == .shufflingNext {
                     let dia = min(176, max(130, min(matW * 0.48, matAvailH * 0.66)))
+                    if nextHandNeedsRetry && !isGameOverState && state.legal.canNextHand {
+                        let nextNum = state.handNumber + 1
+                        return PersistentMedallionSpec(
+                            visible: true,
+                            stageKey: "shufflingNext-retry",
+                            pose: .deal(title: "Deal", subtitle: "Hand \(nextNum)"),
+                            center: centerDeckPoint,
+                            width: dia,
+                            height: dia,
+                            cornerRadius: dia / 2,
+                            onTap: { fireNextHandOnce() },
+                            a11y: "Deal Hand \(nextNum)"
+                        )
+                    }
                     return PersistentMedallionSpec(
                         visible: true,
                         stageKey: "shufflingNext",
@@ -1412,29 +1511,15 @@ struct PitchGameView: View {
                     )
                 }
 
-                if summaryPhase == .gameWon {
-                    let info = gameWinMedallionInfo
-                    return PersistentMedallionSpec(
-                        visible: true,
-                        stageKey: "gameWon",
-                        pose: .deal(title: info.title, subtitle: info.subtitle),
-                        center: gameWinCenter,
-                        width: gameWinDiameter,
-                        height: gameWinDiameter,
-                        cornerRadius: gameWinDiameter / 2,
-                        onTap: info.perform,
-                        a11y: "\(info.title), \(info.subtitle)"
-                    )
-                }
-
                 // Stage 4 Scoring header pose (starts from docked position on initial converging frame, then converges atop mat!)
                 let contractStr = ledger.bidMoon ? "Moon" : "\(ledger.bidAmount)"
+                let bidderName = name(ledger.highBidder)
                 let bidderDelta = ledger.scoreDeltas[ledger.highBidder] ?? 0
                 let scoringPose: ParlorMedallionPose = {
                     switch summaryPhase {
                     case .shortPause:
                         return .scoring(
-                            leadText: "Bid \(contractStr)",
+                            leadText: "\(bidderName) · \(contractStr)",
                             suit: ledger.trump,
                             pillText: "Only \(ledger.biddingTeamPoints)",
                             verdict: .short
@@ -1442,26 +1527,26 @@ struct PitchGameView: View {
                     case .verdict, .sweepingBack, .pileToCenter:
                         if ledger.bidMade {
                             return .scoring(
-                                leadText: contractStr,
+                                leadText: "\(bidderName) · \(contractStr)",
                                 suit: ledger.trump,
-                                leadSuffix: " ✓ Made",
+                                leadSuffix: "✓ Made",
                                 pillText: PitchScorePadBuilder.signed(bidderDelta),
                                 verdict: .made
                             )
                         } else {
                             return .scoring(
-                                leadText: "Set",
-                                suit: nil,
-                                pillText: PitchScorePadBuilder.signed(bidderDelta),
+                                leadText: "\(bidderName) · \(contractStr)",
+                                suit: ledger.trump,
+                                pillText: "Set \(PitchScorePadBuilder.signed(bidderDelta))",
                                 verdict: .set
                             )
                         }
                     default:
-                        let pill = ledger.bidMoon ? "Moon" : "\(runningBidPoints) / \(ledger.bidAmount)"
+                        let targetPoints = ledger.bidMoon ? state.rules.maxBid : ledger.bidAmount
                         return .scoring(
-                            leadText: "\(name(ledger.highBidder)) · Bid \(contractStr)",
+                            leadText: "\(bidderName) · Bid \(contractStr)",
                             suit: ledger.trump,
-                            pillText: pill,
+                            pillText: "\(runningBidPoints) / \(targetPoints)",
                             verdict: .counting
                         )
                     }
@@ -1517,7 +1602,11 @@ struct PitchGameView: View {
                     if hasMyBidControls {
                         return stage.minY + auctionMedH / 2
                     }
-                    return state.stockCount > 0 && stage.height > 155 ? stage.midY - 26 : stage.midY
+                    if showAuctionKitty {
+                        let pairTop = stage.midY - (auctionMedH + auctionGap + auctionKittyH) / 2
+                        return pairTop + auctionMedH / 2
+                    }
+                    return stage.midY
                 }()
                 return PersistentMedallionSpec(
                     visible: true,
@@ -1569,7 +1658,7 @@ struct PitchGameView: View {
                         visible: false,
                         stageKey: "trump-hidden",
                         pose: .bidding(kicker: "Trump", mainText: bidStr, suit: nil, holder: nil, seatCount: 0, doneCount: 0, activeIndex: nil),
-                        center: CGPoint(x: stage.midX, y: stage.midY),
+                        center: preContractLiftOrigin ?? CGPoint(x: w / 2, y: controlTop + 28),
                         width: 220,
                         height: 44,
                         cornerRadius: 22,
@@ -1614,7 +1703,9 @@ struct PitchGameView: View {
                         call: activeCallDisplay,
                         compact: small || tight
                     ),
-                    center: awaitingContractLift ? CGPoint(x: stage.midX, y: stage.midY) : stage3DockPoint,
+                    center: awaitingContractLift
+                        ? (preContractLiftOrigin ?? CGPoint(x: stage.midX, y: stage.midY))
+                        : stage3DockPoint,
                     width: dockedW,
                     height: contractMedH,
                     cornerRadius: contractMedH / 2,
@@ -1644,8 +1735,34 @@ struct PitchGameView: View {
             }
         }()
 
-        let scoringRunKey = scoring ? "\(state.handNumber):\(snapshot.version):\(reduceMotion ? 1 : 0)" : ""
-        let medallionAnimKey = "\(medallionSpec.stageKey)-\(awaitingContractLift ? 1 : 0)-\(Int(medallionSpec.center.x.rounded()))-\(Int(medallionSpec.center.y.rounded()))-\(Int(medallionSpec.width.rounded()))"
+        let ledgerSig: String = {
+            guard let l = state.lastLedger else { return "none" }
+            return "\(l.handNumber):\(l.highBidder):\(l.bidAmount):\(l.bidMoon ? 1 : 0):\(l.awards.count):\(l.totalAwardedPoints):\(l.bidMade ? 1 : 0)"
+        }()
+        let scoringRunKey = scoring
+            ? "\(state.handNumber):\(snapshot.phase):\(snapshot.finished ? 1 : 0):\(reduceMotion ? 1 : 0):\(ledgerSig)"
+            : ""
+
+        struct MedallionAnimKey: Equatable {
+            let visible: Bool
+            let stageKey: String
+            let pose: ParlorMedallionPose
+            let awaitingLift: Bool
+            let x: Int
+            let y: Int
+            let w: Int
+            let h: Int
+        }
+        let medallionAnimKey = MedallionAnimKey(
+            visible: medallionSpec.visible,
+            stageKey: medallionSpec.stageKey,
+            pose: medallionSpec.pose,
+            awaitingLift: awaitingContractLift,
+            x: Int(medallionSpec.center.x.rounded()),
+            y: Int(medallionSpec.center.y.rounded()),
+            w: Int(medallionSpec.width.rounded()),
+            h: Int(medallionSpec.height.rounded())
+        )
 
         return ZStack(alignment: .topLeading) {
             Color.clear.contentShape(Rectangle()).onTapGesture { inspectedCardID = nil }
@@ -1699,7 +1816,8 @@ struct PitchGameView: View {
                 parlorSummaryStage(
                     size: sheet,
                     matWidth: matW,
-                    headerSpace: short ? 68 : 82,
+                    matTopInset: matTopInset,
+                    headerSpace: scoringHeaderSpace,
                     profile: profile,
                     release: release,
                     sourceFor: handPosition,
@@ -1737,11 +1855,11 @@ struct PitchGameView: View {
                 let bidsH = max(84, stage.height - auctionMedH - auctionGap)
                 if hasMyBidControls {
                     auctionCenterTray(width: stage.width, height: bidsH)
-                        .position(x: stage.midX, y: bidsTop + bidsH / 2)
-                } else if state.stockCount > 0 && stage.height > 155 {
-                    let kittyH = max(44, stage.height - auctionMedH - 18)
-                    auctionKittyNote(height: min(86, kittyH))
-                        .position(x: stage.midX, y: stage.midY + auctionMedH / 2 + 12)
+                        .position(x: stage.midX, y: min(stage.maxY - bidsH / 2 + 2, bidsTop + bidsH / 2))
+                } else if showAuctionKitty {
+                    let pairTop = stage.midY - (auctionMedH + auctionGap + auctionKittyH) / 2
+                    auctionKittyNote(height: auctionKittyH)
+                        .position(x: stage.midX, y: pairTop + auctionMedH + auctionGap + auctionKittyH / 2)
                 }
             } else if snapshot.phase == "kitty" {
                 let actions = piles.remaining
@@ -1851,17 +1969,26 @@ struct PitchGameView: View {
 
             // Persistent Physical Won Tricks Stack (Stages 4 & 5)
             if scoring && wonPilePose != .hidden {
-                let canSkipToNext = summaryPhase == .verdict && !snapshot.finished && state.legal.canNextHand && !skipSettleRequested
+                let canSkipToNext = summaryPhase == .verdict
+                    && !snapshot.finished
+                    && state.legal.canNextHand
+                    && (!skipSettleRequested || nextHandNeedsRetry)
                 let pileDur = wonPilePose == .centerDeck ? ParlorMotion.pileCenterDuration : ParlorMotion.convergeDuration
                 ParlorWonTricksStackView(
                     cardWidth: wonPileW,
                     isLifted: wonPileLifted,
                     showCaption: wonPilePose != .centerDeck,
                     caption: "Won tricks",
-                    progress: canSkipToNext ? settleProgress : nil,
+                    progress: canSkipToNext && !nextHandNeedsRetry ? settleProgress : nil,
                     isPaused: isAnyOverlayOpen,
                     hintText: canSkipToNext ? (holdingScore ? "Paused" : "Tap to deal") : nil,
-                    onTap: canSkipToNext ? { skipSettleRequested = true } : nil
+                    onTap: canSkipToNext ? {
+                        if nextHandNeedsRetry {
+                            fireNextHandOnce()
+                        } else {
+                            skipSettleRequested = true
+                        }
+                    } : nil
                 )
                 .position(wonPileCurrentPoint)
                 .animation(ParlorMotion.connectedGlide(duration: pileDur, reduceMotion: reduceMotion), value: wonPilePose)
@@ -1869,30 +1996,32 @@ struct PitchGameView: View {
             }
 
             // ONE Persistent Heirloom Brushed-Brass Parlor Medallion across Stages 1..5
-            if medallionSpec.visible {
-                ParlorMedallionView(
-                    pose: medallionSpec.pose,
-                    width: medallionSpec.width,
-                    height: medallionSpec.height,
-                    cornerRadius: medallionSpec.cornerRadius,
-                    highContrast: prefs.highContrast,
-                    isLifted: medallionLifted,
-                    sheenToken: medallionSheenToken,
-                    verdictBloomToken: medallionVerdictBloomToken,
-                    accessibilityLabelOverride: medallionSpec.a11y,
-                    onTap: medallionSpec.onTap
-                )
-                .position(medallionSpec.center)
-                .animation(ParlorMotion.connectedGlide(duration: medallionGlideDuration, reduceMotion: reduceMotion), value: medallionAnimKey)
-                .zIndex(16)
-            }
+            ParlorMedallionView(
+                pose: medallionSpec.pose,
+                width: medallionSpec.width,
+                height: medallionSpec.height,
+                cornerRadius: medallionSpec.cornerRadius,
+                highContrast: prefs.highContrast,
+                isLifted: medallionLifted,
+                sheenToken: medallionSheenToken,
+                verdictBloomToken: medallionVerdictBloomToken,
+                accessibilityLabelOverride: medallionSpec.a11y,
+                onTap: medallionSpec.visible ? medallionSpec.onTap : nil
+            )
+            .opacity(medallionSpec.visible ? 1 : 0)
+            .allowsHitTesting(medallionSpec.visible && medallionSpec.onTap != nil)
+            .accessibilityHidden(!medallionSpec.visible)
+            .position(medallionSpec.center)
+            .animation(ParlorMotion.connectedGlide(duration: medallionGlideDuration, reduceMotion: reduceMotion), value: medallionAnimKey)
+            .zIndex(16)
 
             // 3D Physical Card Flights (Stage 4 Peel-Out & Stage 5 Sweep-Back)
             if !flyingCards.isEmpty {
                 ParlorCardFlightOverlay(
                     items: flyingCards,
                     prefs: prefs,
-                    equalJokers: state.rules.firstJokerHigh
+                    equalJokers: state.rules.firstJokerHigh,
+                    landedKeys: landedPointKeys
                 )
                 .zIndex(24)
             }
@@ -1920,7 +2049,19 @@ struct PitchGameView: View {
                 lastStage3DockPoint = pt
             }
         }
-        .onChange(of: medallionSpec.stageKey) { oldKey, newKey in
+        .onChange(of: medallionSpec.center, initial: true) { _, pt in
+            if medallionSpec.stageKey == "bidding" || medallionSpec.stageKey == "trump" {
+                preContractLiftOrigin = pt
+            }
+        }
+        .onChange(of: medallionSpec.stageKey, initial: true) { oldKey, newKey in
+            if lastMedallionStage.isEmpty {
+                lastMedallionStage = newKey
+                if newKey == "contract" {
+                    contractDockReadyKey = currentContractKey
+                }
+                return
+            }
             handleMedallionStageTransition(from: oldKey, to: newKey, contractKey: currentContractKey)
         }
         .task(id: scoringRunKey) {
@@ -1931,7 +2072,7 @@ struct PitchGameView: View {
                 return
             }
             await runParlorSummaryChoreography(
-                convergePilePoint: convergePilePoint,
+                convergePilePoint: convergeDeckCenter,
                 medallionCenter: CGPoint(x: convergeMedX, y: scoringHeaderY),
                 matCenter: CGPoint(x: w / 2, y: matTop + matAvailH * 0.56),
                 pileCardWidth: wonPileW,
@@ -1947,6 +2088,8 @@ struct PitchGameView: View {
             guard oldSize != .zero, oldSize != newSize else { return }
             contractSlotAnchor = nil
             lastStage3DockPoint = nil
+            lastCollectedTrickPoint = nil
+            preContractLiftOrigin = nil
             let carried = presentation?.position.table == now.table ? presentation?.position.initialDiscard : nil
             let reset = PitchPresentation(now.withInitialDiscard(carried), after: nil, start: .distantPast)
             presentation = reset
@@ -1962,6 +2105,8 @@ struct PitchGameView: View {
 
     private func handleMedallionStageTransition(from oldKey: String, to newKey: String, contractKey: String) {
         guard oldKey != newKey else { return }
+        medallionTransitionGeneration += 1
+        let transGen = medallionTransitionGeneration
 
         if newKey == "contract" && (oldKey == "bidding" || oldKey == "trump" || oldKey == "trump-hidden") {
             guard !reduceMotion else {
@@ -1977,10 +2122,11 @@ struct PitchGameView: View {
             medallionGlideDuration = ParlorMotion.dockDuration
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(Int(ParlorMotion.liftDuration * 1000)))
+                guard medallionTransitionGeneration == transGen else { return }
                 lastMedallionStage = newKey
                 contractDockReadyKey = contractKey
                 try? await Task.sleep(for: .milliseconds(Int((ParlorMotion.dockDuration - 0.16) * 1000)))
-                guard lastMedallionStage == "contract" else { return }
+                guard medallionTransitionGeneration == transGen, lastMedallionStage == "contract" else { return }
                 medallionLifted = false
             }
             return
@@ -2001,7 +2147,7 @@ struct PitchGameView: View {
             medallionGlideDuration = ParlorMotion.convergeDuration
         } else if newKey == "gameWon" {
             medallionGlideDuration = ParlorMotion.returnDuration
-        } else if newKey == "shufflingNext" {
+        } else if newKey == "shufflingNext" || newKey == "shufflingNext-retry" {
             medallionGlideDuration = 0.90
         }
     }
@@ -2332,6 +2478,7 @@ struct PitchGameView: View {
     private func parlorSummaryStage(
         size: CGSize,
         matWidth: CGFloat,
+        matTopInset: CGFloat,
         headerSpace: CGFloat,
         profile: TableLayoutProfile,
         release: PitchRelease?,
@@ -2343,10 +2490,17 @@ struct PitchGameView: View {
         let history = state.completedTricks.isEmpty ? (state.lastTrick.map { [$0] } ?? []) : state.completedTricks
         let compact = matWidth < 460 || size.height < 430
         let tight = size.height < 360
+        let isGameOverState = snapshot.finished || state.winner != nil || snapshot.phase == "game_over"
+        let showGameWonStage = summaryPhase == .gameWon || (isGameOverState && state.lastLedger == nil)
+        let maxMatHeight = max(headerSpace + 84, size.height - matTopInset - 10)
+        let maxScrollBodyHeight = max(84, maxMatHeight - headerSpace)
+        let scrollBodyHeight = matTallyContentHeight > 1
+            ? min(maxScrollBodyHeight, matTallyContentHeight)
+            : maxScrollBodyHeight
 
         return ZStack(alignment: .top) {
-            // Stage 4 Parlor Scoring Mat (subdues inline PaperScorePadView & WhileWeVisitView off the Pitch felt)
-            if let ledger = state.lastLedger, summaryPhase != .shufflingNext && summaryPhase != .gameWon {
+            // Stage 4 Parlor Scoring Mat (fixed top header band + clipped scrollable point-card body)
+            if let ledger = state.lastLedger, summaryPhase != .shufflingNext && !showGameWonStage {
                 let plan = ParlorScoringPlan.build(
                     state: state,
                     ledger: ledger,
@@ -2354,12 +2508,12 @@ struct PitchGameView: View {
                     seatID: seatID,
                     tableSeats: tableSeats
                 )
-                ScrollView {
-                    VStack(spacing: 0) {
-                        // Reserved top header band where persistent Brass Medallion & Won tricks converge
-                        Color.clear
-                            .frame(height: headerSpace)
+                VStack(spacing: 0) {
+                    // Fixed non-scrolling top header band where persistent Brass Medallion & Won tricks converge
+                    Color.clear
+                        .frame(height: headerSpace)
 
+                    ScrollView {
                         PitchHandTallySlipView(
                             state: state,
                             ledger: ledger,
@@ -2384,20 +2538,26 @@ struct PitchGameView: View {
                         )
                         .padding(.horizontal, 14)
                         .padding(.bottom, tight ? 10 : 16)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { newH in
+                            if newH > 1, abs(newH - matTallyContentHeight) > 0.5 {
+                                matTallyContentHeight = newH
+                            }
+                        }
                     }
-                    .frame(width: matWidth)
-                    .background {
-                        ParlorScoringMatBackdrop()
-                            .opacity(showScoringMat ? 1 : 0)
-                            .scaleEffect(showScoringMat ? 1 : 0.96)
-                            .animation(ParlorMotion.connectedGlide(duration: ParlorMotion.matDuration, reduceMotion: reduceMotion), value: showScoringMat)
-                    }
-                    .padding(.top, tight ? 4 : 8)
-                    .padding(.bottom, 10)
-                    .frame(maxWidth: .infinity)
+                    .scrollBounceBehavior(.basedOnSize)
+                    .scrollIndicators(.hidden)
+                    .frame(height: scrollBodyHeight)
+                    .clipped()
                 }
-                .scrollBounceBehavior(.basedOnSize)
-                .scrollIndicators(.hidden)
+                .frame(width: matWidth)
+                .background {
+                    ParlorScoringMatBackdrop()
+                        .opacity(showScoringMat ? 1 : 0)
+                        .scaleEffect(showScoringMat ? 1 : 0.96)
+                        .animation(ParlorMotion.connectedGlide(duration: ParlorMotion.matDuration, reduceMotion: reduceMotion), value: showScoringMat)
+                }
+                .padding(.top, matTopInset)
+                .padding(.bottom, 10)
                 .simultaneousGesture(
                     LongPressGesture(minimumDuration: 600, maximumDistance: 24)
                         .updating($holdingScore) { pressing, state, _ in
@@ -2406,11 +2566,12 @@ struct PitchGameView: View {
                 )
             }
 
-            // Stage 5 Game Win calm gold victory headline + quiet final-hand review affordance
-            if summaryPhase == .gameWon {
+            // Stage 5 Game Win calm gold victory headline + readable final-hand review pill
+            if showGameWonStage {
                 let localWinY = gameWinCenter.y - sheetTop
-                let headlineY = max(24, localWinY - gameWinDiameter / 2 - 34)
-                let reviewY = min(size.height - 24, localWinY + gameWinDiameter / 2 + 32)
+                let headlineY = max(22, min(localWinY - gameWinDiameter / 2 - 26, localWinY - gameWinDiameter / 2 - 34))
+                let minReviewY = localWinY + gameWinDiameter / 2 + 30
+                let reviewY = max(minReviewY, min(size.height - 24, localWinY + gameWinDiameter / 2 + 34))
                 ZStack {
                     if let headline = winningHeadline {
                         Text(headline)
@@ -2420,7 +2581,7 @@ struct PitchGameView: View {
                             .lineLimit(2)
                             .padding(.horizontal, 18)
                             .padding(.vertical, 7)
-                            .background(Color(red: 7 / 255, green: 25 / 255, blue: 19 / 255).opacity(0.80), in: Capsule(style: .circular))
+                            .background(Color(red: 7 / 255, green: 25 / 255, blue: 19 / 255).opacity(0.84), in: Capsule(style: .circular))
                             .overlay(
                                 Capsule(style: .circular)
                                     .strokeBorder(ParlorMedallionPalette.pulseGold.opacity(0.42), lineWidth: 1)
@@ -2437,17 +2598,33 @@ struct PitchGameView: View {
                         } label: {
                             Label("Review final hand", systemImage: "rectangle.stack")
                                 .font(.system(size: 13.5, weight: .semibold))
-                                .foregroundStyle(HousePalette.textSecondary)
-                                .padding(.horizontal, 14)
-                                .frame(minHeight: 40)
+                                .foregroundStyle(Color(red: 247 / 255, green: 241 / 255, blue: 226 / 255))
+                                .padding(.horizontal, 16)
+                                .frame(minHeight: 44)
+                                .background(Color(red: 7 / 255, green: 25 / 255, blue: 19 / 255).opacity(0.84), in: Capsule(style: .circular))
+                                .overlay(
+                                    Capsule(style: .circular)
+                                        .strokeBorder(Color(red: 245 / 255, green: 239 / 255, blue: 228 / 255).opacity(0.28), lineWidth: 1)
+                                )
+                                .shadow(color: .black.opacity(0.28), radius: 6, y: 2)
                                 .contentShape(Capsule(style: .circular))
                         }
-                        .buttonStyle(FeltChromePressStyle(cornerRadius: 20))
+                        .buttonStyle(FeltChromePressStyle(cornerRadius: 22))
                         .position(x: size.width / 2, y: reviewY)
                     }
                 }
                 .frame(width: size.width, height: size.height)
             }
+        }
+    }
+
+    @MainActor
+    private func handleActionFailureRecovery() {
+        guard firedNextHandKey != nil || summaryPhase == .shufflingNext else { return }
+        firedNextHandKey = nil
+        submitted = nil
+        if summaryPhase == .shufflingNext || (summaryPhase == .verdict && !snapshot.finished && state.legal.canNextHand) {
+            nextHandNeedsRetry = true
         }
     }
 
@@ -2462,13 +2639,24 @@ struct PitchGameView: View {
     private func fireNextHandOnce() {
         let key = "pitch:h\(state.handNumber):v\(snapshot.version)"
         guard firedNextHandKey != key, submitted != snapshot.version else { return }
+        let gen = scoringGeneration
         firedNextHandKey = key
         submitted = snapshot.version
+        nextHandNeedsRetry = false
         onAction(["action": "next_hand"])
+        // Watchdog so a silent live socket stall never traps the table on "Riffling · Hand N+1"
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(4500))
+            guard scoringGeneration == gen, firedNextHandKey == key else { return }
+            firedNextHandKey = nil
+            submitted = nil
+            nextHandNeedsRetry = true
+        }
     }
 
     @MainActor
-    private func pulseChairScore(seat: String, delta: Int, finalTarget: Int? = nil) {
+    private func pulseChairScore(seat: String, delta: Int, finalTarget: Int? = nil, generation gen: Int) {
+        guard scoringGeneration == gen else { return }
         if let finalTarget {
             animatedChairScores[seat] = finalTarget
         } else {
@@ -2477,6 +2665,7 @@ struct PitchGameView: View {
         chairScorePulses[seat] = delta >= 0 ? .up : .down
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(520))
+            guard scoringGeneration == gen else { return }
             if chairScorePulses[seat] == .up || chairScorePulses[seat] == .down {
                 chairScorePulses.removeValue(forKey: seat)
             }
@@ -2491,7 +2680,23 @@ struct PitchGameView: View {
         pileCardWidth: CGFloat,
         scoreAnchorFor: @escaping (String) -> CGPoint
     ) async {
-        guard let ledger = state.lastLedger else { return }
+        scoringGeneration += 1
+        let gen = scoringGeneration
+        finalChairScoresSyncedGeneration = -1
+        nextHandNeedsRetry = false
+
+        let isGameOver = snapshot.finished || state.winner != nil || snapshot.phase == "game_over"
+        guard let ledger = state.lastLedger else {
+            if isGameOver {
+                showScoringMat = false
+                wonPilePose = .hidden
+                flyingCards = []
+                floatChips = []
+                summaryPhase = .gameWon
+            }
+            return
+        }
+
         let history = state.completedTricks.isEmpty ? (state.lastTrick.map { [$0] } ?? []) : state.completedTricks
         let plan = ParlorScoringPlan.build(
             state: state,
@@ -2503,7 +2708,6 @@ struct PitchGameView: View {
         let allFinalTotals = Dictionary(uniqueKeysWithValues: plan.groups.map { ($0.id, $0.totalPoints) })
         let allLaidKeys = Set(plan.groups.flatMap(\.laidHands).flatMap(\.cards).map(\.key))
         let allRenderedKeys = Set(plan.peelOrder.map(\.key)).union(allLaidKeys)
-        let isGameOver = snapshot.finished || state.winner != nil
 
         // Instant-settle Reduce Motion parity
         if reduceMotion {
@@ -2527,11 +2731,20 @@ struct PitchGameView: View {
             do {
                 if !isGameOver && state.legal.canNextHand {
                     try await runSettleCountdown(duration: 4.8)
+                    try await waitWhileSummaryPaused()
+                    guard scoringGeneration == gen else { return }
                     fireNextHandOnce()
                 } else if isGameOver {
+                    var elapsed = 0.0
+                    while elapsed < 3.2 {
+                        try await Task.sleep(for: .milliseconds(60))
+                        guard scoringGeneration == gen else { return }
+                        if !isAnyOverlayOpen {
+                            elapsed += 0.06
+                        }
+                    }
                     try await waitWhileSummaryPaused()
-                    try await Task.sleep(for: .milliseconds(900))
-                    try await waitWhileSummaryPaused()
+                    guard scoringGeneration == gen else { return }
                     showScoringMat = false
                     wonPilePose = .hidden
                     summaryPhase = .gameWon
@@ -2570,30 +2783,41 @@ struct PitchGameView: View {
             summaryPhase = .converging
             medallionGlideDuration = ParlorMotion.convergeDuration
             try await Task.sleep(for: .milliseconds(50))
+            guard scoringGeneration == gen else { return }
 
             showScoringMat = true
             medallionLifted = true
             wonPileLifted = true
             medallionSheenToken += 1
             try await Task.sleep(for: .milliseconds(Int(ParlorMotion.liftDuration * 1000)))
+            guard scoringGeneration == gen else { return }
 
             wonPilePose = .converged
             try await Task.sleep(for: .milliseconds(Int((ParlorMotion.convergeDuration - 0.16) * 1000)))
+            guard scoringGeneration == gen else { return }
             medallionLifted = false
             wonPileLifted = false
             try await Task.sleep(for: .milliseconds(220))
+            guard scoringGeneration == gen else { return }
 
             // Beat 4b: Peel point cards face-up directly out of converged Won tricks (0.72s deckPeel, 0.14s stagger)
+            try await waitWhileSummaryPaused()
+            guard scoringGeneration == gen else { return }
+            medallionGlideDuration = 0.45
             summaryPhase = .peeling
             showGroupChrome = true
             try await Task.sleep(for: .milliseconds(60))
+            guard scoringGeneration == gen else { return }
 
             let peelDur = 0.72
             let peelStaggerMs = 140
             for entry in plan.peelOrder {
                 try Task.checkCancellation()
+                try await waitWhileSummaryPaused()
+                guard scoringGeneration == gen else { return }
                 if let rect = pointCardFrames[entry.key], rect.width > 1 {
-                    let flightID = "peel-\(entry.key)"
+                    let flightID = "peel-\(gen)-\(entry.key)"
+                    let keyToLand = entry.key
                     let item = ParlorFlyingCardItem(
                         id: flightID,
                         card: entry.card,
@@ -2606,12 +2830,13 @@ struct PitchGameView: View {
                         flipTo: 0,
                         launchDate: .now,
                         duration: peelDur,
-                        curve: .deckPeel
+                        curve: .deckPeel,
+                        landedKey: keyToLand
                     )
                     flyingCards.append(item)
-                    let keyToLand = entry.key
                     Task { @MainActor in
                         try? await Task.sleep(for: .milliseconds(Int(peelDur * 1000)))
+                        guard scoringGeneration == gen else { return }
                         landedPointKeys.insert(keyToLand)
                         flyingCards.removeAll { $0.id == flightID }
                     }
@@ -2623,15 +2848,19 @@ struct PitchGameView: View {
             if !plan.peelOrder.isEmpty {
                 try await Task.sleep(for: .milliseconds(Int(peelDur * 1000) + 80))
             }
+            guard scoringGeneration == gen else { return }
             landedPointKeys = allRenderedKeys
             flyingCards.removeAll()
 
             // Beat 4c: Sequential Unhurried Point Count + Buoyant Score Chips (1.50s scoreBuoyancy)
             summaryPhase = .counting
             let countStepMs = 760
+            let countStaggerMs = 85
             let chipDuration = 1.50
+            let maxCountTargetCount = max(1, plan.countOrder.map(\.members.count).max() ?? 1)
             for entry in plan.countOrder {
                 try await waitWhileSummaryPaused()
+                guard scoringGeneration == gen else { return }
                 countingPointKey = entry.key
                 runningGroupTotals[entry.groupIndex, default: 0] += entry.points
                 if entry.isBiddingSide {
@@ -2646,13 +2875,14 @@ struct PitchGameView: View {
                 }()
                 let variant: ParlorFloatChipItem.Variant = entry.points >= 3 ? .plus3 : .plus1
                 for (sIdx, targetSeat) in entry.members.enumerated() {
-                    let delayMs = sIdx * 85
+                    let delayMs = sIdx * countStaggerMs
                     let dest = scoreAnchorFor(targetSeat)
                     let pts = entry.points
                     Task { @MainActor in
                         if delayMs > 0 {
                             try? await Task.sleep(for: .milliseconds(delayMs))
                         }
+                        guard scoringGeneration == gen else { return }
                         let chipID = UUID()
                         let chip = ParlorFloatChipItem(
                             id: chipID,
@@ -2667,29 +2897,41 @@ struct PitchGameView: View {
                         )
                         floatChips.append(chip)
                         try? await Task.sleep(for: .milliseconds(Int(chipDuration * 740)))
-                        pulseChairScore(seat: targetSeat, delta: pts)
+                        guard scoringGeneration == gen else { return }
+                        if finalChairScoresSyncedGeneration != gen {
+                            pulseChairScore(seat: targetSeat, delta: pts, generation: gen)
+                        }
                         try? await Task.sleep(for: .milliseconds(Int(chipDuration * 300)))
+                        guard scoringGeneration == gen else { return }
                         floatChips.removeAll { $0.id == chipID }
                     }
                 }
 
                 try await Task.sleep(for: .milliseconds(countStepMs))
+                guard scoringGeneration == gen else { return }
                 countedPointKeys.insert(entry.key)
             }
             countingPointKey = nil
             runningGroupTotals = allFinalTotals
-            try await Task.sleep(for: .milliseconds(420))
+            let afterCountWaitMs: Int = plan.countOrder.isEmpty
+                ? 420
+                : max(420, (maxCountTargetCount - 1) * countStaggerMs + Int(chipDuration * 740) + 120 - countStepMs)
+            try await Task.sleep(for: .milliseconds(afterCountWaitMs))
+            guard scoringGeneration == gen else { return }
 
             // Beat 4d: Weighted Verdict Morph (Burnished Gold Made vs Warning Amber -> Crimson Set)
             try await waitWhileSummaryPaused()
+            guard scoringGeneration == gen else { return }
             let biddingSeats = plan.groups.first?.members ?? [ledger.highBidder]
             let bidderDelta = ledger.scoreDeltas[ledger.highBidder] ?? 0
+            medallionGlideDuration = 0.52
 
             if ledger.bidMade {
                 summaryPhase = .verdict
                 medallionVerdictBloomToken += 1
                 medallionSheenToken += 1
-                // Sync to authoritative post-hand totals (covers Moon shot bonuses cleanly)
+                // Sync to authoritative post-hand totals after ALL count chips have landed (covers Moon bonuses cleanly)
+                finalChairScoresSyncedGeneration = gen
                 for s in state.seats {
                     animatedChairScores[s] = ledger.cumulativeScores[s] ?? authoritativeScore(for: s)
                 }
@@ -2698,6 +2940,7 @@ struct PitchGameView: View {
                     let dest = scoreAnchorFor(targetSeat)
                     Task { @MainActor in
                         if delayMs > 0 { try? await Task.sleep(for: .milliseconds(delayMs)) }
+                        guard scoringGeneration == gen else { return }
                         let chipID = UUID()
                         floatChips.append(ParlorFloatChipItem(
                             id: chipID,
@@ -2711,6 +2954,7 @@ struct PitchGameView: View {
                             duration: 1.55
                         ))
                         try? await Task.sleep(for: .milliseconds(1620))
+                        guard scoringGeneration == gen else { return }
                         floatChips.removeAll { $0.id == chipID }
                     }
                 }
@@ -2720,6 +2964,7 @@ struct PitchGameView: View {
                 summaryPhase = .shortPause
                 try await Task.sleep(for: .milliseconds(950))
                 try await waitWhileSummaryPaused()
+                guard scoringGeneration == gen else { return }
 
                 // Crimson enamel morph + buoyant crimson −N chips ticking bidding chairs down
                 summaryPhase = .verdict
@@ -2727,12 +2972,14 @@ struct PitchGameView: View {
                 medallionSheenToken += 1
                 let setText = PitchScorePadBuilder.signed(bidderDelta)
                 let setDur = 1.55
+                let setStaggerMs = 115
                 for (sIdx, targetSeat) in biddingSeats.enumerated() {
-                    let delayMs = sIdx * 115
+                    let delayMs = sIdx * setStaggerMs
                     let dest = scoreAnchorFor(targetSeat)
                     let targetScore = ledger.cumulativeScores[targetSeat] ?? authoritativeScore(for: targetSeat)
                     Task { @MainActor in
                         if delayMs > 0 { try? await Task.sleep(for: .milliseconds(delayMs)) }
+                        guard scoringGeneration == gen else { return }
                         let chipID = UUID()
                         floatChips.append(ParlorFloatChipItem(
                             id: chipID,
@@ -2746,12 +2993,19 @@ struct PitchGameView: View {
                             duration: setDur
                         ))
                         try? await Task.sleep(for: .milliseconds(Int(setDur * 740)))
-                        pulseChairScore(seat: targetSeat, delta: bidderDelta, finalTarget: targetScore)
+                        guard scoringGeneration == gen else { return }
+                        if finalChairScoresSyncedGeneration != gen {
+                            pulseChairScore(seat: targetSeat, delta: bidderDelta, finalTarget: targetScore, generation: gen)
+                        }
                         try? await Task.sleep(for: .milliseconds(Int(setDur * 300)))
+                        guard scoringGeneration == gen else { return }
                         floatChips.removeAll { $0.id == chipID }
                     }
                 }
-                try await Task.sleep(for: .milliseconds(1200))
+                let setWaitMs = max(1200, (max(1, biddingSeats.count) - 1) * setStaggerMs + Int(setDur * 740) + 120)
+                try await Task.sleep(for: .milliseconds(setWaitMs))
+                guard scoringGeneration == gen else { return }
+                finalChairScoresSyncedGeneration = gen
                 for s in state.seats {
                     animatedChairScores[s] = ledger.cumulativeScores[s] ?? authoritativeScore(for: s)
                 }
@@ -2760,48 +3014,63 @@ struct PitchGameView: View {
             // Stage 5: Unbroken Circle Complete!
             if !isGameOver && state.legal.canNextHand {
                 try await runSettleCountdown(duration: 4.8)
-                try await sweepPointCardsBack(plan: plan, to: convergePilePoint, pileCardWidth: pileCardWidth)
+                try await waitWhileSummaryPaused()
+                guard scoringGeneration == gen else { return }
+                try await sweepPointCardsBack(plan: plan, to: convergePilePoint, pileCardWidth: pileCardWidth, generation: gen)
+                guard scoringGeneration == gen else { return }
 
                 summaryPhase = .pileToCenter
                 showScoringMat = false
                 wonPilePose = .centerDeck
                 try await Task.sleep(for: .milliseconds(420))
+                guard scoringGeneration == gen else { return }
 
                 medallionLifted = true
                 medallionSheenToken += 1
                 medallionGlideDuration = 0.90
                 try await Task.sleep(for: .milliseconds(160))
+                guard scoringGeneration == gen else { return }
 
                 summaryPhase = .shufflingNext
                 wonPilePose = .hidden
                 try await Task.sleep(for: .milliseconds(420))
+                guard scoringGeneration == gen else { return }
                 medallionLifted = false
                 try await Task.sleep(for: .milliseconds(850))
+                try await waitWhileSummaryPaused()
+                guard scoringGeneration == gen else { return }
                 fireNextHandOnce()
             } else if isGameOver {
                 // Hold a calm beat so the family takes in the final score & glowing winners
                 var elapsed = 0.0
                 while elapsed < 2.1 {
                     try await Task.sleep(for: .milliseconds(60))
+                    guard scoringGeneration == gen else { return }
                     if !isAnyOverlayOpen {
                         elapsed += 0.06
                     }
                 }
-                try await sweepPointCardsBack(plan: plan, to: convergePilePoint, pileCardWidth: pileCardWidth)
+                try await waitWhileSummaryPaused()
+                guard scoringGeneration == gen else { return }
+                try await sweepPointCardsBack(plan: plan, to: convergePilePoint, pileCardWidth: pileCardWidth, generation: gen)
+                guard scoringGeneration == gen else { return }
 
                 summaryPhase = .pileToCenter
                 showScoringMat = false
                 wonPilePose = .centerDeck
                 try await Task.sleep(for: .milliseconds(360))
+                guard scoringGeneration == gen else { return }
 
                 medallionLifted = true
                 medallionSheenToken += 1
                 medallionGlideDuration = ParlorMotion.returnDuration
                 try await Task.sleep(for: .milliseconds(180))
+                guard scoringGeneration == gen else { return }
 
                 summaryPhase = .gameWon
                 wonPilePose = .hidden
                 try await Task.sleep(for: .milliseconds(Int((ParlorMotion.returnDuration - 0.18) * 1000)))
+                guard scoringGeneration == gen else { return }
                 medallionLifted = false
             }
         } catch {
@@ -2833,8 +3102,10 @@ struct PitchGameView: View {
     private func sweepPointCardsBack(
         plan: ParlorScoringPlan,
         to pilePoint: CGPoint,
-        pileCardWidth: CGFloat
+        pileCardWidth: CGFloat,
+        generation gen: Int
     ) async throws {
+        guard scoringGeneration == gen else { return }
         summaryPhase = .sweepingBack
         showGroupChrome = false
         let sweepDur = 0.78
@@ -2842,10 +3113,11 @@ struct PitchGameView: View {
         let cardsToSweep = plan.groups.flatMap(\.allRenderedCards).filter { landedPointKeys.contains($0.key) }
         for (idx, entry) in cardsToSweep.enumerated() {
             try Task.checkCancellation()
+            guard scoringGeneration == gen else { return }
             landedPointKeys.remove(entry.key)
             if let rect = pointCardFrames[entry.key], rect.width > 1 {
                 let item = ParlorFlyingCardItem(
-                    id: "sweep-\(entry.key)-\(idx)",
+                    id: "sweep-\(gen)-\(entry.key)-\(idx)",
                     card: entry.card,
                     fallbackLabel: entry.fallbackLabel,
                     from: CGPoint(x: rect.midX, y: rect.midY),
@@ -2867,6 +3139,7 @@ struct PitchGameView: View {
         if !cardsToSweep.isEmpty {
             try await Task.sleep(for: .milliseconds(Int(sweepDur * 1000) + 40))
         }
+        guard scoringGeneration == gen else { return }
         flyingCards.removeAll()
     }
 

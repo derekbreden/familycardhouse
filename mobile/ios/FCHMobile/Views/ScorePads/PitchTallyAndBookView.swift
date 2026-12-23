@@ -292,7 +292,7 @@ struct PitchHandTallySlipView: View {
     }
 
     private var cardWidth: CGFloat {
-        if tight { return 42 }
+        if tight { return 44 }
         if compact { return 48 }
         return 54
     }
@@ -487,6 +487,29 @@ struct PitchHandTallySlipView: View {
         let n = entries.count
         let naturalGap: CGFloat = 5
         let naturalW = CGFloat(n) * cardWidth + CGFloat(max(0, n - 1)) * naturalGap
+        let singleRowStep: CGFloat = {
+            if n <= 1 || naturalW <= maxWidth { return cardWidth + naturalGap }
+            return (maxWidth - cardWidth) / CGFloat(n - 1)
+        }()
+        let shouldWrap = n > 2 && singleRowStep < cardWidth * 0.64
+        let split = shouldWrap ? (n + 1) / 2 : n
+        let firstRow = Array(entries.prefix(split))
+        let secondRow = shouldWrap ? Array(entries.dropFirst(split)) : []
+
+        return VStack(spacing: 4) {
+            singleCardsRow(firstRow, maxWidth: maxWidth, showPipTags: showPipTags)
+            if !secondRow.isEmpty {
+                singleCardsRow(secondRow, maxWidth: maxWidth, showPipTags: showPipTags)
+            }
+        }
+        .padding(.top, 11)
+        .padding(.bottom, 2)
+    }
+
+    private func singleCardsRow(_ entries: [ParlorScoringCardEntry], maxWidth: CGFloat, showPipTags: Bool) -> some View {
+        let n = entries.count
+        let naturalGap: CGFloat = 5
+        let naturalW = CGFloat(n) * cardWidth + CGFloat(max(0, n - 1)) * naturalGap
         let step: CGFloat = {
             if n <= 1 || naturalW <= maxWidth { return cardWidth + naturalGap }
             return max(cardWidth * 0.44, (maxWidth - cardWidth) / CGFloat(n - 1))
@@ -498,8 +521,6 @@ struct PitchHandTallySlipView: View {
                 pointCardSlot(entry, showPipTag: showPipTags && entry.points > 0)
             }
         }
-        .padding(.top, 11)
-        .padding(.bottom, showPipTags ? 11 : 2)
     }
 
     @ViewBuilder
@@ -533,9 +554,10 @@ struct PitchHandTallySlipView: View {
             }
         }
         .overlay {
-            if isDimWaiting && !isMuted {
-                shape.fill(Color.black.opacity(0.20)).allowsHitTesting(false)
-            }
+            shape.fill(Color.black.opacity(isDimWaiting && !isMuted ? 0.20 : 0.0))
+                .allowsHitTesting(false)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.26), value: isDimWaiting)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.36), value: isMuted)
         }
         .overlay {
             if isCounting {
@@ -554,6 +576,15 @@ struct PitchHandTallySlipView: View {
 
         let slotWithTag = ZStack(alignment: .bottom) {
             faceView
+                .frame(width: cardWidth, height: cardH)
+                .background {
+                    GeometryReader { geo in
+                        Color.clear.preference(
+                            key: ParlorPointCardFrameKey.self,
+                            value: [entry.key: geo.frame(in: .named("pitchTable"))]
+                        )
+                    }
+                }
             if showPipTag {
                 Text(pipText)
                     .font(.system(size: compact ? 9.5 : 10.5, weight: .heavy).monospacedDigit())
@@ -584,26 +615,15 @@ struct PitchHandTallySlipView: View {
                     .animation(ParlorMotion.weightedVerdict(duration: 0.28, reduceMotion: reduceMotion), value: isCounting)
             }
         }
-        .frame(width: cardWidth, height: cardH)
-        .background {
-            GeometryReader { geo in
-                Color.clear.preference(
-                    key: ParlorPointCardFrameKey.self,
-                    value: [entry.key: geo.frame(in: .named("pitchTable"))]
-                )
-            }
-        }
+        .padding(.bottom, showPipTag ? 10 : 0)
         .scaleEffect(isCounting && !reduceMotion ? 1.08 : 1.0)
         .offset(y: isCounting ? -10 : 0)
         .animation(ParlorMotion.cardToss(duration: 0.34, reduceMotion: reduceMotion), value: isCounting)
         .saturation(isMuted ? 0.58 : 1.0)
-        .opacity(isLanded ? (isMuted ? 0.50 : 1.0) : 0.0)
-        .transaction { tx in
-            if !isMuted {
-                // Zero opacity transition on peel landing -> guaranteed 0ms flicker pixel handoff
-                tx.disablesAnimations = !isCounting && !isLanded
-            }
-        }
+        .opacity(isMuted ? 0.50 : 1.0)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.42), value: isMuted)
+        .opacity(isLanded ? 1.0 : 0.0)
+        .animation(nil, value: isLanded)
         .zIndex(isCounting ? 6 : 1)
 
         if let card = entry.card,
@@ -616,12 +636,17 @@ struct PitchHandTallySlipView: View {
                 slotWithTag
                     .contentShape(Rectangle())
             }
-            .buttonStyle(DirectTableButtonStyle())
+            .buttonStyle(TableCardPressStyle(scale: 0.97, isInteractive: isLanded))
+            .disabled(!isLanded)
+            .allowsHitTesting(isLanded)
+            .accessibilityHidden(!isLanded)
             .accessibilityLabel("\(PitchPaper(card: card, prefs: prefs, equalJokers: state.rules.firstJokerHigh, width: cardWidth).spokenName), \(entry.points) \(entry.points == 1 ? "point" : "points")")
             .accessibilityHint("Review trick \(trick.number)")
         } else {
             slotWithTag
+                .allowsHitTesting(false)
                 .accessibilityElement(children: .ignore)
+                .accessibilityHidden(!isLanded)
                 .accessibilityLabel(entry.card.map {
                     PitchPaper(card: $0, prefs: prefs, equalJokers: state.rules.firstJokerHigh, width: cardWidth).spokenName
                 } ?? entry.fallbackLabel)

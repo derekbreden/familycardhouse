@@ -14,7 +14,6 @@ import {
   suitChipHtml,
   withTextPresentation,
   jesterHatSvg,
-  jokerStarSvg,
 } from './cards.js';
 import { renderHeldFan, prefersReducedMotion } from './hand.js';
 import { renderPaperScorePad, openPaperPadOverlay } from './scorepad.js';
@@ -32,7 +31,6 @@ import {
   seatsClockwiseFrom,
   seatName,
   cleanSeatLabel,
-  escapeHtml,
   getRootState,
   lockActionButtons,
   element,
@@ -938,6 +936,7 @@ export function renderPitch(root, view, ctx) {
         sub: label,
         ariaLabel: label,
         className: 'deal-again',
+        reducedMotion: Boolean(prefs?.reduced_motion),
         onClick: ctx.playAgain,
       }));
     }
@@ -1220,6 +1219,7 @@ function pitchTricks(root, view, ctx, pState) {
     scoring, shown: s.showing_off?.card.id, out: s.out_hands?.length || 0,
     countAt: previous?.countAt ?? (previous && !previous.scoring && scoring && motion
       ? now + (handsDown ? 1350 : fresh ? duration + 2450 : 2450) : null),
+    countStarted: Boolean(previous?.countStarted),
     freshScoring: Boolean(previous && !previous.scoring && scoring),
     review: previous?.review, current: current.map(playKey), flights: new Map(),
     sweep: previous?.key === key ? previous?.sweep : null,
@@ -1717,6 +1717,11 @@ function pitchTricks(root, view, ctx, pState) {
           // Capture docked medallion rect & swept trick rect right before scoring mat mounts!
           captureWonPileRect(root, table);
           if (table._medallion?.el?.isConnected) {
+            const tr = table.getBoundingClientRect();
+            if (tr.width > 0) {
+              table._medallion.state.prevTableW = tr.width;
+              table._medallion.state.prevTableH = tr.height;
+            }
             const mr = table._medallion.el.getBoundingClientRect();
             if (mr.width > 0) {
               table._medallion.state.prevRect = { left: mr.left, top: mr.top, width: mr.width, height: mr.height };
@@ -1729,10 +1734,12 @@ function pitchTricks(root, view, ctx, pState) {
         if (!inPlay) {
           center.replaceChildren(...content);
           table._relayout?.();
-          const countStartDelayMs = motion && snapshot.countAt != null
+          const shouldStartCount = motion && snapshot.countAt != null && !snapshot.countStarted;
+          const countStartDelayMs = shouldStartCount
             ? Math.max(0, snapshot.countAt - performance.now())
             : null;
-          onScoreVisible?.({ countStartDelayMs, fresh: snapshot.freshScoring, handsDown: false });
+          if (shouldStartCount) snapshot.countStarted = true;
+          onScoreVisible?.({ countStartDelayMs, fresh: snapshot.freshScoring && shouldStartCount, handsDown: false });
         } else {
           table._relayout?.();
         }
@@ -1743,10 +1750,12 @@ function pitchTricks(root, view, ctx, pState) {
       show(current, false);
     } else {
       table._relayout?.();
-      const countStartDelayMs = motion && snapshot.countAt != null
+      const shouldStartCount = motion && snapshot.countAt != null && !snapshot.countStarted;
+      const countStartDelayMs = shouldStartCount
         ? Math.max(0, snapshot.countAt - performance.now())
         : null;
-      onScoreVisible?.({ countStartDelayMs, fresh: snapshot.freshScoring, handsDown: Boolean(handsDown) });
+      if (shouldStartCount) snapshot.countStarted = true;
+      onScoreVisible?.({ countStartDelayMs, fresh: snapshot.freshScoring && shouldStartCount, handsDown: Boolean(handsDown) });
     }
     lowerHands(table);
   }

@@ -272,23 +272,27 @@ struct PitchCamera: View {
     var body: some View {
         let showDockCards = useDock && !isSelf && (dockOut || dockCount > 0 || dockOpening != nil)
         let narrow = width < 102
-        let scoreInDock = score != nil && (showDockCards || (width >= 118 && (turn == nil || width >= 156)))
+        let scoreInDock = score != nil && (showDockCards || width >= 118)
         let scoreInCorner = score != nil && !scoreInDock
         let preferred: CGFloat = showDockCards ? 16 : max(10.5, min(21, width * 0.16))
         let floor = CGFloat(PlayerName.fontSize(for: name))
         let effective = CGFloat(PlayerName.displayFontSize(for: name, preferred: Double(preferred)))
         let minScale = CGFloat(PlayerName.minimumScaleFactor(for: name, nominalSize: Double(effective)))
-        let fullWidthDock = (showDockCards && (turn != nil || scoreInDock)) || (scoreInDock && width < 176)
-        let scoreReserve: CGFloat = scoreInDock ? 34 : 0
+        let fullWidthDock = (showDockCards && (turn != nil || scoreInDock)) || (scoreInDock && width < 186)
+        let compactDockBadge = width < 246
+        let scoreReserve: CGFloat = scoreInDock ? (compactDockBadge ? 30 : 36) : 0
+        let innerDockWidth = max(48, width - (fullWidthDock ? 14 : 16))
+        let dockTurnSize: CGFloat = width < 250 ? min(effective, 14) : effective
+        let dockTurnMinScale: CGFloat = width < 250 ? 0.76 : 0.88
         TableCamera(seatID: seat, isSelf: isSelf, videoState: video,
                     width: width, height: height, typeSize: preferred, playerName: name,
                     highlight: frameHighlight,
                     fullWidthDock: fullWidthDock, docked: showDockCards) {
             if showDockCards {
-                HStack(alignment: .bottom, spacing: 5) {
+                HStack(alignment: .bottom, spacing: width < 246 ? 4 : 5) {
                     Group {
                         if let turn {
-                            PitchTurn(label: turn, size: effective, wraps: false, minScale: 1)
+                            PitchTurn(label: turn, size: dockTurnSize, wraps: false, minScale: dockTurnMinScale)
                         } else {
                             Text(name)
                                 .font(.system(size: effective, weight: .semibold))
@@ -314,36 +318,40 @@ struct PitchCamera: View {
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel("\(name) is out, 0 cards left")
                     } else if dockCount > 0 || dockOpening != nil {
-                        let cardW: CGFloat = turn != nil ? 18 : (scoreInDock && width < 250 ? 20 : 23)
-                        let nameBudget: CGFloat = turn != nil ? 132 : 82
-                        let maxFanW: CGFloat = max(44, width - nameBudget - scoreReserve - 24)
-                        let idealW = round(cardW + CGFloat(max(0, dockCount - 1)) * (dockCount > 6 ? 10.5 : 12.5))
+                        let cardW: CGFloat = turn != nil ? (width < 246 ? 15 : 18) : (scoreInDock && width < 250 ? 19 : 23)
+                        let nameBudget: CGFloat = turn != nil
+                            ? min(innerDockWidth * 0.50, 120)
+                            : min(innerDockWidth * 0.38, 82)
+                        let maxFanW: CGFloat = max(cardW + 4, innerDockWidth - nameBudget - scoreReserve - 12)
+                        let idealW = round(cardW + CGFloat(max(0, dockCount - 1)) * (dockCount > 6 ? 9.5 : 11.5))
                         let fanW = min(maxFanW, max(cardW + 4, idealW))
                         PitchBacks(seat: seat, name: name, count: dockCount, summary: dockSummary,
                                    opening: dockOpening, width: fanW, back: cardW, fromStock: dockFromStock,
                                    docked: true)
                     }
                     if let score, scoreInDock {
-                        ParlorChairScoreBadge(score: score, pulse: scorePulse, compact: width < 150)
+                        ParlorChairScoreBadge(score: score, pulse: scorePulse, compact: compactDockBadge)
                             .padding(.bottom, 3)
-                            .layoutPriority(1)
+                            .layoutPriority(2)
                     }
                 }
                 .animation(ParlorMotion.cardToss(duration: 0.34, reduceMotion: reduceMotion), value: dockCount)
                 .animation(ParlorMotion.cardToss(duration: 0.24, reduceMotion: reduceMotion), value: turn != nil)
             } else if let score, scoreInDock {
-                HStack(alignment: .center, spacing: 5) {
+                HStack(alignment: .center, spacing: 4) {
                     if let turn {
-                        let turnPreferred = max(10, min(width * (narrow ? 0.16 : 0.132), narrow ? 12 : 17))
+                        let compactTurn = width < 148
+                        let turnPreferred = max(10, min(width * (narrow ? 0.16 : (compactTurn ? 0.105 : 0.125)), compactTurn ? 12.5 : 16.5))
                         let turnSize = max(floor, turnPreferred)
-                        PitchTurn(label: turn, size: turnSize, wraps: narrow, minScale: floor / turnSize)
+                        PitchTurn(label: turn, size: turnSize, wraps: narrow || compactTurn, minScale: min(0.84, floor / turnSize))
                     } else {
                         Text(name)
                             .font(.system(size: effective, weight: .semibold))
                             .minimumScaleFactor(minScale)
                     }
                     Spacer(minLength: 2)
-                    ParlorChairScoreBadge(score: score, pulse: scorePulse, compact: width < 150)
+                    ParlorChairScoreBadge(score: score, pulse: scorePulse, compact: width < 164)
+                        .layoutPriority(1)
                 }
             } else if let turn {
                 let turnPreferred = max(10, min(width * (narrow ? 0.16 : 0.138), narrow ? 12 : 19))

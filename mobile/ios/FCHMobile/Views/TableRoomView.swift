@@ -19,6 +19,8 @@ final class TableMenuExtras {
     var onStartNewGame: (() -> Void)? = nil
     var gameActions: [TableMenuAction] = []
     var isOverlayPresented: Bool = false
+    var isLocalOverlayPresented: Bool = false
+    var actionFailureNonce: Int = 0
 }
 
 struct TableRoomView: View {
@@ -161,12 +163,14 @@ struct TableRoomView: View {
             showScores = false
             tilesFullBoard = false
             menuExtras.gameActions = []
+            menuExtras.isLocalOverlayPresented = false
             toastCenter.clear(resetKey: true)
             if newGameID != nil { openGamesRoom = nil }
             review = nil
         }
         .onChange(of: currentGameKind) { _, _ in
             menuExtras.gameActions = []
+            menuExtras.isLocalOverlayPresented = false
             toastCenter.clear(resetKey: true)
         }
         .onChange(of: liveRoom?.isAdmin) { _, isAdmin in
@@ -186,7 +190,18 @@ struct TableRoomView: View {
             }
         }
         .onChange(of: isAnyTableOverlayOpen, initial: true) { _, isOpen in
-            menuExtras.isOverlayPresented = isOpen
+            menuExtras.isOverlayPresented = isOpen || menuExtras.isLocalOverlayPresented
+        }
+        .onChange(of: menuExtras.isLocalOverlayPresented) { _, isOpen in
+            menuExtras.isOverlayPresented = isAnyTableOverlayOpen || isOpen
+            if isOpen {
+                session.pauseSoloForMenu()
+            } else if !isAnyTableOverlayOpen {
+                session.resumeSoloAfterMenu()
+            }
+        }
+        .onChange(of: session.lastActionFailureNonce, initial: true) { _, nonce in
+            menuExtras.actionFailureNonce = nonce
         }
         .alert(session.activeTable?.isSolo == true ? "End this solo game?" : "Leave this table?",
                isPresented: Binding(get: { session.incomingInvite != nil },
@@ -209,7 +224,9 @@ struct TableRoomView: View {
             let pending = afterMenu
             afterMenu = nil
             pending?()
-            session.resumeSoloAfterMenu()
+            if !isAnyTableOverlayOpen && !menuExtras.isLocalOverlayPresented {
+                session.resumeSoloAfterMenu()
+            }
         }) {
             TableMenuSheet(session: session) { action in
                 afterMenu = action
@@ -218,8 +235,16 @@ struct TableRoomView: View {
             .environment(\.tableSeats, tableSeats)
             .environment(menuExtras)
         }
-        .sheet(item: $review, onDismiss: session.resumeSoloAfterMenu) { $0 }
-        .sheet(isPresented: $showScores, onDismiss: session.resumeSoloAfterMenu) {
+        .sheet(item: $review, onDismiss: {
+            if !isAnyTableOverlayOpen && !menuExtras.isLocalOverlayPresented {
+                session.resumeSoloAfterMenu()
+            }
+        }) { $0 }
+        .sheet(isPresented: $showScores, onDismiss: {
+            if !isAnyTableOverlayOpen && !menuExtras.isLocalOverlayPresented {
+                session.resumeSoloAfterMenu()
+            }
+        }) {
             TableScoresSheet(session: session).environment(\.tableSeats, tableSeats)
         }
         .sheet(item: $openGamesRoom) { target in
