@@ -157,11 +157,14 @@ public class PitchTableTest {
                     tap(".pc-held.chosen");
                     waitFor("count('.pc-held') < " + cards);
                 }
+                // The score surface mounts before the point cards land. Capture the completed count.
                 waitFor("$('.pitch-surface[data-phase=score]:not(.pc-holding) .pitch-next-hand-btn')"
-                    + " && $('.pitch-felt-summary') && !$('#table-feedback').textContent");
+                    + " && $('.pitch-felt-summary') && $('.pc-medallion .pc-m-v-status')"
+                    + " && !$('#table-feedback').textContent");
                 capture("13-score");
                 tap("#menu");
-                tap("#game-actions button");
+                waitFor("$('#pause[open] #game-actions button')?.textContent.includes('Points and tricks')");
+                tap("#pause[open] #game-actions button");
                 waitFor("$('.pt-book[open]') && count('.pt-pages button') === 6"
                     + " && count('.pt-award') === 4 && $('.pt-tally').textContent.includes('Game')");
                 capture("14-review");
