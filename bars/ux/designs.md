@@ -51,6 +51,8 @@ Use the [two practice houses](../../README.md#try-both-sides-of-an-invitation-on
 
 A desktop reader could change the planned discard from a ten to the jack of diamonds. They hesitated over whether three identical tens could be laid down at that point. In Pitch the slow second click worked, but the shortened bid slip and adjoining names under the trick made it hard to tell who played the king of spades. Both questions remain open. When checking the spread, also look for fragments of a second rank between cards and clipped center pips in dummy's columns.
 
+**Open · Who took the point?** In the [Android phone and tablet review](https://github.com/derekbreden/familycardhouse/actions/runs/51395297393), finish a four-point Pitch hand in Light and open Points and tricks. The cards are clear but the bid result, names in the tally and trick links still use pale ink on cream. Check those three lines beside the actual cards in both appearances, including a selected point and a pointer over the row.
+
 ### Two identical cards in Nerts
 
 Play from two different packs to the same ace. Whichever two reaches it first should carry that player's back on its corner, even after someone else plays on another pile. The other two stays in its own column. Include a fourth open pile on a narrow phone and check again when another player acts during a selection.
