@@ -204,6 +204,33 @@ final class FCHMobileTests: XCTestCase {
         XCTAssertNil(model.activeTable)
     }
 
+    func testStartSoloGameHandlesHighBitAndRandomSeedsAcrossAllSixGames() {
+        let model = HouseSessionModel.snapshotFixture()
+        let boundarySeeds: [UInt64] = [
+            UInt64(Int64.max),
+            UInt64(Int64.max) + 1,
+            17_769_355_587_524_155_123,
+            UInt64.max,
+        ]
+        for kind in GameKind.allCases {
+            for seed in boundarySeeds {
+                model.startSoloGame(kind, seed: seed)
+                XCTAssertNil(model.soloError, "\(kind) failed for seed \(seed): \(model.soloError ?? "")")
+                guard case .solo(let solo) = model.activeTable else {
+                    XCTFail("Expected solo session for \(kind) with seed \(seed)")
+                    continue
+                }
+                XCTAssertEqual(solo.kind, kind)
+            }
+            // Exercise the default random UInt64 seed path repeatedly so high-bit seeds are hit.
+            for attempt in 0..<8 {
+                model.startSoloGame(kind)
+                XCTAssertNil(model.soloError, "\(kind) random deal \(attempt) failed: \(model.soloError ?? "")")
+            }
+        }
+        model.leaveActiveTable()
+    }
+
     func testActiveRulesStaySeparateFromNextDeal() throws {
         let model = HouseSessionModel.snapshotFixture()
         var partners = model.soloSetup(.pitch)

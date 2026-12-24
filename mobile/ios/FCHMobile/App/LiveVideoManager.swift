@@ -488,6 +488,7 @@ final class LiveVideoManager {
         }()
         let lineIndex: Int32 = {
             if case .int(let n) = dict["sdpMLineIndex"] { return Int32(n) }
+            if case .uint(let n) = dict["sdpMLineIndex"], let v = Int32(exactly: n) { return v }
             if case .double(let d) = dict["sdpMLineIndex"] { return Int32(d) }
             return 0
         }()

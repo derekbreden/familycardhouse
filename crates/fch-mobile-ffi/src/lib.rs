@@ -1154,6 +1154,25 @@ mod tests {
             fch_ffi_destroy_game(second["handle"].as_u64().unwrap());
         }
 
+        for (kind, seats) in [
+            ("pitch", json!(["p1", "p2", "p3", "p4", "p5"])),
+            ("bridge", json!(["n", "e", "s", "w"])),
+            ("nerts", json!(["a", "b"])),
+            ("rolling_green", json!(["a", "b", "c", "d"])),
+            ("cribbage", json!(["a", "b"])),
+            ("tiles", json!(["a", "b"])),
+        ] {
+            for seed in [(i64::MAX as u64) + 1, 17_769_355_587_524_155_123u64, u64::MAX] {
+                let created = call_create(json!({
+                    "kind": kind,
+                    "seat_ids": seats,
+                    "seed": seed
+                }));
+                assert_eq!(created["ok"], true, "{kind} high-bit seed {seed} failed: {created}");
+                fch_ffi_destroy_game(created["handle"].as_u64().unwrap());
+            }
+        }
+
         // Invalid seat count for Bridge (requires 4).
         let bad_bridge = call_create(json!({
             "kind": "bridge",

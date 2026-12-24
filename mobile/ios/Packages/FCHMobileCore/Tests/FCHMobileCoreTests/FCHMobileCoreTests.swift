@@ -408,6 +408,75 @@ final class FCHMobileCoreTests: XCTestCase {
         XCTAssertEqual(loJoker.shortLabel, "Lo☆")
     }
 
+    func testJSONValueAndRustSessionPreserveHighBitUInt64Seeds() throws {
+        let boundary = UInt64(Int64.max) + 1
+        let sampleHigh: UInt64 = 17_769_355_587_524_155_123
+        let maxSeed = UInt64.max
+
+        let payload: JSONValue = [
+            "min_i64": .int(Int64.min),
+            "max_i64": .from(UInt64(Int64.max)),
+            "boundary": .from(boundary),
+            "high": .from(sampleHigh),
+            "max_u64": .from(maxSeed),
+        ]
+
+        let jsonText = try payload.jsonString(sortedKeys: true)
+        XCTAssertTrue(jsonText.contains("\"boundary\":9223372036854775808"), jsonText)
+        XCTAssertTrue(jsonText.contains("\"high\":17769355587524155123"), jsonText)
+        XCTAssertTrue(jsonText.contains("\"max_u64\":18446744073709551615"), jsonText)
+        XCTAssertFalse(jsonText.contains("e+"), "High UInt64 must serialize as exact JSON integer, got: \(jsonText)")
+
+        let decoded = try JSONValue.parse(jsonText)
+        XCTAssertEqual(decoded, payload)
+        XCTAssertEqual(decoded["boundary"]?.uint64Value, boundary)
+        XCTAssertEqual(decoded["high"]?.uint64Value, sampleHigh)
+        XCTAssertEqual(decoded["max_u64"]?.uint64Value, maxSeed)
+        XCTAssertNil(decoded["boundary"]?.intValue)
+        XCTAssertNil(decoded["boundary"]?.uint32Value)
+        XCTAssertEqual(decoded["max_i64"]?.uint64Value, UInt64(Int64.max))
+
+        // .int and .uint agree on equality, hashing, and accessors for overlapping values.
+        let int42 = JSONValue.int(42)
+        let uint42 = JSONValue.uint(42)
+        XCTAssertEqual(int42, uint42)
+        XCTAssertEqual(Set([int42, uint42]).count, 1)
+        XCTAssertEqual(uint42.intValue, 42)
+        XCTAssertEqual(uint42.uint32Value, 42)
+        XCTAssertEqual(uint42.uint64Value, 42)
+        XCTAssertEqual(uint42.doubleValue, 42.0)
+        XCTAssertNotEqual(JSONValue.int(1), JSONValue.double(1.0))
+        XCTAssertNotEqual(JSONValue.uint(1), JSONValue.double(1.0))
+        XCTAssertNotEqual(JSONValue.int(-1), JSONValue.uint(1))
+
+        // Every game engine accepts high-bit UInt64 seeds across the Rust FFI boundary.
+        let seatRosters: [(GameKind, [String])] = [
+            (.pitch, ["You", "Grandpa", "May", "Frank", "Jo"]),
+            (.rollingGreen, ["You", "Grandpa", "May", "Frank"]),
+            (.nerts, ["You", "May"]),
+            (.cribbage, ["You", "Grandpa"]),
+            (.bridge, ["You", "Grandpa", "May", "Frank"]),
+            (.tiles, ["You", "Grandpa"]),
+        ]
+        for (kind, seats) in seatRosters {
+            for seed in [boundary, sampleHigh, maxSeed] {
+                let session = try RustGameSession(kind: kind, seatIDs: seats, seed: seed)
+                XCTAssertEqual(session.initialViews.count, seats.count, "\(kind) failed for seed \(seed)")
+            }
+        }
+
+        // Adjacent 64-bit seeds that collapse to the same IEEE 754 Double remain distinct across FFI.
+        let seats = ["You", "Grandpa", "May", "Frank", "Jo"]
+        let seedA: UInt64 = 17_769_355_587_524_155_122
+        let seedB: UInt64 = 17_769_355_587_524_155_123
+        XCTAssertEqual(Double(seedA), Double(seedB), "Precondition: both seeds round to the same Double")
+        let pitchA1 = try RustGameSession(kind: .pitch, seatIDs: seats, seed: seedA)
+        let pitchA2 = try RustGameSession(kind: .pitch, seatIDs: seats, seed: seedA)
+        let pitchB = try RustGameSession(kind: .pitch, seatIDs: seats, seed: seedB)
+        XCTAssertEqual(pitchA1.initialViews["You"], pitchA2.initialViews["You"])
+        XCTAssertNotEqual(pitchA1.initialViews["You"], pitchB.initialViews["You"])
+    }
+
     // MARK: - 1. Pitch Full Hand via RustGameSession + SoloGameBot
 
     func testRustPitchFullHandWithSoloGameBotAcrossSeeds() throws {

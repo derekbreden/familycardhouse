@@ -180,10 +180,69 @@ public enum JSONValue: Equatable, Hashable, Sendable {
     case null
     case bool(Bool)
     case int(Int64)
+    case uint(UInt64)
     case double(Double)
     case string(String)
     case array([JSONValue])
     case object([String: JSONValue])
+
+    public static func == (lhs: JSONValue, rhs: JSONValue) -> Bool {
+        switch (lhs, rhs) {
+        case (.null, .null):
+            return true
+        case (.bool(let a), .bool(let b)):
+            return a == b
+        case (.int(let a), .int(let b)):
+            return a == b
+        case (.uint(let a), .uint(let b)):
+            return a == b
+        case (.int(let a), .uint(let b)):
+            return a >= 0 && UInt64(a) == b
+        case (.uint(let a), .int(let b)):
+            return b >= 0 && a == UInt64(b)
+        case (.double(let a), .double(let b)):
+            return a == b
+        case (.string(let a), .string(let b)):
+            return a == b
+        case (.array(let a), .array(let b)):
+            return a == b
+        case (.object(let a), .object(let b)):
+            return a == b
+        default:
+            return false
+        }
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        switch self {
+        case .null:
+            hasher.combine(0 as UInt8)
+        case .bool(let v):
+            hasher.combine(1 as UInt8)
+            hasher.combine(v)
+        case .int(let v) where v >= 0:
+            hasher.combine(2 as UInt8)
+            hasher.combine(UInt64(v))
+        case .uint(let v):
+            hasher.combine(2 as UInt8)
+            hasher.combine(v)
+        case .int(let v):
+            hasher.combine(3 as UInt8)
+            hasher.combine(v)
+        case .double(let v):
+            hasher.combine(4 as UInt8)
+            hasher.combine(v)
+        case .string(let v):
+            hasher.combine(5 as UInt8)
+            hasher.combine(v)
+        case .array(let v):
+            hasher.combine(6 as UInt8)
+            hasher.combine(v)
+        case .object(let v):
+            hasher.combine(7 as UInt8)
+            hasher.combine(v)
+        }
+    }
 
     public var isNull: Bool {
         if case .null = self { return true }
@@ -198,6 +257,7 @@ public enum JSONValue: Equatable, Hashable, Sendable {
     public var intValue: Int? {
         switch self {
         case .int(let v): return Int(exactly: v)
+        case .uint(let v): return Int(exactly: v)
         case .double(let v) where v.isFinite && v.rounded(.towardZero) == v:
             return Int(exactly: v)
         default:
@@ -207,8 +267,10 @@ public enum JSONValue: Equatable, Hashable, Sendable {
 
     public var uint32Value: UInt32? {
         switch self {
-        case .int(let v) where v >= 0 && v <= Int64(UInt32.max):
-            return UInt32(v)
+        case .int(let v):
+            return UInt32(exactly: v)
+        case .uint(let v):
+            return UInt32(exactly: v)
         case .double(let v) where v >= 0 && v <= Double(UInt32.max) && v.rounded(.towardZero) == v:
             return UInt32(v)
         default:
@@ -218,8 +280,10 @@ public enum JSONValue: Equatable, Hashable, Sendable {
 
     public var uint64Value: UInt64? {
         switch self {
-        case .int(let v) where v >= 0:
-            return UInt64(v)
+        case .int(let v):
+            return UInt64(exactly: v)
+        case .uint(let v):
+            return v
         case .double(let v) where v >= 0 && v.isFinite && v.rounded(.towardZero) == v:
             return UInt64(exactly: v)
         default:
@@ -231,6 +295,7 @@ public enum JSONValue: Equatable, Hashable, Sendable {
         switch self {
         case .double(let v): return v
         case .int(let v): return Double(v)
+        case .uint(let v): return Double(v)
         default: return nil
         }
     }
@@ -279,7 +344,7 @@ public enum JSONValue: Equatable, Hashable, Sendable {
         if value <= UInt64(Int64.max) {
             return .int(Int64(value))
         }
-        return .double(Double(value))
+        return .uint(value)
     }
 
     public static func parse(_ data: Data) throws -> JSONValue {
@@ -329,11 +394,7 @@ extension JSONValue: Codable {
         } else if let int = try? container.decode(Int64.self) {
             self = .int(int)
         } else if let uint = try? container.decode(UInt64.self) {
-            if uint <= UInt64(Int64.max) {
-                self = .int(Int64(uint))
-            } else {
-                self = .double(Double(uint))
-            }
+            self = .from(uint)
         } else if let double = try? container.decode(Double.self) {
             self = .double(double)
         } else if let string = try? container.decode(String.self) {
@@ -358,6 +419,8 @@ extension JSONValue: Codable {
         case .bool(let v):
             try container.encode(v)
         case .int(let v):
+            try container.encode(v)
+        case .uint(let v):
             try container.encode(v)
         case .double(let v):
             try container.encode(v)
