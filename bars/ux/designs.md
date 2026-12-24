@@ -47,6 +47,10 @@ The [two-trick opening](https://familycardhouse.com/#two-tricks) and the [six ga
 
 Use the [two practice houses](../../README.md#try-both-sides-of-an-invitation-on-one-computer) to play either side of an invitation. On a live Pitch table the camera row follows the order of play and ends with the local seat. Touch the winner’s pile for the trick. While a new game is in progress, look under Scores or in the lobby for previous results. Preserve each match’s actual winner through a later name change, a new partner and a restart.
 
+### Arriving for cards
+
+**Open · What does “Cardhouse” mean to a guest?** Start with [a text from Grandpa](../../docs/studies/cardhouse/index.html?walk=1&day=1#message). Before explaining the name, ask the guest where they’re going and who’s having everyone over. After they tap, can they tell whose computer runs the game? Try [closing the house on the laptop](../../docs/studies/cardhouse/index.html?night=1#laptop) and [compare the lettering](../../docs/studies/cardhouse/index.html?night=1#marks) with each spelling. The invitation and call are simulated. The practice hand ends after the opening lead. This study leaves the product name Family Card House in place.
+
 ### Reading a card from hand to table
 
 A desktop reader could change the planned discard from a ten to the jack of diamonds. They hesitated over whether three identical tens could be laid down at that point. In Pitch the slow second click worked, but the shortened bid slip and adjoining names under the trick made it hard to tell who played the king of spades. Both questions remain open. When checking the spread, also look for fragments of a second rank between cards and clipped center pips in dummy's columns.

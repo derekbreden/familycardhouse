@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Cards at Grandpa’s</title>
+  <link rel="icon" href="../../../site/icon.svg">
+  <link rel="stylesheet" href="study.css">
+  <script type="module" src="study.mjs"></script>
+</head>
+<body>
+<header id="bench">
+  <nav aria-label="See the idea in context">
+    <a href="#welcome">Welcome</a>
+    <a href="#laptop">Host</a>
+    <a href="#message">Invitation</a>
+    <a href="#marks">Logos</a>
+  </nav>
+  <div class="choices">
+    <div class="choice" role="group" aria-label="Spelling">
+      <button data-spaced="no">Cardhouse</button>
+      <button data-spaced="yes">Card House</button>
+    </div>
+    <button id="lighting" aria-label="Change lighting"></button>
+  </div>
+</header>
+<main>
+  <section id="welcome" hidden>
+    <div class="cover">
+      <div class="outside" data-picture="porch" role="img" aria-label="The King and Queen are playing cards in the front window of a house with a heart in its gable."></div>
+      <div class="title">
+        <h1 data-picture="sign"></h1>
+        <h2>Come over for cards.</h2>
+        <p>Play together on video. Host on your own laptop or let us keep the house open for you.</p>
+        <div class="play">
+          <a href="../../../site/index.html#solo" class="primary">Play solo</a>
+          <a href="../../../site/index.html#plans" class="secondary">Host or join a table</a>
+        </div>
+        <p class="guests">Guests play free. Just open your invitation.</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="laptop" hidden>
+    <div class="set">
+      <div class="laptop">
+        <div class="monitor">
+          <div class="desktop">
+            <div class="appname"><span data-picture="crest"></span>Family <span data-word></span></div>
+            <div class="land" data-picture="host" role="img"></div>
+            <div class="settings">
+              <h2>Grandpa’s <span data-word></span></h2>
+              <div id="closed">
+                <p>Your laptop will run the game. Leave it open and awake while everyone’s here.</p>
+                <button class="primary" id="open-house">Open the house</button>
+              </div>
+              <div id="open">
+                <p class="ready"><i></i> Open on this laptop</p>
+                <div class="game"><strong>Sunday Pitch</strong>5 players &nbsp;·&nbsp; 13-point to 52</div>
+                <a class="primary" href="#message">Invite the family</a>
+                <p class="reminder">Keep this laptop awake while you play.</p>
+                <button class="text" id="close-house">Close the house</button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="foot"></div>
+      </div>
+      <p class="note">Preview of the desktop app after purchase. Try closing the house, then opening it again. Invitations stay in this study.</p>
+    </div>
+  </section>
+
+  <section id="invitation" hidden>
+    <div class="pair">
+      <article class="phone messages" id="message" aria-label="A text from Grandpa">
+        <div class="friend">
+          <div class="portrait">G</div>
+          Grandpa
+        </div>
+        <div class="chat">
+          <time>Today 10:18 AM</time>
+          <p>Did the tomatoes make it through the frost?</p>
+          <p class="me">Yep. I covered them!</p>
+          <time>Today 1:56 PM</time>
+          <p>Still in for Pitch?</p>
+          <p class="me">You bet. Who’s keeping score?</p>
+          <p>Grandma says it’s your turn.</p>
+          <a href="#join" class="preview">
+            <div data-picture="preview"></div>
+            <div class="meta"><strong>Pitch at Grandpa’s <span data-word></span></strong>familycardhouse.com</div>
+          </a>
+        </div>
+      </article>
+
+      <article class="phone join" id="join" aria-label="At Grandpa’s place">
+        <div data-picture="dining" class="dining" role="img" aria-label="Under the lamp the King and Queen are playing Pitch. An empty chair and the scorepad are right in front of you."></div>
+        <div class="form">
+          <h2>Grandpa’s <span data-word></span></h2>
+          <p>5 players &nbsp;·&nbsp; 13-point Pitch to 52</p>
+          <p class="hosting"><i></i> Open on Grandpa’s laptop</p>
+          <form id="guest">
+            <label for="name">Your name at the table</label>
+            <label class="tile">
+              <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M3 7v9q0 2 2 2h9q2 0 2-2v-8q0-2-2-2H5Q3 6 3 7ZM16 10l6-4v12l-6-4"/><path class="slash" d="M2 2l19 20"/></svg>
+              <span class="initial" aria-hidden="true">?</span>
+              <input id="name" autocomplete="off" placeholder="Your name" spellcheck="false" required>
+            </label>
+            <div class="devices">
+              <label><input type="checkbox" role="switch" id="mic"><span>Mic</span></label>
+              <label><input type="checkbox" role="switch" id="cam"><span>Camera</span></label>
+            </div>
+            <button class="primary" type="submit">Join Pitch</button>
+            <button class="text" type="submit" name="call">Just join the call</button>
+          </form>
+          <p class="free">Guests play free. No account needed.</p>
+        </div>
+      </article>
+    </div>
+    <p class="note">This is a sample text and invitation. The camera and mic are simulated. Join Pitch to try the opening lead. &nbsp;<a id="walk" href="?walk=1#message">Start with just the text →</a></p>
+  </section>
+
+  <section id="marks" hidden>
+    <div class="proof">
+      <h2>Which one feels like a place?</h2>
+      <p class="note">Choose a logo to see the lettering on the welcome screen.</p>
+      <div class="marks">
+        <figure><a href="?space=1&script=1#welcome" class="lockup original" aria-label="Try today’s lettering at the house"><img src="../../../site/icon.svg" width="92" height="92" alt=""><img src="../../../site/wordmark.svg" alt="Family Card House"></a>
+        <figcaption><strong>Today</strong>The house is inside the heart.</figcaption></figure>
+        <figure><a href="?script=1#welcome" class="lockup retained" aria-label="Try Under one roof at the house"><div data-picture="crest"></div><div data-picture="modern"></div></a>
+        <figcaption><strong>Under one roof</strong>The cards come inside. The lettering stays familiar.</figcaption></figure>
+        <figure><a href="?night=1#welcome" class="lockup new" aria-label="Try the house sign at the house"><div data-picture="crest"></div><div data-picture="sign"></div></a>
+        <figcaption><strong>The house sign</strong>The name of the place takes the bigger line.</figcaption></figure>
+      </div>
+      <div class="try">
+        <p>“We’re playing Pitch at Grandpa’s <span data-word></span>.”</p>
+        <a href="#message">See it in a text →</a>
+      </div>
+    </div>
+  </section>
+
+  <section id="seat" hidden>
+    <div class="call">
+      <div class="last-art" data-picture="dining"></div>
+      <h2>Grandpa’s <span data-word></span></h2>
+      <p id="seated" aria-live="polite"></p>
+      <button id="deal" class="primary">Join Pitch</button>
+      <a href="#join" class="text">Leave the call</a>
+    </div>
+    <div id="game" hidden></div>
+    <div class="end"><span id="sample"></span> <a href="#join">Back to the invitation</a></div>
+  </section>
+</main>
+<noscript>This illustration study needs JavaScript.</noscript>
+</body>
+</html>
