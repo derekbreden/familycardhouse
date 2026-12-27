@@ -370,14 +370,54 @@ final class FCHMobileTests: XCTestCase {
         var rules = HouseRules(.tiles)
         rules["manual_count_aloud"] = true
         rules["extra_high_value_tiles"] = 1
-        let game = try SoloTableSession(kind: .tiles, rules: rules.payload, seed: 16)
+        // Tiles shuffles even when given a seed. With challenges by hand, any
+        // two letters through the center make a score line until challenged.
+        rules["auto_challenge_all_words"] = false
+        let game = try SoloTableSession(kind: .tiles, rules: rules.payload)
+        let rack = try XCTUnwrap(game.view.tilesState()).myRack.filter { !$0.isBlank }
+        let placements: [JSONValue] = rack.prefix(2).enumerated().map { offset, tile in
+            ["tile_id": .from(tile.id), "row": 7, "col": .from(7 + offset)]
+        }
+        XCTAssertTrue(game.submitHumanAction(["action": "play_tiles", "placements": .array(placements)]))
+        XCTAssertEqual(game.view.phase, "pending_challenge")
+        try checkTilesCorrection(game)
+    }
+
+    func testTilesOpeningExchangeLeavesTheScoreSheetEmpty() throws {
+        var rules = HouseRules(.tiles)
+        rules["manual_count_aloud"] = true
+        rules["extra_high_value_tiles"] = 1
+        let game = try SoloTableSession(kind: .tiles, rules: rules.payload)
+        let tile = try XCTUnwrap(game.view.tilesState()?.myRack.first)
+        XCTAssertTrue(game.submitHumanAction(["action": "exchange", "tile_ids": [.from(tile.id)]]))
+        try checkEmptyTilesSheet(game)
+
+        // Keep the original automatic dictionary check, including a rack
+        // where the bot trades its letters instead of opening with a word.
+        try game.reset()
         let move = try XCTUnwrap(SoloGameBot.chooseAction(for: game.humanSeatID, kind: .tiles, seatView: game.view))
         XCTAssertTrue(game.submitHumanAction(move))
+        if move["action"] == "exchange" {
+            try checkEmptyTilesSheet(game)
+        } else {
+            XCTAssertEqual(move["action"], "play_tiles")
+            try checkTilesCorrection(game)
+        }
+    }
+
+    private func checkEmptyTilesSheet(_ game: SoloTableSession) throws {
+        XCTAssertTrue(game.view.countingTiles)
+        XCTAssertTrue(try XCTUnwrap(game.view.tilesState()).scoreHistory.isEmpty)
+        XCTAssertEqual(game.view.legalActions["can_record_score"], false)
+    }
+
+    private func checkTilesCorrection(_ game: SoloTableSession) throws {
         XCTAssertTrue(game.view.countingTiles)
         let state = try XCTUnwrap(game.view.tilesState())
         XCTAssertNil(TilesPlaySummary(state: state, counting: game.view.countingTiles, name: { $0 }).points)
         XCTAssertEqual(game.view.legalActions["can_record_score"], true)
         let turn = game.view.activeSeats
+        XCTAssertFalse(turn.contains(game.humanSeatID))
         let number = try XCTUnwrap(state.scoreHistory.first?.moveNumber)
         for total in [24, 26] {
             XCTAssertTrue(game.submitHumanAction(["action": "record_score", "move_number": .from(number), "total": .from(total)]))
