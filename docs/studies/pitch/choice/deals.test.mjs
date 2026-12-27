@@ -56,6 +56,36 @@ test('a reply changes what can be touched even when every face stays in place', 
   }
 })
 
+test('the last ten stays in hand as Jo follows Frank, then can be played', async () => {
+  const game = await deal(bytes)
+  const trick = view => view.state.current_trick.map(({seat,card}) => [seat,name(card)])
+  const before = game.start('last',true)
+  assert.deepEqual(trick(before),[['Frank','6♠']])
+  assert.deepEqual(cards(before),['10♠'])
+  assert.deepEqual(legal(before),[])
+  const ten = before.state.your_hand[0].id
+  const after = game.step()
+  assert.deepEqual(trick(after),[['Frank','6♠'],['Jo','4♦']])
+  assert.deepEqual(legal(after),[ten])
+  const played = game.submit({action:'play_card',card_id:ten})
+  assert.deepEqual(trick(played).at(-1),['You','10♠'])
+  assert.deepEqual(cards(played),[])
+})
+
+test('changing a call replaces the example and each legal reply stays playable', async () => {
+  const game = await deal(bytes)
+  game.start('pickup',true)
+  const lead = game.submit({action:'choose_trump',suit:'hearts',call_partner_rank:'queen'})
+  assert.equal(lead.state.called_partner_label,'Q♥')
+  assert.equal(game.step().state.current_trick.length,1)
+  for (const card_id of legal(game.start('six'))) {
+    game.start('six')
+    const reply = game.submit({action:'play_card',card_id})
+    assert.equal(reply.state.current_trick.at(-1).card.id,card_id)
+    assert.deepEqual(reply.active_seats,['Grandpa'])
+  }
+})
+
 test('four new diamonds by role, two unavailable, and one public stack opposite', async () => {
   const game = await deal(bytes)
   const start = game.start('eight')

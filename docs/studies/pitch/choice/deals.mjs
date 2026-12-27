@@ -5,16 +5,21 @@ import {cardName} from '../../../../web/games/common.js'
 
 export const source = new URL('../../../../site/solo/solo.wasm', import.meta.url)
 export const scenes = {
-  six:    {title: 'Jo leads the ace', seed: 8},
-  one:    {title: 'One legal reply', seed: 22, classic: true},
-  pair:   {title: 'Two clubs', seed: 1, classic: true},
+  six:    {title: 'Jo leads the ace', seed: 8, handoff: 'A♥'},
+  one:    {title: 'One legal reply', seed: 22, classic: true, handoff: '7♥'},
+  pair:   {title: 'Two clubs', seed: 1, classic: true, handoff: 'A♣'},
   call:   {title: 'Calling the jack', seed: 28, bid: 7, call: 'jack'},
   eight:  {title: 'Eight trumps', seed: 4282918995, bid: 10, suit: 'diamonds', call: 'jack'},
   pickup: {title: 'After calling J♥', seed: 28, bid: 7, call: 'jack'},
   found:  {title: 'The called jack is in the kitty', seed: 64, bid: 7, call: 'jack'},
-  last:   {title: 'The last card', seed: 22, classic: true, skip: 26},
-  catch:  {title: 'Across from the ace', seed: 4282918995, bid: 10, suit: 'diamonds', call: 'jack', viewer: 'Grandpa'},
-  twins:  {title: 'Two jokers', seed: 40},
+  last:   {title: 'The last card', seed: 22, classic: true, handoff: '4♦',
+    // The same deal as “One legal reply”, five tricks later. Frank leads the sixth.
+    plays: [
+      '7♥ A♥ Q♥ 10♥ 8♥', 'J♣ 4♣ Q♣ 6♣ A♣', '5♥ J♦ J♥ 10♦ K♥',
+      'A♠ Q♠ 9♠ 2♠ 3♠', '10♣ 5♦ 9♦ 2♦ 7♦', '6♠',
+    ].join(' ').split(' ')},
+  catch:  {title: 'Across from the ace', seed: 4282918995, bid: 10, suit: 'diamonds', call: 'jack', viewer: 'Grandpa', handoff: 'A♦'},
+  twins:  {title: 'Two jokers', seed: 40, handoff: 'A♥'},
   kitty:  {title: 'One left in the kitty', seed: 2, bid: 7, seats: 4},
 }
 export const legal = view => view.legal_actions.allowed.find(a => a.action === 'play_card')?.playable_card_ids ?? []
@@ -31,8 +36,17 @@ export async function deal(bytes) {
     view = see(viewer)
     return view
   }
+  // Replay the cards in the example through the engine. A different Solo
+  // strategy can change later play without changing the decision on this page.
+  function recordedPlay(label) {
+    const seat = view.active_seats[0]
+    const acting = see(seat)
+    const card = acting.state.your_hand.find(c => name(c) === label)
+    if (!card || !legal(acting).includes(card.id)) throw new Error(`${seat} cannot play ${label}`)
+    return {action:'play_card', card_id:card.id}
+  }
   function step() {
-    const action = next ?? choose(see(view.active_seats[0]))
+    const action = next ?? choose(see(view.active_seats[0]), ask)
     next = null
     return play(action)
   }
@@ -53,7 +67,8 @@ export async function deal(bytes) {
     if (['eight','pickup','found'].includes(key)) next = trump
     else {
       play(trump)
-      for (let i = 0; i < (scenes[key].skip ?? 0); i++) step()
+      for (const card of scenes[key].plays ?? []) play(recordedPlay(card))
+      if (scenes[key].handoff) next = recordedPlay(scenes[key].handoff)
       if (key === 'kitty') {
         play({action:'kitty_pass', to:'May'})
         next = {action:'kitty_pass', to:'You'}
