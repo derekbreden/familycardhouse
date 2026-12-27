@@ -255,7 +255,7 @@ struct WelcomeHomeView: View {
         } else if let house = primarySavedHouse {
             let live = session.houseLiveStatus[house.id] ?? .checking
             returningCard(
-                title: house.name,
+                title: house.savedName,
                 subtitle: returningStatusText(for: house, status: live),
                 cta: "Sit down",
                 isLive: live == .online,

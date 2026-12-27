@@ -116,14 +116,18 @@ struct JoinFamilyTableView: View {
             get: { renaming != nil }, set: { if !$0 { renaming = nil } }
         ), presenting: renaming) { house in
             TextField("Table name", text: $renameText)
+                .autocorrectionDisabled()
             Button("Save") { session.renameBookmark(house, to: renameText) }
                 .disabled(renameText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            if house.localName != nil {
+                Button("Use house name") { session.renameBookmark(house, to: nil) }
+            }
             Button("Cancel", role: .cancel) {}
         }
         .alert("Forget this table?", isPresented: Binding(
             get: { removing != nil }, set: { if !$0 { removing = nil } }
         ), presenting: removing) { house in
-            Button("Forget \(house.name)", role: .destructive) { session.removeBookmark(house) }
+            Button("Forget \(house.savedName)", role: .destructive) { session.removeBookmark(house) }
             Button("Cancel", role: .cancel) {}
         } message: { _ in
             Text("You’ll need an invitation to return on this device.")
@@ -169,7 +173,7 @@ struct JoinFamilyTableView: View {
     }
 
     @ViewBuilder private var invitation: some View {
-        Text("Family Card House")
+        Text("Family Cardhouse")
             .font(.headline)
             .foregroundStyle(HousePalette.brandSageText)
             .padding(.top, 4)
@@ -759,7 +763,7 @@ struct JoinFamilyTableView: View {
                         .fill(status == .online ? HousePalette.liveEmerald : HousePalette.brandSageText.opacity(0.45))
                         .frame(width: 9, height: 9)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(house.name)
+                        Text(house.savedName)
                             .font(.body.weight(.semibold))
                             .foregroundStyle(HousePalette.brandCreamText)
                             .lineLimit(1)
@@ -781,7 +785,7 @@ struct JoinFamilyTableView: View {
 
             Menu {
                 Button("Rename") {
-                    renameText = house.name
+                    renameText = house.savedName
                     renaming = house
                 }
                 Button("Forget table", role: .destructive) { removing = house }
@@ -791,7 +795,7 @@ struct JoinFamilyTableView: View {
                     .frame(minWidth: 44, minHeight: 44)
                     .contentShape(Rectangle())
             }
-            .accessibilityLabel("Manage \(house.name)")
+            .accessibilityLabel("Manage \(house.savedName)")
         }
     }
 }

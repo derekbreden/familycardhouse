@@ -75,7 +75,9 @@ The naming study put the two strongest names on a desktop window and a text mess
 | House Cards App | Names the software container |
 | Play Home Cards / Cards for Home | Warm, though less specific about whose place we visit |
 
-The product and address are **[Family Card House](https://familycardhouse.com/)**. The green felt, brass line, cream cards, heart window, ace of spades and three of hearts are working artwork from that exercise.
+That evening the name was **[Family Card House](https://familycardhouse.com/)**. The green felt, brass line, cream cards, heart window, ace of spades and three of hearts are working artwork from that exercise.
+
+**December 27, 2026.** The founder settled the question of two words or three. “It needs to be both” — **[Family Card House](https://familycardhouse.com/)** and **[Family Cardhouse](https://familycardhouse.com/)**. Take the spaces out of either and the address is the same. Put them back and two people at the same table can spell it differently.
 
 ## The builder and the family
 

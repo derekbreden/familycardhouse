@@ -46,6 +46,8 @@ npx --yes wrangler dev --local --port 8964 --var PROVISION_SECRET:fch-local-prac
 
 In a second terminal at the repository root, run `node relay/test/sunday.mjs`. It creates disposable local houses, tests admission, exports and restores a live hand, reconnects to the same seat and plays Pitch to a final score. Two people join Tiles while three stay on the call. The exercise checks that the same connections can still signal, that the visitors receive no racks or moves, and that the old Pitch invitation is closed. It also opens each other game, including one where the host sits out.
 
+To test a host editing the house name as a guest joins and returns through the same invitation, keep the local Worker running. Run `npm ci --prefix tests/windows --ignore-scripts`, then `node tests/windows/house-name.mjs` from the repository root. It uses Edge on Windows and Chrome on Mac. For a different local port, pass its number as the first argument.
+
 ## Run the same exercise against staging
 
 From the repository root on the Mac, use Node 22.16 or newer and the staging access key in Lockbox.

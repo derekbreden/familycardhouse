@@ -75,7 +75,7 @@ struct AlwaysOnHouseSetupView: View {
     var body: some View {
         RoomSheet(
             title: "Your Front Door",
-            subtitle: "Always-on Family Card House",
+            subtitle: "Always-on Family Cardhouse",
             action: "Done",
             onFinish: {
                 session.cloudSubscriptions.updateHostedHouseMetadata(setupCompleted: true)
@@ -99,6 +99,7 @@ struct AlwaysOnHouseSetupView: View {
                         prompt: Text("Sunday House").foregroundStyle(Room.muted)
                     )
                     .focused($focusedField, equals: .houseName)
+                    .autocorrectionDisabled()
                     .textFieldStyle(.plain)
                     .foregroundStyle(Room.ink)
                     .tint(Room.accent)

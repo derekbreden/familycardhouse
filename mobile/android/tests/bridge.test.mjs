@@ -11,6 +11,7 @@ import {
   installFchAndroidBridge,
   isAllowedNavigationURL,
   isSameHouseOrigin,
+  loadSavedHouses,
   loadPersonalPrefs,
   normalizePersonalPrefs,
   parseInviteLink,
@@ -181,6 +182,19 @@ test("a relay invitation keeps the house address separate from the invitation co
   assert.equal(savedHouseURL(saved), "https://relay.example.org/join/house_10#return=keep_this");
 });
 
+test("a new spelling leaves one saved table at the same address", async () => {
+  const storage = createMemoryStorageAdapter();
+  const invite = parseInviteLink("https://familycardhouse.com/h/sunday/join/code_1111");
+  for (const name of ["Family Card House", "Family Cardhouse", "Family Card House"]) {
+    const saved = await recordHouseVisit(storage, invite, { name });
+    assert.equal(saved.name, name);
+    const houses = await loadSavedHouses(storage);
+    assert.equal(houses.length, 1);
+    assert.equal(houses[0].id, saved.id);
+    assert.equal(houses[0].name, name);
+  }
+});
+
 test("origin confinement checks exact scheme, host, and port", () => {
   const invite = parseInviteLink("https://familycardhouse.com/join/sunday_1234");
   assert.equal(isSameHouseOrigin("https://familycardhouse.com/table/pitch", invite.origin), true);
@@ -302,6 +316,8 @@ test("bundled web/index.html matches the 4-path cold launch and Google Play revi
   assert.equal(bookmark.name, "Live Demo House");
 
   const html = readFileSync(new URL("../web/index.html", import.meta.url), "utf8");
+  assert.match(html, /alt="Family Card House"/);
+  assert.match(html, /class="join-eyebrow">Family Cardhouse</);
   assert.match(html, /id="settings"[^>]*>Settings/);
   assert.match(html, /id="house-rules"[^>]*>House Rules/);
   const table = readFileSync(new URL("../web/solo/index.html", import.meta.url), "utf8");

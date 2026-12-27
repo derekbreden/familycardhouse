@@ -29,8 +29,8 @@ button:disabled{cursor:default}
 #bench a[aria-current]{color:var(--text)}
 #bench a[aria-current]:after{content:"";position:absolute;height:3px;bottom:0;left:0;right:0;background:#ed5a42}
 .choices{gap:16px}
-.choice{padding:3px;background:var(--panel);border-radius:11px}
-.choice button{padding:9px 14px;min-width:106px;font-size:14px;line-height:18px;border-radius:8px}
+.choice{width:fit-content;max-width:100%;margin:15px auto 0;padding:3px;background:var(--panel);border-radius:11px}
+.choice button{padding:9px clamp(6px,1.3vw,14px);font-size:14px;line-height:18px;border-radius:8px}
 .choice button:disabled{color:var(--bg);background:var(--text)}
 #lighting{display:grid;place-items:center;width:44px;height:44px}
 #lighting svg{width:22px;stroke:var(--text);stroke-width:1.9;stroke-linecap:round;fill:none}
@@ -50,6 +50,37 @@ button:disabled{cursor:default}
 }
 .walk{--top:0px}
 main>section{min-height:var(--height);display:grid;grid-template-columns:minmax(0,1fr);align-content:center}
+/* Both cards point to the same address. The light changes, the names stay put. */
+#both{padding:24px 0;gap:18px;justify-items:center}
+.postcard{
+  width:min(94vw,116svh,900px);position:relative;container-type:inline-size;
+  overflow:hidden;border-radius:3.6cqi;background:#073b38;
+  box-shadow:0 13px 36px #001a2030
+}
+.front-walk{aspect-ratio:1020/575;overflow:hidden}
+.front-walk svg{height:100%}
+.twins{
+  position:relative;display:flex;justify-content:center;gap:2.7%;
+  margin-top:-10%;background:linear-gradient(transparent,#073b38 52%)
+}
+.calling-card{
+  position:relative;display:flex;align-items:center;justify-content:center;
+  width:40%;aspect-ratio:1.57;transform:rotate(-4deg);color:#073b38;
+  background:#fff5df;box-shadow:0 .55cqw #cca875,0 1.8cqw 2.8cqw #03252075;
+  text-decoration:none;border-radius:2cqw
+}
+.calling-card + .calling-card{color:#db392a;transform:rotate(4deg)}
+.calling-card span{position:absolute;top:6%;left:4%;font:700 3cqw/.96 Georgia,serif;text-align:center}
+.calling-card span:last-child{transform:rotate(180deg);inset:auto 4% 6% auto}
+.calling-card [data-picture]{width:78%}
+.calling-card:active{translate:0 .4cqw;box-shadow:0 .18cqw #cca875}
+.house-address{text-align:center;margin:4.5cqw auto 3.6cqw;font:600 max(17px,3cqw)/1.2 var(--book);color:var(--paper)}
+.house-address a{text-underline-offset:.18em;text-decoration-color:#ffcc7399;text-decoration-thickness:1px}
+.next{font-weight:600}
+@media (hover:hover) and (pointer:fine) {
+  .calling-card:hover{background:#fffaf0}
+  .house-address a:hover{text-decoration-color:var(--gold)}
+}
 #welcome,.desktop,.join,.call{
   color:var(--paper);background:radial-gradient(ellipse at 36% 37%,var(--felt),var(--shade) 94%)
 }
@@ -189,10 +220,9 @@ body.walk #invitation{padding:18px 0}
   .play{gap:11px}
 }
 @media(max-width:825px){
-  body{--top:105px}
-  #bench{flex-flow:column;padding:4px 6px 7px;gap:5px}
-  #bench nav{gap:clamp(13px,4vw,34px);font-size:14px}
-  .choice button{padding:7px 15px}
+  body{--top:58px}
+  #bench{padding:5px 12px;gap:5px}
+  #bench nav{gap:clamp(10px,3vw,26px);font-size:14px}
   .choices{gap:5px}
   .cover{display:flex;flex-direction:column;gap:22px;width:min(100%,600px);padding:22px 16px 35px}
   .outside{border-radius:50% 50% 3% 3%/50% 50% 3% 3%;aspect-ratio:1.62;width:min(100%,65svh);box-shadow:0 0 0 2px #eeaf59,0 10px 24px #0615134a}
@@ -245,8 +275,12 @@ body.walk #invitation{padding:18px 0}
   .chat{font-size:16px}
   .chat .preview{max-width:min(90%,280px)}
 }
+@media(max-width:425px){
+  #bench{padding-inline:8px}
+  #bench nav{font-size:13px;gap:10px}
+}
 @media(max-width:370px){
-  #bench nav{font-size:13px;gap:14px}
+  #bench nav{flex:1;flex-wrap:wrap;justify-content:center;gap:0 12px}
   .play a{font-size:15px;padding:12px 11px}
   .chat{font-size:16px}
   .cover{gap:16px;padding:20px 10px}

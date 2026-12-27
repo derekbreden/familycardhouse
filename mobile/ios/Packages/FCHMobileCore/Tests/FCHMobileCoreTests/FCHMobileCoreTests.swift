@@ -344,6 +344,43 @@ final class FCHMobileCoreTests: XCTestCase {
         XCTAssertEqual(store.load().first?.id, b1.id)
     }
 
+    func testGuestAndHostCanKeepDifferentSpellingsOnTheSameVisit() throws {
+        let suite = "com.familycardhouse.tests.spelling.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let first = try InviteLinkParser.parse("https://familycardhouse.com/h/sunday/join/code_1111#seat=north")
+        let next = try InviteLinkParser.parse("https://familycardhouse.com/h/sunday/join/code_2222")
+        let names = ["Family Card House", "Family Cardhouse"]
+        for (host, guest) in zip(names, names.reversed()) {
+            let store = HouseBookmarkStore(defaults: defaults)
+            let original = store.recordVisit(from: first, name: host)
+            XCTAssertEqual(original.savedName, host)
+            store.rename(id: original.id, to: guest)
+            let reopened = HouseBookmarkStore(defaults: defaults)
+            let returned = reopened.recordVisit(from: next, name: host)
+            XCTAssertEqual(returned.name, host)
+            XCTAssertEqual(returned.savedName, guest)
+            XCTAssertEqual(returned.id, original.id)
+            XCTAssertEqual(returned.seatFragment, "seat=north")
+            XCTAssertEqual(returned.lastInviteCode, "code_2222")
+            XCTAssertEqual(reopened.load(), [returned])
+
+            // An update from the live table and a visit with no name must also keep the label.
+            reopened.updateHouseName(id: original.id, to: "Sunday Pitch")
+            let again = reopened.recordVisit(from: next)
+            XCTAssertEqual(again.name, "Sunday Pitch")
+            XCTAssertEqual(again.savedName, guest)
+            // Saving the same spelling is not consent to follow future changes.
+            reopened.updateHouseName(id: again.id, to: guest)
+            reopened.rename(id: again.id, to: guest)
+            reopened.updateHouseName(id: again.id, to: host)
+            XCTAssertEqual(reopened.load().first?.savedName, guest)
+            reopened.rename(id: again.id, to: nil)
+            XCTAssertEqual(reopened.load().first?.savedName, host)
+            reopened.remove(id: again.id)
+        }
+    }
+
     // MARK: - Live Demo Link
 
     func testParsesDemoHouseUniversalLinkWithFriendlyDefaultName() throws {

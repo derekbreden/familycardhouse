@@ -65,7 +65,7 @@ export function waitingForLaptop(method, online) {
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#0a4141">
   <meta name="robots" content="noindex">
-  <meta property="og:title" content="Family Card House">
+  <meta property="og:title" content="Family Cardhouse">
   <meta property="og:image" content="https://familycardhouse.com/sunday.png">
   <meta property="og:image:alt" content="The king and queen playing cards at sunset">
   <meta property="og:image:width" content="1200">
@@ -100,7 +100,7 @@ export function waitingForLaptop(method, online) {
   </style>
 </head><body><main data-scene="${online ? "front-door" : "house-closed"}">
   <div class="sunset" aria-hidden="true">${sceneSvg}</div>
-  <div class="eyebrow">Family Card House</div>
+  <div class="eyebrow">Family Cardhouse</div>
   <h1>${heading}</h1>
   <p>${hint}</p>
   <a href="">Check again</a>

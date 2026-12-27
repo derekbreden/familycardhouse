@@ -15,17 +15,16 @@ await Promise.all(['mark','king','queen'].map(async key => {
   const src = key === 'mark' ? 'wordmark' : 'illustrations/'+key
   assets[key] = await (await fetch('../../../site/'+src+'.svg')).text()
 }))
-const labels = {welcome:'Welcome', laptop:'At home', message:'Grandpa',join:'Sunday Pitch',marks:'Lettering',seat:'At the table'}
-const where = () => Object.hasOwn(labels, location.hash.slice(1)) ? location.hash.slice(1) : 'welcome'
+const labels = {both:'Family Card House and Family Cardhouse',welcome:'Welcome', laptop:'At home', message:'Grandpa',join:'Sunday Pitch',marks:'Lettering',seat:'At the table'}
+const where = () => Object.hasOwn(labels, location.hash.slice(1)) ? location.hash.slice(1) : 'both'
 const invite = key => ['message','join'].includes(key)
-const word = () => spaced ? 'Card House' : 'Cardhouse'
 function query(walk=walking,modern=script,space=spaced) {
   return '?' + [walk && 'walk=1',space && 'space=1',modern && 'script=1',light?'day=1':'night=1'].filter(Boolean).join('&')
 }
 function paint() {
   const view=where()
   const section=invite(view)?'invitation':view
-  document.title = labels[view] + (walking ? '' : ' · Family '+word())
+  document.title = labels[view] + (view === 'welcome' && !walking ? (spaced ? ' · Family Card House' : ' · Family Cardhouse') : '')
   document.body.dataset.view=view
   document.body.dataset.light = light
   document.body.classList.toggle('walk',walking)
@@ -42,23 +41,22 @@ function paint() {
     b.disabled = (b.dataset.spaced==='yes')===spaced
     b.setAttribute('aria-pressed',b.disabled)
   }
-  for (const txt of all('[data-word]')) txt.textContent=word()
   for (const page of all('main>section')) page.hidden = page.id!==section
   $('#open').hidden=!hosting
   $('#closed').hidden=hosting
   $('#walk').href=query(true)+'#message'
   if(view==='marks') {
     $('.original').href=query(false,true,true)+'#welcome'
-    $('.retained').href=query(false,true)+'#welcome'
+    $('.retained').href=query(false,true,false)+'#welcome'
     $('.new').href=query(false,false)+'#welcome'
   }
-  const wb='Family '+word()
   for (const [i,draw] of all('#'+section+' [data-picture]').entries()) {
     const kind=draw.dataset.picture
     const opts={key:'art-'+section+'-'+i,light,spaced}
     if(kind==='sign'||kind==='modern') {
-      draw.innerHTML = lettering(assets,{...opts,modern:kind==='modern'||(view==='welcome'&&script),light:!!draw.closest('.new')})
-      draw.setAttribute('aria-label',wb)
+      if (draw.dataset.spelling) opts.spaced = draw.dataset.spelling === 'spaced'
+      draw.innerHTML = lettering(assets,{...opts,modern:kind==='modern'||(view==='welcome'&&script),light:!!draw.closest('.new,.calling-card')})
+      draw.setAttribute('aria-label',opts.spaced ? 'Family Card House' : 'Family Cardhouse')
       if(draw.tagName!=='H1') draw.setAttribute('role','img')
     } else if(kind==='crest') {
       draw.setAttribute('aria-hidden','true')
@@ -71,6 +69,7 @@ function paint() {
         draw.setAttribute('aria-label',hosting ? 'The lights are on. Two players are at the window.' : 'The windows are dark.')
       }
       if(kind==='preview') opts.view='107 66 830 487'
+      if(kind==='street') opts.view='10 33 1020 575'
       draw.innerHTML=porch(assets,opts)
       draw.firstElementChild.setAttribute('preserveAspectRatio','xMidYMid slice')
     }
@@ -81,7 +80,7 @@ function refresh() {
   paint()
 }
 $('#lighting').onclick=()=>{light=!light;refresh()}
-all('[data-spaced]').forEach(b=>b.onclick=()=>{spaced=!spaced;refresh()})
+all('[data-spaced]').forEach(b=>b.onclick=()=>{spaced=b.dataset.spaced==='yes';refresh()})
 $('#open-house').onclick=()=>{hosting=true;paint()}
 $('#close-house').onclick=()=>{hosting=false;paint()}
 

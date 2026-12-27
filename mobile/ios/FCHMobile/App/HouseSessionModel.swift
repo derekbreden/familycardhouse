@@ -996,7 +996,7 @@ final class HouseSessionModel {
                    let idx = savedHouses.firstIndex(where: { $0.id == id }),
                    savedHouses[idx].name == savedHouses[idx].origin.host
                 {
-                    renameBookmark(savedHouses[idx], to: name)
+                    updateHouseName(id: id, to: name)
                 }
             }
         }
@@ -1396,6 +1396,7 @@ final class HouseSessionModel {
             slug: slug
         )
         room.houseName = updated.name
+        if !room.isCloudHosted { updateHouseName(id: room.bookmark.id, to: updated.name) }
         room.slug = updated.slug
         if let rawURL = updated.houseURL, let url = URL(string: rawURL) {
             room.houseURL = url
@@ -1567,7 +1568,7 @@ final class HouseSessionModel {
         } else if let url = bookmark.entryURL, let parsed = try? InviteLinkParser.parse(url) {
             beginJoinFlow(from: parsed)
         } else {
-            inviteErrorMessage = "Ask your host for a fresh invite link to sit back down at \(bookmark.name)."
+            inviteErrorMessage = "Ask your host for a fresh invite link to sit back down at \(bookmark.savedName)."
             openJoinTable()
         }
     }
@@ -1692,12 +1693,14 @@ final class HouseSessionModel {
         housePresence.removeValue(forKey: bookmark.id)
     }
 
-    func renameBookmark(_ bookmark: HouseBookmark, to newName: String) {
+    func renameBookmark(_ bookmark: HouseBookmark, to newName: String?) {
         bookmarkStore.rename(id: bookmark.id, to: newName)
         savedHouses = bookmarkStore.load()
-        if case .live(let live) = activeTable, live.bookmark.id == bookmark.id {
-            live.houseName = newName
-        }
+    }
+
+    private func updateHouseName(id: String, to name: String) {
+        bookmarkStore.updateHouseName(id: id, to: name)
+        savedHouses = bookmarkStore.load()
     }
 
     // MARK: - Private Live Room Wiring
@@ -1782,7 +1785,7 @@ final class HouseSessionModel {
         room.restore(snapshot)
 
         if !room.isCloudHosted, bookmark.name != snapshot.houseName {
-            renameBookmark(bookmark, to: snapshot.houseName)
+            updateHouseName(id: bookmark.id, to: snapshot.houseName)
         }
 
         activeTable = .live(room)

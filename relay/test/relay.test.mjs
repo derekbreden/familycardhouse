@@ -1721,6 +1721,25 @@ test("Universal Links (/.well-known/apple-app-site-association) and Android App 
   assert.equal(assets[0].target.sha256_cert_fingerprints.length, 1);
 });
 
+test("both names lead to one public address and both survive the invitation", () => {
+  const site = readFileSync(new URL("../../site/index.html", import.meta.url), "utf8");
+  const description = JSON.parse(site.match(/<script type="application\/ld\+json">([^<]+)<\/script>/)[1]);
+  const names = ["Family Card House", "Family Cardhouse"];
+  assert.deepEqual([description.name, description.alternateName], names);
+  for (const name of names) {
+    assert.equal("https://" + name.replaceAll(" ", "").toLowerCase() + ".com/", description.url);
+  }
+  assert.ok(site.includes(`rel="canonical" href="${description.url}"`));
+  assert.ok(site.includes(`property="og:url" content="${description.url}"`));
+  assert.match(site, /wordmark\.svg" alt="Family Card House"/);
+  assert.match(site, /id="hosting-title">Your Family Cardhouse</);
+  const table = readFileSync(new URL("../../web/index.html", import.meta.url), "utf8");
+  for (const page of [site, table]) {
+    assert.match(page, /<title>Family Card House<\/title>/);
+    assert.match(page, /property="og:title" content="Family Cardhouse"/);
+  }
+});
+
 test("Wildcard house subdomain routes doorway cleanly without external pricing links, plus /status and /ws", async () => {
   const { env } = createHarness();
   const subHost = "fch-0123456789abcdef01234567.familycardhouse.com";
@@ -1740,6 +1759,8 @@ test("Wildcard house subdomain routes doorway cleanly without external pricing l
   const offlineHtml = await doorOffline.text();
   assert.ok(offlineHtml.includes("The house is closed"));
   assert.ok(offlineHtml.includes('data-scene="house-closed"'));
+  assert.ok(offlineHtml.includes('property="og:title" content="Family Cardhouse"'));
+  assert.ok(offlineHtml.includes('class="eyebrow">Family Cardhouse<'));
   assert.ok(offlineHtml.includes("Check again"));
   assert.ok(offlineHtml.includes('property="og:image" content="https://familycardhouse.com/sunday.png"'));
   assert.equal(doorOffline.headers.get("Referrer-Policy"), "no-referrer");
@@ -3926,7 +3947,10 @@ test("Claimed subdomain, closed porch, door knock without open game, Co-host par
   // Visiting https://miller.familycardhouse.com/ serves index.html & /api/porch returns safe closed porch
   const rootHtml = await worker.fetch(new Request("https://miller.familycardhouse.com/"), env);
   assert.equal(rootHtml.status, 200);
-  assert.match(await rootHtml.text(), /Family Card House/);
+  const lobby = await rootHtml.text();
+  assert.match(lobby, /<title>Family Card House<\/title>/);
+  assert.match(lobby, /<strong>Family Cardhouse<\/strong>/);
+  assert.ok(!lobby.includes("Miller House"));
 
   const porch = await (
     await worker.fetch(new Request("https://miller.familycardhouse.com/api/porch"), env)
@@ -3935,6 +3959,21 @@ test("Claimed subdomain, closed porch, door knock without open game, Co-host par
   assert.equal(porch.slug, "miller");
   assert.equal(porch.house_url, "https://miller.familycardhouse.com");
   assert.equal(porch.seats, undefined); // Closed porch leaks zero roster!
+
+  // Only the label changes. No new address, no spelling forced by the address.
+  for (const name of ["Family Cardhouse", "Family Card House", "Miller House"]) {
+    const renamed = await worker.fetch(
+      new Request(`https://relay.familycardhouse.com/v1/managed/${h1.house_id}/api/admin/house`, {
+        method: "PUT",
+        headers: { Authorization: `Bearer ${h1.admin_token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ name }),
+      }), env,
+    );
+    assert.equal(renamed.status, 200);
+    const visit = await (await worker.fetch(new Request(porch.house_url + "/api/porch"), env)).json();
+    assert.equal(visit.house_name, name);
+    assert.equal(visit.house_url, porch.house_url);
+  }
 
   // Internal seat-token MUST never be exposed externally
   const blockedInternal = await worker.fetch(

@@ -11,20 +11,36 @@
 <body>
 <header id="bench">
   <nav aria-label="See the idea in context">
+    <a href="#both">The name</a>
     <a href="#welcome">Welcome</a>
     <a href="#laptop">Host</a>
     <a href="#message">Invitation</a>
     <a href="#marks">Logos</a>
   </nav>
   <div class="choices">
-    <div class="choice" role="group" aria-label="Spelling">
-      <button data-spaced="no">Cardhouse</button>
-      <button data-spaced="yes">Card House</button>
-    </div>
     <button id="lighting" aria-label="Change lighting"></button>
   </div>
 </header>
 <main>
+  <section id="both" hidden aria-label="Family Card House and Family Cardhouse">
+    <div class="postcard">
+      <div class="front-walk" data-picture="street" role="img" aria-label="The King and Queen have a game going in the front window."></div>
+      <div class="twins">
+        <a href="https://familycardhouse.com/" class="calling-card" aria-label="Family Card House">
+          <span aria-hidden="true">A<br>♠</span>
+          <div data-picture="modern" data-spelling="spaced"></div>
+          <span aria-hidden="true">A<br>♠</span>
+        </a>
+        <a href="https://familycardhouse.com/" class="calling-card" aria-label="Family Cardhouse">
+          <span aria-hidden="true">3<br>♥</span>
+          <div data-picture="modern" data-spelling="joined"></div>
+          <span aria-hidden="true">3<br>♥</span>
+        </a>
+      </div>
+      <p class="house-address"><a href="https://familycardhouse.com/">familycardhouse.com</a></p>
+    </div>
+    <p class="next"><a href="#message">A text from Grandpa →</a></p>
+  </section>
   <section id="welcome" hidden>
     <div class="cover">
       <div class="outside" data-picture="porch" role="img" aria-label="The King and Queen are playing cards in the front window of a house with a heart in its gable."></div>
@@ -46,10 +62,10 @@
       <div class="laptop">
         <div class="monitor">
           <div class="desktop">
-            <div class="appname"><span data-picture="crest"></span>Family <span data-word></span></div>
+            <div class="appname"><span data-picture="crest"></span>Family Card House</div>
             <div class="land" data-picture="host" role="img"></div>
             <div class="settings">
-              <h2>Grandpa’s <span data-word></span></h2>
+              <h2>Grandpa’s Cardhouse</h2>
               <div id="closed">
                 <p>Your laptop will run the game. Leave it open and awake while everyone’s here.</p>
                 <button class="primary" id="open-house">Open the house</button>
@@ -78,16 +94,16 @@
           Grandpa
         </div>
         <div class="chat">
-          <time>Today 10:18 AM</time>
-          <p>Did the tomatoes make it through the frost?</p>
-          <p class="me">Yep. I covered them!</p>
+          <time>Saturday 10:18 AM</time>
+          <p>Pitch at the Family Cardhouse tomorrow?</p>
+          <p class="me">You bet. Did the tomatoes make it through the frost?</p>
+          <p>All but one!</p>
           <time>Today 1:56 PM</time>
-          <p>Still in for Pitch?</p>
-          <p class="me">You bet. Who’s keeping score?</p>
-          <p>Grandma says it’s your turn.</p>
+          <p class="me">Can you send the Family Card House link again?</p>
+          <p>Here you go. Grandma says you’re keeping score.</p>
           <a href="#join" class="preview">
             <div data-picture="preview"></div>
-            <div class="meta"><strong>Pitch at Grandpa’s <span data-word></span></strong>familycardhouse.com</div>
+            <div class="meta"><strong>Family Cardhouse</strong>familycardhouse.com</div>
           </a>
         </div>
       </article>
@@ -95,7 +111,7 @@
       <article class="phone join" id="join" aria-label="At Grandpa’s place">
         <div data-picture="dining" class="dining" role="img" aria-label="Under the lamp the King and Queen are playing Pitch. An empty chair and the scorepad are right in front of you."></div>
         <div class="form">
-          <h2>Grandpa’s <span data-word></span></h2>
+          <h2>Grandpa’s Cardhouse</h2>
           <p>5 players &nbsp;·&nbsp; 13-point Pitch to 52</p>
           <p class="hosting"><i></i> Open on Grandpa’s laptop</p>
           <form id="guest">
@@ -103,7 +119,7 @@
             <label class="tile">
               <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M3 7v9q0 2 2 2h9q2 0 2-2v-8q0-2-2-2H5Q3 6 3 7ZM16 10l6-4v12l-6-4"/><path class="slash" d="M2 2l19 20"/></svg>
               <span class="initial" aria-hidden="true">?</span>
-              <input id="name" autocomplete="off" placeholder="Your name" spellcheck="false" required>
+              <input id="name" autocomplete="off" autocorrect="off" placeholder="Your name" spellcheck="false" required>
             </label>
             <div class="devices">
               <label><input type="checkbox" role="switch" id="mic"><span>Mic</span></label>
@@ -121,18 +137,23 @@
 
   <section id="marks" hidden>
     <div class="proof">
-      <h2>Which one feels like a place?</h2>
-      <p class="note">Choose a logo to see the lettering on the welcome screen.</p>
+      <h2>Lettering for the same house</h2>
+      <p class="note">Open any sign to see it from the front walk. <a href="#both">See both names together →</a></p>
       <div class="marks">
         <figure><a href="?space=1&script=1#welcome" class="lockup original" aria-label="Try today’s lettering at the house"><img src="../../../site/icon.svg" width="92" height="92" alt=""><img src="../../../site/wordmark.svg" alt="Family Card House"></a>
         <figcaption><strong>Today</strong>The house is inside the heart.</figcaption></figure>
-        <figure><a href="?script=1#welcome" class="lockup retained" aria-label="Try Under one roof at the house"><div data-picture="crest"></div><div data-picture="modern"></div></a>
+        <figure><a href="?script=1#welcome" class="lockup retained" aria-label="Try Under one roof at the house"><div data-picture="crest"></div><div data-picture="modern" data-spelling="joined"></div></a>
         <figcaption><strong>Under one roof</strong>The cards come inside. The lettering stays familiar.</figcaption></figure>
         <figure><a href="?night=1#welcome" class="lockup new" aria-label="Try the house sign at the house"><div data-picture="crest"></div><div data-picture="sign"></div></a>
-        <figcaption><strong>The house sign</strong>The name of the place takes the bigger line.</figcaption></figure>
+        <figcaption><strong>The house sign</strong>The name of the place takes the bigger line.
+          <span class="choice" role="group" aria-label="Lettering on the house sign">
+            <button data-spaced="no">Cardhouse</button>
+            <button data-spaced="yes">Card House</button>
+          </span>
+        </figcaption></figure>
       </div>
       <div class="try">
-        <p>“We’re playing Pitch at Grandpa’s <span data-word></span>.”</p>
+        <p>“We’re playing Pitch at Grandpa’s Cardhouse.”</p>
         <a href="#message">See it in a text →</a>
       </div>
     </div>
@@ -141,7 +162,7 @@
   <section id="seat" hidden>
     <div class="call">
       <div class="last-art" data-picture="dining"></div>
-      <h2>Grandpa’s <span data-word></span></h2>
+      <h2>Grandpa’s Cardhouse</h2>
       <p id="seated" aria-live="polite"></p>
       <button id="deal" class="primary">Join Pitch</button>
       <a href="#join" class="text">Leave the call</a>

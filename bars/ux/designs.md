@@ -8,6 +8,7 @@ Shared cross-agent record for Antigravity/Neon and Codex sessions. Keep current 
 
 | Area | Settled decision | Source |
 | --- | --- | --- |
+| **Family Card House and Family Cardhouse** | Both names go to [familycardhouse.com](https://familycardhouse.com/). A guest may keep a different spelling from the host on a saved table. Check each spelling on the next visit, including when the two people started out spelling it alike. | [The two cards](../../docs/studies/cardhouse/index.html?night=1#both), [the decision](../../docs/plan.md#what-is-settled) |
 | **Table vision** | Only here for the distance; disappear into the room. Zero translation and faithful medium translation (no software-widget clichés, no decorative skeuomorphic costumes). | [AGENTS.md](../../AGENTS.md), [bars/ux/README.md](README.md) |
 | **One deck for both hands** | The rank and suit occupy the upper left and the lower right, turned end for end. Hand preference affects reach, order and overlap. A card keeps its print in previews, hands, motion and piles. | [The object and the hand](README.md#the-object-and-the-hand), [Follow one card](journey.md#follow-one-card) |
 | **Decisionless card movement** | Pause only for genuine choices. When rules dictate card movement (off-suit discards, kitty auto-fill, burning excess non-point trumps, sweeping a completed trick), never pop up a confirm modal and never jump-cut in 0 ms — show cards changing states clearly and slowly so anyone watching or glancing back sees what happened. | [bars/ux/README.md](README.md) |
@@ -49,7 +50,7 @@ Use the [two practice houses](../../README.md#try-both-sides-of-an-invitation-on
 
 ### Arriving for cards
 
-**Open · What does “Cardhouse” mean to a guest?** Start with [a text from Grandpa](../../docs/studies/cardhouse/index.html?walk=1&day=1#message). Before explaining the name, ask the guest where they’re going and who’s having everyone over. After they tap, can they tell whose computer runs the game? Try [closing the house on the laptop](../../docs/studies/cardhouse/index.html?night=1#laptop) and [compare the lettering](../../docs/studies/cardhouse/index.html?night=1#marks) with each spelling. The invitation and call are simulated. The practice hand ends after the opening lead. This study leaves the product name Family Card House in place.
+**Open · What does “Cardhouse” mean to a guest?** Start with [a text from Grandpa](../../docs/studies/cardhouse/index.html?walk=1&day=1#message). Before explaining the name, ask the guest where they’re going and who’s having everyone over. After they tap, can they tell whose computer runs the game? Try [closing the house on the laptop](../../docs/studies/cardhouse/index.html?night=1#laptop) and [compare the lettering](../../docs/studies/cardhouse/index.html?night=1#marks). Change the sign and go back to the text. Each person should still have their own spelling. The invitation and call are simulated. The practice hand ends after the opening lead.
 
 ### Reading a card from hand to table
 

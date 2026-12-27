@@ -80,7 +80,10 @@ public struct HouseOrigin: Codable, Equatable, Hashable, Sendable {
 /// A saved house bookmark on this device so returning guests sit straight back down.
 public struct HouseBookmark: Codable, Equatable, Hashable, Identifiable, Sendable {
     public let id: String
+    /// The host's name travels with the invitation. A guest's label stays on this device.
     public var name: String
+    public fileprivate(set) var localName: String?
+    public var savedName: String { localName ?? name }
     public let origin: HouseOrigin
     public let housePath: String
     public var lastInviteCode: String?
@@ -170,17 +173,17 @@ public final class HouseBookmarkStore: @unchecked Sendable {
     ) -> HouseBookmark {
         var items = load()
         let key = "\(invite.origin.displayString)\(invite.housePath)"
+        let previous = items.first(where: { $0.id == key })
         let resolvedName: String
         if let explicit = name?.trimmingCharacters(in: .whitespacesAndNewlines), !explicit.isEmpty {
             resolvedName = explicit
-        } else if let existing = items.first(where: { $0.id == key }) {
-            resolvedName = existing.name
+        } else if let previous {
+            resolvedName = previous.name
         } else {
             resolvedName = defaultDisplayName(for: invite)
         }
 
-        let previous = items.first(where: { $0.id == key })
-        let updated = HouseBookmark(
+        var updated = HouseBookmark(
             id: key,
             name: resolvedName,
             origin: invite.origin,
@@ -189,6 +192,7 @@ public final class HouseBookmarkStore: @unchecked Sendable {
             seatFragment: invite.privateSeatToken == nil ? (invite.seatFragment ?? previous?.seatFragment) : nil,
             lastVisitedAt: visitedAt
         )
+        updated.localName = previous?.localName
 
         items.removeAll { $0.id == key }
         items.insert(updated, at: 0)
@@ -203,7 +207,17 @@ public final class HouseBookmarkStore: @unchecked Sendable {
         persist(items)
     }
 
-    public func rename(id: String, to newName: String) {
+    /// Clearing the label is a separate choice, even when the two names happen to match.
+    public func rename(id: String, to newName: String?) {
+        let label = newName.map { String($0.trimmingCharacters(in: .whitespacesAndNewlines).prefix(64)) }
+        guard label != "" else { return }
+        var items = load()
+        guard let idx = items.firstIndex(where: { $0.id == id }) else { return }
+        items[idx].localName = label
+        persist(items)
+    }
+
+    public func updateHouseName(id: String, to newName: String) {
         let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         var items = load()

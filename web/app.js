@@ -1558,6 +1558,16 @@ function admissionRow(person, inline) {
   return item;
 }
 
+// A guest arriving redraws the host sheet, even between the two form fields.
+// Putting the space back during Save is still an edit, even if the text
+// happens to match the last saved value.
+const editedHouseFields = new Set();
+function syncHouseField(field, value, reset = false) {
+  if (reset) editedHouseFields.delete(field);
+  field.defaultValue = value;
+  if (!editedHouseFields.has(field) && field.value !== value) field.value = value;
+}
+
 let previousSeats = '', previousPending = '';
 function renderStewardship() {
   const h = state.house;
@@ -1585,10 +1595,9 @@ function renderStewardship() {
     el('host-address-display').textContent = urlText.replace(/^https?:\/\//, '');
     show('host-share-address', Boolean(navigator.share && !invoke));
     show('host-edit-identity', isOwner);
-    const nameField = el('host-edit-name');
-    const slugField = el('host-edit-slug');
-    if (document.activeElement !== nameField) nameField.value = h.house_name || '';
-    if (document.activeElement !== slugField) slugField.value = h.slug || '';
+    const reset = !houseDialog.open || !isOwner;
+    syncHouseField(el('host-edit-name'), h.house_name || '', reset);
+    syncHouseField(el('host-edit-slug'), h.slug || '', reset);
   }
   show('host-export', isOwner);
   show('host-import', isOwner);
@@ -1772,12 +1781,27 @@ function bindHouse() {
 
   let slugCheckTimer = null;
   let slugCheckSeq = 0;
+  const nameInput = el('host-edit-name');
   const slugInput = el('host-edit-slug');
   const slugCheckEl = el('host-slug-check');
+  for (const field of [nameInput, slugInput]) {
+    field.addEventListener('input', () => editedHouseFields.add(field));
+  }
+  function finishIdentityEdit() {
+    clearTimeout(slugCheckTimer);
+    ++slugCheckSeq;
+    slugCheckEl.textContent = '';
+    el('host-edit-identity').open = false;
+    editedHouseFields.clear();
+    nameInput.value = nameInput.defaultValue;
+    slugInput.value = slugInput.defaultValue;
+  }
+  houseDialog.addEventListener('close', finishIdentityEdit);
   slugInput.oninput = () => {
     const raw = slugInput.value.trim().toLowerCase().replace(/[^a-z0-9-]/g, '');
     if (slugInput.value !== raw) slugInput.value = raw;
     clearTimeout(slugCheckTimer);
+    const seq = ++slugCheckSeq;
     slugCheckEl.className = 'muted';
     if (!raw) {
       slugCheckEl.textContent = '';
@@ -1789,7 +1813,6 @@ function bindHouse() {
       return;
     }
     slugCheckEl.textContent = 'Checking availability…';
-    const seq = ++slugCheckSeq;
     slugCheckTimer = setTimeout(async () => {
       try {
         const res = await json(
@@ -1810,12 +1833,14 @@ function bindHouse() {
   };
 
   el('host-save-identity').onclick = e => attempt(e.currentTarget, 'host-address-status', async () => {
-    const name = el('host-edit-name').value.trim();
-    const slug = el('host-edit-slug').value.trim().toLowerCase();
+    const sentName = nameInput.value, sentSlug = slugInput.value;
+    const name = sentName.trim();
+    const slug = sentSlug.trim().toLowerCase();
     const payload = {};
     if (name && name !== state.house.house_name) payload.name = name;
     if (slug !== (state.house.slug || '')) payload.slug = slug || null;
     if (!Object.keys(payload).length) {
+      editedHouseFields.clear();
       el('host-address-status').textContent = 'No changes to save.';
       return;
     }
@@ -1824,12 +1849,19 @@ function bindHouse() {
     state.house.slug = res.slug;
     state.house.house_url = res.house_url;
     el('house-title').textContent = res.name;
-    el('host-edit-identity').open = false;
-    slugCheckEl.textContent = '';
-    el('host-address-status').textContent = res.slug
-      ? `Saved. Your front door is ${res.slug}.familycardhouse.com.`
-      : 'House name updated.';
+    syncHouseField(nameInput, res.name, sentName === nameInput.value);
+    syncHouseField(slugInput, res.slug || '', sentSlug === slugInput.value);
+    if (editedHouseFields.size) {
+      el('host-address-status').textContent = 'Saved. You have newer changes to save.';
+    } else {
+      finishIdentityEdit();
+      el('host-address-status').textContent = res.slug
+        ? `Saved. Your front door is ${res.slug}.familycardhouse.com.`
+        : 'House name updated.';
+    }
     renderHouse(state.house);
+    // Supersede pre-save reads without losing arrivals during the save.
+    refreshAdmin();
   });
 
   el('host-delete-cloud').onclick = e => attempt(e.currentTarget, 'backup-status', async () => {

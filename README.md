@@ -1,8 +1,8 @@
 <p align="center"><a href="https://familycardhouse.com/"><img src="site/sunday.png" alt="The King of Clubs and Queen of Hearts at Family Card House" width="780"></a></p>
 
-# Family Card House
+# Family Card House and Family Cardhouse
 
-**[FamilyCardHouse.com](https://familycardhouse.com/)** · [Terms & ownership](site/terms.html) · [The plan](docs/plan.md) · [How the idea came together](docs/conversation.md)
+**[familycardhouse.com](https://familycardhouse.com/)** · [Terms & ownership](site/terms.html) · [The plan](docs/plan.md) · [How the idea came together](docs/conversation.md)
 
 “Cards at my house Sunday?” One person buys the house. Everybody they invite plays free. Text a link, sit down in a browser, and stay on video to talk after the cards are put away.
 

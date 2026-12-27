@@ -1,4 +1,6 @@
-# Family Card House
+# Family Card House and Family Cardhouse
+
+Keep both spellings in use for the same place, [familycardhouse.com](https://familycardhouse.com/). Don’t autocorrect one to the other.
 
 Use [the founder's closing brief](docs/conversation.md#the-closing-brief) and [the plan](docs/plan.md) for settled scope (all six games: Pitch, Rolling Green Shuffle, Nerts, Cribbage, Bridge and Tiles) and [the conversation](docs/conversation.md) for the reasons. [Connection choices](docs/hosting.md) include the Windows side discussion. [The game notes](docs/games.md) record the [settled rules of 13-point Pitch and cross-interface wire/UI contract](docs/games.md#settled-rules-of-13-point-pitch) alongside rules still to observe.
 
