@@ -123,6 +123,8 @@ struct JoinFamilyTableView: View {
                 Button("Use house name") { session.renameBookmark(house, to: nil) }
             }
             Button("Cancel", role: .cancel) {}
+        } message: { house in
+            Text("The house is called “\(house.name)”. Your name for it stays on this device.")
         }
         .alert("Forget this table?", isPresented: Binding(
             get: { removing != nil }, set: { if !$0 { removing = nil } }
