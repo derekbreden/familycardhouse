@@ -80,8 +80,11 @@ public struct HouseOrigin: Codable, Equatable, Hashable, Sendable {
 /// A saved house bookmark on this device so returning guests sit straight back down.
 public struct HouseBookmark: Codable, Equatable, Hashable, Identifiable, Sendable {
     public let id: String
-    /// The host's name travels with the invitation. A guest's label stays on this device.
+    /// Older bookmarks have one name and no record of who chose it.
+    fileprivate enum NameSource: String, Codable, Sendable { case house, unconfirmed }
+    fileprivate var nameSource: NameSource? = .house
     public var name: String
+    public var reportedHouseName: String? { nameSource == .house ? name : nil }
     public fileprivate(set) var localName: String?
     public var savedName: String { localName ?? name }
     public let origin: HouseOrigin
@@ -158,9 +161,19 @@ public final class HouseBookmarkStore: @unchecked Sendable {
 
     public func load() -> [HouseBookmark] {
         guard let data = defaults.data(forKey: storageKey),
-              let decoded = try? JSONDecoder().decode([HouseBookmark].self, from: data)
+              var decoded = try? JSONDecoder().decode([HouseBookmark].self, from: data)
         else {
             return []
+        }
+        // Keep the label someone could see before upgrading. A generated address
+        // placeholder can still give way to the first real name from the house.
+        for i in decoded.indices where decoded[i].nameSource == nil {
+            let old = decoded[i]
+            let fallback = addressLabel(origin: old.origin, housePath: old.housePath)
+            if old.localName == nil, old.name != old.origin.host, old.name != fallback {
+                decoded[i].localName = old.name
+            }
+            decoded[i].nameSource = .unconfirmed
         }
         return decoded.sorted { $0.lastVisitedAt > $1.lastVisitedAt }
     }
@@ -174,14 +187,10 @@ public final class HouseBookmarkStore: @unchecked Sendable {
         var items = load()
         let key = "\(invite.origin.displayString)\(invite.housePath)"
         let previous = items.first(where: { $0.id == key })
-        let resolvedName: String
-        if let explicit = name?.trimmingCharacters(in: .whitespacesAndNewlines), !explicit.isEmpty {
-            resolvedName = explicit
-        } else if let previous {
-            resolvedName = previous.name
-        } else {
-            resolvedName = defaultDisplayName(for: invite)
-        }
+        let explicit = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let resolvedName = explicit.isEmpty
+            ? previous?.name ?? addressLabel(origin: invite.origin, housePath: invite.housePath) ?? "Family Card House"
+            : explicit
 
         var updated = HouseBookmark(
             id: key,
@@ -192,6 +201,7 @@ public final class HouseBookmarkStore: @unchecked Sendable {
             seatFragment: invite.privateSeatToken == nil ? (invite.seatFragment ?? previous?.seatFragment) : nil,
             lastVisitedAt: visitedAt
         )
+        if explicit.isEmpty { updated.nameSource = previous?.nameSource ?? .unconfirmed }
         updated.localName = previous?.localName
 
         items.removeAll { $0.id == key }
@@ -223,6 +233,7 @@ public final class HouseBookmarkStore: @unchecked Sendable {
         var items = load()
         guard let idx = items.firstIndex(where: { $0.id == id }) else { return }
         items[idx].name = String(trimmed.prefix(64))
+        items[idx].nameSource = .house
         persist(items)
     }
 
@@ -242,19 +253,11 @@ public final class HouseBookmarkStore: @unchecked Sendable {
         }
     }
 
-    private func defaultDisplayName(for invite: ParsedInviteLink) -> String {
-        if invite.origin.host == "demo.familycardhouse.com" {
+    private func addressLabel(origin: HouseOrigin, housePath: String) -> String? {
+        if origin.host == "demo.familycardhouse.com" {
             return "Live Demo House"
         }
-        if invite.origin.host == "familycardhouse.com" {
-            if !invite.housePath.isEmpty {
-                let tail = invite.housePath.split(separator: "/").last.map(String.init) ?? ""
-                if !tail.isEmpty {
-                    return "House \(tail)"
-                }
-            }
-            return "Family Card House"
-        }
-        return invite.origin.host
+        guard origin.host == "familycardhouse.com" else { return origin.host }
+        return housePath.split(separator: "/").last.map { "House \($0)" }
     }
 }

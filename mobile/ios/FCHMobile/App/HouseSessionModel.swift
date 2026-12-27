@@ -967,16 +967,13 @@ final class HouseSessionModel {
             houseLiveStatus[bookmark.id] = .checking
         }
         let client = liveClient
-        await withTaskGroup(of: (String, HouseLivePresence).self) { group in
+        await withTaskGroup(of: (HouseBookmark, HouseLivePresence).self) { group in
             for bookmark in houses {
-                let id = bookmark.id
-                let origin = bookmark.origin
-                let path = bookmark.housePath
                 group.addTask {
                     do {
-                        let status = try await client.probeStatus(origin: origin, housePath: path, timeout: 3.5)
+                        let status = try await client.probeStatus(origin: bookmark.origin, housePath: bookmark.housePath, timeout: 3.5)
                         return (
-                            id,
+                            bookmark,
                             HouseLivePresence(
                                 status: status.online ? .online : .offline,
                                 houseName: status.houseName,
@@ -985,16 +982,19 @@ final class HouseSessionModel {
                             )
                         )
                     } catch {
-                        return (id, HouseLivePresence(status: .offline))
+                        return (bookmark, HouseLivePresence(status: .offline))
                     }
                 }
             }
-            for await (id, presence) in group {
+            for await (bookmark, presence) in group {
+                let id = bookmark.id
                 houseLiveStatus[id] = presence.status
                 housePresence[id] = presence
+                // The house may have been renamed while the status request was in flight.
                 if let name = presence.houseName, !name.isEmpty,
-                   let idx = savedHouses.firstIndex(where: { $0.id == id }),
-                   savedHouses[idx].name == savedHouses[idx].origin.host
+                   let current = savedHouses.first(where: { $0.id == id }),
+                   current.reportedHouseName != name,
+                   current.reportedHouseName == bookmark.reportedHouseName
                 {
                     updateHouseName(id: id, to: name)
                 }
@@ -1784,7 +1784,7 @@ final class HouseSessionModel {
         let bookmark = room.bookmark
         room.restore(snapshot)
 
-        if !room.isCloudHosted, bookmark.name != snapshot.houseName {
+        if !room.isCloudHosted, bookmark.reportedHouseName != snapshot.houseName {
             updateHouseName(id: bookmark.id, to: snapshot.houseName)
         }
 

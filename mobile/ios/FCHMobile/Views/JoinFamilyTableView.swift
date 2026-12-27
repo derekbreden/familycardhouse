@@ -119,12 +119,16 @@ struct JoinFamilyTableView: View {
                 .autocorrectionDisabled()
             Button("Save") { session.renameBookmark(house, to: renameText) }
                 .disabled(renameText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            if house.localName != nil {
+            if house.localName != nil, house.reportedHouseName != nil {
                 Button("Use house name") { session.renameBookmark(house, to: nil) }
             }
             Button("Cancel", role: .cancel) {}
         } message: { house in
-            Text("The house is called “\(house.name)”. Your name for it stays on this device.")
+            if let name = house.reportedHouseName {
+                Text("The house is called “\(name)”. Your name for it stays on this device.")
+            } else {
+                Text("Your name for this table stays on this device.")
+            }
         }
         .alert("Forget this table?", isPresented: Binding(
             get: { removing != nil }, set: { if !$0 { removing = nil } }

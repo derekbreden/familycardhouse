@@ -381,6 +381,39 @@ final class FCHMobileCoreTests: XCTestCase {
         }
     }
 
+    func testOneNameBookmarkSurvivesTheFirstHostReportAfterUpgrade() throws {
+        let suite = "com.familycardhouse.tests.upgrade.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = HouseBookmarkStore(defaults: defaults)
+        let spaced = "Family Card House", joined = "Family Cardhouse"
+        for (path, old, host) in [("/h/sunday", joined, spaced), ("", spaced, joined), ("", joined, joined),
+                                  ("/h/sunday", "House sunday", spaced)] {
+            let id = "https://familycardhouse.com\(path)"
+            let visit = try InviteLinkParser.parse("\(id)/join/code_2222")
+            // Original on-disk shape. There was no field for who supplied the name.
+            let legacy: [String: Any] = [
+                "id": id, "name": old, "housePath": path, "lastVisitedAt": 10,
+                "seatFragment": "seat=north", "lastInviteCode": "code_1111",
+                "origin": ["scheme": "https", "host": "familycardhouse.com", "port": 443]
+            ]
+            defaults.set(try JSONSerialization.data(withJSONObject: [legacy]), forKey: HouseBookmarkStore.defaultKey)
+            let first = store.recordVisit(from: visit)
+            XCTAssertNil(first.reportedHouseName)
+            XCTAssertEqual(first.savedName, old)
+            store.updateHouseName(id: id, to: host)
+            let returned = HouseBookmarkStore(defaults: defaults).recordVisit(from: visit, name: host)
+            XCTAssertEqual(returned.reportedHouseName, host)
+            XCTAssertEqual(returned.savedName, old == "House sunday" ? host : old)
+            XCTAssertEqual(returned.seatFragment, "seat=north")
+            XCTAssertEqual(returned.lastInviteCode, "code_2222")
+            store.updateHouseName(id: id, to: "Pitch")
+            XCTAssertEqual(store.load().first?.savedName, old == "House sunday" ? "Pitch" : old)
+            store.rename(id: id, to: nil)
+            XCTAssertEqual(store.load().first?.savedName, "Pitch")
+        }
+    }
+
     // MARK: - Live Demo Link
 
     func testParsesDemoHouseUniversalLinkWithFriendlyDefaultName() throws {
